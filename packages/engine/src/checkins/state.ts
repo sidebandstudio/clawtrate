@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { Payload, Projector, Reader, StoredEvent } from "../types.ts";
-import type { Schedule } from "./schedule.ts";
+import type { Payload, Projector, StoredEvent } from "../types.ts";
+import { nextRun, type Schedule } from "./schedule.ts";
 
 export type CheckInTarget = "new-task" | "one-task";
 export type PauseReason = "person" | "imported" | "bot-removed";
@@ -43,23 +43,21 @@ export interface CheckInRun {
   reason: string | null;
 }
 
-/** For each bot with a check-in on, how many are on and when the next one is. */
-export interface BotCheckIns {
-  botId: string;
-  enabled: number;
-  nextRunAt: number | null;
-}
+/** A check-in as `checkins.list` gives it: its text cut to a preview; `checkin.get` has it whole. */
+export type ListedCheckIn = Omit<CheckIn, "text"> & { preview: string };
 
-/** A page of runs is at most this long. */
-export const MAX_RUNS_PAGE = 200;
-const DEFAULT_RUNS_PAGE = 50;
+/** What the shell carries beside a bot: how many check-ins it has on, and when the next one is. */
+export interface BotCheckIns {
+  checkIns: number;
+  nextCheckInAt: number | null;
+}
 
 type Row = Record<string, unknown>;
 
 const orNull = <T>(value: unknown, as: (value: unknown) => T): T | null =>
   value === null || value === undefined ? null : as(value);
 
-const toCheckIn = (row: Row): CheckIn => ({
+export const toCheckIn = (row: Row): CheckIn => ({
   id: String(row.id),
   botId: String(row.bot_id),
   name: String(row.name),
@@ -78,7 +76,7 @@ const toCheckIn = (row: Row): CheckIn => ({
   createdAt: Number(row.created_at),
 });
 
-const toRun = (row: Row): CheckInRun => ({
+export const toRun = (row: Row): CheckInRun => ({
   id: String(row.id),
   checkInId: String(row.check_in_id),
   slot: Number(row.slot),
@@ -96,6 +94,8 @@ export interface CheckInView {
   lastSentRun(checkInId: string): CheckInRun | undefined;
   /** The check-in's latest run with a task. */
   lastRunWithTask(checkInId: string): CheckInRun | undefined;
+  /** Whether the check-in has a run for that slot. */
+  ranAt(checkInId: string, slot: number): boolean;
 }
 
 export function checkInView(db: DatabaseSync): CheckInView {
@@ -115,41 +115,65 @@ export function checkInView(db: DatabaseSync): CheckInView {
       one(toCheckIn, "SELECT * FROM check_ins WHERE source_id = ?", sourceId),
     lastSentRun: latest("status = 'sent'"),
     lastRunWithTask: latest("task_id IS NOT NULL"),
+    ranAt: (checkInId, slot) =>
+      db
+        .prepare("SELECT 1 FROM check_in_runs WHERE check_in_id = ? AND slot = ?")
+        .get(checkInId, slot) !== undefined,
   };
 }
 
-export function botCheckIns(db: DatabaseSync): BotCheckIns[] {
-  return db
-    .prepare(
-      `SELECT bot_id, COUNT(*) AS enabled, MIN(next_run_at) AS next_run_at FROM check_ins
-       WHERE enabled = 1 GROUP BY bot_id ORDER BY bot_id`,
-    )
-    .all()
-    .map((row) => ({
-      botId: String(row.bot_id),
-      enabled: Number(row.enabled),
-      nextRunAt: orNull(row.next_run_at, Number),
-    }));
+/** Each bot with its count of check-ins on and the time of its next one. */
+export function withCheckIns<T extends { id: string }>(
+  db: DatabaseSync,
+  bots: T[],
+): (T & BotCheckIns)[] {
+  const counts = new Map(
+    db
+      .prepare(
+        `SELECT bot_id, COUNT(*) AS enabled, MIN(next_run_at) AS next_run_at FROM check_ins
+         WHERE enabled = 1 GROUP BY bot_id`,
+      )
+      .all()
+      .map((row) => [String(row.bot_id), row]),
+  );
+  return bots.map((bot) => {
+    const row = counts.get(bot.id);
+    return {
+      ...bot,
+      checkIns: row === undefined ? 0 : Number(row.enabled),
+      nextCheckInAt: orNull(row?.next_run_at, Number),
+    };
+  });
 }
 
 /**
- * What a bot's change does to its check-ins, inside the change's transaction. Removed, the ones
- * on are turned off; restored, those come back as they were; purged, they are deleted.
+ * What a bot's change does to its check-ins, inside the change's transaction, at `at`. Removed,
+ * the ones on are turned off with no next run; restored, those come back with their next run
+ * from `at` (a `once` whose time has gone stays off); purged, they and their runs are deleted.
  */
 export function botChanged(
   db: DatabaseSync,
   botId: string,
   change: "removed" | "restored" | "purged",
+  at: number,
 ): void {
   if (change === "removed") {
     db.prepare(
-      "UPDATE check_ins SET enabled = 0, paused_reason = 'bot-removed' WHERE bot_id = ? AND enabled = 1",
+      `UPDATE check_ins SET enabled = 0, paused_reason = 'bot-removed', next_run_at = NULL
+       WHERE bot_id = ? AND enabled = 1`,
     ).run(botId);
   } else if (change === "restored") {
-    db.prepare(
-      `UPDATE check_ins SET enabled = 1, paused_reason = NULL
-       WHERE bot_id = ? AND paused_reason = 'bot-removed'`,
-    ).run(botId);
+    const paused = db
+      .prepare("SELECT * FROM check_ins WHERE bot_id = ? AND paused_reason = 'bot-removed'")
+      .all(botId)
+      .map(toCheckIn);
+    for (const checkIn of paused) {
+      const next = nextRun(checkIn.schedule, at);
+      if (next === null) continue;
+      db.prepare(
+        "UPDATE check_ins SET enabled = 1, paused_reason = NULL, next_run_at = ? WHERE id = ?",
+      ).run(next, checkIn.id);
+    }
   } else {
     db.prepare(
       "DELETE FROM check_in_runs WHERE check_in_id IN (SELECT id FROM check_ins WHERE bot_id = ?)",
@@ -244,51 +268,5 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     );
     const last = { lastRunAt: event.occurredAt, lastStatus: run.status, lastError: run.reason };
     setFields(db, run.checkInId, { ...last, ...(event.payload.fields as Payload) });
-  },
-};
-
-const text = (payload: Payload, key: string): string | undefined => {
-  const value = payload[key];
-  return typeof value === "string" && value !== "" ? value : undefined;
-};
-
-/** A check-in as a client sees it: no next run while it is off. */
-const listed = (checkIn: CheckIn): CheckIn =>
-  checkIn.enabled ? checkIn : { ...checkIn, nextRunAt: null };
-
-export const CHECKIN_READERS: Record<string, Reader> = {
-  /** Every check-in, or one bot's, oldest first. */
-  "checkins.list"(db, payload) {
-    const botId = text(payload, "botId");
-    const rows =
-      botId === undefined
-        ? db.prepare("SELECT * FROM check_ins ORDER BY created_at, rowid").all()
-        : db
-            .prepare("SELECT * FROM check_ins WHERE bot_id = ? ORDER BY created_at, rowid")
-            .all(botId);
-    return { value: rows.map((row) => listed(toCheckIn(row))) };
-  },
-  /** A page of one check-in's runs, newest first; `before` is the last run id of the page before. */
-  "checkin.runs"(db, payload) {
-    const checkInId = text(payload, "checkInId");
-    if (checkInId === undefined) return { refused: "Which check-in?" };
-    const { limit = DEFAULT_RUNS_PAGE } = payload;
-    if (
-      !Number.isSafeInteger(limit) ||
-      (limit as number) < 1 ||
-      (limit as number) > MAX_RUNS_PAGE
-    ) {
-      return { refused: "Bad limit." };
-    }
-    const before = text(payload, "before");
-    const rows = db
-      .prepare(
-        `SELECT * FROM check_in_runs WHERE check_in_id = ?
-           AND rowid < COALESCE((SELECT rowid FROM check_in_runs WHERE id = ?), 9223372036854775807)
-         ORDER BY rowid DESC LIMIT ?`,
-      )
-      .all(checkInId, before ?? null, (limit as number) + 1);
-    const runs = rows.slice(0, limit as number).map(toRun);
-    return { value: { runs, more: rows.length > (limit as number) } };
   },
 };

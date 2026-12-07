@@ -1,6 +1,5 @@
 import type { EngineRecord } from "../record.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
-import type { CheckIn } from "./state.ts";
 
 /** How often `start()` looks for runs that are due. */
 export const TICK_MS = 5000;
@@ -13,7 +12,7 @@ export interface SchedulerClock {
 }
 
 export interface CheckInScheduler {
-  /** Fires every check-in that is due now; returns how many it decided. */
+  /** Fires every check-in that is due now; returns how many runs it sent. */
   tick(): number;
   start(): void;
   stop(): void;
@@ -28,6 +27,11 @@ export interface CheckInScheduler {
 export const fireCommandId = (checkInId: string, slot: number): string =>
   `${REPORT_ID_PREFIX}checkin:${checkInId}:${slot}`;
 
+interface Due {
+  id: string;
+  nextRunAt: number;
+}
+
 export function createCheckInScheduler(options: {
   record: EngineRecord;
   clock: SchedulerClock;
@@ -38,20 +42,32 @@ export function createCheckInScheduler(options: {
 
   const tick = (): number => {
     const now = clock.now();
-    const answer = record.read("checkins.list", {});
-    const listed = answer !== undefined && "value" in answer ? (answer.value as CheckIn[]) : [];
-    let fired = 0;
-    for (const { id, enabled, nextRunAt } of listed) {
-      if (!enabled || nextRunAt === null || nextRunAt > now) continue;
+    const answer = record.readers()["checkins.due"]?.({ now });
+    const due = answer !== undefined && "value" in answer ? (answer.value as Due[]) : [];
+    let sent = 0;
+    for (const { id, nextRunAt: slot } of due) {
       try {
-        const payload = { checkInId: id, slot: nextRunAt };
-        record.commit({ id: fireCommandId(id, nextRunAt), kind: "checkin.fire", payload, at: now });
-        fired += 1;
+        const payload = { checkInId: id, slot };
+        const fired = record.commit({
+          id: fireCommandId(id, slot),
+          kind: "checkin.fire",
+          payload,
+          at: now,
+        });
+        if (!fired.committed) {
+          // That slot was decided before (the clock went back, say): move past it, so it cannot
+          // hold the check-in still.
+          const advance = `${fireCommandId(id, slot)}:advance:${now}`;
+          record.commit({ id: advance, kind: "checkin.advance", payload, at: now });
+          continue;
+        }
+        const ran = fired.events.find((event) => event.kind === "checkin.ran");
+        if ((ran?.payload.run as { status?: string } | undefined)?.status === "sent") sent += 1;
       } catch (error) {
         lastError = error;
       }
     }
-    return fired;
+    return sent;
   };
 
   const loop = (): void => {

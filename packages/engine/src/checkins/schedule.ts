@@ -50,7 +50,34 @@ export function parseSchedule(value: unknown): Schedule | { refused: string } {
   }
 }
 
-/** The first run after `after`, or null when there is none. */
+/** How many times `nextRun` asks the cron library before it gives up on a `cron`. */
+const CRON_TRIES = 5000;
+
+/**
+ * The next time a `cron` runs, strictly after `after`. Each time on the clock runs once, by the
+ * schedule's time zone:
+ * - In the hour a clock goes back, a time that comes twice runs the first time only: a daily 01:30
+ *   once, before the change; a quarter-hourly schedule at 01:00 to 01:45 before it, then at 02:00.
+ * - In the hour a clock goes forward, a time that is not on the clock runs an hour later: a daily
+ *   02:30 runs at 03:30 that day. A quarter-hourly schedule has no runs in that hour.
+ * The library answers with a time before `after` when asked from the second pass of a repeated
+ * hour; such an answer is stepped over along the schedule's own runs, never kept.
+ */
+function nextCron(schedule: Schedule & { kind: "cron" }, after: number): number | null {
+  const cron = cronOf(schedule.expression, schedule.timeZone);
+  let from = after;
+  let last = Number.NEGATIVE_INFINITY;
+  for (let tries = 0; tries < CRON_TRIES; tries++) {
+    const answer = cron.nextRun(new Date(from))?.getTime() ?? null;
+    if (answer === null || answer > after) return answer;
+    // Walk on from that answer; if it did not move, a second on from where it was asked.
+    from = answer > last ? answer : last + 1000;
+    last = from;
+  }
+  return null;
+}
+
+/** The first run strictly after `after`, or null when there is none. */
 export function nextRun(schedule: Schedule, after: number): number | null {
   switch (schedule.kind) {
     case "once":
@@ -62,19 +89,17 @@ export function nextRun(schedule: Schedule, after: number): number | null {
       return anchor + (Math.floor((after - anchor) / ms) + 1) * ms;
     }
     case "cron":
-      return (
-        cronOf(schedule.expression, schedule.timeZone).nextRun(new Date(after))?.getTime() ?? null
-      );
+      return nextCron(schedule, after);
   }
 }
 
 /**
  * The slot a run due at `due` fires as, at `now`, or null when it was missed. `once` and `every`
- * fire once, late. A `cron` run fires late only within the grace; past it, a later slot the engine
- * is back in time for fires instead.
+ * fire once, late. A `cron` run fires late only within the grace; past it, a later slot that is
+ * itself within the grace fires instead.
  */
 export function slotToFire(schedule: Schedule, due: number, now: number): number | null {
   if (schedule.kind !== "cron" || now - due <= MISSED_GRACE_MS) return due;
   const current = nextRun(schedule, now - MISSED_GRACE_MS - 1);
-  return current !== null && current <= now ? current : null;
+  return current !== null && current <= now && now - current <= MISSED_GRACE_MS ? current : null;
 }

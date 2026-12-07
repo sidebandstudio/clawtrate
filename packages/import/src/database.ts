@@ -25,7 +25,14 @@ export const KNOWN_SCHEMA = { state: 42, agent: 47, hermes: 35 } as const;
 /** Every name the reader queries in each database. */
 const NAMES = {
   state: ["schema_meta", "config_machine_state", "cron_jobs"],
-  agent: ["schema_meta", "session_nodes", "session_windows", "transcript_events"],
+  agent: [
+    "schema_meta",
+    "session_nodes",
+    "session_windows",
+    "transcript_events",
+    "session_transcript_cold_archives",
+    "session_transcript_cold_archive_chunks",
+  ],
   hermes: ["schema_version", "sessions", "messages"],
 } as const;
 

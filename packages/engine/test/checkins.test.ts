@@ -2,16 +2,14 @@ import { randomUUID } from "node:crypto";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
-  botChanged,
-  checkInDeciders,
   createCheckInScheduler,
   createTurnRunner,
   Live,
   type CheckIn,
   type CheckInRun,
   type EngineRecord,
+  type ListedCheckIn,
   type Message,
-  type RecordOptions,
 } from "../src/index.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 
@@ -33,27 +31,13 @@ function handClock(start = T0) {
   };
 }
 
-/** Lets a test remove, restore and purge a bot until bots are in the record. */
-const BOT_CHANGES: RecordOptions = {
-  deciders: {
-    "test.bot": (_state, command) => ({
-      events: [{ kind: "test.bot", payload: command.payload }],
-      effects: [],
-    }),
-  },
-  projectors: {
-    "test.bot": (db, event) =>
-      botChanged(db, String(event.payload.botId), event.payload.change as "removed"),
-  },
-};
-
-function engine(path = recordPath(), options: RecordOptions = {}) {
-  const record = testRecord(path, { newId: randomUUID, ...BOT_CHANGES, ...options });
+function engine(path = recordPath()) {
+  const record = testRecord(path, { newId: randomUUID });
   const clock = handClock();
   const reply = [{ type: "say", pieces: ["Done."] }] as const;
   const runner = createTurnRunner({
     record,
-    agents: new Map([["scripted", new ScriptedAgent({ turns: Array(20).fill(reply) })]]),
+    agents: new Map([["scripted", new ScriptedAgent({ turns: Array(500).fill(reply) })]]),
     resolveBot: async () => ({ folder: "/bots/ada", agent: "scripted", instructions: "" }),
     live: new Live(),
     clock: { now: clock.now, after: () => () => {} },
@@ -64,7 +48,15 @@ function engine(path = recordPath(), options: RecordOptions = {}) {
   let commands = 0;
   const command = (kind: string, payload: Record<string, unknown>) =>
     record.commit({ id: `person-${++commands}`, kind, payload, at: clock.now() });
-  return { record, clock, worker, scheduler, command };
+  /** The bot's file work reported done: removed, restored or purged. */
+  const bot = (work: "remove" | "restore" | "purge") =>
+    record.commit({
+      id: `report-${work}-${clock.now()}`,
+      kind: "bot.settle",
+      payload: { botId: "bot-1", work, ok: true, entry: "bot-1" },
+      at: clock.now(),
+    });
+  return { record, clock, worker, scheduler, command, bot };
 }
 
 type Engine = ReturnType<typeof engine>;
@@ -81,13 +73,47 @@ const create = (e: Engine, schedule: Record<string, unknown>, more = {}) => {
   return (result.events[0]?.payload.checkIn as CheckIn).id;
 };
 
-const list = (record: EngineRecord, botId?: string): CheckIn[] =>
-  (record.read("checkins.list", botId === undefined ? {} : { botId }) as { value: CheckIn[] })
-    .value;
-const checkIn = (record: EngineRecord, id: string): CheckIn | undefined =>
-  list(record).find((one) => one.id === id);
-const runs = (record: EngineRecord, checkInId: string): CheckInRun[] =>
-  (record.read("checkin.runs", { checkInId }) as { value: { runs: CheckInRun[] } }).value.runs;
+type Page<T> = { next: { at: number; id: string } | null } & T;
+const read = (record: EngineRecord, kind: string, payload: Record<string, unknown>) =>
+  record.readers()[kind]?.(payload);
+const page = <T>(record: EngineRecord, kind: string, payload: Record<string, unknown>): T => {
+  const answer = read(record, kind, payload);
+  if (answer === undefined || !("value" in answer)) throw new Error(JSON.stringify(answer));
+  return answer.value as T;
+};
+/** Every check-in, page after page. */
+function list(record: EngineRecord, botId?: string): ListedCheckIn[] {
+  const all: ListedCheckIn[] = [];
+  let after = null;
+  do {
+    const one: Page<{ checkIns: ListedCheckIn[] }> = page(record, "checkins.list", {
+      ...(botId === undefined ? {} : { botId }),
+      ...(after === null ? {} : { after }),
+    });
+    all.push(...one.checkIns);
+    after = one.next;
+  } while (after !== null);
+  return all;
+}
+const checkIn = (record: EngineRecord, id: string): CheckIn | undefined => {
+  const answer = read(record, "checkin.get", { checkInId: id });
+  return answer !== undefined && "value" in answer ? (answer.value as CheckIn) : undefined;
+};
+/** Every run of the check-in, newest first, page after page. */
+function runs(record: EngineRecord, checkInId: string): CheckInRun[] {
+  const all: CheckInRun[] = [];
+  let after = null;
+  do {
+    const one: Page<{ runs: CheckInRun[] }> = page(record, "checkin.runs", {
+      checkInId,
+      limit: 200,
+      ...(after === null ? {} : { after }),
+    });
+    all.push(...one.runs);
+    after = one.next;
+  } while (after !== null);
+  return all;
+}
 
 /** Every message a check-in sent or left, in all tasks, oldest first. */
 function messagesOf(record: EngineRecord, checkInId: string): Message[] {
@@ -268,8 +294,8 @@ describe("check-ins", () => {
     expect(e.scheduler.tick()).toBe(0);
     e.command("checkin.enable", { checkInId: id });
     expect(checkIn(e.record, id)).toMatchObject({ enabled: true, nextRunAt: T0 + 6 * HOUR });
-    expect(e.record.shell().checkIns).toEqual([
-      { botId: "bot-1", enabled: 1, nextRunAt: T0 + 6 * HOUR },
+    expect(e.record.shell().bots).toMatchObject([
+      { id: "bot-1", checkIns: 1, nextCheckInAt: T0 + 6 * HOUR },
     ]);
   });
 
@@ -283,30 +309,37 @@ describe("check-ins", () => {
     expect(checkIn(e.record, id)).toMatchObject({ nextRunAt: T0 + HOUR, enabled: true });
   });
 
-  it("a removed bot's check-ins stop and come back as they were on restore; purged, they go", () => {
+  it("a removed bot's check-ins stop and come back on restore with a run from then; purged, they go", () => {
     const e = engine();
     const on = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
     const off = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { name: "Off" });
     e.command("checkin.disable", { checkInId: off });
-    e.command("test.bot", { botId: "bot-1", change: "removed" });
+    e.bot("remove");
     expect(checkIn(e.record, on)).toMatchObject({ enabled: false, pausedReason: "bot-removed" });
     e.clock.set(T0 + HOUR);
     expect(e.scheduler.tick()).toBe(0);
-    expect(e.record.shell().checkIns).toEqual([]);
+    expect(e.record.shell().bots).toMatchObject([{ checkIns: 0, nextCheckInAt: null }]);
 
-    e.command("test.bot", { botId: "bot-1", change: "restored" });
-    expect(checkIn(e.record, on)).toMatchObject({ enabled: true, pausedReason: null });
+    e.bot("restore");
+    expect(checkIn(e.record, on)).toMatchObject({
+      enabled: true,
+      pausedReason: null,
+      nextRunAt: T0 + 2 * HOUR,
+    });
     expect(checkIn(e.record, off)).toMatchObject({ enabled: false, pausedReason: "person" });
+    e.clock.set(T0 + 2 * HOUR);
     expect(e.scheduler.tick()).toBe(1);
     expect(sent(e.record, on)).toHaveLength(1);
 
-    e.command("test.bot", { botId: "bot-1", change: "purged" });
+    e.bot("purge");
     expect(list(e.record)).toEqual([]);
+    expect(read(e.record, "checkin.runs", { checkInId: on })).toEqual({
+      value: { runs: [], next: null },
+    });
   });
 
   it("refuses a check-in for a bot that is not ready", () => {
-    const ready = checkInDeciders((_state, botId) => botId === "bot-1");
-    const e = engine(recordPath(), { deciders: { ...BOT_CHANGES.deciders, ...ready } });
+    const e = engine();
     const refused = e.command("checkin.create", {
       botId: "bot-2",
       name: "Morning",
@@ -314,6 +347,46 @@ describe("check-ins", () => {
       schedule: { kind: "once", at: T0 + HOUR },
     });
     expect(refused.receipt).toMatchObject({ status: "refused", error: "That bot is not ready." });
-    create(e, { kind: "once", at: T0 + HOUR });
+    const id = create(e, { kind: "once", at: T0 + 2 * HOUR });
+    e.command("checkin.disable", { checkInId: id });
+    e.bot("remove");
+    const removed = e.command("checkin.enable", { checkInId: id });
+    expect(removed.receipt.error).toBe("That bot is not ready.");
+  });
+
+  it("a check-in's message leaves its task unread and the task keeps the check-in's name", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    await e.worker.drain();
+    const taskId = checkIn(e.record, id)?.taskId as string;
+    e.command("task.mark", { taskId, unread: true });
+    e.clock.set(T0 + 2 * HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    expect(e.record.snapshot(taskId).task).toMatchObject({ title: "Morning", unread: true });
+  });
+
+  it("a one-task check-in whose task was deleted or archived makes a new one", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    const fire = async (hour: number) => {
+      e.clock.set(T0 + hour * HOUR);
+      expect(e.scheduler.tick()).toBe(1);
+      await e.worker.drain();
+      return checkIn(e.record, id)?.taskId as string;
+    };
+    const first = await fire(1);
+    e.command("task.delete", { taskId: first });
+    const second = await fire(2);
+    expect(second).not.toBe(first);
+    e.command("task.archive", { taskId: second });
+    const { sequence: _, ...archived } = e.record.snapshot(second);
+    const third = await fire(3);
+    expect(third).not.toBe(second);
+    // The archived task is left as it was.
+    expect(e.record.snapshot(second)).toMatchObject(archived);
+    expect(archived.task?.archivedAt).not.toBeNull();
+    expect(sent(e.record, id).map((message) => message.taskId)).toEqual([third]);
   });
 });

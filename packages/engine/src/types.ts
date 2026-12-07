@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { BotView, ShellBot } from "./bots/record.ts";
 import type { BotCheckIns, CheckInView } from "./checkins/state.ts";
 
 export type Payload = Record<string, unknown>;
@@ -72,6 +73,12 @@ export interface Task {
   waitingFor: string | null;
   /** The agent's own id of the conversation, so the next turn resumes it. */
   agentSessionId: string | null;
+  /** Where the title came from: first-message, person or agent; null until it has one. */
+  titleSource: string | null;
+  pinned: boolean;
+  unread: boolean;
+  /** When it was archived; null while it is in the list. */
+  archivedAt: number | null;
   createdAt: number;
   updatedAt: number;
   lastSequence: number;
@@ -140,20 +147,26 @@ export interface AgentRequest {
 }
 
 /** What a decider may read. */
-export interface StateView extends CheckInView {
+export interface StateView extends BotView, CheckInView {
   task(id: string): Task | undefined;
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
   turn(id: string): Turn | undefined;
   /** The task's running turn, if it has one. */
   runningTurn(taskId: string): Turn | undefined;
+  /** The task's turns running or queued, oldest first. */
+  activeTurns(taskId: string): Turn[];
   turnOfMessage(messageId: string): Turn | undefined;
   request(turnId: string, id: string): AgentRequest | undefined;
+  /** The task's requests still open, oldest first. */
+  openRequests(taskId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
 }
 
-export type Decision = { events: NewEvent[]; effects: NewEffect[] } | { refused: string };
+export type Decision =
+  /** `made`: ids the decider chose itself, given back with those `newId` made. */
+  { events: NewEvent[]; effects: NewEffect[]; made?: string[] } | { refused: string };
 
 /** Pure: no I/O, no clock, no ids of its own. The time is the command's and ids come from `newId`. */
 export type Decider = (state: StateView, command: Command, newId: () => string) => Decision;
@@ -176,21 +189,36 @@ export interface Snapshot {
   turns: Turn[];
   items: WorkItem[];
   requests: AgentRequest[];
+  /** True when older messages were left out: `task.history` reads them. */
+  earlier: boolean;
 }
 
-/** The small state a client keeps whole: for now the tasks, newest first, without their messages. */
+/** A task as the list shows it. */
+export interface ShellTask extends Task {
+  /** When its last message was stored; null when it has none. */
+  lastMessageAt: number | null;
+  /** Its last message on one line, cut. */
+  preview: string;
+}
+
+/**
+ * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
+ * message first, without their messages; and the bots.
+ */
 export interface Shell {
   /** The last event sequence this state reflects. */
   sequence: number;
-  tasks: Task[];
-  /** For each bot with a check-in on: how many, and when the next is. */
-  checkIns: BotCheckIns[];
+  tasks: ShellTask[];
+  /** Each with how many check-ins it has on and when the next one is. */
+  bots: (ShellBot & BotCheckIns)[];
 }
 
 export interface FollowCursor {
   taskId: string;
   /** The last sequence the follower has. */
   after: number;
+  /** When a snapshot is sent, only the newest this many messages are in it. */
+  limit?: number;
 }
 
 /** Answers one read kind from the state rows. */

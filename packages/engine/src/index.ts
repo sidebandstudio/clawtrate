@@ -1,6 +1,6 @@
 export { openRecord, EngineRecord, type EventListener, type RecordOptions } from "./record.ts";
 export { RecordTooNewError, SCHEMA_VERSION } from "./schema.ts";
-export { EVENT_RETENTION_MS, FOLLOW_MAX_BYTES, FOLLOW_MAX_EVENTS } from "./log.ts";
+export { EVENT_RETENTION_MS, FOLLOW_MAX_BYTES, FOLLOW_MAX_EVENTS, FOLLOW_PAGE } from "./log.ts";
 export { MAX_ATTEMPTS, RETRY_BASE_MS } from "./effects.ts";
 export {
   ERROR_RETRY_MS,
@@ -17,15 +17,14 @@ export type * from "./types.ts";
 export {
   startEngineServer,
   CLOSE_GRACE_MS,
-  FAILED_HELLO_WINDOW_MS,
   HELLO_DEADLINE_MS,
-  LOCKOUT_MS,
+  MAX_ANSWER_BYTES,
   MAX_BUFFERED_BYTES,
-  MAX_FAILED_HELLOS,
   MAX_HELLO_BYTES,
   MAX_LIVE_BUFFERED_BYTES,
   MAX_PENDING_SOCKETS,
   MIN_SECRET_CHARS,
+  MIN_SECRET_DISTINCT_CHARS,
   type EngineServer,
   type EngineServerOptions,
   type ServerClock,
@@ -34,7 +33,6 @@ export {
   decodeClientFrame,
   ENGINE_PROTOCOL,
   MalformedFrameError,
-  MAX_ANSWER_BYTES,
   MAX_CLIENT_FRAME_BYTES,
   type ClientFrame,
   type RefusedReason,
@@ -42,7 +40,15 @@ export {
   type ServerFrame,
   type StreamName,
 } from "./wire/protocol.ts";
-export { COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
+export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
+export { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/commands.ts";
+export {
+  DEFAULT_PAGE,
+  EXCERPT_CHARS,
+  MAX_PAGE,
+  PREVIEW_MAX_CHARS,
+  SEARCH_SCAN_ROWS,
+} from "./tasks/state.ts";
 export {
   createTurnRunner,
   FRESH_CONVERSATION_LINE,
@@ -56,4 +62,19 @@ export {
 export { DECLINE, RESTARTED_LINE } from "./turns/commands.ts";
 export { Live, type LiveListener, type LivePiece } from "./turns/live.ts";
 export * from "./bots/index.ts";
+export {
+  JOB_MAX_BYTES,
+  type BotFailure,
+  type BotRow,
+  type BotStatus,
+  type ShellBot,
+} from "./bots/record.ts";
+export {
+  botCallers,
+  botEffectHandlers,
+  botReaders,
+  checkBots,
+  createBotResolver,
+  type DirectRequest,
+} from "./bots/work.ts";
 export * from "./checkins/index.ts";

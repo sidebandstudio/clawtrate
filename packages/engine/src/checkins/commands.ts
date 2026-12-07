@@ -11,11 +11,13 @@ import type {
 import { nextRun, parseSchedule, slotToFire, type Schedule } from "./schedule.ts";
 import type { CheckIn, CheckInRun, CheckInTarget, RunStatus } from "./state.ts";
 
-/** Whether a bot can be given check-ins and their runs. */
-export type BotReady = (state: StateView, botId: string) => boolean;
+/** A check-in's name is at most this many characters. */
+export const CHECKIN_NAME_MAX_CHARS = 80;
+/** A check-in's text is at most this many bytes. */
+export const CHECKIN_TEXT_MAX_BYTES = 64 * 1024;
 
-/** Until bots are in the record, any bot a task can be made for. */
-export const ANY_BOT: BotReady = (_state, botId) => botId !== "";
+/** Whether a bot can be given check-ins and their runs. */
+const ready = (state: StateView, botId: string): boolean => state.bot(botId)?.status === "ready";
 
 const NOTHING: Decision = { events: [], effects: [] };
 const TARGETS: readonly CheckInTarget[] = ["new-task", "one-task"];
@@ -57,7 +59,6 @@ export function missedLine(checkIn: CheckIn, slot: number): string {
  */
 function run(
   state: StateView,
-  ready: BotReady,
   checkIn: CheckIn,
   slot: number | null,
   due: number,
@@ -73,7 +74,9 @@ function run(
     : slot === null
       ? (state.lastRunWithTask(checkIn.id)?.taskId ?? null)
       : null;
-  let taskId = reuse !== null && state.task(reuse) !== undefined ? reuse : null;
+  // A task deleted or archived since is left as it is; the run makes a new one.
+  const open = reuse === null ? undefined : state.task(reuse);
+  let taskId = open !== undefined && open.archivedAt === null ? open.id : null;
   const task = (): string => {
     if (taskId !== null) return taskId;
     const made = newId();
@@ -137,6 +140,12 @@ function fieldsOf(
     const value = text(payload, key);
     if (value === undefined)
       return key === "name" ? "A check-in needs a name." : "A check-in needs text.";
+    if (key === "name" && [...value].length > CHECKIN_NAME_MAX_CHARS) {
+      return "That name is too long.";
+    }
+    if (key === "text" && Buffer.byteLength(value) > CHECKIN_TEXT_MAX_BYTES) {
+      return "That text is too long.";
+    }
     out[key] = value;
   }
   if ("schedule" in payload || !partial) {
@@ -164,100 +173,122 @@ function checkInOf(state: StateView, command: Command): CheckIn | undefined {
 
 const GONE = { refused: "That check-in does not exist." };
 
-/** The check-in commands, with the rule that says which bots are ready. */
-export function checkInDeciders(ready: BotReady = ANY_BOT): Record<string, Decider> {
-  return {
-    "checkin.create"(state, command, newId) {
-      const { payload, at } = command;
-      const botId = text(payload, "botId");
-      if (botId === undefined || !ready(state, botId)) return { refused: NOT_READY };
-      const fields = fieldsOf(payload, false);
-      if (typeof fields === "string") return { refused: fields };
-      const sourceId = text(payload, "source") ?? null;
-      // Importing the same schedule again makes nothing.
-      if (sourceId !== null && state.checkInOfSource(sourceId) !== undefined) return NOTHING;
-      const schedule = fields.schedule as Schedule;
-      // An imported schedule never fires until a person turns it on.
-      const imported = sourceId !== null;
-      const next = imported ? null : firstRun(schedule, at);
+/** The next run of a check-in that has just fired at `due`: none left for a `once`. */
+const afterFiring = (checkIn: CheckIn, at: number): number | null =>
+  checkIn.schedule.kind === "once" ? null : nextRun(checkIn.schedule, at);
+
+/** The check-in commands. */
+export const CHECKIN_DECIDERS: Record<string, Decider> = {
+  "checkin.create"(state, command, newId) {
+    const { payload, at } = command;
+    const botId = text(payload, "botId");
+    if (botId === undefined || !ready(state, botId)) return { refused: NOT_READY };
+    const fields = fieldsOf(payload, false);
+    if (typeof fields === "string") return { refused: fields };
+    const sourceId = text(payload, "source") ?? null;
+    // Importing the same schedule again makes nothing.
+    if (sourceId !== null && state.checkInOfSource(sourceId) !== undefined) return NOTHING;
+    const schedule = fields.schedule as Schedule;
+    // An imported schedule never fires until a person turns it on.
+    const imported = sourceId !== null;
+    const next = imported ? null : firstRun(schedule, at);
+    if (typeof next === "string") return { refused: next };
+    const checkIn = {
+      ...fields,
+      id: newId(),
+      botId,
+      enabled: !imported,
+      pausedReason: imported ? "imported" : null,
+      nextRunAt: next,
+      madeBy: imported ? "import" : payload.madeBy === "bot" ? "bot" : "person",
+      sourceId,
+    };
+    return { events: [{ kind: "checkin.created", payload: { checkIn } }], effects: [] };
+  },
+
+  /** Changes only the fields given. */
+  "checkin.update"(state, command) {
+    const checkIn = checkInOf(state, command);
+    if (checkIn === undefined) return GONE;
+    const given = fieldsOf(command.payload, true);
+    if (typeof given === "string") return { refused: given };
+    if (Object.keys(given).length === 0) return NOTHING;
+    const fields: Payload = { ...given };
+    if (given.schedule !== undefined && checkIn.enabled) {
+      const next = firstRun(given.schedule, command.at);
       if (typeof next === "string") return { refused: next };
-      const checkIn = {
-        ...fields,
-        id: newId(),
-        botId,
-        enabled: !imported,
-        pausedReason: imported ? "imported" : null,
-        nextRunAt: next,
-        madeBy: imported ? "import" : payload.madeBy === "bot" ? "bot" : "person",
-        sourceId,
-      };
-      return { events: [{ kind: "checkin.created", payload: { checkIn } }], effects: [] };
-    },
+      fields.nextRunAt = next;
+    }
+    return { events: [changed(checkIn, fields)], effects: [] };
+  },
 
-    /** Changes only the fields given. */
-    "checkin.update"(state, command) {
-      const checkIn = checkInOf(state, command);
-      if (checkIn === undefined) return GONE;
-      const given = fieldsOf(command.payload, true);
-      if (typeof given === "string") return { refused: given };
-      if (Object.keys(given).length === 0) return NOTHING;
-      const fields: Payload = { ...given };
-      if (given.schedule !== undefined && checkIn.enabled) {
-        const next = firstRun(given.schedule, command.at);
-        if (typeof next === "string") return { refused: next };
-        fields.nextRunAt = next;
-      }
-      return { events: [changed(checkIn, fields)], effects: [] };
-    },
+  "checkin.enable"(state, command) {
+    const checkIn = checkInOf(state, command);
+    if (checkIn === undefined) return GONE;
+    if (checkIn.enabled) return NOTHING;
+    if (!ready(state, checkIn.botId)) return { refused: NOT_READY };
+    const { schedule } = checkIn;
+    if (schedule.kind === "once" && state.ranAt(checkIn.id, schedule.at)) {
+      return { refused: "It has already run at that time." };
+    }
+    const next = firstRun(checkIn.schedule, command.at);
+    if (typeof next === "string") return { refused: next };
+    const fields = { enabled: true, pausedReason: null, nextRunAt: next };
+    return { events: [changed(checkIn, fields)], effects: [] };
+  },
 
-    "checkin.enable"(state, command) {
-      const checkIn = checkInOf(state, command);
-      if (checkIn === undefined) return GONE;
-      if (checkIn.enabled) return NOTHING;
-      if (!ready(state, checkIn.botId)) return { refused: NOT_READY };
-      const next = firstRun(checkIn.schedule, command.at);
-      if (typeof next === "string") return { refused: next };
-      const fields = { enabled: true, pausedReason: null, nextRunAt: next };
-      return { events: [changed(checkIn, fields)], effects: [] };
-    },
+  "checkin.disable"(state, command) {
+    const checkIn = checkInOf(state, command);
+    if (checkIn === undefined) return GONE;
+    if (!checkIn.enabled) return NOTHING;
+    const fields = { enabled: false, pausedReason: "person", nextRunAt: null };
+    return { events: [changed(checkIn, fields)], effects: [] };
+  },
 
-    "checkin.disable"(state, command) {
-      const checkIn = checkInOf(state, command);
-      if (checkIn === undefined) return GONE;
-      if (!checkIn.enabled) return NOTHING;
-      const fields = { enabled: false, pausedReason: "person", nextRunAt: null };
-      return { events: [changed(checkIn, fields)], effects: [] };
-    },
+  "checkin.remove"(state, command) {
+    const checkIn = checkInOf(state, command);
+    if (checkIn === undefined) return GONE;
+    return {
+      events: [{ kind: "checkin.removed", payload: { checkInId: checkIn.id } }],
+      effects: [],
+    };
+  },
 
-    "checkin.remove"(state, command) {
-      const checkIn = checkInOf(state, command);
-      if (checkIn === undefined) return GONE;
-      return {
-        events: [{ kind: "checkin.removed", payload: { checkInId: checkIn.id } }],
-        effects: [],
-      };
-    },
+  /** Runs it now, once, and leaves its schedule where it was. */
+  "checkin.run"(state, command, newId) {
+    const checkIn = checkInOf(state, command);
+    if (checkIn === undefined) return GONE;
+    if (!ready(state, checkIn.botId)) return { refused: NOT_READY };
+    return run(state, checkIn, command.at, command.at, newId);
+  },
 
-    /** Runs it now, once, and leaves its schedule where it was. */
-    "checkin.run"(state, command, newId) {
-      const checkIn = checkInOf(state, command);
-      if (checkIn === undefined) return GONE;
-      if (!ready(state, checkIn.botId)) return { refused: NOT_READY };
-      return run(state, ready, checkIn, command.at, command.at, newId);
-    },
+  /**
+   * The scheduler's: a run that is due. Its command id is made from the check-in and the slot, so
+   * the same run is decided once; a slot the schedule has moved past does nothing.
+   */
+  "checkin.fire"(state, command, newId) {
+    const checkIn = checkInOf(state, command);
+    const due = command.payload.slot;
+    if (checkIn === undefined || !checkIn.enabled || typeof due !== "number") return NOTHING;
+    if (checkIn.nextRunAt !== due) return NOTHING;
+    // A `once` fires at its own time and no other.
+    const { schedule } = checkIn;
+    if (schedule.kind === "once" && due !== schedule.at) return NOTHING;
+    const slot = slotToFire(schedule, due, command.at);
+    return run(state, checkIn, slot, due, newId, afterFiring(checkIn, command.at));
+  },
 
-    /**
-     * The scheduler's: a run that is due. Its command id is made from the check-in and the slot, so
-     * the same run is decided once; a slot the schedule has moved past does nothing.
-     */
-    "checkin.fire"(state, command, newId) {
-      const checkIn = checkInOf(state, command);
-      const due = command.payload.slot;
-      if (checkIn === undefined || !checkIn.enabled || typeof due !== "number") return NOTHING;
-      if (checkIn.nextRunAt !== due) return NOTHING;
-      const slot = slotToFire(checkIn.schedule, due, command.at);
-      const next = nextRun(checkIn.schedule, command.at);
-      return run(state, ready, checkIn, slot, due, newId, next);
-    },
-  };
-}
+  /**
+   * The scheduler's, when a slot it fires was already decided: the schedule moves past that slot
+   * without a run, so one slot that comes back can never hold a check-in still.
+   */
+  "checkin.advance"(state, command) {
+    const checkIn = checkInOf(state, command);
+    const slot = command.payload.slot;
+    if (checkIn === undefined || !checkIn.enabled || typeof slot !== "number") return NOTHING;
+    if (checkIn.nextRunAt !== slot) return NOTHING;
+    const next = afterFiring(checkIn, Math.max(slot, command.at));
+    const fields = next === null ? { nextRunAt: null, enabled: false } : { nextRunAt: next };
+    return { events: [changed(checkIn, fields)], effects: [] };
+  },
+};

@@ -50,7 +50,7 @@ describe("check-ins on the wire", () => {
       t: "answer",
       id: "r1",
       ok: true,
-      value: [{ id: checkInId, name: "Morning", enabled: true }],
+      value: { checkIns: [{ id: checkInId, name: "Morning", enabled: true }], next: null },
     });
     // Running one now is operating it.
     operator.send({ t: "command", id: "c3", kind: "checkin.run", payload: { checkInId } });
@@ -59,9 +59,10 @@ describe("check-ins on the wire", () => {
     expect(await operator.next()).toMatchObject({
       t: "answer",
       ok: true,
-      value: { runs: [{ status: "sent" }], more: false },
+      value: { runs: [{ status: "sent" }], next: null },
     });
-    operator.send({ t: "read", id: "r3", kind: "checkins.due", payload: {} });
+    // The scheduler's own read is not open to a client.
+    operator.send({ t: "read", id: "r3", kind: "checkins.due", payload: { now: 0 } });
     expect(await operator.next()).toEqual({
       t: "answer",
       id: "r3",
