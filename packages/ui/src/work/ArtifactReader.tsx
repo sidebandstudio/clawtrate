@@ -518,6 +518,7 @@ export function ArtifactReader({
       page: paged ? page + 1 : null,
       chip: now && now.taskKey === taskKey ? now.chip : true,
       file: {
+        key: `${file.messageId ?? ""}:${file.artifactId ?? ""}:${file.name}`,
         name: file.name,
         type: file.mimeType ?? "application/octet-stream",
         bytes: content.data.byteLength,

@@ -76,6 +76,7 @@ import {
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
 import {
   askAboutFile,
+  currentReadingAsk,
   dropReadingChip,
   pageChip,
   pagedText,
@@ -618,10 +619,33 @@ export function Composer({
       const sentKeys = sent.map(({ link }) => link.key);
       const linkedWords = withThreadLinks(words, sent);
       const composed = composedText(chips, send.quotes, linkedWords);
+      // What is sent leaves the field now, before any wait: anything typed or added while the
+      // reading view's file is handed over stays for the next message. A send that doesn't go
+      // puts what it took back in front of it.
+      const taken = files;
+      setText("");
+      setFiles([]);
+      setTokens([]);
+      setTaskKeys((current) => current.filter((key) => !sentKeys.includes(key)));
+      setPicker(null);
+      const putBack = () => {
+        setTextState((current) => {
+          const back = current.trim() ? `${words}\n${current}` : words;
+          writeDraft(draftKey, back);
+          return back;
+        });
+        setFiles((current) => [...taken, ...current]);
+        setTokens((current) => [...chips, ...current]);
+        setTaskKeys((current) => [
+          ...sentKeys,
+          ...current.filter((key) => !sentKeys.includes(key)),
+        ]);
+      };
       // Over the reading view: the file goes with it, as a chosen file does, and its page first.
       const asking = how === "new-task" ? null : reading;
       const asked = asking ? await asking.attach().catch(() => null) : null;
       if (asking && !asked) {
+        putBack();
         submitting.current = false;
         send.settle(false);
         onNotice({
@@ -634,16 +658,10 @@ export function Composer({
         asking?.chip && asking.page !== null
           ? pagedText(composed, pageChip(asking.page), leadingCommand(chips, linkedWords, rows))
           : composed;
-      const taken = files;
       const attachmentIds = [
         ...taken.flatMap((file) => (file.info ? [file.info.id] : [])),
         ...(asked ? [asked.id] : []),
       ];
-      setText("");
-      setFiles([]);
-      setTokens([]);
-      setTaskKeys((current) => current.filter((key) => !sentKeys.includes(key)));
-      setPicker(null);
       try {
         if (how === "new-task") {
           const { key } = await bridge.invoke({
@@ -665,8 +683,15 @@ export function Composer({
           attachmentIds,
         });
         // The reading view gives way to this conversation, at its latest message, where the reply
-        // comes, with the composer's focus there.
-        if (asking) {
+        // comes, with the composer's focus there: the view it was asked from, only while that
+        // file is still the one open. A step to another file meanwhile keeps that one.
+        const open = currentReadingAsk();
+        if (
+          asking &&
+          open?.taskKey === asking.taskKey &&
+          open.gatewayId === asking.gatewayId &&
+          open.file.key === asking.file.key
+        ) {
           readingSent(taskKey);
           asking.onSent();
         }
@@ -674,17 +699,7 @@ export function Composer({
         if (view.mode === "hold") onAnnounce("Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Queued");
       } catch (error) {
-        setTextState((current) => {
-          const back = current.trim() ? `${words}\n${current}` : words;
-          writeDraft(draftKey, back);
-          return back;
-        });
-        setFiles((current) => [...taken, ...current]);
-        setTokens((current) => [...chips, ...current]);
-        setTaskKeys((current) => [
-          ...sentKeys,
-          ...current.filter((key) => !sentKeys.includes(key)),
-        ]);
+        putBack();
         send.settle(false);
         onNotice({
           title: how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",

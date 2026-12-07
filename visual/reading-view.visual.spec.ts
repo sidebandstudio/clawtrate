@@ -313,6 +313,72 @@ test.describe("the reading view's rules", () => {
     await expect(page.locator(".composer-input")).toBeVisible();
   });
 
+  test("F-307: what is typed while the file is handed over stays in the field for the next message", async ({
+    page,
+  }) => {
+    await reading(page);
+    // The host holds the file until the check lets it go.
+    await page.evaluate(() => {
+      type Fixture = { attach: (file: unknown) => Promise<unknown> };
+      const host = window as unknown as { clawtrateFixture: Fixture; releaseAttach?: () => void };
+      const attach = host.clawtrateFixture.attach.bind(host.clawtrateFixture);
+      host.clawtrateFixture.attach = (file) =>
+        new Promise((resolve) => {
+          host.releaseAttach = () => resolve(attach(file));
+        });
+    });
+    await field(page).fill("What changed on this page?");
+    await page.keyboard.press("Enter");
+    // What was sent left the field at once; the next words go in while the file is handed over.
+    await expect(field(page)).toHaveValue("");
+    await field(page).fill("And on the next one?");
+    await page.evaluate(() => (window as unknown as { releaseAttach: () => void }).releaseAttach());
+    await expect.poll(() => sentOf(page, "sendMessage")).toHaveLength(1);
+    expect((await sentOf(page, "sendMessage"))[0]).toMatchObject({
+      text: "Page 1\n\nWhat changed on this page?",
+    });
+    await expect(bar(page)).toHaveCount(0);
+    await expect(page.locator(".composer-input")).toHaveValue("And on the next one?");
+  });
+
+  test("F-307: a question that lands after a step to another file leaves that file's view open", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write`, "dark");
+    const row = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("disk-report.md", { exact: true }) })
+      .locator(".bot-file-open");
+    await row.scrollIntoViewIfNeeded();
+    await row.click();
+    await expect(reader(page)).toHaveAttribute("data-state", "content");
+    await page.getByTestId("artifact-wide").click();
+    // The gateway's answer waits until the check lets it through.
+    await page.evaluate(() => {
+      type Fixture = { invoke: (command: { type: string }) => Promise<unknown> };
+      const host = window as unknown as { clawtrateFixture: Fixture; answerSend?: () => void };
+      const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+      host.clawtrateFixture.invoke = (command) =>
+        command.type === "sendMessage"
+          ? new Promise((resolve) => {
+              host.answerSend = () => resolve(invoke(command));
+            })
+          : invoke(command);
+    });
+    await field(page).fill("Is this report current?");
+    await page.keyboard.press("Enter");
+    await expect(field(page)).toHaveValue("");
+    await page.getByTestId("reading-pill").click();
+    await page.getByRole("menuitem", { name: /^Next file/ }).click();
+    await expect(page.getByTestId("reading-pill")).toHaveAttribute("title", "disk_sizes.py");
+    await page.evaluate(() => (window as unknown as { answerSend: () => void }).answerSend());
+    await expect.poll(() => sentOf(page, "sendMessage")).toHaveLength(1);
+    await expect(page.locator(".transcript").getByText("Is this report current?")).toHaveCount(1);
+    await expect(bar(page)).toBeVisible();
+    await expect(page.getByTestId("reading-pill")).toHaveAttribute("title", "disk_sizes.py");
+    await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+  });
+
   test("F-307: the page's line goes after a skill named first, and not at all with one of the gateway's own commands", async ({
     page,
   }) => {

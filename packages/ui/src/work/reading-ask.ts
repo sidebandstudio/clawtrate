@@ -14,8 +14,11 @@ export type ReadingAsk = {
   page: number | null;
   /** The page's chip, until the person removes it. */
   chip: boolean;
-  /** The file as the composer checks a chosen file against what a message may carry. */
-  file: { name: string; type: string; bytes: number };
+  /**
+   * The file: which it is (its message, artifact and name), and what the composer checks a chosen
+   * file against what a message may carry by.
+   */
+  file: { key: string; name: string; type: string; bytes: number };
   /** Hands the file to the host as the composer hands a chosen file: its attachment. */
   attach: () => Promise<AttachmentInfo>;
   /**
