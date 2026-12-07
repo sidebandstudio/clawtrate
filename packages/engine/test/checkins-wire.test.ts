@@ -1,0 +1,72 @@
+import { describe, expect, it, vi } from "vitest";
+import { ENGINE_PROTOCOL } from "../src/index.ts";
+import type * as Scopes from "../src/wire/scopes.ts";
+import { testRecord } from "./helpers.ts";
+import { connect, owner, serve, type Frame } from "./socket.ts";
+
+// A second credential that may read and operate but not manage.
+const OPERATOR = "operator-secret-7a2d-41c9-9e0b-6f3a";
+vi.mock("../src/wire/scopes.ts", async (actual) => {
+  const real = await actual<typeof Scopes>();
+  return {
+    ...real,
+    credentialScopes: (credential: string, ownerSecret: string) =>
+      credential === OPERATOR
+        ? ["read", "operate"]
+        : real.credentialScopes(credential, ownerSecret),
+  };
+});
+
+const CHECK_IN = {
+  botId: "bot-1",
+  name: "Morning",
+  text: "Plan the day.",
+  schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+};
+
+describe("check-ins on the wire", () => {
+  it("a caller without manage cannot make one; reads are answered and unknown ones refused", async () => {
+    const record = testRecord();
+    const { port } = await serve(record);
+    const operator = await connect(port);
+    operator.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: OPERATOR });
+    expect(await operator.next()).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
+    operator.send({ t: "command", id: "c1", kind: "checkin.create", payload: CHECK_IN });
+    expect(await operator.next()).toEqual({
+      t: "result",
+      id: "c1",
+      ok: false,
+      reason: "not allowed",
+    });
+
+    const person = await owner(port);
+    person.send({ t: "command", id: "c2", kind: "checkin.create", payload: CHECK_IN });
+    const made = (await person.next()) as Frame & { made: string[] };
+    expect(made).toMatchObject({ t: "result", ok: true });
+    const checkInId = made.made[0];
+
+    operator.send({ t: "read", id: "r1", kind: "checkins.list", payload: { botId: "bot-1" } });
+    expect(await operator.next()).toMatchObject({
+      t: "answer",
+      id: "r1",
+      ok: true,
+      value: [{ id: checkInId, name: "Morning", enabled: true }],
+    });
+    // Running one now is operating it.
+    operator.send({ t: "command", id: "c3", kind: "checkin.run", payload: { checkInId } });
+    expect(await operator.next()).toMatchObject({ t: "result", id: "c3", ok: true });
+    operator.send({ t: "read", id: "r2", kind: "checkin.runs", payload: { checkInId } });
+    expect(await operator.next()).toMatchObject({
+      t: "answer",
+      ok: true,
+      value: { runs: [{ status: "sent" }], more: false },
+    });
+    operator.send({ t: "read", id: "r3", kind: "checkins.due", payload: {} });
+    expect(await operator.next()).toEqual({
+      t: "answer",
+      id: "r3",
+      ok: false,
+      reason: "unknown read",
+    });
+  });
+});

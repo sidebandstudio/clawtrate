@@ -1,5 +1,13 @@
 import { sendToTask } from "../turns/commands.ts";
-import type { Command, Decider, Decision, NewEffect, NewEvent, Payload, StateView } from "../types.ts";
+import type {
+  Command,
+  Decider,
+  Decision,
+  NewEffect,
+  NewEvent,
+  Payload,
+  StateView,
+} from "../types.ts";
 import { nextRun, parseSchedule, slotToFire, type Schedule } from "./schedule.ts";
 import type { CheckIn, CheckInRun, CheckInTarget, RunStatus } from "./state.ts";
 
@@ -127,7 +135,8 @@ function fieldsOf(
   for (const key of ["name", "text"] as const) {
     if (!(key in payload) && partial) continue;
     const value = text(payload, key);
-    if (value === undefined) return key === "name" ? "A check-in needs a name." : "A check-in needs text.";
+    if (value === undefined)
+      return key === "name" ? "A check-in needs a name." : "A check-in needs text.";
     out[key] = value;
   }
   if ("schedule" in payload || !partial) {
@@ -223,7 +232,10 @@ export function checkInDeciders(ready: BotReady = ANY_BOT): Record<string, Decid
     "checkin.remove"(state, command) {
       const checkIn = checkInOf(state, command);
       if (checkIn === undefined) return GONE;
-      return { events: [{ kind: "checkin.removed", payload: { checkInId: checkIn.id } }], effects: [] };
+      return {
+        events: [{ kind: "checkin.removed", payload: { checkInId: checkIn.id } }],
+        effects: [],
+      };
     },
 
     /** Runs it now, once, and leaves its schedule where it was. */

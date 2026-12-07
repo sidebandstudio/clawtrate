@@ -62,7 +62,9 @@ export function nextRun(schedule: Schedule, after: number): number | null {
       return anchor + (Math.floor((after - anchor) / ms) + 1) * ms;
     }
     case "cron":
-      return cronOf(schedule.expression, schedule.timeZone).nextRun(new Date(after))?.getTime() ?? null;
+      return (
+        cronOf(schedule.expression, schedule.timeZone).nextRun(new Date(after))?.getTime() ?? null
+      );
   }
 }
 

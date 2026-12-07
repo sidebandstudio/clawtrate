@@ -273,7 +273,11 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const checkInId = text(payload, "checkInId");
     if (checkInId === undefined) return { refused: "Which check-in?" };
     const { limit = DEFAULT_RUNS_PAGE } = payload;
-    if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > MAX_RUNS_PAGE) {
+    if (
+      !Number.isSafeInteger(limit) ||
+      (limit as number) < 1 ||
+      (limit as number) > MAX_RUNS_PAGE
+    ) {
       return { refused: "Bad limit." };
     }
     const before = text(payload, "before");
