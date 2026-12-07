@@ -3,9 +3,17 @@
 // `models.authStatus` `providerCapabilities[].loginOptions[]` (read from a development gateway of
 // each, without its scripted plugin's provider), and what happens to one the app doesn't know.
 
-import { providerName, readMethods, type GatewayAccount } from "@clawtrate/core";
+import {
+  signInBilling,
+  providerName,
+  readKeyProviders,
+  readMethods,
+  SETUP_TOKEN_METHOD,
+  setupTokenMethods,
+  type GatewayAccount,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { FIRST_TILES, KNOWN_PROVIDERS, providerTiles } from "../src/bots/provider-tiles.ts";
+import { KNOWN_PROVIDERS, planFirst, providerTiles, tileLine } from "../src/bots/provider-tiles.ts";
 
 /** OpenClaw 2026.10.6's sign-ins, as its gateway sends them. */
 const OPENCLAW_2026_10_6 = [
@@ -203,6 +211,22 @@ const OPENCLAW_2026_11_10 = [
   },
 ];
 
+/**
+ * Anthropic, as both versions send it: a key, and no sign-in an app can start (its Claude plan
+ * sign-ins are declared without `credentialOnly`, so `models.authLogin` refuses them).
+ */
+const ANTHROPIC = { provider: "anthropic", apiKeySupported: true, quickApiKeySetup: true };
+
+const keysOf = (capabilities: unknown[]) =>
+  readKeyProviders({
+    profiles: [],
+    providers: [],
+    orders: {},
+    keyed: [],
+    capabilities: capabilities as Record<string, unknown>[],
+    unavailable: null,
+  });
+
 const account = (id: string): GatewayAccount => ({
   id,
   provider: id.split(":")[0]!,
@@ -216,8 +240,15 @@ const account = (id: string): GatewayAccount => ({
   logoutSupported: true,
 });
 
+const tilesOf = (capabilities: unknown[], accounts: GatewayAccount[] = []) =>
+  providerTiles(
+    readMethods(capabilities as Record<string, unknown>[]),
+    accounts,
+    keysOf(capabilities),
+  );
+
 const shape = (capabilities: unknown[], accounts: GatewayAccount[] = []) =>
-  providerTiles(readMethods(capabilities as Record<string, unknown>[]), accounts).map((tile) => ({
+  tilesOf(capabilities, accounts).map((tile) => ({
     name: tile.name,
     logo: tile.logo,
     methods: tile.methods.map(({ method, name }) => `${name} (${method.id})`),
@@ -284,13 +315,75 @@ describe("Connect an account: one tile per provider", () => {
     ).toEqual(offered.sort());
   });
 
-  it("shows the first few, most used first; the rest wait behind Show more", () => {
-    expect(FIRST_TILES).toBe(4);
-    expect(
-      shape(OPENCLAW_2026_11_10)
-        .slice(FIRST_TILES)
-        .map((tile) => tile.name),
-    ).toEqual(["MiniMax", "OpenCode Go"]);
+  it("puts the tiles of a plan's sign-in first, in the app's list's order; every other waits behind Show more", () => {
+    const split = (capabilities: unknown[]) => {
+      const methods = readMethods(capabilities as Record<string, unknown>[]);
+      const { first, rest } = planFirst(providerTiles(methods, [], keysOf(capabilities)));
+      return { first: first.map((tile) => tile.name), rest: rest.map((tile) => tile.name) };
+    };
+    // The gateway lists providers by id; the app's list sets the order whatever the gateway's.
+    const ultra = {
+      provider: "google",
+      loginOptions: [
+        { id: "google/google-ai-ultra", label: "AI Ultra", groupLabel: "Google", kind: "oauth" },
+      ],
+    };
+    const order = {
+      first: ["OpenAI", "Google", "GitHub Copilot", "xAI", "MiniMax", "OpenCode Go"],
+    };
+    expect(split([...OPENCLAW_2026_11_10, ultra, ANTHROPIC])).toMatchObject(order);
+    expect(split([ultra, ...[...OPENCLAW_2026_11_10].reverse(), ANTHROPIC])).toMatchObject(order);
+    // Behind Show more, in the order they have: Claude takes a key alone; OpenRouter's sign-in
+    // saves a key billed per token.
+    expect(split([...OPENCLAW_2026_11_10, ANTHROPIC]).rest).toEqual(["Claude", "OpenRouter"]);
+    // 2026.10.6 has no OpenCode Go sign-in: nothing the gateway doesn't offer is drawn.
+    expect(split(OPENCLAW_2026_10_6).first).not.toContain("OpenCode Go");
+    // A sign-in the list doesn't know, a plugin's own, waits behind Show more.
+    const plugin = {
+      provider: "nimbus",
+      loginOptions: [{ id: "nimbus/nimbus-device", label: "Nimbus", kind: "device-code" }],
+    };
+    expect(split([plugin, ...OPENCLAW_2026_11_10]).rest).toContain("Nimbus");
+  });
+
+  it("knows a sign-in only by its exact id and provider: a plan, per token, or nothing known", () => {
+    expect(signInBilling("openai", "openai/openai")).toBe("plan");
+    expect(signInBilling("openrouter", "openrouter/openrouter-oauth")).toBe("per-token");
+    // On the list, but under another provider than the gateway's.
+    expect(signInBilling("acme", "openai/openai")).toBe(null);
+    expect(signInBilling("acme", "openrouter/openrouter-oauth")).toBe(null);
+    for (const id of ["constructor", "__proto__", "toString", "hasOwnProperty"])
+      expect(signInBilling("openai", id), id).toBe(null);
+    // A typed key is never on the list, even with a listed id.
+    const methods = readMethods([
+      {
+        provider: "openai",
+        loginOptions: [{ id: "openai/openai", label: "Key", kind: "secret" }],
+      },
+    ]);
+    expect(methods.every((m) => m.billing === null)).toBe(true);
+  });
+
+  it("draws one grey line on a tile: Connected, else Billed per token where that is known, else none", () => {
+    const tiles = providerTiles(
+      readMethods([...OPENCLAW_2026_11_10, ANTHROPIC]),
+      [account("anthropic:work")],
+      keysOf([...OPENCLAW_2026_11_10, ANTHROPIC]),
+    );
+    const line = (name: string) => tileLine(tiles.find((tile) => tile.name === name)!);
+    // Connected says so and nothing else, a key-only tile too.
+    expect(line("Claude")).toBe("Connected");
+    expect(line("OpenRouter")).toBe("Billed per token");
+    expect(line("OpenAI")).toBe(null);
+    // A sign-in the list doesn't know is never labelled.
+    const plugin = providerTiles(
+      readMethods([
+        { provider: "nimbus", loginOptions: [{ id: "nimbus/x", label: "N", kind: "oauth" }] },
+      ]),
+      [],
+    );
+    expect(tileLine(plugin[0]!)).toBe(null);
+    expect(tileLine({ connected: false, perToken: true })).toBe("Billed per token");
   });
 
   it("says on a provider's tile that the gateway already has an account of it, whichever id it is kept under", () => {
@@ -304,7 +397,7 @@ describe("Connect an account: one tile per provider", () => {
     ]);
   });
 
-  it("marks OpenRouter, whose sign-in saves a key, as billed per token", () => {
+  it("calls a tile billed per token only where every sign-in of it is listed so, or it takes a key alone", () => {
     const tiles = providerTiles(readMethods(OPENCLAW_2026_10_6), []);
     expect(tiles.filter((tile) => tile.perToken).map((tile) => tile.name)).toEqual(["OpenRouter"]);
   });
@@ -335,9 +428,86 @@ describe("Connect an account: one tile per provider", () => {
     expect(tiles.flatMap((tile) => tile.methods.map((m) => m.method.id))).toEqual(["acme/device"]);
   });
 
-  it("names each provider as the rest of the app does", () => {
+  it("names each provider as the rest of the app does, and Anthropic's tile for Claude", () => {
     for (const entry of KNOWN_PROVIDERS)
-      for (const id of entry.providers) expect(providerName(id), id).toBe(entry.name);
+      for (const id of entry.providers)
+        expect(providerName(id), id).toBe(entry.key === "claude" ? "Anthropic" : entry.name);
+  });
+});
+
+describe("Claude", () => {
+  it("is second on both versions, after OpenAI, with its own logo", () => {
+    for (const version of [OPENCLAW_2026_10_6, OPENCLAW_2026_11_10]) {
+      const tiles = shape([...version, ANTHROPIC]);
+      expect(tiles.map((tile) => tile.name).slice(0, 3)).toEqual([
+        "OpenAI",
+        "Claude",
+        "GitHub Copilot",
+      ]);
+      expect(tiles[1]).toEqual({ name: "Claude", logo: "claude", methods: [] });
+    }
+  });
+
+  it("takes an Anthropic key on both versions, which offer no sign-in for it, and says it is billed per token", () => {
+    for (const version of [OPENCLAW_2026_10_6, OPENCLAW_2026_11_10]) {
+      const claude = tilesOf([...version, ANTHROPIC]).find((tile) => tile.key === "claude")!;
+      expect(claude.keyProvider).toBe("anthropic");
+      expect(claude.perToken).toBe(true);
+      expect(claude.connected).toBe(false);
+    }
+    const claude = tilesOf([ANTHROPIC], [account("anthropic:work")])[0]!;
+    expect(claude.connected).toBe(true);
+  });
+
+  it("is not shown when the gateway takes no Anthropic key and offers no sign-in for it", () => {
+    expect(shape(OPENCLAW_2026_10_6).map((tile) => tile.name)).not.toContain("Claude");
+  });
+
+  it("lists a sign-in the gateway offers for it first, and keeps the key beside it", () => {
+    const tiles = tilesOf([
+      {
+        ...ANTHROPIC,
+        loginOptions: [
+          {
+            id: "anthropic/claude-plan",
+            label: "Claude plan",
+            groupLabel: "Anthropic",
+            kind: "oauth",
+          },
+        ],
+      },
+    ]);
+    expect(tiles).toHaveLength(1);
+    expect(tiles[0]!.methods.map((m) => m.method.id)).toEqual(["anthropic/claude-plan"]);
+    expect(tiles[0]!.keyProvider).toBe("anthropic");
+    expect(tiles[0]!.perToken).toBe(false);
+  });
+
+  it("on both versions, with the gateway's setup sign-in, offers the plan's setup token first, then the key (#932)", () => {
+    for (const version of [OPENCLAW_2026_10_6, OPENCLAW_2026_11_10]) {
+      const capabilities = [...version, ANTHROPIC] as Record<string, unknown>[];
+      const methods = [...readMethods(capabilities), ...setupTokenMethods(capabilities, true)];
+      const claude = providerTiles(methods, [], keysOf(capabilities)).find(
+        (tile) => tile.key === "claude",
+      )!;
+      expect(claude.methods.map(({ method, name }) => `${name} (${method.id})`)).toEqual([
+        `Paste a setup token (${SETUP_TOKEN_METHOD})`,
+      ]);
+      expect(claude.keyProvider).toBe("anthropic");
+      expect(claude.perToken).toBe(false);
+      // Without the setup method in the hello, the key alone, as before.
+      const keyOnly = providerTiles(
+        [...readMethods(capabilities), ...setupTokenMethods(capabilities, false)],
+        [],
+        keysOf(capabilities),
+      ).find((tile) => tile.key === "claude")!;
+      expect(keyOnly.methods).toEqual([]);
+    }
+  });
+
+  it("is the only tile that a key alone brings: another provider's key stays in the API key path", () => {
+    const tiles = tilesOf([{ provider: "opencode-go", apiKeySupported: true }, ANTHROPIC]);
+    expect(tiles.map((tile) => tile.name)).toEqual(["Claude"]);
   });
 });
 

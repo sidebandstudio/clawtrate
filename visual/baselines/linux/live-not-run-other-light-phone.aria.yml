@@ -67,8 +67,10 @@
     - alert:
       - paragraph: The gateway couldn't run this message
       - button "Dismiss this error"
-      - paragraph: "The gateway said: The session is being moved to another machine. Try again in a minute."
+      - paragraph: The gateway's reason is under Details.
       - button "Try again"
+      - button "Get help"
+      - button "Details"
     - status
   - button "Attach files"
   - textbox "Message Otto"

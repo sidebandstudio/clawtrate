@@ -1,37 +1,52 @@
-import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { test } from "@playwright/test";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { test, type Page } from "@playwright/test";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+
+const PIP = "bot=pip&task=agent:pip:week";
+
+async function openMemory(page: Page, bot: string, access: "read" | "admin") {
+  await openFixture(page, `scene=main&${bot}&panel=open&tab=settings&access=${access}`);
+  await page.getByRole("button", { name: "Memory", exact: true }).click();
+  return page.getByTestId("memory-page");
+}
 
 for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
   test.describe(size.name, () => {
-    test.use(contextFor(size, "light"));
+    test.use(contextFor(size));
 
-    test("F-211: a bot's memory shows where text is stored and what loads", async ({ page }) => {
-      await openFixture(
-        page,
-        `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=read`,
-        "light",
-      );
-      await page.getByRole("button", { name: "Memory", exact: true }).click();
-      const memory = page.getByTestId("memory-page");
-      await expect(memory.getByText("Run the checks before opening a pull request.")).toBeVisible();
-      await expect(memory.getByText(/MEMORY.md · Otto only/).first()).toBeVisible();
+    test("F-211: a bot's memory is what it knows about you and what it remembers", async ({
+      page,
+    }) => {
+      const memory = await openMemory(page, OTTO_DISK, "admin");
       await expect(
-        memory.getByText(/Who saved this revision isn't recorded/).first(),
+        memory.getByRole("heading", { name: "What Otto knows about you" }),
       ).toBeVisible();
+      await expect(memory.getByRole("heading", { name: "What Otto remembers" })).toBeVisible();
+      await expect(memory.getByText("Run the checks before opening a pull request.")).toBeVisible();
+      await expect(memory.getByText(/\.md\b/)).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-items-${size.name}.png`);
+    });
+
+    test("F-211: a file holding only its template shows nothing saved yet", async ({ page }) => {
+      const memory = await openMemory(page, PIP, "admin");
+      await expect(memory.getByText("Nothing saved yet.")).toHaveCount(2);
+      await expect(memory.getByText(/User Model|directive/)).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-empty-${size.name}.png`);
+    });
+
+    test("F-211: a connection that only reads sees the items and no controls", async ({ page }) => {
+      const memory = await openMemory(page, OTTO_DISK, "read");
+      await expect(memory.getByText("Run the checks before opening a pull request.")).toBeVisible();
       await expect(memory.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+      await expect(memory.getByRole("button", { name: /^Add/ })).toHaveCount(0);
+      await expect(memory.getByRole("button", { name: /access/ })).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`memory-read-${size.name}.png`);
     });
 
     test("F-212: an admin can edit a stored memory item", async ({ page }) => {
-      await openFixture(
-        page,
-        `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=admin`,
-        "light",
-      );
-      await page.getByRole("button", { name: "Memory", exact: true }).click();
-      const memory = page.getByTestId("memory-page");
+      const memory = await openMemory(page, OTTO_DISK, "admin");
       const original = "Run the checks before opening a pull request.";
       await memory
         .getByRole("listitem")
@@ -48,6 +63,9 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(
         memory.getByText("Run the checks before merging a pull request.", { exact: true }),
       ).toBeVisible();
+      await expect(
+        memory.getByText("Keep meeting notes in Markdown.", { exact: true }),
+      ).toBeVisible();
     });
   });
 }
@@ -55,10 +73,8 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
 test("F-211: replacing the gateway at the same address closes its note and reloads memory", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=admin`, "light");
-  await page.getByRole("button", { name: "Memory", exact: true }).click();
-  const memory = page.getByTestId("memory-page");
-  const note = memory.getByRole("button", { name: "memory/meeting-notes.md" });
+  const memory = await openMemory(page, OTTO_DISK, "admin");
+  const note = memory.getByRole("button", { name: /^Saved / });
   await note.click();
   const text = memory.getByText("Discuss the next release at the weekly meeting.");
   await expect(text).toBeVisible();
@@ -83,41 +99,18 @@ test("F-211: replacing the gateway at the same address closes its note and reloa
   expect(listReads).toBeGreaterThan(1);
 });
 
-test("F-212: the memory page says admin access was granted when the reconnect that brings it reads the gateway's identity again", async ({
-  page,
-}) => {
-  await page.clock.install({ time: NOW });
-  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=read`, "light");
-  // Paused, so the granted bar cannot time out before the check reads it, however slow the page.
-  await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
-  await page.getByRole("button", { name: "Memory", exact: true }).click();
-  const memory = page.getByTestId("memory-page");
-  const bar = memory.getByTestId("admin-bar");
-  await memory.getByRole("button", { name: "Request admin access" }).click();
-  await expect(bar).toContainText("Asking the gateway");
-
-  type Fixture = {
-    clawtrateFixture: {
-      getState(): ClawtrateState;
-      setState(change: (state: ClawtrateState) => ClawtrateState): void;
-    };
-  };
-  const { gatewayId, upgrade } = await page.evaluate(
-    () => (window as unknown as Fixture).clawtrateFixture.getState().connection,
+test.describe("empty memory", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "1440")!,
+      "dark",
+    ),
   );
-  const patch = (change: Partial<ClawtrateState["connection"]>) =>
-    page.evaluate((change) => {
-      (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
-        ...state,
-        connection: { ...state.connection, ...change },
-      }));
-    }, change);
-  // The client's order on a grant: the approval, then the reconnect's hello with admin while the
-  // gateway's id is cleared, then the identity read, each its own snapshot.
-  await patch({ upgrade: { ...upgrade, status: "approved" } });
-  await expect(bar).toContainText("Approved.");
-  await patch({ scopes: upgrade.scopes, canAdmin: true, gatewayId: null });
-  await expect(memory.getByRole("button", { name: "Edit", exact: true }).first()).toBeVisible();
-  await patch({ gatewayId });
-  await expect(bar).toContainText("Admin access granted.");
+  test("an empty part is one card row: nothing saved yet, and its Add", async ({ page }) => {
+    const memory = await openMemory(page, PIP, "admin");
+    const empty = memory.locator(".m-empty");
+    await expect(empty).toHaveCount(2);
+    await expect(empty.first()).toContainText("Nothing saved yet.");
+    await expect(empty.first().getByRole("button", { name: /^Add/ })).toBeVisible();
+  });
 });

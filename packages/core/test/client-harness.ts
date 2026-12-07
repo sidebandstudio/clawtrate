@@ -30,7 +30,11 @@ export const stampOn = (
   gatewayId,
   target: typeof from === "number" ? from : from.state.connection.target,
 });
-export const FAST: ClientOptions = { reconnect: { initialMs: 20, maxMs: 40 }, readAgainMs: 5 };
+export const FAST: ClientOptions = {
+  reconnect: { initialMs: 20, maxMs: 40 },
+  readAgainMs: 5,
+  supersededMs: 5,
+};
 /** Tries once and then not again for longer than any test runs. */
 export const ONCE: ClientOptions = { reconnect: { initialMs: 600_000, maxMs: 600_000 } };
 
@@ -52,6 +56,13 @@ export function grantingGateway(): FakeGateway {
   return gateway;
 }
 
+/** A granting gateway that says who it is, as every real one does: a file send waits for that. */
+export function identifiedGateway(deviceId = "gateway"): FakeGateway {
+  const gateway = grantingGateway();
+  gateway.handlers["gateway.identity.get"] = () => ({ deviceId });
+  return gateway;
+}
+
 export async function openTask(
   options: {
     gateway?: FakeGateway;
@@ -62,6 +73,8 @@ export async function openTask(
   } = {},
 ) {
   const gateway = options.gateway ?? grantingGateway();
+  // A waiting message goes only to the gateway that names itself as the one it was written for.
+  gateway.handlers["gateway.identity.get"] ??= () => ({ deviceId: "gateway-test" });
   const held = options.held ?? INTERACTIVE_SCOPES;
   const storage =
     options.storage ??

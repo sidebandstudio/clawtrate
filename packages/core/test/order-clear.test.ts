@@ -6,7 +6,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { ClawtrateClient, CONNECTION_CHANGED } from "../src/client.ts";
-import { AccountsEngine, type AccountsContext } from "../src/accounts-engine.ts";
+import {
+  ACCOUNTS_CONFIG_CHANGED,
+  AccountsEngine,
+  type AccountsContext,
+} from "../src/accounts-engine.ts";
 import {
   accountWord,
   clearShown,
@@ -15,11 +19,13 @@ import {
   ORDER_CLEAR_WAIT_MS,
   providerNotListed,
   unconfirmedOrder,
+  UNLOCK_NEWER_READ_WAIT_MS,
   type AccountsState,
   type BotBinding,
   type OrderClear,
 } from "../src/accounts.ts";
 import { ADMIN_SCOPES, READ_SCOPES } from "../src/scopes.ts";
+import { MAX_BOTS } from "../src/state-bounds.ts";
 import { gatewayStamp } from "../src/types.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 import { FAST, URL_A, URL_B } from "./client-harness.ts";
@@ -39,6 +45,23 @@ function fixedClock(): () => void {
 }
 
 const otto = (state: AccountsState) => state.bindings.find((each) => each.botId === "otto")!;
+/** On the gateway, Otto's model and stored orders change, in a new revision of its config. */
+function moveOtto(fake: AccountsGateway, primary: string, orders: Record<string, string[]>) {
+  const entries = (fake.config.agents as { entries: Record<string, { model: unknown }> }).entries;
+  entries.otto!.model = { primary, fallbacks: [] };
+  fake.orders.otto = orders;
+  fake.revision += 1;
+}
+/** Every bot whose status the gateway is asked for, in the order asked. */
+function statusesOf(fake: AccountsGateway): string[] {
+  const asked: string[] = [];
+  const status = fake.gateway.handlers["models.authStatus"]!;
+  fake.gateway.handlers["models.authStatus"] = (params) => {
+    asked.push((params as { agentId: string }).agentId);
+    return status(params);
+  };
+  return asked;
+}
 /** What the page's line says now: its status, or null when it shows nothing. */
 const shown = (clear: OrderClear, binding: BotBinding) =>
   clearShown(clear, binding)?.status ?? null;
@@ -1158,23 +1181,19 @@ describe("F-592: never clear what the person didn't confirm", () => {
     client.stop();
   });
 
-  it("a newer load reads Home for Otto but fails for Pip, so Otto's reading is dropped: nothing is sent", async () => {
+  it("a newer load reads Home for Otto but fails for Pip: Otto shows Home, and nothing is sent", async () => {
     const { client, fake, accounts, release, restore } = await heldPress();
     try {
       fake.orders.otto = { acme: ["acme:home"] };
       fake.failStatusFor = "pip";
       await client.refreshAccounts();
       expect(accounts().status).toBe("error");
-      // Otto's own read answered; it went with the rest of the load, so the page still shows Work.
-      expect(otto(accounts()).order).toMatchObject({ ids: ["acme:work"], stored: true });
+      expect(otto(accounts()).order).toMatchObject({ ids: ["acme:home"], stored: true });
       fake.failStatusFor = null;
       await release();
       expect(fake.gateway.calls("models.authOrderSet")).toHaveLength(0);
       expect(fake.orders.otto?.acme).toEqual(["acme:home"]);
-      expect(accounts().clear).toMatchObject({
-        status: "unsent",
-        error: unconfirmedOrder("unlock"),
-      });
+      expect(accounts().clear?.status).toBe("moved");
     } finally {
       restore();
     }
@@ -1387,6 +1406,34 @@ describe("F-592: never clear what the person didn't confirm", () => {
     client.stop();
   });
 
+  for (const pip of ["fails", "is still out"] as const)
+    it(`a newer load whose read for Pip ${pip} reads Work alone for Otto: the press goes on`, async () => {
+      const { client, fake, accounts, release, restore } = await heldPress();
+      try {
+        const held = holdStatusOf(fake, "pip");
+        if (pip === "fails") {
+          fake.failStatusFor = "pip";
+          held.release();
+        }
+        const loading = client.refreshAccounts();
+        await until(
+          () => otto(accounts()).evidence.readSeq === otto(accounts()).evidence.startedSeq,
+        );
+        if (pip === "fails") await loading;
+        await release();
+        expect(fake.gateway.calls("models.authOrderSet")).toEqual([
+          { provider: "acme", agentId: "otto" },
+        ]);
+        expect(accounts().clear?.status).toBe("cleared");
+        held.release();
+        await loading;
+        expect(accounts().status).toBe(pip === "fails" ? "error" : "ready");
+      } finally {
+        restore();
+      }
+      client.stop();
+    });
+
   it("the read before the send that fails: unsent, and the bot's page says the read failed", async () => {
     const { client, fake, accounts, press } = await locked();
     fake.failStatusFor = "otto";
@@ -1400,7 +1447,7 @@ describe("F-592: never clear what the person didn't confirm", () => {
     client.stop();
   });
 
-  it("a load that fails to read one bot says so on that bot alone; the others keep their reading", async () => {
+  it("a load that fails to read one bot says so on that bot alone; the others show what it read", async () => {
     const { client, fake, accounts } = await locked();
     const pip = () => accounts().bindings.find((each) => each.botId === "pip")!;
     const before = pip().evidence;
@@ -1413,9 +1460,9 @@ describe("F-592: never clear what the person didn't confirm", () => {
     });
     // As after a failed Check now: the last confirmation stands.
     expect(accountWord(otto(accounts()))).toBe("locked");
-    // Its reading is as it was; only the load's read, sent for it too, is stamped as begun.
-    expect(pip().evidence).toEqual({ ...before, startedSeq: expect.any(Number) });
-    expect(pip().evidence.startedSeq).toBeGreaterThan(before.startedSeq ?? 0);
+    expect(pip().evidence).toMatchObject({ status: before.status, error: null });
+    expect(pip().evidence.readSeq).toBe(pip().evidence.startedSeq);
+    expect(pip().evidence.readSeq).toBeGreaterThan(before.readSeq ?? 0);
     client.stop();
   });
 
@@ -1428,6 +1475,294 @@ describe("F-592: never clear what the person didn't confirm", () => {
     expect(accounts().status).toBe("error");
     for (const binding of accounts().bindings)
       expect(binding.evidence).toMatchObject({ status: "failed", error: "config down" });
+    client.stop();
+  });
+
+  it("a later chunk of an account load reads fresh config beside its statuses, never pairing an older model with a newer order", async () => {
+    const { client, fake, accounts } = await locked("unlock", (fake) => {
+      // Three bots after Juniper and before Otto: Otto's request goes in the load's second chunk.
+      fake.bots.splice(1, 0, ...["ada", "bea", "cal"].map((id) => ({ id, name: id })));
+    });
+    const restore = fixedClock();
+    try {
+      const first = holdStatusOf(fake, "main");
+      const loading = client.refreshAccounts();
+      await until(() => first.asked());
+      // Meanwhile on the gateway, Otto's model and order both move from Work to Home.
+      const entries = (fake.config.agents as { entries: Record<string, { model: unknown }> })
+        .entries;
+      entries.otto!.model = { primary: "acme/dev-1@acme:home", fallbacks: [] };
+      fake.orders.otto = { acme: ["acme:home"] };
+      await client.checkLock("otto");
+      expect(otto(accounts())).toMatchObject({
+        primary: "acme/dev-1@acme:home",
+        account: "acme:home",
+        order: { ids: ["acme:home"], stored: true },
+        evidence: { status: "matched", lostAt: null },
+      });
+      first.release();
+      await loading;
+      expect(otto(accounts())).toMatchObject({
+        primary: "acme/dev-1@acme:home",
+        account: "acme:home",
+        order: { ids: ["acme:home"], stored: true },
+        evidence: { status: "matched", lostAt: null },
+      });
+      expect(accountWord(otto(accounts()))).toBe("locked");
+    } finally {
+      restore();
+    }
+    client.stop();
+  });
+
+  it("a later chunk whose bot lost its own model entry between chunks shows default-model, not the earlier config's model", async () => {
+    const { client, fake, accounts } = await locked("unlock", (fake) => {
+      fake.bots.splice(1, 0, ...["ada", "bea", "cal"].map((id) => ({ id, name: id })));
+    });
+    const first = holdStatusOf(fake, "main");
+    const loading = client.refreshAccounts();
+    await until(() => first.asked());
+    const entries = (fake.config.agents as { entries: Record<string, unknown> }).entries;
+    delete entries.otto;
+    delete fake.orders.otto;
+    first.release();
+    await loading;
+    expect(otto(accounts())).toMatchObject({
+      mode: "default-model",
+      primary: null,
+      account: null,
+      order: null,
+    });
+    client.stop();
+  });
+
+  it("a later chunk whose config read fails waits for its status reads to settle and leaves earlier chunks' bots as read", async () => {
+    const { client, fake, accounts } = await locked("unlock", (fake) => {
+      fake.bots.splice(1, 0, ...["ada", "bea", "cal"].map((id) => ({ id, name: id })));
+    });
+    const before = accounts().bindings.find((each) => each.botId === "main")!.evidence;
+    const first = holdStatusOf(fake, "main");
+    const second = holdStatusOf(fake, "otto");
+    let settled = false;
+    const loading = client.refreshAccounts().finally(() => {
+      settled = true;
+    });
+    await until(() => first.asked());
+    // Fail the second chunk's config read while Otto's status request is still out.
+    let failedSecondConfig = false;
+    fake.gateway.handlers["config.get"] = () => {
+      failedSecondConfig = true;
+      throw new GatewayError({ code: "UNAVAILABLE", message: "config down" });
+    };
+    first.release();
+    await until(() => second.asked() && failedSecondConfig);
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    second.release();
+    await loading;
+    expect(accounts().status).toBe("error");
+    const main = accounts().bindings.find((each) => each.botId === "main")!;
+    expect(main.evidence.readSeq).toBe(main.evidence.startedSeq);
+    expect(main.evidence.readSeq).toBeGreaterThan(before.readSeq ?? 0);
+    expect(main.evidence.error).toBeNull();
+    for (const botId of ["otto", "pip"]) {
+      const b = accounts().bindings.find((each) => each.botId === botId)!;
+      expect(b.evidence).toMatchObject({
+        status: "failed",
+        error: "config down",
+        attemptSeq: b.evidence.startedSeq,
+      });
+    }
+    client.stop();
+  });
+
+  it("a config read asked again sends its chunk's statuses again, never pairing a newer model with an older order", async () => {
+    const { client, fake, accounts } = await locked();
+    const get = fake.gateway.handlers["config.get"]!;
+    let refused = false;
+    fake.gateway.handlers["config.get"] = (params) => {
+      if (refused) return get(params);
+      refused = true;
+      throw new GatewayError({ code: "UNAVAILABLE", message: "starting" });
+    };
+    const status = fake.gateway.handlers["models.authStatus"]!;
+    let moved = false;
+    fake.gateway.handlers["models.authStatus"] = async (params) => {
+      const answer = await status(params);
+      // Once Otto's status has answered, its model and order both move from Work to Home.
+      if ((params as { agentId: string }).agentId === "otto" && !moved) {
+        moved = true;
+        moveOtto(fake, "acme/dev-1@acme:home", { acme: ["acme:home"] });
+      }
+      return answer;
+    };
+    await client.refreshAccounts();
+    expect(refused).toBe(true);
+    expect(otto(accounts())).toMatchObject({
+      primary: "acme/dev-1@acme:home",
+      account: "acme:home",
+      order: { ids: ["acme:home"], stored: true },
+      evidence: { status: "matched" },
+    });
+    client.stop();
+  });
+
+  it("an earlier chunk that read an older config than the last is read again, its order beside the newer model", async () => {
+    const { client, fake, accounts } = await locked("unlock", (fake) => {
+      // Two bots after Pip: Bea's request goes in the load's second chunk, Otto's in the first.
+      fake.bots.push(...["ada", "bea"].map((id) => ({ id, name: id })));
+    });
+    const asked = statusesOf(fake);
+    const first = holdStatusOf(fake, "main");
+    const loading = client.refreshAccounts();
+    await until(() => first.asked());
+    moveOtto(fake, "acme/dev-1@acme:home", { acme: ["acme:home"] });
+    first.release();
+    await loading;
+    expect(accounts().status).toBe("ready");
+    expect(otto(accounts())).toMatchObject({
+      primary: "acme/dev-1@acme:home",
+      account: "acme:home",
+      order: { ids: ["acme:home"], stored: true },
+      evidence: { status: "matched" },
+    });
+    // The first chunk twice, the last once.
+    expect(asked.filter((id) => id === "otto")).toHaveLength(2);
+    expect(asked.filter((id) => id === "bea")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("a refusal comes from the config the bot's model was read in: a bot that moves to an allowed model between chunks isn't refused", async () => {
+    const { client, fake, accounts } = await locked("unlock", (fake) => {
+      fake.bots.splice(1, 0, ...["ada", "bea", "cal"].map((id) => ({ id, name: id })));
+      const agents = fake.config.agents as {
+        defaults: Record<string, unknown>;
+        entries: Record<string, { model: unknown }>;
+      };
+      agents.defaults.modelPolicy = { allow: ["acme/dev-1"] };
+      agents.entries.otto!.model = { primary: "acme/dev-2@acme:work", fallbacks: [] };
+      fake.config.meta = { migrations: { modelPolicyAllowlist: true } };
+    });
+    expect(accounts().modelsRefused.map((each) => each.botId)).toEqual(["otto"]);
+    const first = holdStatusOf(fake, "main");
+    const loading = client.refreshAccounts();
+    await until(() => first.asked());
+    moveOtto(fake, "acme/dev-1@acme:work", { acme: ["acme:work"] });
+    first.release();
+    await loading;
+    expect(otto(accounts()).primary).toBe("acme/dev-1@acme:work");
+    expect(accounts().modelsRefused).toEqual([]);
+    client.stop();
+  });
+
+  it("a bot that starts inheriting between chunks shows the default of the config it was read in", async () => {
+    const { client, fake, accounts } = await locked("unlock", (fake) => {
+      fake.bots.splice(1, 0, ...["ada", "bea", "cal"].map((id) => ({ id, name: id })));
+    });
+    expect(accounts().defaultModel).toBe("acme/dev-1");
+    const first = holdStatusOf(fake, "main");
+    const loading = client.refreshAccounts();
+    await until(() => first.asked());
+    const agents = fake.config.agents as {
+      defaults: { model: unknown };
+      entries: Record<string, unknown>;
+    };
+    delete agents.entries.otto;
+    agents.defaults.model = { primary: "globex/dev-1" };
+    fake.revision += 1;
+    first.release();
+    await loading;
+    expect(otto(accounts()).mode).toBe("default-model");
+    expect(accounts().defaultModel).toBe("globex/dev-1");
+    client.stop();
+  });
+
+  it("a config that changes again while an earlier chunk is read again fails the load, and says so", async () => {
+    const { client, fake, accounts } = await locked("unlock", (fake) => {
+      fake.bots.push(...["ada", "bea"].map((id) => ({ id, name: id })));
+    });
+    const get = fake.gateway.handlers["config.get"]!;
+    // Every config read answers a newer revision than the one before.
+    fake.gateway.handlers["config.get"] = (params) => {
+      const answer = get(params);
+      fake.revision += 1;
+      return answer;
+    };
+    await client.refreshAccounts();
+    expect(accounts()).toMatchObject({ status: "error", error: ACCOUNTS_CONFIG_CHANGED });
+    client.stop();
+  });
+
+  it("a bot's reading is shown as it arrives, while another status of its chunk is still out", async () => {
+    const { client, fake, accounts } = await locked();
+    const pip = () => accounts().bindings.find((each) => each.botId === "pip")!;
+    expect(pip().order?.stored ?? false).toBe(false);
+    fake.orders.pip = { acme: ["acme:home"] };
+    const first = holdStatusOf(fake, "main");
+    let settled = false;
+    const loading = client.refreshAccounts().finally(() => {
+      settled = true;
+    });
+    await until(() => first.asked());
+    await until(() => pip().order?.stored === true);
+    expect(pip().order?.ids).toEqual(["acme:home"]);
+    expect(settled).toBe(false);
+    first.release();
+    await loading;
+    client.stop();
+  });
+
+  it("a bot whose provider changes between chunks keeps its account, though the new provider is listed after 69 others", async () => {
+    const { client, fake, accounts } = await locked("unlock", (fake) => {
+      fake.bots.splice(1, 0, ...["ada", "bea", "cal"].map((id) => ({ id, name: id })));
+      fake.shared.push({ id: "globex:main", provider: "globex", type: "api_key" });
+      const status = fake.status.bind(fake);
+      const fillers = Array.from({ length: 69 }, (_, i) => ({
+        provider: `filler${i}`,
+        profiles: [{ profileId: `filler${i}:a`, type: "api_key", source: "inherited" }],
+      }));
+      fake.status = (agentId) => {
+        const answer = status(agentId) as { providers: unknown[] };
+        return { ...answer, providers: [...fillers, ...answer.providers] };
+      };
+    });
+    const first = holdStatusOf(fake, "main");
+    const loading = client.refreshAccounts();
+    await until(() => first.asked());
+    moveOtto(fake, "globex/dev-1@globex:main", {});
+    first.release();
+    await loading;
+    expect(otto(accounts())).toMatchObject({
+      provider: "globex",
+      account: "globex:main",
+      accountMissing: false,
+    });
+    client.stop();
+  });
+
+  it("a load whose statuses all fail waits for the config read beside them before it ends", async () => {
+    const { client, fake, accounts } = await locked();
+    const get = fake.gateway.handlers["config.get"]!;
+    const held = deferred<void>();
+    let asked = false;
+    fake.gateway.handlers["config.get"] = async (params) => {
+      asked = true;
+      await held.promise;
+      return get(params);
+    };
+    fake.gateway.handlers["models.authStatus"] = () => {
+      throw new GatewayError({ code: "INVALID_REQUEST", message: "status down" });
+    };
+    let settled = false;
+    const loading = client.refreshAccounts().finally(() => {
+      settled = true;
+    });
+    await until(() => asked);
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    held.resolve();
+    await loading;
+    expect(accounts().status).toBe("error");
     client.stop();
   });
 
@@ -1651,6 +1986,7 @@ describe("F-592: a newer read published just after the press's read after", () =
       readStamp: () => ({ gatewayId: "gateway-a", target: 1, connectedAt: 1 }),
       now: () => 10,
       log: () => {},
+      supersededAgain: <T>(read: () => Promise<T>) => read(),
     } as unknown as AccountsContext;
     const engine = new AccountsEngine(ctx);
     await engine.clearOrder("press-0001", "otto", "acme", "acme:work", "unlock");
@@ -1731,6 +2067,7 @@ describe("F-592: a press settled only by a read of its own gateway", () => {
       readStamp: () => stamp,
       now: () => 10,
       log: () => {},
+      supersededAgain: <T>(read: () => Promise<T>) => read(),
     } as unknown as AccountsContext;
     const engine = new AccountsEngine(ctx);
     await engine.clearOrder("press-0001", "otto", "acme", "acme:work", "unlock");
@@ -2069,6 +2406,7 @@ describe("F-592: the answer's wait", () => {
       readStamp: () => ({ gatewayId: "gateway-a", target: 1, connectedAt: 1 }),
       now: () => 10,
       log: () => {},
+      supersededAgain: <T>(read: () => Promise<T>) => read(),
     } as unknown as AccountsContext;
     const engine = new AccountsEngine(ctx);
     await engine.clearOrder("press-0001", "otto", "acme", "acme:work", "unlock");
@@ -2110,5 +2448,204 @@ describe("F-592: the answer's wait", () => {
     });
     await engine3.clearOrder("press-0002", "otto", "acme", "acme:work", "unlock");
     expect(sent).not.toContain("models.authOrderSet");
+  });
+});
+
+describe("#1234: Unlock waits a moment for a newer read of the bot", () => {
+  /**
+   * Otto locked to Work and Unlock pressed, its own read held. Then a Check now whose read is held
+   * too (`newer`), sent after Unlock's own, and Unlock's read let go: Unlock now waits on the newer
+   * one. `answer` lets the newer read answer: as it is, with the order changed, or refused.
+   */
+  async function waiting(options: { older?: true } = {}) {
+    const ready = await locked();
+    const { client, fake, accounts, press } = ready;
+    const get = fake.gateway.handlers["config.get"]!;
+    const status = fake.gateway.handlers["models.authStatus"]!;
+    const own = deferred<void>();
+    const newer = deferred<void>();
+    let holdOwn = false;
+    let ownHeld = false;
+    let holdNewer = false;
+    let newerHeld = false;
+    let refuseNewer = false;
+    fake.gateway.handlers["config.get"] = async (params) => {
+      const answer = get(params);
+      if (holdOwn && !ownHeld) {
+        ownHeld = true;
+        await own.promise;
+      }
+      return answer;
+    };
+    fake.gateway.handlers["models.authStatus"] = async (params) => {
+      if (holdNewer && !newerHeld && (params as { agentId: string }).agentId === "otto") {
+        newerHeld = true;
+        await newer.promise;
+        if (refuseNewer) throw new GatewayError({ code: "INVALID_REQUEST", message: "refused" });
+      }
+      return status(params);
+    };
+    let check: Promise<void>;
+    let pressed: Promise<unknown>;
+    if (options.older) {
+      // A read sent before Unlock's own, still out when Unlock decides.
+      holdNewer = true;
+      check = client.checkLock("otto");
+      await until(() => newerHeld);
+      pressed = press();
+    } else {
+      holdOwn = true;
+      pressed = press();
+      await until(() => ownHeld);
+      holdNewer = true;
+      check = client.checkLock("otto");
+      await until(() => newerHeld);
+      own.resolve();
+    }
+    const sends = () => fake.gateway.calls("models.authOrderSet").length;
+    const answer = (how: "as-is" | "changed" | "refused") => {
+      if (how === "changed") fake.orders.otto = { acme: ["acme:home"] };
+      if (how === "refused") refuseNewer = true;
+      newer.resolve();
+    };
+    return { ...ready, client, accounts, pressed, check, sends, answer };
+  }
+
+  it("the newer read answers as Unlock read it: sent, once", async () => {
+    const { client, accounts, pressed, check, sends, answer } = await waiting();
+    await new Promise<void>((resolve) => setTimeout(resolve, 150));
+    expect(sends()).toBe(0);
+    expect(accounts().clear?.status).toBe("sending");
+    answer("as-is");
+    await check;
+    await pressed;
+    expect(sends()).toBe(1);
+    expect(accounts().clear?.status).not.toBe("unsent");
+    client.stop();
+  });
+
+  it("the newer read answers with the order changed: nothing is sent", async () => {
+    const { client, accounts, pressed, check, sends, answer } = await waiting();
+    answer("changed");
+    await check;
+    await pressed;
+    expect(sends()).toBe(0);
+    expect(accounts().clear?.status).toBe("moved");
+    client.stop();
+  });
+
+  it("the newer read is refused: nothing is sent, and today's words", async () => {
+    const { client, accounts, pressed, check, sends, answer } = await waiting();
+    answer("refused");
+    await check;
+    await pressed;
+    expect(sends()).toBe(0);
+    expect(accounts().clear).toMatchObject({ status: "unsent", error: unconfirmedOrder("unlock") });
+    client.stop();
+  });
+
+  it("the newer read still out when the wait runs out: nothing is sent, and today's words", async () => {
+    const { client, accounts, pressed, check, sends, answer } = await waiting();
+    const began = Date.now();
+    await pressed;
+    expect(Date.now() - began).toBeGreaterThanOrEqual(UNLOCK_NEWER_READ_WAIT_MS - 100);
+    expect(Date.now() - began).toBeLessThan(UNLOCK_NEWER_READ_WAIT_MS + 1_000);
+    expect(sends()).toBe(0);
+    expect(accounts().clear).toMatchObject({ status: "unsent", error: unconfirmedOrder("unlock") });
+    answer("as-is");
+    await check;
+    expect(sends()).toBe(0);
+    client.stop();
+  });
+
+  it("a second press during the wait doesn't stack: one send at most", async () => {
+    const { client, press, pressed, check, sends, answer } = await waiting();
+    await press();
+    answer("as-is");
+    await check;
+    await pressed;
+    expect(sends()).toBe(1);
+    client.stop();
+  });
+
+  it("a read sent before Unlock's own never delays it", async () => {
+    const { client, pressed, check, sends, answer } = await waiting({ older: true });
+    const began = Date.now();
+    await pressed;
+    expect(Date.now() - began).toBeLessThan(UNLOCK_NEWER_READ_WAIT_MS / 2);
+    expect(sends()).toBe(1);
+    answer("as-is");
+    await check;
+    client.stop();
+  });
+
+  it("another gateway during the wait: nothing is sent, and nothing is shown", async () => {
+    const { client, accounts, pressed, check, sends, answer } = await waiting();
+    (client as unknown as { accounts: AccountsEngine }).accounts.reset();
+    answer("as-is");
+    await check;
+    await pressed;
+    expect(sends()).toBe(0);
+    expect(accounts().clear).toBeNull();
+    client.stop();
+  });
+
+  it("F-592: the bot dropped from the list during the wait: nothing is sent, and today's words", async () => {
+    const { client, fake, accounts, pressed, check, sends, answer } = await waiting();
+    // Thirty-two bots listed after Otto: Otto falls outside the client's limit, and the accounts
+    // read again without it drops its binding and the stamp of the read Unlock waits on.
+    fake.bots.push(...Array.from({ length: MAX_BOTS }, (_, i) => ({ id: `b${i}`, name: `B${i}` })));
+    await (client as unknown as { refreshBots: () => Promise<unknown> }).refreshBots();
+    expect(client.state.bots.some((bot) => bot.id === "otto")).toBe(false);
+    await client.refreshAccounts();
+    expect(accounts().bindings.some((each) => each.botId === "otto")).toBe(false);
+    await pressed;
+    expect(sends()).toBe(0);
+    expect(accounts().clear).toMatchObject({ status: "unsent", error: unconfirmedOrder("unlock") });
+    answer("as-is");
+    await check.catch(() => {});
+    expect(sends()).toBe(0);
+    client.stop();
+  });
+
+  it("F-592: an answer applied after the bound passed, before the next look: nothing is sent", async () => {
+    const { client, accounts, pressed, check, sends, answer } = await waiting();
+    // As the bound passes, the newer read answers as Unlock read it, and the next look is put
+    // off until that answer is applied.
+    const real = globalThis.setTimeout;
+    let passed = false;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number,
+    ) => {
+      if (ms === UNLOCK_NEWER_READ_WAIT_MS)
+        return real(() => {
+          run();
+          passed = true;
+          answer("as-is");
+        }, ms);
+      return real(run, passed && ms === 20 ? 300 : ms);
+    }) as typeof setTimeout);
+    try {
+      await check;
+      await pressed;
+    } finally {
+      spy.mockRestore();
+    }
+    expect(passed).toBe(true);
+    expect(sends()).toBe(0);
+    expect(accounts().clear).toMatchObject({ status: "unsent", error: unconfirmedOrder("unlock") });
+    client.stop();
+  });
+
+  it("the connection made again during the wait: nothing is sent", async () => {
+    const { client, pressed, check, sends, answer } = await waiting();
+    await client.connect({ url: URL_A });
+    await until(() => client.state.connection.status === "connected");
+    answer("as-is");
+    await check.catch(() => {});
+    await pressed;
+    expect(sends()).toBe(0);
+    client.stop();
   });
 });

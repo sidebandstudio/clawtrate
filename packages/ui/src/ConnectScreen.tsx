@@ -1,3 +1,4 @@
+import { GetHelpButton } from "./GetHelp.tsx";
 import type {
   AvatarChoice,
   ConnectionError,
@@ -13,6 +14,7 @@ import {
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
   spokenCode,
+  validateGatewayUrl,
 } from "@clawtrate/core";
 import {
   useEffect,
@@ -31,11 +33,83 @@ import { useForget } from "./forget.ts";
 import { FullControlConsent } from "./FullControl.tsx";
 import { gatewayLabel, gatewayTitle } from "./format.ts";
 import { BackIcon, CheckIcon, CopyIcon } from "./icons.tsx";
+import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { SetupFlow, type SetupView } from "./setup/Setup.tsx";
+import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleAddress } from "./tailscale.ts";
 import { thisComputer, type StageThisComputer } from "./this-computer.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
+/**
+ * What Clawtrate asks for at a plain ws:// address (#1880), as one grey line: connected, what the
+ * connection asked for; in the address form, what a new pairing asks for. Never the gateway's
+ * grant, nor why it granted what it did.
+ */
+export const ASKS_READ_LINE = "Clawtrate asks this gateway for read access only.";
+export const NEW_ASKS_READ_LINE = "A new pairing at this address asks for read access only.";
+/** Behind the "i": what read access means. */
+export const READ_MEANS =
+  "With read access this device can follow your bots. It can't send without another approval on the gateway, and can't make bots or connect accounts.";
+/**
+ * On a host that pairs with full control at a secure address: the rule, as Clawtrate applies it to
+ * a new pairing. A saved pairing can ask again for the scopes it holds.
+ */
+export const PLAIN_ASKS_WHY =
+  "For a new pairing over plain ws://, Clawtrate asks only for read access, because the connection isn't protected. At a secure address (wss://) it can ask for full control.";
+/** From a Tailscale address, on such a host: the way to a secure address. */
+export const TAILSCALE_FULL_LINE =
+  "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:";
 export const SLOGAN = "Your OpenClaw agents, orchestrated.";
+
+/**
+ * The longer explanation behind the "i" of an asks-read line (`ASKS_READ_LINE`): what read access
+ * means, and on a host that pairs with full control, why, with Tailscale Serve's command from a
+ * Tailscale address.
+ */
+export function AsksReadCard({
+  id,
+  url,
+  fullControl,
+}: {
+  id: string;
+  url: string;
+  fullControl: boolean;
+}) {
+  return (
+    <InfoCard id={id} block>
+      <p>{READ_MEANS}</p>
+      {fullControl && <p>{PLAIN_ASKS_WHY}</p>}
+      {fullControl && tailscaleAddress(url) && (
+        <div className="tailscale-way" data-testid="tailscale-way">
+          <p>{TAILSCALE_FULL_LINE}</p>
+          <CommandLine command={TAILSCALE_COMMAND} label="Copy command" />
+          <p>{PROFILE_LINE}</p>
+        </div>
+      )}
+    </InfoCard>
+  );
+}
+
+/** An asks-read line with its "i", and the card after it. */
+export function AsksReadNote({
+  id,
+  line,
+  url,
+  fullControl,
+}: {
+  id: string;
+  line: string;
+  url: string;
+  fullControl: boolean;
+}) {
+  return (
+    <div className="asks-read" data-testid="asks-read">
+      <p>
+        {line} <InfoTip id={id} about="read access" describes={false} />
+      </p>
+      <AsksReadCard id={id} url={url} fullControl={fullControl} />
+    </div>
+  );
+}
 
 /** A command with a copy button that works over plain http too, or says how to copy by hand. */
 export function CommandLine({ command, label }: { command: string; label: string }) {
@@ -172,7 +246,16 @@ const SCOPE_WORDS: Record<string, string> = {
   "operator.pairing": "Approve and remove other devices",
 };
 
-function PairingPanel({ connection }: { connection: ConnectionState }) {
+function PairingPanel({
+  connection,
+  onForgot,
+  codeAttempt = false,
+}: {
+  connection: ConnectionState;
+  onForgot: () => void;
+  /** A pasted setup code's request waits (setup.md §13): leaving ends that attempt, undone. */
+  codeAttempt?: boolean;
+}) {
   const send = useCommand();
   const { forget, failure } = useForget();
   const gatewayUrl = connection.gatewayUrl;
@@ -245,7 +328,14 @@ function PairingPanel({ connection }: { connection: ConnectionState }) {
             className="button"
             data-variant="quiet"
             data-size="lg"
-            onClick={() => void forget(gatewayUrl)}
+            onClick={() =>
+              // A code's attempt ends through its own Cancel, which keeps none of it.
+              codeAttempt
+                ? void send({ type: "setupCancelCode" }).then(onForgot, onForgot)
+                : void forget(gatewayUrl).then((forgot) => {
+                    if (forgot) onForgot();
+                  })
+            }
           >
             Use another gateway
           </button>
@@ -263,13 +353,22 @@ function PairingPanel({ connection }: { connection: ConnectionState }) {
 /** The errors whose way on is This computer: a route's own pairing, a refused proof. */
 const LOCAL_CODES: ReadonlySet<string> = new Set([LOCAL_ROUTE_ONLY, "LOCAL_UNVERIFIED"]);
 
-function ConnectForm({
+/** The form's address and token. `sent` while they are what this form last submitted. */
+type ConnectDraft = { address: string; token: string | null; sent?: true };
+
+export function ConnectForm({
   connection,
   info,
+  initialAddress,
+  draft,
+  setDraft,
   onThisComputer,
 }: {
   connection: ConnectionState;
   info: HostInfo;
+  initialAddress?: string | undefined;
+  draft: ConnectDraft | null;
+  setDraft: (draft: ConnectDraft) => void;
   /**
    * Where This computer (local connect) is offered: its way in, for an address whose pairing
    * belongs to it, or whose socket its proof refused.
@@ -277,8 +376,9 @@ function ConnectForm({
   onThisComputer?: (() => void) | undefined;
 }) {
   const send = useCommand();
-  const [url, setUrl] = useState(connection.gatewayUrl ?? info.devGateway?.url ?? "");
-  const [token, setToken] = useState("");
+  const [seed] = useState(initialAddress ?? connection.gatewayUrl ?? info.devGateway?.url ?? "");
+  const url = draft?.address ?? seed;
+  const token = draft?.token ?? null;
   const [submitError, setSubmitError] = useState<{ title: string; message: string } | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const busy = connection.status === "connecting";
@@ -298,7 +398,9 @@ function ConnectForm({
       return;
     }
     setSubmitError(null);
-    send({ type: "connect", url: url.trim(), token: token || null }).catch((error: unknown) =>
+    const address = url.trim();
+    setDraft({ address, token, sent: true });
+    send({ type: "connect", url: address, token }).catch((error: unknown) =>
       setSubmitError({
         title: "Could not connect",
         message: error instanceof Error ? error.message : String(error),
@@ -306,19 +408,30 @@ function ConnectForm({
     );
   };
 
+  let gatewayError = connection.error;
+  if (initialAddress !== undefined && gatewayError && url !== connection.gatewayUrl) {
+    try {
+      if (validateGatewayUrl(url) !== connection.gatewayUrl) gatewayError = null;
+    } catch {
+      gatewayError = null;
+    }
+  }
   const error = submitError
     ? { ...submitError, hint: null, code: null }
-    : connection.error
+    : gatewayError
       ? {
-          title: failureTitle(connection.error.code),
-          message: connection.error.message,
-          hint: connection.error.hint,
-          code: connection.error.code,
+          title: failureTitle(gatewayError.code),
+          message: gatewayError.message,
+          hint: gatewayError.hint,
+          code: gatewayError.code,
         }
       : null;
-  // Try again repeats what failed: the saved gateway's connection, or this form.
+  // Try again repeats what failed: the saved gateway's connection, or this form. A form edited
+  // since then is submitted as it is now, so a new token is the one sent.
+  const edited = draft !== null && !draft.sent;
   const tryAgain = () => {
-    if (!submitError && connection.error && connection.gatewayUrl) void send({ type: "retry" });
+    if (!submitError && gatewayError && connection.gatewayUrl && !edited)
+      void send({ type: "retry" });
     else formRef.current?.requestSubmit();
   };
 
@@ -334,7 +447,13 @@ function ConnectForm({
             className="input"
             name="url"
             value={url}
-            onChange={(event) => setUrl(event.target.value)}
+            onChange={(event) => {
+              const address = event.target.value;
+              if (address !== url) {
+                setDraft({ address, token: null });
+                setSubmitError(null);
+              }
+            }}
             placeholder="Gateway address"
             autoComplete="off"
             spellCheck={false}
@@ -347,8 +466,8 @@ function ConnectForm({
             className="input"
             name="token"
             type="password"
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
+            value={token ?? ""}
+            onChange={(event) => setDraft({ address: url, token: event.target.value || null })}
             placeholder="Gateway token, for pairing"
             autoComplete="off"
           />
@@ -362,6 +481,7 @@ function ConnectForm({
             <button type="button" className="button" data-size="sm" onClick={tryAgain}>
               Try again
             </button>
+            <GetHelpButton />
             {onThisComputer && error.code !== null && LOCAL_CODES.has(error.code) && (
               <button type="button" className="button" data-size="sm" onClick={onThisComputer}>
                 Use This computer
@@ -379,6 +499,16 @@ function ConnectForm({
             </p>
           )}
         </div>
+        {/* Only what a new pairing asks for: one saved on this device asks for what it holds now,
+            which the form can't read, and what the connection last asked for may have changed. */}
+        {plain && (
+          <AsksReadNote
+            id="asks-read-form"
+            line={NEW_ASKS_READ_LINE}
+            url={url}
+            fullControl={info.fullControl === true}
+          />
+        )}
         {full && <FullControlConsent />}
         <div className="actions">
           <button
@@ -423,9 +553,11 @@ function ConnectForm({
 function SetupPanel({
   connection,
   loadingBots,
+  onForgot,
 }: {
   connection: ConnectionState;
   loadingBots: boolean;
+  onForgot: () => void;
 }) {
   const send = useCommand();
   const { forget, failure } = useForget();
@@ -450,6 +582,7 @@ function SetupPanel({
           >
             Try again
           </button>
+          <GetHelpButton />
         </div>
       )}
       {gatewayUrl && (
@@ -459,7 +592,11 @@ function SetupPanel({
             className="button"
             data-variant="quiet"
             data-size="lg"
-            onClick={() => void forget(gatewayUrl)}
+            onClick={() =>
+              void forget(gatewayUrl).then((forgot) => {
+                if (forgot) onForgot();
+              })
+            }
           >
             Use another gateway
           </button>
@@ -478,9 +615,11 @@ function SetupPanel({
 function ProtocolNotice({
   connection,
   error,
+  onForgot,
 }: {
   connection: ConnectionState;
   error: ConnectionError;
+  onForgot: () => void;
 }) {
   const send = useCommand();
   const { forget, failure } = useForget();
@@ -515,7 +654,11 @@ function ProtocolNotice({
             className="button"
             data-variant="quiet"
             data-size="lg"
-            onClick={() => void forget(gatewayUrl)}
+            onClick={() =>
+              void forget(gatewayUrl).then((forgot) => {
+                if (forgot) onForgot();
+              })
+            }
           >
             Choose another gateway
           </button>
@@ -657,26 +800,40 @@ export function ConnectScreen({
   );
   // A look staged from elsewhere while this screen is open (Settings, over the address form)
   // shows here, whichever view was open; where the person goes from it is theirs.
+  const [advancedAddress, setAdvancedAddress] = useState<string>();
+  // The progress screen replaces the form. Keep its address and token together above it.
+  const [draft, setDraft] = useState<ConnectDraft | null>(null);
+  const clearDraft = () => setDraft(null);
   const [stagedSeen, setStagedSeen] = useState(isStaged);
   if (stagedSeen !== isStaged) {
     setStagedSeen(isStaged);
-    if (isStaged) setView("here");
+    if (isStaged) {
+      setDraft(null);
+      setView("here");
+    }
   }
   const command = useCommand();
   // This computer, from the address form: a staged look. The saved gateway stays selected, with
   // this form, until a Connect on the new offer replaces it; Back returns here.
   const stageLook = () => {
+    setDraft(null);
     setView("here");
     void thisComputer(command, stage);
   };
   // Leaving the staged look, by Back or Advanced, returns to the saved gateway's form.
-  const onView = (next: SetupView) => {
+  const onView = (next: SetupView, address?: string) => {
+    setDraft(null);
+    setAdvancedAddress(next === "advanced" ? address : undefined);
     if (isStaged && (next === "first" || next === "advanced")) stage(false);
     setView(next);
   };
   const setupOwns =
     setup !== undefined &&
-    (setup.phase === "confirming" ||
+    // A pasted code's connect (setup.md §13); a pairing it waits on shows the pairing screen first.
+    ((setup.code !== undefined && setup.code !== null) ||
+      setup.phase === "installing" ||
+      setup.phase === "install-failed" ||
+      setup.phase === "confirming" ||
       setup.phase === "connecting" ||
       setup.phase === "failed" ||
       // A setup that finished stops speaking for the connection once it ends in an error: a
@@ -688,6 +845,7 @@ export function ConnectScreen({
       (setup.phase === "found" &&
         (connection.error?.code === SETUP_PAIRING_GONE ||
           connection.error?.code === SETUP_PAIRING_APPEARED)));
+  const localProtocolFailure = info.setup?.local === true && setup?.failure?.kind === "protocol";
   const noGateway = connection.status === "idle" && connection.gatewayUrl === null;
   const showSetup =
     info.setup !== undefined &&
@@ -695,7 +853,7 @@ export function ConnectScreen({
     (setupOwns || ((noGateway || isStaged) && view !== "advanced"));
   // Advanced: the address-and-token form as it was, with Back to the first question.
   const advancedBack =
-    info.setup !== undefined && view === "advanced" && noGateway ? () => setView("first") : null;
+    info.setup !== undefined && view === "advanced" && noGateway ? () => onView("first") : null;
   // Advanced replaces the setup screens on the same screen, so focus moves here: to the
   // address field going in, to the question's title coming back. Not on launch.
   const card = useRef<HTMLDivElement>(null);
@@ -712,12 +870,12 @@ export function ConnectScreen({
     <main className="connect" inert={inert}>
       <div className="connect-drag" />
       <div className="connect-card" ref={card}>
-        {mismatch ? (
+        {mismatch && !localProtocolFailure ? (
           <>
             <header className="connect-brand">
               <img src={logoUrl} alt={PRODUCT_NAME} width={56} height={56} />
             </header>
-            <ProtocolNotice connection={connection} error={mismatch} />
+            <ProtocolNotice connection={connection} error={mismatch} onForgot={clearDraft} />
             <p className="connect-foot">
               {gatewayLabel(connection.gatewayUrl)}
               {connection.serverVersion ? ` · OpenClaw ${connection.serverVersion}` : ""} · {host}
@@ -728,7 +886,11 @@ export function ConnectScreen({
             <header className="connect-brand">
               <img src={logoUrl} alt={PRODUCT_NAME} width={56} height={56} />
             </header>
-            <PairingPanel connection={connection} />
+            <PairingPanel
+              connection={connection}
+              onForgot={clearDraft}
+              codeAttempt={!!setup?.code}
+            />
             <p className="connect-foot">
               Request {pairing.requestId.slice(0, 8)} · this device{" "}
               {(connection.deviceId ?? pairing.deviceId).slice(0, 8)} · {host}
@@ -764,11 +926,15 @@ export function ConnectScreen({
               <p>{SLOGAN}</p>
             </header>
             {settingUp ? (
-              <SetupPanel connection={connection} loadingBots={loadingBots} />
+              <SetupPanel connection={connection} loadingBots={loadingBots} onForgot={clearDraft} />
             ) : (
               <ConnectForm
+                key={advancedAddress ?? "saved"}
                 connection={connection}
                 info={info}
+                initialAddress={advancedAddress}
+                draft={draft}
+                setDraft={setDraft}
                 onThisComputer={info.setup?.local === true ? stageLook : undefined}
               />
             )}

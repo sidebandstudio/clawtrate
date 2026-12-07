@@ -44,9 +44,6 @@ export const LIMITS = {
 export const FILE_CHECK_MS = 2_000;
 const MAX_MANIFEST_BYTES = 64 * 1024;
 
-/** The steps the person sees: "Finding OpenClaw", "Checking its version", "Asking the gateway". */
-export const LOOK_STEPS = 3;
-
 /**
  * A gateway the look found and Connect may pair with: the facts the host's
  * dialog shows and checks again. Its identities stay in the host, never in a
@@ -240,6 +237,46 @@ export type LookOptions = {
    */
   checkActive?: () => void;
 };
+
+/**
+ * The look's file checks alone, run again after the host's dialog to set
+ * OpenClaw up (§10): whether a program or a sign of OpenClaw is there now.
+ * Nothing is run, a newly found program included.
+ */
+export async function anythingHere(
+  world: LookWorld,
+  skipProgram: string | null = null,
+): Promise<"nothing" | "something" | "timeout" | "unreadable"> {
+  if (world.installed)
+    return world.installed.program || world.installed.signs ? "something" : "nothing";
+  const files = Date.now() + FILE_CHECK_MS;
+  /** One path: a program or sign there, a miss (only "no such file"), or a check that couldn't be made. */
+  const check = (path: string, program: boolean) =>
+    stat(path).then(
+      (found) => (!program || (found.isFile() && (found.mode & 0o111) !== 0) ? "there" : "miss"),
+      (error: NodeJS.ErrnoException) =>
+        error.code === "ENOENT" || error.code === "ENOTDIR" ? "miss" : "unreadable",
+    );
+  try {
+    const seen = await withDeadline(
+      Promise.all([
+        ...world.candidates
+          .filter((candidate) => candidate !== skipProgram)
+          .map((candidate) => check(candidate, true)),
+        ...[...world.profiles.map((profile) => profile.stateDir), ...world.serviceFiles].map(
+          (path) => check(path, false),
+        ),
+      ]),
+      files,
+    );
+    if (seen.includes("there")) return "something";
+    // Absence is proven only by "no such file": a place that couldn't be checked isn't nothing.
+    return seen.includes("unreadable") ? "unreadable" : "nothing";
+  } catch (error) {
+    if (error instanceof FileCheckTimeout) return "timeout";
+    throw error;
+  }
+}
 
 /** Whether a program couldn't be started at all: spawn failed, or the system said it can't run it. */
 const couldNotRun = (result: ProgramResult) =>

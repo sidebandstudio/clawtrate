@@ -1,6 +1,10 @@
 // The Work pane's Computer tab (docs/design/work-pane.md, Part 3): the bot's
 // browser through Clawtrate's computer plugin (plugins/clawtrate-computer),
-// watched and taken over by one viewer at a time.
+// watched and taken over by one viewer at a time. Where the plugin is absent,
+// the gateway's own browser route (`browser.request`, admin) is watched only,
+// for the task's own tabs, by a device that already has admin on the gateway:
+// nothing is asked for, nothing is taken over, and a stream ticket stays in
+// this class as the plugin's does.
 //
 // What the engine keeps, and where:
 //
@@ -20,6 +24,7 @@
 // newer than the one the viewer drew last. A viewer that draws slowly gets
 // fewer frames; nothing queues.
 
+import { noThisMac, type ThisMacPane } from "./this-mac.ts";
 import { toBase64 } from "./bytes.ts";
 import {
   MAX_COMPUTER_PANES,
@@ -28,17 +33,42 @@ import {
   MAX_CONTROL_RECORDS,
   MAX_STOPPED_RUNS,
 } from "./computer-limits.ts";
+import {
+  DESKTOP_OBSERVE_METHOD,
+  DESKTOP_OBSERVE_PATH,
+  DesktopView,
+  noDesktop,
+  type DesktopPane,
+  type DesktopRead,
+  type DesktopSignIn,
+  type DesktopSignIns,
+} from "./desktop.ts";
 import type { WebSocketLike } from "./host.ts";
 import { asRecord, botIdFromSessionKey, type RawRecord } from "./mapping.ts";
 import { isTerminal, type QuestionAnswer, type QuestionCard, type Run } from "./runs.ts";
 
 // What the plugin is and what it promises (plugins/clawtrate-computer/README.md) -----------
 
-export const COMPUTER_PREFIX = "clawtrate-computer.";
 /** The method whose presence in `hello-ok.features.methods` says the plugin is loaded. */
 export const COMPUTER_TABS_METHOD = "clawtrate-computer.tabs";
+/**
+ * The plugin's take, in the hello's methods only where the plugin offers taking control (a
+ * development instance); elsewhere it watches only.
+ */
+export const CONTROL_TAKE_METHOD = "clawtrate-computer.control.take";
 export const CONTROL_EVENT = "plugin.clawtrate-computer.control";
 export const STREAM_PATH = "/clawtrate-computer/stream";
+/** The gateway's own browser route, in the hello's methods when its browser control is loaded. */
+export const BROWSER_REQUEST_METHOD = "browser.request";
+/** The gateway's own screencast socket (OpenClaw 2026.10.6 and later). */
+export const NATIVE_STREAM_PATH = "/browser/screencast";
+
+/**
+ * A refusal that says the tab is no longer the pane's: closed or another bot's, or no longer
+ * this task's (the plugin forgot it, or the task's session or the browser was replaced, #1737).
+ */
+const tabGone = (reason: string | null) =>
+  reason === "tab_not_in_bots_browser" || reason === "tab_not_in_task";
 
 // Bounds ---------------------------------------------------------------------------------------
 
@@ -124,9 +154,16 @@ export const RELEASE_DEADLINE_MS = 10_000;
 export const RENEW_DEADLINE_MS = 5_000;
 /** A viewer's frame request waits at most this long, then answers with no frame. */
 export const FRAME_WAIT_MS = 15_000;
-/** Busy refusals for the same reason in a row before the tab offers to stop the task. */
-export const STUCK_AFTER = 3;
-
+/** The picture asked of the gateway's own screencast: at most this size, at this JPEG quality. */
+export const NATIVE_MAX_WIDTH = 960;
+export const NATIVE_MAX_HEIGHT = 540;
+export const NATIVE_QUALITY = 60;
+/** The JSON header before a native frame's JPEG, at most (the gateway's is about 130 bytes). */
+export const MAX_FRAME_HEADER_BYTES = 4096;
+/** A native view hands the viewer at most one frame each this often: ten a second. */
+export const NATIVE_FRAME_EVERY_MS = 100;
+/** A native view whose stream sends neither `ready` nor a frame within this ends, with Try again. */
+export const NATIVE_START_MS = 10_000;
 // The state ------------------------------------------------------------------------------------
 
 export type ComputerLease = {
@@ -158,10 +195,24 @@ export type ComputerAvailability =
   | "not-configured"
   | "not-allowed"
   | "read-only"
+  /** No plugin, and the gateway's own browser route needs admin, which this device doesn't hold. */
+  | "needs-admin"
   | "error";
 
+/** How the pane reads the bot's browser: the plugin's methods, or the gateway's own (watch only). */
+export type ComputerRoute = "plugin" | "native";
+
 export type ViewEnd =
-  "stopped" | "tab-closed" | "browser-gone" | "gateway-ended" | "dropped" | "failed";
+  | "stopped"
+  | "tab-closed"
+  | "browser-gone"
+  | "gateway-ended"
+  | "dropped"
+  | "failed"
+  /** The gateway's navigation rules stopped the stream (native: 4003). */
+  | "blocked"
+  /** The gateway can't stream this browser (native: 501 or 4005). */
+  | "unsupported";
 
 export type ComputerView = {
   /** This view's number on this device: every answer for it is matched to it. */
@@ -289,6 +340,8 @@ export type ComputerPane = {
   key: string;
   botId: string;
   availability: ComputerAvailability;
+  /** The route the tabs were read on; null before a read. */
+  route: ComputerRoute | null;
   /** The plugin's refusal, for `error`. */
   error: string | null;
   /**
@@ -306,6 +359,8 @@ export type ComputerPane = {
   control: ComputerControl;
   /** "Stop <Bot> in this task": what was asked and what the gateway answered (`stopProgress`). */
   stop: ComputerStop | null;
+  /** The gateway's own computer (`desktop.ts`): its row and this viewer's observer of it. */
+  desktop: DesktopPane;
 };
 
 export type ControlRecord = {
@@ -322,13 +377,29 @@ export type ControlRecord = {
 export type ComputerState = {
   /** Whether the hello lists the plugin's methods; null before a hello. */
   plugin: boolean | null;
+  /** Whether the hello lists the gateway's own browser route (`browser.request`); null before. */
+  native: boolean | null;
+  /** Whether the hello lists the plugin's take (`CONTROL_TAKE_METHOD`); null before a hello. */
+  takeable: boolean | null;
+  /** Whether the hello lists the gateway's own desktop (`desktop.observe`); null before a hello. */
+  desktop: boolean | null;
   /** The latest control event of each bot's tab, newest last. */
   control: ControlRecord[];
   /** Each viewer's pane, by viewer id; a viewer's snapshot carries only its own. */
   panes: Record<string, ComputerPane>;
+  /** This Mac for the bot (`this-mac.ts`), when the app runs on the gateway's own computer. */
+  thisMac: ThisMacPane;
 };
 
-export const initialComputerState: ComputerState = { plugin: null, control: [], panes: {} };
+export const initialComputerState: ComputerState = {
+  plugin: null,
+  native: null,
+  takeable: null,
+  desktop: null,
+  control: [],
+  panes: {},
+  thisMac: noThisMac,
+};
 
 const noControl: ComputerControl = {
   status: "none",
@@ -394,14 +465,20 @@ export function parseControlEvent(payload: unknown, at: number): ControlRecord |
   };
 }
 
-/** A stream frame: the 4-byte length, the JSON header, the JPEG. */
-export function parseFrame(data: Uint8Array): {
+/**
+ * A stream frame: the 4-byte length, the JSON header, the JPEG. `maxHeader` refuses a longer header
+ * before it is decoded (the native stream's, `MAX_FRAME_HEADER_BYTES`).
+ */
+export function parseFrame(
+  data: Uint8Array,
+  maxHeader: number = Infinity,
+): {
   header: { url: string | null; cssWidth: number; cssHeight: number; capturedAt: number | null };
   jpeg: Uint8Array;
 } | null {
   if (data.byteLength < 6) return null;
   const length = ((data[0]! << 24) | (data[1]! << 16) | (data[2]! << 8) | data[3]!) >>> 0;
-  if (length === 0 || 4 + length >= data.byteLength) return null;
+  if (length === 0 || length > maxHeader || 4 + length >= data.byteLength) return null;
   let header: RawRecord | null;
   try {
     header = asRecord(JSON.parse(utf8Decode(data.subarray(4, 4 + length))));
@@ -431,6 +508,66 @@ export function parseFrame(data: Uint8Array): {
     header: { url: str(header?.url), cssWidth: width, cssHeight: height, capturedAt },
     jpeg,
   };
+}
+
+/**
+ * A JPEG's own size in pixels, from its first frame header (SOF0 to SOF15, not DHT, JPG or DAC),
+ * read before anything decodes it; null when the bytes don't hold one.
+ */
+export function jpegSize(jpeg: Uint8Array): { width: number; height: number } | null {
+  if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8) return null;
+  let at = 2;
+  while (at + 9 < jpeg.byteLength) {
+    if (jpeg[at] !== 0xff) return null;
+    const marker = jpeg[at + 1]!;
+    // Fill bytes before a marker.
+    if (marker === 0xff) {
+      at += 1;
+      continue;
+    }
+    const length = (jpeg[at + 2]! << 8) | jpeg[at + 3]!;
+    if (length < 2) return null;
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      const height = (jpeg[at + 5]! << 8) | jpeg[at + 6]!;
+      const width = (jpeg[at + 7]! << 8) | jpeg[at + 8]!;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    at += 2 + length;
+  }
+  return null;
+}
+
+/**
+ * The token of the gateway's own screencast ticket (`POST /screencast`), when its answer is the one
+ * asked for: the same tab, a 48-digit hex token, the gateway's own path for it with nothing more,
+ * and an expiry still ahead. Null for anything else, so no other address is ever opened.
+ */
+export function nativeTicket(answer: unknown, targetId: string, now: number): string | null {
+  const a = asRecord(answer);
+  const token = str(a?.token);
+  const expires = a?.expiresAtMs;
+  if (!a || !token || !/^[0-9a-f]{48}$/.test(token)) return null;
+  if (a.targetId !== targetId) return null;
+  if (a.wsPath !== `${NATIVE_STREAM_PATH}?token=${token}`) return null;
+  if (typeof expires !== "number" || !Number.isFinite(expires) || expires <= now) return null;
+  return token;
+}
+
+/** The desktop stream's address: the gateway's own origin and the ticket's observe path, nothing else. */
+export function desktopStreamUrl(gatewayUrl: string, wsPath: string): string | null {
+  const base = streamGateway(gatewayUrl);
+  if (!base || !wsPath.startsWith(`${DESKTOP_OBSERVE_PATH}?token=`)) return null;
+  const url = new URL(wsPath, gatewayUrl);
+  return url.host === base.host && url.protocol === base.protocol ? url.toString() : null;
+}
+
+/** The native stream's address: the gateway's own origin, its screencast path and the token. */
+export function nativeStreamUrl(gatewayUrl: string, token: string): string | null {
+  if (!/^[0-9a-f]{48}$/.test(token)) return null;
+  const base = streamGateway(gatewayUrl);
+  if (!base) return null;
+  const url = new URL(`${NATIVE_STREAM_PATH}?token=${token}`, gatewayUrl);
+  return url.host === base.host && url.protocol === base.protocol ? url.toString() : null;
 }
 
 function utf8Decode(bytes: Uint8Array): string {
@@ -513,6 +650,11 @@ export type ComputerContext = {
   gatewayUrl(): string | null;
   /** The connection is up and holds `operator.write`. */
   canWrite(): boolean;
+  /**
+   * The connection is up and already holds `operator.admin`, and this host may use it: the
+   * gateway's own browser route needs it. Never asked for here.
+   */
+  canAdmin(): boolean;
   online(): boolean;
   now(): number;
   get(): ComputerState;
@@ -538,6 +680,10 @@ export type ComputerContext = {
    * answer. Asked for `owner`: withdrawn with it while it waits for write access.
    */
   stopTask(key: string, owner: object | null): Promise<StopAnswer>;
+  /** This app runs on the gateway's own computer: the host's local-connect proof says so. */
+  sameComputer(): boolean;
+  /** The gateway computer's sign-in, as the host keeps it for this gateway. */
+  signIns: DesktopSignIns;
   log(level: "debug" | "info" | "warn" | "error", message: string): void;
 };
 
@@ -551,6 +697,12 @@ type Input =
 type LiveView = {
   n: number;
   targetId: string;
+  /** The gateway's own screencast: no renewal, frames held to `NATIVE_FRAME_EVERY_MS`. */
+  native: boolean;
+  /** When the viewer was last handed a frame, on this host's clock (native). */
+  lastGiven: number;
+  /** Ends a native view whose stream doesn't start within `NATIVE_START_MS`. */
+  startTimer: Timer | null;
   streamId: string | null;
   /** The bearer ticket, from `view.open` until the stream opens with it; never in the state. */
   ticket: string | null;
@@ -632,6 +784,8 @@ type Live = {
   closed: number;
   /** The latest read of the old lease's own task after a drop (`recoverLease`); older ones settle nothing. */
   recoverAsked: number;
+  /** The gateway's own computer, observed while the tab is shown. */
+  desktop: DesktopView;
 };
 
 export type ComputerFrame = {
@@ -716,8 +870,26 @@ export class ComputerViews {
   /** The hello's methods: whether the plugin is loaded on this gateway. */
   hello(methods: readonly string[] | null): void {
     const plugin = methods === null ? null : methods.includes(COMPUTER_TABS_METHOD);
-    this.write((state) => ({ ...state, plugin }));
-    for (const live of this.lives.values()) void this.readTabs(live.viewer);
+    const native = methods === null ? null : methods.includes(BROWSER_REQUEST_METHOD);
+    const takeable = methods === null ? null : methods.includes(CONTROL_TAKE_METHOD);
+    const desktop = methods === null ? null : methods.includes(DESKTOP_OBSERVE_METHOD);
+    this.write((state) => ({ ...state, plugin, native, takeable, desktop }));
+    for (const live of this.lives.values()) {
+      void this.readTabs(live.viewer);
+      void live.desktop.start();
+    }
+  }
+
+  /**
+   * The connection holds admin now: a pane the gateway's own route left at "needs admin" (read
+   * before the grant reached this connection, or refused for its scope while it did) reads again.
+   */
+  adminGained(): void {
+    for (const live of this.lives.values()) {
+      const pane = this.pane(live.viewer);
+      if (pane?.availability === "needs-admin" && live.shown) void this.readTabs(live.viewer);
+      if (pane?.desktop.status === "needs-admin") void live.desktop.start();
+    }
   }
 
   /** A control event, which every reader receives. */
@@ -782,6 +954,7 @@ export class ComputerViews {
       const again = this.lives.get(viewer);
       if (again) again.shown = true;
       void this.readTabs(viewer);
+      again?.desktop.show();
       return;
     }
     if (!this.lives.has(viewer) && this.lives.size >= MAX_COMPUTER_PANES)
@@ -800,6 +973,7 @@ export class ComputerViews {
       conflictAfter: 0,
       closed: 0,
       recoverAsked: 0,
+      desktop: this.desktopView(viewer),
     };
     live.shown = true;
     this.lives.set(viewer, live);
@@ -819,6 +993,7 @@ export class ComputerViews {
           key,
           botId,
           availability: "unknown",
+          route: null,
           error: null,
           browser: null,
           tabs: [],
@@ -828,10 +1003,54 @@ export class ComputerViews {
           view: null,
           control: kept,
           stop: null,
+          desktop: noDesktop,
         },
       },
     }));
     void this.readTabs(viewer);
+    live.desktop.show();
+  }
+
+  private desktopView(viewer: string): DesktopView {
+    const ctx = this.ctx;
+    return new DesktopView({
+      request: (method, params) => ctx.request(method, params),
+      openStream: (url) => ctx.openStream(url),
+      streamUrl: (wsPath) => {
+        const gateway = ctx.gatewayUrl();
+        return gateway ? desktopStreamUrl(gateway, wsPath) : null;
+      },
+      advertised: () => ctx.get().desktop === true,
+      canWrite: () => ctx.canWrite(),
+      canAdmin: () => ctx.canAdmin(),
+      sameComputer: () => ctx.sameComputer(),
+      signIns: ctx.signIns,
+      now: () => ctx.now(),
+      get: () => this.pane(viewer)?.desktop ?? null,
+      set: (desktop) => this.patch(viewer, (pane) => ({ ...pane, desktop })),
+      log: (level, message) => ctx.log(level, message),
+    });
+  }
+
+  // The gateway's own computer (`desktop.ts`) ---------------------------------------------------
+
+  desktopRetry(viewer: string): Promise<void> {
+    return this.lives.get(viewer)?.desktop.start() ?? Promise.resolve();
+  }
+  desktopSetUp(viewer: string): Promise<void> {
+    return this.lives.get(viewer)?.desktop.setUp() ?? Promise.resolve();
+  }
+  desktopSignIn(viewer: string, signIn: DesktopSignIn): Promise<void> {
+    return this.lives.get(viewer)?.desktop.signIn(signIn) ?? Promise.resolve();
+  }
+  desktopControl(viewer: string, control: boolean): Promise<void> {
+    return this.lives.get(viewer)?.desktop.setControl(control) ?? Promise.resolve();
+  }
+  desktopRead(viewer: string, n: number): Promise<DesktopRead> {
+    return this.lives.get(viewer)?.desktop.read(n) ?? Promise.resolve({ end: true });
+  }
+  desktopWrite(viewer: string, n: number, data: string): void {
+    this.lives.get(viewer)?.desktop.write(n, data);
   }
 
   /**
@@ -845,6 +1064,7 @@ export class ComputerViews {
     if (!live) return;
     // Nothing starts a view or a take again until the tab is shown again.
     live.shown = false;
+    live.desktop.hide();
     // The answer chosen here goes only while the person is here: queued, it is retired, and on
     // its way, it is withdrawn unless the gateway was already asked. The release goes on.
     if (live.answerOwner) this.ctx.withdraw(live.answerOwner);
@@ -898,7 +1118,23 @@ export class ComputerViews {
     if (!live || !pane) return;
     const state = this.ctx.get();
     if (state.plugin === false) {
-      this.patch(viewer, (p) => ({ ...p, availability: "absent" }));
+      if (state.native !== true) {
+        this.patch(viewer, (p) => ({ ...p, availability: "absent", route: null }));
+        return;
+      }
+      if (!this.ctx.online()) return;
+      // The gateway's own route is admin's alone: without admin already held, nothing is asked.
+      if (!this.ctx.canAdmin()) {
+        this.patch(viewer, (p) => ({
+          ...p,
+          availability: "needs-admin",
+          route: "native",
+          tabs: [],
+          shown: null,
+        }));
+        return;
+      }
+      await this.readNativeTabs(live, viewer, pane.key);
       return;
     }
     if (!this.ctx.online()) return;
@@ -992,6 +1228,7 @@ export class ComputerViews {
       return {
         ...p,
         availability: "ready",
+        route: "plugin",
         error: null,
         browser,
         tabs: kept,
@@ -1010,6 +1247,81 @@ export class ComputerViews {
         this.patchControl(viewer, { status: "none" });
     }
     this.tieTake(live, asked, tabs);
+  }
+
+  /**
+   * The task's tabs on the gateway's own route: `browser.request` `GET /tabs` on the gateway's host,
+   * filtered by the gateway to the tabs it ties to this task (`tabScope`). Only those are ever
+   * shown or watched: never another task's, the first tab of the whole browser, or another host.
+   * What the gateway lists beyond a tab's id, title and address (its debugging address among it)
+   * is never kept.
+   */
+  private async readNativeTabs(live: Live, viewer: string, key: string): Promise<void> {
+    const asked = ++live.tabsAsked;
+    if (this.pane(viewer)?.availability === "unknown")
+      this.patch(viewer, (p) => ({ ...p, availability: "checking", route: "native" }));
+    let answer: RawRecord | null;
+    try {
+      answer = asRecord(
+        await this.ctx.request(BROWSER_REQUEST_METHOD, {
+          method: "GET",
+          path: "/tabs",
+          target: "host",
+          tabScope: { sessionKey: key },
+        }),
+      );
+    } catch (error) {
+      if (asked !== live.tabsAsked || this.pane(viewer)?.key !== key) return;
+      const why = refusal(error);
+      this.patch(viewer, (p) => ({
+        ...p,
+        route: "native",
+        availability: why.reason === "MISSING_SCOPE" ? "needs-admin" : "error",
+        error: why.reason === "MISSING_SCOPE" ? null : why.message,
+        checkedAt: this.ctx.now(),
+      }));
+      return;
+    }
+    if (asked !== live.tabsAsked || this.pane(viewer)?.key !== key) return;
+    const tabs: ComputerTab[] = [];
+    for (const each of Array.isArray(answer?.tabs) ? answer.tabs : []) {
+      const t = asRecord(each);
+      const targetId = str(t?.targetId);
+      if (!t || !targetId || !TARGET.test(targetId)) continue;
+      // A page's tab only; never the browser's own pages.
+      if (t.type !== undefined && t.type !== "page") continue;
+      tabs.push({
+        targetId,
+        url: cut(str(t.url) ?? ""),
+        title: cut(str(t.title) ?? ""),
+        lease: null,
+      });
+    }
+    const kept = tabs.slice(0, MAX_COMPUTER_TABS);
+    this.patch(viewer, (p) => {
+      const listed = (targetId: string | null | undefined) =>
+        !!targetId && kept.some((tab) => tab.targetId === targetId);
+      const watched = p.view && p.view.status !== "ended" ? p.view.targetId : null;
+      const shown =
+        watched ??
+        (listed(p.shown)
+          ? p.shown
+          : (kept.find((tab) => !tab.url.startsWith("chrome://"))?.targetId ?? null));
+      const view = p.view;
+      const tab = view ? kept.find((each) => each.targetId === view.targetId) : undefined;
+      return {
+        ...p,
+        availability: "ready",
+        route: "native",
+        error: null,
+        browser: answer?.running === true ? "running" : "not-running",
+        tabs: kept,
+        tabsOmitted: tabs.length - kept.length,
+        checkedAt: this.ctx.now(),
+        shown,
+        view: view && tab ? { ...view, title: tab.title || view.title } : view,
+      };
+    });
   }
 
   /**
@@ -1139,9 +1451,14 @@ export class ComputerViews {
     if (live.view && !live.view.ended && live.view.targetId === pane.shown) return;
     this.endView(live, "stopped", null);
     const n = ++this.nextView;
+    const native = pane.route === "native";
+    if (native && !this.ctx.canAdmin()) return;
     const view: LiveView = {
       n,
       targetId: pane.shown,
+      native,
+      lastGiven: 0,
+      startTimer: null,
       streamId: null,
       ticket: null,
       socket: null,
@@ -1180,6 +1497,7 @@ export class ComputerViews {
       );
       return;
     }
+    if (native) return this.watchNative(live, view, pane.key, gateway);
     let answer: RawRecord | null;
     try {
       answer = asRecord(
@@ -1193,10 +1511,10 @@ export class ComputerViews {
       const why = refusal(error);
       this.endView(
         live,
-        why.reason === "tab_not_in_bots_browser" ? "tab-closed" : "failed",
-        why.reason === "tab_not_in_bots_browser" ? null : why.message,
+        tabGone(why.reason) ? "tab-closed" : "failed",
+        tabGone(why.reason) ? null : why.message,
       );
-      if (why.reason === "tab_not_in_bots_browser") void this.readTabs(viewer);
+      if (tabGone(why.reason)) void this.readTabs(viewer);
       return;
     }
     const wsPath = str(answer?.wsPath);
@@ -1214,6 +1532,58 @@ export class ComputerViews {
     if (Number.isFinite(renew) && renew > 0) view.renewWithinMs = renew;
     this.openSocket(live, view, url);
     this.reschedule(live);
+  }
+
+  /**
+   * Watch on the gateway's own route: one ticket for the shown tab (`POST /screencast`), checked
+   * to be for that tab and on this gateway's origin, then the stream. Nothing else of the browser
+   * is asked: no start, no new tab, no focus, no size, no input. A ticket for a view that has ended
+   * meanwhile is never used.
+   */
+  private async watchNative(
+    live: Live,
+    view: LiveView,
+    key: string,
+    gateway: string,
+  ): Promise<void> {
+    let answer: unknown;
+    try {
+      answer = await this.ctx.request(BROWSER_REQUEST_METHOD, {
+        method: "POST",
+        path: "/screencast",
+        target: "host",
+        body: {
+          targetId: view.targetId,
+          maxWidth: NATIVE_MAX_WIDTH,
+          maxHeight: NATIVE_MAX_HEIGHT,
+          quality: NATIVE_QUALITY,
+        },
+      });
+    } catch (error) {
+      if (live.view !== view || view.ended) return;
+      const why = refusal(error);
+      const unsupported = why.reason === "SCREENCAST_UNSUPPORTED";
+      this.endView(live, unsupported ? "unsupported" : "failed", unsupported ? null : why.message);
+      return;
+    }
+    if (live.view !== view || view.ended || this.pane(live.viewer)?.key !== key) return;
+    const token = nativeTicket(answer, view.targetId, this.ctx.now());
+    const url = token && gateway === this.ctx.gatewayUrl() ? nativeStreamUrl(gateway, token) : null;
+    if (!url) {
+      this.endView(live, "failed", "The gateway's answer gave no stream for this tab.");
+      return;
+    }
+    this.openSocket(live, view, url);
+    if (view.ended) return;
+    view.startTimer = setTimeout(() => {
+      view.startTimer = null;
+      if (
+        live.view === view &&
+        !view.ended &&
+        this.pane(live.viewer)?.view?.status === "connecting"
+      )
+        this.endView(live, "failed", "The browser's picture didn't start.");
+    }, NATIVE_START_MS);
   }
 
   private openSocket(live: Live, view: LiveView, url: string): void {
@@ -1237,6 +1607,10 @@ export class ComputerViews {
         } catch {
           return;
         }
+        if (view.native && message?.type === "ready" && view.startTimer) {
+          clearTimeout(view.startTimer);
+          view.startTimer = null;
+        }
         if (message?.type === "ready" || message?.type === "meta") {
           const url = str(message.url);
           const title = str(message.title);
@@ -1246,16 +1620,25 @@ export class ComputerViews {
           });
           // `meta` carries the address only: the title comes from the tab list.
           if (message.type === "meta") void this.readTabs(live.viewer);
+          // A new page on the native stream: the old picture goes until the next frame.
+          if (view.native && message.type === "meta") view.latest = null;
         }
         return;
       }
       const bytes = bytesOf(data);
-      const frame = bytes ? parseFrame(bytes) : null;
+      const frame = bytes
+        ? parseFrame(bytes, view.native ? MAX_FRAME_HEADER_BYTES : Infinity)
+        : null;
       if (!frame) return;
       const pane = this.pane(live.viewer);
       const current = pane?.view?.n === view.n ? pane.view : null;
       if (!current) return;
-      if (frame.jpeg.byteLength > MAX_FRAME_BYTES) {
+      // A native frame larger than asked for is never decoded: its own size is read first.
+      const size = view.native ? jpegSize(frame.jpeg) : null;
+      if (
+        frame.jpeg.byteLength > MAX_FRAME_BYTES ||
+        (view.native && (!size || size.width > NATIVE_MAX_WIDTH || size.height > NATIVE_MAX_HEIGHT))
+      ) {
         this.patchView(live.viewer, view.n, { framesTooLarge: current.framesTooLarge + 1 });
         return;
       }
@@ -1282,7 +1665,15 @@ export class ComputerViews {
     socket.onclose = (event) => {
       if (live.view !== view || view.ended) return;
       const end: ViewEnd =
-        event.code === 4004 ? "tab-closed" : event.code === 1011 ? "browser-gone" : "gateway-ended";
+        event.code === 4004
+          ? "tab-closed"
+          : event.code === 1011
+            ? "browser-gone"
+            : view.native && event.code === 4003
+              ? "blocked"
+              : view.native && event.code === 4005
+                ? "unsupported"
+                : "gateway-ended";
       this.endView(live, end, null);
       if (end === "tab-closed") void this.readTabs(live.viewer);
     };
@@ -1311,6 +1702,8 @@ export class ComputerViews {
     view.ended = true;
     view.ticket = null;
     view.latest = null;
+    if (view.startTimer) clearTimeout(view.startTimer);
+    view.startTimer = null;
     if (view.waiter) {
       clearTimeout(view.waiter.timer);
       view.waiter.resolve(null);
@@ -1343,7 +1736,8 @@ export class ComputerViews {
   frame(viewer: string, n: number, after: number): Promise<ComputerFrame | null> {
     const view = this.lives.get(viewer)?.view;
     if (!view || view.n !== n || view.ended) return Promise.resolve(null);
-    if (view.latest && view.latest.seq > after) return Promise.resolve(this.frameOf(view));
+    if (view.latest && view.latest.seq > after && this.paced(view) === 0)
+      return Promise.resolve(this.frameOf(view));
     if (view.waiter) {
       clearTimeout(view.waiter.timer);
       view.waiter.resolve(null);
@@ -1362,6 +1756,7 @@ export class ComputerViews {
     if (!latest) return null;
     // Handed over once: the host keeps no frame that has been drawn.
     view.latest = null;
+    view.lastGiven = this.ctx.now();
     return {
       n: view.n,
       seq: latest.seq,
@@ -1372,9 +1767,26 @@ export class ComputerViews {
     };
   }
 
+  /** How long a native view waits before the viewer may have its next frame; 0 for none. */
+  private paced(view: LiveView): number {
+    if (!view.native) return 0;
+    return Math.max(0, view.lastGiven + NATIVE_FRAME_EVERY_MS - this.ctx.now());
+  }
+
   private giveFrame(view: LiveView): void {
     const waiter = view.waiter;
     if (!waiter || !view.latest || view.latest.seq <= waiter.after) return;
+    const wait = this.paced(view);
+    if (wait > 0) {
+      // Ten a second at most: the newest frame then, whatever arrived meanwhile.
+      clearTimeout(waiter.timer);
+      waiter.timer = setTimeout(() => {
+        if (view.waiter !== waiter) return;
+        view.waiter = null;
+        waiter.resolve(view.ended ? null : this.frameOf(view));
+      }, wait);
+      return;
+    }
     view.waiter = null;
     clearTimeout(waiter.timer);
     waiter.resolve(this.frameOf(view));
@@ -1448,7 +1860,7 @@ export class ComputerViews {
       }
     } catch (error) {
       const why = refusal(error);
-      if (why.reason === "tab_not_in_bots_browser") {
+      if (tabGone(why.reason)) {
         if (useView && live.view === useView) this.endView(live, "tab-closed", null);
         if (lease && live.lease === lease) this.leaseEnded(live, null);
         void this.readTabs(live.viewer);
@@ -1497,6 +1909,9 @@ export class ComputerViews {
     const live = this.lives.get(viewer);
     const pane = this.pane(viewer);
     if (!live || !live.shown || !pane || !pane.shown || !this.ctx.canWrite()) return;
+    // The gateway's own route watches only: nothing of the plugin's control is ever asked there,
+    // nor of a plugin that watches only.
+    if (pane.route !== "plugin" || this.ctx.get().takeable !== true) return;
     if (live.lease || live.take) return;
     if (!live.view || live.view.ended) void this.watch(viewer);
     const n = ++this.nextTake;
@@ -1548,7 +1963,7 @@ export class ComputerViews {
         void this.readTabs(viewer);
       } else if (why.reason === "control_request_ended")
         this.patchControl(viewer, { status: "none" });
-      else if (why.reason === "tab_not_in_bots_browser") {
+      else if (tabGone(why.reason)) {
         this.patchControl(viewer, { status: "none" });
         if (live.view) this.endView(live, "tab-closed", null);
         void this.readTabs(viewer);
@@ -1647,6 +2062,8 @@ export class ComputerViews {
    * control is being given back or is not confirmed. Nothing of it is logged.
    */
   input(viewer: string, input: Input): boolean {
+    // Nothing reaches a browser watched on the gateway's own route.
+    if (this.pane(viewer)?.route !== "plugin") return false;
     // The same bounds as a viewer's command: a direct caller queues nothing larger.
     let checked: Input;
     try {
@@ -1901,7 +2318,7 @@ export class ComputerViews {
       // Retired as a reply is: a Check from before the viewer left, or from a state since
       // replaced (a later hand-back), ends nothing.
       if (!current()) return;
-      if (refusal(error).reason === "tab_not_in_bots_browser") this.leaseEnded(live, null);
+      if (tabGone(refusal(error).reason)) this.leaseEnded(live, null);
       // Otherwise nothing is established: the line stays as it is.
     }
   }
@@ -2015,6 +2432,8 @@ export class ComputerViews {
       if (live.view && !live.view.ended) this.endView(live, "dropped", null);
       if (live.renewTimer) clearTimeout(live.renewTimer);
       live.renewTimer = null;
+      // The gateway revokes its observers with the connection: the next hello starts again.
+      live.desktop.drop();
     }
   }
 
@@ -2035,22 +2454,30 @@ export class ComputerViews {
       this.endView(live, "stopped", null);
       if (live.renewTimer) clearTimeout(live.renewTimer);
       live.renewTimer = null;
+      live.desktop.drop();
     }
     this.write((state) => ({
       plugin: null,
+      native: null,
+      takeable: null,
+      desktop: null,
       control: [],
+      // This Mac is read again for the new gateway (`ThisMac.refresh`).
+      thisMac: state.thisMac,
       panes: Object.fromEntries(
         Object.entries(state.panes).map(([id, pane]) => [
           id,
           {
             ...pane,
             availability: "unknown" as const,
+            route: null,
             tabs: [],
             view: null,
             control: noControl,
             shown: null,
             // A Stop on the old gateway says nothing here; one still out changes nothing.
             stop: null,
+            desktop: { ...noDesktop, n: pane.desktop.n },
           },
         ]),
       ),

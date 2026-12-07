@@ -1,0 +1,116 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, planning" [expanded]: Pip planning
+      - list "Pip's tasks":
+        - listitem:
+          - button "Plan the week"
+        - listitem:
+          - button "Trip to the coast in March, last run failed": Trip to the coast in March
+        - listitem:
+          - button "Birthday dinner"
+        - listitem:
+          - button "Reading list for the spring"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Pip, Plan the week. Show details.": Pip ·Plan the week
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Plan the week" [level=1]
+    - paragraph: "Context: 9,870 of 128,000 tokens"
+    - text: Today 3:07 PM
+    - paragraph: Plan my week. Keep Thursday clear.
+    - paragraph: On it. Checking your calendar first.
+    - paragraph: Reading Thursday's notes now. The table is next.
+    - paragraph: Thursday is empty, so I kept it that way.
+    - paragraph: Here is the week, with Thursday kept clear.
+    - table:
+      - rowgroup:
+        - row "Mon Tue Wed Thu Fri Sat Sun":
+          - columnheader
+          - columnheader "Mon"
+          - columnheader "Tue"
+          - columnheader "Wed"
+          - columnheader "Thu"
+          - columnheader "Fri"
+          - columnheader "Sat"
+          - columnheader "Sun"
+      - rowgroup:
+        - row "Morning Dentist at 9:00 Groceries before work Gym Clear Car service at 8:30 Farmers' market Long walk":
+          - cell "Morning"
+          - cell "Dentist at 9:00"
+          - cell "Groceries before work"
+          - cell "Gym"
+          - cell "Clear"
+          - cell "Car service at 8:30"
+          - cell "Farmers' market"
+          - cell "Long walk"
+        - row "Afternoon Report draft Team review Report final Clear Pick up the car Birthday present Read":
+          - cell "Afternoon"
+          - cell "Report draft"
+          - cell "Team review"
+          - cell "Report final"
+          - cell "Clear"
+          - cell "Pick up the car"
+          - cell "Birthday present"
+          - cell "Read"
+        - row "Evening Laundry Call the plumber School play at 6:30 Clear Dinner out Birthday dinner Plan next week":
+          - cell "Evening"
+          - cell "Laundry"
+          - cell "Call the plumber"
+          - cell "School play at 6:30"
+          - cell "Clear"
+          - cell "Dinner out"
+          - cell "Birthday dinner"
+          - cell "Plan next week"
+    - group: 2 actions
+    - status
+  - button "Attach files"
+  - textbox "Message Pip"
+  - button "Send" [disabled]
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - button "Change Pip's picture"
+  - heading "Pip" [level=2]:
+    - button "Pip. Rename": Pip
+  - button "Change Pip's label, planning": planning
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files"
+    - tab "Computer"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - button "Back to settings"
+    - heading "Pip's memory" [level=3]
+    - button "About Pip's memory"
+    - heading "What Pip knows about you" [level=4]
+    - text: Nothing saved yet.
+    - button "Add something Pip knows about you": Add
+    - heading "What Pip remembers" [level=4]
+    - text: Nothing saved yet.
+    - button "Add something Pip remembers": Add
+  - status
+- status

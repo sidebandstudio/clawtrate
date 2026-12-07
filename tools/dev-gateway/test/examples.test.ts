@@ -131,6 +131,70 @@ describe("the seeded examples' verifier", () => {
     );
   });
 
+  it("skips only the gateway's own notice rows when it counts the person's turns", () => {
+    // Marlow's main task on a seeded instance, as `chat.history` returned it (#1062).
+    const reply = example("main").finalText;
+    const notice = (key: string, since: number) =>
+      `Session "${key}" changed (other actor). Reconcile before acting: session_status sessionKey "${key}" changesSince ${since}.`;
+    const rows = (extra: Record<string, unknown>) => [
+      { role: "user", content: "Reply with a note on Saturday's plan." },
+      { role: "assistant", stopReason: "stop", content: [{ type: "text", text: reply }] },
+      {
+        role: "assistant",
+        provenance: {
+          kind: "inter_session",
+          sourceSessionKey: "agent:pip:ask-marlow",
+          sourceTool: "sessions_send",
+        },
+        content: "#reply Could you look over the plan?",
+      },
+      { role: "assistant", stopReason: "stop", content: [{ type: "text", text: reply }] },
+      { role: "user", provenance: { kind: "internal_system", sourceTool: "session" }, ...extra },
+    ];
+    const check = (extra: Record<string, unknown>) =>
+      checkExampleHistory(rows(extra), example("main"));
+    expect(check({ content: notice("agent:marlow:newsletter-intro", 7) })).toEqual([]);
+    // One notice row may name several tasks, a line each; text blocks are read like a string.
+    expect(
+      check({
+        content: [
+          {
+            type: "text",
+            text: `${notice("agent:marlow:a", 3)}\n${notice("agent:marlow:b", 12)}`,
+          },
+        ],
+      }),
+    ).toEqual([]);
+    const counted = ["expected one user turn, found 2"];
+    // A person's second message counts.
+    expect(check({ content: "Thanks, and the Sunday plan?", provenance: undefined })).toEqual(
+      counted,
+    );
+    // Text that is not exactly the notice counts as a person's, even with the gateway's provenance.
+    expect(check({ content: notice("agent:marlow:a", 3).replace("Reconcile", "Check") })).toEqual(
+      counted,
+    );
+    expect(check({ content: `${notice("agent:marlow:a", 3)} Also, the Sunday plan?` })).toEqual(
+      counted,
+    );
+    expect(check({ content: `${notice("agent:marlow:a", 3)}\nAnd the Sunday plan?` })).toEqual(
+      counted,
+    );
+    expect(check({ content: "" })).toEqual(counted);
+    // The notice's exact text counts as a person's without the gateway's own mark: a pasted copy
+    // with no provenance, or with any other.
+    const exact = notice("agent:marlow:newsletter-intro", 7);
+    expect(check({ content: exact, provenance: undefined })).toEqual(counted);
+    for (const provenance of [
+      { kind: "internal_system", sourceTool: "sessions_send" },
+      { kind: "inter_session", sourceTool: "session" },
+      { kind: "internal_system" },
+      {},
+    ]) {
+      expect(check({ content: exact, provenance })).toEqual(counted);
+    }
+  });
+
   it("checks the recipient's side of a bot-to-bot example", () => {
     const sender = "agent:pip:ask-marlow";
     const reply = example("main").finalText;

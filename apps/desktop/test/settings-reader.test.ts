@@ -28,7 +28,8 @@ import { tmpdir, userInfo } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Worker } from "node:worker_threads";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { LOCAL_GATEWAY_HELPER, localGatewayBuild } from "../packaging/config.ts";
 import { PINNED_FS_SAFE, OPENCLAW_PINS } from "../src/setup/openclaw-pins.ts";
 import {
@@ -38,13 +39,16 @@ import {
   holdHome,
   openSettingsFile,
   parseInWorker,
+  PARSE_RETRIES,
   preflight,
   readBounded,
   readLocalSettings,
   sameFolder,
   SETTINGS_LIMIT,
+  WORKER_EXIT_MS,
 } from "../src/setup/settings-reader.ts";
 import { accountHome, packagedApp, SetupRefusedError } from "../src/setup/world.ts";
+import { standInParseWorker } from "./fixtures/local-gateway.ts";
 
 const ROOT = join(import.meta.dirname, "../../..");
 const WORKER = new URL("../src/setup/settings-parse.ts", import.meta.url);
@@ -873,6 +877,312 @@ parentPort.postMessage({ kind: "found", token, port: 1 });\n`;
   });
 });
 
+describe.skipIf(!posix)("a parse that gives no answer is read again (#1079)", () => {
+  const readWith = (path: string, worker: URL, deadlineMs: number, log?: (line: string) => void) =>
+    readLocalSettings({
+      home: path,
+      platform,
+      helper,
+      sandboxed: true,
+      worker,
+      deadlineMs,
+      ...(log ? { log } : {}),
+    });
+  /** The host's log lines, each attempt's time written as `<ms>`. */
+  const logged = () => {
+    const lines: string[] = [];
+    return { log: (line: string) => lines.push(line.replace(/\d+ ms/, "<ms> ms")), lines };
+  };
+  const deadlineMs = 1_000;
+  /** Each start's deadline doubles: the whole wait of every start the bound allows. */
+  const allStarts = Array.from({ length: PARSE_RETRIES + 1 }, (_, at) => deadlineMs * 2 ** at);
+  const whole = allStarts.reduce((sum, each) => sum + each, 0);
+
+  it("F-602: a worker still starting at its deadline once is started again, and the settings are found", async () => {
+    const { path } = home();
+    const worker = standInParseWorker(path, "slow-once");
+    const [result] = await readWith(path, worker.url, deadlineMs);
+    // Without the retry: the unfinished read, and the look's card.
+    expect(result!.outcome).toMatchObject({ kind: "found", port: 19555 });
+    expect(worker.starts()).toBeGreaterThanOrEqual(2);
+  });
+
+  it("F-602: the host's log says a parse was read again, and how it ended, with its attempt, why and time only", async () => {
+    const { path } = home();
+    const first = logged();
+    await readWith(path, standInParseWorker(path, "real").url, 10_000, first.log);
+    // A parse that answers at once writes nothing.
+    expect(first.lines).toEqual([]);
+    const again = logged();
+    const [result] = await readWith(
+      path,
+      standInParseWorker(path, "slow-once").url,
+      deadlineMs,
+      again.log,
+    );
+    expect(result!.outcome).toMatchObject({ kind: "found" });
+    expect(again.lines).toEqual([
+      "[setup] settings read: attempt 1 of 3 gave no answer (deadline) in <ms> ms; reading again",
+      "[setup] settings read: attempt 2 answered in <ms> ms",
+    ]);
+    const never = logged();
+    await readWith(path, standInParseWorker(path, "never").url, deadlineMs, never.log);
+    expect(never.lines).toEqual([
+      "[setup] settings read: attempt 1 of 3 gave no answer (deadline) in <ms> ms; reading again",
+      "[setup] settings read: attempt 2 of 3 gave no answer (deadline) in <ms> ms; reading again",
+      "[setup] settings read: attempt 3 of 3 gave no answer (deadline) in <ms> ms; giving up",
+    ]);
+  }, 30_000);
+
+  it("F-602: a worker that never answers is the unfinished read once the bounded retries are spent, not before and not later", async () => {
+    const { path } = home();
+    const worker = standInParseWorker(path, "never");
+    const started = Date.now();
+    const [result] = await readWith(path, worker.url, deadlineMs);
+    const took = Date.now() - started;
+    expect(result!.outcome).toEqual(workerFailed);
+    expect(took).toBeGreaterThanOrEqual(whole - 50);
+    expect(took).toBeLessThan(whole + 5_000);
+    expect(worker.starts()).toBeLessThanOrEqual(PARSE_RETRIES + 1);
+  }, 30_000);
+
+  it("F-602: settings the worker answered it can't use are said at once, with no second start", async () => {
+    const { path } = home({ text: "{ gateway: { port: 19555, auth: { token: 1 } } }" });
+    const worker = standInParseWorker(path, "real");
+    const [result] = await readWith(path, worker.url, 10_000);
+    expect(result!.outcome).toMatchObject({ kind: "refused" });
+    expect(result!.outcome).not.toEqual(workerFailed);
+    expect(worker.starts()).toBe(1);
+  });
+});
+
+describe.skipIf(!posix)(
+  "one parse at a time, and none once the caller has moved on (#1083)",
+  () => {
+    const deadlineMs = 1_000;
+    const readWith = (path: string, worker: URL, more: Record<string, unknown> = {}) =>
+      readLocalSettings({
+        home: path,
+        platform,
+        helper,
+        sandboxed: true,
+        worker,
+        deadlineMs,
+        ...more,
+      });
+
+    it("F-602: the next attempt starts only once the last one's worker has exited, even when its exit is slow", async () => {
+      const { path } = home();
+      const worker = standInParseWorker(path, "never");
+      const terminate = Worker.prototype.terminate;
+      // How many workers had started when each ended one had exited, 250 ms after it was ended.
+      const startsAtExit: number[] = [];
+      const slow = vi.spyOn(Worker.prototype, "terminate").mockImplementation(async function (
+        this: Worker,
+      ) {
+        await new Promise((done) => setTimeout(done, 250));
+        const code = await terminate.call(this);
+        startsAtExit.push(worker.starts());
+        return code;
+      });
+      try {
+        await readWith(path, worker.url);
+        // The last worker's exit isn't waited for: no other starts after it.
+        expect(startsAtExit).toEqual([1, 2]);
+        await vi.waitFor(() => expect(startsAtExit).toEqual([1, 2, 3]), { timeout: 5_000 });
+      } finally {
+        slow.mockRestore();
+      }
+    }, 30_000);
+
+    it("F-602: a worker that hasn't exited within the bound ends the read as unfinished, and no other starts", async () => {
+      const { path } = home();
+      const worker = standInParseWorker(path, "never");
+      const terminate = Worker.prototype.terminate;
+      const ended: Worker[] = [];
+      const stuck = vi.spyOn(Worker.prototype, "terminate").mockImplementation(function (
+        this: Worker,
+      ) {
+        ended.push(this);
+        return new Promise<number>(() => {});
+      });
+      const lines: string[] = [];
+      const started = Date.now();
+      let result;
+      try {
+        [result] = await readWith(path, worker.url, { log: (line: string) => lines.push(line) });
+      } finally {
+        stuck.mockRestore();
+        await Promise.all(ended.map((each) => terminate.call(each)));
+      }
+      expect(result!.outcome).toEqual(workerFailed);
+      expect(worker.starts()).toBe(1);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(deadlineMs + WORKER_EXIT_MS - 50);
+      expect(lines.map((line) => line.replace(/\d+ ms/, "<ms> ms"))).toEqual([
+        "[setup] settings read: attempt 1 of 3 gave no answer (deadline) in <ms> ms; giving up",
+      ]);
+    }, 30_000);
+
+    /**
+     * `terminate` that waits `ms` first (or forever, with null), noting when each worker has
+     * exited. `exiting` is called just before a worker is really ended, while it is still there.
+     */
+    function slowExit(ms: number | null, exiting: () => void = () => {}) {
+      const terminate = Worker.prototype.terminate;
+      const ended: Worker[] = [];
+      const exits: number[] = [];
+      const spy = vi.spyOn(Worker.prototype, "terminate").mockImplementation(async function (
+        this: Worker,
+      ) {
+        ended.push(this);
+        if (ms === null) return new Promise<number>(() => {});
+        await new Promise((done) => setTimeout(done, ms));
+        exiting();
+        const code = await terminate.call(this);
+        exits.push(Date.now());
+        return code;
+      });
+      return {
+        exits,
+        restore: async () => {
+          spy.mockRestore();
+          await Promise.all(ended.map((each) => terminate.call(each)));
+        },
+      };
+    }
+
+    it("F-602: a parse that answers is returned at once, before its worker has exited", async () => {
+      const { path } = home();
+      const worker = standInParseWorker(path, "lingers");
+      const exit = slowExit(1_500);
+      try {
+        const [result] = await readWith(path, worker.url, { deadlineMs: 10_000 });
+        expect(result!.outcome).toMatchObject({ kind: "found", port: 19555 });
+        // Without the fix: the answer waits for the exit.
+        expect(exit.exits).toEqual([]);
+      } finally {
+        await exit.restore();
+      }
+    }, 30_000);
+
+    it("F-602: a later read waits for a worker that answered and is still exiting, then reads (r4727672987)", async () => {
+      const { path } = home();
+      const worker = standInParseWorker(path, "lingers");
+      // How many workers had started just before the first one exited: until it has, the
+      // reader starts no other.
+      const startsAtExit: number[] = [];
+      const exit = slowExit(1_000, () => startsAtExit.push(worker.starts()));
+      try {
+        const [first] = await readWith(path, worker.url, { deadlineMs: 10_000 });
+        expect(first!.outcome).toMatchObject({ kind: "found" });
+        // Connect's read, separate from the look's.
+        const [second] = await readWith(path, worker.url, { deadlineMs: 10_000 });
+        expect(second!.outcome).toMatchObject({ kind: "found" });
+        expect(worker.starts()).toBe(2);
+        // Without the fix: the second worker starts while the first is still exiting.
+        expect(startsAtExit[0]).toBe(1);
+      } finally {
+        await exit.restore();
+      }
+    }, 30_000);
+
+    it("F-602: a later read ends unfinished, with no worker started, while a worker that answered hasn't exited", async () => {
+      const { path } = home();
+      const worker = standInParseWorker(path, "lingers");
+      const exit = slowExit(null);
+      try {
+        const [first] = await readWith(path, worker.url, { deadlineMs: 10_000 });
+        // The answer already given stands.
+        expect(first!.outcome).toMatchObject({ kind: "found" });
+        const started = Date.now();
+        const [second] = await readWith(path, worker.url, { deadlineMs: 10_000 });
+        expect(second!.outcome).toEqual(workerFailed);
+        expect(Date.now() - started).toBeGreaterThanOrEqual(WORKER_EXIT_MS - 50);
+        // Without the fix: a second worker beside the first.
+        expect(worker.starts()).toBe(1);
+      } finally {
+        await exit.restore();
+      }
+    }, 30_000);
+
+    it("F-602: once the caller has moved on, a parse that gave no answer isn't started again", async () => {
+      const { path } = home();
+      const worker = standInParseWorker(path, "never");
+      const [result] = await readWith(path, worker.url, { cancelled: () => worker.starts() > 0 });
+      expect(result!.outcome).toEqual(workerFailed);
+      expect(worker.starts()).toBe(1);
+    }, 30_000);
+
+    /** Adds Clawtrate's profile and its settings to a home: two profiles to read. */
+    const both = (path: string) => {
+      const other = join(path, ".openclaw-clawtrate");
+      mkdirSync(other, { mode: 0o700 });
+      chmodSync(other, 0o700);
+      writeFileSync(
+        join(other, "openclaw.json"),
+        `{ gateway: { port: 19556, auth: { token: "x-other-token" } } }`,
+        { mode: 0o600 },
+      );
+    };
+
+    it("F-602: once the caller has moved on, no worker starts, the first of a profile included", async () => {
+      const { path } = home();
+      both(path);
+      const before = standInParseWorker(path, "never");
+      // Moved on before anything was read: no worker at all.
+      await readWith(path, before.url, { cancelled: () => true });
+      expect(before.starts()).toBe(0);
+      // Moved on during the default profile's read: Clawtrate's profile starts none.
+      const during = standInParseWorker(path, "real");
+      const results = await readWith(path, during.url, { cancelled: () => during.starts() > 0 });
+      expect(during.starts()).toBe(1);
+      expect(results.map((each) => each.profile)).toEqual(["default", "clawtrate"]);
+    });
+
+    it("F-602: a worker that hasn't exited in time stops the whole read: no worker starts for the other profile", async () => {
+      const { path } = home();
+      both(path);
+      const worker = standInParseWorker(path, "never");
+      const terminate = Worker.prototype.terminate;
+      const ended: Worker[] = [];
+      const stuck = vi.spyOn(Worker.prototype, "terminate").mockImplementation(function (
+        this: Worker,
+      ) {
+        ended.push(this);
+        return new Promise<number>(() => {});
+      });
+      let results;
+      try {
+        results = await readWith(path, worker.url);
+      } finally {
+        stuck.mockRestore();
+        await Promise.all(ended.map((each) => terminate.call(each)));
+      }
+      expect(worker.starts()).toBe(1);
+      expect(results.map((each) => each.outcome)).toEqual([workerFailed, workerFailed]);
+    }, 30_000);
+
+    it("F-602: a read of one profile parses that profile's settings alone", async () => {
+      const { path } = home();
+      const other = join(path, ".openclaw-clawtrate");
+      mkdirSync(other, { mode: 0o700 });
+      chmodSync(other, 0o700);
+      writeFileSync(
+        join(other, "openclaw.json"),
+        `{ gateway: { port: 19556, auth: { token: "x-other-token" } } }`,
+        {
+          mode: 0o600,
+        },
+      );
+      const worker = standInParseWorker(path, "real");
+      const results = await readWith(path, worker.url, { only: "clawtrate" });
+      expect(results.map((each) => each.profile)).toEqual(["clawtrate"]);
+      expect(results[0]!.outcome).toMatchObject({ kind: "found", port: 19556 });
+      expect(worker.starts()).toBe(1);
+    });
+  },
+);
+
 describe.skipIf(!posix)("two profiles", () => {
   /** Adds the clawtrate profile's folder and file to a home. */
   const clawtrate = (path: string, text: string, mode = 0o700) => {
@@ -1116,7 +1426,7 @@ const ownModule = (os: string, arch: string, glibc: boolean) =>
 
 // Each platform 0.25.0 publishes a module for (its `optionalDependencies`) is looked for by the
 // name 2026.10.6's table pins. It publishes none for Windows on Arm, and no table pins one;
-// 2026.11.10's pins only macOS, where the proof runs.
+// 2026.11.10's, which 2026.11.11, 2026.11.12 and 2026.11.13 share, pins only macOS, where the proof runs.
 it("looks for each platform's own module by the name it is published and pinned under", () => {
   expect(PINNED_FS_SAFE["2026.10.6"]).toBe("0.25.0");
   const looked = [
@@ -1131,6 +1441,13 @@ it("looks for each platform's own module by the name it is published and pinned 
   // As sets: the table's order is not part of the pin.
   expect(looked.sort()).toEqual(Object.keys(OPENCLAW_PINS["2026.10.6"]!).sort());
   expect(Object.keys(OPENCLAW_PINS["2026.11.10"]!).sort()).toEqual(["darwin-arm64", "darwin-x64"]);
+  // 2026.11.11, 2026.11.12 and 2026.11.13 depend on the same `@openclaw/fs-safe@0.27.1`, whose
+  // published modules are those.
+  for (const version of ["2026.11.11", "2026.11.12", "2026.11.13"]) {
+    expect(PINNED_FS_SAFE[version], version).toBe(PINNED_FS_SAFE["2026.11.10"]);
+    expect(OPENCLAW_PINS[version], version).toBe(OPENCLAW_PINS["2026.11.10"]);
+  }
+  expect(Object.keys(OPENCLAW_PINS).sort()).toEqual(Object.keys(PINNED_FS_SAFE).sort());
   for (const pins of Object.values(OPENCLAW_PINS))
     expect(Object.keys(pins)).not.toContain(ownModule("win32", "arm64", false));
 });

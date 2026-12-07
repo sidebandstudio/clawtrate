@@ -1,16 +1,20 @@
-import type { ConnectionError, HostInfo } from "@clawtrate/core";
+import type { ConnectionError, HelpSubject, HostInfo } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { readPreference, useBubbles, useTheme } from "./preferences.ts";
 import { screenFor, setupHolds } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
+import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell } from "./Shell.tsx";
 import { ThisComputerStage } from "./this-computer.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
+import { GetHelp, HelpProvider } from "./GetHelp.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
+import { Restarting } from "./Restarting.tsx";
+import { useOpenOverWindow } from "./open-over-window.ts";
 
 /**
  * Touch sizes when the primary pointer is coarse, and reduced motion when the
@@ -62,6 +66,7 @@ export function App({
   const [openSection, setOpenSection] = useState<SettingsSection | null>(null);
   const [atOpenClaw, setAtOpenClaw] = useState(false);
   useInputAndMotion();
+  useOpenOverWindow();
   // The theme applies on every screen; the gateway menu in the shell changes it.
   const [theme, setTheme] = useTheme();
   const [bubbles, setBubbles] = useBubbles();
@@ -108,7 +113,13 @@ export function App({
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   const { status, error } = state.connection;
   if (error?.code === "PROTOCOL_MISMATCH" && mismatch !== error) setMismatch(error);
-  else if (mismatch && (status === "connected" || status === "idle" || status === "pairing")) {
+  else if (
+    mismatch &&
+    (status === "connected" ||
+      status === "idle" ||
+      status === "pairing" ||
+      status === "disconnected")
+  ) {
     setMismatch(null);
   }
   // A look on this computer staged from a refused reconnect (`this-computer.ts`): the connection
@@ -130,7 +141,8 @@ export function App({
   // seen. A load still being tried, or one that failed, is not a lost
   // connection (#592).
   const lost = status !== "connected";
-  const waitingMessages = restartWaitingMessages(state);
+  const unsentHere = useUnsentHere();
+  const waitingMessages = restartWaitingMessages(state, unsentHere);
   const openUpdates = () => openSettings("updates");
   // Settings' Check-ins lead to a bot's routines, which the shell shows (#604).
   const routinesLink = useRef<((botId: string) => void) | null>(null);
@@ -138,74 +150,107 @@ export function App({
     setSettingsOpen(false);
     routinesLink.current?.(botId);
   }, []);
+  // Settings' "Message" after a bot is moved onto the person's plan opens its conversation (#1657).
+  const botLink = useRef<((botId: string) => void) | null>(null);
+  const openBot = useCallback((botId: string) => {
+    setSettingsOpen(false);
+    botLink.current?.(botId);
+  }, []);
   // A newer OpenClaw's line, in a bot's settings or near the Model menu, links here (#590).
   const openOpenClawUpdates = useCallback(() => openSettings("updates", true), [openSettings]);
+  // Get help (#1649) opens over either screen, from a failure's own button or the gateway menu.
+  const [helpOpen, setHelpOpen] = useState(false);
+  // The bot's failure it was opened from, when it was; the panel checks that bot too.
+  const [helpSubject, setHelpSubject] = useState<HelpSubject | undefined>(undefined);
+  const openHelp = useCallback((subject?: HelpSubject) => {
+    setHelpSubject(subject);
+    setHelpOpen(true);
+  }, []);
+  const covered = settingsOpen || helpOpen;
   return (
     <ThisComputerStage.Provider value={setStaged}>
-      <div className="app" data-connection={lost ? "lost" : undefined}>
-        {screen === "shell" && (
-          <TitleBar
-            reading={updated}
-            waitingMessages={waitingMessages}
-            onOpenUpdates={openUpdates}
-            inert={settingsOpen}
-          />
-        )}
-        <UpdateAnnouncer reading={updated} />
-        {settingsOpen && (
-          <Settings
-            connection={state.connection}
-            info={info}
-            accounts={state.accounts}
-            checkIns={state.checkIns}
-            bots={state.bots}
-            waitingMessages={waitingMessages}
-            updateReading={updated}
-            initialSection={openSection}
-            atOpenClaw={atOpenClaw}
-            onClose={closeSettings}
-            onOpenRoutines={screen === "shell" ? openRoutines : null}
-          />
-        )}
-        {screen === "shell" ? (
-          <OpenOpenClawUpdates.Provider value={openOpenClawUpdates}>
-            <Shell
-              state={state}
-              info={info}
-              theme={theme}
-              onTheme={setTheme}
-              bubbles={bubbles}
-              onBubbles={setBubbles}
-              onUnreadCount={onUnreadCount}
-              railTop={
-                <>
-                  <Brand reading={updated} />
-                  <UpdateButton
-                    reading={updated}
-                    waitingMessages={waitingMessages}
-                    onOpenUpdates={openUpdates}
-                    round
-                  />
-                </>
-              }
-              onOpenSettings={openSettings}
-              inert={settingsOpen}
-              routinesLinkRef={routinesLink}
+      <HelpProvider open={openHelp}>
+        <div className="app" data-connection={lost ? "lost" : undefined}>
+          {screen === "shell" && (
+            <TitleBar
+              reading={updated}
+              waitingMessages={waitingMessages}
+              onOpenUpdates={openUpdates}
+              inert={covered}
             />
-          </OpenOpenClawUpdates.Provider>
-        ) : (
-          <ConnectScreen
-            connection={state.connection}
-            discovery={state.discovery}
-            info={info}
-            setup={state.setup}
-            mismatch={mismatch}
-            inert={settingsOpen}
-            staged={staged}
-            onStage={setStaged}
-          />
-        )}
-      </div>
+          )}
+          <UpdateAnnouncer reading={updated} />
+          {(updated.snapshot?.state.kind === "preparing" ||
+            updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
+          {helpOpen && (
+            <GetHelp
+              key={
+                helpSubject
+                  ? `${helpSubject.botId}:${helpSubject.run?.runId ?? helpSubject.routine ?? ""}`
+                  : "menu"
+              }
+              subject={helpSubject}
+              build={updated.snapshot?.build}
+              onClose={() => setHelpOpen(false)}
+            />
+          )}
+          {settingsOpen && (
+            <Settings
+              connection={state.connection}
+              info={info}
+              accounts={state.accounts}
+              checkIns={state.checkIns}
+              bots={state.bots}
+              waitingMessages={waitingMessages}
+              updateReading={updated}
+              initialSection={openSection}
+              atOpenClaw={atOpenClaw}
+              onClose={closeSettings}
+              onOpenRoutines={screen === "shell" ? openRoutines : null}
+              onOpenBot={screen === "shell" ? openBot : null}
+            />
+          )}
+          {screen === "shell" ? (
+            <OpenOpenClawUpdates.Provider value={openOpenClawUpdates}>
+              <Shell
+                state={state}
+                info={info}
+                theme={theme}
+                onTheme={setTheme}
+                bubbles={bubbles}
+                onBubbles={setBubbles}
+                onUnreadCount={onUnreadCount}
+                railTop={
+                  <>
+                    <Brand reading={updated} />
+                    <UpdateButton
+                      reading={updated}
+                      waitingMessages={waitingMessages}
+                      onOpenUpdates={openUpdates}
+                      round
+                    />
+                  </>
+                }
+                onOpenSettings={openSettings}
+                inert={covered}
+                routinesLinkRef={routinesLink}
+                botLinkRef={botLink}
+              />
+            </OpenOpenClawUpdates.Provider>
+          ) : (
+            <ConnectScreen
+              connection={state.connection}
+              discovery={state.discovery}
+              info={info}
+              setup={state.setup}
+              mismatch={mismatch}
+              inert={covered}
+              staged={staged}
+              onStage={setStaged}
+            />
+          )}
+        </div>
+      </HelpProvider>
     </ThisComputerStage.Provider>
   );
 }

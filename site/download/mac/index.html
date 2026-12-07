@@ -6,7 +6,7 @@
     __CLAWTRATE_ARM64_ZIP__      latest-mac.json's arm64 url
     __CLAWTRATE_X64_ZIP__        latest-mac.json's x86_64 url
     __CLAWTRATE_RELEASE_PAGE__   https://github.com/sidebandstudio/clawtrate/releases/tag/<tag>
-  One more token sits below the tracks, where the newest betas' "What's new"
+  One more token sits below the setup band, where the newest betas' "What's new"
   lists go; it is replaced by nothing when no beta's release page has a list.
   It deploys nothing while a token is left. docs/decisions.md, "The website".
 -->
@@ -22,7 +22,10 @@
     <meta property="og:site_name" content="Clawtrate" />
     <meta property="og:url" content="https://clawtrate.dev/download/mac/" />
     <meta property="og:title" content="Download Clawtrate for Mac" />
-    <meta property="og:description" content="Beta is out now for Mac. Stable isn't released yet." />
+    <meta
+      property="og:description"
+      content="Free, open-source Mac beta for OpenClaw. Clawtrate sets up OpenClaw if you don&#x27;t have it."
+    />
     <meta property="og:image" content="https://clawtrate.dev/social.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
@@ -47,7 +50,7 @@
         if (localStorage.getItem("theme") === "light")
           document.documentElement.dataset.theme = "light";
       } catch (e) {}
-      document.documentElement.classList.add("js");
+      document.documentElement.classList.add("js", "dl-entrances");
     </script>
   </head>
   <body>
@@ -63,6 +66,7 @@
         </radialGradient>
       </defs>
     </svg>
+    <a class="skip" href="#main">Skip to the content</a>
 
     <header class="bar">
       <div class="bar-inner">
@@ -72,6 +76,8 @@
         </a>
         <nav aria-label="Sections">
           <a href="../../">Overview</a>
+          <a href="../../use-cases/">Use cases</a>
+          <a href="../../docs/">Docs</a>
         </nav>
         <div class="bar-end">
           <button class="theme" type="button" aria-label="Switch to light" data-theme-toggle>
@@ -88,787 +94,848 @@
         </div>
       </div>
     </header>
-    <main class="download">
-      <h1>Download Clawtrate for Mac</h1>
-      <p class="download-lede">Beta is out now for Mac. Stable isn't released yet.</p>
 
-      <div class="tracks">
-        <!-- Beta: the Lantern, a deep-sea Claw whose lure lights the way. -->
-        <article class="track track-beta" aria-labelledby="beta-title" data-claw-zone>
-          <div class="track-stage">
-            <span class="snow" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
-            <span class="fizz" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-            <button
-              class="claw claw-lantern"
-              type="button"
-              aria-label="The Lantern, Beta's Claw."
-              disabled
-              data-claw
-              data-react="waiting"
-              data-moment="working:650 done:1800"
+    <main id="main" class="dl">
+      <!-- The first screen, in the deep: the Lantern, the name of the page, both builds, the
+           Terminal install and the facts. The Lantern looks up when a download is near and
+           celebrates when one starts (download.js). -->
+      <section class="dl-hero" aria-labelledby="dl-title">
+        <span class="snow" aria-hidden="true"
+          ><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
+        ></span>
+        <div class="dl-lantern-zone" data-claw-zone>
+          <span class="fizz" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <button
+            id="dl-lantern"
+            class="claw claw-lantern dl-lantern"
+            type="button"
+            aria-label="The Lantern, Beta&#x27;s Claw."
+            disabled
+            data-claw
+            data-react="waiting"
+            data-moment="working:650 done:1800"
+          >
+            <svg
+              class="claw-art lantern"
+              viewBox="0 0 40 40"
+              data-state="thinking"
+              aria-hidden="true"
+              focusable="false"
             >
-              <svg
-                class="claw-art lantern"
-                viewBox="0 0 40 40"
-                data-state="thinking"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <g data-s="thinking">
+              <g data-s="thinking">
+                <g
+                  data-part="creature"
+                  style="transform-box: view-box; transform-origin: 20px 35px"
+                >
                   <g
-                    data-part="creature"
-                    style="transform-box: view-box; transform-origin: 20px 35px"
-                  >
-                    <g
-                      data-part="lure"
-                      style="
-                        transform-box: view-box;
-                        transform-origin: 20px 14.8px;
-                        animation: av-lure-sway 2600ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
-                      "
-                    >
-                      <path
-                        data-part="stem"
-                        fill="none"
-                        stroke="#45bdf5"
-                        stroke-width="2.2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M19.4 13.8C18.8 8.4 21.8 4.6 26.2 4.8C28.8 4.9 30.6 6.8 30.6 9.4"
-                      />
-                      <circle class="halo" cx="30.6" cy="10.2" r="9" fill="url(#lure-light)" />
-                      <circle
-                        data-part="ball"
-                        fill="#f6f5f2"
-                        stroke="#c9c6bf"
-                        stroke-width="0.7"
-                        style="
-                          animation: av-glow 2600ms cubic-bezier(0.42, 0, 0.58, 1) 0ms infinite;
-                        "
-                        cx="30.6"
-                        cy="10.2"
-                        r="2.9"
-                      />
-                    </g>
-                    <g data-part="body" fill="#45bdf5"><circle cx="20" cy="25" r="11.4" /></g>
-                    <g data-part="eye" transform="translate(16 23.4)">
-                      <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <circle data-part="pupil" fill="#16181b" cx="1.02" cy="-1.3" r="1.67" />
-                      <g fill="#45bdf5" clip-path="url(#claw-eye)">
-                        <rect data-part="lid" x="-6" y="-5.1" width="12" height="3.3" />
-                      </g>
-                    </g>
-                    <g data-part="eye" transform="translate(24 23.4)">
-                      <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <circle data-part="pupil" fill="#16181b" cx="1.02" cy="-1.3" r="1.67" />
-                      <g fill="#45bdf5" clip-path="url(#claw-eye)">
-                        <rect data-part="lid" x="-6" y="-5.1" width="12" height="3.3" />
-                      </g>
-                    </g>
-                    <circle data-part="mouth" fill="#16181b" cx="21" cy="29.5" r="0.95" />
-                  </g>
-                </g>
-                <g data-s="waiting">
-                  <g
-                    data-part="creature"
+                    data-part="lure"
                     style="
                       transform-box: view-box;
-                      transform-origin: 20px 35px;
-                      animation: av-lean 2600ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
+                      transform-origin: 20px 14.8px;
+                      animation: av-lure-sway 2600ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
                     "
                   >
-                    <g
-                      data-part="lure"
-                      style="transform-box: view-box; transform-origin: 20px 14.8px"
-                    >
-                      <path
-                        data-part="stem"
-                        fill="none"
-                        stroke="#45bdf5"
-                        stroke-width="2.2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M19.4 13.8C18.8 8.4 21.8 4.6 26.2 4.8C28.8 4.9 30.6 6.8 30.6 9.4"
-                      />
-                      <circle
-                        data-part="ping"
-                        fill="none"
-                        stroke="#f6f5f2"
-                        stroke-width="1.4"
-                        vector-effect="non-scaling-stroke"
+                    <path
+                      data-part="stem"
+                      fill="none"
+                      stroke="#45bdf5"
+                      stroke-width="2.2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M19.4 13.8C18.8 8.4 21.8 4.6 26.2 4.8C28.8 4.9 30.6 6.8 30.6 9.4"
+                    />
+                    <circle class="halo" cx="30.6" cy="10.2" r="9" fill="url(#lure-light)" />
+                    <circle
+                      data-part="ball"
+                      fill="#f6f5f2"
+                      stroke="#c9c6bf"
+                      stroke-width="0.7"
+                      style="animation: av-glow 2600ms cubic-bezier(0.42, 0, 0.58, 1) 0ms infinite"
+                      cx="30.6"
+                      cy="10.2"
+                      r="2.9"
+                    />
+                  </g>
+                  <g data-part="body" fill="#45bdf5"><circle cx="20" cy="25" r="11.4" /></g>
+                  <g data-part="eye" transform="translate(16 23.4)">
+                    <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
+                    <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                    <circle data-part="pupil" fill="#16181b" cx="1.02" cy="-1.3" r="1.67" />
+                    <g fill="#45bdf5" clip-path="url(#claw-eye)">
+                      <rect data-part="lid" x="-6" y="-5.1" width="12" height="3.3" />
+                    </g>
+                  </g>
+                  <g data-part="eye" transform="translate(24 23.4)">
+                    <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
+                    <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                    <circle data-part="pupil" fill="#16181b" cx="1.02" cy="-1.3" r="1.67" />
+                    <g fill="#45bdf5" clip-path="url(#claw-eye)">
+                      <rect data-part="lid" x="-6" y="-5.1" width="12" height="3.3" />
+                    </g>
+                  </g>
+                  <circle data-part="mouth" fill="#16181b" cx="21" cy="29.5" r="0.95" />
+                </g>
+              </g>
+              <g data-s="waiting">
+                <g
+                  data-part="creature"
+                  style="
+                    transform-box: view-box;
+                    transform-origin: 20px 35px;
+                    animation: av-lean 2600ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
+                  "
+                >
+                  <g
+                    data-part="lure"
+                    style="transform-box: view-box; transform-origin: 20px 14.8px"
+                  >
+                    <path
+                      data-part="stem"
+                      fill="none"
+                      stroke="#45bdf5"
+                      stroke-width="2.2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M19.4 13.8C18.8 8.4 21.8 4.6 26.2 4.8C28.8 4.9 30.6 6.8 30.6 9.4"
+                    />
+                    <circle
+                      data-part="ping"
+                      fill="none"
+                      stroke="#f6f5f2"
+                      stroke-width="1.4"
+                      vector-effect="non-scaling-stroke"
+                      style="
+                        transform-box: view-box;
+                        transform-origin: 30.6px 10.2px;
+                        animation: av-ping 2600ms cubic-bezier(0.2, 0, 0.4, 1) 0ms infinite;
+                      "
+                      cx="30.6"
+                      cy="10.2"
+                      r="2.9"
+                    />
+                    <circle class="halo" cx="30.6" cy="10.2" r="9" fill="url(#lure-light)" />
+                    <circle
+                      data-part="ball"
+                      fill="#f6f5f2"
+                      stroke="#c9c6bf"
+                      stroke-width="0.7"
+                      cx="30.6"
+                      cy="10.2"
+                      r="2.9"
+                    />
+                  </g>
+                  <g data-part="body" fill="#45bdf5"><circle cx="20" cy="25" r="11.4" /></g>
+                  <g data-part="eye" transform="translate(16 23.4) scale(1.1)">
+                    <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
+                    <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                    <circle data-part="pupil" fill="#16181b" cx="0" cy="0.07" r="1.67" />
+                    <circle data-part="glint" fill="#ffffff" cx="-0.64" cy="-0.63" r="0.57" />
+                    <g fill="#45bdf5" clip-path="url(#claw-eye)">
+                      <rect
+                        data-part="lid"
                         style="
                           transform-box: view-box;
-                          transform-origin: 30.6px 10.2px;
-                          animation: av-ping 2600ms cubic-bezier(0.2, 0, 0.4, 1) 0ms infinite;
+                          transform-origin: 0px 0px;
+                          animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 0ms infinite;
                         "
-                        cx="30.6"
-                        cy="10.2"
-                        r="2.9"
-                      />
-                      <circle class="halo" cx="30.6" cy="10.2" r="9" fill="url(#lure-light)" />
-                      <circle
-                        data-part="ball"
-                        fill="#f6f5f2"
-                        stroke="#c9c6bf"
-                        stroke-width="0.7"
-                        cx="30.6"
-                        cy="10.2"
-                        r="2.9"
+                        x="-6"
+                        y="-10.1"
+                        width="12"
+                        height="7"
                       />
                     </g>
-                    <g data-part="body" fill="#45bdf5"><circle cx="20" cy="25" r="11.4" /></g>
-                    <g data-part="eye" transform="translate(16 23.4) scale(1.1)">
-                      <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <circle data-part="pupil" fill="#16181b" cx="0" cy="0.07" r="1.67" />
-                      <circle data-part="glint" fill="#ffffff" cx="-0.64" cy="-0.63" r="0.57" />
-                      <g fill="#45bdf5" clip-path="url(#claw-eye)">
-                        <rect
-                          data-part="lid"
-                          style="
-                            transform-box: view-box;
-                            transform-origin: 0px 0px;
-                            animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 0ms infinite;
-                          "
-                          x="-6"
-                          y="-10.1"
-                          width="12"
-                          height="7"
-                        />
-                      </g>
-                    </g>
-                    <g data-part="eye" transform="translate(24 23.4) scale(1.1)">
-                      <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <circle data-part="pupil" fill="#16181b" cx="0" cy="0.07" r="1.67" />
-                      <circle data-part="glint" fill="#ffffff" cx="-0.64" cy="-0.63" r="0.57" />
-                      <g fill="#45bdf5" clip-path="url(#claw-eye)">
-                        <rect
-                          data-part="lid"
-                          style="
-                            transform-box: view-box;
-                            transform-origin: 0px 0px;
-                            animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 50ms
-                              infinite;
-                          "
-                          x="-6"
-                          y="-10.1"
-                          width="12"
-                          height="7"
-                        />
-                      </g>
-                    </g>
-                    <path
-                      data-part="mouth"
-                      fill="#16181b"
-                      d="M17.8 28.8H22.2Q22.2 31.8 20 31.8Q17.8 31.8 17.8 28.8Z"
-                    />
                   </g>
+                  <g data-part="eye" transform="translate(24 23.4) scale(1.1)">
+                    <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
+                    <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                    <circle data-part="pupil" fill="#16181b" cx="0" cy="0.07" r="1.67" />
+                    <circle data-part="glint" fill="#ffffff" cx="-0.64" cy="-0.63" r="0.57" />
+                    <g fill="#45bdf5" clip-path="url(#claw-eye)">
+                      <rect
+                        data-part="lid"
+                        style="
+                          transform-box: view-box;
+                          transform-origin: 0px 0px;
+                          animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 50ms infinite;
+                        "
+                        x="-6"
+                        y="-10.1"
+                        width="12"
+                        height="7"
+                      />
+                    </g>
+                  </g>
+                  <path
+                    data-part="mouth"
+                    fill="#16181b"
+                    d="M17.8 28.8H22.2Q22.2 31.8 20 31.8Q17.8 31.8 17.8 28.8Z"
+                  />
                 </g>
-                <g data-s="working">
+              </g>
+              <g data-s="working">
+                <g
+                  data-part="creature"
+                  style="
+                    transform-box: view-box;
+                    transform-origin: 20px 35px;
+                    animation: av-bob 600ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
+                  "
+                >
                   <g
-                    data-part="creature"
+                    data-part="lure"
                     style="
                       transform-box: view-box;
-                      transform-origin: 20px 35px;
-                      animation: av-bob 600ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
+                      transform-origin: 20px 14.8px;
+                      animation: av-conduct 600ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
                     "
                   >
-                    <g
-                      data-part="lure"
-                      style="
-                        transform-box: view-box;
-                        transform-origin: 20px 14.8px;
-                        animation: av-conduct 600ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
-                      "
-                    >
-                      <path
-                        data-part="stem"
-                        fill="none"
-                        stroke="#45bdf5"
-                        stroke-width="2.2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M19.4 13.8C18.8 8.4 21.8 4.6 26.2 4.8C28.8 4.9 30.6 6.8 30.6 9.4"
-                      />
-                      <circle class="halo" cx="30.6" cy="10.2" r="9" fill="url(#lure-light)" />
-                      <circle
-                        data-part="ball"
-                        fill="#f6f5f2"
-                        stroke="#c9c6bf"
-                        stroke-width="0.7"
-                        cx="30.6"
-                        cy="10.2"
-                        r="2.9"
-                      />
-                    </g>
-                    <g data-part="body" fill="#45bdf5"><circle cx="20" cy="25" r="11.4" /></g>
-                    <g data-part="eye" transform="translate(16 23.4)">
-                      <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <circle data-part="pupil" fill="#16181b" cx="0.1" cy="0.75" r="1.67" />
-                      <g fill="#45bdf5" clip-path="url(#claw-eye)">
-                        <rect data-part="lid" x="-6" y="-5.1" width="12" height="3.92" />
-                      </g>
-                    </g>
-                    <g data-part="eye" transform="translate(24 23.4)">
-                      <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <circle data-part="pupil" fill="#16181b" cx="0.1" cy="0.75" r="1.67" />
-                      <g fill="#45bdf5" clip-path="url(#claw-eye)">
-                        <rect data-part="lid" x="-6" y="-5.1" width="12" height="3.92" />
-                      </g>
-                    </g>
                     <path
-                      data-part="mouth"
+                      data-part="stem"
+                      fill="none"
+                      stroke="#45bdf5"
+                      stroke-width="2.2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M19.4 13.8C18.8 8.4 21.8 4.6 26.2 4.8C28.8 4.9 30.6 6.8 30.6 9.4"
+                    />
+                    <circle class="halo" cx="30.6" cy="10.2" r="9" fill="url(#lure-light)" />
+                    <circle
+                      data-part="ball"
+                      fill="#f6f5f2"
+                      stroke="#c9c6bf"
+                      stroke-width="0.7"
+                      cx="30.6"
+                      cy="10.2"
+                      r="2.9"
+                    />
+                  </g>
+                  <g data-part="body" fill="#45bdf5"><circle cx="20" cy="25" r="11.4" /></g>
+                  <g data-part="eye" transform="translate(16 23.4)">
+                    <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
+                    <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                    <circle data-part="pupil" fill="#16181b" cx="0.1" cy="0.75" r="1.67" />
+                    <g fill="#45bdf5" clip-path="url(#claw-eye)">
+                      <rect data-part="lid" x="-6" y="-5.1" width="12" height="3.92" />
+                    </g>
+                  </g>
+                  <g data-part="eye" transform="translate(24 23.4)">
+                    <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
+                    <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                    <circle data-part="pupil" fill="#16181b" cx="0.1" cy="0.75" r="1.67" />
+                    <g fill="#45bdf5" clip-path="url(#claw-eye)">
+                      <rect data-part="lid" x="-6" y="-5.1" width="12" height="3.92" />
+                    </g>
+                  </g>
+                  <path
+                    data-part="mouth"
+                    fill="none"
+                    stroke="#16181b"
+                    stroke-width="1.3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M18.4 29.6H21.6"
+                  />
+                </g>
+              </g>
+              <g data-s="done">
+                <g
+                  data-part="creature"
+                  style="
+                    transform-box: view-box;
+                    transform-origin: 20px 35px;
+                    animation: av-hop 3200ms cubic-bezier(0.3, 0, 0.2, 1) 0ms infinite;
+                  "
+                >
+                  <g
+                    data-part="lure"
+                    style="transform-box: view-box; transform-origin: 20px 14.8px"
+                  >
+                    <path
+                      data-part="stem"
+                      fill="none"
+                      stroke="#45bdf5"
+                      stroke-width="2.2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M19.4 13.8C18.8 8.4 21.8 4.6 26.2 4.8C28.8 4.9 30.6 6.8 30.6 9.4"
+                    />
+                    <circle class="halo" cx="30.6" cy="10.2" r="9" fill="url(#lure-light)" />
+                    <circle
+                      data-part="ball"
+                      fill="#f6f5f2"
+                      stroke="#c9c6bf"
+                      stroke-width="0.7"
+                      cx="30.6"
+                      cy="10.2"
+                      r="2.9"
+                    />
+                  </g>
+                  <g data-part="body" fill="#45bdf5"><circle cx="20" cy="25" r="11.4" /></g>
+                  <g data-part="eye" transform="translate(16 23.4)">
+                    <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
+                    <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                    <path
                       fill="none"
                       stroke="#16181b"
                       stroke-width="1.3"
                       stroke-linecap="round"
                       stroke-linejoin="round"
-                      d="M18.4 29.6H21.6"
+                      d="M-1.92 0.93Q0 -2.23 1.92 0.93"
                     />
                   </g>
-                </g>
-                <g data-s="done">
-                  <g
-                    data-part="creature"
-                    style="
-                      transform-box: view-box;
-                      transform-origin: 20px 35px;
-                      animation: av-hop 3200ms cubic-bezier(0.3, 0, 0.2, 1) 0ms infinite;
-                    "
-                  >
-                    <g
-                      data-part="lure"
-                      style="transform-box: view-box; transform-origin: 20px 14.8px"
-                    >
-                      <path
-                        data-part="stem"
-                        fill="none"
-                        stroke="#45bdf5"
-                        stroke-width="2.2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M19.4 13.8C18.8 8.4 21.8 4.6 26.2 4.8C28.8 4.9 30.6 6.8 30.6 9.4"
-                      />
-                      <circle class="halo" cx="30.6" cy="10.2" r="9" fill="url(#lure-light)" />
-                      <circle
-                        data-part="ball"
-                        fill="#f6f5f2"
-                        stroke="#c9c6bf"
-                        stroke-width="0.7"
-                        cx="30.6"
-                        cy="10.2"
-                        r="2.9"
-                      />
-                    </g>
-                    <g data-part="body" fill="#45bdf5"><circle cx="20" cy="25" r="11.4" /></g>
-                    <g data-part="eye" transform="translate(16 23.4)">
-                      <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <path
-                        fill="none"
-                        stroke="#16181b"
-                        stroke-width="1.3"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M-1.92 0.93Q0 -2.23 1.92 0.93"
-                      />
-                    </g>
-                    <g data-part="eye" transform="translate(24 23.4)">
-                      <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <path
-                        fill="none"
-                        stroke="#16181b"
-                        stroke-width="1.3"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M-1.92 0.93Q0 -2.23 1.92 0.93"
-                      />
-                    </g>
+                  <g data-part="eye" transform="translate(24 23.4)">
+                    <circle fill="#45bdf5" cx="0" cy="0" r="4.35" />
+                    <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
                     <path
-                      data-part="mouth"
                       fill="none"
                       stroke="#16181b"
-                      stroke-width="1.4"
+                      stroke-width="1.3"
                       stroke-linecap="round"
                       stroke-linejoin="round"
-                      d="M17.4 28.6Q20 32 22.6 28.6"
+                      d="M-1.92 0.93Q0 -2.23 1.92 0.93"
                     />
                   </g>
+                  <path
+                    data-part="mouth"
+                    fill="none"
+                    stroke="#16181b"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M17.4 28.6Q20 32 22.6 28.6"
+                  />
                 </g>
-              </svg>
-            </button>
-            <p class="claw-name" aria-hidden="true">The Lantern</p>
-          </div>
-          <div class="track-body">
-            <p class="track-tag">Out now</p>
-            <h2 id="beta-title">Beta</h2>
-            <p class="download-version">
-              __CLAWTRATE_BETA_VERSION__ · Developer ID signed and notarized by Apple. Requires
-              macOS 13 or later.
-            </p>
-            <div class="download-choices">
-              <a class="btn btn-primary" href="__CLAWTRATE_ARM64_ZIP__"
-                >Download for Apple silicon</a
-              >
-              <a class="btn btn-secondary" href="__CLAWTRATE_X64_ZIP__">Download for Intel</a>
+              </g>
+            </svg>
+          </button>
+        </div>
+        <h1 id="dl-title" class="dl-title">Clawtrate for Mac</h1>
+        <p class="dl-lede">Clawtrate sets up OpenClaw if you don't have it.</p>
+
+        <!-- Both builds, evenly, until the browser says which chip this Mac has. -->
+        <div class="dl-get" data-get>
+          <a
+            class="btn btn-primary dl-btn"
+            href="__CLAWTRATE_ARM64_ZIP__"
+            data-arch="arm"
+            data-other="Download for Apple silicon"
+            data-claw-cue="dl-lantern"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 2.75v7.5M4.75 7 8 10.25 11.25 7M3 13.25h10" />
+            </svg>
+            <span>Download for Apple silicon</span>
+          </a>
+          <a
+            class="btn btn-primary dl-btn"
+            href="__CLAWTRATE_X64_ZIP__"
+            data-arch="x86"
+            data-other="Download for Intel"
+            data-claw-cue="dl-lantern"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 2.75v7.5M4.75 7 8 10.25 11.25 7M3 13.25h10" />
+            </svg>
+            <span>Download for Intel</span>
+          </a>
+        </div>
+        <p
+          class="dl-chip"
+          data-chip
+          data-arm="Your browser reports Apple silicon."
+          data-x86="Your browser reports an Intel chip."
+        >
+          Check About This Mac in the Apple menu. M-series chips are Apple silicon.
+        </p>
+
+        <div class="cmd dl-cmd">
+          <p class="cmd-label" id="cmd-dl-label">Or install from Terminal</p>
+          <div class="cmd-switch" data-cmd>
+            <div class="cmd-tabs" data-cmd-tabs>
+              <button type="button" id="cmd-dl-tab-brew" data-tool="brew">Homebrew</button>
+              <button type="button" id="cmd-dl-tab-curl" data-tool="curl">curl</button>
             </div>
-            <p class="download-note">
-              Not sure which? Open About This Mac in the Apple menu—any Apple M‑series chip is Apple
-              silicon. Unzip the download and drag Clawtrate to Applications.
-            </p>
-            <p class="download-note">
-              <a href="__CLAWTRATE_RELEASE_PAGE__">This beta on GitHub</a> ·
-              <a href="https://github.com/sidebandstudio/clawtrate/releases">All releases</a>
+            <div class="cmd-box" id="cmd-dl-brew" data-tool="brew">
+              <span class="cmd-tool">Homebrew</span>
+              <pre
+                tabindex="0"
+                aria-label="Homebrew command"
+              ><code>brew install --cask sidebandstudio/tap/clawtrate</code></pre>
+              <button class="copy" type="button" data-copy>Copy</button>
+            </div>
+            <div class="cmd-box" id="cmd-dl-curl" data-tool="curl">
+              <span class="cmd-tool">curl</span>
+              <pre
+                tabindex="0"
+                aria-label="curl command"
+              ><code>curl -fsSL https://clawtrate.dev/install.sh | sh</code></pre>
+              <button class="copy" type="button" data-copy>Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <ul class="dl-facts">
+          <li><a href="__CLAWTRATE_RELEASE_PAGE__">Beta __CLAWTRATE_BETA_VERSION__</a></li>
+          <li>Signed and notarized by Apple</li>
+          <li>macOS 13 or later</li>
+          <li>Free and open source</li>
+        </ul>
+      </section>
+
+      <!-- After the download: the three steps beside the setup clip, which plays while it is on
+           screen (download.js). -->
+      <section class="dl-next" aria-labelledby="next-title">
+        <div class="dl-band">
+          <div class="dl-band-text">
+            <h2 id="next-title" class="dl-rise">After you download</h2>
+            <ol class="steps dl-steps dl-rise">
+              <li>Open the zip and drag Clawtrate to Applications.</li>
+              <li>Choose "Set up OpenClaw here" and confirm once.</li>
+              <li>Sign in if asked. Choose "Create bot" and message it.</li>
+            </ol>
+            <p class="dl-paths dl-rise">
+              Already have OpenClaw? Choose "Connect" when offered on this Mac, or "Advanced" for
+              another computer.
             </p>
           </div>
-        </article>
+          <figure
+            class="dl-clip dl-rise"
+            data-clip
+            data-video="../../media/loops/setup.mp4"
+            data-pause="Pause the setup clip"
+            data-play="Play the setup clip"
+          >
+            <div class="tile-media">
+              <img
+                src="../../media/loops/setup.webp"
+                width="1280"
+                height="800"
+                decoding="async"
+                alt='Clawtrate&#x27;s "Setting up OpenClaw" screen with the app icon at the top, three steps checked (download, install Node.js and OpenClaw, set up the gateway), and "Start and check" spinning.'
+              />
+              <button class="loop-toggle" type="button" hidden>
+                <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5.5 3.5v9M10.5 3.5v9" />
+                </svg>
+                <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5 3.2v9.6L12.8 8z" />
+                </svg>
+              </button>
+            </div>
+          </figure>
+        </div>
+      </section>
 
-        <!-- Stable: a Clawling with the white ball, waiting for its first release. -->
-        <article class="track track-stable" aria-labelledby="stable-title" data-claw-zone>
-          <div class="track-stage">
-            <span class="shore" aria-hidden="true"></span>
-            <button
-              class="claw claw-clawling"
-              type="button"
-              aria-label="The Clawling, Stable's Claw."
-              disabled
-              data-claw
-              data-react="waiting"
-              data-moment="done:1800"
-            >
-              <svg
-                class="claw-art clawling"
-                viewBox="0 0 40 40"
-                data-state="idle"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <circle
-                  class="ball"
-                  data-s="idle waiting"
-                  cx="36"
-                  cy="31.3"
-                  r="2.7"
-                  fill="#f6f5f2"
-                  stroke="#c9c6bf"
-                  stroke-width="0.7"
+      <!-- What each beta added, filled in at deploy. download.js opens it when the lists are short. -->
+      <div class="dl-news dl-rise">__CLAWTRATE_WHATS_NEW__</div>
+
+      <!-- Not yet: Stable, Windows and iPhone in one line, beside the Clawling on its hill. -->
+      <div class="dl-later dl-rise" data-claw-zone>
+        <span class="shore" aria-hidden="true"></span>
+        <button
+          class="claw claw-clawling dl-clawling"
+          type="button"
+          aria-label="The Clawling, Stable&#x27;s Claw."
+          disabled
+          data-claw
+          data-react="waiting"
+          data-moment="done:1800"
+        >
+          <svg
+            class="claw-art clawling"
+            viewBox="0 0 40 40"
+            data-state="idle"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <circle
+              class="ball"
+              data-s="idle waiting"
+              cx="36"
+              cy="31.3"
+              r="2.7"
+              fill="#f6f5f2"
+              stroke="#c9c6bf"
+              stroke-width="0.7"
+            />
+            <g data-s="idle">
+              <g data-part="creature" style="transform-box: view-box; transform-origin: 20px 35px">
+                <g data-part="arm" style="transform-box: view-box; transform-origin: 10.1px 27.5px">
+                  <path
+                    stroke="#5b8dff"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M10.1 27.5L5.3 22.9"
+                  />
+                  <circle
+                    data-part="claw"
+                    fill="none"
+                    stroke="#5b8dff"
+                    stroke-width="3.4"
+                    pathLength="100"
+                    stroke-dasharray="78 22"
+                    transform="rotate(-92.4 5.3 22.9)"
+                    cx="5.3"
+                    cy="22.9"
+                    r="3.2"
+                  />
+                </g>
+                <g data-part="arm" style="transform-box: view-box; transform-origin: 29.9px 27.5px">
+                  <path
+                    stroke="#5b8dff"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M29.9 27.5L34.7 22.9"
+                  />
+                  <circle
+                    data-part="claw"
+                    fill="none"
+                    stroke="#5b8dff"
+                    stroke-width="3.4"
+                    pathLength="100"
+                    stroke-dasharray="78 22"
+                    transform="rotate(-8.4 34.7 22.9)"
+                    cx="34.7"
+                    cy="22.9"
+                    r="3.2"
+                  />
+                </g>
+                <path
+                  data-part="stalk"
+                  fill="none"
+                  stroke="#5b8dff"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M16.6 21.5Q15.8 15.55 15 9.6"
                 />
-                <g data-s="idle">
-                  <g
-                    data-part="creature"
-                    style="transform-box: view-box; transform-origin: 20px 35px"
-                  >
-                    <g
-                      data-part="arm"
-                      style="transform-box: view-box; transform-origin: 10.1px 27.5px"
-                    >
-                      <path
-                        stroke="#5b8dff"
-                        stroke-width="2.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M10.1 27.5L5.3 22.9"
-                      />
-                      <circle
-                        data-part="claw"
-                        fill="none"
-                        stroke="#5b8dff"
-                        stroke-width="3.4"
-                        pathLength="100"
-                        stroke-dasharray="78 22"
-                        transform="rotate(-92.4 5.3 22.9)"
-                        cx="5.3"
-                        cy="22.9"
-                        r="3.2"
-                      />
-                    </g>
-                    <g
-                      data-part="arm"
-                      style="transform-box: view-box; transform-origin: 29.9px 27.5px"
-                    >
-                      <path
-                        stroke="#5b8dff"
-                        stroke-width="2.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M29.9 27.5L34.7 22.9"
-                      />
-                      <circle
-                        data-part="claw"
-                        fill="none"
-                        stroke="#5b8dff"
-                        stroke-width="3.4"
-                        pathLength="100"
-                        stroke-dasharray="78 22"
-                        transform="rotate(-8.4 34.7 22.9)"
-                        cx="34.7"
-                        cy="22.9"
-                        r="3.2"
-                      />
-                    </g>
-                    <path
-                      data-part="stalk"
-                      fill="none"
-                      stroke="#5b8dff"
-                      stroke-width="2.4"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M16.6 21.5Q15.8 15.55 15 9.6"
-                    />
-                    <path
-                      data-part="stalk"
-                      fill="none"
-                      stroke="#5b8dff"
-                      stroke-width="2.4"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M23.4 21.5Q24.2 15.55 25 9.6"
-                    />
-                    <g data-part="body" fill="#5b8dff">
-                      <path
-                        d="M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z"
-                      />
-                    </g>
-                    <path
-                      data-part="mouth"
-                      fill="none"
-                      stroke="#16181b"
-                      stroke-width="1.3"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M18.2 27.4Q20 29.1 21.8 27.4"
-                    />
-                    <g data-part="eye" transform="translate(15 9.6)">
-                      <circle fill="#5b8dff" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <circle data-part="pupil" fill="#16181b" cx="0.6" cy="0.2" r="1.67" />
-                      <g fill="#5b8dff" clip-path="url(#claw-eye)">
-                        <rect
-                          data-part="lid"
-                          style="
-                            transform-box: view-box;
-                            transform-origin: 0px 0px;
-                            animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 0ms infinite;
-                          "
-                          x="-6"
-                          y="-10.1"
-                          width="12"
-                          height="7"
-                        />
-                      </g>
-                    </g>
-                    <g data-part="eye" transform="translate(25 9.6)">
-                      <circle fill="#5b8dff" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <circle data-part="pupil" fill="#16181b" cx="0.6" cy="0.2" r="1.67" />
-                      <g fill="#5b8dff" clip-path="url(#claw-eye)">
-                        <rect
-                          data-part="lid"
-                          style="
-                            transform-box: view-box;
-                            transform-origin: 0px 0px;
-                            animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 50ms
-                              infinite;
-                          "
-                          x="-6"
-                          y="-10.1"
-                          width="12"
-                          height="7"
-                        />
-                      </g>
-                    </g>
-                  </g>
+                <path
+                  data-part="stalk"
+                  fill="none"
+                  stroke="#5b8dff"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M23.4 21.5Q24.2 15.55 25 9.6"
+                />
+                <g data-part="body" fill="#5b8dff">
+                  <path
+                    d="M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z"
+                  />
                 </g>
-                <g data-s="waiting">
-                  <g
-                    data-part="creature"
-                    style="
-                      transform-box: view-box;
-                      transform-origin: 20px 35px;
-                      animation: av-lean 2600ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
-                    "
-                  >
-                    <g
-                      data-part="arm"
-                      style="transform-box: view-box; transform-origin: 10.1px 27.5px"
-                    >
-                      <path
-                        stroke="#5b8dff"
-                        stroke-width="2.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M10.1 27.5L5.3 22.9"
-                      />
-                      <circle
-                        data-part="claw"
-                        fill="none"
-                        stroke="#5b8dff"
-                        stroke-width="3.4"
-                        pathLength="100"
-                        stroke-dasharray="78 22"
-                        transform="rotate(-92.4 5.3 22.9)"
-                        cx="5.3"
-                        cy="22.9"
-                        r="3.2"
-                      />
-                    </g>
-                    <g
-                      class="av-still"
-                      data-part="arm"
+                <path
+                  data-part="mouth"
+                  fill="none"
+                  stroke="#16181b"
+                  stroke-width="1.3"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M18.2 27.4Q20 29.1 21.8 27.4"
+                />
+                <g data-part="eye" transform="translate(15 9.6)">
+                  <circle fill="#5b8dff" cx="0" cy="0" r="4.35" />
+                  <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                  <circle data-part="pupil" fill="#16181b" cx="0.6" cy="0.2" r="1.67" />
+                  <g fill="#5b8dff" clip-path="url(#claw-eye)">
+                    <rect
+                      data-part="lid"
                       style="
                         transform-box: view-box;
-                        transform-origin: 29.9px 27.5px;
-                        animation: av-wave 900ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
-                        --av-still: -54deg;
+                        transform-origin: 0px 0px;
+                        animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 0ms infinite;
                       "
-                    >
-                      <path
-                        stroke="#5b8dff"
-                        stroke-width="2.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M29.9 27.5L34.7 22.9"
-                      />
-                      <circle
-                        data-part="claw"
-                        fill="none"
-                        stroke="#5b8dff"
-                        stroke-width="3.4"
-                        pathLength="100"
-                        stroke-dasharray="78 22"
-                        transform="rotate(-8.4 34.7 22.9)"
-                        cx="34.7"
-                        cy="22.9"
-                        r="3.2"
-                      />
-                    </g>
-                    <path
-                      data-part="stalk"
-                      fill="none"
-                      stroke="#5b8dff"
-                      stroke-width="2.4"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M16.6 21.5Q15.8 14.95 15 8.4"
+                      x="-6"
+                      y="-10.1"
+                      width="12"
+                      height="7"
                     />
-                    <path
-                      data-part="stalk"
-                      fill="none"
-                      stroke="#5b8dff"
-                      stroke-width="2.4"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M23.4 21.5Q24.2 14.95 25 8.4"
-                    />
-                    <g data-part="body" fill="#5b8dff">
-                      <path
-                        d="M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z"
-                      />
-                    </g>
-                    <path
-                      data-part="mouth"
-                      fill="#16181b"
-                      d="M17.8 27.2H22.2Q22.2 30.2 20 30.2Q17.8 30.2 17.8 27.2Z"
-                    />
-                    <g data-part="eye" transform="translate(15 8.4) scale(1.1)">
-                      <circle fill="#5b8dff" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <circle data-part="pupil" fill="#16181b" cx="0" cy="0.07" r="1.67" />
-                      <circle data-part="glint" fill="#ffffff" cx="-0.64" cy="-0.63" r="0.57" />
-                      <g fill="#5b8dff" clip-path="url(#claw-eye)">
-                        <rect
-                          data-part="lid"
-                          style="
-                            transform-box: view-box;
-                            transform-origin: 0px 0px;
-                            animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 0ms infinite;
-                          "
-                          x="-6"
-                          y="-10.1"
-                          width="12"
-                          height="7"
-                        />
-                      </g>
-                    </g>
-                    <g data-part="eye" transform="translate(25 8.4) scale(1.1)">
-                      <circle fill="#5b8dff" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <circle data-part="pupil" fill="#16181b" cx="0" cy="0.07" r="1.67" />
-                      <circle data-part="glint" fill="#ffffff" cx="-0.64" cy="-0.63" r="0.57" />
-                      <g fill="#5b8dff" clip-path="url(#claw-eye)">
-                        <rect
-                          data-part="lid"
-                          style="
-                            transform-box: view-box;
-                            transform-origin: 0px 0px;
-                            animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 50ms
-                              infinite;
-                          "
-                          x="-6"
-                          y="-10.1"
-                          width="12"
-                          height="7"
-                        />
-                      </g>
-                    </g>
                   </g>
                 </g>
-                <g data-s="done">
-                  <g
-                    data-part="creature"
-                    style="
-                      transform-box: view-box;
-                      transform-origin: 20px 35px;
-                      animation: av-hop 3200ms cubic-bezier(0.3, 0, 0.2, 1) 0ms infinite;
-                    "
-                  >
-                    <g
-                      data-part="arm"
+                <g data-part="eye" transform="translate(25 9.6)">
+                  <circle fill="#5b8dff" cx="0" cy="0" r="4.35" />
+                  <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                  <circle data-part="pupil" fill="#16181b" cx="0.6" cy="0.2" r="1.67" />
+                  <g fill="#5b8dff" clip-path="url(#claw-eye)">
+                    <rect
+                      data-part="lid"
                       style="
                         transform-box: view-box;
-                        transform-origin: 10.1px 27.5px;
-                        rotate: 42deg;
+                        transform-origin: 0px 0px;
+                        animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 50ms infinite;
                       "
-                    >
-                      <path
-                        stroke="#5b8dff"
-                        stroke-width="2.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M10.1 27.5L5.3 22.9"
-                      />
-                      <circle
-                        data-part="claw"
-                        fill="none"
-                        stroke="#5b8dff"
-                        stroke-width="3.4"
-                        pathLength="100"
-                        stroke-dasharray="78 22"
-                        transform="rotate(-92.4 5.3 22.9)"
-                        cx="5.3"
-                        cy="22.9"
-                        r="3.2"
-                      />
-                    </g>
-                    <g
-                      data-part="arm"
-                      style="
-                        transform-box: view-box;
-                        transform-origin: 29.9px 27.5px;
-                        rotate: -42deg;
-                      "
-                    >
-                      <path
-                        stroke="#5b8dff"
-                        stroke-width="2.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M29.9 27.5L34.7 22.9"
-                      />
-                      <circle
-                        data-part="claw"
-                        fill="none"
-                        stroke="#5b8dff"
-                        stroke-width="3.4"
-                        pathLength="100"
-                        stroke-dasharray="78 22"
-                        transform="rotate(-8.4 34.7 22.9)"
-                        cx="34.7"
-                        cy="22.9"
-                        r="3.2"
-                      />
-                      <circle
-                        data-part="ball"
-                        fill="#f6f5f2"
-                        stroke="#c9c6bf"
-                        stroke-width="0.7"
-                        cx="36.73"
-                        cy="20.64"
-                        r="2.7"
-                      />
-                    </g>
-                    <path
-                      data-part="stalk"
-                      fill="none"
-                      stroke="#5b8dff"
-                      stroke-width="2.4"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M16.6 21.5Q15.8 15.25 15 9"
+                      x="-6"
+                      y="-10.1"
+                      width="12"
+                      height="7"
                     />
-                    <path
-                      data-part="stalk"
-                      fill="none"
-                      stroke="#5b8dff"
-                      stroke-width="2.4"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M23.4 21.5Q24.2 15.25 25 9"
-                    />
-                    <g data-part="body" fill="#5b8dff">
-                      <path
-                        d="M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z"
-                      />
-                    </g>
-                    <path
-                      data-part="mouth"
-                      fill="none"
-                      stroke="#16181b"
-                      stroke-width="1.4"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M17.4 27Q20 30.4 22.6 27"
-                    />
-                    <g data-part="eye" transform="translate(15 9)">
-                      <circle fill="#5b8dff" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <path
-                        fill="none"
-                        stroke="#16181b"
-                        stroke-width="1.3"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M-1.92 0.93Q0 -2.23 1.92 0.93"
-                      />
-                    </g>
-                    <g data-part="eye" transform="translate(25 9)">
-                      <circle fill="#5b8dff" cx="0" cy="0" r="4.35" />
-                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
-                      <path
-                        fill="none"
-                        stroke="#16181b"
-                        stroke-width="1.3"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M-1.92 0.93Q0 -2.23 1.92 0.93"
-                      />
-                    </g>
                   </g>
                 </g>
-              </svg>
-            </button>
-            <p class="claw-name" aria-hidden="true">The Clawling</p>
-          </div>
-          <div class="track-body">
-            <p class="track-tag">Not released yet</p>
-            <h2 id="stable-title">Stable</h2>
-            <p class="track-text">No Stable build yet. Use Beta to try Clawtrate today.</p>
-            <p class="download-note">
-              Releases appear on
-              <a href="https://github.com/sidebandstudio/clawtrate/releases">GitHub</a> as they
-              ship.
-            </p>
-          </div>
-        </article>
+              </g>
+            </g>
+            <g data-s="waiting">
+              <g
+                data-part="creature"
+                style="
+                  transform-box: view-box;
+                  transform-origin: 20px 35px;
+                  animation: av-lean 2600ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
+                "
+              >
+                <g data-part="arm" style="transform-box: view-box; transform-origin: 10.1px 27.5px">
+                  <path
+                    stroke="#5b8dff"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M10.1 27.5L5.3 22.9"
+                  />
+                  <circle
+                    data-part="claw"
+                    fill="none"
+                    stroke="#5b8dff"
+                    stroke-width="3.4"
+                    pathLength="100"
+                    stroke-dasharray="78 22"
+                    transform="rotate(-92.4 5.3 22.9)"
+                    cx="5.3"
+                    cy="22.9"
+                    r="3.2"
+                  />
+                </g>
+                <g
+                  class="av-still"
+                  data-part="arm"
+                  style="
+                    transform-box: view-box;
+                    transform-origin: 29.9px 27.5px;
+                    animation: av-wave 900ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
+                    --av-still: -54deg;
+                  "
+                >
+                  <path
+                    stroke="#5b8dff"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M29.9 27.5L34.7 22.9"
+                  />
+                  <circle
+                    data-part="claw"
+                    fill="none"
+                    stroke="#5b8dff"
+                    stroke-width="3.4"
+                    pathLength="100"
+                    stroke-dasharray="78 22"
+                    transform="rotate(-8.4 34.7 22.9)"
+                    cx="34.7"
+                    cy="22.9"
+                    r="3.2"
+                  />
+                </g>
+                <path
+                  data-part="stalk"
+                  fill="none"
+                  stroke="#5b8dff"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M16.6 21.5Q15.8 14.95 15 8.4"
+                />
+                <path
+                  data-part="stalk"
+                  fill="none"
+                  stroke="#5b8dff"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M23.4 21.5Q24.2 14.95 25 8.4"
+                />
+                <g data-part="body" fill="#5b8dff">
+                  <path
+                    d="M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z"
+                  />
+                </g>
+                <path
+                  data-part="mouth"
+                  fill="#16181b"
+                  d="M17.8 27.2H22.2Q22.2 30.2 20 30.2Q17.8 30.2 17.8 27.2Z"
+                />
+                <g data-part="eye" transform="translate(15 8.4) scale(1.1)">
+                  <circle fill="#5b8dff" cx="0" cy="0" r="4.35" />
+                  <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                  <circle data-part="pupil" fill="#16181b" cx="0" cy="0.07" r="1.67" />
+                  <circle data-part="glint" fill="#ffffff" cx="-0.64" cy="-0.63" r="0.57" />
+                  <g fill="#5b8dff" clip-path="url(#claw-eye)">
+                    <rect
+                      data-part="lid"
+                      style="
+                        transform-box: view-box;
+                        transform-origin: 0px 0px;
+                        animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 0ms infinite;
+                      "
+                      x="-6"
+                      y="-10.1"
+                      width="12"
+                      height="7"
+                    />
+                  </g>
+                </g>
+                <g data-part="eye" transform="translate(25 8.4) scale(1.1)">
+                  <circle fill="#5b8dff" cx="0" cy="0" r="4.35" />
+                  <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                  <circle data-part="pupil" fill="#16181b" cx="0" cy="0.07" r="1.67" />
+                  <circle data-part="glint" fill="#ffffff" cx="-0.64" cy="-0.63" r="0.57" />
+                  <g fill="#5b8dff" clip-path="url(#claw-eye)">
+                    <rect
+                      data-part="lid"
+                      style="
+                        transform-box: view-box;
+                        transform-origin: 0px 0px;
+                        animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 50ms infinite;
+                      "
+                      x="-6"
+                      y="-10.1"
+                      width="12"
+                      height="7"
+                    />
+                  </g>
+                </g>
+              </g>
+            </g>
+            <g data-s="done">
+              <g
+                data-part="creature"
+                style="
+                  transform-box: view-box;
+                  transform-origin: 20px 35px;
+                  animation: av-hop 3200ms cubic-bezier(0.3, 0, 0.2, 1) 0ms infinite;
+                "
+              >
+                <g
+                  data-part="arm"
+                  style="transform-box: view-box; transform-origin: 10.1px 27.5px; rotate: 42deg"
+                >
+                  <path
+                    stroke="#5b8dff"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M10.1 27.5L5.3 22.9"
+                  />
+                  <circle
+                    data-part="claw"
+                    fill="none"
+                    stroke="#5b8dff"
+                    stroke-width="3.4"
+                    pathLength="100"
+                    stroke-dasharray="78 22"
+                    transform="rotate(-92.4 5.3 22.9)"
+                    cx="5.3"
+                    cy="22.9"
+                    r="3.2"
+                  />
+                </g>
+                <g
+                  data-part="arm"
+                  style="transform-box: view-box; transform-origin: 29.9px 27.5px; rotate: -42deg"
+                >
+                  <path
+                    stroke="#5b8dff"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M29.9 27.5L34.7 22.9"
+                  />
+                  <circle
+                    data-part="claw"
+                    fill="none"
+                    stroke="#5b8dff"
+                    stroke-width="3.4"
+                    pathLength="100"
+                    stroke-dasharray="78 22"
+                    transform="rotate(-8.4 34.7 22.9)"
+                    cx="34.7"
+                    cy="22.9"
+                    r="3.2"
+                  />
+                  <circle
+                    data-part="ball"
+                    fill="#f6f5f2"
+                    stroke="#c9c6bf"
+                    stroke-width="0.7"
+                    cx="36.73"
+                    cy="20.64"
+                    r="2.7"
+                  />
+                </g>
+                <path
+                  data-part="stalk"
+                  fill="none"
+                  stroke="#5b8dff"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M16.6 21.5Q15.8 15.25 15 9"
+                />
+                <path
+                  data-part="stalk"
+                  fill="none"
+                  stroke="#5b8dff"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M23.4 21.5Q24.2 15.25 25 9"
+                />
+                <g data-part="body" fill="#5b8dff">
+                  <path
+                    d="M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z"
+                  />
+                </g>
+                <path
+                  data-part="mouth"
+                  fill="none"
+                  stroke="#16181b"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M17.4 27Q20 30.4 22.6 27"
+                />
+                <g data-part="eye" transform="translate(15 9)">
+                  <circle fill="#5b8dff" cx="0" cy="0" r="4.35" />
+                  <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                  <path
+                    fill="none"
+                    stroke="#16181b"
+                    stroke-width="1.3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M-1.92 0.93Q0 -2.23 1.92 0.93"
+                  />
+                </g>
+                <g data-part="eye" transform="translate(25 9)">
+                  <circle fill="#5b8dff" cx="0" cy="0" r="4.35" />
+                  <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                  <path
+                    fill="none"
+                    stroke="#16181b"
+                    stroke-width="1.3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M-1.92 0.93Q0 -2.23 1.92 0.93"
+                  />
+                </g>
+              </g>
+            </g>
+          </svg>
+        </button>
+        <p class="dl-later-text">
+          Stable isn't released yet. Windows builds aren't published. The iPhone app is in
+          development.
+          <a href="https://github.com/sidebandstudio/clawtrate/releases">All releases</a>
+        </p>
       </div>
-
-      __CLAWTRATE_WHATS_NEW__
 
       <section class="pedigree" aria-labelledby="pedigree-title" data-reveal>
         <p class="pedigree-title" id="pedigree-title">Built by engineers from</p>
@@ -940,9 +1007,16 @@
     <footer class="foot">
       <p>Clawtrate — Your OpenClaw agents, orchestrated.</p>
       <nav aria-label="Project">
+        <a href="../../use-cases/">Use cases</a>
+        <a href="../../docs/">Docs</a>
         <a href="https://github.com/sidebandstudio/clawtrate">Source</a>
         <a href="https://github.com/sidebandstudio/clawtrate/releases">Releases</a>
+        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/CREDITS.md">Credits</a>
+        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md"
+          >Notices</a
+        >
         <a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a>
+        <a href="../../fonts/OFL.txt">Font license</a>
         <a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md">Security</a>
       </nav>
       <p>Not affiliated with OpenClaw or xAI. No analytics on this site.</p>
@@ -952,6 +1026,11 @@
       src="../../claws.js"
       defer
       onerror="document.documentElement.classList.remove('js')"
+    ></script>
+    <script
+      src="download.js"
+      defer
+      onerror="document.documentElement.classList.remove('dl-entrances')"
     ></script>
   </body>
 </html>

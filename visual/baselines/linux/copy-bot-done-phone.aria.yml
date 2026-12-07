@@ -1,0 +1,68 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Pip. Show details.": Pip
+  - button "Hide work panel" [pressed]
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Pip anything, or to put work in a task.
+  - button "Attach files"
+  - textbox "Message Pip"
+  - button "Send" [disabled]
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Close work panel"
+  - button "Change Pip's picture"
+  - heading "Pip" [level=2]:
+    - button "Pip. Rename": Pip
+  - button "Change Pip's label, planning": planning
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files"
+    - tab "Computer"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Plans my week and reminds me of what''s coming up.. Change"': Plans my week and reminds me of what's coming up.
+    - heading "Model" [level=3]
+    - 'button "Account: OpenAI · Home, Bound. Open."': Account OpenAI · Home Bound
+    - 'button "Model: gpt-5.5-mini"': Model gpt-5.5-mini
+    - 'button "Effort: Low"': Effort Low
+    - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
+    - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
+    - switch "Fast mode"
+    - button "Memory"
+    - 'button "Usage: 379,000 tokens this week. Open."': Usage 379,000 tokens this week
+    - heading "Runs on" [level=3]
+    - 'button "Where Pip runs: Command setting: not set. Open."': "Where Pip runs Command setting: not set"
+    - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
+    - button "Delete bot…"
+  - status
+- dialog "New bot with the selected settings":
+  - banner:
+    - heading "New bot with the selected settings" [level=2]
+    - button "Close"
+  - paragraph: Pip copy is listed. The settings you selected were written and read back.
+  - paragraph: Each row is what the gateway returned when Clawtrate read it back.
+  - list:
+    - listitem: Made Pip copy Listed
+    - listitem: Its name, in IDENTITY.md Written
+    - listitem: Label Written
+    - listitem: Model Written
+    - listitem: "Fallback list: none Written"
+    - listitem: Effort Written
+    - listitem: Tool permissions Written
+    - listitem: Skills Written
+    - listitem: AGENTS.md Written
+    - listitem: SOUL.md Written
+  - paragraph: "What its tools, skills and models do can still differ from Pip: the gateway decides, with its own defaults."
+  - contentinfo:
+    - button "Close"
+    - button "Open Pip copy"
+  - status: Pip copy is ready
+- status

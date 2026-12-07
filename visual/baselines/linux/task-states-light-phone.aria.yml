@@ -24,13 +24,13 @@
       - button "Juniper, waiting for you, 3 tasks, unread, research": Juniper research
       - button "More for Juniper"
     - listitem:
-      - button "Marlow, blocked, 1 task, editing": Marlow editing
+      - button "Marlow, blocked, editing": Marlow editing
       - button "More for Marlow"
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
       - button "More for Pip"
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
       - button "More for Quartermaster of the Family Calendar and Errands"
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."

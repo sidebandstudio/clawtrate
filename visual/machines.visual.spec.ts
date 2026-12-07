@@ -9,8 +9,8 @@ import {
   hold,
   openFixture,
   OTTO_DISK,
+  picture,
   release,
-  settle,
   SIZES,
   THEMES,
   type Size,
@@ -40,11 +40,28 @@ async function saveGatewayMachine(page: Page) {
 async function machines(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Machines", exact: true }).click();
-  await expect(settings.getByRole("heading", { name: "Machines", level: 3 })).toBeVisible();
+  await settings.getByRole("button", { name: "Computer", exact: true }).click();
+  await expect(settings.getByRole("heading", { name: "Computer", level: 3 })).toBeVisible();
 }
 const machinesReady = (page: Page) =>
-  machines(page).then(() => expect(page.getByTestId("machine-list")).toBeVisible());
+  machines(page).then(() => expect(page.getByTestId("machine-rows")).toBeVisible());
+
+/** From Computer's first level, a machine's page by its name, or the paired devices. */
+async function machinePage(page: Page, to: string) {
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await (
+    to === "devices"
+      ? settings.getByTestId("paired-devices")
+      : settings.locator(`[data-machine="${to}"] button`)
+  ).click();
+  await expect(settings.locator("#b-section-title")).toHaveText(
+    to === "devices" ? "Paired devices" : to,
+  );
+  // The page has come to rest.
+  await settings
+    .locator(".b-view")
+    .evaluate((view) => Promise.all(view.getAnimations().map((each) => each.finished)));
+}
 
 /** Shown at every size and in both themes. */
 const MAIN: Scene[] = [
@@ -212,7 +229,20 @@ const MORE: Scene[] = [
     name: "machines-override",
     rows: "F-156",
     query: `${PANE}&access=admin&override=1&machine=shared`,
-    ready: machinesReady,
+    ready: async (page) => {
+      await machinesReady(page);
+      await machinePage(page, "media-box");
+    },
+  },
+  {
+    name: "machines-devices",
+    rows: "F-157",
+    query: `${PANE}&access=admin`,
+    ready: async (page) => {
+      await machinesReady(page);
+      await machinePage(page, "devices");
+      await expect(page.getByTestId("device-list")).toBeVisible();
+    },
   },
   {
     name: "machines-offline",
@@ -226,6 +256,8 @@ const MORE: Scene[] = [
     query: `${PANE}&access=admin&machine=none`,
     ready: async (page) => {
       await machinesReady(page);
+      // Why there is only the gateway's machine, behind the "i".
+      await page.getByRole("button", { name: "About Machines" }).click();
       await expect(page.getByTestId("machines-none")).toBeVisible();
     },
   },
@@ -247,6 +279,7 @@ const MORE: Scene[] = [
     query: `${PANE}&access=admin`,
     ready: async (page) => {
       await machinesReady(page);
+      await machinePage(page, "studio-mac");
       await page.getByRole("button", { name: "Remove studio-mac…" }).click();
       await expect(page.getByRole("alertdialog")).toBeVisible();
     },
@@ -266,8 +299,7 @@ function shoot(scene: Scene, size: Size, theme: (typeof THEMES)[number]) {
   test(`${scene.rows}: machines: ${scene.name}`, async ({ page }) => {
     await openFixture(page, scene.query, theme);
     await scene.ready(page);
-    await settle(page);
-    await expect(page).toHaveScreenshot(`machines-${scene.name}-${theme}-${size.name}.png`);
+    await picture(page, `machines-${scene.name}-${theme}-${size.name}.png`);
   });
 }
 

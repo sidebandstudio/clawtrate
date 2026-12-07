@@ -85,6 +85,10 @@ export const CARD_SCENES = [
   "question-cancelled",
   "question-closed-ended",
   "question-closed-failed",
+  "late-question-needs",
+  "late-question-default",
+  "late-question-plain",
+  "late-question-closed",
   "messaged-started",
   "messaged-approval",
   "messaged-sent",
@@ -110,6 +114,7 @@ export const CARD_SCENES = [
   "t3-started",
   "t3-approval",
   "t3-call-made",
+  "t3-empty",
   "t3-work-may-continue",
   "t3-delivery-unknown",
   "t3-failed",
@@ -382,6 +387,44 @@ function asked(now: number, questions: unknown[] = [KEEP]): Builder {
     .question(questionRecord(now, questions));
 }
 
+/**
+ * A question whose wait is over with no answer, as the conversation records it: the bot's
+ * `ask_user` call and the gateway's `no_answer` (`late-questions.ts`), then its run's end.
+ */
+function lateAsked(now: number, id: string, timeoutSeconds: number): Builder {
+  const details = { status: "no_answer" };
+  return new Builder(CARD_TASK, now)
+    .start(now - 70 * MINUTE)
+    .toolStart(
+      "ask_user",
+      "call_keep",
+      {
+        questions: [
+          {
+            id,
+            header: "Cache",
+            question: "How long should I keep the old cache?",
+            options: [{ label: "A week" }, { label: "Two weeks" }],
+          },
+        ],
+        timeoutSeconds,
+      },
+      now - 69 * MINUTE,
+    )
+    .toolResult(
+      "ask_user",
+      "call_keep",
+      {
+        content: text(
+          `No answer arrived; proceed with best judgment.\n\n${JSON.stringify(details, null, 2)}`,
+        ),
+        details,
+      },
+      now - 9 * MINUTE,
+    )
+    .end(now - 9 * MINUTE);
+}
+
 /** The gateway's `question.resolved` event, `{id, status, answers?}`, applied as the engine applies it. */
 export const questionEvent =
   (payload: { id: string; status: string; answers?: unknown }) => (activity: TaskActivity) =>
@@ -438,6 +481,7 @@ function linked(state: LinkedRun["state"], now: number): Record<string, LinkedRu
       sessionKey: MARLOW_KEY,
       state,
       outcomeKnown: true,
+      hasAnswer: state === "completed",
       startedAt: now - 2 * MINUTE,
       endedAt: state === "running" || state === "waiting" ? null : now - 30_000,
     },
@@ -777,6 +821,15 @@ function build(
           .update(closeQuestions),
       };
 
+    case "late-question-needs":
+      return { b: lateAsked(now, "needs_keep", 3600) };
+    case "late-question-default":
+      return { b: lateAsked(now, "default_keep", 3600) };
+    case "late-question-plain":
+      return { b: lateAsked(now, "keep", 40) };
+    case "late-question-closed":
+      return { b: lateAsked(now, "needs_keep", 3600) };
+
     case "messaged-started":
       return { b: messaged(now) };
     case "messaged-approval":
@@ -980,6 +1033,26 @@ function build(
       };
     case "t3-call-made":
       return { extra: { mcpTools: T3_MAP }, b: t3Result(t3Call(now), now) };
+    // The gateway kept no text of what was sent, and the call returned none.
+    case "t3-empty":
+      return {
+        extra: { mcpTools: T3_MAP },
+        b: new Builder(CARD_TASK, now)
+          .start(now - 3 * MINUTE)
+          .toolStart(
+            T3_TOOL,
+            "call_t3",
+            { environmentId: "local", projectId: "backup-scripts" },
+            now - 2 * MINUTE,
+          )
+          .toolResult(
+            T3_TOOL,
+            "call_t3",
+            { content: [], details: { mcpServer: T3_SERVER, mcpTool: "t3_thread_launch" } },
+            now - MINUTE,
+            false,
+          ),
+      };
     case "t3-work-may-continue":
       return {
         extra: { mcpTools: T3_MAP },
@@ -1153,6 +1226,15 @@ export function cardScene(name: CardSceneName, now: number): CardScene {
           },
         ]
       : [];
+  // The person wrote after the question: its card folds to one line.
+  if (name === "late-question-closed")
+    items.push({
+      id: "u-after",
+      role: "user",
+      timestamp: now - MINUTE,
+      blocks: [{ kind: "text", text: "Keep it a week." }],
+      model: null,
+    });
   if (name === "incoming-line") {
     items.push({
       id: "m-late:1",
@@ -1168,6 +1250,8 @@ export function cardScene(name: CardSceneName, now: number): CardScene {
     mcpTools: extra?.mcpTools ?? {},
     interSession,
     sessionKey: task,
+    // A late question's press names the session its record is of.
+    ...(name.startsWith("late-question") ? { sessionId: "s-cache" } : {}),
     status: "ready",
     items,
     error: null,

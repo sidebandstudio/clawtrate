@@ -1,17 +1,18 @@
 import {
   gatewayBotHidden,
   listedBots,
+  botMainConversation,
+  tasksUnderBot,
   mapSessionRow,
-  seenThroughSkillNote,
-  seenThroughUpdateNotice,
-  updateNoticeScope,
   type Bot,
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
 import { useCallback, useMemo, useState } from "react";
 import { readIdSet, readPreference, writeIdSet, writePreference } from "./preferences.ts";
-import { isUnread, markSeen, type SeenMap } from "./unread.ts";
+import { isUnread, markSeen, unreadSeenOf, type SeenMap } from "./unread.ts";
+
+export { unreadSeenOf };
 
 /**
  * The task a link opens beside the bot's list: the one given, or, for a key the list doesn't
@@ -120,9 +121,10 @@ export const STATE_WORDS: Record<RunState, string> = {
 
 /**
  * A bot's accessible name: its name and state first, as assistive tools read a
- * busy bot ("Otto, working"), then its tasks and what else is true: "Otto,
- * working, 14 tasks, unread". While its tasks are still being read, "loading
- * tasks" in place of the count (the row has no words of its own for it, #790).
+ * busy bot ("Otto, working"), then its tasks, when any are listed under it, and
+ * what else is true: "Otto, working, 14 tasks, unread". While its tasks are still
+ * being read, "loading tasks" in place of a count of none (the row has no words of
+ * its own for it, #790).
  */
 export function botLabel(
   bot: Bot,
@@ -133,9 +135,12 @@ export function botLabel(
   return (
     bot.name +
     (summary.state ? `, ${STATE_WORDS[summary.state]}` : "") +
+    // No count for a bot with no task listed under it: its row opens its main conversation.
     (extra.loading && count === 0
       ? ", loading tasks"
-      : `, ${count} ${count === 1 ? "task" : "tasks"}`) +
+      : count > 0
+        ? `, ${count} ${count === 1 ? "task" : "tasks"}`
+        : "") +
     (summary.unread ? ", unread" : "") +
     (extra.label ? `, ${extra.label}` : "") +
     (extra.primary ? ", primary bot" : "")
@@ -156,6 +161,58 @@ export function visibleTasks<T extends { key: string }>(
   return top;
 }
 
+/**
+ * A bot's row's accessible name, from all of its conversations: the state and unread of every one,
+ * its main conversation included, and the count of the tasks listed under it, which leaves the
+ * main conversation out since the row itself opens it (docs/design/bot-opens-main.md).
+ */
+export function botRowLabel(
+  bot: Bot,
+  all: readonly Task[],
+  summary: BotSummary,
+  extra: Parameters<typeof botLabel>[3] = {},
+): string {
+  return botLabel(bot, tasksUnderBot(all).length, summary, extra);
+}
+
+/** Whether a bot has rows to unfold: a task listed under it, or routine runs. */
+export function canUnfold(tasks: readonly Task[], hasRoutineRows = false): boolean {
+  return hasRoutineRows || tasksUnderBot(tasks).length > 0;
+}
+
+/**
+ * The conversation a bot shows: the one it last had open while its list still holds it (or the
+ * linked task its list doesn't), else its main conversation. Opened as one session (a chosen
+ * notification), it is shown only while its key still holds that session: a list a moment behind
+ * never selects the key's newer conversation.
+ */
+export function shownConversation(
+  tasks: readonly Task[],
+  remembered: string | undefined,
+  linked: Task | null,
+  main: Task,
+  session: string | null = null,
+): Task {
+  const open = tasks.find((t) => t.key === remembered);
+  if (open) return session === null || open.sessionId === session ? open : main;
+  return (linked?.key === remembered ? linked : null) ?? main;
+}
+
+/**
+ * What opening bot `id` from its row changes: the main conversation it opens, and whether the
+ * bot changes. Null when that main conversation is already on screen. A bot open on one of its
+ * tasks opens its main conversation too; what it last had open doesn't count.
+ */
+export function botOpening(
+  id: string,
+  tasks: readonly Task[] | undefined,
+  open: { botId: string | null; key: string | null },
+): { key: string; otherBot: boolean } | null {
+  const key = botMainConversation(id, tasks).key;
+  if (open.botId === id && open.key === key) return null;
+  return { key, otherBot: open.botId !== id };
+}
+
 /** Rows shown under an unfolded bot in one pane, so the rest of the list stays in view. */
 export const TASK_CAP_ONE_PANE = 3;
 
@@ -172,49 +229,16 @@ const SEEN_KEY = "seen";
 
 /**
  * Three things are tracked separately: the selected bot, the selected task (the
- * last one opened for each bot, which wins over the most recent), and which bots
- * are unfolded. A bot with several tasks unfolds while it is open, unless it was
- * folded by hand; a bot unfolded by hand stays unfolded until it is folded.
+ * last one opened for each bot, else its main conversation), and which bots are
+ * unfolded. A bot with a task listed under it unfolds while it is open, unless it
+ * was folded by hand; a bot unfolded by hand stays unfolded until it is folded.
  */
-/** No local reads: unread is the gateway's alone. */
-const NOTHING_SEEN: SeenMap = Object.freeze({}) as SeenMap;
-
 /**
  * A bot of one gateway: its id, and the host's target and the gateway it was seen on. The target
  * holds across reconnects to one gateway, while its name is still unknown; it rises only when the
  * host is pointed somewhere else.
  */
 type OnGateway = { id: string; gatewayId: string | null; target: number };
-
-/**
- * What this viewer read, for unread. On a connection that writes, nothing: the gateway's word
- * alone. On a read-only one, its own memory, past the gateway's update line where that is all that
- * came since (F-590): the notice alone doesn't make a task unread.
- */
-export function unreadSeenOf(
-  seen: SeenMap,
-  gatewayOwnsUnread: boolean,
-  state: Pick<
-    ClawtrateState,
-    "bots" | "tasksByBot" | "transcripts" | "connection" | "openclawUpdating"
-  >,
-): SeenMap {
-  if (gatewayOwnsUnread) return NOTHING_SEEN;
-  const scope = updateNoticeScope(state);
-  const updates = Boolean(scope.updated?.length) && scope.mainKey !== null;
-  let next: SeenMap | null = null;
-  for (const each of Object.values(state.tasksByBot).flat()) {
-    // A skill note by itself doesn't mark a task unread (F-560), nor does an update line (F-590).
-    const transcript = state.transcripts[each.key];
-    const pastNotes = seenThroughSkillNote(each, seen[each.key], transcript, scope);
-    const through = updates
-      ? seenThroughUpdateNotice(each, pastNotes, transcript, scope)
-      : pastNotes;
-    if (through !== undefined && through !== seen[each.key])
-      (next ??= { ...seen })[each.key] = through;
-  }
-  return next ?? seen;
-}
 
 /**
  * `gatewayOwnsUnread`: the connection writes, so reading a task is a change the
@@ -306,38 +330,60 @@ export function useSelection(
     },
     [state.bots, showGatewayBot, gatewayId, target, here],
   );
-  const { openclawUpdating, tasksByBot, transcripts, bots, connection } = state;
+  const { openclawUpdating, quietTails, tasksByBot, transcripts, bots, connection } = state;
   const unreadSeen = useMemo(
     () =>
       unreadSeenOf(seen, gatewayOwnsUnread, {
         ...(openclawUpdating ? { openclawUpdating } : {}),
+        ...(quietTails ? { quietTails } : {}),
         tasksByBot,
         transcripts,
         bots,
         connection,
       }),
-    [seen, gatewayOwnsUnread, openclawUpdating, tasksByBot, transcripts, bots, connection],
+    [
+      seen,
+      gatewayOwnsUnread,
+      openclawUpdating,
+      quietTails,
+      tasksByBot,
+      transcripts,
+      bots,
+      connection,
+    ],
   );
   const tasks = useMemo(
     () => (bot ? (state.tasksByBot[bot.id] ?? []) : []),
     [bot, state.tasksByBot],
   );
   const [linked, setLinked] = useState<{ task: Task; gatewayId: string | null } | null>(null);
+  /** The task last opened as one session, until another is opened. */
+  const [openedAs, setOpenedAs] = useState<{
+    botId: string;
+    key: string;
+    sessionId: string;
+  } | null>(null);
   const remembered = bot ? taskByBot[bot.id] : undefined;
   if (
     linked?.gatewayId === gatewayId &&
     state.tasksByBot[linked.task.botId]?.some((t) => t.key === linked.task.key)
   )
     setLinked(null);
-  const task =
-    tasks.find((t) => t.key === remembered) ??
-    (linked?.gatewayId === gatewayId &&
-    linked.task.key === remembered &&
-    linked.task.botId === bot?.id
-      ? linked.task
-      : null) ??
-    tasks[0] ??
-    null;
+  // The bot's main conversation: its row, or a stand-in at its key for a bot the gateway lists
+  // none for yet. Kept while the list is the same, so the open task is one object across renders.
+  const main = useMemo(() => (bot ? botMainConversation(bot.id, tasks) : null), [bot, tasks]);
+  // What the bot last had open, else its main conversation (docs/design/bot-opens-main.md).
+  const task = main
+    ? shownConversation(
+        tasks,
+        remembered,
+        linked?.gatewayId === gatewayId && linked.task.botId === bot?.id ? linked.task : null,
+        main,
+        openedAs && openedAs.botId === bot?.id && openedAs.key === remembered
+          ? openedAs.sessionId
+          : null,
+      )
+    : null;
 
   // Leaving a task marks it read as of its latest activity, so its dot only
   // returns for activity that happens after this viewer saw it.
@@ -405,22 +451,47 @@ export function useSelection(
     });
   }, []);
 
-  /** Open a bot: its remembered task, or else its most recent. */
+  /**
+   * Open a bot: its main conversation, also for the bot already open on one of its tasks
+   * (docs/design/bot-opens-main.md). Nothing is written to the gateway to open it.
+   */
   const selectBot = useCallback(
     (id: string) => {
-      if (id === bot?.id) return;
+      const opening = botOpening(id, state.tasksByBot[id], {
+        botId: bot?.id ?? null,
+        key: task?.key ?? null,
+      });
+      // Opening a bot shows its tasks under it, also the open bot folded by hand.
+      setFolded(false);
+      if (!opening) return;
+      const { key } = opening;
       markRead();
       keepIfLeftOut(id);
-      setBotId(id);
-      writePreference("bot", id);
-      setFolded(false);
+      // Opening it reads it again from now on, as opening a task kept unread does.
+      setKeptUnread((current) => {
+        if (!current.has(key)) return current;
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
+      if (opening.otherBot) {
+        setBotId(id);
+        writePreference("bot", id);
+      }
+      setTaskByBot((current) => {
+        if (current[id] === key) return current;
+        const next = { ...current, [id]: key };
+        writePreference("tasks", JSON.stringify(next));
+        return next;
+      });
     },
-    [bot, markRead, setFolded, keepIfLeftOut],
+    [bot, task, markRead, setFolded, keepIfLeftOut, state.tasksByBot],
   );
 
   /** Open a task under any bot: one operation for the bot, the task and what is read. */
   const selectTask = useCallback(
-    (id: string, key: string, linkedTask: Task | null = null) => {
+    (id: string, key: string, linkedTask: Task | null = null, sessionId: string | null = null) => {
+      setOpenedAs(sessionId === null ? null : { botId: id, key, sessionId });
       const linkedTo = linkTarget(state.tasksByBot[id], id, key, linkedTask);
       setLinked(linkedTo && { task: linkedTo, gatewayId });
       keepIfLeftOut(id);
@@ -453,7 +524,7 @@ export function useSelection(
 
   const isOpen = useCallback(
     (id: string, hasRoutineRows = false) =>
-      (hasRoutineRows || (state.tasksByBot[id]?.length ?? 0) > 1) &&
+      canUnfold(state.tasksByBot[id] ?? [], hasRoutineRows) &&
       (held.has(id) || (id === bot?.id && !openFolded)),
     [state.tasksByBot, held, bot, openFolded],
   );
@@ -461,7 +532,7 @@ export function useSelection(
   /** Fold or unfold by hand, without changing the selection. */
   const toggleFold = useCallback(
     (id: string, hasRoutineRows = false) => {
-      if (!hasRoutineRows && (state.tasksByBot[id]?.length ?? 0) < 2) return;
+      if (!canUnfold(state.tasksByBot[id] ?? [], hasRoutineRows)) return;
       if (isOpen(id, hasRoutineRows)) {
         updateHeld((ids) => ids.delete(id));
         if (id === bot?.id) setFolded(true);
@@ -478,7 +549,7 @@ export function useSelection(
     (id: string, group: string[], hasRoutineRows = false) => {
       updateHeld((ids) => {
         for (const other of group) if (other !== id) ids.delete(other);
-        if (hasRoutineRows || (state.tasksByBot[id]?.length ?? 0) > 1) ids.add(id);
+        if (canUnfold(state.tasksByBot[id] ?? [], hasRoutineRows)) ids.add(id);
       });
       if (bot && bot.id !== id && group.includes(bot.id)) setFolded(true);
       if (bot?.id === id) setFolded(false);
@@ -501,11 +572,11 @@ export function useSelection(
     [updateHeld],
   );
 
-  /** The task a bot opens to: its remembered task, or else its most recent. */
+  /** The conversation a bot has open: its remembered task, or else its main conversation. */
   const taskFor = useCallback(
     (id: string): Task | null => {
       const list = state.tasksByBot[id] ?? [];
-      return list.find((t) => t.key === taskByBot[id]) ?? list[0] ?? null;
+      return list.find((t) => t.key === taskByBot[id]) ?? botMainConversation(id, list);
     },
     [state.tasksByBot, taskByBot],
   );

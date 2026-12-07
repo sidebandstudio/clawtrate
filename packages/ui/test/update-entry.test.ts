@@ -24,7 +24,7 @@ const at = (state: DesktopUpdateState, extra: Partial<DesktopUpdateSnapshot> = {
 const offer = { version: "1.1.0", offerId: "A" };
 
 describe("F-524: the update button", () => {
-  it("says each state in words, and only Restart to Update acts on its own", () => {
+  it("says each state in words; an offer and a ready update open the panel", () => {
     const rows = [
       at({ kind: "offered", releaseDate: "2026-11-01", ...offer }),
       at({ kind: "downloading", version: "1.1.0", received: 59, expected: 100 }),
@@ -43,7 +43,7 @@ describe("F-524: the update button", () => {
       at({ kind: "failed", stage: "download", reason: "hash-mismatch" }),
     ].map((entry) => entry && [entry.text, entry.press, entry.tone, entry.name]);
     expect(rows).toEqual([
-      ["Update available", "updates", "plain", "Update available: Clawtrate 1.1.0. Open Updates"],
+      ["Update available", "panel", "plain", "Update available: Clawtrate 1.1.0"],
       ["Downloading 50%", "updates", "plain", "Downloading 50%: Clawtrate 1.1.0. Open Updates"],
       [
         "Checking download…",
@@ -51,7 +51,7 @@ describe("F-524: the update button", () => {
         "plain",
         "Checking download…: Clawtrate 1.1.0. Open Updates",
       ],
-      ["Restart to Update", "confirm", "ready", "Restart to Update: Clawtrate 1.1.0"],
+      ["Restart to Update", "panel", "ready", "Restart to Update: Clawtrate 1.1.0"],
       ["Update downloaded", "updates", "plain", "Update downloaded: Clawtrate 1.1.0. Open Updates"],
       ["Restarting…", "none", "plain", "Restarting…: Clawtrate 1.1.0"],
       ["Restarting…", "none", "plain", "Restarting…: Clawtrate 1.1.0"],
@@ -78,6 +78,19 @@ describe("F-524: the update button", () => {
       at({ kind: "offered", releaseDate: "x", ...offer }, { pendingTrack: "nightly" }),
     ).toBeNull();
     expect(at({ kind: "offered", releaseDate: "x", ...offer }, { tracks: [] })).toBeNull();
+    // A download the app started by itself shows once it is ready, as Restart to Update.
+    expect(
+      at({ kind: "downloading", version: "1.1.0", received: 50, expected: 100, background: true }),
+    ).toBeNull();
+  });
+
+  it("opens Updates for an offer this build can't download", () => {
+    expect(
+      at(
+        { kind: "offered", releaseDate: "x", ...offer },
+        { install: { kind: "unavailable-in-this-build", reason: "build-not-signed" } },
+      ),
+    ).toMatchObject({ press: "updates", name: "Update available: Clawtrate 1.1.0. Open Updates" });
   });
 });
 

@@ -1,34 +1,271 @@
-// Which screen the iPhone app shows. The connection screens come first; once
-// the gateway's bots have loaded, the app is three screens deep
-// (docs/design/visual-language.md, section 12): Home, a bot's task list, a
-// task's chat. Back goes from the chat to the task list and from there to
-// Home, whatever the bot's number of tasks. iPhone Duo unfolded shows the
-// same route as two panes, the list beside the chat (`panesFor`), so folding
-// and unfolding keep the open bot and task. Pure, so the unit tests cover it.
+// The phone routes, their Back destinations, and what each pane shows.
 
-import type { ClawtrateState, ConnectionError } from "@clawtrate/core";
+import {
+  botMainConversation,
+  botMainConversationKey,
+  type ClawtrateState,
+  type ConnectionError,
+  type GatewayStamp,
+  type Task,
+} from "@clawtrate/core";
+import { COMPOSER_WORDS } from "./presentation/composer.ts";
 import { screenFor } from "../../../packages/ui/src/screen.ts";
 
+export type ProfileRoute = GatewayStamp & {
+  name: "profile";
+  botId: string;
+  page: "overview" | "usage" | "files";
+  fromHome?: true;
+  fromChat?: Extract<Route, { name: "task" | "new" }>;
+};
+
+export type RoutinesRoute = {
+  name: "routines";
+  botId: string;
+  target: number;
+  gatewayId: string | null;
+  id: string | null;
+  profile?: ProfileRoute;
+};
+
+type MainChatRoute = { name: "task"; botId: string; key: string; main: true; from?: "search" };
+type TaskConversationRoute = {
+  name: "task";
+  botId: string;
+  key: string;
+  from?: "search" | "message";
+  main?: true;
+  listMain?: MainChatRoute;
+};
+
 export type Route =
-  { name: "home" } | { name: "bot"; botId: string } | { name: "task"; botId: string; key: string };
+  | { name: "home" }
+  | { name: "bot"; botId: string; returnTo?: Extract<Route, { name: "task" }> }
+  | ProfileRoute
+  | RoutinesRoute
+  | { name: "task"; botId: string; key: string; from: "routines"; routine: RoutinesRoute }
+  /**
+   * `from: "search"` when Search opened it: Back goes to Search. `from: "message"` when a card's
+   * "Open in <bot>" opened it over another chat: Back goes to that chat (`backFrom`).
+   */
+  | TaskConversationRoute
+  /** A new task under a bot: `key` once its first message created it. */
+  | { name: "new"; botId: string; key: string | null };
 
 export const HOME: Route = { name: "home" };
+
+type ConversationLists = Pick<ClawtrateState, "tasksByBot">;
+
+/** Home, pinned bots and bot results all address the main conversation directly. */
+export function mainRoute(state: ConversationLists, botId: string, from?: "search"): Route {
+  return {
+    name: "task",
+    botId,
+    key: botMainConversationKey(botId, state.tasksByBot[botId]),
+    main: true,
+    ...(from ? { from } : {}),
+  };
+}
+
+/** An explicitly addressed conversation keeps its key and its way back. */
+export function conversationRoute(
+  state: ConversationLists,
+  target: { botId: string; key: string },
+  from?: "search" | "message",
+): TaskConversationRoute {
+  const { botId, key } = target;
+  const main = key === botMainConversationKey(botId, state.tasksByBot[botId]);
+  return { name: "task", botId, key, ...(from ? { from } : {}), ...(main ? { main: true } : {}) };
+}
+
+/** Keep the bot's main chat under its own Tasks list and the task the list opens. */
+export function taskFromList(
+  state: ConversationLists,
+  list: Route,
+  target: { botId: string; key: string },
+): Route {
+  const next = conversationRoute(state, target);
+  const main = list.name === "bot" ? list.returnTo : undefined;
+  if (
+    !main ||
+    !("main" in main && main.main) ||
+    main.from === "message" ||
+    main.botId !== target.botId ||
+    next.main
+  )
+    return next;
+  const listMain: MainChatRoute = {
+    name: "task",
+    botId: main.botId,
+    key: main.key,
+    main: true,
+    ...(main.from ? { from: main.from } : {}),
+  };
+  return { ...next, listMain };
+}
+
+export function chatUnderTaskList(route: Route): Extract<Route, { name: "task" }> | undefined {
+  if (route.name === "bot") return route.returnTo;
+  if (route.name === "task" && "listMain" in route) return route.listMain;
+}
+
+/** A main conversation can be opened before the gateway lists its session. */
+export function routeTask(state: ConversationLists, route: Route): Task | undefined {
+  if (route.name === "new") return route.key ? startedTask(route.botId, route.key) : undefined;
+  if (route.name !== "task") return undefined;
+  const tasks = state.tasksByBot[route.botId];
+  const listed = tasks?.find((task) => task.key === route.key);
+  if (listed || !("main" in route && route.main)) return listed;
+  const main = botMainConversation(route.botId, tasks);
+  return main.key === route.key ? main : undefined;
+}
+
+export function backFromTaskList(
+  state: ConversationLists,
+  route: Route,
+  botId: string,
+  searching: boolean,
+): Route {
+  if (route.name !== "bot") return HOME;
+  const saved = route.returnTo;
+  if (saved?.botId === botId && routeTask(state, saved)) return saved;
+  return mainRoute(state, botId, searching ? "search" : undefined);
+}
 
 /** Where Back goes. */
 export function back(route: Route): Route {
   switch (route.name) {
     case "task":
+      if (route.from === "routines") return route.routine;
+      if (route.from === "search" || route.main) return HOME;
+      return {
+        name: "bot",
+        botId: route.botId,
+        ...(route.listMain ? { returnTo: route.listMain } : {}),
+      };
+    case "profile":
+      if (route.page !== "overview") return { ...route, page: "overview" };
+      return route.fromChat ?? (route.fromHome ? HOME : { name: "bot", botId: route.botId });
+    case "routines":
+      return route.id === null
+        ? (route.profile ?? { name: "bot", botId: route.botId })
+        : { ...route, id: null };
+    case "new":
       return { name: "bot", botId: route.botId };
     default:
       return HOME;
   }
 }
 
+/** The task whose chat a route shows: a task's, or a new task's once its first message made it. */
+export function chatOf(route: Route): string | null {
+  return route.name === "task" || route.name === "new" ? route.key : null;
+}
+
+/**
+ * "Open in <bot>" from the chat on `now`: the task's route, opened from a message, and the chat to
+ * keep under it, which Back goes to, as it would have gone back itself. A task just created here is
+ * kept as its route has it. One chat is kept: a task opened from the one on top keeps that one, and
+ * the one under it goes. From the chat that the one on top was opened from, it is Back.
+ */
+export function opened(
+  now: Route,
+  under: Route | null,
+  target: { botId: string; key: string; main?: true },
+): { route: Route; under: Route | null } {
+  const key = chatOf(now);
+  if (key === null || key === target.key) return { route: now, under };
+  if (now.name === "task" && now.from === "message" && under && chatOf(under) === target.key)
+    return { route: under, under: null };
+  const route: Route = {
+    name: "task",
+    botId: target.botId,
+    key: target.key,
+    from: "message",
+    ...(target.main ? { main: true } : {}),
+  };
+  if (now.name !== "task") return { route, under: now };
+  const { botId } = now;
+  return {
+    route,
+    under:
+      now.from !== "message"
+        ? now
+        : { name: "task", botId, key, ...(now.main ? { main: true } : {}) },
+  };
+}
+
+/** Where Back goes from `route`, with the chat a message opened it over, if one is kept. */
+export function backFrom(route: Route, under: Route | null): Route {
+  return route.name === "task" && route.from === "message" && under ? under : back(route);
+}
+
+/**
+ * Where a task's chat goes once its task is gone, archived or deleted here or no longer listed:
+ * to the chat a message opened it over, when one is kept, and else to its bot's tasks. Its own
+ * route is let go, so the list holding the task again doesn't bring its chat back.
+ */
+export function afterGone(route: Route, under: Route | null): Route {
+  if (route.name !== "task") return route;
+  return route.from === "message" && under
+    ? under
+    : route.from === "routines"
+      ? route.routine
+      : route.main
+        ? HOME
+        : { name: "bot", botId: route.botId };
+}
+
+/** The chat to go back to when the task a message opened over it is no longer listed; else null. */
+export function dropped(route: Route, under: Route | null, state: ClawtrateState): Route | null {
+  if (route.name !== "task") return null;
+  if (route.from === "routines") {
+    const found = current(route, state);
+    return found === route ? null : found;
+  }
+  if (route.from !== "message" || !under) return null;
+  const gone = state.discovery.status === "ready" && !routeTask(state, route);
+  return gone || current(route, state) !== route ? afterGone(route, under) : null;
+}
+
+/** A reconnect can name a replacement at the same address. */
+export function sameRoutineGateway(route: GatewayStamp, connection: ClawtrateState["connection"]) {
+  return (
+    route.target === connection.target &&
+    (connection.gatewayId === null || route.gatewayId === connection.gatewayId)
+  );
+}
+
 /** A route whose bot or task the gateway no longer lists falls back to what still exists. */
 export function current(route: Route, state: ClawtrateState): Route {
   if (route.name === "home") return route;
-  if (!state.bots.some((bot) => bot.id === route.botId)) return HOME;
+  const botListed = state.bots.some((bot) => bot.id === route.botId);
+  if (
+    route.name === "task" &&
+    route.from === "routines" &&
+    (!botListed ||
+      !sameRoutineGateway(route.routine, state.connection) ||
+      (state.discovery.status === "ready" &&
+        !state.tasksByBot[route.botId]?.some((task) => task.key === route.key)))
+  )
+    return current(route.routine, state);
+  if (!botListed) return HOME;
+  if (
+    (route.name === "routines" || route.name === "profile") &&
+    !sameRoutineGateway(route, state.connection)
+  )
+    return { name: "bot", botId: route.botId };
+  // A new task is its task once the list has it.
+  if (route.name === "new")
+    return route.key && state.tasksByBot[route.botId]?.some((t) => t.key === route.key)
+      ? { name: "task", botId: route.botId, key: route.key }
+      : route;
   if (route.name === "task") {
+    if ("main" in route && route.main) {
+      if (route.from === undefined && !routeTask(state, route))
+        return mainRoute(state, route.botId);
+      return routeTask(state, route) ? route : back(route);
+    }
     const tasks = state.tasksByBot[route.botId];
     // Tasks still loading keep the chat open; a task the list dropped goes back to it.
     if (tasks && state.discovery.status === "ready" && !tasks.some((t) => t.key === route.key))
@@ -37,19 +274,96 @@ export function current(route: Route, state: ClawtrateState): Route {
   return route;
 }
 
+/** The route to keep: a new task the list has is that task from now on, also if the list later drops it. */
+export function settled(route: Route, state: ClawtrateState): Route {
+  const found = current(route, state);
+  if (route.name === "routines" && !sameRoutineGateway(route, state.connection)) return found;
+  if (route.name === "task" && "main" in route && route.main && route.from !== "message") {
+    return state.discovery.status === "ready" ? found : route;
+  }
+  if (route.name === "profile") return found;
+  return route.name === "new" && found.name === "task" ? found : route;
+}
+
+/** Keep Back pointed at a task only until a confirmed list drops it. */
+export function settledUnder(under: Route, state: ClawtrateState): Route {
+  if (under.name === "task" && state.discovery.status === "ready" && !routeTask(state, under))
+    return current(back(under), state);
+  return settled(under, state);
+}
+
+/**
+ * New task for a bot: its empty chat; pressed again while that chat is open and no message has
+ * created its task yet, the same screen, so a creation it is making still opens its task there.
+ */
+export function newTask(now: Route, botId: string): Route {
+  return now.name === "new" && now.botId === botId && now.key === null
+    ? now
+    : { name: "new", botId, key: null };
+}
+
+/**
+ * Where a task creation that ended goes: its chat, over the new task's screen it was asked
+ * from only. One that ends later never replaces a screen the person has opened since.
+ */
+export function created(from: Route, key: string): (now: Route) => Route {
+  return (now) =>
+    now === from && from.name === "new" ? { name: "new", botId: from.botId, key } : now;
+}
+
 /**
  * What a route shows. One screen at a time: the chat for a task, else the
- * list (Home, or the bot's tasks). Side by side: the list (the bot's tasks
- * for a bot or a task, else Home) and the chat pane, with the task's chat or,
+ * list (Home, or Search while it is in the stack, or the bot's tasks). Side by
+ * side: the list (the bot's tasks for a bot or a task, Search for a task it
+ * opened, else Home or Search) and the chat pane, with the task's chat or,
  * with no task open, the words that say so.
  */
 export function panesFor(
   route: Route,
   split: boolean,
-): { list: "home" | "bot" | null; chat: "task" | "none" | null } {
-  const list = route.name === "home" ? "home" : "bot";
-  if (!split) return route.name === "task" ? { list: null, chat: "task" } : { list, chat: null };
-  return { list, chat: route.name === "task" ? "task" : "none" };
+  searching = false,
+): {
+  list: "home" | "search" | "bot" | null;
+  chat: "task" | "routines" | "profile" | "none" | null;
+} {
+  const home = searching ? "search" : "home";
+  const list =
+    route.name === "home"
+      ? home
+      : route.name === "task" && route.from === "search" && !route.main
+        ? home
+        : "bot";
+  const chat = route.name === "task" || route.name === "new";
+  if (route.name === "routines" || route.name === "profile") {
+    const profile = route.name === "profile" ? route : route.profile;
+    const besideProfile = profile?.fromChat
+      ? panesFor(profile.fromChat, true, searching).list
+      : profile?.fromHome
+        ? home
+        : "bot";
+    return { list: split ? besideProfile : null, chat: route.name };
+  }
+  if (!split) return chat ? { list: null, chat: "task" } : { list, chat: null };
+  return { list, chat: chat ? "task" : "none" };
+}
+
+/** Put chat connection notices beside the conversation they describe. */
+export function statusPane(show: ReturnType<typeof panesFor>): "list" | "chat" {
+  return show.chat === "task" ? "chat" : "list";
+}
+
+/** A task this device has just created, as its chat shows it until the gateway's list has it. */
+export function startedTask(botId: string, key: string): Task {
+  return {
+    key,
+    botId,
+    sessionId: null,
+    title: COMPOSER_WORDS.newTaskTitle,
+    preview: null,
+    updatedAt: null,
+    status: "idle",
+    unread: false,
+  };
 }
 
 export type ConnectView = "welcome" | "address" | "setup" | "pairing" | "protocol";

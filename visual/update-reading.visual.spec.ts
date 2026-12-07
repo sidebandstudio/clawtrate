@@ -29,78 +29,108 @@ declare global {
   }
 }
 
+/** The fixture's update reading, held: its first read and command replies wait for the test. */
+const holdUpdateReads = () => {
+  Object.defineProperty(window, "clawtrateFixture", {
+    configurable: true,
+    set(bridge: { desktopUpdates: DesktopUpdates }) {
+      Object.defineProperty(window, "clawtrateFixture", { configurable: true, value: bridge });
+      const listeners = new Set<(s: DesktopUpdateSnapshot) => void>();
+      const first = Promise.withResolvers<DesktopUpdateSnapshot>();
+      const commands = new Map<string, (reply: DesktopUpdateReply) => void>();
+      const s: DesktopUpdateSnapshot = {
+        revision: 0,
+        runningVersion: "1.0.0",
+        runningTrack: "stable",
+        selectedTrack: "stable",
+        pendingTrack: null,
+        tracks: [
+          { track: "stable", source: "stable.example" },
+          { track: "nightly", source: "beta.example" },
+        ],
+        lastCheck: null,
+        preferenceIssue: null,
+        lastAttempt: null,
+        install: { kind: "unavailable-in-this-build", reason: "no-verified-download" },
+        state: { kind: "not-checked" },
+      };
+      const probe: Probe = {
+        active: 0,
+        readable: false,
+        commands: [],
+        mutations: 0,
+        emit: (
+          revision,
+          state,
+          pendingTrack = null,
+          selectedTrack = "stable",
+          preferenceIssue = null,
+        ) => {
+          for (const fn of listeners)
+            fn({ ...s, revision, state, pendingTrack, selectedTrack, preferenceIssue });
+        },
+        read: () => first.resolve({ ...s, revision: 3 }),
+        finish: (action, revision, state) => {
+          commands.get(action)!({ outcome: "accepted", snapshot: { ...s, revision, state } });
+          commands.delete(action);
+        },
+      };
+      window.updateProbe = probe;
+      function send(action: string) {
+        probe.commands.push(action);
+        return new Promise<DesktopUpdateReply>((resolve) => commands.set(action, resolve));
+      }
+      bridge.desktopUpdates = {
+        get: () => (probe.readable ? first.promise : Promise.reject(new Error("Read failed"))),
+        subscribe(fn) {
+          listeners.add(fn);
+          probe.active = listeners.size;
+          return () => {
+            listeners.delete(fn);
+            probe.active = listeners.size;
+          };
+        },
+        check: (track) => send("check " + track),
+        restart: (id) => send("restart " + id),
+        download: (id) => send("download " + id),
+        chooseTrack: (track) => send("choose " + track),
+        setBackgroundDownload: (on) => send("background " + on),
+      };
+    },
+  });
+};
+
+// The rows drawn both before and after the settings are read are the same nodes: focus on Credits
+// and licenses, the card's last row, stays there when the first read lands after a retry.
+test("F-231: Credits and licenses keeps focus when the settings finish loading after a retry", async ({
+  page,
+}) => {
+  await page.addInitScript(holdUpdateReads);
+  await openFixture(page, "scene=main", "light");
+  await expect.poll(() => page.evaluate(() => window.updateProbe.active)).toBe(1);
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
+  const retry = page.getByRole("button", { name: "Retry reading settings" });
+  await page.keyboard.press("Tab");
+  await expect(retry).toBeFocused();
+  await page.evaluate(() => {
+    window.updateProbe.readable = true;
+  });
+  await page.keyboard.press("Enter");
+  await expect(retry).toHaveAttribute("aria-disabled", "true");
+  const credits = page.getByTestId("credits-open");
+  await page.keyboard.press("Tab");
+  await expect(credits).toBeFocused();
+  await page.evaluate(() => window.updateProbe.emit(1, { kind: "not-checked" }));
+  await expect(page.getByTestId("update-line")).toHaveText("Not checked yet.");
+  await expect(credits).toBeFocused();
+});
+
 // Hold the initial read and command replies independently of subscription events.
 test("F-231 F-030: Settings and the sidebar keep the latest revision across reopen", async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(window, "clawtrateFixture", {
-      configurable: true,
-      set(bridge: { desktopUpdates: DesktopUpdates }) {
-        Object.defineProperty(window, "clawtrateFixture", { configurable: true, value: bridge });
-        const listeners = new Set<(s: DesktopUpdateSnapshot) => void>();
-        const first = Promise.withResolvers<DesktopUpdateSnapshot>();
-        const commands = new Map<string, (reply: DesktopUpdateReply) => void>();
-        const s: DesktopUpdateSnapshot = {
-          revision: 0,
-          runningVersion: "1.0.0",
-          runningTrack: "stable",
-          selectedTrack: "stable",
-          pendingTrack: null,
-          tracks: [
-            { track: "stable", source: "stable.example" },
-            { track: "nightly", source: "beta.example" },
-          ],
-          lastCheck: null,
-          preferenceIssue: null,
-          lastAttempt: null,
-          install: { kind: "unavailable-in-this-build", reason: "no-verified-download" },
-          state: { kind: "not-checked" },
-        };
-        const probe: Probe = {
-          active: 0,
-          readable: false,
-          commands: [],
-          mutations: 0,
-          emit: (
-            revision,
-            state,
-            pendingTrack = null,
-            selectedTrack = "stable",
-            preferenceIssue = null,
-          ) => {
-            for (const fn of listeners)
-              fn({ ...s, revision, state, pendingTrack, selectedTrack, preferenceIssue });
-          },
-          read: () => first.resolve({ ...s, revision: 3 }),
-          finish: (action, revision, state) => {
-            commands.get(action)!({ outcome: "accepted", snapshot: { ...s, revision, state } });
-            commands.delete(action);
-          },
-        };
-        window.updateProbe = probe;
-        function send(action: string) {
-          probe.commands.push(action);
-          return new Promise<DesktopUpdateReply>((resolve) => commands.set(action, resolve));
-        }
-        bridge.desktopUpdates = {
-          get: () => (probe.readable ? first.promise : Promise.reject(new Error("Read failed"))),
-          subscribe(fn) {
-            listeners.add(fn);
-            probe.active = listeners.size;
-            return () => {
-              listeners.delete(fn);
-              probe.active = listeners.size;
-            };
-          },
-          check: (track) => send("check " + track),
-          restart: (id) => send("restart " + id),
-          download: (id) => send("download " + id),
-          chooseTrack: (track) => send("choose " + track),
-        };
-      },
-    });
-  });
+  await page.addInitScript(holdUpdateReads);
   await openFixture(page, "scene=main", "light");
   await expect.poll(() => page.evaluate(() => window.updateProbe.active)).toBe(1);
   await page.keyboard.press("ControlOrMeta+,");
@@ -132,11 +162,10 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
     });
     window.updateProbe.read();
   });
-  await expect(page.locator(".update-result dd")).toHaveText(
-    "Clawtrate 2.0.0 is offered by the update source.",
-  );
+  await expect(page.getByTestId("update-line")).toHaveText("Clawtrate 2.0.0 is available.");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Open Updates" }).click();
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
   expect(await page.evaluate(() => window.updateProbe.active)).toBe(1);
   await page.getByRole("button", { name: "Download", exact: true }).click();
   expect(await page.evaluate(() => window.updateProbe.commands)).toEqual([
@@ -153,7 +182,8 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
   );
   await expect(page.getByRole("group", { name: "Update status" })).toBeFocused();
   const radio = page.getByRole("radio", { name: "Stable" });
-  await page.keyboard.press("Shift+Tab");
+  // The track's row follows the status row in the card.
+  await page.keyboard.press("Tab");
   await expect(radio).toBeFocused();
   const status = page.getByRole("dialog").getByRole("status");
   await expect(status).toHaveText("Downloading Clawtrate 2.0.0… 10%");
@@ -172,27 +202,25 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
       version: "2.0.0",
     }),
   );
-  await expect(page.locator(".update-result dd")).toContainText("119 of 1,000 bytes");
+  await expect(page.getByTestId("update-line")).toContainText("119 of 1,000 bytes");
   await expect(radio).toBeFocused();
   expect(await page.evaluate(() => window.updateProbe.mutations)).toBe(0);
   await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("radio", { name: "Beta" })).toBeFocused();
-  await expect(page.locator(".update-result dd")).toHaveText("Not checked yet.");
+  await expect(page.getByTestId("update-line")).toHaveText("Not checked yet.");
   await expect(status).toHaveText("Changing the update track…");
   await page.evaluate(() => window.updateProbe.emit(8, { kind: "not-checked" }, "nightly"));
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Space");
   await expect(radio).toBeChecked();
-  const line = page.locator(".update-result dd");
+  const line = page.getByTestId("update-line");
   await page.evaluate(() => window.updateProbe.emit(9, { kind: "not-checked" }, null, "nightly"));
   await expect(page.getByRole("radio", { name: "Beta" })).toBeChecked();
   await expect(status).toHaveText("Not checked yet.");
   await expect(page.locator(".updates-section")).not.toContainText("Saving");
   const check = page.getByRole("button", { name: "Check for Updates" });
   await expect(check).toBeVisible();
-  await expect(check).toHaveAccessibleDescription(
-    "Checks beta.example for a newer build, only when you choose to.",
-  );
+  await expect(check).toHaveAccessibleDescription("Checks beta.example for a newer build.");
   await radio.click();
   await expect(status).toHaveText("Changing the update track…");
   await page.evaluate(() =>
@@ -210,9 +238,9 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
   );
   await expect(page.getByRole("radio", { name: "Beta" })).toBeChecked();
   await expect(line).toHaveText("Not checked yet.");
-  await expect(page.locator(".update-result p").first()).toHaveText(
-    "Couldn't save the track. Beta is still selected.",
-  );
+  await expect(
+    page.locator(".update-result small").filter({ hasText: "Couldn't save the track." }),
+  ).toHaveText("Couldn't save the track. Beta is still selected.");
   await expect(check).toBeVisible();
   await expect(status).not.toContainText("Saving");
   await expect(page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
@@ -240,7 +268,7 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
     }),
   );
   await entry.click();
-  await expect(page.locator(".update-result dd")).toHaveText("Couldn't check for updates.");
+  await expect(page.getByTestId("update-line")).toHaveText("Couldn't check for updates.");
 });
 
 type OfferProbe = Window & {
@@ -284,7 +312,8 @@ for (const reason of [
         });
       });
       await openFixture(page, "scene=main&updates=offered", "light");
-      await page.getByRole("button", { name: "Open Updates" }).click();
+      await page.keyboard.press("ControlOrMeta+,");
+      await page.getByRole("button", { name: "Updates", exact: true }).click();
       const download = page.getByRole("button", { name: "Download", exact: true });
       await download.evaluate(async (button, reason) => {
         const w = window as unknown as OfferProbe;
@@ -324,12 +353,7 @@ test("F-231: an unanswered check leaves the startup retry advice out", async ({ 
   expect(revision).toBe(0);
   await page.getByRole("button", { name: "Check for Updates" }).click();
   await expect(result).toContainText("Couldn't get a reply to the update check.");
-  await expect(
-    page
-      .locator(".updates-section .facts div")
-      .filter({ has: page.getByText("Version", { exact: true }) })
-      .locator("dd"),
-  ).toContainText("Clawtrate 0.1.0");
+  await expect(page.getByTestId("update-version")).toContainText("Clawtrate 0.1.0");
   await expect(page.locator(".updates-section")).not.toContainText("not 0.2.0");
   await expect(page.locator(".updates-section")).not.toContainText(
     "Check for updates to try again.",

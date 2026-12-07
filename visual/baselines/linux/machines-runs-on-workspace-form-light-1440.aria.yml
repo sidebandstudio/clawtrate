@@ -30,14 +30,15 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Hide work panel" [pressed]
@@ -107,10 +108,12 @@
   - button "Send" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - button "Change Otto's picture"
-  - heading "Otto" [level=2]
-  - paragraph: home server operations
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Details"
     - tab "Files"
@@ -126,12 +129,12 @@
     - heading "Workspace" [level=4]
     - term: Folder
     - definition:
-      - text: /srv/clawtrate/workspaces/otto
+      - text: Otto's workspace
       - button "Copy folder"
     - paragraph: Otto's workspace, as the gateway reports it.
     - paragraph: This control sets the bot's workspace in the gateway's settings.
-    - text: "Otto's folder, as a path on the gateway's machine. Now: /srv/clawtrate/workspaces/otto"
-    - 'textbox "Otto''s folder, as a path on the gateway''s machine. Now: /srv/clawtrate/workspaces/otto" [invalid]': workspaces/otto
+    - text: "Otto's folder, as a path on the gateway's machine. Now: Otto's workspace"
+    - 'textbox "Otto''s folder, as a path on the gateway''s machine. Now: Otto''s workspace" [invalid]': workspaces/otto
     - alert: "The gateway answered: workspace path is not usable. It may have created the folder or files before answering. It now reports the workspace as /srv/clawtrate/workspaces/otto."
     - button "Save folder"
     - button "Cancel"

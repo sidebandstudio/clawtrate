@@ -55,6 +55,12 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("status-strip")).toContainText("Access granted"),
   },
   {
+    scene: "steer-no-reply",
+    rows: "F-616",
+    ready: (page) =>
+      expect(page.getByTestId("no-reply")).toHaveText("Otto finished without replying."),
+  },
+  {
     scene: "read-wait",
     rows: "F-086",
     ready: (page) => expect(page.getByTestId("status-line")).toContainText("Waiting for an answer"),
@@ -115,6 +121,13 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("live-turn")).toBeVisible(),
   },
   {
+    scene: "run-quiet",
+    rows: "F-642",
+    // Opened while its run goes on: counted from the newest time its history read gives (F-642).
+    ready: (page) =>
+      expect(page.getByTestId("status-nothing-new")).toHaveText("· nothing new for 3 min"),
+  },
+  {
     scene: "run-waiting",
     rows: "F-292",
     ready: (page) => expect(page.getByTestId("needs-you")).toBeVisible(),
@@ -158,7 +171,72 @@ export const LIVE_VIEWS: Array<{
   {
     scene: "not-run-other",
     rows: "F-480",
-    ready: (page) => expect(page.getByTestId("turn-error")).toContainText("The gateway said"),
+    ready: (page) =>
+      expect(page.getByTestId("turn-error")).toContainText(
+        "The gateway's reason is under Details.",
+      ),
+  },
+  {
+    scene: "not-run-setting-up",
+    rows: "F-480",
+    ready: (page) =>
+      expect(page.getByTestId("turn-error")).toContainText(
+        "The gateway was still setting up this task, so this message didn't run. Try again.",
+      ),
+  },
+  {
+    scene: "not-run-files-gone",
+    rows: "F-480",
+    ready: (page) =>
+      expect(page.getByTestId("turn-error")).toContainText(
+        "This device can no longer resend the files. To try again, attach them to a new message.",
+      ),
+  },
+  {
+    scene: "not-run-computer-use",
+    rows: "F-480",
+    ready: (page) =>
+      expect(page.getByTestId("turn-error")).toContainText("This sometimes clears by itself."),
+  },
+  {
+    scene: "not-run-computer-use-repeat",
+    rows: "F-480",
+    ready: (page) =>
+      expect(
+        page.getByRole("button", { name: "Turn off Computer Use on this gateway" }),
+      ).toBeVisible(),
+  },
+  {
+    scene: "not-run-computer-use-off",
+    rows: "F-480",
+    ready: (page) => expect(page.getByRole("button", { name: "Put back" })).toBeVisible(),
+  },
+  {
+    scene: "not-run-computer-use-unreceipted",
+    rows: "F-480",
+    ready: (page) => expect(page.getByRole("button", { name: "Turn it back on" })).toBeVisible(),
+  },
+  {
+    scene: "not-run-computer-use-unreceipted-access",
+    rows: "F-480",
+    ready: (page) =>
+      expect(
+        page
+          .getByTestId("turn-error")
+          .getByText("A device with full control of the gateway can turn it back on.", {
+            exact: true,
+          }),
+      ).toBeVisible(),
+  },
+  {
+    scene: "not-run-computer-use-access",
+    rows: "F-480",
+    ready: (page) =>
+      expect(
+        page
+          .getByTestId("turn-error")
+          .filter({ hasText: "Turning off Computer Use needs full control of the gateway." }),
+      ).toBeVisible(),
   },
   {
     scene: "not-started",
@@ -189,6 +267,26 @@ export const LIVE_VIEWS: Array<{
     scene: "stopped-not-sent",
     rows: "F-468",
     ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Not sent"),
+  },
+  {
+    scene: "not-sent-stopped-before-it-ran",
+    rows: "F-468",
+    ready: (page) =>
+      expect(page.getByTestId("shelf-row")).toContainText("Stopped before it reached the bot."),
+  },
+  {
+    scene: "not-sent-another-gateway",
+    rows: "F-480",
+    ready: (page) =>
+      expect(page.getByTestId("shelf-row")).toContainText("It was written for another gateway"),
+  },
+  {
+    scene: "not-sent-files-unavailable",
+    rows: "F-480",
+    ready: (page) =>
+      expect(page.getByTestId("shelf-row")).toContainText(
+        "Clawtrate couldn't tell which gateway its files were for",
+      ),
   },
   {
     scene: "queued-refused",

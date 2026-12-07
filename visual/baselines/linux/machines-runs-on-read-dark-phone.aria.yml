@@ -72,6 +72,7 @@
 - dialog "Work":
   - button "Close work panel"
   - heading "Otto" [level=2]
+  - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
     - tab "Details"
@@ -88,7 +89,7 @@
     - heading "Workspace" [level=4]
     - term: Folder
     - definition:
-      - text: /srv/clawtrate/workspaces/otto
+      - text: Otto's workspace
       - button "Copy folder"
     - paragraph: Otto's workspace, as the gateway reports it.
     - paragraph: This control sets the bot's workspace in the gateway's settings.

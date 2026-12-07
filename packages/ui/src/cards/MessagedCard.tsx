@@ -9,28 +9,40 @@ import type {
   InterSessionMessage,
   McpCallCard,
   Run,
-  StepRaw,
   Task,
 } from "@clawtrate/core";
 import { useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { CardThoughtContext, controlName, useCardEnv, useStepHandover } from "./context.tsx";
 import {
+  botFor,
+  botMessageIds,
   botMessageKey,
   botMessageNote,
+  callRaw,
+  clockOf as clock,
   firstLineOf,
+  incomingRaw,
   LIVE_STATES,
   mcpKey,
   mcpNote,
   MESSAGED_STATES,
-  nameOf,
+  RECEIVED_STATES,
+  receivedNote,
+  receivedPending,
+  receivedState,
   recipientName,
+  recipientPhrase,
+  recipientTask,
   resultLink,
+  senderOf,
   sentText,
   sentVerb,
   targetChips,
   type MessagedKey,
 } from "./model.ts";
+import { typeWords } from "../work/artifact.ts";
 import { cardDomId } from "./placement.ts";
 import {
   AgentMark,
@@ -40,33 +52,9 @@ import {
   ExternalIcon,
   FileIcon,
   Glyph,
-  timeOf,
-  tookOf,
   useRawDisclosure,
-  type RawContent,
 } from "./parts.tsx";
 import type { StepRawState } from "./useCards.ts";
-
-/** A bot for an avatar: the listed one, or one drawn from its id. */
-export function botFor(bots: Bot[], id: string | null, name: string): Bot {
-  return (
-    bots.find((bot) => bot.id === id) ?? {
-      id: id ?? name,
-      name,
-      emoji: null,
-      avatarUrl: null,
-      theme: null,
-      model: null,
-      isDefault: false,
-    }
-  );
-}
-
-function clock(at: number | null): string {
-  return at === null
-    ? ""
-    : new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-}
 
 /** The state word with its mark; "Last seen …" for live work while the connection is lost. */
 function StateWord({ state, lost }: { state: MessagedKey; lost: boolean }) {
@@ -78,54 +66,6 @@ function StateWord({ state, lost }: { state: MessagedKey; lost: boolean }) {
       {text}
     </span>
   );
-}
-
-function callArgs(raw: StepRaw | null): unknown {
-  const call = raw?.call as Record<string, unknown> | null | undefined;
-  const value = call?.args ?? call?.arguments ?? call?.input;
-  if (typeof value === "string") {
-    try {
-      return JSON.parse(value) as unknown;
-    } catch {
-      return value;
-    }
-  }
-  return value;
-}
-
-function resultOf(raw: StepRaw | null): unknown {
-  const result = raw?.result as Record<string, unknown> | null | undefined;
-  if (!result) return undefined;
-  return result.result ?? result;
-}
-
-/** Raw for a call card: the call's tool, arguments and result as the gateway sent them. */
-export function callRaw(
-  read: StepRawState,
-  step: { toolName: string | null; startedAt: number | null; endedAt: number | null },
-  ids: Array<{ label: string; value: string | null }>,
-  error: string | null,
-  running: boolean,
-  truncated: boolean,
-): RawContent {
-  if (read.state !== "available") return read.content;
-  const raw = read.raw;
-  return {
-    state: "loaded",
-    ...(read.cut ? { notes: [read.cut] } : {}),
-    tool: step.toolName,
-    args: callArgs(raw) ?? null,
-    result: resultOf(raw),
-    error,
-    running,
-    truncated: truncated || read.cut !== undefined,
-    timing: [
-      { label: "Started", value: timeOf(step.startedAt) },
-      { label: "Ended", value: timeOf(running ? null : step.endedAt) },
-      { label: "Took", value: running ? "not reported" : tookOf(step.startedAt, step.endedAt) },
-    ],
-    ids: ids.flatMap((id) => (id.value ? [{ label: id.label, value: id.value }] : [])),
-  };
 }
 
 function SentItem({
@@ -176,20 +116,14 @@ function NoteItem({ lead, who, children }: { lead: ReactNode; who: string; child
   );
 }
 
-/** The recipient's live phrase, where this viewer holds its task: its running step's title. */
-function recipientPhrase(
-  transcripts: Record<string, { runs: Run[] }>,
-  sessionKey: string | null,
-  runId: string | null,
-): string | null {
-  if (!sessionKey || !runId) return null;
-  const run = transcripts[sessionKey]?.runs.find((each) => each.id === runId);
-  if (!run) return null;
-  const step = [...run.steps].reverse().find((each) => each.status === "running");
-  return step?.title ?? "Thinking";
-}
-
 // "Messaged <bot>" -----------------------------------------------------------------
+
+/** A file chip's words: its name, else its address, else its kind in words; never a media type. */
+export const fileChipName = (file: {
+  name?: string | null;
+  uri?: string | null;
+  mimeType?: string | null;
+}) => file.name ?? file.uri ?? (file.mimeType ? typeWords("", file.mimeType) : "A file");
 
 export function BotMessageCardView({
   card,
@@ -228,7 +162,7 @@ export function BotMessageCardView({
   const [, word] = MESSAGED_STATES[key];
   const first = firstLineOf(card.text);
   const domId = cardDomId({ kind: "bot-message", id: card.id });
-  const names = { sender: sender.name, recipient: recipient.name };
+  const names = { sender: sender.name, recipient: recipient.name, task: task?.title ?? null };
 
   let cameBack: ReactNode;
   if (key === "working") {
@@ -276,11 +210,8 @@ export function BotMessageCardView({
     );
   }
 
-  const canOpen =
-    card.recipient.source === "result" &&
-    card.recipient.sessionKey !== null &&
-    recipient.id !== null &&
-    env.openTask !== null;
+  const opens = recipientTask(card);
+  const canOpen = opens !== null && env.openTask !== null;
   // A follow-up to a task the bot started names that task, not the bot.
   const verb = task ? "Sent to" : "Messaged";
   const target = task ? task.title : recipient.name;
@@ -351,13 +282,7 @@ export function BotMessageCardView({
               startedAt: card.requestedAt,
               endedAt: card.endedAt,
             },
-            [
-              { label: "Tool call", value: card.toolCallId },
-              { label: "Run", value: card.runId },
-              { label: "Recipient session", value: card.recipient.sessionKey },
-              { label: "Recipient run", value: card.recipientRunId },
-              { label: "Approval", value: card.approvalId },
-            ],
+            botMessageIds(card),
             step?.status === "failed" ? card.error : null,
             step ? step.status === "running" || step.status === "waiting" : false,
             step?.truncated ?? false,
@@ -384,7 +309,7 @@ export function BotMessageCardView({
                 rememberReturn(env.taskKey, env.bot?.id ?? null, domId, event.currentTarget);
                 arriveAt(card.recipient.sessionKey!, card.recipientRunId);
                 if (task) env.openTask!(task.botId, task.key);
-                else env.openTask!(recipient.id!, card.recipient.sessionKey!);
+                else env.openTask!(opens!.botId, opens!.key);
               }}
             >
               {task ? `Open ${task.title}` : `Open in ${recipient.name}`}
@@ -474,27 +399,25 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
   );
   let cameBack: ReactNode;
   if (key === "call-made") {
+    const replied = !!card.result && card.result.text.trim() !== "";
+    // The heading already says Call made, and the sent side may carry the card's one grey
+    // sentence (docs/design/standard.md, 16 and 20): what the return can't show sits behind an "i".
     cameBack = (
       <li className="exchange-item">
         {agent}
         <div>
           <div className="exchange-meta">
             <b>T3 Code</b>
-            <span>· the call returned</span>
+            <span>{replied ? "· the call returned" : "· the call returned no text"}</span>
             {card.resultAt !== null && <time>{clock(card.resultAt)}</time>}
+            <InfoTip id={`${domId}-done`} about="the call" describes={false} />
           </div>
-          {card.result && card.result.text.trim() !== "" ? (
-            <div className="exchange-text">{card.result.text}</div>
-          ) : (
-            <p className="exchange-note">The call returned no text.</p>
-          )}
-          <p className="exchange-note">
-            This shows the call was made. It does not show that the work is finished.
-          </p>
+          <InfoCard id={`${domId}-done`}>
+            Its return doesn't show that the work is finished.
+          </InfoCard>
+          {replied && <div className="exchange-text">{card.result!.text}</div>}
           {card.workMayContinue && (
-            <p className="exchange-continue">
-              The call was made. Work handed to T3 Code may continue there.
-            </p>
+            <p className="exchange-continue">Work handed to T3 Code may continue there.</p>
           )}
         </div>
       </li>
@@ -567,7 +490,7 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
             {card.files.map((file, index) => (
               <span className="chip" key={index}>
                 <FileIcon />
-                {file.name ?? file.uri ?? file.mimeType ?? "A file"}
+                {fileChipName(file)}
               </span>
             ))}
           </div>
@@ -622,21 +545,14 @@ export function ReceivedCardView({
 }) {
   const env = useCardEnv();
   const raw = useRawDisclosure();
-  const senderId = message.senderAgentId ?? agentOf(message.sourceSessionKey);
-  const senderName = nameOf(env.bots, senderId, message.senderLabel ?? "another bot");
+  const { id: senderId, name: senderName } = senderOf(message, env.bots);
   const sender = botFor(env.bots, senderId, senderName);
   const me = env.bot?.name ?? "This bot";
   const state = receivedState(run);
   const [mark, word, tone] = RECEIVED_STATES[state];
   const first = firstLineOf(message.text);
   const lost = env.connection.status !== "connected";
-  const pending =
-    state === "waiting"
-      ? [...env.transcript.approvals, ...env.transcript.questions].find(
-          (card) => card.runId === run?.id && card.status === "pending",
-        )
-      : undefined;
-  const pendingKind = pending && "kind" in pending ? "approval" : "question";
+  const pending = receivedPending(state, run, env.transcript.approvals, env.transcript.questions);
 
   return (
     <details
@@ -666,19 +582,7 @@ export function ReceivedCardView({
           <SentItem sender={sender} verb="sent" at={message.timestamp} text={message.text} />
           {state !== "working" && (
             <NoteItem lead={env.bot ? <Avatar bot={env.bot} /> : <span />} who={me}>
-              <p className="exchange-note">
-                {state === "waiting"
-                  ? pendingKind === "approval"
-                    ? `${me} needs your approval below.`
-                    : `${me} asked you a question below.`
-                  : state === "completed"
-                    ? "This run has finished."
-                    : state === "failed"
-                      ? `This run failed${run?.error?.message ? `: ${run.error.message}` : "."}`
-                      : state === "stopped"
-                        ? "This run was stopped before it replied."
-                        : "How this run ended is not known."}
-              </p>
+              <p className="exchange-note">{receivedNote(state, me, pending?.kind ?? null, run)}</p>
             </NoteItem>
           )}
         </ol>
@@ -687,16 +591,9 @@ export function ReceivedCardView({
             <button
               type="button"
               className="link-button"
-              onClick={() =>
-                focusCard(
-                  cardDomId({
-                    kind: pendingKind === "approval" ? "approval" : "question",
-                    id: pending.id,
-                  }),
-                )
-              }
+              onClick={() => focusCard(cardDomId({ kind: pending.kind, id: pending.id }))}
             >
-              {pendingKind === "approval" ? "Show the approval" : "Show the question"}
+              {pending.kind === "approval" ? "Show the approval" : "Show the question"}
             </button>
           )}
           {message.sourceSessionKey && senderId && env.openTask && (
@@ -723,80 +620,11 @@ export function ReceivedCardView({
   );
 }
 
-type ReceivedState = "working" | "waiting" | "completed" | "failed" | "stopped" | "unknown";
-
-const RECEIVED_STATES: Record<
-  ReceivedState,
-  [string, string, "accent" | "warn" | "danger" | null]
-> = {
-  working: ["working", "Working", "accent"],
-  waiting: ["waiting", "Waiting for you", "warn"],
-  completed: ["check", "Completed", null],
-  failed: ["failed", "Failed", "danger"],
-  stopped: ["stopped", "Stopped", null],
-  unknown: ["queued", "Unknown", null],
-};
-
-function receivedState(run: Run | undefined): ReceivedState {
-  if (!run) return "unknown";
-  if (
-    !run.outcomeKnown &&
-    (run.state === "completed" ||
-      run.state === "failed" ||
-      run.state === "stopped" ||
-      run.state === "cancelled")
-  ) {
-    return "unknown";
-  }
-  switch (run.state) {
-    case "queued":
-    case "running":
-    case "stopping":
-      return "working";
-    case "waiting":
-      return "waiting";
-    case "completed":
-      return "completed";
-    case "failed":
-      return "failed";
-    case "stopped":
-    case "cancelled":
-      return "stopped";
-  }
-}
-
-function agentOf(key: string | null): string | null {
-  return key ? (/^agent:([^:]+):/.exec(key)?.[1] ?? null) : null;
-}
-
-/**
- * Raw for a message from another session. The engine keeps the message's text
- * and where it came from, not the history row itself, so Raw says so and shows
- * the identifiers it does keep; it invents no record.
- */
-function incomingRaw(message: InterSessionMessage, run: Run | undefined): RawContent {
-  return {
-    state: "loaded",
-    notes: [
-      "This app does not keep the history row this message came from: only its text, shown above, and the identifiers below.",
-    ],
-    ids: [
-      { label: "Message", value: message.itemId },
-      ...(message.sourceSessionKey
-        ? [{ label: "Sender session", value: message.sourceSessionKey }]
-        : []),
-      ...(message.sourceTool ? [{ label: "Sent with", value: message.sourceTool }] : []),
-      ...(run ? [{ label: "Run", value: run.id }] : []),
-    ],
-  };
-}
-
 /** A message no card accounts for: a line that opens to the text and its Raw. */
 export function IncomingLine({ message }: { message: InterSessionMessage }) {
   const env = useCardEnv();
   const raw = useRawDisclosure();
-  const senderId = message.senderAgentId ?? agentOf(message.sourceSessionKey);
-  const senderName = nameOf(env.bots, senderId, message.senderLabel ?? "another bot");
+  const { id: senderId, name: senderName } = senderOf(message, env.bots);
   return (
     <details className="event-details" data-testid="incoming-line">
       <summary className="event-line">

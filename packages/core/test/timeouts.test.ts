@@ -57,6 +57,19 @@ describe("tool calls that keep timing out (F-101)", () => {
     task.client.stop();
   });
 
+  it("F-101: a client that stops no run by itself (`unattendedStops: false`, the iOS app's) leaves the run going", async () => {
+    const task = await openTask({ client: { unattendedStops: false } });
+    task.gateway.emit("agent", agentEvent("run-x", 1, "lifecycle", { phase: "start" }));
+    await until(() => task.transcript().runs[0]?.state === "running");
+    for (const id of ["c1", "c2", "c3", "c4"]) call(task, id, TIMED_OUT);
+    await until(() => task.transcript().runs[0]?.steps.length === 4);
+    await sleep(20);
+    expect(task.gateway.calls("chat.abort")).toEqual([]);
+    expect(task.transcript().runs[0]).toMatchObject({ state: "running" });
+    expect(task.transcript().runs[0]!.stoppedForTimeouts).toBeUndefined();
+    task.client.stop();
+  });
+
   it("F-101: an automatic stop the gateway refuses leaves the run going, is not asked again, and a later Stop is not put down to the timeouts", async () => {
     const task = await openTask();
     let refuse = true;

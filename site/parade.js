@@ -1,258 +1,482 @@
-// The parade at the page's end: Claws from the avatar spec, each with its own
-// habit. Their eyes follow the pointer (on touch, the last tap); one coming
-// near is noticed; a press plays the Claw's "done" beat. It runs only while
-// the parade is on screen, the page is visible and motion is allowed; when it
-// stops, every timer and animation ends and each Claw is back at rest. Under
-// reduced motion the Claws hold still poses and only a press changes them.
+// The Claws' band: eight Claws from the app's avatar spec, a cast that performs as
+// the visitor scrolls. They arrive one after another, each the way its family moves
+// (a Clawling scuttles in sideways, a Shellfolk slides in tucked in its shell and comes
+// out, a Lantern drifts down), then each puts on one of the app's eight accessories, then
+// a wave runs down the line. Scrolling back plays it back. Fast scrolling makes them
+// scramble. At rest two or three act out the spec's poses on their own clocks, their
+// eyes follow the pointer and the nearest one notices it. A press plays a Claw's
+// moment and swaps what it wears for the next accessory.
+//
+// The arrival is a scroll-driven animation where the browser has view timelines;
+// elsewhere one requestAnimationFrame loop sets the same animations' time from the
+// scroll position. The accessories and the wave are moments the scroll sets off as it
+// passes their points, so a Claw never rests halfway through one. The loop, the timers and the pointer listener run only
+// while the band is on screen, the page is visible and motion is allowed. Under
+// reduced motion every Claw stands in place, dressed, in a still pose; a press still
+// swaps what it wears.
 
 (function () {
-  const cast = document.querySelector(".cast");
-  if (!cast) return;
-  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  // A mouse or trackpad is followed as it moves; a touch screen by its taps.
+  const stage = document.querySelector("[data-cast]");
+  const draw = window.ClawDraw;
+  if (!stage || !draw) return;
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)");
   const hover = window.matchMedia("(any-hover: hover) and (any-pointer: fine)");
-  const NEAR = 150; // px from a Claw's middle that counts as near
+  const NEAR = 160; // px from a Claw's middle that counts as near
+  const OUT = "cubic-bezier(0.2, 0.7, 0.2, 1)";
+  const SPRING = "cubic-bezier(0.3, 1.5, 0.5, 1)";
+  const clamp = (n) => Math.min(1, Math.max(0, n));
   const random = (from, to) => from + Math.random() * (to - from);
-  const EASE = "cubic-bezier(0.3, 0, 0.2, 1)";
+  // Where each part happens, as a share of the band's scroll (see measure()).
+  const ARRIVE = (i) => [0.1 + 0.04 * i, 0.3 + 0.04 * i];
+  const DRESS = (i) => 0.5 + 0.045 * i;
+  // Crossing this point sends a wave down the line, left to right going down the page and
+  // right to left coming back.
+  const WAVE = 0.86;
+  // What each family does, by the spec's poses: on the way in, and at rest.
+  const TRAVEL = { clawling: "working", shellfolk: "shell", lantern: "thinking" };
+  const HABITS = {
+    clawling: ["thinking", "working", "working", "done"],
+    shellfolk: ["thinking", "working", "done"],
+    lantern: ["thinking", "thinking", "working", "done"],
+  };
 
-  const claws = [...cast.querySelectorAll(".pc")].map((el) => {
-    const art = el.querySelector(".claw-art");
-    const [gx, gy] = art.dataset.gaze.split(" ").map(Number);
+  const claws = [...stage.querySelectorAll(".pc")].map((li, i) => {
+    const art = li.querySelector(".claw-art");
     return {
-      el,
+      i,
+      li,
       art,
-      act: el.dataset.act,
-      rest: "idle",
-      gaze: [gx, gy],
-      near: false,
-      timer: 0,
+      button: li.querySelector(".pc-press"),
+      go: li.querySelector(".pc-go"),
+      hop: li.querySelector(".pc-hop"),
+      family: li.dataset.family,
+      gaze: art.dataset.gaze.split(" ").map(Number),
+      arrive: null,
+      wave: null,
+      waveTimer: 0,
+      travel: false,
+      waving: false,
+      dressed: true,
+      habit: null,
+      habitEnds: 0,
       beat: 0,
-      squash: null,
+      scramble: 0,
       notice: null,
+      squash: null,
+      pops: [],
     };
   });
 
-  function pose(claw, state) {
-    if (claw.art.dataset.state === state) return;
-    // A Shellfolk ducking in or peeking out squashes a little.
-    if (claw.act === "duck" && running) {
-      claw.squash?.cancel();
-      claw.squash = claw.art.animate([{ scale: "1.06 0.9" }, { scale: "1 1" }], {
-        duration: 300,
-        easing: EASE,
-      });
-    }
-    claw.art.dataset.state = state;
-  }
-  function settle(claw) {
-    if (!claw.beat) pose(claw, claw.rest);
+  // The pose a Claw shows: a press first, then what scrolling asks, then its habit.
+  function pose(claw) {
+    let state = "idle";
+    if (claw.beat) state = "done";
+    else if (claw.travel) state = TRAVEL[claw.family];
+    else if (claw.scramble) state = "working";
+    else if (claw.waving) state = "done";
+    else if (claw.habit) state = claw.habit;
+    if (claw.art.dataset.state !== state) claw.art.dataset.state = state;
   }
 
-  // A press or tap: the done beat, then back to what it was doing. While the
-  // parade runs, the press also turns the eyes, so a tap works on any device.
+  // An accessory lands with a pop, or lifts off when scrolling goes back past it.
+  function dress(claw, on, animate) {
+    if (claw.dressed === on) return;
+    claw.dressed = on;
+    claw.pops.forEach((pop) => pop.cancel());
+    claw.pops = [];
+    const wear = claw.art.querySelectorAll(".wear");
+    if (!animate) {
+      claw.art.toggleAttribute("data-bare", !on);
+      return;
+    }
+    if (on) {
+      claw.art.removeAttribute("data-bare");
+      claw.pops = [...wear].map((el) =>
+        el.animate(
+          [
+            { opacity: 0, translate: "0 -7px", scale: "0.3" },
+            { opacity: 1, translate: "0 0", scale: "1.18", offset: 0.6 },
+            { opacity: 1, translate: "0 0", scale: "1" },
+          ],
+          { duration: 520, easing: OUT },
+        ),
+      );
+      celebrate(claw, 1300);
+    } else {
+      claw.pops = [...wear].map((el) =>
+        el.animate([{ opacity: 1 }, { opacity: 0, translate: "0 -5px", scale: "0.4" }], {
+          duration: 220,
+          easing: OUT,
+          fill: "forwards",
+        }),
+      );
+      const pops = claw.pops;
+      pops[0]?.finished.then(
+        () => {
+          // Only if nothing has dressed it again since.
+          if (claw.pops !== pops) return;
+          claw.art.setAttribute("data-bare", "");
+          pops.forEach((pop) => pop.cancel());
+          claw.pops = [];
+        },
+        () => {},
+      );
+    }
+  }
+
+  function celebrate(claw, ms) {
+    clearTimeout(claw.beat);
+    claw.beat = setTimeout(() => {
+      claw.beat = 0;
+      pose(claw);
+    }, ms);
+    pose(claw);
+  }
+
+  // A press: the Claw's moment and the next accessory, popped on.
   claws.forEach((claw) => {
-    claw.el.addEventListener("click", (event) => {
-      if (!visible || document.hidden) return;
-      if (running) onPointer(event);
-      clearTimeout(claw.beat);
-      claw.art.removeAttribute("data-doze");
-      pose(claw, "done");
-      claw.beat = setTimeout(() => {
-        claw.beat = 0;
-        settle(claw);
-      }, 1700);
+    const { button, art } = claw;
+    button.disabled = false;
+    button.setAttribute("aria-label", draw.label(art, true));
+    button.addEventListener("click", () => {
+      const wear = draw.swap(art);
+      button.setAttribute("aria-label", draw.label(art, true));
+      claw.dressed = true;
+      art.removeAttribute("data-bare");
+      claw.pops.forEach((pop) => pop.cancel());
+      claw.pops = [];
+      if (!running) return;
+      claw.pops = [...wear].map((el) =>
+        el.animate(
+          [
+            { opacity: 0, translate: "0 -7px", scale: "0.3" },
+            { opacity: 1, translate: "0 0", scale: "1.18", offset: 0.6 },
+            { opacity: 1, translate: "0 0", scale: "1" },
+          ],
+          { duration: 520, easing: OUT },
+        ),
+      );
+      celebrate(claw, 1700);
     });
   });
 
-  // Each habit, as a loop of timeouts that stops when the parade is paused.
-  const habits = {
-    think(claw) {
-      claw.timer = setTimeout(
-        () => {
-          claw.rest = "thinking";
-          settle(claw);
-          claw.timer = setTimeout(() => {
-            claw.rest = "idle";
-            settle(claw);
-            habits.think(claw);
-          }, 2800);
-        },
-        random(2500, 5000),
-      );
+  // The band's scroll: 0 when the Claws' row comes up at the bottom of the window (the
+  // start of the view timeline's cover range), 1 a
+  // little before the page can scroll no further, so the whole show plays on any window.
+  let span = 1;
+  let from = 0;
+  function measure() {
+    const box = stage.getBoundingClientRect();
+    const top = box.top + window.scrollY;
+    const end = document.documentElement.scrollHeight - window.innerHeight;
+    from = top - window.innerHeight;
+    span = Math.max(240, Math.min(window.innerHeight * 0.9, end - from - 24));
+  }
+
+  // Where each Claw comes in from: Clawlings and Shellfolk from the nearer side of the
+  // window, Lanterns from above.
+  function arrival(claw) {
+    const box = claw.li.getBoundingClientRect();
+    const left = box.left + box.width / 2 < window.innerWidth / 2;
+    const side = left ? -(box.right + 24) : window.innerWidth - box.left + 24;
+    if (claw.family === "lantern")
+      return [
+        { transform: "translateY(-150%) rotate(16deg)", opacity: 0, easing: "ease-out" },
+        { opacity: 1, offset: 0.25 },
+        { transform: "translateY(-38%) rotate(-9deg)", offset: 0.55, easing: "ease-in-out" },
+        { transform: "translateY(-8%) rotate(4deg)", offset: 0.82, easing: "ease-in-out" },
+        { transform: "none", opacity: 1 },
+      ];
+    if (claw.family === "shellfolk")
+      return [
+        { transform: `translateX(${side}px) rotate(${left ? 8 : -8}deg)`, opacity: 0, easing: OUT },
+        { opacity: 1, offset: 0.2 },
+        { transform: `translateX(${left ? 6 : -6}%)`, offset: 0.8, easing: "ease-in-out" },
+        { transform: "none", opacity: 1 },
+      ];
+    return [
+      { transform: `translateX(${side}px)`, opacity: 0, easing: "cubic-bezier(0.3, 0.6, 0.3, 1)" },
+      { opacity: 1, offset: 0.2 },
+      { transform: "none", opacity: 1 },
+    ];
+  }
+  const WAVE_FRAMES = [
+    { transform: "none", easing: "cubic-bezier(0.3, 0, 0.3, 1)" },
+    {
+      transform: "translateY(-26%) rotate(-5deg)",
+      offset: 0.45,
+      easing: "cubic-bezier(0.5, 0, 0.7, 1)",
     },
-    duck(claw) {
-      claw.timer = setTimeout(
-        () => {
-          if (claw.near) return habits.duck(claw);
-          claw.rest = "blocked";
-          settle(claw);
-          claw.timer = setTimeout(
-            () => {
-              claw.rest = "idle";
-              settle(claw);
-              habits.duck(claw);
-            },
-            random(1600, 2600),
-          );
-        },
-        random(3500, 6500),
-      );
-    },
-    busy(claw) {
-      claw.timer = setTimeout(
-        () => {
-          claw.rest = claw.rest === "working" ? "idle" : "working";
-          settle(claw);
-          habits.busy(claw);
-        },
-        claw.rest === "working" ? random(2400, 3400) : random(2000, 3600),
-      );
-    },
-    look(claw) {
-      claw.timer = setTimeout(
-        () => {
-          // Looks around on its own while the pointer is still or absent.
-          if (performance.now() - lastMove > 2500) {
-            const angle = random(0, Math.PI * 2);
-            lookAt(claw, Math.cos(angle) * 1.1, Math.sin(angle) * 0.8);
+    { transform: "translateY(2%)", offset: 0.8 },
+    { transform: "none" },
+  ];
+
+  let timeline = null;
+  function build() {
+    measure();
+    claws.forEach((claw) => {
+      claw.arrive?.cancel();
+    });
+    // A scroll-driven timeline where there is one: the browser moves the Claws itself.
+    timeline = "ViewTimeline" in window ? new window.ViewTimeline({ subject: stage }) : null;
+    const range = ([a, b]) =>
+      timeline
+        ? {
+            timeline,
+            rangeStart: { rangeName: "cover", offset: CSS.px(a * span) },
+            rangeEnd: { rangeName: "cover", offset: CSS.px(b * span) },
           }
-          habits.look(claw);
-        },
-        random(900, 2200),
-      );
-    },
-    doze(claw) {
-      claw.art.setAttribute("data-doze", "");
-    },
-  };
-
-  function lookAt(claw, x, y) {
-    claw.art.style.setProperty("--look-x", `${(x - claw.gaze[0]).toFixed(2)}px`);
-    claw.art.style.setProperty("--look-y", `${(y - claw.gaze[1]).toFixed(2)}px`);
+        : {};
+    claws.forEach((claw) => {
+      const options = { duration: 1000, fill: "both" };
+      claw.arrive = claw.go.animate(arrival(claw), { ...options, ...range(ARRIVE(claw.i)) });
+      if (!timeline) claw.arrive.pause();
+    });
+    last = -1;
+    tick(true);
   }
-
-  // Coming near: noticed with a hop, woken from a doze, waved at, or brought out of a shell.
-  function nearChanged(claw, near) {
-    claw.near = near;
-    if (claw.act === "wave") {
-      claw.rest = near ? "waiting" : "idle";
-      settle(claw);
-      return;
-    }
-    if (claw.act === "doze") {
-      clearTimeout(claw.timer);
-      claw.timer = 0;
-      if (near) claw.art.removeAttribute("data-doze");
-      else claw.timer = setTimeout(() => claw.art.setAttribute("data-doze", ""), 4000);
-    }
-    if (claw.act === "duck" && near && claw.rest === "blocked") {
-      claw.rest = "idle";
-      settle(claw);
-    }
-    if (near && claw.art.dataset.state !== "done") {
-      claw.notice?.cancel();
-      claw.notice = claw.el.animate(
-        // Ease each step, as the CSS keyframes did, so the hop peaks on time.
-        [
-          { offset: 0, translate: "0 0", easing: EASE },
-          { offset: 0.35, translate: "0 -10%", easing: EASE },
-          { offset: 0.6, translate: "0 0", easing: EASE },
-          { offset: 0.78, translate: "0 -3%", easing: EASE },
-          { offset: 1, translate: "0 0" },
-        ],
-        { duration: 520 },
-      );
-    }
-  }
-
-  // One pointer listener for the whole parade, read once per frame.
-  let pointer = null;
-  let lastMove = -Infinity;
-  let frame = 0;
-  function onPointer(event) {
-    pointer = { x: event.clientX, y: event.clientY };
-    lastMove = performance.now();
-    if (!frame) frame = requestAnimationFrame(track);
-  }
-  function track() {
-    frame = 0;
-    if (!pointer) return;
-    // Read every position first, then write.
-    const boxes = claws.map((claw) => claw.el.getBoundingClientRect());
-    claws.forEach((claw, i) => {
-      const box = boxes[i];
-      if (!box.width) return;
-      // The eyes sit in the drawing's upper third.
-      const dx = pointer.x - (box.left + box.width / 2);
-      const dy = pointer.y - (box.top + box.width * 0.3);
-      const distance = Math.hypot(dx, dy) || 1;
-      const reach = Math.min(1, distance / 90) * 1.15;
-      if (claw.act !== "doze" || !claw.art.hasAttribute("data-doze"))
-        lookAt(claw, (dx / distance) * reach, (dy / distance) * reach * 0.8);
-      const near = distance < NEAR;
-      if (near !== claw.near) nearChanged(claw, near);
+  function unbuild() {
+    claws.forEach((claw) => {
+      claw.arrive?.cancel();
+      claw.arrive = null;
     });
   }
 
+  // The one loop: scroll position, speed and the pointer, read once per frame.
   let running = false;
+  let frame = 0;
+  let last = -1;
+  let lastP = null;
+  let lastY = 0;
+  let lastT = 0;
+  let pointer = null;
+  let nearest = null;
+  // The pointer, the scroll or the layout moved since the eyes were last aimed.
+  let aim = false;
+  function tick(force) {
+    const y = window.scrollY;
+    const now = performance.now();
+    if (force === true || y !== last) {
+      aim = true;
+      const p = (y - from) / span;
+      // A band left as drawn (see update()) has no arrival to set.
+      if (claws[0].arrive)
+        claws.forEach((claw) => {
+          const [a0, a1] = ARRIVE(claw.i);
+          const a = clamp((p - a0) / (a1 - a0));
+          if (!timeline) claw.arrive.currentTime = a * 1000;
+          // A Shellfolk comes out of its shell a little before it stops.
+          claw.travel = a > 0 && a < (claw.family === "shellfolk" ? 0.86 : 0.97);
+          dress(claw, p >= DRESS(claw.i), force !== true);
+          pose(claw);
+        });
+      // Fast scrolling: they scramble, one after another down the line.
+      const speed = Math.abs(y - lastY) / Math.max(1, now - lastT);
+      if (speed > 3.2 && force !== true)
+        claws.forEach((claw) => {
+          if (claw.travel || claw.scramble) return;
+          claw.scramble = setTimeout(() => {
+            claw.scramble = setTimeout(() => {
+              claw.scramble = 0;
+              pose(claw);
+            }, 900);
+            pose(claw);
+            claw.squash = claw.art.animate([{ scale: "1.08 0.9" }, { scale: "1" }], {
+              duration: 320,
+              easing: SPRING,
+            });
+          }, claw.i * 45);
+        });
+      if (force !== true && lastP !== null && lastP < WAVE !== p < WAVE) wave(p >= WAVE);
+      lastP = p;
+      last = y;
+    }
+    lastY = y;
+    lastT = now;
+    if (pointer && aim) {
+      aim = false;
+      look();
+    }
+    if (running) frame = requestAnimationFrame(tick);
+  }
+
+  // The wave: each Claw hops and celebrates in turn.
+  function wave(down) {
+    claws.forEach((claw) => {
+      const at = (down ? claw.i : claws.length - 1 - claw.i) * 75;
+      claw.wave?.cancel();
+      claw.wave = claw.hop.animate(WAVE_FRAMES, { duration: 720, delay: at });
+      clearTimeout(claw.waveTimer);
+      claw.waveTimer = setTimeout(() => {
+        claw.waving = true;
+        pose(claw);
+        claw.waveTimer = setTimeout(() => {
+          claw.waving = false;
+          pose(claw);
+        }, 1000);
+      }, at);
+    });
+  }
+
+  function look() {
+    const boxes = claws.map((claw) => claw.li.getBoundingClientRect());
+    let best = null;
+    let bestDistance = NEAR;
+    claws.forEach((claw, i) => {
+      const box = boxes[i];
+      const dx = pointer.x - (box.left + box.width / 2);
+      const dy = pointer.y - (box.top + box.height * 0.3);
+      const distance = Math.hypot(dx, dy) || 1;
+      const reach = Math.min(1, distance / 90) * 1.15;
+      const x = (dx / distance) * reach - claw.gaze[0];
+      const y = (dy / distance) * reach * 0.8 - claw.gaze[1];
+      claw.art.style.setProperty("--look-x", `${x.toFixed(2)}px`);
+      claw.art.style.setProperty("--look-y", `${y.toFixed(2)}px`);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = claw;
+      }
+    });
+    if (best === nearest) return;
+    nearest = best;
+    // Noticed: a small hop, on its own property so it adds to the wave.
+    if (best && !best.travel) {
+      best.notice?.cancel();
+      best.notice = best.hop.animate(
+        [
+          { translate: "0 0", easing: OUT },
+          { translate: "0 -12%", offset: 0.35, easing: "ease-in" },
+          { translate: "0 0", offset: 0.62, easing: OUT },
+          { translate: "0 -3%", offset: 0.8, easing: "ease-in" },
+          { translate: "0 0" },
+        ],
+        { duration: 540 },
+      );
+    }
+  }
+  function onPointer(event) {
+    pointer = { x: event.clientX, y: event.clientY };
+    aim = true;
+  }
+
+  // At rest: every so often one Claw takes up one of its family's poses for a few
+  // seconds, so two or three are always doing something different.
+  let conductor = 0;
+  function conduct() {
+    const now = performance.now();
+    claws.forEach((claw) => {
+      if (claw.habit && now > claw.habitEnds) {
+        claw.habit = null;
+        pose(claw);
+      }
+    });
+    const free = claws.filter((claw) => !claw.habit && !claw.travel && !claw.beat);
+    const busy = claws.length - free.length;
+    if (free.length && (busy < 2 || (busy < 3 && Math.random() < 0.45))) {
+      const claw = free[Math.floor(Math.random() * free.length)];
+      const habits = HABITS[claw.family];
+      claw.habit = habits[Math.floor(Math.random() * habits.length)];
+      claw.habitEnds = now + (claw.habit === "done" ? 1600 : random(1800, 3600));
+      pose(claw);
+    }
+    conductor = setTimeout(conduct, random(500, 1100));
+  }
+
   let listening = "";
   function start() {
     if (running) return;
     running = true;
-    cast.removeAttribute("data-paused");
+    stage.removeAttribute("data-paused");
+    lastY = window.scrollY;
+    lastT = performance.now();
     listening = hover.matches ? "pointermove" : "pointerdown";
     window.addEventListener(listening, onPointer, { passive: true });
-    claws.forEach((claw, i) => {
-      // Staggered, so they never start together.
-      claw.timer = setTimeout(() => habits[claw.act]?.(claw), i * 350);
-    });
+    frame = requestAnimationFrame(tick);
+    conductor = setTimeout(conduct, 400);
   }
-  // Every stop puts the parade back as it was: nothing waiting, nothing moving.
+  // Every stop leaves nothing waiting: no frame, timer or listener.
   function stop() {
     running = false;
-    cast.setAttribute("data-paused", "");
+    stage.setAttribute("data-paused", "");
+    cancelAnimationFrame(frame);
+    clearTimeout(conductor);
+    frame = conductor = 0;
     if (listening) window.removeEventListener(listening, onPointer);
     listening = "";
-    cancelAnimationFrame(frame);
-    frame = 0;
-    pointer = null;
-    lastMove = -Infinity;
+    pointer = nearest = null;
     claws.forEach((claw) => {
-      clearTimeout(claw.timer);
       clearTimeout(claw.beat);
-      claw.timer = 0;
-      claw.beat = 0;
-      claw.squash?.cancel();
+      clearTimeout(claw.scramble);
+      clearTimeout(claw.waveTimer);
+      claw.wave?.cancel();
+      claw.beat = claw.scramble = claw.waveTimer = 0;
+      claw.waving = false;
+      claw.habit = null;
       claw.notice?.cancel();
-      claw.squash = null;
-      claw.notice = null;
-      claw.near = false;
-      claw.rest = "idle";
-      claw.art.dataset.state = "idle";
-      claw.art.removeAttribute("data-doze");
+      claw.squash?.cancel();
+      // An accessory still popping on or off lands where it was going.
+      claw.pops.forEach((pop) => pop.finish());
       claw.art.style.removeProperty("--look-x");
       claw.art.style.removeProperty("--look-y");
+      pose(claw);
+    });
+  }
+  // Reduced motion: everyone in place, dressed and still.
+  function rest() {
+    stop();
+    unbuild();
+    claws.forEach((claw) => {
+      claw.travel = claw.waving = false;
+      dress(claw, true, false);
+      pose(claw);
     });
   }
 
-  // Without IntersectionObserver the parade counts as off screen and stays still.
+  // A band the visitor is looking at is never reset: one that is on screen when this
+  // script arrives, or when motion is turned back on, stays as drawn, in place and
+  // dressed. Its show is set up once it is off screen, for the next time it is reached.
   let visible = false;
   function update() {
-    if (visible && !document.hidden && !motion.matches) start();
-    else if (running || !visible || document.hidden) stop();
+    if (still.matches) return rest();
+    if (visible && !document.hidden) return start();
+    stop();
+    if (!visible && !claws[0].arrive) build();
   }
   document.addEventListener("visibilitychange", update);
-  motion.addEventListener("change", update);
+  still.addEventListener("change", update);
   hover.addEventListener("change", () => {
     if (!running) return;
     stop();
     update();
   });
-  stop();
-  if ("IntersectionObserver" in window) {
-    new IntersectionObserver((entries) => {
-      visible = entries[entries.length - 1].isIntersecting;
-      update();
-    }).observe(cast);
-  }
+  let resize = 0;
+  window.addEventListener(
+    "resize",
+    () => {
+      clearTimeout(resize);
+      resize = setTimeout(() => {
+        if (still.matches) return;
+        if (claws[0].arrive) build();
+        else {
+          measure();
+          aim = true;
+        }
+      }, 150);
+    },
+    { passive: true },
+  );
+
+  // Without IntersectionObserver the band stays as it is drawn: in place and dressed.
+  if (!("IntersectionObserver" in window)) return rest();
+  if (!still.matches) {
+    const box = stage.getBoundingClientRect();
+    // Until the band is reached, the Claws wait off stage and undressed.
+    if (box.bottom <= 0 || box.top >= window.innerHeight) build();
+    else measure();
+    stop();
+  } else rest();
+  new IntersectionObserver((entries) => {
+    visible = entries[entries.length - 1].isIntersecting;
+    update();
+  }).observe(stage);
 })();

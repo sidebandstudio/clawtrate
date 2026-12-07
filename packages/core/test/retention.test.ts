@@ -24,7 +24,7 @@ import {
   type TaskActivity,
 } from "../src/runs.ts";
 import { READ_SCOPES } from "../src/scopes.ts";
-import { agentEvent, KEY, openTask, questionRecord } from "./client-harness.ts";
+import { agentEvent, identifiedGateway, KEY, openTask, questionRecord } from "./client-harness.ts";
 import { GatewayError, deferred, sleep, until } from "./fake-gateway.ts";
 
 const refuse = () => {
@@ -99,7 +99,7 @@ describe(`file bytes kept for outgoing messages, within MAX_RETAINED_ATTACHMENT_
   }, 30_000);
 
   it("keeps a failed message's files for its retry, and drops a cancelled one's", async () => {
-    const { client, gateway, transcript } = await openTask();
+    const { client, gateway, transcript } = await openTask({ gateway: identifiedGateway() });
     let refusing = true;
     gateway.handlers["chat.send"] = () => (refusing ? refuse() : { runId: "run-9" });
     const id = client.sendMessage(KEY, "with a file", { attachments: [file(10, "a.txt")] });

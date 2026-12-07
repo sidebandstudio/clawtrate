@@ -56,9 +56,13 @@ jobs:
       visual: ${{ steps.diff.outputs.visual }}
       scenarios: ${{ steps.diff.outputs.scenarios }}
     steps:
+      # Every branch's history, for the merge base, but no file contents: the step below only
+      # compares names, and the contents of every branch (their pictures above all) took most of
+      # this job's five minutes to fetch, and at times all of them.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          filter: blob:none
       - id: diff
         env:
           BASE: ${{ github.base_ref }}
@@ -115,6 +119,7 @@ jobs:
           # and pnpm-workspace.yaml decide what the job installs, Playwright's Chromium among it.
           SCENARIOS_PATHS: |
             .github/workflows/ci.yml
+            .github/scripts/install-browser.sh
             package.json
             pnpm-lock.yaml
             pnpm-workspace.yaml
@@ -123,6 +128,7 @@ jobs:
             e2e/global-setup.ts
             e2e/ports.ts
             e2e/run-record.ts
+            plugins/clawtrate-bots/**
             plugins/clawtrate-computer/**
             plugins/clawtrate-dev-signin/**
             plugins/clawtrate-tool-rules/**
@@ -202,12 +208,12 @@ jobs:
       # The settings reader's test checks its pinned native-module hashes against this package.
       - run: echo "CLAWTRATE_PINNED_OPENCLAW=$(npm root --global)/openclaw" >> "$GITHUB_ENV"
       # The development gateway's browser tests start the Chromium that Playwright installs.
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: bash .github/scripts/install-browser.sh
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
 
-  # The suite runs one test at a time against one gateway, so it is split by file across three
+  # The suite runs one test at a time against one gateway, so it is split by file across six
   # runners, each with a gateway of its own. The lists in e2e/shards/ split the files by how long
   # each takes, so the runners finish together (#485).
   e2e:
@@ -218,7 +224,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -232,7 +238,7 @@ jobs:
       # The development gateway runs this runner's copy, which is the pinned version.
       - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
       - run: openclaw --version
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: bash .github/scripts/install-browser.sh
       # e2e/setup.spec.ts drives the desktop app's development build, which needs a display.
       # This runner's list; the last one also runs every spec file that no list names.
       - run: node e2e/shards.ts ${{ matrix.shard }} | tee "$RUNNER_TEMP/e2e-shard.txt"
@@ -289,24 +295,36 @@ jobs:
       - run: npm install --global openclaw@2026.10.6
       # Another account's listener, for local connect's check (e): started only on a discarded
       # GitHub-hosted runner, where sudo needs no password. It logs what it accepts and is sent;
-      # the test only connects to it and reads the log.
+      # the test only connects to it and reads the log. When `<log>.finish` appears it accepts
+      # every connection still waiting, stops listening, reads each socket to its end, and logs
+      # its totals last: `done <accepted> <bytes> <unread>`, where unread counts connections that
+      # failed before their end, so that what they were sent is not known.
       - if: runner.environment == 'github-hosted'
         run: |
           fixture=$(realpath "$(mktemp -d /tmp/clawtrate-other-account.XXXXXX)")
           chmod 755 "$fixture"
           cat > "$fixture/listener.pl" <<'EOF'
           use IO::Socket::INET;
+          use IO::Select;
           my ($port, $log) = @ARGV;
-          my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => $port, Listen => 16, ReuseAddr => 1) or die;
+          my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => $port, Listen => 16, ReuseAddr => 1, Blocking => 0) or die;
           open(my $out, ">>", $log) or die;
           $out->autoflush(1);
           print $out "ready\n";
-          while (my $socket = $server->accept) {
-            print $out "accepted\n";
-            my $bytes = 0;
-            while (sysread($socket, my $data, 4096)) { $bytes += length $data; print $out "bytes $bytes\n"; }
-            close $socket;
+          my $open = IO::Select->new($server);
+          my ($accepted, $bytes, $unread, $listening) = (0, 0, 0, 1);
+          sub take { while (my $socket = $server->accept) { $accepted++; print $out "accepted\n"; $open->add($socket); } }
+          while ($open->count) {
+            for my $socket ($open->can_read(0.1)) {
+              if ($socket == $server) { take(); next; }
+              my $read = sysread($socket, my $data, 4096);
+              if ($read) { $bytes += $read; print $out "bytes $bytes\n"; }
+              elsif (!defined $read && $!{EAGAIN}) { }
+              else { $unread++ unless defined $read; $open->remove($socket); close $socket; }
+            }
+            if ($listening && -e "$log.finish") { take(); $open->remove($server); close $server; $listening = 0; }
           }
+          print $out "done $accepted $bytes $unread\n";
           EOF
           chmod 644 "$fixture/listener.pl"
           : > "$fixture/log"
@@ -333,17 +351,19 @@ jobs:
       - run: pnpm package:mac
 
   # Every screenshot test, in the pinned Linux image (visual/linux/), against
-  # visual/baselines/linux/, split by test across three runners. This is the screenshot gate;
+  # visual/baselines/linux/, split by test across four runners. This is the screenshot gate;
   # the macos job runs the small macOS set.
   visual-linux:
     needs: changes
     if: needs.changes.outputs.visual == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Four shards and 40 minutes: with three, the first passed 30 minutes as behaviour specs were
+    # added to it and was cancelled at the limit, on a run whose other shards took 19 and 26.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - run: docker build -t clawtrate-visual visual/linux
@@ -354,7 +374,7 @@ jobs:
           restore-keys: visual-linux-pnpm-
       # The github reporter puts each runner's summary on the run's page, naming each test that
       # passed only on its retry, so a flaky check is seen without opening three logs.
-      - run: bash visual/linux/run.sh --shard=${{ matrix.shard }}/3 --reporter=list,github
+      - run: bash visual/linux/run.sh --shard=${{ matrix.shard }}/4 --reporter=list,github
         env:
           CLAWTRATE_VISUAL_IMAGE: clawtrate-visual
           CLAWTRATE_VISUAL_STORE: ${{ runner.temp }}/pnpm-store
@@ -368,7 +388,7 @@ jobs:
           retention-days: 3
 
   # One check for branch protection to require. A matrix job its `if` skips reports one check
-  # named `visual-linux`, not the three shards' names, so requiring the shards would leave a
+  # named `visual-linux`, not the shards' names, so requiring the shards would leave a
   # pull request that skips them waiting. This passes when every shard passed, or when the
   # changes job succeeded and chose to skip them; a failed changes job skips them too, and fails.
   visual:
@@ -407,7 +427,7 @@ jobs:
       # The pinned OpenClaw, and a Node it supports, into the tool's own folder.
       - run: pnpm dev-gateway setup
       # The computer checks start the Chromium that Playwright installs.
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: bash .github/scripts/install-browser.sh
       - run: pnpm scenarios
 
   # The scenario check's one check for branch protection, as `visual` is the screenshot shards'.
@@ -444,6 +464,20 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Check the settings reader and the local proof on Windows
         run: pnpm exec vitest run apps/desktop/test/settings-reader.test.ts apps/desktop/test/local-connect.test.ts -t "reads nothing on Windows|in a production run|on Windows the proof refuses"
+      # Both whole files, each case listed with its outcome, so one that is skipped shows as skipped.
+      # The Windows-only cases run the read's script and the process list's script in Windows
+      # PowerShell, each with a stand-in for one command that fails: nothing reads the real taskbar
+      # or the machine's processes.
+      - name: Check the taskbar overlay read and its diagnostics on Windows
+        run: pnpm exec vitest run ./test/windows.test.ts ./test/packaged-overlay-diagnostics.test.ts --reporter=verbose
+      # Skipped elsewhere: the development gateway's process lookup in Windows PowerShell, on the
+      # test's own process and on a child of its own that exits when asked. No other PID is read.
+      - name: Check the development gateway's Windows process lookup
+        run: pnpm exec vitest run ./tools/dev-gateway/test/windows-native-identity.test.ts --reporter=verbose
+      # Skipped elsewhere: the update folders made by Windows PowerShell in a temporary folder of the
+      # test's own, a file downloaded into them, and each one's access list read back.
+      - name: Check the update folders' access lists on Windows
+        run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - run: node -e "require('electron')"
         working-directory: apps/desktop

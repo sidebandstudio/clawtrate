@@ -1,10 +1,10 @@
 // The design's tokens for React Native (docs/design/visual-language.md, section
 // 2). React Native does not read CSS, so the values are written here under the
-// same names as `packages/ui/src/styles/tokens.css`; a unit test reads that file
-// and fails when a value here differs from it. Sizes are the touch sizes of
-// section 12 where the design gives one.
+// same names as `packages/ui/src/styles/tokens.css`. A unit test checks those
+// shared values. Mobile-only colors are declared separately. Sizes are the
+// touch sizes of section 12 where the design gives one.
 
-export const COLOR_TOKENS = [
+export const SHARED_COLOR_TOKENS = [
   "bg",
   "bg-rail",
   "bg-raised",
@@ -34,7 +34,7 @@ export const COLOR_TOKENS = [
   "danger-line",
 ] as const;
 
-export type ColorToken = (typeof COLOR_TOKENS)[number];
+export type ColorToken = (typeof SHARED_COLOR_TOKENS)[number] | "button-fill";
 export type Palette = Record<ColorToken, string>;
 
 export const LIGHT: Palette = {
@@ -48,6 +48,7 @@ export const LIGHT: Palette = {
   "bg-selected": "rgba(17, 18, 19, 0.08)",
   "bg-inverse": "#111213",
   "bg-scrim": "rgba(17, 18, 19, 0.22)",
+  "button-fill": "#cececc",
   border: "rgba(17, 18, 19, 0.09)",
   "border-strong": "rgba(17, 18, 19, 0.16)",
   text: "#111213",
@@ -78,6 +79,7 @@ export const DARK: Palette = {
   "bg-selected": "rgba(255, 255, 255, 0.1)",
   "bg-inverse": "#f3f3f2",
   "bg-scrim": "rgba(0, 0, 0, 0.5)",
+  "button-fill": "#3e3f41",
   border: "rgba(255, 255, 255, 0.08)",
   "border-strong": "rgba(255, 255, 255, 0.16)",
   text: "#f3f3f2",
@@ -122,8 +124,6 @@ export const SIZE_TOKENS = {
   "avatar-pill": 22,
 } as const;
 
-export type SizeToken = keyof typeof SIZE_TOKENS;
-
 /** The phone's own sizes (section 12): rows and avatars at touch size, text one step larger. */
 export const TOUCH = {
   /** A bot row. */
@@ -140,6 +140,11 @@ export const TOUCH = {
   large: 48,
   /** The connection screens' column. */
   column: 360,
+  /** A search result's row, at least, and its avatar (search.md §11). */
+  searchRow: 56,
+  avatarSearch: 32,
+  /** The search field's pill. */
+  searchField: 44,
 } as const;
 
 /** The two faces, as iOS names the embedded fonts. */

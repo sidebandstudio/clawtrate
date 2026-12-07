@@ -5,6 +5,15 @@ export function useSwitcherProbe(port: number | undefined) {
   useEffect(() => (port === undefined ? undefined : openSwitcherProbe(port)), [port]);
 }
 
+/** The longest the probe blocks JavaScript, whatever the check asks for. */
+export const LONGEST_BLOCK_MS = 10 * 60_000;
+
+/** How long a message asks the probe to block for: "block <ms>", at most the longest. */
+function blockFor(data: unknown): number | null {
+  const ms = typeof data === "string" ? /^block (\d+)$/.exec(data)?.[1] : undefined;
+  return ms === undefined ? null : Math.min(Number(ms), LONGEST_BLOCK_MS);
+}
+
 /**
  * Keep a socket open to the Simulator check's probe server. A socket that
  * closes is opened again, so the check still finds the app after the app was
@@ -21,10 +30,12 @@ export function openSwitcherProbe(port: number): () => void {
       if (!stopped) retry = setTimeout(open, 1_000);
     };
     ws.onmessage = ({ data }) => {
-      if (data !== "block") return;
+      const holdMs = blockFor(data);
+      if (holdMs === null) return;
       const startedAt = Date.now();
-      // Leave time for the Simulator to switch apps on a loaded CI runner.
-      const unblockAt = startedAt + 90_000;
+      // The check chooses how long, to leave time for the Simulator to switch apps on a loaded
+      // CI runner (simulator/switcher-block.ts).
+      const unblockAt = startedAt + holdMs;
       ws.send(JSON.stringify({ startedAt, unblockAt }));
       // Keep a single JS callback on the stack so it cannot handle AppState
       // events or update the React tree while UIKit takes the snapshot.

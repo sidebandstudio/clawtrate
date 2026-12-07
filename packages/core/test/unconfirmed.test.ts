@@ -6,7 +6,14 @@
 import { describe, expect, it } from "vitest";
 import { createBridgeSession } from "../src/bridge.ts";
 import type { OutgoingAttachment } from "../src/client.ts";
-import { agentEvent, grantingGateway, KEY, openTask, sentTexts } from "./client-harness.ts";
+import {
+  agentEvent,
+  grantingGateway,
+  identifiedGateway,
+  KEY,
+  openTask,
+  sentTexts,
+} from "./client-harness.ts";
 import { until } from "./fake-gateway.ts";
 
 const note: OutgoingAttachment = {
@@ -18,7 +25,7 @@ const note: OutgoingAttachment = {
 
 /** Send one message, let its run end, and reload a history that holds no row for it. */
 async function acceptedButUnmatched(attachments: OutgoingAttachment[] = []) {
-  const gateway = grantingGateway();
+  const gateway = identifiedGateway();
   const opened = await openTask({ gateway });
   const id = opened.client.sendMessage(KEY, "deploy it", { attachments });
   await until(() => opened.transcript().outbox[0]?.status === "sent");

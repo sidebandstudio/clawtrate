@@ -100,14 +100,15 @@ export function runningOthers(own: string[], keep: string[] = []): string[] {
 
 /**
  * Reset one of this run's instances, only if it still holds the run this run
- * gave it. A reset that fails throws with everything it printed, so a failed
- * teardown says what kept the instance.
+ * gave it, under the home it was started in when that isn't this process's. A
+ * reset that fails throws with everything it printed, so a failed teardown
+ * says what kept the instance.
  */
-export const resetInstance = (name: string, runId: string) => {
+export const resetInstance = (name: string, runId: string, home?: string) => {
   const args = ["reset", "--run-id", runId, "--instance", name];
   const result = spawnSync(process.execPath, [CLI, ...args], {
     cwd: ROOT,
-    env: cliEnv(),
+    env: home === undefined ? cliEnv() : { ...cliEnv(), HOME: home },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -377,13 +378,18 @@ export default async function globalSetup() {
     await startInstance(sentinel, "--no-seed");
     process.env.CLAWTRATE_E2E_OTHERS = JSON.stringify(runningOthers([name], [sentinel]));
     // Every start is a fresh, seeded gateway.
-    // With the stand-in image provider, for the pictures a bot makes (e2e/ui-pictures.spec.ts).
+    // With the stand-in image provider, for the pictures a bot makes (e2e/ui-pictures.spec.ts),
+    // and the T3 Code stand-in, for the Messaged T3 Code card (e2e/ui-cards.spec.ts).
+    // Its desktop port is left free: e2e/computer-desktop.spec.ts serves it, in both sign-in kinds.
     await startInstance(
       name,
       "--with-plugin",
       "clawtrate-memory",
       "--with-images",
       "--with-message-tool",
+      "--with-t3-code",
+      "--desktop",
+      "none",
     );
     const mine = listInstances().find((row) => row.name === name);
     if (!mine?.gatewayRunning) throw new Error(`instance ${name} is not running`);

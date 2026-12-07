@@ -134,7 +134,8 @@ function cards(
   const runs: Run[] = runsFromHistory(rows, inFlight, { sessionKey: HERE, now: T + 60_000, raw });
   return selectStartedTasks(
     { runs, items: mapHistory(rows), taskKey: HERE, tasks },
-    (step) => step.raw ?? (payload ? (raw.get(HERE, step.id) as never) : null),
+    // Without the payload, nothing raw at all: only what the step itself keeps.
+    (step) => (payload ? (step.raw ?? (raw.get(HERE, step.id) as never)) : null),
   );
 }
 
@@ -955,5 +956,70 @@ describe("F-587: a start's words a bot can shape, and a task made but not run (#
       say(masked, T + 4_000, "Finished."),
     ];
     expect(cards(both, { pip: [task] })[0]!.reportedBack).toBeNull();
+  });
+});
+
+describe("F-587: #1314: a partner's task whose first message failed while it was still being set up", () => {
+  // OpenClaw 2026.11.11 and 2026.11.12: the gateway fails the task's first message when one of its
+  // own writes to the new task lands while that message is dispatched. Its row then says
+  // `status: "failed"`, `lastRunId` the task's first run and `lastRunError` the gateway's words.
+  const SETTING_UP =
+    "SessionMutationAuthorizationChangedError: session changed before sessions.create; retry the request";
+  const failedRow = (lastRunError: string, lastRunId = CHILD_RUN) =>
+    listed("failed", { lastRunId, lastRunError });
+
+  it("the row names that run, by the creation's phrase at the start of its error, only while it failed", () => {
+    expect(failedRow(SETTING_UP).pip![0]!.stillSettingUp).toBe(CHILD_RUN);
+    expect(
+      failedRow("session changed before sessions.create; retry the request").pip![0]!
+        .stillSettingUp,
+    ).toBe(CHILD_RUN);
+    // The class alone, or the class for a change during an ordinary send: none.
+    expect(
+      failedRow("SessionMutationAuthorizationChangedError: x").pip![0]!.stillSettingUp,
+    ).toBeUndefined();
+    expect(
+      failedRow(
+        "SessionMutationAuthorizationChangedError: session changed before chat.send; retry the request",
+      ).pip![0]!.stillSettingUp,
+    ).toBeUndefined();
+    // Another reason, a run that later succeeded, or no run named: none.
+    expect(failedRow("model unavailable").pip![0]!.stillSettingUp).toBeUndefined();
+    expect(
+      listed("done", { lastRunId: CHILD_RUN, lastRunError: null }).pip![0]!.stillSettingUp,
+    ).toBeUndefined();
+    expect(listed("failed", { lastRunError: SETTING_UP }).pip![0]!.stillSettingUp).toBeUndefined();
+    // A row that says the task is active again, its old error still on it: none.
+    expect(
+      listed("running", { lastRunId: CHILD_RUN, lastRunError: SETTING_UP, hasActiveRun: true })
+        .pip![0]!.stillSettingUp,
+    ).toBeUndefined();
+  });
+
+  it("the asking bot's card says the first message didn't run, with no words of the gateway's", () => {
+    const [card] = cards(startRows(VISIBLE, ACCEPTED), failedRow(SETTING_UP));
+    expect(card).toMatchObject({
+      taskKey: CHILD,
+      state: "failed",
+      firstRunFailed: true,
+      reason: null,
+    });
+  });
+
+  it("not when the task failed another way, a later run failed, or it ran", () => {
+    expect(cards(startRows(), failedRow("model unavailable"))[0]).toMatchObject({
+      state: "failed",
+      firstRunFailed: false,
+      reason: null,
+    });
+    // A later run of the task (the person's own message there) failed this way: not its first.
+    expect(cards(startRows(), failedRow(SETTING_UP, "a-later-run"))[0]).toMatchObject({
+      state: "failed",
+      firstRunFailed: false,
+    });
+    expect(cards(startRows(), listed("done"))[0]).toMatchObject({
+      state: "done",
+      firstRunFailed: false,
+    });
   });
 });

@@ -1,4 +1,13 @@
-import type { Task } from "@clawtrate/core";
+import {
+  historyHoldsRow,
+  seenThroughQuietTail,
+  seenThroughSessionNotice,
+  seenThroughSkillNote,
+  seenThroughUpdateNotice,
+  updateNoticeScope,
+  type ClawtrateState,
+  type Task,
+} from "@clawtrate/core";
 
 /**
  * When this viewer last read each task, as the task's activity time at that
@@ -30,4 +39,50 @@ export function unreadCount(
     for (const task of tasks) if (task.key !== onScreenKey && isUnread(task, seen)) count += 1;
   }
   return count;
+}
+
+/** No local reads: unread is the gateway's alone. */
+const NOTHING_SEEN: SeenMap = Object.freeze({}) as SeenMap;
+
+/**
+ * What this viewer read, for unread. On a connection that writes, nothing: the gateway's word
+ * alone. On a read-only one, its own memory, past the quiet lines that are all that came since
+ * (F-560, F-590, #1061): a skill note, an update line or the gateway's notice that a task changed
+ * alone doesn't make a task unread. Only a history read after the list held the task's row says
+ * so (`historyHoldsRow`), or a read of its last rows for that row (`quietTails`). A run that
+ * failed is news whether or not it wrote a row, so a failed task is passed nothing.
+ */
+export function unreadSeenOf(
+  seen: SeenMap,
+  gatewayOwnsUnread: boolean,
+  state: Pick<
+    ClawtrateState,
+    "bots" | "tasksByBot" | "transcripts" | "connection" | "openclawUpdating" | "quietTails"
+  >,
+): SeenMap {
+  if (gatewayOwnsUnread) return NOTHING_SEEN;
+  const scope = updateNoticeScope(state);
+  const updates = Boolean(scope.updated?.length) && scope.mainKey !== null;
+  let next: SeenMap | null = null;
+  for (const each of Object.values(state.tasksByBot).flat()) {
+    if (each.status === "failed") continue;
+    // A skill note by itself doesn't mark a task unread (F-560), nor does an update line (F-590),
+    // nor the gateway's notice that a task changed (#1061).
+    const loaded = state.transcripts[each.key];
+    const transcript = historyHoldsRow(each, loaded) ? loaded : undefined;
+    const pastSkills = seenThroughSkillNote(each, seen[each.key], transcript, scope);
+    const pastNotes = seenThroughSessionNotice(each, pastSkills, transcript, scope);
+    const pastLines = updates
+      ? seenThroughUpdateNotice(each, pastNotes, transcript, scope)
+      : pastNotes;
+    const through = seenThroughQuietTail(
+      each,
+      pastLines,
+      state.quietTails?.[each.key],
+      scope.gatewayId,
+    );
+    if (through !== undefined && through !== seen[each.key])
+      (next ??= { ...seen })[each.key] = through;
+  }
+  return next ?? seen;
 }

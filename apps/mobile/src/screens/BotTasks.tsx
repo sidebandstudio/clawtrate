@@ -1,32 +1,50 @@
 // A bot's task list (visual-language.md, section 12): the bot's avatar and name,
 // then its task rows at touch size with the title, the time and at most one
-// mark. Back returns to Home. "New task" needs a connection that writes, which
-// this build does not ask for, so it is not shown. Beside the chat (iPhone Duo
-// unfolded), the open task's row is marked as the selected one.
+// mark. Back returns to the bot’s conversation. "New task", shown only where the connection
+// writes, opens the bot's empty chat. Beside the chat (iPhone Duo unfolded),
+// the open task's row is marked as the selected one. Touching and holding a
+// task offers its actions, and the bot's archived tasks are under the list,
+// where the connection writes (components/TaskActions.tsx).
 
-import type { Bot, ClawtrateState } from "@clawtrate/core";
-import { noTasksBody, TASK_WORDS } from "../presentation/summary.ts";
+import { actionWords, type Bot, type ClawtrateState } from "@clawtrate/core";
+import { noTasksBody, taskLabel, TASK_WORDS } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { Avatar } from "../components/Avatar.tsx";
+import { NameValueRow } from "../components/NameValueRow.tsx";
+import { TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
+import { useTaskActions } from "../components/TaskActions.tsx";
+import { barAction, barBack } from "../presentation/vertical-bar.ts";
+import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
-import { Txt, UnreadDot } from "../components/ui.tsx";
-import { TASKS_FAILED, taskRows } from "../lists.ts";
+import { Button, Name, Txt, UnreadDot } from "../components/ui.tsx";
+import { COMPOSER_WORDS } from "../presentation/composer.ts";
+import { TASKS_FAILED, tasksForBotList, taskRows, unreadSeenOnPhone } from "../lists.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 export function BotTasks({
   state,
+  showStatus = true,
+  besideChat = false,
   bot,
   seen,
   now,
   openKey = null,
   onBack,
   onOpenTask,
+  onOpenMain,
+  onProfile,
+  onNewTask,
+  onRoutines,
+  onTaskGone = () => {},
+  backLabel = TASK_WORDS.back,
 }: {
   state: ClawtrateState;
+  showStatus?: boolean;
+  besideChat?: boolean;
   bot: Bot;
   seen: SeenMap;
   now: number;
@@ -34,94 +52,221 @@ export function BotTasks({
   openKey?: string | null;
   onBack: () => void;
   onOpenTask: (key: string) => void;
+  onOpenMain?: (() => void) | undefined;
+  onProfile: () => void;
+  onRoutines?: () => void;
+  /** Open a new task's chat; absent where the connection does not write. */
+  onNewTask?: (() => void) | undefined;
+  /** This phone archived or deleted the task whose chat is open: back to the list. */
+  onTaskGone?: (key: string) => void;
+  /** Where Back goes, in words: Search while it is in the stack. */
+  backLabel?: string;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
-  const rows = taskRows(state.tasksByBot[bot.id] ?? [], seen, now, current);
+  const tasks = state.tasksByBot[bot.id] ?? [];
+  const actions = useTaskActions({ state, bot, now, openKey, onTaskGone });
+  const rows = taskRows(
+    tasksForBotList(bot, tasks, onOpenMain !== undefined),
+    seen,
+    now,
+    current,
+    unreadSeenOnPhone(state, seen),
+  ).map((row) => {
+    const regenerating = actions.regenerating(row.task);
+    const rowState = regenerating ? "working" : row.state;
+    const title = actions.title(row.task);
+    const spoken = taskLabel({ ...row.task, title }, rowState, row.unread);
+    return { ...row, regenerating, state: rowState, title, spoken };
+  });
   const stack = stacked(useWindowDimensions().fontScale);
+  const vertical = useVerticalBar();
+  const back = redact(backLabel);
   return (
-    <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
+    <ScreenFrame
+      rail={vertical}
+      pane={besideChat ? "list" : undefined}
+      bottom={false}
+      style={{ flex: 1, backgroundColor: c.bg }}
+    >
+      {vertical && (
+        <VerticalBar
+          actions={[
+            barBack(back, onBack),
+            ...(onNewTask
+              ? [
+                  barAction(
+                    "new-task-button",
+                    "square.and.pencil",
+                    COMPOSER_WORDS.newTask,
+                    "pinned",
+                    onNewTask,
+                  ),
+                ]
+              : []),
+            ...(onRoutines
+              ? [barAction("bot-routines", "clock", "Routines", "trailing", onRoutines)]
+              : []),
+          ]}
+        />
+      )}
       <Top
+        vertical={vertical}
         state={state}
-        taskKey={null}
-        left={<BackButton label={TASK_WORDS.back} onPress={onBack} />}
+        showStatus={showStatus}
+        left={!vertical && <BackButton label={back} onPress={onBack} />}
       />
       <ScrollView
         testID={`bot-tasks-${redact(bot.id)}`}
         accessibilityLabel={redact(`${bot.name}'s tasks`)}
+        onScroll={actions.scrolled}
+        scrollEventThrottle={100}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
       >
         <View style={{ alignItems: "center", gap: S["space-2"], paddingVertical: S["space-4"] }}>
-          <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} />
-          <Txt testID="bot-name" size={TOUCH.bodyText} weight="medium" accessibilityRole="header">
-            {redact(bot.name)}
-          </Txt>
-          {bot.theme && (
-            <Txt size={S["text-sm"]} color="text-faint">
-              {redact(bot.theme)}
-            </Txt>
-          )}
-        </View>
-        {rows.map((row) => (
           <Pressable
-            key={row.task.key}
-            testID={`task-${redact(row.task.key)}`}
+            testID="bot-name"
             accessibilityRole="button"
-            accessibilityLabel={redact(row.spoken)}
-            accessibilityState={{ selected: row.task.key === openKey }}
-            onPress={() => onOpenTask(row.task.key)}
+            accessibilityLabel={redact(bot.name)}
+            accessibilityHint="Opens profile"
+            onPress={() => onProfile()}
             style={({ pressed }) => ({
-              minHeight: TOUCH.taskRow,
-              flexDirection: "row",
+              alignSelf: "stretch",
               alignItems: "center",
-              gap: S["space-3"],
-              paddingHorizontal: S["space-3"],
-              paddingVertical: stack ? S["space-2"] : 0,
-              borderRadius: S["radius-sm"],
-              backgroundColor: pressed
-                ? c["bg-hover"]
-                : row.task.key === openKey
-                  ? c["bg-selected"]
-                  : "transparent",
+              gap: S["space-2"],
+              padding: S["space-2"],
+              minHeight: TOUCH.taskRow,
+              borderRadius: S["radius-md"],
+              backgroundColor: pressed ? c["bg-hover"] : "transparent",
             })}
           >
-            <View style={{ flex: 1, gap: 2 }}>
-              <Txt
-                testID={`task-title-${redact(row.task.key)}`}
-                size={S["text-base"]}
-                color={row.unread || row.state === "working" ? "text" : "text-muted"}
-                numberOfLines={stack ? undefined : 1}
-              >
-                {redact(row.title)}
-              </Txt>
-              {stack && row.time !== "" && (
-                <Txt
-                  testID={`task-time-${redact(row.task.key)}`}
-                  size={S["text-xs"]}
-                  color="text-faint"
-                  style={{ fontVariant: ["tabular-nums"] }}
-                >
-                  {row.time}
-                </Txt>
-              )}
-            </View>
-            {!stack && row.time !== "" && (
-              <Txt
-                testID={`task-time-${redact(row.task.key)}`}
-                size={S["text-xs"]}
-                color="text-faint"
-                style={{ fontVariant: ["tabular-nums"] }}
-              >
-                {row.time}
+            <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} />
+            <Name size={TOUCH.bodyText} weight="medium" style={{ textAlign: "center" }}>
+              {redact(bot.name)}
+            </Name>
+            {bot.theme && (
+              <Txt size={S["text-sm"]} color="text-faint" style={{ textAlign: "center" }}>
+                {redact(bot.theme)}
               </Txt>
             )}
-            <View style={{ width: 12, alignItems: "center" }}>
-              {row.state ? <StateMark state={row.state} /> : row.unread ? <UnreadDot /> : null}
-            </View>
           </Pressable>
-        ))}
-        {rows.length === 0 &&
+          {!vertical && (onNewTask || onRoutines) && (
+            <View
+              style={{
+                alignSelf: "stretch",
+                flexDirection: stack ? "column" : "row",
+                justifyContent: "center",
+                gap: S["space-2"],
+              }}
+            >
+              {onNewTask && (
+                <Button
+                  testID="new-task-button"
+                  label={COMPOSER_WORDS.newTask}
+                  variant="primary"
+                  style={{ alignSelf: "center", minHeight: TOUCH.taskRow, flexShrink: 1 }}
+                  onPress={onNewTask}
+                />
+              )}
+              {onRoutines && (
+                <Button
+                  testID="bot-routines"
+                  label="Routines"
+                  style={{ alignSelf: "center", minHeight: TOUCH.taskRow, flexShrink: 1 }}
+                  onPress={onRoutines}
+                />
+              )}
+            </View>
+          )}
+        </View>
+        {rows.map((row) => {
+          const key = redact(row.task.key);
+          const title = redact(row.title);
+          const nameProps = {
+            testID: `task-title-${key}`,
+            size: S["text-base"],
+            weight: "strong",
+            color: row.unread || row.state === "working" ? "text" : "text-muted",
+            numberOfLines: stack ? undefined : 1,
+          } as const;
+          const waiting = row.state === "waiting";
+          const name = <Name {...nameProps}>{title}</Name>;
+          const time = row.time ? (
+            <Txt
+              testID={`task-time-${key}`}
+              size={S["text-xs"]}
+              color="text-faint"
+              numberOfLines={stack ? undefined : 1}
+              style={{
+                fontVariant: ["tabular-nums"],
+                ...(waiting && !stack && { alignSelf: "flex-end" }),
+              }}
+            >
+              {row.time}
+            </Txt>
+          ) : null;
+          return (
+            <Pressable
+              key={row.task.key}
+              testID={`task-${key}`}
+              accessibilityRole="button"
+              accessibilityLabel={redact(row.spoken)}
+              accessibilityState={{
+                selected: row.task.key === openKey,
+                busy: row.regenerating || actions.busy(row.task.key),
+              }}
+              {...actions.row(row.task, row.unread)}
+              onPress={() => (row.task.isMain ? onOpenMain?.() : onOpenTask(row.task.key))}
+              style={({ pressed }) => ({
+                minHeight: TOUCH.taskRow,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: S["space-3"],
+                paddingHorizontal: S["space-3"],
+                paddingVertical: stack || waiting ? S["space-2"] : 0,
+                borderRadius: S["radius-sm"],
+                backgroundColor: pressed
+                  ? c["bg-hover"]
+                  : row.task.key === openKey
+                    ? c["bg-selected"]
+                    : "transparent",
+              })}
+            >
+              {row.task.isMain && <Avatar bot={bot} size={S["avatar-pill"]} />}
+              <View style={{ flex: 1, gap: 2 }}>
+                {waiting ? (
+                  <>
+                    <NameValueRow
+                      label={title}
+                      labelProps={nameProps}
+                      state={{ label: actionWords.PHRASES.waitingForYou, tone: "connecting" }}
+                      valueProps={{ color: "warn" }}
+                    />
+                    {time}
+                  </>
+                ) : stack ? (
+                  <>
+                    {name}
+                    {time}
+                  </>
+                ) : (
+                  <TaskTitleRow name={name} time={time} gap={S["space-3"]} />
+                )}
+              </View>
+              {!waiting && (
+                <View style={{ width: 12, alignItems: "center" }}>
+                  {row.state ? (
+                    <StateMark state={row.state} pulse={row.regenerating} />
+                  ) : row.unread ? (
+                    <UnreadDot />
+                  ) : null}
+                </View>
+              )}
+            </Pressable>
+          );
+        })}
+        {rows.every((row) => row.task.isMain) &&
           (state.discovery.status === "ready" ? (
             <View style={{ padding: S["space-3"], gap: S["space-1"] }}>
               <Txt weight="medium">{TASK_WORDS.none}</Txt>
@@ -138,7 +283,10 @@ export function BotTasks({
               {TASK_WORDS.loading}
             </Txt>
           ))}
+        {actions.notice}
+        {actions.archived}
       </ScrollView>
-    </SafeAreaView>
+      {actions.sheet}
+    </ScreenFrame>
   );
 }

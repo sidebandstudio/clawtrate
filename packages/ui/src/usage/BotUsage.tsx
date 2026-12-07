@@ -7,27 +7,29 @@ import type { Bot, Task, UsagePeriod } from "@clawtrate/core";
 import { useEffect, useState, type ComponentProps } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BotSettings } from "../bots/BotSettings.tsx";
+import { useBotSettingsRequest } from "../bots/settings-request.ts";
 import { BackIcon, ChevronIcon, WarnIcon } from "../icons.tsx";
 import { BudgetPart } from "./Budget.tsx";
 import { settleUsageRequest, useUsageRequest } from "./navigation.ts";
 import { Bars, PeriodChoice, useNow, useUsageReport } from "./parts.tsx";
 import {
-  asOf,
-  budgetLine,
+  botUsageError,
+  botUsageLoading,
   budgetOf,
   CONTEXT_HINT,
   contextValue,
   costHint,
   costValue,
-  figureLine,
   full,
   moreTasks,
   refreshFailed,
-  reportWindow,
   sourceBars,
   USAGE_WAITING,
   sourcesNote,
+  USAGE_COUNTING,
+  TOKEN_PARTS,
   TASKS_CAPPED,
+  usageRowLine,
 } from "./words.ts";
 import "./usage.css";
 
@@ -37,19 +39,19 @@ function UsageRow({ bot, onOpen, visible }: { bot: Bot; onOpen: () => void; visi
   const now = useNow();
   const own = budgetOf(state.usage, bot.id, now);
   const report = useUsageReport(bot.id, "week", false, visible, own?.count?.asOf ?? null);
-  const week =
-    report.status === "error" && !report.report
+  // One grey line (the product desk's design): the budget, else the week's use; the cost, the time
+  // and a read that failed again are on the Usage page.
+  const value =
+    usageRowLine(own, report.report?.figure ?? null) ??
+    (report.status === "error"
       ? "Couldn't load"
-      : report.report
-        ? `This week: ${figureLine(report.report.figure)}${report.status === "error" ? " · Couldn't read it again" : report.status === "loading" && report.waiting ? " · Waiting to read again" : ""}`
-        : report.status === "loading" && report.waiting
-          ? "Waiting…"
-          : "Loading…";
-  const value = own ? `Budget ${budgetLine(own.budget, own.count)} · ${week}` : week;
+      : report.status === "loading" && report.waiting
+        ? "Waiting…"
+        : "Loading…");
   return (
     <>
-      <h3 className="b-tabgroup">Usage</h3>
-      <dl className="facts">
+      {/* One row that carries the card's name: no label above it (rule 14). */}
+      <dl className="facts b-solo">
         <div>
           <button
             type="button"
@@ -129,17 +131,20 @@ export function BotUsagePage({
   const budget = (
     <>
       <h4 className="b-group">Budget</h4>
-      <BudgetPart
-        name={name}
-        target={{ botId: bot.id, routineId: null, routineName: null }}
-        budget={own?.budget ?? null}
-        count={own?.count ?? null}
-        usage={state.usage}
-        canSet={canSet}
-        announce={announce}
-        form={form}
-        onForm={setForm}
-      />
+      {/* The budget's state and its action sit in one card (rule 12). */}
+      <div className="c-budget-card">
+        <BudgetPart
+          name={name}
+          target={{ botId: bot.id, routineId: null, routineName: null }}
+          budget={own?.budget ?? null}
+          count={own?.count ?? null}
+          usage={state.usage}
+          canSet={canSet}
+          announce={announce}
+          form={form}
+          onForm={setForm}
+        />
+      </div>
     </>
   );
   // The period choice stays while a period is read, and after its read failed.
@@ -160,7 +165,7 @@ export function BotUsagePage({
             {USAGE_WAITING}
           </p>
         )}
-        <div aria-busy="true" aria-label={`Loading ${name}'s usage`} data-testid="usage-loading">
+        <div aria-busy="true" aria-label={botUsageLoading(name)} data-testid="usage-loading">
           <div className="skeleton" style={{ height: 30, width: "60%", marginTop: 18 }} />
           <div className="skeleton" style={{ height: 160, width: "100%" }} />
           <div className="skeleton" style={{ height: 90, width: "100%" }} />
@@ -177,7 +182,7 @@ export function BotUsagePage({
           <span className="empty-mark">
             <WarnIcon />
           </span>
-          <h4>Couldn't load {name}'s usage</h4>
+          <h4>{botUsageError(name)}</h4>
           <p>{report.error}</p>
           <div style={{ marginTop: 10 }}>
             <button type="button" className="button" data-size="sm" onClick={report.retry}>
@@ -190,6 +195,7 @@ export function BotUsagePage({
   const r = report.report!;
   const figure = r.figure;
   const counting = figure.counting || r.detailCounting;
+  const costNote = costHint(figure.cost, figure.asOf, figure.counting);
   const sources = r.sources;
   const context = task && task.botId === bot.id ? task : null;
   return (
@@ -210,28 +216,18 @@ export function BotUsagePage({
           </button>
         </p>
       )}
-      <p className="b-hint" data-testid="usage-source">
-        From the gateway's usage records for {name} {reportWindow(r.period, r.range)},{" "}
-        {asOf(figure.asOf)}.
-        {counting ? " Some of the gateway's records are still being counted." : ""}
-      </p>
+      {counting && (
+        <p className="b-hint" data-testid="usage-counting">
+          {USAGE_COUNTING}
+        </p>
+      )}
       <dl className="facts" data-testid="usage-tokens">
-        <div>
-          <dt>Input</dt>
-          <dd>{full(figure.tokens.input)} tokens</dd>
-        </div>
-        <div>
-          <dt>Output</dt>
-          <dd>{full(figure.tokens.output)} tokens</dd>
-        </div>
-        <div>
-          <dt>Cache read</dt>
-          <dd>{full(figure.tokens.cacheRead)} tokens</dd>
-        </div>
-        <div>
-          <dt>Cache write</dt>
-          <dd>{full(figure.tokens.cacheWrite)} tokens</dd>
-        </div>
+        {TOKEN_PARTS.map(([key, label]) => (
+          <div key={key}>
+            <dt>{label}</dt>
+            <dd>{full(figure.tokens[key])} tokens</dd>
+          </div>
+        ))}
         <div>
           <dt>Total</dt>
           <dd data-testid="usage-total">
@@ -243,9 +239,11 @@ export function BotUsagePage({
           <dd data-testid="usage-cost">{costValue(figure.cost, figure.counting)}</dd>
         </div>
       </dl>
-      <p className="b-hint" data-testid="usage-cost-hint">
-        {costHint(figure.cost, figure.asOf, figure.counting)}
-      </p>
+      {costNote && (
+        <p className="b-hint" data-testid="usage-cost-hint">
+          {costNote}
+        </p>
+      )}
       <h4 className="b-group">By source</h4>
       {sources ? (
         <>
@@ -332,6 +330,19 @@ export function BotSettingsWithUsage(props: BotSettingsProps & { task: Task | nu
   useEffect(() => {
     if (request && request.seq === shown) settleUsageRequest(request);
   }, [request, shown]);
+  // A request for part of this bot's Settings from outside the pane ("Set what it's for", "Change
+  // model", "Change account", "Connect an account"): the Usage page closes, so the tab shows that
+  // part (#1647).
+  const settingsRequest = useBotSettingsRequest();
+  const [cleared, setCleared] = useState(0);
+  if (
+    settingsRequest &&
+    settingsRequest.seq !== cleared &&
+    settingsRequest.botId === props.bot.id
+  ) {
+    setCleared(settingsRequest.seq);
+    setPage(null);
+  }
   const open = page !== null && page.botId === props.bot.id;
   // Back focuses the Usage row or, when Usage opened over another of the tab's pages (Account,
   // say), that page's heading. Other bots' tabs stay mounted out of view, so only a shown one counts.

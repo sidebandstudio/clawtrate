@@ -9,6 +9,7 @@ import {
   type CheckInDefaults,
   type CheckInJob,
   type CheckInSetting,
+  type CheckInsState,
 } from "@clawtrate/core";
 
 export type Choice = "off" | "daily" | "asneeded" | "every";
@@ -47,10 +48,36 @@ export function cadence(ms: number): string {
 const checksIn = (job: CheckInJob | undefined): job is CheckInJob & { everyMs: number } =>
   job !== undefined && job.enabled && job.everyMs !== null;
 
+/** General's "Check-ins" row: how many of the bots check in, once a read has landed. */
+export function checkInsCount(
+  checkIns: CheckInsState | undefined,
+  bots: ReadonlyArray<{ id: string }>,
+): string | null {
+  // "None" only when a read says so: nothing before one has landed, or after one failed.
+  if (!checkIns || checkIns.status !== "ready" || checkIns.model !== "heartbeat") return null;
+  // A bot in the list that the read didn't cover: no count, never a lower one or "None".
+  if (bots.some((bot) => !checkIns.readBotIds.includes(bot.id))) return null;
+  const count = bots.filter(
+    (bot) =>
+      checkIns.readBotIds.includes(bot.id) &&
+      checksIn(checkIns.jobs.find((job) => job.botId === bot.id)),
+  ).length;
+  return count === 0 ? "None" : count === 1 ? "1 bot" : `${count} bots`;
+}
+
 /** The short line at the right of a bot's name. */
 export function summary(job: CheckInJob | undefined): string {
   if (!checksIn(job)) return "No check-ins";
   return job.everyMs === DAY ? "Checks in daily" : `Checks in every ${cadence(job.everyMs)}`;
+}
+
+/**
+ * A bot's check-ins as its row's state: how often, or "Off"; "Off" for every bot while the
+ * gateway's scheduler is off, since nothing runs then.
+ */
+export function stateWords(job: CheckInJob | undefined, schedulerOff: boolean): string {
+  if (schedulerOff || !checksIn(job)) return "Off";
+  return job.everyMs === DAY ? "Daily" : `Every ${cadence(job.everyMs)}`;
 }
 
 /** The block's sentence. */

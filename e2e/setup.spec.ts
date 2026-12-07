@@ -376,10 +376,13 @@ test("F-494: the one-time code of a pairing reaches none of the app's output or 
 test("F-515: another version is named, offers Advanced, and runs nothing for the person", async () => {
   const launched = await launch({ scenario: "untested-version" });
   await thisComputer(launched.page).click();
-  await expect(launched.page.getByRole("status").filter({ hasText: "2026.9.37" })).toHaveText(
-    "OpenClaw 2026.9.37 isn't the version this Clawtrate is tested with (2026.10.6). Use Advanced to try connecting.",
-    { timeout: 60_000 },
-  );
+  // A plain line on the screen, and said with the screen's title in its polite announcement.
+  const line =
+    "OpenClaw 2026.9.37 isn't the version this Clawtrate is tested with (2026.10.6). Use Advanced to try connecting.";
+  await expect(launched.page.locator(".s-lede").filter({ hasText: "2026.9.37" })).toHaveText(line, {
+    timeout: 60_000,
+  });
+  await expect(launched.page.getByTestId("setup-announced")).toContainText(line);
   await expect(launched.page.getByRole("button", { name: "Connect" })).toHaveCount(0);
   await expect(launched.page.getByRole("button", { name: "Use Advanced" })).toBeVisible();
   expect(await asked(launched.app)).toEqual([]);
@@ -420,7 +423,82 @@ test("F-493: Advanced is the address-and-token form, and it still connects", asy
   await close(launched);
 });
 
-test("a gateway that is stopped is installed but not running, with nothing listening on its port", async () => {
+/** A gateway method on this file's instance, through the development tool's runner. */
+async function gatewayCall<T>(method: string, params: unknown): Promise<T> {
+  const result = await openInstance(SETUP).runner.run([
+    "gateway",
+    "call",
+    method,
+    "--params",
+    JSON.stringify(params),
+    "--json",
+  ]);
+  if (result.status !== 0)
+    throw new Error(`gateway call ${method} failed:\n${result.stdout}${result.stderr}`);
+  return parseJsonOutput<T>(result.stdout);
+}
+
+// Before F-602, which stops this file's instance. The app's page is the built renderer, loaded
+// from `file://` as a packaged app loads it: this is where the PDF reader's module worker must start.
+test("F-307: a PDF a bot hands over draws its pages in the app's own window, its reader started from the app's file:// page", async () => {
+  const launched = await launch();
+  const { page } = launched;
+  expect(new URL(page.url()).protocol).toBe("file:");
+  await page.getByRole("button", { name: "Advanced" }).click();
+  const connection = readDevConnection(openInstance(SETUP).connectionFile)!;
+  await page.getByPlaceholder("Gateway address").fill(connection.url);
+  await page.getByPlaceholder("Gateway token, for pairing").fill(connection.token);
+  await page.getByRole("button", { name: "Connect a gateway" }).click();
+  await expect(page.locator(".shell")).toBeVisible({ timeout: 60_000 });
+
+  // A task of Pip's own, opened here; then the scripted bot hands over its two-page PDF.
+  const key = `agent:pip:e2e-pdf-${RUN}`;
+  const task = `A PDF in the app ${RUN}`;
+  await gatewayCall("sessions.create", { key, agentId: "pip", label: task });
+  // Without the seed the bot may carry its id as its name: matched either way.
+  const row = page.getByTestId("bot-list").getByRole("button", { name: /^pip\b/i });
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+  const list = page.getByRole("list", { name: /^pip's tasks$/i });
+  const all = list.getByRole("button", { name: /^Show all/ });
+  if (await all.isVisible()) await all.click();
+  await list.getByTestId("task").filter({ hasText: task }).click();
+  await gatewayCall("chat.send", {
+    sessionKey: key,
+    message: "#attach",
+    idempotencyKey: `e2e-pdf-${RUN}`,
+  });
+  const open = page.getByRole("button", {
+    name: /^reviews-draft\.pdf, .*Open in the Work pane\.$/,
+  });
+  await expect(open).toBeVisible({ timeout: 90_000 });
+  await open.click();
+
+  // Drawn by the worker, not only listed: a reader that can't start says there's no preview.
+  const reader = page.getByTestId("artifact-reader");
+  await expect(reader).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
+  await expect(reader.locator(".pdf-page")).toHaveCount(2);
+  await expect(reader.getByTestId("pdf-page-input")).toHaveValue("1");
+  await expect(reader.locator(".pdf-page").first()).toHaveAttribute("aria-label", "Page 1 of 2");
+  await expect(reader.locator(".pdf-page[data-drawn]").first()).toBeVisible({ timeout: 30_000 });
+  // The first page's pixels carry its line of text: dark ink on the white page.
+  const inked = await reader
+    .locator(".pdf-canvas")
+    .first()
+    .evaluate((element) => {
+      const canvas = element as HTMLCanvasElement;
+      const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+      let dark = 0;
+      for (let at = 0; at < data.length; at += 4)
+        if (data[at]! < 128 && data[at + 3]! > 0) dark += 1;
+      return dark;
+    });
+  expect(inked).toBeGreaterThan(50);
+  await expect(reader.getByTestId("artifact-cannot")).toHaveCount(0);
+  await close(launched);
+});
+
+test("F-602: a gateway that is stopped is installed but not running, with nothing listening on its port", async () => {
   devGateway(SETUP, "stop");
   const launched = await launch();
   await thisComputer(launched.page).click();
@@ -431,6 +509,40 @@ test("a gateway that is stopped is installed but not running, with nothing liste
   await expect(facts.nth(0)).toHaveText("Installed program2026.10.6");
   await expect(facts.nth(1)).toHaveText("ServiceNo matching service reported");
   await expect(facts.nth(2)).toHaveText(/^PortNo gateway answered on port 19\d\d\d$/);
+  await expect(
+    launched.page.getByText("Clawtrate couldn't find a service it can start for this gateway."),
+  ).toBeVisible();
+  await expect(launched.page.getByRole("button", { name: "Look again" })).toBeVisible();
+  await expect(launched.page.getByRole("button", { name: "Start OpenClaw" })).toHaveCount(0);
   await expect(launched.page.getByRole("button", { name: "Connect" })).toHaveCount(0);
+  await close(launched);
+});
+
+test("F-501: a sandboxed app gets no installer: no install is offered, and the install command is refused before anything runs", async () => {
+  const launched = await launch({ scenario: "not-found" });
+  const { page } = launched;
+  await thisComputer(page).click();
+  await expect(
+    page.getByRole("heading", { name: "Clawtrate didn't find OpenClaw here" }),
+  ).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(page.getByRole("button", { name: "Set up OpenClaw here" })).toHaveCount(0);
+  // The page asks anyway, through the host's own bridge: refused, with no dialog and nothing run.
+  const answer = await page.evaluate(() =>
+    (
+      window as unknown as {
+        clawtrateHost: { send: (command: { type: string }) => Promise<unknown> };
+      }
+    ).clawtrateHost
+      .send({ type: "setupInstall" })
+      .then(
+        () => "ran",
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      ),
+  );
+  expect(answer).toMatch(/doesn't set OpenClaw up/);
+  expect(await asked(launched.app)).toEqual([]);
+  expect(launched.log()).not.toContain("[install]");
   await close(launched);
 });

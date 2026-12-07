@@ -27,6 +27,15 @@ const answers = (page: Page, action: "hold" | "release") =>
     action,
   );
 
+/** How many Stops the interface has asked the host for. */
+const stopsSent = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
+      ).clawtrateFixture.sent.filter((each) => each.type === "stopRun").length,
+  );
+
 /** Change the fixture's state from the test, as the host's next snapshot would. */
 async function setRun(page: Page, change: Record<string, unknown>) {
   await page.evaluate((patch) => {
@@ -1054,6 +1063,103 @@ test.describe("Stop", () => {
     await expect(announcer(page)).toHaveText("Stopped");
   });
 
+  test("F-097: Escape in the message field stops; an open / menu takes Escape first", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    const field = page.getByTestId("composer-input");
+    await field.click();
+    await page.keyboard.type("/");
+    await expect(page.getByRole("listbox")).toBeVisible();
+    await answers(page, "hold");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Stop Otto" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("status-phrase")).toHaveText("Stopping…");
+    await expect(page.getByRole("button", { name: "Stop Otto" })).toHaveCount(0);
+    await answers(page, "release");
+    await expect(announcer(page)).toHaveText("Stopped");
+  });
+
+  test("F-097: a held Escape that closes the / menu stops nothing as it repeats", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    await field(page).click();
+    await page.keyboard.type("/");
+    await expect(page.getByRole("listbox")).toBeVisible();
+    await page.keyboard.down("Escape");
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    // Held, the key's next keydowns are repeats.
+    await page.keyboard.down("Escape");
+    await page.keyboard.down("Escape");
+    await page.keyboard.up("Escape");
+    expect(await stopsSent(page)).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
+  test("F-097: Escape closes the How to send menu left open as Cmd/Ctrl+I comes back to the field, and the run goes on", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    await field(page).fill("Then send me a summary");
+    await page.getByRole("button", { name: "How to send: Steer" }).click();
+    const menu = page.getByRole("menu", { name: "How to send" });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+i");
+    await expect(field(page)).toBeFocused();
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    expect(await stopsSent(page)).toBe(0);
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
+  test("F-097: an Escape an input method took doesn't stop the run", async ({ page }) => {
+    await open(page, "run-working");
+    await field(page).click();
+    await field(page).evaluate((input) => {
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(event, "keyCode", { value: 229 });
+      input.dispatchEvent(event);
+    });
+    expect(await stopsSent(page)).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
+  test("F-097: after a stop, Up in the empty field brings back the last message; in a draft or an open menu it moves as before", async ({
+    page,
+  }) => {
+    await open(page, "run-stopped");
+    const field = page.getByTestId("composer-input");
+    const said = (await page.locator('.msg[data-role="user"]').last().innerText()).trim();
+    expect(said).not.toBe("");
+    await field.click();
+    await page.keyboard.press("ArrowUp");
+    await expect(field).toHaveValue(said);
+    // The caret is at the end, ready to edit.
+    expect(await field.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(said.length);
+    // In a draft, Up only moves the caret.
+    await field.fill("a draft");
+    await page.keyboard.press("ArrowUp");
+    await expect(field).toHaveValue("a draft");
+    // In an open menu, Up moves through its rows.
+    await field.fill("");
+    await page.keyboard.type("/");
+    await expect(page.getByRole("listbox")).toBeVisible();
+    await page.keyboard.press("ArrowUp");
+    await expect(field).toHaveValue("/");
+  });
+
   test("F-299: the stop note says how long the run took and that completed actions are not undone", async ({
     page,
   }) => {
@@ -1671,6 +1777,7 @@ test("F-467: Cmd/Ctrl+/ shows every keyboard shortcut; Escape closes the list an
     "⇧⌘↵",
     "⌘↵",
     "⌘.",
+    "Esc",
     "⌘J",
     "⌘I",
     "⌘L",
@@ -1749,7 +1856,7 @@ test.describe("access", () => {
     await expect(announcer(page)).toHaveText("You can now send, stop and answer");
   });
 
-  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for, with Request access", async ({
+  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for; Request access is the strip's", async ({
     page,
   }) => {
     await open(page, "read-wait");
@@ -1764,7 +1871,12 @@ test.describe("access", () => {
       return note.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING;
     });
     expect(order).toBeTruthy();
-    await note.getByRole("button", { name: "Request access" }).click();
+    // The note asks for nothing itself: the read-only strip under the chat carries Request access.
+    await expect(note.getByRole("button")).toHaveCount(0);
+    await page
+      .getByRole("region", { name: "Access" })
+      .getByRole("button", { name: "Request access" })
+      .click();
     await expect(page.getByRole("region", { name: "Access" })).toContainText(
       "Waiting for the gateway's owner.",
     );
@@ -1829,7 +1941,7 @@ test.describe("errors and resync", () => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await open(page, "run-failed");
     const card = page.getByTestId("turn-error");
-    const raw = card.getByRole("button", { name: "Raw" });
+    const raw = card.getByRole("button", { name: "Details" });
     await expect(raw).toHaveAttribute("aria-expanded", "false");
     await raw.click();
     await expect(raw).toHaveAttribute("aria-expanded", "true");
@@ -1837,7 +1949,7 @@ test.describe("errors and resync", () => {
     expect(shown).toBe("b3f0c2a1-4d5e-4f60-8a71-92c3d4e5f607");
     // Raw is read when it is opened, and labelled as exactly what it holds.
     await expect(card.getByTestId("turn-error-raw")).toContainText(
-      "The chat event that ended the turn, as received",
+      "The chat event that ended the turn",
     );
     await expect(card.getByTestId("run-raw")).toContainText('"errorKind": "provider"');
     await page.evaluate(() => navigator.clipboard.writeText("something else"));
@@ -1867,7 +1979,7 @@ test.describe("errors and resync", () => {
     await expect(page.getByTestId("card-announcer")).toHaveText(
       "Couldn't copy. The text is selected.",
     );
-    await expect(card.getByRole("button", { name: "Raw" })).toHaveAttribute(
+    await expect(card.getByRole("button", { name: "Details" })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
@@ -2281,4 +2393,398 @@ test.describe("the phone", () => {
     expect(sizes.length).toBeGreaterThan(4);
     expect(sizes.filter((each) => each.width < 44 || each.height < 44)).toEqual([]);
   });
+});
+
+test("F-480 #988: an unknown reason is behind Details", async ({ page }) => {
+  await open(page, "not-run-other");
+  const card = page.getByTestId("turn-error");
+  const raw = "The session is being moved to another machine. Try again in a minute.";
+  await expect(card.getByText(raw, { exact: true })).toHaveCount(0);
+  await expect(card.locator(".turn-error-actions button").nth(0)).toHaveText("Try again");
+  await card.getByRole("button", { name: "Details" }).click();
+  await expect(card.getByText(raw, { exact: true })).toBeVisible();
+});
+
+test("F-480 #988: Try again sends the message again, shown once and with no card while it goes", async ({
+  page,
+}) => {
+  await open(page, "not-run-other");
+  const card = page.getByTestId("turn-error");
+  const mine = page.locator('.msg[data-role="user"]');
+  const before = await mine.count();
+  await card.getByRole("button", { name: "Try again" }).click();
+  await expect(card).toHaveCount(0);
+  await expect(mine).toHaveCount(before);
+});
+
+test("F-480 #988: Try again on a reply goes as the same reply", async ({ page }) => {
+  await open(page, "not-run-other");
+  type Fixture = {
+    clawtrateFixture: {
+      setState: (update: (state: ClawtrateState) => ClawtrateState) => void;
+      getState: () => ClawtrateState;
+    };
+  };
+  await page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+      const key = "agent:otto:disk-space";
+      const transcript = state.transcripts[key]!;
+      return {
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [key]: {
+            ...transcript,
+            outbox: transcript.outbox.map((each) => ({ ...each, replyToId: "msg-parent" })),
+          },
+        },
+      };
+    }),
+  );
+  const card = page.getByTestId("turn-error");
+  await card.getByRole("button", { name: "Try again" }).click();
+  const retried = await page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture
+      .getState()
+      .transcripts["agent:otto:disk-space"]!.outbox.filter((each) => each.id.startsWith("retry_"))
+      .map((each) => each.replyToId ?? null),
+  );
+  expect(retried).toEqual(["msg-parent"]);
+});
+
+test("F-480 #988: Try again comes back once its queued retry is cancelled", async ({ page }) => {
+  await open(page, "not-run-other");
+  const card = page.getByTestId("turn-error");
+  const again = card.getByRole("button", { name: "Try again" });
+  await again.click();
+  await expect(card).toHaveCount(0);
+  // The retry is cancelled before it left this device: nothing is on its way.
+  await page.evaluate(() =>
+    (
+      window as unknown as {
+        clawtrateFixture: { setState: (update: (state: ClawtrateState) => ClawtrateState) => void };
+      }
+    ).clawtrateFixture.setState((state) => {
+      const key = "agent:otto:disk-space";
+      const transcript = state.transcripts[key]!;
+      const sent = transcript.outbox.filter((each) => each.status === "sending").map((m) => m.id);
+      return {
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [key]: {
+            ...transcript,
+            outbox: transcript.outbox.map((each) =>
+              sent.includes(each.id) ? { ...each, status: "cancelled" as const } : each,
+            ),
+            runs: transcript.runs.map((run) =>
+              sent.includes(run.id) ? { ...run, state: "cancelled" as const } : run,
+            ),
+          },
+        },
+      };
+    }),
+  );
+  await expect(again).toBeEnabled();
+  // Pressed again, a new attempt starts under the same key.
+  await again.click();
+  await expect(card).toHaveCount(0);
+});
+
+test("F-480 #988: the card says its retry and setting belong to the previous gateway", async ({
+  page,
+}) => {
+  await open(page, "not-run-computer-use-off");
+  const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+  await expect(card.getByRole("button", { name: "Put back" })).toBeVisible();
+  await page.evaluate(() => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: {
+          setState: (update: (state: ClawtrateState) => ClawtrateState) => void;
+        };
+      }
+    ).clawtrateFixture;
+    fixture.setState(({ computerUseUndo: _, ...state }) => {
+      const key = "agent:otto:disk-space";
+      const transcript = state.transcripts[key]!;
+      return {
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [key]: {
+            ...transcript,
+            runs: transcript.runs.map((run) =>
+              run.id === "run-live"
+                ? {
+                    ...run,
+                    retryFiles: "gone",
+                    retryGatewayChanged: true,
+                    computerUseGatewayChanged: true,
+                  }
+                : run,
+            ),
+          },
+        },
+      };
+    });
+  });
+  await expect(
+    card.getByText(
+      "This message went to a different gateway. Its files are no longer available to retry.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    card.getByText("The Computer Use setting belongs to the previous gateway.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    card.getByRole("button", { name: /Try again|Put back|Turn off Computer Use/ }),
+  ).toHaveCount(0);
+});
+
+test("F-075 #1175: a failed turn whose gateway was replaced says so, and offers no Try again", async ({
+  page,
+}) => {
+  await open(page, "run-failed");
+  const card = page.getByTestId("turn-error");
+  await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+  await setRun(page, { retryGatewayChanged: true });
+  await expect(
+    card.getByText("This message went to a different gateway, so it can't be retried here.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(card.getByRole("button", { name: "Try again" })).toHaveCount(0);
+});
+
+test("F-480 #988: Put back leaves at its expiry, and a read-back after a lost reply offers none", async ({
+  page,
+}) => {
+  await open(page, "not-run-computer-use-off");
+  const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+  const putBack = card.getByRole("button", { name: "Put back" });
+  await expect(putBack).toBeVisible();
+  type Fixture = {
+    clawtrateFixture: { setState: (update: (state: ClawtrateState) => ClawtrateState) => void };
+  };
+  // The host refuses Put back after its week; the card stops offering it then too. The fixture's
+  // clock is fixed, so it moves past the expiry before the card's timer reads it.
+  const now = await page.evaluate(() => Date.now());
+  await page.evaluate(
+    (expiresAt) =>
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+        ...state,
+        computerUseUndo: { ...state.computerUseUndo!, expiresAt },
+      })),
+    now + 1500,
+  );
+  await page.clock.setFixedTime(now + 60_000);
+  await expect(putBack).toHaveCount(0);
+  // Past its week, a new change is the way back.
+  await expect(card.getByRole("button", { name: "Turn it back on" })).toBeVisible();
+  // A disable whose reply was lost, read back as off: what is true, and no Put back.
+  await page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.setState(({ computerUseUndo: _, ...state }) => {
+      const key = "agent:otto:disk-space";
+      const transcript = state.transcripts[key]!;
+      return {
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [key]: {
+            ...transcript,
+            runs: transcript.runs.map((run) =>
+              run.id === "run-live" ? { ...run, computerUseReadback: "already-off" as const } : run,
+            ),
+          },
+        },
+      };
+    }),
+  );
+  await expect(
+    card.getByText("The Computer Use startup check is off on this gateway.", { exact: true }),
+  ).toBeVisible();
+  await expect(card.getByRole("button", { name: /Put back|Turn off Computer Use/ })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+test("F-480 #988: with no receipt, Turn it back on is a new change that turns the check on", async ({
+  page,
+}) => {
+  await open(page, "not-run-computer-use-unreceipted");
+  const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+  await expect(
+    card.getByText("The Computer Use startup check is off on this gateway.", { exact: true }),
+  ).toBeVisible();
+  await expect(card.getByRole("button", { name: "Put back" })).toHaveCount(0);
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      sent: unknown[];
+      clawtrateFixture: { invoke: (command: { type: string }) => unknown };
+    };
+    w.sent = [];
+    const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+    w.clawtrateFixture.invoke = (command) => (w.sent.push(command), invoke(command));
+  });
+  const turnOn = card.getByRole("button", { name: "Turn it back on" });
+  await turnOn.press("Enter");
+  await expect(
+    card.getByText("The Computer Use startup check is back on.", { exact: true }),
+  ).toBeVisible();
+  const sent = await page.evaluate(() => (window as unknown as { sent: unknown[] }).sent);
+  expect(sent).toEqual([
+    expect.objectContaining({ type: "changeNotRunComputerUse", restore: false, turnOn: true }),
+  ]);
+  await expect(turnOn).toHaveCount(0);
+  const turnOff = card.getByRole("button", { name: "Turn off Computer Use on this gateway" });
+  await expect(turnOff).toBeFocused();
+});
+
+test("F-480 #988: after Put back's week, Turn it back on turns the check on and the card says so", async ({
+  page,
+}) => {
+  await open(page, "not-run-computer-use-off");
+  const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+  await expect(card.getByRole("button", { name: "Put back" })).toBeVisible();
+  type Fixture = {
+    clawtrateFixture: { setState: (update: (state: ClawtrateState) => ClawtrateState) => void };
+  };
+  const now = await page.evaluate(() => Date.now());
+  await page.evaluate(
+    (expiresAt) =>
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+        ...state,
+        computerUseUndo: { ...state.computerUseUndo!, expiresAt },
+      })),
+    now + 1500,
+  );
+  await page.clock.setFixedTime(now + 60_000);
+  const turnOn = card.getByRole("button", { name: "Turn it back on" });
+  await turnOn.click();
+  await expect(
+    card.getByText("The Computer Use startup check is back on.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    card.getByText("The Computer Use startup check is off on this gateway.", { exact: true }),
+  ).toHaveCount(0);
+  await expect(turnOn).toHaveCount(0);
+});
+
+test("F-480 #988: a message held for its files' gateway says why, and Send goes only where the files can", async ({
+  page,
+}) => {
+  await open(page, "not-sent-another-gateway");
+  const kept = page.getByTestId("shelf-row");
+  await expect(kept).toContainText(
+    "Not sent It was written for another gateway, so its files stay on this device. Send it once you're connected to that gateway again.",
+  );
+  await expect(kept.getByRole("button", { name: "Send" })).toBeVisible();
+  await expect(kept.getByRole("button", { name: "Remove" })).toBeVisible();
+  await open(page, "not-sent-files-unavailable");
+  const gone = page.getByTestId("shelf-row");
+  await expect(gone).toContainText(
+    "Not sent Clawtrate couldn't tell which gateway its files were for, so it didn't send them. To send it, attach them to a new message.",
+  );
+  // Its files are gone: Send could only fail.
+  await expect(gone.getByRole("button", { name: "Send" })).toHaveCount(0);
+  await expect(gone.getByRole("button", { name: "Remove" })).toBeVisible();
+});
+
+test("F-480 #988: a Turn it back on the gateway refuses leaves the card off and says so", async ({
+  page,
+}) => {
+  await open(page, "not-run-computer-use-unreceipted");
+  const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+  await page.evaluate(() => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { invoke: (command: { type: string; turnOn?: boolean }) => unknown };
+      }
+    ).clawtrateFixture;
+    const invoke = fixture.invoke.bind(fixture);
+    fixture.invoke = (command) =>
+      command.type === "changeNotRunComputerUse" && command.turnOn
+        ? Promise.resolve("refused")
+        : invoke(command);
+  });
+  const turnOn = card.getByRole("button", { name: "Turn it back on" });
+  await turnOn.click();
+  await expect(
+    card.getByText("The gateway refused the Computer Use change.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    card.getByText("The Computer Use startup check is off on this gateway.", { exact: true }),
+  ).toBeVisible();
+  await expect(turnOn).toBeVisible();
+  await expect(card.getByRole("button", { name: /Turn off Computer Use/ })).toHaveCount(0);
+});
+
+test("F-480 #988: below admin, the card says where the check can be turned back on", async ({
+  page,
+}) => {
+  await open(page, "not-run-computer-use-unreceipted-access");
+  const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+  await expect(
+    card.getByText("A device with full control of the gateway can turn it back on.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(card.getByRole("button", { name: /Turn it back on|Put back/ })).toHaveCount(0);
+});
+
+test("F-480 #988: a Put back the gateway refuses says so, and Put back stays", async ({ page }) => {
+  await open(page, "not-run-computer-use-off");
+  const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+  const putBack = card.getByRole("button", { name: "Put back" });
+  await expect(putBack).toBeVisible();
+  // The host answers `refused` and keeps the undo, as it does for CONFLICT or FORBIDDEN.
+  await page.evaluate(() => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { invoke: (command: { type: string; restore?: boolean }) => unknown };
+      }
+    ).clawtrateFixture;
+    const invoke = fixture.invoke.bind(fixture);
+    fixture.invoke = (command) =>
+      command.type === "changeNotRunComputerUse" && command.restore
+        ? Promise.resolve("refused")
+        : invoke(command);
+  });
+  await putBack.click();
+  await expect(
+    card.getByText("The gateway refused the Computer Use change.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    card.getByText("The Computer Use startup check is off on this gateway.", { exact: true }),
+  ).toBeVisible();
+  await expect(putBack).toBeVisible();
+});
+
+test("F-480 #988: after a repeated Computer Use timeout the card can turn it off and put it back", async ({
+  page,
+}) => {
+  await open(page, "not-run-computer-use-repeat");
+  const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+  await expect(card).toContainText(
+    "This happened on the previous attempt too. Sending again is unlikely to help.",
+  );
+  await expect(
+    card.getByText(
+      "This skips the Computer Use check at startup and automatic installation. Native tools set up separately can still work.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  const actions = card.locator(".turn-error-actions button");
+  await expect(actions.nth(0)).toHaveText("Turn off Computer Use on this gateway");
+  await expect(actions.nth(1)).toHaveText("Try again");
+  await actions.nth(0).press("Enter");
+  await expect(
+    card.getByText("The Computer Use startup check is off on this gateway.", { exact: true }),
+  ).toBeVisible();
+  await expect(actions.nth(0)).toHaveText("Try again");
+  await expect(actions.nth(0)).toBeFocused();
+  await card.getByRole("button", { name: "Put back" }).press("Enter");
+  await expect(card.getByText("The previous Computer Use setting is back.")).toBeVisible();
+  await expect(actions.nth(0)).toBeFocused();
 });

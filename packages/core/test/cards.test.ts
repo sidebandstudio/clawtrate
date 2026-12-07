@@ -92,12 +92,16 @@ function sendResult(
 const OPTIONS: CardOptions = {};
 const select = (activity: TaskActivity, extra: Partial<CardInput> = {}, options = OPTIONS) =>
   selectMessageCards({ runs: activity.runs, approvals: activity.approvals, ...extra }, options);
-const linked = (state: LinkedRun["state"]): Record<string, LinkedRun> => ({
+const linked = (
+  state: LinkedRun["state"],
+  hasAnswer = state === "completed",
+): Record<string, LinkedRun> => ({
   "run-r": {
     id: "run-r",
     sessionKey: "agent:atlas:main",
     state,
     outcomeKnown: true,
+    hasAnswer,
     startedAt: 1,
     endedAt: null,
   },
@@ -425,6 +429,25 @@ describe("Messaged cards (F-119, F-122, F-123, F-309)", () => {
     expect(cards.incoming).toEqual(incoming);
   });
 
+  it("names the run an incoming message started, whether or not its row names that run (F-120)", () => {
+    const row = (meta: Record<string, unknown>) => ({
+      role: "assistant",
+      content: "Could you look over the plan?",
+      provenance: { kind: "inter_session", sourceSessionKey: "agent:atlas:main" },
+      __openclaw: { id: "m1", seq: 1, idempotencyKey: "run-2:user", ...meta },
+    });
+    // OpenClaw 2026.10.6 names no run on the row; 2026.11.10 names the one it started.
+    expect(interSessionMessages([row({})])[0]).toMatchObject({ itemId: "m1:0", runId: "run-2" });
+    expect(interSessionMessages([row({ runId: "run-2" })])[0]).toMatchObject({
+      itemId: "m1:0",
+      runId: "run-2",
+    });
+    // A row of another run is no run's start.
+    expect(interSessionMessages([row({ runId: "run-3" })])[0]).not.toHaveProperty("runId");
+    // Nor is a key that names no run.
+    expect(interSessionMessages([row({ idempotencyKey: ":user" })])[0]).not.toHaveProperty("runId");
+  });
+
   it("moves only forward: a late send result never turns Working or Replied back (F-435)", () => {
     const accepted = sendResult(startSend(), {
       runId: "run-r",
@@ -437,6 +460,19 @@ describe("Messaged cards (F-119, F-122, F-123, F-309)", () => {
     expect(select(accepted, {}, { ...OPTIONS, previous: working }).botMessages[0]!.state).toBe(
       "working",
     );
+    // A completed recipient run that has since left linkedRuns keeps the outcome Finished reads (#732).
+    const finished = select(accepted, { linkedRuns: linked("completed", true) });
+    expect(select(accepted, {}, { ...OPTIONS, previous: finished }).botMessages[0]).toMatchObject({
+      state: "no-reply-yet",
+      recipientRunState: "completed",
+      recipientRunHasAnswer: true,
+    });
+    const silent = select(accepted, { linkedRuns: linked("completed", false) });
+    expect(select(accepted, {}, { ...OPTIONS, previous: silent }).botMessages[0]).toMatchObject({
+      state: "no-reply-yet",
+      recipientRunState: "completed",
+      recipientRunHasAnswer: false,
+    });
     expect(advanceBotMessageState("replied", "working")).toBe("replied");
     expect(advanceBotMessageState("no-reply-yet", "replied")).toBe("replied");
     expect(advanceBotMessageState("working", "recipient-waiting")).toBe("recipient-waiting");

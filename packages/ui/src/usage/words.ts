@@ -5,13 +5,14 @@ import {
   BUDGET_UNCONFIRMED,
   budgetPercent,
   currentCount,
-  rangeFor,
+  limitName,
   SESSIONS_LIMIT,
   type Budget,
   type BudgetCount,
   type BudgetInput,
   type BudgetPeriod,
   type DateRange,
+  type LimitWindow,
   type TaskContext,
   type UsageCost,
   type UsageFigure,
@@ -24,6 +25,10 @@ import { clock } from "../bots/words.ts";
 
 /** A count in full: 1,640,000. */
 export const full = (n: number): string => n.toLocaleString("en-US");
+
+/** A count in a row's one grey line: 1.64M from a million, else in full (562,000). */
+export const short = (n: number): string =>
+  n >= 1_000_000 ? `${Number((n / 1_000_000).toFixed(2))}M` : full(n);
 
 /** The device's own time zone: the person's, for periods and new budgets. */
 export function deviceTimeZone(): string {
@@ -50,33 +55,78 @@ export function asOf(at: number | null): string {
   return at === null ? "at a time the gateway didn't give" : `as of ${clock(at)}`;
 }
 
+/** The text and bar for one provider window. Colour follows the rounded number on screen. */
+export function limitWords(provider: string, window: LimitWindow, updatedAt: number | null) {
+  const percent = Math.round(window.usedPercent);
+  const when = updatedAt === null ? "" : asOf(updatedAt);
+  // In the app's words, never the gateway's label ("168h" is weekly).
+  const name = limitName(window.label);
+  const share = `${percent}% used`;
+  const day = window.resetAt
+    ? new Date(window.resetAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })
+    : null;
+  return {
+    // The gateway's time is said once, by the group's heading; a screen reader hears it on each.
+    heading: `${provider} · ${name.title}`,
+    share,
+    // The share alone, the figure the card shows large; "used" follows it.
+    percent: `${percent}%`,
+    // Inside a sentence, as the phone's spoken label has it: "…, resets Nov 17."
+    reset: day ? `resets ${day}` : null,
+    // By itself, the card's grey line: a sentence like every other.
+    resetLine: day ? `Resets ${day}.` : null,
+    width: Math.min(100, window.usedPercent),
+    tone: meterTone(percent, 100),
+    spoken: `${provider}'s ${name.word ? `${name.word} ` : ""}limit: ${share}${when ? `, ${when}` : ""}`,
+  };
+}
+
+/**
+ * The note above the composer for a provider's limit near or at its end, in the app's words ("its
+ * weekly limit", "its Opus limit", or "its limit" for one the gateway didn't name).
+ */
+export function limitNoteWords(
+  provider: string,
+  window: Pick<LimitWindow, "label" | "usedPercent">,
+  at: string,
+  resetDay: string | null,
+): string {
+  const word = limitName(window.label).word;
+  const limit = word ? `its ${word} limit` : "its limit";
+  return window.usedPercent >= 100
+    ? `${provider} reports ${limit} reached, ${at}.${resetDay ? ` It resets ${resetDay}.` : ""}`
+    : `${provider} reports ${Math.round(window.usedPercent)}% of ${limit} used, ${at}. It doesn't say which of your ${provider} accounts.`;
+}
+
+export const LIMITS_LOADING = "Reading the providers' limits…";
+export const LIMITS_ERROR = "Couldn't read the providers' limits from the gateway.";
+export const limitsNone = (updatedAt: number | null) =>
+  `No limits reported${updatedAt === null ? "" : `, ${asOf(updatedAt)}`}.`;
+export const silentLimit = (provider: string, error: string | null) =>
+  `${provider}: no limits reported${error ? ` (${error})` : ""}.`;
+export const USAGE_COUNTING = "Some of the gateway's records are still being counted.";
+export const USAGE_LOADING = "Loading usage";
+export const botUsageLoading = (name: string) => `Loading ${name}'s usage`;
+export const botUsageError = (name: string) => `Couldn't load ${name}'s usage`;
+export const TOKEN_PARTS = [
+  ["input", "Input"],
+  ["output", "Output"],
+  ["cacheRead", "Cache read"],
+  ["cacheWrite", "Cache write"],
+] as const;
+export const usageError = (error: string) => `Couldn't load usage: ${error}`;
+
+export function stillCounted(report: UsageReport): boolean {
+  return (
+    report.figure.counting ||
+    report.detailCounting ||
+    (report.bots ?? []).some((each) => each.figure?.counting === true)
+  );
+}
+
 /** A time zone in words: "your time" when it is the device's, its name otherwise. */
 export const zoneWords = (timeZone: string): string =>
   timeZone === deviceTimeZone() ? "your time" : timeZone;
-
-/** When a budget's period starts again, in its own time zone. */
-export function resetWords(budget: Budget): string {
-  const where = zoneWords(budget.timeZone);
-  return budget.period === "daily"
-    ? `Resets at 00:00, ${where}.`
-    : `Resets Monday at 00:00, ${where}.`;
-}
-
-const dayWords = (date: string) =>
-  new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-
-/** The days a figure covers and the time zone they are counted in: "Nov 16 to Nov 19, your time". */
-export function rangeWords(range: DateRange): string {
-  const days =
-    range.startDate === range.endDate
-      ? dayWords(range.startDate)
-      : `${dayWords(range.startDate)} to ${dayWords(range.endDate)}`;
-  return `${days}, ${zoneWords(range.timeZone)}`;
-}
 
 /**
  * Whether a report is for this bot (or every bot), this period and exactly these days, in this
@@ -103,22 +153,6 @@ export function refreshFailed(error: string, report: UsageReport): string {
   return `Couldn't read these again: ${said} Shown: the figures ${asOf(report.figure.asOf)}.`;
 }
 
-/** A report's period in words: "this week (Nov 16 to Nov 19, your time)". */
-export function reportWindow(period: UsagePeriod, range: DateRange): string {
-  const name = period === "today" ? "today" : period === "week" ? "this week" : "the last 30 days";
-  return `${name} (${rangeWords(range)})`;
-}
-
-/**
- * What a budget counts, over its own days and in its own time zone, which may
- * be another period or zone than the figures shown with it.
- */
-export function budgetWindow(budget: Budget, count: BudgetCount | null, now: number): string {
-  const range = count?.range ?? rangeFor(budget.period, now, budget.timeZone);
-  const at = count && count.used !== null ? `, ${asOf(count.asOf)}` : "";
-  return `Counts the total the gateway reports ${periodWord(budget.period)} (${rangeWords(range)}): input, output and cache${at}.`;
-}
-
 /**
  * The budget a form saves. A budget keeps the time zone it was set in, so
  * changing it from a device elsewhere never moves its days; a new one counts
@@ -135,6 +169,11 @@ export function budgetInput(
 
 /** " so far" after a figure the gateway is still counting. */
 const soFar = (counting: boolean) => (counting ? " so far" : "");
+
+/** The tokens as the Tokens tile's figure: the number, and whether it is still counting. */
+export function tokensFigure(figure: UsageFigure): string {
+  return `${full(figure.tokens.total)}${soFar(figure.counting)}`;
+}
 
 /** A figure's total: "1,800 tokens", or "1,800 tokens so far" while the gateway is still counting. */
 export function tokensText(figure: UsageFigure): string {
@@ -172,17 +211,16 @@ export function costShort(cost: UsageCost, counting = false): string {
 
 const records = (n: number) => (n === 1 ? "1 usage record has" : `${full(n)} usage records have`);
 
-/** What the cost is, said under it. */
-export function costHint(cost: UsageCost, at: number | null, counting = false): string {
+/** What a cost is short of, said under it: nothing for a full estimate. */
+export function costHint(cost: UsageCost, at: number | null, counting = false): string | null {
   const when = counting ? "while the gateway is still counting" : asOf(at);
   if (cost.status === "unavailable")
     return cost.unpriced === 0
       ? `Cost unavailable: the gateway's answer gave no cost, ${when}.`
       : `Cost unavailable: the gateway has no price configured for what was used, ${when}.`;
-  const base = `The gateway's estimate${soFar(counting)} from its configured prices, in US dollars, ${when}.`;
   return cost.status === "partial"
-    ? `${base} Partial: ${records(cost.unpriced)} no price configured.`
-    : base;
+    ? `Partial: ${records(cost.unpriced)} no price configured.`
+    : null;
 }
 
 /** A bar: its name, its tokens (null when they couldn't be read), and what they are short of. */
@@ -192,21 +230,42 @@ export type BarRow = {
   name: string;
   tokens: number | null;
   note?: string;
+  /** When its figure is from: shown on its row only when it isn't the group's. */
+  age?: string;
 };
+
+/** A bar's width, relative to the largest figure shown in the same group. */
+export function barRows(rows: readonly BarRow[]) {
+  const max = Math.max(1, ...rows.map((row) => row.tokens ?? 0));
+  return rows.map((row) => ({
+    ...row,
+    width: row.tokens === null ? null : (row.tokens / max) * 100,
+  }));
+}
 
 /** A bar's figure in words: "1,800 tokens", "1,800 tokens so far", or "Unavailable". */
 export function barText(row: BarRow): string {
-  return row.tokens === null ? "Unavailable" : `${full(row.tokens)} tokens${row.note ?? ""}`;
+  return row.tokens === null
+    ? "Unavailable"
+    : `${full(row.tokens)} tokens${row.note ?? ""}${row.age ? `, ${row.age}` : ""}`;
 }
 
-/** Every bot's bar, each its own figure: "Unavailable" when its read failed, never a zero. */
+/**
+ * Every bot's bar, each its own figure: "Unavailable" when its read failed, never a zero. The
+ * largest first; a bot with nothing, or no figure, after the rest.
+ */
 export function botBars(report: UsageReport, nameOf: (botId: string) => string): BarRow[] {
-  return (report.bots ?? []).map((each) => ({
-    id: each.botId,
-    name: nameOf(each.botId),
-    tokens: each.figure ? each.figure.tokens.total : null,
-    note: each.figure ? `${soFar(each.figure.counting)}, ${figureAge(each.figure)}` : "",
-  }));
+  const tokens = (each: NonNullable<UsageReport["bots"]>[number]) => each.figure?.tokens.total ?? 0;
+  // A stable sort: bots with the same figure keep the gateway's order between reads.
+  return [...(report.bots ?? [])]
+    .sort((a, b) => tokens(b) - tokens(a))
+    .map((each) => ({
+      id: each.botId,
+      name: nameOf(each.botId),
+      tokens: each.figure ? each.figure.tokens.total : null,
+      note: each.figure ? soFar(each.figure.counting) : "",
+      ...(each.figure ? { age: figureAge(each.figure) } : {}),
+    }));
 }
 
 const SOURCE_NAMES: Array<[keyof Omit<UsageSources, "partial">, string]> = [
@@ -248,9 +307,13 @@ export function contextValue(context: TaskContext): string {
   return `${context.fresh ? "" : "about "}${full(context.used)} tokens in the latest prompt, of the model's ${full(context.window)}`;
 }
 
+export const BREAKDOWN_UNAVAILABLE =
+  "Breakdown unavailable: what fills it, history, memory or tools, isn't reported.";
+
 /** Said under the context. */
 export const CONTEXT_HINT =
-  "The latest prompt the gateway reported for this task, against the model's context window; a reply's output isn't part of it. Breakdown unavailable: what fills it, history, memory or tools, isn't reported.";
+  "The latest prompt the gateway reported for this task, against the model's context window; a reply's output isn't part of it. " +
+  BREAKDOWN_UNAVAILABLE;
 
 /** While the host is busy reading other usage: the page waits, it hasn't failed. */
 export const USAGE_WAITING =
@@ -266,6 +329,25 @@ export function botsLeftOut(cut: readonly string[] | undefined): number {
     if (match) return Number(match[1]);
   }
   return 0;
+}
+
+/**
+ * The bot's Usage row, one grey line (the product desk's design): the budget when there is one,
+ * "1.64M of 2.5M tokens this week", else the week's use, "562,000 tokens this week". The cost
+ * and the time are on the Usage page.
+ */
+export function usageRowLine(
+  own: { budget: Budget; count: BudgetCount | null } | null,
+  week: UsageFigure | null,
+): string | null {
+  if (own) {
+    const used = own.count?.used ?? null;
+    const of = `${short(own.budget.tokens)} tokens ${periodWord(own.budget.period)}`;
+    return used === null
+      ? `${of}, ${own.count?.error ? "count unavailable" : "not counted yet"}`
+      : `${short(used)} of ${of}${own.count?.counting ? " so far" : ""}`;
+  }
+  return week ? `${short(week.tokens.total)} tokens this week${soFar(week.counting)}` : null;
 }
 
 /** A bot's or every bot's figure in a row's value: its total, its cost and when it is from. */
@@ -291,6 +373,16 @@ export function budgetLine(budget: Budget, count: BudgetCount | null): string {
   return used === null
     ? `${full(budget.tokens)} tokens ${periodWord(budget.period)}, ${count?.error ? "count unavailable" : "not counted yet"}`
     : `${full(used)} of ${full(budget.tokens)} tokens ${periodWord(budget.period)}${count?.counting ? " so far" : ""}${count?.partial ? ", partial" : ""}${count?.error ? ", refresh failed" : ""}`;
+}
+
+/**
+ * The bot page's budget meter: its line; after a failed recount, when the count it kept is
+ * from; and the budget's time zone when it isn't this device's, as the Settings row says it.
+ */
+export function budgetMeterLine(budget: Budget, count: BudgetCount | null): string {
+  const kept = count?.error && count.used !== null ? `, ${asOf(count.asOf)}` : "";
+  const zone = budget.timeZone === deviceTimeZone() ? "" : ` · ${zoneWords(budget.timeZone)}`;
+  return `${budgetLine(budget, count)}${kept}${zone}`;
 }
 
 /** What a partial count is short of. */
@@ -330,11 +422,6 @@ export function stillClosed(
 export function budgetFailure(op: "set" | "remove", message: string): string {
   if (message.startsWith(BUDGET_UNCONFIRMED)) return message;
   return `Couldn't ${op === "set" ? "save" : "remove"} the budget: ${message}`;
-}
-
-/** What a budget is, said under its meter. */
-export function warningWords(name: string): string {
-  return `A warning: at 80% a line in ${name}'s task, at 100% a note above the composer. Runs continue when it appears: nothing stops ${name} at the limit, here or in other apps, channels or routines.`;
 }
 
 /** A meter's tone: a warning's from 80 percent, at 100 percent and past it too, never a stop's. */

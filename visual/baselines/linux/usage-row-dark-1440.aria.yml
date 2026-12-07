@@ -30,14 +30,15 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Hide work panel" [pressed]
@@ -107,8 +108,10 @@
   - button "Send" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
+  - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
     - tab "Details"
@@ -116,18 +119,25 @@
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition: Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
     - 'button "Account: OpenAI openai:work, Locked. Open."': Account OpenAI openai:work Locked
     - 'button "Model: gpt-5.5" [disabled]': Model gpt-5.5
     - 'button "Effort: Medium" [disabled]': Effort Medium
     - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
-    - heading "Memory" [level=3]
+    - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
+    - switch "Fast mode" [disabled]
     - button "Memory"
-    - heading "Usage" [level=3]
-    - 'button "Usage: Budget 1,640,000 of 2,500,000 tokens this week · This week: 1,640,000 tokens · about $3.29, as of 5:39 PM. Open."': "Usage Budget 1,640,000 of 2,500,000 tokens this week · This week: 1,640,000 tokens · about $3.29, as of 5:39 PM"
+    - 'button "Usage: 1.64M of 2.5M tokens this week. Open."': Usage 1.64M of 2.5M tokens this week
     - heading "Runs on" [level=3]
     - 'button "Where Otto runs: Command setting: media-box. Open."': "Where Otto runs Command setting: media-box"
     - heading "Manage" [level=3]
+    - button "Duplicate…" [disabled]
+    - button "About Duplicate"
+    - button "Export…"
     - button "Delete bot…"
     - region "Access":
       - text: Admin access needed. Changing Otto's settings needs admin access.

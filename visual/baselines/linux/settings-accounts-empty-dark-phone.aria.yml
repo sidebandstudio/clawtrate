@@ -4,10 +4,12 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Accounts" [level=3]
-    - paragraph: Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate never sees a password or keeps a sign-in.
     - heading "No accounts yet" [level=4]
     - paragraph: Connect a subscription you already have, and choose it when you create a bot.
     - button "Connect an account"
+    - button "Your Claude plan. Runs Claude Code on the computer that runs your gateway. Open.": Your Claude plan Runs Claude Code on the computer that runs your gateway.
+    - heading "New bots" [level=4]
+    - button "Default model gpt-5.5, OpenAI": Default model A new bot starts on this unless you choose another. gpt-5.5, OpenAI
   - status
 - region "Conversation":
   - button "Back to bots"

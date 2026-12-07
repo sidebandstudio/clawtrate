@@ -1,0 +1,46 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - textbox "Rename Pip": Pip
+      - button "Hide Pip's tasks"
+      - list "Pip's tasks":
+        - listitem:
+          - button "Plan the week, unread": Plan the week
+        - listitem:
+          - button "Trip to the coast in March, last run failed": Trip to the coast in March
+        - listitem:
+          - button "Birthday dinner"
+        - listitem:
+          - button "Reading list for the spring"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Pip. Show details.": Pip
+  - button "Show work panel"
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Pip anything, or to put work in a task.
+  - button "Attach files"
+  - textbox "Message Pip"
+  - button "Send" [disabled]
+  - status
+- status

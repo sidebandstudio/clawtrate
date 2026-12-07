@@ -25,14 +25,15 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Hide work panel" [pressed]
@@ -101,8 +102,10 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
+  - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
     - tab "Details"
@@ -112,6 +115,8 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "disk-2026-11-16.md" [level=3]
+    - button "Outline"
+    - button "Find in this file"
     - button "Download disk-2026-11-16.md"
     - button "Copy the text of disk-2026-11-16.md"
     - paragraph: notes · 293 B · Today 5:36 PM

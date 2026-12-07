@@ -72,8 +72,9 @@
 - dialog "Work":
   - button "Close work panel"
   - button "Change Otto's picture"
-  - heading "Otto" [level=2]
-  - paragraph: home server operations
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Details"
     - tab "Files"
@@ -88,16 +89,8 @@
     - definition: Subscription
     - term: State
     - definition: Connected
-    - paragraph: Bound. Otto runs on OpenAI · Work. If that account fails, the gateway may use another OpenAI account, such as OpenAI · Home, for that run.
-    - heading "Lock to this account" [level=4]
-    - paragraph: "To keep this bot on this account alone, run this on the gateway's machine. A sign-in can also leave a bot limited to one account; Clawtrate shows the limit it finds, however it was made:"
-    - code: openclaw models auth order set --provider openai --agent otto openai:work
-    - button "Copy lock command"
-    - status
-    - status: Not locked. Checked at 5:40 PM.
-    - button "Check now"
-    - paragraph: "What this cannot see: if OpenAI · Work is pausing after a failure, a run can start on another OpenAI account without leaving a record Clawtrate can read."
-    - group: What a lock doesn't cover
+    - paragraph: If this account fails, the gateway may use another OpenAI account for that run.
+    - 'button "Only this account: Not locked. Open."': Only this account Not locked
     - paragraph: Clawtrate couldn't write Otto's empty fallback list. Otto has no fallback models set, so the gateway's fallback list doesn't apply to it; the empty list only makes that explicit. A provider can still switch the model inside a request.
     - button "Try again"
     - button "Change account"

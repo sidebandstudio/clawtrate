@@ -23,11 +23,13 @@ import {
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
 import {
+  BOARD_URI,
   CODING_AGENT_SERVER,
   SEND_MESSAGE_TEXT,
   THREAD_URL_BASE,
   TOOLS as CODING_AGENT_TOOLS,
 } from "./coding-agent-mcp.ts";
+import { T3_CODE_SERVER, T3_MISSING_THREAD, T3_THREADS, T3_TOOLS, t3Link } from "./t3-code-mcp.ts";
 import { TERMINAL_CHAT_STATES, type GatewayEvent, type OperatorSession } from "./operator.ts";
 import {
   resolveRound,
@@ -41,14 +43,18 @@ import {
   type PlanContext,
 } from "./scenarios.ts";
 import { MESSAGING_PAIR, SHELL_BOT } from "./seed-data.ts";
+import { threadLinkHref } from "../../../packages/core/src/thread-link.ts";
 import {
   IMAGE_PROMPT,
+  LOOKED_AT_TEXT,
   SAME_CALL_REPLY_SECONDS,
   SAME_CALL_RUN_MS,
   SEND_KEYED_KEY,
   SEND_KEYED_TEXT,
   SEND_PICTURE_AFTER,
   SEND_PICTURE_TEXT,
+  T3_SEND_MESSAGE,
+  T3_SEND_TOOL,
 } from "./scenarios.ts";
 import {
   CREATE_TASK,
@@ -57,10 +63,21 @@ import {
   HAND_OFF_HIDDEN,
   HAND_OFF_PARTNER,
 } from "./scenarios.ts";
-import { startedTaskReply } from "./scripts.ts";
-import { FILES_BOT, PICTURE_PATH, trailMap } from "./seed-files.ts";
+import { DRAFT_REPLY } from "./scenarios.ts";
+import { NO_REPLY_WRITTEN, replyArrived, startedTaskReply, UNKNOWN_SENDER } from "./scripts.ts";
+import { FILES_BOT, LOOKED_AT_PATHS, MADE_PATH, PICTURE_PATH, trailMap } from "./seed-files.ts";
 import {
+  ATTACH_CODE,
+  ATTACH_CODE_PATH,
   ATTACH_NOTE,
+  ATTACH_PAGE,
+  ATTACH_PAGE_PATH,
+  ATTACH_PAGE_TEXT,
+  ATTACH_SVG,
+  ATTACH_SVG_PATH,
+  ATTACH_TABLE,
+  ATTACH_TABLE_PATH,
+  ATTACH_TABLE_TEXT,
   ATTACH_PDF_PATH,
   ATTACH_TEXT,
   ATTACH_TEXT_PATH,
@@ -71,6 +88,7 @@ import { shape, toolJson } from "./versions.ts";
 import { OFFERED_TOOLS_PATH, QUIET_TURNS_PATH } from "./fake-provider.ts";
 import { COMPUTER_CHECKS } from "./computer-checks.ts";
 import { RULES_CHECKS } from "./rules-checks.ts";
+import { BOTS_CHECKS } from "./bots-checks.ts";
 
 type JsonRecord = Record<string, unknown>;
 const rec = (value: unknown): JsonRecord =>
@@ -114,6 +132,17 @@ function same(actual: unknown, expected: unknown, what: string): void {
 }
 
 /** What a tool result says about itself, for a failure message: its status and error, or its text. */
+/**
+ * Whether a write's answer says the file now holds `content` at `path`: it wrote it, or, as both
+ * pinned OpenClaw versions answer a write of the content already there (a repeated run, or another
+ * check that wrote the same file first), it made no change. Neither proves what is on disk.
+ */
+export function writeAnswered(text: string, content: string, path: string): boolean {
+  if (text.startsWith(`Successfully wrote ${content.length} bytes`)) return true;
+  const same = /^No changes made to (\S+)\. The file already has identical content\.$/.exec(text);
+  return same !== null && (same[1] === path || same[1]!.endsWith(`/${path}`));
+}
+
 export function resultSays(result: JsonRecord): string {
   const details = rec(result.details);
   if (details.status !== undefined || details.error !== undefined) {
@@ -626,6 +655,8 @@ export type Harness = {
   images: boolean;
   /** The instance was started with `--with-message-tool`: it offers message (StartOptions.messageTool). */
   messageTool: boolean;
+  /** The instance was started with `--with-t3-code`: it runs the T3 Code stand-in (StartOptions.t3Code). */
+  t3Code: boolean;
   /** A new session key for a bot, subscribed on every client. */
   session(botId: string, tag: string): Promise<string>;
   /** Send and return the run, without waiting for it. */
@@ -845,6 +876,18 @@ const jsonText =
   (value) =>
     same(value, toolJson(details()), `${where} text is its details as JSON`);
 
+/**
+ * A tool result's text as the gateway's events carry it: past 8,000 characters, the start (never
+ * half a surrogate pair) and a mark. The details stay whole. OpenClaw 2026.10.6
+ * `embedded-agent-tool-results-*.mjs`, `truncateToolText`; the same in 2026.11.12. A bot's
+ * `AGENTS.md` is that long once Clawtrate's guides are in it.
+ */
+function sentText(text: string): string {
+  if (text.length <= 8_000) return text;
+  const end = /[\uD800-\uDBFF]/.test(text[7_999]!) ? 7_999 : 8_000;
+  return `${text.slice(0, end)}\n…(truncated)…`;
+}
+
 async function fileCall(
   h: Harness,
   agentId: string,
@@ -862,7 +905,7 @@ async function fileCall(
     name: "read",
     args: offset ? { path, offset } : { path },
     isError: false,
-    content: [text],
+    content: [sentText(text)],
     details: { kind: "text", content: text },
     title: offset ? `Read from line ${offset} in ${path}` : `Read from ${path}`,
   };
@@ -1152,6 +1195,10 @@ const SCHEDULE_HISTORY_DETAILS = true;
 export const IMAGE_CHECK = "a picture from the image tool";
 export const SEND_PICTURE_CHECK = "a picture sent with the message tool";
 export const SEND_KEYED_CHECK = "a message sent with a key of the skill note's shape";
+/** The checks that run only on an instance with the T3 Code stand-in (`--with-t3-code`). */
+export const T3_SEND_CHECK = "F-132 F-133: a send to a T3 Code thread returns T3 Code's result";
+export const T3_REFUSED_CHECK = "F-314: a send T3 Code refuses is an error result, sent once";
+export const T3_CODE_CHECKS = [T3_SEND_CHECK, T3_REFUSED_CHECK];
 const IMAGE_CALL_TITLE = "Image Generation";
 
 /**
@@ -1619,6 +1666,33 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
     },
   },
   {
+    name: "a draft for somewhere else, kept whole",
+    covers: ["#draft-reply"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "draft-reply"), "#draft-reply");
+      view.expectCalls([]);
+      view.expectEnd("final", DRAFT_REPLY);
+    },
+  },
+  {
+    name: "the silent token alone",
+    covers: ["#say-nothing"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "say-nothing"), "#say-nothing");
+      view.expectCalls([]);
+      if (shape().silentReplyEndsTurn) {
+        // The gateway takes the silent token as the answer: one model call, an end with no message.
+        same(view.lifecycle("start").length, 1, "model attempts in the run");
+        view.expectEnd("final", "");
+      } else {
+        // The gateway asks the model again for a visible answer; that ask has no script.
+        expect(view.lifecycle("start").length > 1, "the gateway asked again");
+        view.expectEnd("final", null);
+        expect(view.finalText().startsWith(NO_REPLY_WRITTEN), "the answer to the second ask");
+      }
+    },
+  },
+  {
     name: "reasoning, tool, reasoning, tool, text",
     covers: ["#steps"],
     run: async (h) => {
@@ -1803,6 +1877,63 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         same(streamed, scriptedFinalText("#text"), "the queued turn's streamed reply");
         second.expectEnd("final", null);
       }
+    },
+  },
+  {
+    // #1299: Clawtrate sends a message again under its own id; the gateway answers by its input.
+    name: "a queued message sent again under its own id, then after a stop",
+    covers: ["#slow"],
+    run: async (h) => {
+      const key = await h.session("main", "resend-same-id");
+      const first = await h.start("plain", key, "#slow 12");
+      await h
+        .op("plain")
+        .waitFor(
+          "the first run's reasoning",
+          (e) => isAgent("thinking")(e) && rec(e.payload).runId === first.runId,
+        );
+      const params = {
+        sessionKey: key,
+        message: "#text",
+        idempotencyKey: `resend-${Date.now().toString(36)}`,
+        queueMode: "followup",
+      };
+      const send = () =>
+        h
+          .op("plain")
+          .request("chat.send", params)
+          .then(
+            (ok) => ({ ok }),
+            (error: { gatewayCode?: string; details?: unknown }) => ({ error }),
+          );
+      const from = h.op("plain").lastSeq;
+      expect("ok" in (await send()), "the queued message is taken");
+      // Still queued, its sender still connected: the gateway says it is under way.
+      const again = await send();
+      same(again, { ok: { runId: params.idempotencyKey, status: "in_flight" } }, "sent again");
+      // The stop ends the run and, where the gateway says so, the input queued behind it.
+      const stop = await h.op("plain").request("chat.abort", { sessionKey: key });
+      const stoppedIds = Array.isArray(stop.runIds) ? stop.runIds : [];
+      expect(stop.aborted === true && stoppedIds.includes(first.runId), "the stop ends the run");
+      if (shape().resendStoppedRefused)
+        expect(stoppedIds.includes(params.idempotencyKey), "the stop ends the queued input");
+      await h.wait(first, 30_000);
+      first.expectCalls([]);
+      first.expectEnd("aborted", null);
+      // The queued input never runs: it ends aborted, under its own id.
+      const queued = await h.wait(new RunView(h.op("plain"), params.idempotencyKey, key, from));
+      queued.expectCalls([]);
+      queued.expectEnd("aborted", null);
+      // Stopped before it ran: 2026.11.12 and later refuse the id; earlier versions answer the first send.
+      const stopped = await send();
+      if (shape().resendStoppedRefused) {
+        const error = "error" in stopped ? stopped.error : {};
+        same(
+          [error.gatewayCode, rec(error.details).reason],
+          ["INVALID_REQUEST", "chat-input-cancelled"],
+          "sent again after the stop",
+        );
+      } else expect("ok" in stopped, "sent again after the stop, it is answered");
     },
   },
   {
@@ -2275,6 +2406,63 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       ),
   },
   {
+    name: "a question that needs an answer: unanswered it waits, then a late answer goes through",
+    covers: ["#ask-needs", "#late-answer"],
+    run: async (h) => {
+      const key = await h.session("pip", "ask-needs");
+      const view = await h.start("questions", key, "#ask-needs");
+      const asked = await question(h, key);
+      same((asked.questions as JsonRecord[])[0]!.questionId, "needs_route", "questionId");
+      // Nobody answers: the gateway ends it after its 30 seconds and tells the bot to go on.
+      await h.wait(view, 90_000);
+      const details = { status: "no_answer" };
+      view.expectCalls([
+        {
+          name: "ask_user",
+          args: scriptedArgs("#ask-needs", "ask_user", "pip"),
+          isError: false,
+          content: [`No answer arrived; proceed with best judgment.\n\n${toolJson(details)}`],
+          details,
+          title: "Ask User Which route should I plan for Saturday?",
+        },
+      ]);
+      view.expectEnd("final", "I'll wait for your answer before I plan the route.");
+      // The person answers later, in the words Clawtrate writes.
+      const late = await h.run(
+        "plain",
+        key,
+        'About your question "Which route should I plan for Saturday?": Lake loop',
+      );
+      late.expectCalls([]);
+      late.expectEnd("final", "Got it: Lake loop. Planning that now.");
+    },
+  },
+  {
+    name: "a question with a default takes its first option if nobody answers",
+    covers: ["#ask-default"],
+    run: async (h) => {
+      const key = await h.session("pip", "ask-default");
+      const view = await h.start("questions", key, "#ask-default");
+      const asked = await question(h, key);
+      const item = (asked.questions as JsonRecord[])[0]!;
+      same(item.questionId, "default_cache", "questionId");
+      same((item.options as JsonRecord[])[0]!.label, "A week", "default option");
+      await h.wait(view, 90_000);
+      const details = { status: "no_answer" };
+      view.expectCalls([
+        {
+          name: "ask_user",
+          args: scriptedArgs("#ask-default", "ask_user", "pip"),
+          isError: false,
+          content: [`No answer arrived; proceed with best judgment.\n\n${toolJson(details)}`],
+          details,
+          title: "Ask User How long should I keep the old cache?",
+        },
+      ]);
+      view.expectEnd("final", "I'll keep the old cache for a week.");
+    },
+  },
+  {
     name: "several questions in one card",
     covers: ["#ask-many"],
     run: (h) =>
@@ -2300,6 +2488,85 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         (questions) => same(questions[0]!.multiSelect, true, "multiSelect"),
         { packing: ["Headlamp", "Snacks"] },
       ),
+  },
+  {
+    // Clawtrate's guide tells the Main Bot this (#1444); the scripted model plays it for any bot.
+    name: "a new bot asked for: two question cards, then the request block",
+    covers: ["#make-bot"],
+    run: async (h) => {
+      const key = await h.session("pip", "make-bot");
+      const view = await h.start("questions", key, "#make-bot");
+      const first = await question(h, key);
+      same(
+        rec((first.questions as JsonRecord[])[0]).questionId,
+        "name",
+        "the first card asks the name",
+      );
+      await answer(h, first, { name: ["Wren"] });
+      const second = rec(
+        (
+          await h
+            .op("questions")
+            .waitFor(
+              `a second question in ${key}`,
+              (e) =>
+                e.event === "question.requested" &&
+                rec(e.payload).sessionKey === key &&
+                rec(e.payload).id !== first.id,
+              30_000,
+            )
+        ).payload,
+      );
+      same(
+        rec((second.questions as JsonRecord[])[0]).questionId,
+        "job",
+        "the second card asks the job",
+      );
+      const job = "Keeps my reading list and tells me what to read next.";
+      await answer(h, second, { job: [job] });
+      await h.wait(view);
+      // The two cards, as `askCall` expects one, each with its own answer; then the block's write.
+      const [nameArgs, jobArgs] = scriptedCalls("#make-bot", "pip")
+        .filter((call) => call.name === "ask_user")
+        .map((call) => call.arguments as { questions: { header: string; question: string }[] });
+      const card = (
+        args: { questions: { header: string; question: string }[] },
+        answers: Record<string, string[]>,
+      ): CallExpectation => {
+        const details = { status: "answered", answers: { answers } };
+        const value = Object.values(answers)[0]!.join(", ");
+        return {
+          name: "ask_user",
+          args,
+          isError: false,
+          content: [`${args.questions[0]!.header}: ${value}\n\n${toolJson(details)}`],
+          details,
+          title: `Ask User ${args.questions[0]!.question}`,
+        };
+      };
+      const block = `Name: Wren\nJob: ${job}\n`;
+      view.expectCalls([
+        card(nameArgs!, { name: ["Wren"] }),
+        card(jobArgs!, { job: [job] }),
+        {
+          name: "write",
+          args: { path: "NEW-BOT.md", content: block },
+          isError: false,
+          content: (texts: string[], where: string) =>
+            expect(
+              texts.length === 1 &&
+                texts[0]!.startsWith(`Successfully wrote ${block.length} bytes`),
+              `${where} text: ${texts.join(" ")}`,
+            ),
+          details: (details: JsonRecord | undefined, where: string) =>
+            same(typeof details?.changed, "boolean", `${where} changed`),
+          title: `Write to NEW-BOT.md (${block.length} chars)`,
+        },
+      ]);
+      view.expectEnd("final", "I've asked Clawtrate to make it.");
+      // Read back from the bot's workspace: `agents.files.get` takes only the starting files' names.
+      same(await workspaceFile(h, "pip", "NEW-BOT.md"), block, "the request block");
+    },
   },
   {
     name: "a question answered in free text",
@@ -2511,6 +2778,43 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
     },
   },
   {
+    name: "a thread's link: the bot reads the thread its last part names, a space in the key",
+    covers: ["#read-thread"],
+    run: async (h) => {
+      const [reader, owner] = MESSAGING_PAIR;
+      // The other bot's thread, its key holding a space, with an answer in it.
+      const thread = await h.session(owner, "linked thread");
+      const answer = "Here is a plain reply, streamed in small pieces with no reasoning first.";
+      const first = await h.run("plain", thread, "#text");
+      first.expectCalls([]);
+      first.expectEnd("final", answer);
+      const link = threadLinkHref({ gateway: "0".repeat(64), key: thread });
+      expect(link?.includes("linked%20thread"), `the link: ${link}`);
+      const view = await h.run(
+        "plain",
+        await h.session(reader, "read-thread"),
+        `#read-thread [The linked one](${link})`,
+      );
+      const args = { sessionKey: thread, limit: 3 };
+      view.expectCalls([
+        {
+          name: "sessions_history",
+          args,
+          isError: false,
+          content: (texts, where) => {
+            const read = rec(JSON.parse(texts[0] ?? "null"));
+            same(read.sessionKey, thread, `${where} session`);
+            expect(Array.isArray(read.messages), `${where} holds no messages: ${texts[0]}`);
+          },
+          details: (details: JsonRecord | undefined, where: string) =>
+            same(rec(details).sessionKey, thread, `${where} details' session`),
+          title: `Session History session ${thread}, limit 3`,
+        },
+      ]);
+      view.expectEnd("final", `That thread's last answer: ${answer}`);
+    },
+  },
+  {
     name: "a message to a bot whose run fails",
     covers: ["#message-fail"],
     run: async (h) => {
@@ -2667,6 +2971,119 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       view.expectEnd("final", `The coding agent picked it up: ${String(structured.url)}`);
     },
   },
+  // Only on an instance started with `--with-t3-code` (T3_CODE_CHECKS).
+  {
+    name: T3_SEND_CHECK,
+    covers: ["#t3-send"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "t3-send"), "#t3-send");
+      const [thread] = T3_THREADS;
+      // T3 Code's result fields, from the stand-in's seeded thread: its link is inert.
+      const sent = {
+        threadId: thread,
+        link: t3Link(thread),
+        messageId: "message-1",
+        runId: "run-1",
+        status: "queued",
+        delivery: "queued",
+      };
+      view.expectCalls([
+        {
+          name: T3_SEND_TOOL,
+          args: { threadId: thread, message: T3_SEND_MESSAGE, mode: "queue" },
+          isError: false,
+          // The structured content, rendered as text, stands for the same JSON as text.
+          content: [`structuredContent:\n${toolJson(sortedKeys(sent))}`],
+          details: {
+            mcpServer: T3_CODE_SERVER,
+            mcpTool: "t3_thread_send",
+            structuredContent: sent,
+          },
+          title: "T3code T3 Thread Send",
+        },
+      ]);
+      view.expectEnd("final", `T3 Code took it (queued): ${sent.link}`);
+    },
+  },
+  {
+    name: T3_REFUSED_CHECK,
+    covers: ["#t3-refused"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "t3-refused"), "#t3-refused");
+      const failure = {
+        _tag: "OrchestratorMcpFailure",
+        code: "thread_not_found",
+        message: `No thread ${T3_MISSING_THREAD} in this environment.`,
+      };
+      // One call, and its error: the bot says so and sends nothing again.
+      view.expectCalls([
+        {
+          name: T3_SEND_TOOL,
+          args: { threadId: T3_MISSING_THREAD, message: T3_SEND_MESSAGE, mode: "queue" },
+          isError: true,
+          // As a returned result's: T3 Code's failure, its structured content rendered as text.
+          content: [`structuredContent:\n${toolJson(sortedKeys(failure))}`],
+          details: (details: JsonRecord | undefined, where: string) =>
+            same(
+              [details?.mcpServer, details?.mcpTool, details?.status],
+              [T3_CODE_SERVER, "t3_thread_send", "error"],
+              `${where} details`,
+            ),
+          title: "T3code T3 Thread Send",
+        },
+      ]);
+      view.expectEnd("final", "T3 Code refused it (thread_not_found).");
+    },
+  },
+  {
+    name: "an MCP App call: its result names the app, live and in history",
+    covers: ["#mcp-app"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "mcp-app"), "#mcp-app");
+      const name = `${CODING_AGENT_SERVER}__show_board`;
+      let viewId: unknown;
+      view.expectCalls([
+        {
+          name,
+          args: {},
+          isError: false,
+          content: (texts, where) =>
+            expect(
+              texts.some((t) => t.includes('"threads"')),
+              `${where}: ${texts.join(" | ")}`,
+            ),
+          details: (details: JsonRecord | undefined, where: string) => {
+            const app = rec(rec(details?.mcpAppPreview).mcpApp);
+            same(
+              [
+                details?.mcpServer,
+                details?.mcpTool,
+                app.serverName,
+                app.toolName,
+                app.uiResourceUri,
+              ],
+              [CODING_AGENT_SERVER, "show_board", CODING_AGENT_SERVER, "show_board", BOARD_URI],
+              `${where}: the app`,
+            );
+            viewId = app.viewId;
+            expect(typeof viewId === "string" && viewId !== "", `${where}: the app's view id`);
+          },
+          title: "Coder Show Board",
+        },
+      ]);
+      const history = await h
+        .op("plain")
+        .request<{ messages: JsonRecord[] }>("chat.history", { sessionKey: view.sessionKey });
+      const row = history.messages.find((m) => m.role === "toolResult");
+      const kept = rec(rec(rec(row?.details).mcpAppPreview).mcpApp);
+      same(
+        [kept.serverName, kept.toolName, kept.viewId],
+        [CODING_AGENT_SERVER, "show_board", viewId],
+        "history's app",
+      );
+      view.expectEnd("final", "Here is the coding board.");
+    },
+  },
   {
     name: "a slow MCP call",
     covers: ["#mcp-slow"],
@@ -2803,7 +3220,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       const result = view.result("read");
       same(
         [result.text, result.details.kind, result.details.content],
-        [file, "text", file],
+        [sentText(file), "text", file],
         "the file read",
       );
       same(
@@ -2894,7 +3311,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         const text = (results[i]!.content as JsonRecord[]).map((p) => String(p.text)).join("");
         same(
           text,
-          expected,
+          sentText(expected),
           `read ${i + 1} (${args.path}${args.offset ? ` from line ${args.offset}` : ""})`,
         );
       }
@@ -3521,7 +3938,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
     },
   },
   {
-    name: "a task a bot starts with sessions_create, on OpenClaw 2026.11.10 only",
+    name: "a task a bot starts with sessions_create when the gateway offers it",
     covers: ["#create-task"],
     run: async (h) => {
       const key = await h.session("pip", "create-task");
@@ -3771,6 +4188,12 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           ...(h.images ? ["image_generate"] : []),
           ...(h.messageTool ? ["message"] : []),
         ].sort();
+      // One with `--with-t3-code` offers the stand-in's tools too, as it offers the coding agent's.
+      const withT3 = (tools: string[]) =>
+        [
+          ...tools,
+          ...(h.t3Code ? T3_TOOLS.map((tool) => `${T3_CODE_SERVER}__${tool.name}`) : []),
+        ].sort();
       // What the model was really offered, as the scripted server received it.
       const paired = await h.session("main", "offered");
       const pairedRun = await h.run("plain", paired, "#text");
@@ -3778,8 +4201,10 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       pairedRun.expectEnd("final", scriptedFinalText("#text"));
       same(
         await h.offeredTools(paired),
-        withImages(
-          shape().pairedAutomations ? [...offeredTools(), "automations"].sort() : offeredTools(),
+        withT3(
+          withImages(
+            shape().pairedAutomations ? [...offeredTools(), "automations"].sort() : offeredTools(),
+          ),
         ),
         "tools offered in a paired client's run",
       );
@@ -3789,7 +4214,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       ownerRun.expectEnd("final", scriptedFinalText("#text"));
       same(
         await h.offeredTools(ownerKey),
-        withImages([...offeredTools(), "automations"].sort()),
+        withT3(withImages([...offeredTools(), "automations"].sort())),
         "tools offered in an owner's run",
       );
       // What the gateway reports as available, which does not know the sender.
@@ -4240,6 +4665,44 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           "the picture row's blocks",
         );
         block = content[0];
+        if (shape().pictureSentTurn) {
+          // 2026.11.13 then runs one more turn of its own in the task, under the task's
+          // completion key alone: the same report with the picture taken out and a note that
+          // the gateway already sent it. The report comes as data (one JSON string) beside the
+          // header of a message from another session, so the scripted bot reads it as a reply
+          // from a session that is no bot's, not as a finished image task.
+          const id = `image_generate:${task}:ok`;
+          await h
+            .op("plain")
+            .waitFor(
+              "the gateway's turn after the picture",
+              (e) =>
+                ["final", "error", "aborted"].some((state) => isChat(state)(e)) &&
+                rec(e.payload).sessionKey === key &&
+                rec(e.payload).runId === id,
+              60_000,
+              view.from,
+            );
+          const after = new RunView(h.op("plain"), id, key, view.from);
+          after.expectCalls([]);
+          after.expectEnd("final", null);
+          same(
+            after.finalText(),
+            replyArrived(UNKNOWN_SENDER),
+            "the text of the turn after the picture",
+          );
+          const history = await h
+            .op("plain")
+            .request<{ messages: JsonRecord[] }>("chat.history", { sessionKey: key });
+          same(
+            history.messages
+              .filter((m) => m.role === "assistant" && rec(m.__openclaw).runId === id)
+              .flatMap((m) => (Array.isArray(m.content) ? (m.content as JsonRecord[]) : []))
+              .filter((part) => part.type === "image").length,
+            0,
+            "pictures in the turn after the picture",
+          );
+        }
       } else {
         // The gateway's own turn in the same task delivers the picture, named for the task.
         const done = await h
@@ -4425,6 +4888,38 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
     },
   },
   {
+    name: "pictures saved as OpenClaw's Codex plugin saves them, handed over with MEDIA: lines",
+    covers: ["#looked-at"],
+    run: async (h) => {
+      const key = await h.session(FILES_BOT, "looked-at");
+      const view = await h.run("plain", key, "#looked-at");
+      view.expectCalls([]);
+      view.expectEnd("final", LOOKED_AT_TEXT);
+      // As for #attach: the pictures are written into the row just after the run ends, each an
+      // `image` block the gateway names after its file: the label the app reads (F-682).
+      let content: JsonRecord[] = [];
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const history = await h
+          .op("plain")
+          .request<{ messages: JsonRecord[] }>("chat.history", { sessionKey: key });
+        const last = history.messages.at(-1);
+        content = Array.isArray(last?.content) ? (last.content as JsonRecord[]) : [];
+        if (content.filter((part) => part.type === "image").length === 3) break;
+        await sleep(500);
+      }
+      same(content[0], { type: "text", text: LOOKED_AT_TEXT }, "the answer's text");
+      same(
+        content.slice(1).map((block) => [block.type, block.alt, typeof block.artifactId]),
+        [MADE_PATH, ...LOOKED_AT_PATHS].map((path) => [
+          "image",
+          path.slice(path.lastIndexOf("/") + 1),
+          "string",
+        ]),
+        "the answer's pictures, each named after its file",
+      );
+    },
+  },
+  {
     name: "files a bot attaches with MEDIA: lines",
     covers: ["#attach"],
     run: async (h) => {
@@ -4436,8 +4931,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         isError: false,
         content: (texts: string[], where: string) =>
           expect(
-            texts.length === 1 &&
-              texts[0]!.startsWith(`Successfully wrote ${content.length} bytes`),
+            texts.length === 1 && writeAnswered(texts[0]!, content, path),
             `${where} text: ${texts.join(" ")}`,
           ),
         // A repeated run finds the file already there, so only that a change was reported is checked.
@@ -4493,6 +4987,106 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           `^/api/chat/media/outgoing/${encodeURIComponent(key)}/${String(files[0]!.artifactId).slice(-36)}/full\\?mediaTicket=${shape().mediaTicket}$`,
         ).test(String(download.url)),
         `the download's path: ${String(download.url)}`,
+      );
+    },
+  },
+  {
+    name: "a page and the loop's legs a bot attaches with MEDIA: lines",
+    covers: ["#attach-page"],
+    run: async (h) => {
+      const key = await h.session(FILES_BOT, "attach-page");
+      const view = await h.run("plain", key, "#attach-page");
+      const write = (path: string, content: string) => ({
+        name: "write",
+        args: { path, content },
+        isError: false,
+        content: (texts: string[], where: string) =>
+          expect(
+            texts.length === 1 && writeAnswered(texts[0]!, content, path),
+            `${where} text: ${texts.join(" ")}`,
+          ),
+        details: (details: JsonRecord | undefined, where: string) =>
+          same(typeof details?.changed, "boolean", `${where} changed`),
+        title: `Write to ${path} (${content.length} chars)`,
+      });
+      view.expectCalls([
+        write(ATTACH_PAGE_PATH, ATTACH_PAGE),
+        write(ATTACH_CODE_PATH, ATTACH_CODE),
+      ]);
+      view.expectEnd("final", ATTACH_PAGE_TEXT);
+      // As for #attach: the blocks are written into the row just after the run ends.
+      let content: JsonRecord[] = [];
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const history = await h
+          .op("plain")
+          .request<{ messages: JsonRecord[] }>("chat.history", { sessionKey: key });
+        const last = history.messages.at(-1);
+        content = Array.isArray(last?.content) ? (last.content as JsonRecord[]) : [];
+        if (content.some((part) => part.type === "attachment")) break;
+        await sleep(500);
+      }
+      same(content[0], { type: "text", text: ATTACH_PAGE_TEXT }, "the answer's text");
+      same(
+        content
+          .slice(1)
+          .map((block) => rec(block.attachment))
+          .map((file) => [file.kind, file.label, file.mimeType, file.sizeBytes]),
+        [
+          ["document", "ridge-loop.html", "text/html", ATTACH_PAGE.length],
+          ["document", "legs.json", "application/json", ATTACH_CODE.length],
+        ],
+        "the answer's files",
+      );
+    },
+  },
+  {
+    name: "a table and an SVG a bot attaches with MEDIA: lines",
+    covers: ["#attach-table"],
+    run: async (h) => {
+      const key = await h.session(FILES_BOT, "attach-table");
+      const view = await h.run("plain", key, "#attach-table");
+      view.expectCalls(
+        [
+          [ATTACH_TABLE_PATH, ATTACH_TABLE],
+          [ATTACH_SVG_PATH, ATTACH_SVG],
+        ].map(([path, content]) => ({
+          name: "write",
+          args: { path, content },
+          isError: false,
+          content: (texts: string[], where: string) =>
+            expect(
+              texts.length === 1 && writeAnswered(texts[0]!, content!, path!),
+              `${where} text: ${texts.join(" ")}`,
+            ),
+          details: (details: JsonRecord | undefined, where: string) =>
+            same(typeof details?.changed, "boolean", `${where} changed`),
+          title: `Write to ${path} (${content!.length} chars)`,
+        })),
+      );
+      view.expectEnd("final", ATTACH_TABLE_TEXT);
+      // As for #attach: the blocks are written into the row just after the run ends.
+      let content: JsonRecord[] = [];
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const history = await h
+          .op("plain")
+          .request<{ messages: JsonRecord[] }>("chat.history", { sessionKey: key });
+        const last = history.messages.at(-1);
+        content = Array.isArray(last?.content) ? (last.content as JsonRecord[]) : [];
+        if (content.some((part) => part.type === "attachment")) break;
+        await sleep(500);
+      }
+      same(content[0], { type: "text", text: ATTACH_TABLE_TEXT }, "the answer's text");
+      // The table is a document; an SVG has no kind the gateway hands over, so it is refused.
+      same(
+        content.slice(1).map((block) => {
+          const file = rec(block.attachment);
+          return [block.type, file.kind, file.label, file.mimeType ?? null];
+        }),
+        [
+          ["attachment", "document", "loop-stops.csv", "text/csv"],
+          ["attachment_error", "image", "loop-map.svg", "image/svg+xml"],
+        ],
+        "the answer's files",
       );
     },
   },
@@ -4666,7 +5260,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           title: "Edit in IDENTITY.md",
         },
       ]);
-      view.expectEnd("final", "Johnny it is. It shows once you confirm it in Clawtrate.");
+      view.expectEnd("final", "Johnny it is.");
       const file = await workspaceFile(h, "marlow", "IDENTITY.md");
       expect(/^- \*\*Name:\*\* Johnny$/m.test(file), `IDENTITY.md after the edit: ${file}`);
       // The edit leaves the listed name as it was, whatever it was: only Rename changes it.
@@ -4677,11 +5271,17 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
 
 /** Directives of the scripted model that no scenario check claims to send. */
 export function uncoveredDirectives(): string[] {
-  // The browser directives are sent by the computer checks, and #message-read
-  // by the rules checks, each on an instance of their own.
-  const covered = new Set(
-    [...SCENARIO_CHECKS, ...COMPUTER_CHECKS, ...RULES_CHECKS].flatMap((check) => check.covers),
-  );
+  // The browser directives are sent by the computer checks, #message-read
+  // by the rules checks, the bots plugin's by the bots checks, and #computer and
+  // #computer-hold by the computer node's check (e2e-packaged/computer/check.ts),
+  // each on an instance of their own.
+  const covered = new Set([
+    ...[...SCENARIO_CHECKS, ...COMPUTER_CHECKS, ...RULES_CHECKS, ...BOTS_CHECKS].flatMap(
+      (check) => check.covers,
+    ),
+    "#computer",
+    "#computer-hold",
+  ]);
   return SCENARIOS.map((s) => `#${s.name}`).filter((directive) => !covered.has(directive));
 }
 
@@ -4697,6 +5297,8 @@ export async function runScenarioChecks(
     images?: boolean;
     /** The instance was started with `--with-message-tool` (`Harness.messageTool`). */
     messageTool?: boolean;
+    /** The instance was started with `--with-t3-code` (`Harness.t3Code`). */
+    t3Code?: boolean;
     /** The instance's gateway log, whose end a failed check prints, since the reset removes it. */
     gatewayLog?: string;
   } = {},
@@ -4708,6 +5310,7 @@ export async function runScenarioChecks(
     options.providerUrl,
     options.images ?? false,
     options.messageTool ?? false,
+    options.t3Code ?? false,
   );
   await prepareRecipient(harness);
   let passed = 0;
@@ -4751,6 +5354,7 @@ export function createHarness(
   providerUrl?: string,
   images = false,
   messageTool = false,
+  t3Code = false,
 ): Harness & { notes: string[] } {
   let counter = 0;
   const notes: string[] = [];
@@ -4759,6 +5363,7 @@ export function createHarness(
     notes,
     images,
     messageTool,
+    t3Code,
     op: (client: ClientName) => clients[client],
     async session(botId: string, tag: string) {
       counter += 1;

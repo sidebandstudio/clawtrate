@@ -55,7 +55,12 @@ test("F-012 F-054: on a writing connection a round + sits at the top right besid
   await plus.click();
   const menu = page.getByRole("menu", { name: "New" });
   // New task first; New bot follows it in the same menu.
-  await expect(menu.getByRole("menuitem")).toHaveText(["New task for Otto⌥T", "New bot⌘N"]);
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "New task for Otto⌥T",
+    "New bot⌘N",
+    // A writing connection without admin: shown and not offered, with its reason.
+    "Import a bot…Importing a bot needs admin access.",
+  ]);
   await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("Enter");
   // Selected, first under Otto, and the composer has focus.
@@ -707,7 +712,7 @@ test("F-278: Delete asks first, with Cancel focused; Delete removes the task and
   await expect(page.getByRole("dialog")).toContainText("Its run is stopped first.");
 });
 
-test("F-424: archiving or deleting a bot's last task creates and selects a new Main; a bot's main session offers neither", async ({
+test("F-424: archiving a bot's last task makes its main conversation and opens it; a bot's main session offers neither", async ({
   page,
 }) => {
   // Juniper has no main session in the fixture: three tasks of its own.
@@ -717,21 +722,23 @@ test("F-424: archiving or deleting a bot's last task creates and selects a new M
     await page.getByRole("menuitem", { name: "Archive" }).click();
     await expect(taskRow(page, title)).toHaveCount(0);
   }
-  // One left: the bot's own menu archives it, and a new Main takes its place, selected.
+  // One left: the bot's own menu archives it, and its main conversation is made and opens.
   await expect(bot(page, "Juniper")).toHaveAccessibleName(/^Juniper, 1 task/);
   await bot(page, "Juniper").focus();
   await page.keyboard.press("Shift+F10");
   await page.getByRole("menuitem", { name: "Archive task" }).click();
   await expect.poll(async () => (await sent(page, "newMainTask")).length).toBe(1);
-  await expect(page.locator(".title-pill-task")).toHaveText("Main");
-  await expect(bot(page, "Juniper")).toHaveAccessibleName(/^Juniper, 1 task/);
+  await expect(page.locator(".title-pill")).toHaveAccessibleName("Juniper. Show details.");
+  await expect(page.locator(".title-pill-task")).toHaveCount(0);
+  // No task is listed under it now, so its name gives no count.
+  await expect(bot(page, "Juniper")).not.toHaveAccessibleName(/\d+ tasks?\b/);
   await expect(bot(page, "Juniper")).toBeFocused();
-  // Deleting that one makes another.
+  // The main conversation is the gateway's own: the bot's menu offers neither for it.
   await page.keyboard.press("Shift+F10");
-  await page.getByRole("menuitem", { name: "Delete task…" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
-  await expect.poll(async () => (await sent(page, "newMainTask")).length).toBe(2);
-  await expect(bot(page, "Juniper")).toHaveAccessibleName(/^Juniper, 1 task/);
+  const mainItems = await page.getByRole("menu").getByRole("menuitem").allTextContents();
+  expect(mainItems).not.toContain("Archive task");
+  expect(mainItems).not.toContain("Delete task…");
+  await page.keyboard.press("Escape");
 
   // Marlow's one task is its main session, which the gateway never archives or deletes.
   await bot(page, "Marlow").focus();
@@ -747,6 +754,78 @@ test("F-424: archiving or deleting a bot's last task creates and selects a new M
   await page.keyboard.press("Escape");
   expect(items).not.toContain("Archive task");
   expect(items).not.toContain("Delete task…");
+});
+
+test("removing a bot's last listed task leaves its main conversation open and focus on the bot's row", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=rail-write&bot=marlow", "light");
+  // Marlow has its main conversation; one task of its own is added beside it.
+  await page.evaluate(() => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: {
+          setState(change: (state: Record<string, unknown>) => Record<string, unknown>): void;
+        };
+      }
+    ).clawtrateFixture;
+    fixture.setState((state) => {
+      const tasksByBot = state.tasksByBot as Record<string, Array<Record<string, unknown>>>;
+      const transcripts = state.transcripts as Record<string, Record<string, unknown>>;
+      const main = tasksByBot.marlow![0]!;
+      const extra = {
+        ...main,
+        key: "agent:marlow:extra",
+        sessionId: "marlow-extra",
+        title: "Extra notes",
+        isMain: undefined,
+        updatedAt: (main.updatedAt as number) + 60_000,
+      };
+      return {
+        ...state,
+        tasksByBot: { ...tasksByBot, marlow: [extra, main] },
+        transcripts: {
+          ...transcripts,
+          "agent:marlow:extra": {
+            ...transcripts["agent:marlow:main"],
+            sessionKey: "agent:marlow:extra",
+          },
+        },
+      };
+    });
+  });
+  await taskRow(page, "Extra notes").click();
+  await expect(page.locator(".title-pill")).toHaveAccessibleName(
+    "Marlow, Extra notes. Show details.",
+  );
+  await taskMenu(page, "Extra notes");
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+  await expect(taskRow(page, "Extra notes")).toHaveCount(0);
+  // No task is listed under Marlow now: its main conversation opens, and its row takes focus.
+  await expect(page.locator(".title-pill")).toHaveAccessibleName("Marlow. Show details.");
+  await expect(bot(page, "Marlow")).toBeFocused();
+  expect(await sent(page, "newMainTask")).toHaveLength(0);
+});
+
+test("a message sent from a main conversation the gateway has no session for yet lands there", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await bot(page, "Pip").click();
+  await expect(page.locator(".title-pill")).toHaveAccessibleName("Pip. Show details.");
+  const field = page.getByTestId("composer-input");
+  await field.fill("Is Saturday still free?");
+  await field.press("Enter");
+  await expect
+    .poll(
+      async () => ((await sent(page, "sendMessage")).at(-1) as { key?: string } | undefined)?.key,
+    )
+    .toBe("agent:pip:main");
+  await expect(page.getByTestId("transcript")).toContainText("Is Saturday still free?");
+  // Not in the task that was open before.
+  await bot(page, "Otto").click();
+  await taskRow(page, "Disk almost full").click();
+  await expect(page.getByTestId("transcript")).not.toContainText("Is Saturday still free?");
 });
 
 test("F-022: Mark as unread and Mark as read in a task's menu, sent to the host; opening a task reads it", async ({
@@ -929,9 +1008,9 @@ test("on a read-only connection the rail offers none of the task actions", async
     ).toHaveCount(0);
     await expect(page.getByTestId("new-task-row")).toHaveCount(0);
     await expect(page.getByTestId("archived-group")).toHaveCount(0);
-    // A task's menu offers only Copy conversation ID.
+    // A task's menu offers only Copy link.
     await taskMenu(page, "Certificate renewal");
-    await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Copy conversation ID"]);
+    await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Copy link"]);
     await page.keyboard.press("Escape");
     // Double-click and F2 open the task, not a field.
     await taskRow(page, "Certificate renewal").dblclick();
@@ -970,9 +1049,17 @@ test("F-456: Re-pair sets Pairing pending; on approval the new authorization's s
   await openFixture(page, `scene=main&${OTTO}`, "light");
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
+  await dialog.getByRole("button", { name: "Details", exact: true }).click();
+  // The state is the Gateway's first row; Re-pair and the scopes are on its Details page.
+  const stateIs = async (words: string) => {
+    await dialog.getByRole("button", { name: "Back to Gateway" }).click();
+    await expect(dialog.getByTestId("gateway-state")).toHaveText(words);
+    await dialog.getByRole("button", { name: "Details", exact: true }).click();
+  };
   await expect(dialog.getByTestId("granted-scopes")).toHaveText("operator.read");
   await dialog.getByRole("button", { name: "Re-pair" }).click();
-  await expect(dialog.getByTestId("gateway-state")).toHaveText("Pairing pending");
+  await stateIs("Pairing pending");
   await expect(dialog.getByTestId("repair-pending")).toContainText(
     "openclaw devices approve 7c41d09e-52b3-4e8a-9f10-3d6b2a7e9c41",
   );
@@ -1003,7 +1090,7 @@ test("F-456: Re-pair sets Pairing pending; on approval the new authorization's s
     );
   // Rejected: the old authorization stays, and the error shows.
   await setUpgrade({ status: "rejected" });
-  await expect(dialog.getByTestId("gateway-state")).toHaveText("Connected");
+  await stateIs("Connected");
   await expect(dialog.getByTestId("repair-problem")).toHaveText(
     "The gateway's owner rejected the new pairing. This device keeps its earlier access.",
   );
@@ -1016,7 +1103,7 @@ test("F-456: Re-pair sets Pairing pending; on approval the new authorization's s
     "operator.approvals",
     "operator.questions",
   ]);
-  await expect(dialog.getByTestId("gateway-state")).toHaveText("Connected");
+  await stateIs("Connected");
   await expect(dialog.getByTestId("granted-scopes")).toContainText("operator.write");
   await expect(dialog.getByTestId("repair-problem")).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Re-pair" })).toHaveCount(0);
@@ -1063,4 +1150,50 @@ test.describe("on a phone", () => {
     await expect(page.locator(".composer-input")).toBeFocused();
     await expect(page.locator(".title-pill-task")).toHaveText("New task");
   });
+});
+
+test("Regenerate name (#1673): offered only on a task Clawtrate made; the row works until the answer, a name that fits is said once, and so is a refusal", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  // Another tool's task: Rename, and no Regenerate.
+  await taskMenu(page, "Certificate renewal");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Regenerate name" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menu", { name: "New" }).getByRole("menuitem").first().click();
+  await expect(page.locator(".title-pill-task")).toHaveText("New task");
+  const fixture = (call: "holdRail" | "releaseRail" | "refuse") =>
+    page.evaluate((call) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: Record<"holdRail" | "releaseRail" | "refuse", (type?: string) => void>;
+      };
+      clawtrateFixture[call]("regenerateTaskName");
+    }, call);
+  const row = taskRow(page, "New task");
+  await fixture("holdRail");
+  await taskMenu(page, "New task");
+  await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+  await expect(row).toHaveAttribute("aria-busy", "true");
+  await expect(page.getByTestId("rail-notice")).toHaveCount(0);
+  await fixture("releaseRail");
+  await expect(row).not.toHaveAttribute("aria-busy", "true");
+  await expect(page.getByTestId("rail-notice")).toHaveText("The name already fits this task.");
+  expect(await sent(page, "regenerateTaskName")).toEqual([
+    expect.objectContaining({
+      type: "regenerateTaskName",
+      key: expect.stringMatching(/^agent:otto:dashboard:/) as unknown as string,
+      // The session the row was pressed on goes with the press.
+      sessionId: expect.stringMatching(/^new-/) as unknown as string,
+    }),
+  ]);
+  await fixture("refuse");
+  await taskMenu(page, "New task");
+  await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+  await expect(page.getByTestId("rail-notice")).toHaveText(
+    "Couldn't regenerate the name. The gateway refused the change.",
+  );
+  await expect(page.getByTestId("rail-notice")).toHaveCount(1);
+  await expect(row).toContainText("New task");
 });

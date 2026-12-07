@@ -1,30 +1,25 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
   - region "Updates":
     - button "Close settings"
     - heading "Updates" [level=3]
-    - paragraph: Applies on this device.
+    - heading "Clawtrate on this device" [level=4]
     - paragraph: This build can't install updates itself.
-    - term: Version
-    - definition:
-      - text: Clawtrate 0.1.0
-      - paragraph: This copy is a Stable build.
+    - group "Update status": Clawtrate 0.1.0 Clawtrate 0.2.0 is downloaded and checked. It can't be installed from this screen.
+    - text: Update track
     - radiogroup "Update track":
-      - text: Update track
       - radio "Stable" [checked]
       - text: Stable
       - radio "Beta"
       - text: Beta
-    - group "Update status":
-      - term: Updates
-      - definition: Clawtrate 0.2.0 is downloaded, and its size and checksum match the update source. Installation isn't available from this screen.
-    - status: Clawtrate 0.2.0 is downloaded, and its size and checksum match the update source. Installation isn't available from this screen. This build can't install updates itself.
+    - group: Build details
+    - button "Credits and licenses"
+    - status: Clawtrate 0.2.0 is downloaded and checked. It can't be installed from this screen. This build can't install updates itself.

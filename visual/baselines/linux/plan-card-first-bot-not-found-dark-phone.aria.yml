@@ -1,0 +1,23 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Your Claude plan":
+  - banner:
+    - button "Back to providers"
+    - heading "Your Claude plan" [level=2]
+    - button "Close"
+  - region "Your Claude plan":
+    - paragraph: Runs Claude Code on the Mac that runs your gateway.
+    - status:
+      - paragraph: Claude Code wasn't found on this Mac.
+      - paragraph:
+        - text: Set up installs it from Anthropic, to use your Claude plan.
+        - button "About Claude Code wasn't found on this Mac."
+    - button "Set up"
+  - status
+- status

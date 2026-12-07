@@ -9,8 +9,11 @@
 // one request each; no field of the state, no collection and no error message
 // holds them (`withoutSecret`).
 
+import { MAX_CUT_PATHS } from "./bounds.ts";
 import { cleanLine } from "./gateway-names.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
+import type { FoundAccounts } from "./found-accounts.ts";
+import { modelFastOf, readFastMode, type FastMode } from "./fast-mode.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import type { ReadStamp } from "./types.ts";
 
@@ -36,10 +39,31 @@ export const MAX_EFFORT_LEVELS = 12;
 export const MAX_ORDER_IDS = 16;
 /** Fallback models a bot's model lists, as kept. */
 export const MAX_FALLBACKS = 16;
+/** A gateway frame can carry more backups than the editor can edit. Keep the list whole. */
+export const MAX_DEFAULT_BACKUPS_JSON = 26_214_400;
 /** Bots whose lock a sign-in re-checks. */
 export const MAX_LOCK_CHECKS = 32;
 /** Bots whose `models.authStatus` is read at once. */
 export const ACCOUNT_READ_CONCURRENCY = 4;
+/**
+ * How long the two reads that confirm a sign-in may take, their attempts and waits together,
+ * while the gateway answers that the account status isn't ready yet (#1008): OpenClaw rebuilds
+ * its account catalogue after an account changes, and 2026.11.10 and later refuse a refreshed read
+ * whose catalogue was replaced under it. A read is asked again 1, 2, 4 and 8 seconds apart, or as
+ * the gateway asks: 15 seconds of waits. The 5 seconds above them are for the attempts themselves,
+ * so the fourth is sent and can be answered (in the traces a read answered in 0.1 to 0.3 s). Then
+ * the sign-in says "Signed in, not confirmed". Recording the account and the lock checks after the
+ * reads are not in it: they take their ordinary request time.
+ */
+export const ACCOUNT_STATUS_WAIT_MS = 20_000;
+/**
+ * How long the other bot's read may take, its attempts and waits together, once the bot's own read
+ * has shown the new account (#1008): it only says where the account landed. Its first try and the
+ * retry 1 second later fit; then the confirmed screen shows without that line, rather than
+ * "Finishing the sign-in" for the rest of `ACCOUNT_STATUS_WAIT_MS`. On OpenClaw 2026.11.11 and
+ * 2026.11.12 a refusal of that read can last more than five minutes (#1292).
+ */
+export const ACCOUNT_LANDED_WAIT_MS = 3_000;
 /** A label: trimmed, 1 to 32 characters (bots.md section 22). */
 export const MAX_LABEL_CHARS = 32;
 /**
@@ -87,6 +111,9 @@ export const MAX_SECRET_CHARS = 8_192;
 export const MAX_SECRET_JSON_CHARS = 6 * MAX_SECRET_CHARS + 2;
 /** How long "Still creating" waits before it shows (bots.md section 3). */
 export const SLOW_CREATE_MS = 4_000;
+/** The gateway can spend 20 seconds on the completion. The client gives the check 25. */
+export const FIRST_BOT_PROBE_MS = 20_000;
+export const FIRST_BOT_ACCOUNT_CHECK_MS = 25_000;
 /** Preference keys Clawtrate keeps on the gateway, per person. */
 export const KIND_PREF_PREFIX = "clawtrate.account-kind.";
 export const INTENT_PREF_PREFIX = "clawtrate.bot-account.";
@@ -138,7 +165,11 @@ export type GatewayAccount = {
 };
 
 /** What the person does in a sign-in, predicted from the method; the steps decide. */
-export type SignInFlow = "code" | "paste" | "host" | "domain" | "key";
+/**
+ * `token`: a Claude plan's setup token, pasted into the steps screen and sent to the gateway's
+ * setup sign-in (`openclaw.setup.auth.start`, #932).
+ */
+export type SignInFlow = "code" | "paste" | "host" | "domain" | "key" | "token";
 
 export type SignInMethod = {
   /** The `authChoice` to pass: `<pluginId>/<choiceId>`. */
@@ -151,8 +182,75 @@ export type SignInMethod = {
   /** The gateway's kind: `device-code`, `oauth` or `secret`. */
   kind: string;
   flow: SignInFlow;
-  /** Subscriptions first; a sign-in that saves a key billed per token second. */
-  group: "subscription" | "token";
+  /** What `SIGN_IN_BILLING` says of it: a plan, billed per token, or nothing known. */
+  billing: SignInBilling;
+};
+
+/** What the app knows of how a sign-in is paid for: a plan, per token, or (null) nothing. */
+export type SignInBilling = "plan" | "per-token" | null;
+
+/**
+ * The gateway's sign-ins whose billing the app knows, each by its exact id with the providers the
+ * gateway lists it under, and each only where OpenClaw's own text or the provider's own public
+ * page says so. `plan`: signing in this way never charges per token unless extra usage is on with
+ * the provider, turned on by the person or by the team or organisation that pays for their seat.
+ * `per-token`: the sign-in saves a key billed per token. `team`: a plan whose team or organisation
+ * seat starts with paid usage past its allowance on, which the app can't tell at sign-in: its
+ * sign-in screen says so. The plans' order here is the order their tiles are drawn in. A typed key
+ * is never here; any sign-in not here, one the app doesn't know included, is neither.
+ */
+export const SIGN_IN_BILLING: ReadonlyMap<
+  string,
+  { providers: readonly string[]; billing: "plan" | "per-token"; team?: true }
+> = new Map<string, { providers: readonly string[]; billing: "plan" | "per-token"; team?: true }>([
+  // "Sign in with Codex auth for ChatGPT/Codex subscription use" (OpenClaw, providers/openai.md).
+  ["openai/openai", { providers: ["openai"], billing: "plan" }],
+  ["openai/openai-device-code", { providers: ["openai"], billing: "plan" }],
+  ["openai/openai-token-sharing", { providers: ["openai"], billing: "plan" }],
+  // "on your Google AI Ultra plan at no extra cost" (providers/google.md, 2026.12.1 on).
+  ["google/google-ai-ultra", { providers: ["google"], billing: "plan" }],
+  // A monthly allowance; extra usage only on a budget the person sets (GitHub's Copilot billing
+  // for individuals). For an organisation or enterprise, paid usage past the allowance starts on
+  // and the organisation pays (GitHub's billing for organisations and enterprises). The app can't
+  // tell a team seat from a personal plan at sign-in, so both stay plans.
+  ["github-copilot/github-copilot", { providers: ["github-copilot"], billing: "plan", team: true }],
+  [
+    "github-copilot/github-copilot-enterprise",
+    { providers: ["github-copilot"], billing: "plan", team: true },
+  ],
+  // "Grok OAuth with an eligible SuperGrok or X Premium subscription" (providers/xai.md).
+  ["xai/xai-oauth", { providers: ["xai"], billing: "plan" }],
+  // "MiniMax Coding Plan via OAuth, no API key required" (providers/minimax.md).
+  ["minimax/minimax-global-oauth", { providers: ["minimax-portal"], billing: "plan" }],
+  ["minimax/minimax-cn-oauth", { providers: ["minimax-portal"], billing: "plan" }],
+  // "OpenCode Go is a separate paid subscription" (providers/opencode-go.md). A Teams plan starts
+  // with Extra Usage on (opencode.ai, Go's usage beyond limits); a team seat can't be told from a
+  // personal plan at sign-in, so it stays a plan.
+  ["opencode-go/opencode-go-console", { providers: ["opencode-go"], billing: "plan", team: true }],
+  // It "exchanges the code for an OpenRouter API key" (providers/openrouter.md), and OpenRouter
+  // bills a key's use per token (openrouter.ai/pricing).
+  ["openrouter/openrouter-oauth", { providers: ["openrouter"], billing: "per-token" }],
+]);
+
+/** What `SIGN_IN_BILLING` says of the gateway's sign-in `id` for `provider`, exactly. */
+export function signInBilling(provider: string, id: string): SignInBilling {
+  const known = SIGN_IN_BILLING.get(id);
+  return known?.providers.includes(provider) ? known.billing : null;
+}
+
+/**
+ * Whether `SIGN_IN_BILLING` says the gateway's sign-in `id` for `provider`, exactly, is a plan whose
+ * team or organisation may be billed past its allowance.
+ */
+export function signInTeamBilled(provider: string, id: string): boolean {
+  const known = SIGN_IN_BILLING.get(id);
+  return known?.team === true && known.providers.includes(provider);
+}
+
+/** A listed sign-in's place in `SIGN_IN_BILLING`: the order the plans' tiles are drawn in. */
+export const signInRank = (id: string): number => {
+  const at = [...SIGN_IN_BILLING.keys()].indexOf(id);
+  return at < 0 ? Infinity : at;
 };
 
 export type KeyProvider = {
@@ -164,12 +262,16 @@ export type KeyProvider = {
 };
 
 export type CatalogModel = {
+  /** The alias projected by the gateway's catalog. */
+  alias?: string;
   provider: string;
   id: string;
   name: string | null;
   available: boolean;
   levels: string[];
   defaultLevel: string | null;
+  /** `supportsFastMode`: false where fast mode is confirmed to do nothing; absent for unknown. */
+  supportsFast?: boolean;
 };
 
 /**
@@ -280,18 +382,25 @@ export type ModelAllowlist = { whole: string[]; wildcards: boolean; prefixWildca
 
 /** The longest model id Clawtrate sends. */
 export const MAX_MODEL_ID_CHARS = 512;
+/** The longest model reference Put back offers, in JSON characters as the state bounds it. */
+export const MAX_PUT_BACK_MODEL_CHARS = 512;
 
 /**
  * Why a model id can't be sent, or null when it can: one rule for the field that takes a typed
  * id and for the bridge that carries every model id to the gateway.
  */
-export function modelIdProblem(id: string): "empty" | "long" | "space" | "control" | null {
+export function modelIdProblem(
+  id: string,
+): "empty" | "long" | "space" | "control" | "pattern" | null {
   if (id.length === 0) return "empty";
   if (id.length > MAX_MODEL_ID_CHARS) return "long";
   if ([...id].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f))
     return "control";
   // A space would split it, and an `@` would name an account.
   if (/[\s@]/.test(id)) return "space";
+  // A `*` makes a model list's entry a pattern (both versions read a trailing one so, and
+  // 2026.11.10 a prefix): a model chosen by its id never carries one (#799).
+  if (id.includes("*")) return "pattern";
   return null;
 }
 
@@ -375,9 +484,11 @@ export type BotBinding = {
   account: string | null;
   /**
    * `account`: its model names an account; `gateway`: its own model with no
-   * account ("Gateway chooses"); `default-model`: no model of its own.
+   * account ("Gateway chooses"); `default-model`: no model of its own;
+   * `waiting`: the saved file has no model for the bot and isn't applied yet,
+   * and no binding was read from the applied revision.
    */
-  mode: "account" | "gateway" | "default-model";
+  mode: "account" | "gateway" | "default-model" | "waiting";
   /** The fallback list on the gateway; null when the bot's model sets none. */
   fallbacks: string[] | null;
   /** Clawtrate set an account and the gateway's model no longer names it. */
@@ -386,6 +497,8 @@ export type BotBinding = {
   accountMissing: boolean;
   /** Its effort, `thinkingDefault`, when the bot sets one. */
   effort: string | null;
+  /** Its fast mode, `fastModeDefault`, when the bot sets one. */
+  fast?: FastMode | null;
   order: StoredOrder | null;
   evidence: LockEvidence;
   /** Clawtrate created the bot and the empty fallback list did not land. */
@@ -443,12 +556,25 @@ export type LockCheck = {
 export type SignInResult = {
   /** Accounts of the provider that were not there before the sign-in. */
   added: string[];
-  /** Where the first of them is visible: to every bot, or to one. */
-  landed: "shared" | "kept" | null;
+  /**
+   * Where the first of them is visible: to every bot, or to one; `unknown` when the bot's own read
+   * showed it but the other bot's read, which tells where, couldn't be had (#1008).
+   */
+  landed: "shared" | "kept" | "unknown" | null;
   keptBy: string | null;
   /** The read after the sign-in failed. */
   readFailed: boolean;
   locks: LockCheck[];
+  /**
+   * The bot's own model before and after, when the sign-in changed it: the gateway's setup
+   * sign-in sets the bot's model as it connects the account (#932). Put back writes `before`.
+   */
+  modelChange: { before: string | null; after: string | null } | null;
+  /**
+   * The bot's own model as read after a sign-in whose end Clawtrate couldn't confirm (`unsure`);
+   * null when it wasn't read or the bot has no model of its own.
+   */
+  model: string | null;
 };
 
 export type SignInState = {
@@ -478,6 +604,16 @@ export type SignInState = {
   known: string[];
   /** A cancel was asked for and the gateway's answer did not say whether it took. */
   cancelUnknown: boolean;
+  /**
+   * It ended where Clawtrate can't tell whether the account connected: the gateway sent a step it
+   * can't read, or went on without asking until Clawtrate stopped following it.
+   */
+  unsure: boolean;
+  /**
+   * The id the screen that started it sent (`startSignIn`'s `signInId`): how that screen tells
+   * its own sign-in from one begun on another screen or device. Absent when none was sent.
+   */
+  request?: string;
 };
 
 /**
@@ -485,9 +621,10 @@ export type SignInState = {
  * `IDENTITY.md`, which ends OpenClaw's first-run questions (`identity`),
  * Clawtrate's record of its account (`preference`), its model with the empty
  * fallback list and effort (`fallbacks`), the gateway's bot list showing it
- * (`listed`), its first task.
+ * (`listed`), its first task, and the job New bot was given, in its instructions (`job`).
  */
-export type MissingStep = "identity" | "preference" | "fallbacks" | "listed" | "task";
+export type MissingStep =
+  "identity" | "job" | "preference" | "fallbacks" | "listed" | "task" | "account-model";
 
 export type BotCreationState = {
   name: string;
@@ -499,6 +636,12 @@ export type BotCreationState = {
   slow: boolean;
   botId: string | null;
   error: string | null;
+  accountCheck?: "checking" | "unusable" | "unchecked";
+  /**
+   * The first bot's account: the one its attempt is made with (kept through a retry), and on a
+   * partial creation the one the new conversation's catalogue refused.
+   */
+  accountChecked?: string;
   /** What a partial creation lacks, each finished by the bot's id. */
   missing: MissingStep[];
   /**
@@ -506,6 +649,16 @@ export type BotCreationState = {
    * bot of that name was found: the next Create looks for it again first.
    */
   uncertain: boolean;
+  /**
+   * The gateway refused the bot because a bot of the same id is still being removed
+   * (`deletion-pending`, #1648): that id, which Finish removing names before Create again.
+   */
+  pendingRemoval?: string;
+  /**
+   * Made on the person's Claude plan (#1657): Finish, once it makes the bot whole, moves it onto
+   * the plan as the Create it finishes would have.
+   */
+  onPlan?: true;
 };
 
 /** The last write to a bot's settings or an account, for the line that says how it went. */
@@ -555,6 +708,101 @@ export type OrderClear = {
 
 /** How long a press waits for the gateway's answer before it reads the order to find out. */
 export const ORDER_CLEAR_WAIT_MS = 20_000;
+/**
+ * How long Unlock or Clear order waits for a read of the bot sent after its own and still out (a
+ * load, Check now, a page's read), before it decides on what that read answered (#1234). Reads
+ * answer in a fraction of a second; a read still out then confirms nothing and nothing is sent.
+ */
+export const UNLOCK_NEWER_READ_WAIT_MS = 2_000;
+
+/**
+ * The models every bot uses unless it has its own (gateway-settings.md section 4.1), as one
+ * `config.get` read them. `null` for a setting means it is absent from the config.
+ */
+export type ModelDefaults = {
+  /** `agents.defaults.model.primary`. */
+  primary: string | null;
+  /** The complete configured backup list, including lists longer than the editor supports. */
+  fallbacks: string[] | null;
+  /** `agents.defaults.thinkingDefault`. */
+  thinking: string | null;
+  /** `agents.defaults.fastModeDefault`: the gateway's own fast mode default. */
+  fast?: FastMode | null;
+  /** `gateway.reload.mode` is "off": every change restarts OpenClaw (section 7). */
+  reloadOff: boolean;
+  /** The list did not fit in a gateway frame's worth of retained state. */
+  backupsUnread?: boolean;
+  /**
+   * The config doesn't write the backup list itself (an `$include` on the way to it, or something
+   * other than a list where it stands), so it can't be edited here; read from `config.get`'s
+   * `parsed`. Absent when the list is written in the config, or when the read had no `parsed`.
+   */
+  backupsFrom?: DefaultsBackupsSource;
+};
+
+/**
+ * Where an indirect backup list comes from: a file the config includes (`$include`), a variable
+ * (`${NAME}`), or another form. `from` is the included file's plain name (never its path) or the
+ * variable's name, cut to `MAX_BACKUPS_SOURCE_CHARS`; null when there is no plain name to say.
+ */
+export type DefaultsBackupsSource = { kind: "file" | "variable" | "other"; from: string | null };
+
+/** The longest file name or variable name kept for an indirect backup list. */
+export const MAX_BACKUPS_SOURCE_CHARS = 80;
+
+/** The settings a Models change sets: each is written, or `null` to take it out of the config. */
+export type DefaultsValues = {
+  primary?: string | null;
+  fallbacks?: string[] | null;
+  thinking?: string | null;
+};
+
+/** What a Models save chooses: the default model and thinking; backups change by `edit` alone. */
+export type ChosenDefaults = Omit<DefaultsValues, "fallbacks">;
+
+/** A single edit of the backup list, applied to the list from a fresh gateway read. */
+export type DefaultsBackupEdit = { operation: "add" | "remove"; model: string };
+
+/**
+ * The last change made in Settings › Models from this device, with what it put back
+ * (gateway-settings.md sections 6 and 7). Kept in the state only: Put back is this device's.
+ */
+export type DefaultsChange = {
+  id?: string;
+  canPutBack?: boolean;
+  backupEdit?: DefaultsBackupEdit;
+  /**
+   * `held`: it restarts OpenClaw and waits for Save and restart. `saving`: sent. `restarting`:
+   * written; OpenClaw restarts to apply it. `saved`: read back as written. `changedSince`: read
+   * back holding another value. `notApplied`: saved, and OpenClaw applies it when it next
+   * restarts (reload off on 2026.11.10). `unconfirmed`: not read back in time. `failed`: refused.
+   */
+  status:
+    | "held"
+    | "saving"
+    | "restarting"
+    | "saved"
+    | "changedSince"
+    | "notApplied"
+    | "unconfirmed"
+    | "failed";
+  /** The values before, as the read before the write showed them; only the settings changed. */
+  before: DefaultsValues;
+  /** The values written. */
+  after: DefaultsValues;
+  /** What the read-back found instead, for `changedSince`. */
+  current: DefaultsValues | null;
+  /** It restarts OpenClaw. */
+  restart: boolean;
+  /** This change is a Put back of the one before it. */
+  putBack: boolean;
+  error: string | null;
+  at: number;
+  /** The gateway it was written to. */
+  gatewayId: string | null;
+  /** What was cut to its bound, such as `current.fallbacks` past 16 backups another device left. */
+  cut?: string[];
+};
 
 export type AccountsState = {
   status: "idle" | "loading" | "ready" | "error";
@@ -566,12 +814,22 @@ export type AccountsState = {
   labels: boolean;
   /** `agents.defaults.model.primary`. */
   defaultModel: string | null;
-  /** A sign-in for `main` lands in the shared store: there is a `main` with no folder of its own. */
+  /** The defaults Settings › Models shows, from the same read; null before one. */
+  defaults: ModelDefaults | null;
+  /** The last change made there from this device. */
+  defaultsChange: DefaultsChange | null;
+  /** Shared accounts that every bot's current auth read shows it can use. */
+  defaultModelAccounts?: string[];
+  /** A sign-in for `main` lands in the gateway's standard shared store. */
   mainShared: boolean;
   accounts: GatewayAccount[];
   methods: SignInMethod[];
   keyProviders: KeyProvider[];
   models: CatalogModel[];
+  /** The model list is read after the accounts. First bot setup waits for both reads. */
+  modelsStatus?: "loading" | "ready" | "error";
+  /** One candidate per account provider, chosen before the ordinary picker is capped. */
+  firstBotModels?: { provider: string; model: string }[];
   /** Providers whose picker rows were cut at `MAX_CATALOG_MODELS`, with how many it listed. */
   modelsCut: PickerCut[];
   /** The config's model list as every bot's menu can say it (`readModelAllowlist`), or null. */
@@ -582,6 +840,64 @@ export type AccountsState = {
   write: AccountWrite | null;
   /** The last Unlock or Clear, for the line that says how it went. */
   clear: OrderClear | null;
+  /**
+   * The bots whose own model (or the default they run on) their model list doesn't allow, so a
+   * task they start is refused (#799): read with the config, as the version the gateway reports
+   * reads the list. At most one per bot the gateway lists.
+   */
+  modelsRefused: RefusedBotModel[];
+  /** The last model Clawtrate added to a bot's model list, for its line and Undo (#799). */
+  allowed: ModelAllowed | null;
+  /** What the gateway's finder found on the connection it was asked on (`found-accounts.ts`). */
+  found?: FoundAccounts | null;
+};
+
+/** A bot whose own model its model list refuses for the tasks it starts (#799). */
+export type RefusedBotModel = {
+  botId: string;
+  provider: string;
+  model: string;
+  /**
+   * Why Clawtrate offers no Allow for it, or null when it does: `full`, the list is past the
+   * entries it writes back whole; `long`, the model id is past what it carries; `layout`, the
+   * list is the old `agents.defaults.models` of a config never migrated, which it doesn't change.
+   */
+  why: "full" | "long" | "layout" | null;
+};
+
+/**
+ * A model Clawtrate put on the model list that governs a bot (#799), in the same write as the
+ * model itself or by "Allow <model>": the line that says so, and its Undo, which takes that one
+ * entry out again while the config is as the addition left it.
+ */
+export type ModelAllowed = {
+  /** This addition's own id: an Undo sent for another addition, even of the same entry, does nothing. */
+  id: string;
+  /** The gateway it was written on, by its identity: Undo acts only there. Null when unnamed. */
+  gatewayId: string | null;
+  botId: string;
+  provider: string;
+  model: string;
+  /** The exact entry written, `<provider>/<model>`. */
+  entry: string;
+  /** The list it went on, which Undo takes it out of: the bot's own, or the gateway's default. */
+  scope: "bot" | "gateway";
+  /**
+   * The config revision (`config.get`'s `hash`) read right after the addition, and what its Undo
+   * is held to: once the config has changed since, by anyone, Undo is no longer offered. Null
+   * until a read shows the addition made.
+   */
+  revision: string | null;
+  /**
+   * `unconfirmed`: sent, and the gateway's answer, or the read after it, didn't come, so whether it
+   * was made isn't known yet; a read that shows the entry there, where it wasn't, makes it `added`.
+   * `added`: made. `undoing`: Undo under way. `undone`: taken out. `changed`: the config has changed
+   * since the addition, so Undo isn't offered. `failed`: Undo's write failed, with `error`; Undo
+   * stays offered. `not-added`: a read after an unconfirmed write found its entry missing.
+   */
+  status: "unconfirmed" | "added" | "undoing" | "undone" | "changed" | "failed" | "not-added";
+  error: string | null;
+  at: number;
 };
 
 export const initialAccountsState: AccountsState = {
@@ -591,6 +907,8 @@ export const initialAccountsState: AccountsState = {
   readOn: null,
   labels: false,
   defaultModel: null,
+  defaults: null,
+  defaultsChange: null,
   mainShared: false,
   accounts: [],
   methods: [],
@@ -603,6 +921,8 @@ export const initialAccountsState: AccountsState = {
   creation: null,
   write: null,
   clear: null,
+  modelsRefused: [],
+  allowed: null,
 };
 
 export const unreadEvidence: LockEvidence = {
@@ -813,6 +1133,7 @@ const madeOf = (record: KindRecord | undefined): GatewayAccount["made"] =>
 export function mergeAccounts(
   views: Map<string, BotView>,
   kinds: ReadonlyMap<string, KindRecord>,
+  sharedStoreBot: string | null = null,
 ): GatewayAccount[] {
   const seen = new Map<string, { profile: ViewProfile; shared: boolean; owners: Set<string> }>();
   for (const [botId, view] of views) {
@@ -822,7 +1143,7 @@ export function mergeAccounts(
       if (!entry.profile.label && profile.label)
         entry.profile = { ...entry.profile, label: profile.label };
       if (profile.source === "saved") entry.owners.add(botId);
-      else entry.shared = true;
+      if (profile.source !== "saved" || botId === sharedStoreBot) entry.shared = true;
       seen.set(profile.id, entry);
     }
   }
@@ -852,6 +1173,33 @@ const KNOWN_FLOWS: Record<string, SignInFlow> = {
   "github-copilot/github-copilot-enterprise": "domain",
 };
 
+/** A Claude plan's setup token: the gateway's setup sign-in for Anthropic's `setup-token` choice. */
+export const SETUP_TOKEN_METHOD = "anthropic/setup-token";
+export const SETUP_TOKEN_SIGN_IN_ENABLED = false;
+/** The setup method that starts it, `operator.admin` on OpenClaw 2026.10.6 and 2026.11.10. */
+export const SETUP_AUTH_START = "openclaw.setup.auth.start";
+
+/**
+ * The setup-token sign-in, when the gateway lists Anthropic and offers its setup sign-in in the
+ * hello's methods: `models.authStatus` lists no sign-in for it (#900), but the setup method takes
+ * the `setup-token` choice on both versions.
+ */
+export function setupTokenMethods(capabilities: RawRecord[], offersSetup: boolean): SignInMethod[] {
+  if (!offersSetup || !capabilities.some((each) => str(each.provider) === "anthropic")) return [];
+  return [
+    {
+      id: SETUP_TOKEN_METHOD,
+      provider: "anthropic",
+      providerLabel: "Anthropic",
+      label: "Claude plan setup token",
+      hint: null,
+      kind: "secret",
+      flow: "token",
+      billing: null,
+    },
+  ];
+}
+
 /** The sign-ins the gateway can start, from `providerCapabilities[].loginOptions[]`. */
 export function readMethods(capabilities: RawRecord[]): SignInMethod[] {
   const methods: SignInMethod[] = [];
@@ -861,7 +1209,8 @@ export function readMethods(capabilities: RawRecord[]): SignInMethod[] {
     for (const raw of Array.isArray(capability.loginOptions) ? capability.loginOptions : []) {
       const option = asRecord(raw);
       const id = str(option?.id);
-      if (!option || !id || methods.length >= MAX_SIGNIN_METHODS) continue;
+      if (!option || !id || id === SETUP_TOKEN_METHOD || methods.length >= MAX_SIGNIN_METHODS)
+        continue;
       const kind = str(option.kind) ?? "oauth";
       const flow: SignInFlow =
         KNOWN_FLOWS[id] ?? (kind === "device-code" ? "code" : kind === "secret" ? "key" : "paste");
@@ -873,8 +1222,8 @@ export function readMethods(capabilities: RawRecord[]): SignInMethod[] {
         hint: str(option.hint),
         kind,
         flow,
-        // OpenRouter's sign-in saves a key billed per token.
-        group: provider === "openrouter" ? "token" : "subscription",
+        // A typed key is never a plan's sign-in.
+        billing: kind === "secret" ? null : signInBilling(provider, id),
       });
     }
   }
@@ -891,7 +1240,7 @@ export function readKeyProviders(view: BotView | undefined): KeyProvider[] {
       continue;
     const secret = (Array.isArray(capability.loginOptions) ? capability.loginOptions : [])
       .map(asRecord)
-      .find((option) => option?.kind === "secret");
+      .find((option) => option?.kind === "secret" && option.id !== SETUP_TOKEN_METHOD);
     out.push({
       provider,
       hasKey: view.keyed.includes(provider),
@@ -903,6 +1252,70 @@ export function readKeyProviders(view: BotView | undefined): KeyProvider[] {
 
 export function readCatalog(answer: unknown): CatalogModel[] {
   return modelRows(answer).slice(0, MAX_CATALOG_MODELS);
+}
+
+/** The levels advertised for this exact model, even when it falls beyond the picker's bound. */
+export function modelEfforts(answer: unknown, provider: string, id: string): string[] {
+  if (!Array.isArray(asRecord(answer)?.models)) throw new Error("The model list was unreadable.");
+  const model = modelRows(answer).find((row) => row.provider === provider && row.id === id);
+  return [...new Set(model?.levels)];
+}
+
+function availableModel(rows: CatalogModel[], provider: string, preferred: string | null) {
+  const matching = rows.filter((row) => row.provider === provider && row.available);
+  return matching.find((row) => row.id === preferred) ?? matching[0] ?? null;
+}
+
+export function readFirstBotModels(
+  answer: unknown,
+  accounts: readonly GatewayAccount[],
+  defaultModel: string | null,
+) {
+  const rows = modelRows(answer);
+  const preferred = parseModelRef(defaultModel);
+  const providers = new Set(accounts.map((account) => account.provider));
+  return Array.from(providers)
+    .slice(0, MAX_ACCOUNTS)
+    .flatMap((provider) => {
+      const selected = availableModel(
+        rows,
+        provider,
+        preferred?.provider === provider ? preferred.model : null,
+      );
+      return selected ? [{ provider, model: selected.id }] : [];
+    });
+}
+
+/** Only the catalogue read for this exact shared account can confirm its model. */
+export function modelForAccount(answer: unknown, ref: ModelRef): CatalogModel | null {
+  const selection = asRecord(asRecord(answer)?.accountSelection);
+  if (!ref.account || selection?.kind !== "shared" || selection.authProfileId !== ref.account)
+    return null;
+  return availableModel(modelRows(answer), ref.provider, ref.model);
+}
+
+/** The gateway's per-profile result is authoritative. Its model is the final part of the label. */
+export function readAccountProbe(answer: unknown, ref: ModelRef) {
+  const reply = asRecord(answer);
+  const results = Array.isArray(reply?.results) ? reply.results : [];
+  const own = results.map(asRecord).filter((result) => result?.profileId === ref.account);
+  if (!ref.account || reply?.provider !== ref.provider || own.length !== 1)
+    return { status: "unchecked" } as const;
+  const row = own[0]!;
+  if (row.status === "no_model" || row.status === "auth" || row.status === "billing")
+    return { status: "unusable" } as const;
+  if (reply.status !== "ok" || row.status !== "ok" || typeof row.label !== "string")
+    return { status: "unchecked" } as const;
+  const separator = row.label.lastIndexOf(" · ");
+  if (!row.label.startsWith("Profile ") || separator < 0) return { status: "unchecked" } as const;
+  const tested = parseModelRef(row.label.slice(separator + 3));
+  if (tested?.provider !== ref.provider || tested.account !== null)
+    return { status: "unchecked" } as const;
+  return { status: "usable", model: tested.model } as const;
+}
+
+export function catalogModel(answer: unknown, provider: string, id: string): CatalogModel | null {
+  return modelRows(answer).find((row) => row.provider === provider && row.id === id) ?? null;
 }
 
 /** The providers whose picker rows `readCatalog` cut, with how many the gateway listed. */
@@ -1156,8 +1569,12 @@ function modelRows(answer: unknown): CatalogModel[] {
       id,
       name: str(model.name),
       available: model.available !== false,
+      ...(typeof model.alias === "string" && model.alias.trim()
+        ? { alias: model.alias.trim() }
+        : {}),
       levels,
       defaultLevel: str(model.thinkingDefault),
+      ...modelFastOf(model),
     });
   }
   return out;
@@ -1175,6 +1592,194 @@ export function readModelConfig(value: unknown): {
     primary: str(record.primary),
     fallbacks: Array.isArray(record.fallbacks) ? strings(record.fallbacks, MAX_FALLBACKS) : null,
   };
+}
+
+/** The models every bot uses unless it has its own, from one `config.get` answer's `config`. */
+export function readModelDefaults(root: unknown): ModelDefaults {
+  const config = asRecord(root) ?? {};
+  const defaults = asRecord(asRecord(config.agents)?.defaults) ?? {};
+  const model = readModelConfig(defaults.model);
+  const raw = asRecord(defaults.model)?.fallbacks;
+  const fallbacks = Array.isArray(raw)
+    ? raw.filter((each): each is string => typeof each === "string")
+    : null;
+  const backupsUnread =
+    fallbacks !== null && JSON.stringify(fallbacks).length > MAX_DEFAULT_BACKUPS_JSON;
+  return {
+    primary: model.primary,
+    fallbacks: backupsUnread ? null : fallbacks,
+    ...(backupsUnread ? { backupsUnread } : {}),
+    thinking: str(defaults.thinkingDefault),
+    ...(readFastMode(defaults.fastModeDefault) === null
+      ? {}
+      : { fast: readFastMode(defaults.fastModeDefault) }),
+    reloadOff: asRecord(asRecord(config.gateway)?.reload)?.mode === "off",
+  };
+}
+
+/** OpenClaw's mark for a value it redacted from `config.get` (both supported versions). */
+const OPENCLAW_REDACTED = "__OPENCLAW_REDACTED__";
+
+/**
+ * The plain name of the file an include points to, never its path: the part after the last
+ * separator, with every credential the client holds taken out first, at most
+ * `MAX_BACKUPS_SOURCE_CHARS`. Null when there is no plain name: the path ends in a separator, is
+ * a redaction mark, or what follows the last separator isn't a file name.
+ */
+function includedFileName(path: unknown, scrub: (text: string) => string): string | null {
+  if (typeof path !== "string" || path.includes(OPENCLAW_REDACTED)) return null;
+  const name = scrub(path.split(/[\\/]/).at(-1) ?? "");
+  if (name === "." || name === ".." || !/^[\p{L}\p{N}._-][\p{L}\p{N}._ -]*$/u.test(name))
+    return null;
+  return name.slice(0, MAX_BACKUPS_SOURCE_CHARS);
+}
+
+/**
+ * Where the backup list comes from when the config as written (`config.get`'s `parsed`) doesn't
+ * write it out at its own place, or null when it does. A list written out as a list at
+ * `agents.defaults.model.fallbacks` stays the config's, whatever an enclosing level includes.
+ * With nothing written there while the resolved settings (`config`) have a list, an include on the
+ * way supplies it; `${NAME}` there is a variable's; any other form there is neither.
+ */
+export function readBackupsSource(
+  parsed: unknown,
+  resolved: unknown,
+  scrub: (text: string) => string = (text) => text,
+): DefaultsBackupsSource | null {
+  const file = (value: unknown): DefaultsBackupsSource => {
+    const paths = Array.isArray(value) ? value : [value];
+    const names = paths.map((path) => includedFileName(path, scrub));
+    const from = names.length > 0 && names.every((name) => name !== null) ? names.join(", ") : null;
+    return { kind: "file", from: from?.slice(0, MAX_BACKUPS_SOURCE_CHARS) ?? null };
+  };
+  const other = (value: unknown): DefaultsBackupsSource => {
+    const names =
+      typeof value === "string"
+        ? [...value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((match) => match[1]!)
+        : [];
+    return names.length > 0
+      ? { kind: "variable", from: names.join(", ").slice(0, MAX_BACKUPS_SOURCE_CHARS) }
+      : { kind: "other", from: null };
+  };
+  // Down to the list's own place, noting the include nearest it: what supplies a list that isn't
+  // written out there. A level that isn't an object (a variable, say) is what stands there.
+  let included: unknown = undefined;
+  let node: unknown = parsed;
+  for (const key of ["agents", "defaults", "model", "fallbacks"]) {
+    const record = asRecord(node);
+    if (!record) break;
+    if (Object.hasOwn(record, "$include")) included = record.$include;
+    node = record[key];
+    // A model written as one string names the default model alone: no list is written.
+    if (key === "model" && typeof node === "string") node = undefined;
+  }
+  if (Array.isArray(node)) return null;
+  if (node !== undefined && node !== null) {
+    const record = asRecord(node);
+    return record && Object.hasOwn(record, "$include") ? file(record.$include) : other(node);
+  }
+  const resolvedList = readModelDefaults(resolved).fallbacks;
+  return included !== undefined && resolvedList !== null ? file(included) : null;
+}
+
+/** A `config.get` answer whose settings can be shown: OpenClaw read and validated them. */
+export function validDefaultsAnswer(answer: unknown): boolean {
+  const read = asRecord(answer);
+  return !!asRecord(read?.config) && read?.valid !== false && read?.parsed !== null;
+}
+
+/** The defaults one `config.get` answer shows, with where an indirect backup list comes from. */
+export function readDefaultsOfAnswer(
+  answer: unknown,
+  scrub?: (text: string) => string,
+): ModelDefaults {
+  const read = asRecord(answer) ?? {};
+  const defaults = readModelDefaults(read.config);
+  const from = Object.hasOwn(read, "parsed")
+    ? readBackupsSource(read.parsed, read.config, scrub)
+    : null;
+  return from ? { ...defaults, backupsFrom: from } : defaults;
+}
+
+/** The raw model field whose shape determines how a merge patch will apply. */
+export function defaultsModelOf(root: unknown): unknown {
+  return asRecord(asRecord(asRecord(root)?.agents)?.defaults)?.model;
+}
+
+/** Resolve the aliases OpenClaw exposes through the model catalog without changing stored refs. */
+export function resolveDefaultsModel(
+  ref: string | null,
+  models: readonly CatalogModel[],
+): ModelRef | null {
+  if (!ref) return null;
+  const parsed = parseModelRef(ref);
+  if (parsed && models.some((m) => m.provider === parsed.provider && m.id === parsed.model))
+    return parsed;
+  const key = (parsed?.model ?? ref).trim().toLowerCase();
+  const aliased = models.findLast(
+    (m) => m.alias?.toLowerCase() === key && (!parsed || m.provider === parsed.provider),
+  );
+  return aliased
+    ? { provider: aliased.provider, model: aliased.id, account: parsed?.account ?? null }
+    : parsed;
+}
+
+/** Why a Models change whose earlier values were cut to their bound can't be put back. */
+export const PUT_BACK_CUT =
+  "What this change replaced is too long for Clawtrate to keep, so it can't be put back.";
+
+/**
+ * Whether part of a Models change record was cut to its bound (`cut`), so that a value there is a
+ * digest and not what the gateway had. A full list of cut paths may have let one go.
+ */
+export function defaultsCut(
+  change: DefaultsChange,
+  part: "before" | "after" | "backupEdit",
+): boolean {
+  const cut = change.cut ?? [];
+  return (
+    cut.length >= MAX_CUT_PATHS ||
+    cut.some((path) => path === part || path.startsWith(`${part}.`) || path.startsWith(`${part}[`))
+  );
+}
+
+/** Credential statuses the gateway reports as usable, including non-expiring API keys. */
+export function usableDefaultsAccount(status: string | null): boolean {
+  return status === "ok" || status === "expiring" || status === "static";
+}
+
+/** The values of `fields` as `defaults` holds them. */
+export function defaultsValues(
+  defaults: ModelDefaults,
+  fields: ReadonlyArray<keyof DefaultsValues>,
+): DefaultsValues {
+  const out: DefaultsValues = {};
+  for (const field of fields) out[field] = defaults[field] as never;
+  return out;
+}
+
+/** Every setting `want` names holds the same value in `have`: a list in the same order. */
+export function sameDefaults(want: DefaultsValues, have: DefaultsValues): boolean {
+  for (const field of Object.keys(want) as Array<keyof DefaultsValues>) {
+    const a = want[field] ?? null;
+    const b = have[field] ?? null;
+    if (Array.isArray(a) || Array.isArray(b)) {
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+      if (a.some((each, i) => each !== b[i])) return false;
+    } else if (a !== b) return false;
+  }
+  return true;
+}
+
+/** The merge patch that writes `values` into `agents.defaults`; `null` takes a setting out. */
+export function defaultsPatch(values: DefaultsValues): Record<string, unknown> {
+  const defaults: Record<string, unknown> = {};
+  const model: Record<string, unknown> = {};
+  if ("primary" in values) model.primary = values.primary ?? null;
+  if ("fallbacks" in values) model.fallbacks = values.fallbacks ?? null;
+  if (Object.keys(model).length > 0) defaults.model = model;
+  if ("thinking" in values) defaults.thinkingDefault = values.thinking ?? null;
+  return { agents: { defaults } };
 }
 
 /** What Clawtrate set for a bot, kept with the person's preferences. */
@@ -1260,9 +1865,11 @@ export function providerNotListed(provider: string): string {
 }
 
 /** The word a bot's account row carries, from what was read. */
-export type AccountWord = "bound" | "locked" | "stale" | "no-account" | "gateway" | "default-model";
+export type AccountWord =
+  "bound" | "locked" | "stale" | "no-account" | "gateway" | "default-model" | "waiting";
 
 export function accountWord(binding: BotBinding): AccountWord {
+  if (binding.mode === "waiting") return "waiting";
   if (binding.mode === "default-model") return "default-model";
   if (binding.mode === "gateway") return "gateway";
   if (binding.accountMissing) return "no-account";

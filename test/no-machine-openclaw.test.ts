@@ -72,10 +72,27 @@ export function matches(file: string, text: string): string[] {
 /** Deliberate uses, by file and pattern, each with why it cannot reach a person's install. */
 const ALLOWED: { file: string; pattern: string; reason: string }[] = [
   {
+    file: "e2e-packaged/first-run/check.ts",
+    pattern: "a PATH lookup of openclaw",
+    reason:
+      "checks absence before launching the app, after refusing to run outside a disposable GitHub-hosted Mac",
+  },
+  {
+    file: ".github/workflows/setup-install.yml",
+    pattern: "the default state folder",
+    reason: "only checks absence on a disposable GitHub-hosted Mac before the install test",
+  },
+  {
     file: ".github/workflows/ci.yml",
     pattern: "the global npm folder",
     reason:
       "a GitHub-hosted runner is thrown away after the job, so its global copy is the pinned one",
+  },
+  {
+    file: ".github/workflows/computer.yml",
+    pattern: "the global npm folder",
+    reason:
+      "the job runs only on a GitHub-hosted runner, thrown away after the job, so its global copy is the pinned one",
   },
   {
     file: ".github/workflows/ios.yml",

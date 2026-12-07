@@ -1,0 +1,83 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Rotate the logs on every machine in the rack before the disks fill up again. Show details.": Otto ·Rotate the logs on every machine in the rack before the disks fill up again
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Rotate the logs on every machine in the rack before the disks fill up again" [level=1]
+    - paragraph: "Context: 10,275 of 128,000 tokens"
+    - text: Today 5:37 PM
+    - paragraph: Rotate the logs on every machine in the rack before the disks fill up again.
+    - paragraph: Rotating logs on rack-2
+    - paragraph: Rack-1 is done. Rotating logs on rack-2 now.
+    - group "Otto, thinking.": Thinking
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Stop Otto"
+  - button "Request a steer" [disabled]
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details" [selected]
+    - tab "Files"
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Details":
+    - paragraph: Rotate the logs on every machine in the rack before the disks fill up again
+    - heading "Model About this task's model" [level=3]:
+      - text: Model
+      - button "About this task's model"
+    - 'button "Model: dev-1" [disabled]': Model dev-1
+    - 'button "Effort: High" [disabled]': Effort High
+    - text: Fast mode
+    - switch "Fast mode" [disabled]
+    - paragraph: Held until Otto's turn ends.
+    - term: Last activity
+    - definition: Today 5:39 PM
+  - status: Held until Otto's turn ends
+- status

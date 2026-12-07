@@ -1,5 +1,14 @@
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, settle, showList, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  picture,
+  settle,
+  showList,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 const states = [
   "not-checked",
@@ -87,7 +96,11 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
               theme,
             );
             await showList(page);
-            const footer = page.getByRole("button", { name: "Open Updates" });
+            // An offer's button opens its panel; the others open Updates.
+            const offer = state === "offered" || state === "short-offered";
+            const footer = page.getByRole("button", {
+              name: offer ? /^Update available/ : "Open Updates",
+            });
             if (actionable.has(state)) {
               await expect(footer).toBeVisible();
               if (state === "offered" && tracks === "two")
@@ -101,7 +114,10 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
                 expect(box?.width).toBeGreaterThanOrEqual(44);
                 expect(box?.height).toBeGreaterThanOrEqual(44);
               }
-              await footer.click();
+              if (offer) {
+                await page.keyboard.press("ControlOrMeta+,");
+                await page.getByRole("button", { name: "Updates", exact: true }).click();
+              } else await footer.click();
             } else {
               await expect(footer).toHaveCount(0);
               await page.keyboard.press("ControlOrMeta+,");
@@ -125,10 +141,13 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
             await settle(page);
             expect(
               await page
-                .locator(".updates-section dd,.update-source")
+                .locator(
+                  ".updates-section dd,.update-status-line,.update-source,.updates-section .settings-card-title",
+                )
                 .evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth)),
             ).toBe(true);
-            await expect(page.getByRole("dialog")).toHaveScreenshot(
+            await picture(
+              page.getByRole("dialog"),
               `updates/${state}-${tracks}-${size.name}-${theme}.png`,
             );
           });
@@ -162,10 +181,34 @@ test("F-231: focusing a track as Updates opens keeps the next arrow key on that 
   );
 });
 
+test("F-231: a build that can't install updates itself says so in a plain line, with no amber or triangle", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=main&updates=checking&tracks=one", "dark");
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
+  await expect(page.locator(".updates-plain-note")).toHaveText(
+    "This build can't install updates itself.",
+  );
+  await expect(page.locator('.updates-section [data-tone="warn"]')).toHaveCount(0);
+});
+
+test("F-231: background downloads stay off until switched on", async ({ page }) => {
+  await openFixture(page, "scene=main&updates=offered", "dark");
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
+  const background = page.getByRole("switch", { name: "Download updates in the background" });
+  await expect(background).toHaveAttribute("aria-checked", "false");
+  await background.click();
+  await expect(background).toHaveAttribute("aria-checked", "true");
+  await background.click();
+  await expect(background).toHaveAttribute("aria-checked", "false");
+});
+
 test("F-030: opens Updates from the footer and keeps keyboard focus on the chosen track", async ({
   page,
 }) => {
-  await openFixture(page, "scene=main&updates=offered", "light");
+  await openFixture(page, "scene=main&updates=failcheck", "light");
   const entry = page.getByRole("button", { name: "Open Updates" });
   await entry.click();
   await page.keyboard.press("Escape");
@@ -173,15 +216,16 @@ test("F-030: opens Updates from the footer and keeps keyboard focus on the chose
   await entry.click();
   const group = page.getByRole("radiogroup", { name: "Update track" });
   await group.getByRole("radio", { name: "Stable" }).focus();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Download", exact: true })).toBeFocused();
+  // The update's own row, with Try again, comes first in its card; the track is one stop after it.
   await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(group.getByRole("radio", { name: "Stable" })).toBeFocused();
   await page.keyboard.press("ArrowRight");
   const nightly = group.getByRole("radio", { name: "Beta" });
   await expect(nightly).toBeChecked();
   await expect(nightly).toBeFocused();
-  await expect(page.locator(".update-result dd")).toHaveText("Not checked yet.");
+  await expect(page.getByTestId("update-line")).toHaveText("Not checked yet.");
   await page.keyboard.press("Escape");
   await expect(entry).toHaveCount(0);
   await expect(page.locator(".gateway-pill")).toBeFocused();
@@ -207,11 +251,11 @@ test.describe("what an update adds", () => {
     await page.getByRole("button", { name: "Check for Updates" }).click();
     await expect(page.getByRole("group", { name: "Update status" })).toContainText("0.2.0");
     await expect(sections(page).locator(":scope > summary")).toHaveText([
-      "What's new in this build",
       "What's new in 0.2.0-beta.20261116.1",
       "What's new in 0.1.1-beta.20261115.4",
+      "What's new in this build",
     ]);
-    const [running, offered, skipped] = await sections(page).all();
+    const [offered, skipped, running] = await sections(page).all();
     await expect(offered!).toHaveAttribute("open", "");
     await expect(skipped!).not.toHaveAttribute("open");
     await expect(running!).not.toHaveAttribute("open");
@@ -251,18 +295,14 @@ for (const size of SIZES)
       await openBetaUpdates(page, "offered", "&track=nightly");
       await expect(sections(page)).toHaveCount(3);
       await settle(page);
-      await expect(page.getByRole("dialog")).toHaveScreenshot(
-        `updates/whats-new-offered-${size.name}.png`,
-      );
+      await picture(page.getByRole("dialog"), `updates/whats-new-offered-${size.name}.png`);
     });
     test(`F-554: this build's list, opened, at ${size.name}`, async ({ page }) => {
       await openBetaUpdates(page, "nothing-newer", "&track=nightly");
       await sections(page).locator(":scope > summary").click();
       await expect(sections(page).getByRole("listitem").first()).toBeVisible();
       await settle(page);
-      await expect(page.getByRole("dialog")).toHaveScreenshot(
-        `updates/whats-new-running-${size.name}.png`,
-      );
+      await picture(page.getByRole("dialog"), `updates/whats-new-running-${size.name}.png`);
     });
   });
 
@@ -284,8 +324,22 @@ test.describe("what this build added, by keyboard", () => {
     await expect(sections(page)).toHaveAttribute("open", "");
     await expect(sections(page).getByRole("listitem").first()).toBeVisible();
     await settle(page);
-    await expect(page.getByRole("dialog")).toHaveScreenshot(
-      "updates/whats-new-keyboard-light-1440.png",
-    );
+    await picture(page.getByRole("dialog"), "updates/whats-new-keyboard-light-1440.png");
   });
+});
+
+test("F-231: a failed check's row carries a small, untinted triangle before its sentence", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=main&updates=failcheck&tracks=one", "dark");
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
+  const line = page.getByTestId("update-line");
+  await expect(line).toHaveText("Couldn't check for updates.");
+  await expect(line.locator(".update-failed-mark")).toHaveCount(1);
+  await expect(page.locator('.updates-section [data-tone="warn"]')).toHaveCount(0);
+  // "This build can't install updates itself." stays the plain line above the card.
+  await expect(page.locator(".updates-plain-note")).toHaveText(
+    "This build can't install updates itself.",
+  );
 });

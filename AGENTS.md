@@ -26,16 +26,18 @@ A screen shows what the gateway confirmed and no more. Where the gateway lacks s
 
 `docs/parity.md` is the definition of done. Every flow has a stable id such as `F-012`. Work is done when its flow passes an automated check whose title begins with that id.
 
+Every change a person can see follows [docs/design/standard.md](docs/design/standard.md).
+
 ### Our own identity
 
-The name Clawtrate and the slogan "Your OpenClaw agents, orchestrated." are fixed. Saying what Clawtrate works with, including naming OpenClaw, is fine, and so is using common layout and interaction patterns. Never use OpenClaw's or any other product's logos, icons or copied assets, with one exception: each model provider's own logo on its tile in Connect an account (`docs/decisions.md`, Brand). The logo is `assets/brand/logo.png`. App icons, the favicon and the interface's accent color all come from that one file, so it can be swapped in one place.
+The name Clawtrate and the slogan "Your OpenClaw agents, orchestrated." are fixed. Saying what Clawtrate works with, including naming OpenClaw, is fine, and so is using common layout and interaction patterns. Never use OpenClaw's or any other product's logos, icons or copied assets, with two exceptions: a model provider's own logo where that provider, or an account or plan of it, is shown for a person to choose or recognise (its tile in Connect an account, a found account's row, a saved account's row in Settings, and the plan's own row and tile), and T3 Code's own logo on its cards (`docs/decisions.md`, Brand). The logo is `assets/brand/logo.png`. App icons, the favicon and the interface's accent color all come from that one file, so it can be swapped in one place.
 
 ## What we are building
 
 - A bots-first interface for the user's own gateway: bots in a sidebar, tasks under each bot, and the bot's work beside the conversation.
 - Fine-grained control over each bot: its model and reasoning effort, its tool permissions and approval rules, an editable memory viewer, and the machine it works on.
 - Each bot runs on a provider account the user chooses when creating it. Subscription sign-ins come first, and API keys are a secondary option.
-- The conversation shows what a bot says. Its actions are one step away, as plain-words cards in one family with the "Messaged &lt;bot&gt;" and "Messaged T3 Code" cards. Its thinking and the raw call behind an action show only when the person turns on "Show thinking" or "Show commands" in Settings → Advanced.
+- The conversation shows what a bot says. Its actions are one step away, as plain-words cards in one family with the "Messaged &lt;bot&gt;" and "Messaged T3 Code" cards. Its thinking and the raw call behind an action show only when the person turns on "Show thinking" or "Show commands" in Settings → General.
 - An optional T3 Code integration: a bot can start a thread there, follow up and read the result. It is a switch in settings, off by default, and nothing else depends on it. Its connection belongs to the gateway, so the client never connects to T3 Code itself.
 
 ## A small glossary
@@ -64,13 +66,13 @@ The name Clawtrate and the slogan "Your OpenClaw agents, orchestrated." are fixe
 - `packages/core` (`@clawtrate/core`) holds the gateway connection, device identity, state stores and the mapping from gateway events to view models. No DOM and no Node-only APIs in shared code. The host injects WebSocket, storage and signing, so the same core runs in Electron, Node and Expo. Node implementations live behind `@clawtrate/core/node`. Its [README](packages/core/README.md) is the guide for building the interface on it.
 - `packages/ui` (`@clawtrate/ui`) holds the React interface shared by the desktop app, the web preview and the fixture mode.
 - `apps/desktop` is the Electron app: the main process, the preload script, the renderer entry, the web preview host, the fixture mode and the packaging configuration. The same renderer also runs in a browser through the web preview host, for remote review and self-hosted web use.
-- The Expo iOS app will live in `apps/mobile` and consume `packages/core`. It is not on `main` yet.
+- `apps/mobile` is the Expo iOS app and consumes `packages/core`. It is in development on `main` and has no release yet.
 - `packages/relay-protocol` (`@clawtrate/relay-protocol`) holds the wire protocol for reaching a gateway through Clawtrate's relay: frames, relay messages, the connector's register proof and the Noise IK channel. Like shared core, it uses no Node or DOM APIs.
 - `plugins/` holds OpenClaw plugins that fill gateway gaps.
-- `tools/dev-gateway` starts, seeds and resets development gateways and runs the scripted model. `tools/brand` makes the icons from the logo.
+- `tools/dev-gateway` starts, seeds and resets development gateways and runs the scripted model. `tools/brand` makes the icons from the logo. `tools/credits` generates `CREDITS.md`, `THIRD_PARTY_NOTICES.md` and the shipped desktop, web and iPhone license notices (`pnpm credits:build`).
 - `e2e/` holds the end-to-end tests, `e2e-packaged/` the launch check for a packaged app, `visual/` the visual tests and their Linux and macOS baselines, and `test/` the repository-wide unit tests, such as the parity check.
 - `docs/` holds the plan, the definition of done, the design, the research and the decisions. [docs/README.md](docs/README.md) lists them.
-- `site/` is the website at clawtrate.dev: static files with no build step, and `site/install.sh`, the optional Terminal install for the Mac beta.
+- `site/` is the website at clawtrate.dev: static files with no build step, `site/docs/`, the docs for people using the app, and `site/install.sh`, the optional Terminal install for the Mac beta.
 
 Workspace packages are named under the `@clawtrate` scope. Build on the official `@openclaw/gateway-client` and `@openclaw/gateway-protocol` packages, pinned to an exact version and tested against the gateway version named in `docs/decisions.md`.
 
@@ -97,6 +99,7 @@ A check that fails only sometimes is a defect. Find out whether the app or the c
 ## Documentation
 
 - The README is for someone deciding whether to use Clawtrate. Keep it short, and put the detail in `docs/`.
+- `site/docs/index.html` is the docs page for people using Clawtrate, at clawtrate.dev/docs/. Update it when the words on a screen or the steps of a flow change. It says only what a released build does. The same holds for `site/use-cases/index.html`, the use cases page.
 - `docs/development/` explains how to run, test and package Clawtrate. Update it when a command or a flag changes.
 - `docs/decisions.md` records why things are the way they are, where the code cannot show it. When a decision changes, rewrite its section instead of adding a second account below it.
 - `docs/parity.md` changes only in the rows your work covers. Never renumber a row.

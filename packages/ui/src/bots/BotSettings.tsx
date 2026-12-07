@@ -18,12 +18,20 @@ import {
   type Task,
   type Transcript,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useBridge } from "../bridge.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import {
   BackIcon,
-  CheckIcon,
   ChevronIcon,
   ClockIcon,
   LockIcon,
@@ -31,17 +39,27 @@ import {
   ShieldIcon,
   WarnIcon,
 } from "../icons.tsx";
-import { AccountChoices, GATEWAY_CHOICE, gatewayLine } from "./AccountChoices.tsx";
+import { AccountChoices, GATEWAY_CHOICE } from "./AccountChoices.tsx";
+import { gatewayLine } from "./words.ts";
 import { ClearOrderConfirm, ClearOutcome, type ClearAsk } from "./ClearOrder.tsx";
 import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./settings-request.ts";
+import { ClaudePlanOffer } from "./ClaudePlanOffer.tsx";
 import { Connect } from "./Connect.tsx";
+import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
+import { BotFastMode } from "./FastModeSwitch.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { UpdateOpenClawNote } from "./UpdateOpenClaw.tsx";
+import { copyOffer, copyUnavailable } from "./copy-words.ts";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { connectionKey, RunsOnPage, RunsOnRow, usePlacement } from "../machines/RunsOn.tsx";
+import { DesktopState, type DesktopKept } from "../machines/DesktopState.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
+import { BotInstructions, InstructionsRow } from "./Instructions.tsx";
 import { StartTasksRow } from "./StartTasks.tsx";
-import { AdminBar, CommandBlock, GrantedBar, Note, useGranted, Wait } from "./parts.tsx";
+import { NotificationsRow } from "./NotificationsRow.tsx";
+import { NameChanges } from "./NameLine.tsx";
+import { JobRow } from "./JobRow.tsx";
+import { AdminBar, CommandBlock, GrantedBar, Note, StateDot, useGranted, Wait } from "./parts.tsx";
 import {
   accountName,
   bindingWord,
@@ -86,15 +104,25 @@ function StoppedSteps({
   onCopied?: () => void;
 }) {
   const [stop, run, start] = stoppedGatewaySteps(cli, command);
+  const tipId = useId();
+  // Why it must stop, and a gateway run by hand, behind the first step's "i" (rule 20): the card
+  // keeps one grey sentence before its steps.
   return (
     <>
-      <p className="b-hint" data-testid="unmanaged-hint">
-        These steps stop and start the gateway's service. If you run the gateway yourself, with{" "}
-        <code>openclaw gateway run</code>, stop it and start it again where it runs instead.
-      </p>
       <ol className="b-steps" data-testid="stopped-steps">
         <li>
-          <p>Stop the gateway, and wait until it has stopped; this can take a few minutes:</p>
+          <p>
+            Stop the gateway, and wait until it has stopped; this can take a few minutes:{" "}
+            <InfoTip id={tipId} about="stopping the gateway" />
+          </p>
+          <InfoCard id={tipId}>
+            {STOPPED_WHY}{" "}
+            <span data-testid="unmanaged-hint">
+              These steps stop and start the gateway's service. If you run the gateway yourself,
+              with <code>openclaw gateway run</code>, stop it and start it again where it runs
+              instead.
+            </span>
+          </InfoCard>
           <CommandBlock command={stop} label="Copy stop command" />
         </li>
         <li>
@@ -110,7 +138,10 @@ function StoppedSteps({
   );
 }
 
-type View = "main" | "account" | "change" | "connect" | "runs" | "memory";
+type View = "main" | "account" | "lock" | "change" | "connect" | "runs" | "memory" | "instructions";
+
+/** The Account page's row for the lock, and the title of its own page. */
+export const ONLY_THIS = "Only this account";
 
 export function BotSettings({
   bot,
@@ -125,6 +156,9 @@ export function BotSettings({
   usagePage = null,
   extraGroups = null,
   onDeleteBot = null,
+  onDuplicateBot = null,
+  onExportBot = null,
+  onMessage = null,
 }: {
   bot: Bot;
   accounts: AccountsState;
@@ -141,6 +175,12 @@ export function BotSettings({
   extraGroups?: ReactNode;
   /** Opens Delete bot… for this bot; absent where the host offers no delete. */
   onDeleteBot?: (() => void) | null;
+  /** Opens Duplicate <Bot> for this bot; absent where the host offers no copy. */
+  onDuplicateBot?: (() => void) | null;
+  /** Opens Export <Bot> for this bot. */
+  onExportBot?: (() => void) | null;
+  /** Puts the cursor in the conversation's message field; a pane over the chat closes first. */
+  onMessage?: (() => void) | null;
 }) {
   const bridge = useBridge();
   const [view, setView] = useState<View>("main");
@@ -173,7 +213,10 @@ export function BotSettings({
   const binding = accounts.bindings.find((each) => each.botId === bot.id) ?? null;
   // "View more" for the bot's model, and for Change account's provider: each read when opened
   // and held by this screen only.
-  const mainProvider = binding?.provider ?? defaultRef(accounts)?.provider ?? null;
+  const mainProvider =
+    binding?.mode === "waiting"
+      ? null
+      : (binding?.provider ?? defaultRef(accounts)?.provider ?? null);
   const changeChosen =
     pick ?? (binding?.mode === "gateway" ? GATEWAY_CHOICE : (binding?.account ?? null));
   const changeProvider =
@@ -194,6 +237,7 @@ export function BotSettings({
     : null;
   const word = binding ? accountWord(binding) : null;
   const name = bot.name;
+  const nameChangesKey = JSON.stringify([connection.gatewayId, connection.target, bot.id]);
   // Where the bot runs (controls.md section 14): read while the tab shows its first page or that page.
   const placement = usePlacement(
     bot.id,
@@ -201,6 +245,16 @@ export function BotSettings({
     visible && (view === "main" || view === "runs"),
   );
   const nameOf = (id: string) => bots.find((each) => each.id === id)?.name ?? id;
+  // The gateway desktop's failed prepare, kept while these settings live for this bot on this
+  // connection, and each opening of the page where it shows.
+  const desktopFor = `${bot.id}\n${connectionKey(connection)}`;
+  const [desktopKept, setDesktopKept] = useState<{ key: string; kept: DesktopKept }>({
+    key: desktopFor,
+    kept: null,
+  });
+  const keptNow = desktopKept.key === desktopFor ? desktopKept.kept : null;
+  const runsOpen = visible && view === "runs";
+  const [runsShowing, setRunsShowing] = useState(0);
 
   // The tab reads the accounts when it is first shown, and again, once, for a bot the
   // last read did not have (one another client made since).
@@ -250,6 +304,19 @@ export function BotSettings({
         rootRef.current?.querySelector<HTMLElement>(selector)?.focus();
     });
   }, []);
+  // A request's control pressed as a person would press it, in view first: what it opens (a
+  // field, a menu, a page) opens there.
+  const pressIn = useCallback((selector: string) => {
+    const forBot = drawnBot.current;
+    requestAnimationFrame(() => {
+      if (drawnBot.current !== forBot) return;
+      const control = rootRef.current?.querySelector<HTMLElement>(selector);
+      if (!control) return;
+      control.scrollIntoView?.({ block: "nearest" });
+      control.focus();
+      control.click();
+    });
+  }, []);
   // Where the accounts Change account offers were read (`AccountsState.readOn`): its choices come
   // from that read and go with its stamp. After a reconnect the accounts stay until read again, and
   // the identity that answered can be known first. When they are read on another connection, a
@@ -271,7 +338,7 @@ export function BotSettings({
     if (drawnBot.current !== bot.id) return;
     setView(next);
     setError(null);
-    if (next === "account" && view !== "account") setPressed(null);
+    if (next === "account" && view !== "account" && view !== "lock") setPressed(null);
     if (next === "change" && view !== "change")
       setChoicesRead(accounts.readOn ?? shownStamp(connection));
     setPick(pick);
@@ -280,8 +347,9 @@ export function BotSettings({
     focusIn(focus);
   };
 
-  // "Change model" or "Change account" under a message the gateway couldn't run (#663): the
-  // model on the first page, or the Account page, shown once.
+  // "Change model", "Change account" or "Connect an account" under a message the gateway couldn't
+  // run (#663), or "Set what it's for" (#1444): the model menu or the job's field on the first page,
+  // the Account page, or the Connect page, shown once.
   const request = useBotSettingsRequest();
   const [requestShown, setRequestShown] = useState(0);
   // Another bot: a request still open for the bot left is applied again when its page is back.
@@ -292,7 +360,7 @@ export function BotSettings({
   }
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
-    setView(request.part === "account" ? "account" : "main");
+    setView(request.part === "model" || request.part === "job" ? "main" : request.part);
     setError(null);
     setPick(null);
   }
@@ -307,12 +375,24 @@ export function BotSettings({
     });
     if (!done) return;
     settleBotSettingsRequest(request);
-    if (done.focus) focusIn(done.focus);
+    if (done.focus) (done.press ? pressIn : focusIn)(done.focus);
   });
+  // What settles a request can be drawn by a part of the page on its own (the job's row, once its
+  // read comes back), with no render of this page after it: while a request waits here, a change
+  // in the page draws it again, so it is checked again (#1647).
+  const [, setRedrawn] = useState(0);
+  const waiting = request !== null && request.seq === requestShown && request.botId === bot.id;
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!waiting || !root || typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(() => setRedrawn((n) => n + 1));
+    observer.observe(root, { subtree: true, childList: true, attributes: true });
+    return () => observer.disconnect();
+  }, [waiting, view]);
 
   // The evidence: read when the Account page opens, every 4 seconds while it
   // is open after the lock command was copied, every 30 seconds otherwise.
-  const onAccountPage = visible && view === "account";
+  const onAccountPage = visible && (view === "account" || view === "lock");
   const connected = connection.status === "connected";
   useEffect(() => {
     if (!onAccountPage || !connected) return;
@@ -391,10 +471,52 @@ export function BotSettings({
           granted={granted}
           announce={announce}
           onBack={() => go("main", "[data-bs='runs-on']")}
+          desktop={
+            <DesktopState
+              bridge={bridge}
+              botId={bot.id}
+              online={runsOpen && connection.status === "connected"}
+              showing={runsShowing}
+              kept={keptNow}
+              onKeep={(next) =>
+                setDesktopKept((before) => ({
+                  key: desktopFor,
+                  kept: next(before.key === desktopFor ? before.kept : null),
+                }))
+              }
+            />
+          }
         />
       </div>
     );
   }
+
+  if (view === "instructions") {
+    return (
+      <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        <BotInstructions
+          // Another bot or gateway: another page, and no answer of this one's lands on it.
+          key={`${bot.id}\n${connection.gatewayId ?? ""}\n${connection.target}`}
+          botId={bot.id}
+          name={name}
+          connection={connection}
+          info={info}
+          visible={visible}
+          announce={announce}
+          onBack={() => go("main", "[data-bs='instructions']")}
+        />
+      </div>
+    );
+  }
+
+  const instructionsRow = (
+    <InstructionsRow
+      botId={bot.id}
+      connection={connection}
+      visible={visible && view === "main"}
+      onOpen={() => go("instructions")}
+    />
+  );
 
   if (view === "memory") {
     return (
@@ -421,6 +543,7 @@ export function BotSettings({
       onOpen={() => {
         // The page reads the gateway each time it opens.
         placement.reload();
+        setRunsShowing((n) => n + 1);
         go("runs");
       }}
     />
@@ -455,16 +578,28 @@ export function BotSettings({
             <div className="skeleton" style={{ height: 52, width: "100%" }} />
           </div>
         )}
+        {instructionsRow}
         <MemoryRow onOpen={() => go("memory")} />
-        <StartTasksRow name={name} botId={bot.id} transcripts={transcripts} />
+        <NotificationsRow botId={bot.id} name={name} announce={announce} />
+        <StartTasksRow botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         {runsOnRow}
-        <ManageGroup bot={bot} onDelete={onDeleteBot} />
+        <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
+        <ManageGroup
+          bot={bot}
+          onDelete={onDeleteBot}
+          onDuplicate={onDuplicateBot}
+          onExport={onExportBot}
+          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+        />
       </div>
     );
   }
 
-  const provider = binding.provider ?? defaultRef(accounts)?.provider ?? null;
+  const provider =
+    binding.mode === "waiting"
+      ? null
+      : (binding.provider ?? defaultRef(accounts)?.provider ?? null);
   const who = provider ? providerName(provider) : "the provider";
   const sub = (title: string, back: View, from: string) => (
     <div className="b-subhead">
@@ -508,7 +643,8 @@ export function BotSettings({
           ? who
           : "";
     const wordText = bindingWord(binding, age);
-    const model = binding.model ?? defaultRef(accounts)?.model ?? null;
+    const model =
+      binding.mode === "waiting" ? null : (binding.model ?? defaultRef(accounts)?.model ?? null);
     // Where the page shown was read: a restored copy has the same bot ids.
     const shownOn = accounts.readOn ?? shownStamp(connection);
     const saveModel = async (nextModel: string, nextEffort: string | null) => {
@@ -528,8 +664,35 @@ export function BotSettings({
         );
       }
     };
+    // The effort alone, for the model this menu was drawn for: the host writes nothing if the
+    // bot's model has moved since (#799).
+    const saveEffort = async (drawn: { provider: string; model: string }, nextEffort: string) => {
+      setError(null);
+      try {
+        await bridge.invoke({
+          type: "setBotEffort",
+          botId: bot.id,
+          ...drawn,
+          effort: nextEffort,
+          stamp: await screenStamp(bridge, shownOn),
+        });
+        announce("Effort saved");
+      } catch (failure) {
+        setError(
+          `Couldn't save the effort: ${failure instanceof Error ? failure.message : String(failure)}`,
+        );
+      }
+    };
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        {instructionsRow}
+        <JobRow
+          bot={bot}
+          connection={connection}
+          info={info}
+          visible={onScreen}
+          announce={announce}
+        />
         <h3 className="b-tabgroup">Model</h3>
         <dl className="facts">
           <div>
@@ -561,7 +724,7 @@ export function BotSettings({
             </button>
           </div>
         </dl>
-        {provider && model && binding.mode !== "default-model" && (
+        {provider && model && binding.mode !== "default-model" && binding.mode !== "waiting" && (
           <>
             <div style={{ marginTop: 8 }}>
               <ModelPair
@@ -586,7 +749,7 @@ export function BotSettings({
                   }
                   void saveModel(next, effort);
                 }}
-                onEffort={(effort) => void saveModel(model, effort)}
+                onEffort={(effort) => void saveEffort({ provider, model }, effort)}
               />
             </div>
             <p className="b-hint" id="b-model-line">
@@ -605,11 +768,44 @@ export function BotSettings({
             <UpdateOpenClawNote />
           </>
         )}
+        {binding.mode === "waiting" && (
+          <>
+            <p className="b-hint">Waiting for the gateway to apply a change.</p>
+            <UpdateOpenClawNote />
+          </>
+        )}
+        {/* A model the gateway confirms fast mode does nothing for shows no switch. */}
+        {rowFor(accounts, provider, model, mainModels)?.supportsFast !== false && (
+          <BotFastMode
+            binding={binding}
+            gatewayDefault={accounts.defaults?.fast ?? null}
+            admin={admin}
+            save={async (on) => {
+              await bridge.invoke({
+                type: "setBotFastMode",
+                botId: bot.id,
+                on,
+                stamp: await screenStamp(bridge, shownOn),
+              });
+              announce(on ? "Fast mode on" : "Fast mode off");
+            }}
+          />
+        )}
+        {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
+        <ModelAllowedLine botId={bot.id} botName={name} />
         <MemoryRow onOpen={() => go("memory")} />
-        <StartTasksRow name={name} botId={bot.id} transcripts={transcripts} />
+        <NotificationsRow botId={bot.id} name={name} announce={announce} />
+        <StartTasksRow botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         {runsOnRow}
-        <ManageGroup bot={bot} onDelete={onDeleteBot} />
+        <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
+        <ManageGroup
+          bot={bot}
+          onDelete={onDeleteBot}
+          onDuplicate={onDuplicateBot}
+          onExport={onExportBot}
+          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+        />
         {foot}
       </div>
     );
@@ -644,11 +840,23 @@ export function BotSettings({
                 >
                   <BackIcon />
                 </button>
-                <h3 tabIndex={-1} data-bs-focus="">
+                <h3 tabIndex={-1} data-bs-focus="" data-bs-connect="">
                   {page.title}
                 </h3>
               </div>
-              {page.body}
+              {/* The person's Claude plan, for this bot: first when found, else after the providers
+                  (#1657). */}
+              {page.top ? (
+                <ClaudePlanOffer
+                  target={{ kind: "bot", bot }}
+                  connection={connection}
+                  announce={announce}
+                  before={page.body}
+                  onMessage={onMessage}
+                />
+              ) : (
+                page.body
+              )}
               {page.foot && <div className="b-actions b-connect-foot">{page.foot}</div>}
             </>
           )}
@@ -805,7 +1013,7 @@ export function BotSettings({
                 : `${name} was locked to ${accountName(was, accounts)} when Clawtrate last checked, at ${clock(lock.asOf)}.`}{" "}
               {toGateway
                 ? `${lock.asOf === null ? "The gateway keeps" : "If it still does, the gateway keeps"} an order for ${name} that names only ${accountName(was, accounts)}, and goes on using that account alone ${admin ? "until the order is cleared. Account then has Clear order." : "until its owner clears the order on the gateway's machine. Account shows the command."}`
-                : `${lock.asOf === null ? "After saving" : "If it still is, after saving"}, ${name} runs on ${accountName(target!, accounts)} first, and the gateway still tries ${accountName(was, accounts)} when ${accountName(target!, accounts)} fails, until you lock to ${accountName(target!, accounts)} or unlock. ${admin ? "Account then shows the lock command, and Unlock." : "Account then shows both commands."}`}
+                : `${lock.asOf === null ? "After saving" : "If it still is, after saving"}, ${name} runs on ${accountName(target!, accounts)} first, and the gateway still tries ${accountName(was, accounts)} when ${accountName(target!, accounts)} fails, until you lock to ${accountName(target!, accounts)} or unlock. ${admin ? `${ONLY_THIS} then shows the lock command, and Unlock.` : `${ONLY_THIS} then shows both commands.`}`}
             </p>
           </Note>
         )}
@@ -842,6 +1050,8 @@ export function BotSettings({
 
   // --- The Account page --------------------------------------------------------------------
   const page: ReactNode[] = [];
+  /** The lock's own page, opened from the Account page's "Only this account" row. */
+  const lockPage: ReactNode[] = [];
   // Where the page shown was read; a refusal is said under the page.
   const shownOn = accounts.readOn ?? shownStamp(connection);
   const removeFallbacks = async () => {
@@ -950,7 +1160,18 @@ export function BotSettings({
       </div>
     );
 
-  if (binding.mode === "default-model") {
+  if (binding.mode === "waiting") {
+    page.push(
+      <Note key="s" icon={<ShieldIcon />}>
+        <p>
+          <b>Waiting for the gateway to apply a change.</b> OpenClaw's saved settings don't name a
+          model for {name}, and the running gateway hasn't applied them yet. Until it does,
+          Clawtrate can't tell which model {name} runs.
+        </p>
+      </Note>,
+      changeButton("Choose an account", true),
+    );
+  } else if (binding.mode === "default-model") {
     page.push(
       <Note key="s" icon={<ShieldIcon />}>
         <p>
@@ -1000,7 +1221,7 @@ export function BotSettings({
             The gateway still has an order for {name} that names only{" "}
             {keptAccount ? accountName(keptAccount, accounts) : kept}, so it keeps using that
             account alone. To let the gateway choose among {who}'s accounts, the gateway's owner can
-            clear it on the gateway's machine{stopped ? `. ${STOPPED_WHY}` : ":"}
+            clear it on the gateway's machine:
           </p>
           {stopped ? (
             <StoppedSteps
@@ -1052,19 +1273,10 @@ export function BotSettings({
         <div>
           <dt>State</dt>
           <dd>
-            <span className="b-state" data-tone={tone ?? "ok"}>
-              {tone ? <WarnIcon /> : <CheckIcon />}
-              {state}
-            </span>
+            <StateDot tone={tone ?? "ok"} word={state} />
           </dd>
         </div>
       </dl>,
-    );
-    const others = accounts.accounts.filter(
-      (a) =>
-        a.provider === account.provider &&
-        a.id !== account.id &&
-        (a.keptBy === null || a.keptBy === bot.id),
     );
     const me = accountName(account, accounts);
     const e = binding.evidence;
@@ -1133,13 +1345,45 @@ export function BotSettings({
     else
       line = (
         <p className="b-hint" role="status" style={{ margin: 0 }} data-testid="evidence">
-          Not locked. Checked at {e.checkedAt ? clock(e.checkedAt) : "—"}.
+          Checked at {e.checkedAt ? clock(e.checkedAt) : "—"}.
         </p>
       );
+    /** The lock's state in words, on the Account page's row and as the lock page's first row. */
+    // A read that failed, or a gateway that says status is unavailable, comes first: the row then
+    // says it couldn't check, as a warning, never "Locked" on a read it couldn't make.
+    const lockState =
+      e.status === "failed" || e.status === "unavailable"
+        ? { tone: "warn", icon: <WarnIcon />, words: "Couldn't check" }
+        : word === "locked"
+          ? { tone: undefined, icon: <LockIcon />, words: "Locked" }
+          : word === "stale"
+            ? { tone: "warn", icon: <WarnIcon />, words: "Out of date" }
+            : e.status === "unread" || (e.status === "reading" && e.checkedAt === null)
+              ? { tone: undefined, icon: null, words: "Checking…" }
+              : { tone: undefined, icon: null, words: "Not locked" };
+    /** The lock page's own state words: its claim as the gateway last confirmed it. */
+    const pageState =
+      word === "locked"
+        ? { tone: undefined, icon: <LockIcon />, words: lockText(lock!) }
+        : lockState;
+    // The lock page's first card (rule 12): the state, when it was checked as its grey line, and
+    // Check now at its right.
     const evidenceRow = (
-      <div className="b-actions b-lockwait" key="evidence">
-        {line}
-        {checkNow}
+      <div className="facts b-lock-state" key="evidence" data-testid="lock-state">
+        <div>
+          <div className="b-row-main">
+            <span
+              className="b-state"
+              data-tone={pageState.tone}
+              data-testid={word === "locked" ? "locked-note" : "lock-state-words"}
+            >
+              {pageState.icon}
+              {pageState.words}
+            </span>
+            {line}
+          </div>
+          {checkNow}
+        </div>
       </div>
     );
     const warnings: ReactNode[] = [];
@@ -1221,7 +1465,7 @@ export function BotSettings({
             {stopped ? (
               <>
                 <p className="b-hint" style={{ marginTop: 4 }}>
-                  {STOPPED_WHY} On the gateway's machine:
+                  On the gateway's machine:
                 </p>
                 <StoppedSteps
                   cli={cli}
@@ -1249,117 +1493,73 @@ export function BotSettings({
           </div>
         </details>
       );
-    if (word === "locked") {
-      page.push(
-        <Note key="s" icon={<LockIcon />} testId="locked-note">
-          <p>
-            <b>{lockText(lock!)}.</b> {name}'s ordinary runs use {me} only: if it fails, the run
-            fails and says why, and the gateway doesn't try another account. A run started with
-            another account named still goes round it.
-          </p>
-        </Note>,
-        ...warnings,
+    // The lock's own page (the product desk's design): the state and when it was checked, with
+    // Check now; one sentence on what a lock does; the command; and the rest behind an unfold.
+    const lockCommandSteps = stopped
+      ? [
+          <p className="b-step" key="p">
+            On the gateway's machine:
+          </p>,
+          <StoppedSteps
+            key="c"
+            cli={cli}
+            command={lockCommand(cli, binding, account.id)}
+            label="Copy lock command"
+            onCopied={() => setWatching(true)}
+          />,
+          <p className="b-hint" key="back">
+            Clawtrate reads the lock from the gateway when it is back.
+          </p>,
+        ]
+      : [
+          <p className="b-step" key="p">
+            Run this on the gateway's machine:
+          </p>,
+          <CommandBlock
+            key="c"
+            command={lockCommand(cli, binding, account.id)}
+            label="Copy lock command"
+            onCopied={() => setWatching(true)}
+          />,
+        ];
+    if (word === "locked")
+      lockPage.push(
         evidenceRow,
+        ...warnings,
+        <p className="b-hint" key="does" data-testid="lock-does">
+          {name}'s ordinary runs use {me} alone: if it fails, the run fails and says why.
+        </p>,
         unlock,
       );
-    } else if (word === "stale") {
+    else if (word === "stale") {
       const old = binding.order?.ids[0] ?? null;
       const oldAccount = old ? accounts.accounts.find((a) => a.id === old) : null;
       const oldName = oldAccount ? accountName(oldAccount, accounts) : (old ?? "");
-      page.push(
+      lockPage.push(
         <Note key="s" tone="warn" testId="stale-note">
           <p>
             <b>The lock is out of date.</b> {name} runs on {me} first, but the gateway's order for{" "}
             {name} still lists only {oldName}, so when {me} fails the gateway tries {oldName}.
           </p>
         </Note>,
-        <h4 className="b-group" key="h">
-          Lock to {me}
-        </h4>,
-        ...(stopped
-          ? [
-              <p className="b-step" key="p">
-                {STOPPED_WHY} On the gateway's machine:
-              </p>,
-              <StoppedSteps
-                key="c"
-                cli={cli}
-                command={lockCommand(cli, binding, account.id)}
-                label="Copy lock command"
-                onCopied={() => setWatching(true)}
-              />,
-              <p className="b-hint" key="back">
-                Clawtrate reads the lock from the gateway when it is back.
-              </p>,
-            ]
-          : [
-              <p className="b-step" key="p">
-                Run this on the gateway's machine:
-              </p>,
-              <CommandBlock
-                key="c"
-                command={lockCommand(cli, binding, account.id)}
-                label="Copy lock command"
-                onCopied={() => setWatching(true)}
-              />,
-            ]),
         evidenceRow,
+        <p className="b-hint" key="does" data-testid="lock-does">
+          A lock keeps {name} on {me} alone: if it fails, the run fails and says why.
+        </p>,
+        ...lockCommandSteps,
+        // The old order can be cleared too, as before: Unlock.
         unlock,
       );
-    } else {
-      page.push(
-        <Note key="s" icon={<ShieldIcon />} testId="bound-note">
-          <p>
-            <b>Bound.</b> {name} runs on {me}. If that account fails, the gateway may use{" "}
-            {others.length > 0
-              ? `another ${who} account, such as ${accountName(others[0]!, accounts)},`
-              : `another ${who} account, if one is added,`}{" "}
-            for that run.
-          </p>
-        </Note>,
-        ...warnings,
-        <h4 className="b-group" key="h">
-          Lock to this account
-        </h4>,
-        ...(stopped
-          ? [
-              <p className="b-step" key="p">
-                To keep this bot on this account alone, change its order on the gateway's machine. A
-                sign-in can also leave a bot limited to one account; Clawtrate shows the limit it
-                finds, however it was made. {STOPPED_WHY} On the gateway's machine:
-              </p>,
-              <StoppedSteps
-                key="c"
-                cli={cli}
-                command={lockCommand(cli, binding, account.id)}
-                label="Copy lock command"
-                onCopied={() => setWatching(true)}
-              />,
-              <p className="b-hint" key="back">
-                Clawtrate reads the lock from the gateway when it is back.
-              </p>,
-            ]
-          : [
-              <p className="b-step" key="p">
-                To keep this bot on this account alone, run this on the gateway's machine. A sign-in
-                can also leave a bot limited to one account; Clawtrate shows the limit it finds,
-                however it was made:
-              </p>,
-              <CommandBlock
-                key="c"
-                command={lockCommand(cli, binding, account.id)}
-                label="Copy lock command"
-                onCopied={() => setWatching(true)}
-              />,
-            ]),
+    } else
+      lockPage.push(
         evidenceRow,
-        <p className="b-hint" key="cannot">
-          What this cannot see: if {me} is pausing after a failure, a run can start on another {who}{" "}
-          account without leaving a record Clawtrate can read.
+        ...warnings,
+        <p className="b-hint" key="does" data-testid="lock-does">
+          A lock keeps {name} on {me} alone: if it fails, the run fails and says why.
         </p>,
+        ...lockCommandSteps,
       );
-    }
-    page.push(
+    lockPage.push(
       <details className="b-disclosure" key="ways">
         <summary>
           <ChevronIcon />
@@ -1367,6 +1567,7 @@ export function BotSettings({
         </summary>
         <div className="b-disclosure-body">
           <ul className="b-list">
+            {word === "locked" && <li>A run started with another account named goes round it.</li>}
             <li>
               A task or conversation set to another account, by another app or with the model
               command in chat. Clawtrate never does this.
@@ -1393,9 +1594,45 @@ export function BotSettings({
               gateway's fallback list, but some providers can still switch the model inside a
               request.
             </li>
+            <li>
+              A sign-in can also leave a bot limited to one account; Clawtrate shows the limit it
+              finds, however it was made.
+            </li>
+            <li data-testid="lock-cannot-see">
+              What this cannot see: if {me} is pausing after a failure, a run can start on another{" "}
+              {who} account without leaving a record Clawtrate can read.
+            </li>
           </ul>
         </div>
       </details>,
+    );
+    // The Account page: its card's one grey line, then the lock's one row (the desk's design).
+    page.push(
+      word !== "locked" && (
+        <p className="b-hint" key="line" data-testid="account-line">
+          If this account fails, the gateway may use another {who} account for that run.
+        </p>
+      ),
+      <dl className="facts b-solo" key="lock">
+        <div>
+          <button
+            type="button"
+            className="b-open"
+            data-bs="lock"
+            aria-label={`${ONLY_THIS}: ${lockState.words}. Open.`}
+            onClick={() => go("lock")}
+          >
+            <span>{ONLY_THIS}</span>
+            <span className="b-open-value">
+              <span className="b-state" data-tone={lockState.tone} data-testid="lock-word">
+                {lockState.icon}
+                {lockState.words}
+              </span>
+            </span>
+            <ChevronIcon />
+          </button>
+        </div>
+      </dl>,
     );
     if (binding.fallbacksUnwritten)
       page.push(
@@ -1443,7 +1680,9 @@ export function BotSettings({
 
   return (
     <div ref={rootRef} className="b-tab" data-testid="bot-settings" data-word={word ?? undefined}>
-      {sub("Account", "main", "[data-bs='account']")}
+      {view === "lock"
+        ? sub(ONLY_THIS, "account", "[data-bs='lock']")
+        : sub("Account", "main", "[data-bs='account']")}
       {clear && (
         <ClearOutcome
           clear={clear}
@@ -1461,7 +1700,7 @@ export function BotSettings({
           connected={connected}
         />
       )}
-      {page}
+      {view === "lock" ? lockPage : page}
       {ask && (
         <ClearOrderConfirm
           ask={ask}

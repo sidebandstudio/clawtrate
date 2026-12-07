@@ -14,6 +14,7 @@ import {
   SavedSettingsInvalidError,
   SecureStorageUnavailableError,
   STATE_FILE,
+  storedKeySigner,
   type SecretBox,
 } from "@clawtrate/core/node";
 import {
@@ -30,6 +31,7 @@ import type * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { THIS_MAC_NODE_KEY } from "../src/host/runtime.ts";
 import { keepAside } from "../src/main/secret-box.ts";
 
 // Every byte written to a temporary file, and a rename a test makes fail.
@@ -242,6 +244,17 @@ const deviceIdOf = async (pem: string) => {
 };
 
 describe("this device's credentials in secure storage", () => {
+  it("keep the computer node's own key, sealed, and give it back the same after a restart", async () => {
+    const dir = emptyFolder();
+    const { box } = fakeBox();
+    const node = await storedKeySigner(open(dir, box).storage, THIS_MAC_NODE_KEY).loadIdentity();
+    const again = await storedKeySigner(open(dir, box).storage, THIS_MAC_NODE_KEY).loadIdentity();
+    expect(again.deviceId).toBe(node.deviceId);
+    // Its own key, apart from the operator's, and never in clear text on disk.
+    expect(node.deviceId).not.toBe((await open(dir, box).signer.loadIdentity()).deviceId);
+    expect(fsHooks.written.some(({ text }) => text.includes("PRIVATE KEY"))).toBe(false);
+  });
+
   it("are moved once: read back before the clear text goes, with the same identity, and no temporary file holds one", async () => {
     const { dir, pem } = legacyFolder();
     let readBacks = 0;

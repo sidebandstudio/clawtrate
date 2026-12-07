@@ -38,7 +38,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -56,6 +56,7 @@ import {
   processState,
   processVerdict,
   readMarker,
+  readOnlyIdentity,
   readRunRecord,
   recordPending,
   recordProcess,
@@ -76,6 +77,7 @@ import {
   scriptedNodeEnv,
 } from "./scripted-node.ts";
 import {
+  AGENT_STAND_INS_DIR,
   CHECKOUT_DIR,
   GATEWAY_PORT,
   IOS_STREAM_HOLD_FILE,
@@ -88,20 +90,34 @@ import {
   devStateDir,
   gatedSpawn,
   instancePaths,
+  mayTrustCheckName,
   parseJsonOutput,
   providerEnv,
+  refuseWindows,
+  standInsDir,
   type Gated,
   type InstancePaths,
   type RunResult,
 } from "./env.ts";
+import { DESKTOP_RECORD_FILE } from "./scripted-desktop.ts";
 import {
   BROWSER_PORT_OFFSET,
+  DESKTOP_PORT_OFFSET,
   PAGES_PORT_OFFSET,
+  T3_CODE_PORT_OFFSET,
   PROVIDER_PORT_OFFSET,
   isNamedInstancePort,
   profileArgs,
   selectInstance,
 } from "./instance.ts";
+import {
+  describeOutcome,
+  INSTALLABLE,
+  INSTALLED_GRANTS,
+  installPlugin,
+  packCarried,
+  recordFile,
+} from "./install-plugin.ts";
 import { instanceLockPath, portLockPath, withLock } from "./lock.ts";
 import {
   OPENCLAW_VERSION,
@@ -126,6 +142,7 @@ import {
   type InstancePorts,
 } from "./registry.ts";
 import { CODING_AGENT_SERVER } from "./coding-agent-mcp.ts";
+import { T3_CODE_SERVER } from "./t3-code-mcp.ts";
 import { CODING_AGENT_IDLE_MS, childrenReport, readProcessTable } from "./children.ts";
 import { IMAGE_API_KEY, IMAGE_MODEL_REF, IMAGE_PROVIDER_ID } from "./scripted-images.ts";
 import { contractProblems, matching, optional, type Contract } from "./contract.ts";
@@ -153,7 +170,20 @@ import {
   type DevPlugin,
   type PluginRule,
 } from "./dev-plugins.ts";
-import { SEED_ANSWER_MS, SEED_CAPS, SEED_SCOPES, seedExample, verifyExample } from "./examples.ts";
+import {
+  MAIN_TASK_QUIET_MS,
+  NOTICED_MAIN_TASKS,
+  SEED_ANSWER_MS,
+  SEED_CAPS,
+  SEED_SCOPES,
+  examplesToSeed,
+  offeredInAnswer,
+  seedExampleExplained,
+  seedExamples,
+  settleTasks,
+  type OfferedTools,
+} from "./examples.ts";
+import { OFFERED_TOOLS_PATH } from "./fake-provider.ts";
 import {
   CLI_DEFAULT_MS,
   GIVE_UP_PAUSE_MS,
@@ -163,10 +193,10 @@ import {
   type Approval,
   type Clock,
 } from "./operator.ts";
+import type { PluginOutcome } from "../../../packages/core/src/plugin-install.ts";
 import {
   MESSAGING_PAIR,
   messagingPartner,
-  SCENARIO_EXAMPLES,
   SEED_BOTS,
   SHELL_BOT,
   sessionKeyFor,
@@ -289,20 +319,29 @@ async function waitFor(label: string, check: () => Promise<boolean>, timeoutMs: 
 
 /** The stand-in coding agent, run by the gateway as a stdio MCP server. */
 export const CODING_AGENT_SCRIPT = fileURLToPath(new URL("./coding-agent-mcp.ts", import.meta.url));
+/** The stand-in for T3 Code's tool server (`--with-t3-code`), run the same way. */
+export const T3_CODE_SCRIPT = fileURLToPath(new URL("./t3-code-mcp.ts", import.meta.url));
 
 /**
  * Each bot's tool policy. Exec stays denied for every bot but the shell bot,
  * which asks a person about every command it has no approved rule for. Only
  * the messaging pair may message each other.
  */
-function botEntries(stateDir: string, browserBots: readonly string[] | null) {
+function botEntries(stateDir: string, browserBots: readonly string[] | null, firstBot = false) {
   const entries: Record<
     string,
-    { workspace: string; tools: Record<string, unknown>; subagents?: { allowAgents: string[] } }
+    {
+      workspace: string;
+      agentDir?: string;
+      tools: Record<string, unknown>;
+      subagents?: { allowAgents: string[] };
+    }
   > = {};
   for (const bot of SEED_BOTS) {
+    if (firstBot && bot.id !== "main") continue;
     const partner = messagingPartner(bot.id);
     entries[bot.id] = {
+      ...(firstBot ? { agentDir: join(stateDir, "agents", "main", "agent") } : {}),
       // Where `agents add` used to put them: the built-in bot in workspace/, the others in workspaces/<id>.
       workspace:
         bot.id === "main" ? join(stateDir, "workspace") : join(stateDir, "workspaces", bot.id),
@@ -330,6 +369,12 @@ export function browserPorts(ports: InstancePorts, bots: readonly string[]) {
     botCdpPorts: bots.map((_, i) => ports.gatewayPort + BROWSER_PORT_OFFSET + 1 + i),
   };
 }
+
+/** The port of T3 Code's HTTP stand-in on an instance started with `--with-t3-code-sign-in`. */
+export const t3CodePort = (ports: InstancePorts) => ports.gatewayPort + T3_CODE_PORT_OFFSET;
+export const t3CodeAddress = (ports: InstancePorts) => `http://127.0.0.1:${t3CodePort(ports)}/mcp`;
+/** The run folder's file naming that address, for a host of the same checkout. */
+export const T3_CODE_ADDRESS_FILE = "t3-code-address";
 
 /** The block offsets an instance with `count` bot browsers also needs free. */
 export const browserPortOffsets = (count: number) => [
@@ -421,10 +466,20 @@ export function browserConfig(
   };
 }
 
+/** The browser of `--with-browser`: no bot has one of its own (the timings go unused). */
+const NO_BOT_BROWSERS: BotBrowsers = { bots: [], drainTimeoutMs: 2000, renewTimeoutMs: 6000 };
+
 /** What a start adds to the base config, beyond plugins. */
 export type StartOptions = {
+  /**
+   * The gateway's own browser without any plugin: its default managed profile, headless and
+   * confined to the scripted pages, offered to every bot; named instances only.
+   */
+  browser?: boolean;
   /** The scripted provider accounts (accounts.ts); named instances only. */
   accounts?: boolean;
+  /** Only the gateway's own bot, with scripted sign-in available and no saved credentials. */
+  firstBot?: boolean;
   /**
    * Leave `gateway.nodes.pairing.autoApproveLocal` unset, at the gateway's own
    * default, instead of false; named instances only. For research into what
@@ -447,6 +502,12 @@ export type StartOptions = {
    */
   messageTool?: boolean;
   /**
+   * The `computer` tool offered to every bot, and image input for the scripted model, which the
+   * gateway requires before it offers that tool; named instances only. A bot drives a paired node
+   * that declares `computer.act` and `screen.snapshot` (the app's own, packages/core/src/computer-node.ts).
+   */
+  computer?: boolean;
+  /**
    * The gateway's OpenAI-compatible HTTP API (`POST /v1/chat/completions`), on the gateway's own
    * loopback port with its token; named instances only. Another tool's sessions come from it.
    */
@@ -458,10 +519,52 @@ export type StartOptions = {
    */
   skillReview?: boolean;
   /**
+   * No stand-in coding agent: no `mcp.servers.coder`, and no seeded example that calls it. The
+   * gateway starts that server for each task's first turn, three processes and about 270 MB, and
+   * the turn waits for it, up to 30 s on a loaded runner; the iPhone checks never call it (#1479).
+   */
+  noCodingAgent?: boolean;
+  /**
+   * The stand-in for T3 Code's tool server (t3-code-mcp.ts) as `mcp.servers.t3code`, its tools
+   * offered to every bot; named instances only. The coding agent stays as it is beside it.
+   */
+  t3Code?: boolean;
+  /**
+   * T3 Code's HTTP stand-in (t3-code-http.ts) on a port of the instance's own block, and its tools
+   * offered to every bot (`t3code__*` on the allowlist) with no server written: the app writes
+   * `mcp.servers.t3code` at the stand-in's address, and the gateway signs in to it; named
+   * instances only. Not with `t3Code`.
+   */
+  t3CodeSignIn?: boolean;
+  /**
+   * What listens on the instance's desktop port (`desktop.host.port`): the scripted desktop
+   * signing in with an Apple account (`account`, the default) or a VNC password (`password`), or
+   * nothing (`none`), for a real VNC server of your own on that port (README, "A real desktop").
+   */
+  desktop?: "account" | "password" | "none";
+  /**
+   * The plugins the desktop app carries that the start installed through its install engine
+   * (`--install-plugin`, install-plugin.ts). The config doesn't name them when it is written; the
+   * contract then accepts each one's entry as the engine leaves it: off or on, with its grants or
+   * without, and nothing else.
+   */
+  installPlugins?: (typeof INSTALLABLE)[number][];
+  /**
+   * The npm beside the gateway's Node on its `PATH`, which `plugins.install` runs by name
+   * (`--with-npm`, implied by `--install-plugin`): a folder in the instance's state with that one
+   * link (env.ts, `giveNpm`), after the stand-ins. Absent, the gateway's `PATH` has no npm.
+   */
+  withNpm?: boolean;
+  /**
    * The OpenClaw version the gateway runs, the start's program's (versions.ts); absent, the pin.
    * The config is written in that version's form, and its stamps are checked against it.
    */
   openclaw?: OpenclawVersion;
+  /**
+   * A test's own stand-ins (`DEV_GATEWAY_STAND_INS`, `standInsDir`), taken from the start's
+   * environment: first on the `PATH` of a command a bot runs, as on the gateway's.
+   */
+  standIns?: string;
 };
 
 /** The config the development gateway runs with. Written fresh by every start. */
@@ -474,7 +577,8 @@ export function devConfig(
   chromium?: string,
 ) {
   const form = shapeOf(options.openclaw ?? OPENCLAW_VERSION);
-  const accounts = options.accounts ? accountsConfig(ports.providerPort, stateDir) : null;
+  const accounts =
+    options.accounts || options.firstBot ? accountsConfig(ports.providerPort, stateDir) : null;
   const owner = plugins.find((plugin) => plugin.botBrowsers);
   const browsers = owner?.botBrowsers
     ? browserConfig(
@@ -483,7 +587,10 @@ export function devConfig(
         chromium ?? developmentChromium(),
         options.renewTimeoutMs ?? owner.botBrowsers.renewTimeoutMs,
       )
-    : null;
+    : options.browser
+      ? // No bot of its own: the default profile alone, and no plugin config to give.
+        browserConfig(ports, NO_BOT_BROWSERS, chromium ?? developmentChromium())
+      : null;
   const entryOf = (plugin: DevPlugin) => {
     const entry = pluginEntry(plugin, stateDir, ports.providerPort);
     return plugin === owner && browsers
@@ -502,7 +609,13 @@ export function devConfig(
       ...(options.httpApi ? { http: { endpoints: { chatCompletions: { enabled: true } } } } : {}),
     },
     discovery: { mdns: { mode: "off" } },
+    // Host Desktop stays off until the app turns it on, and then attaches only to this
+    // instance's own port: never to this computer's own screen sharing on its default port.
+    desktop: { host: { enabled: false, port: ports.gatewayPort + DESKTOP_PORT_OFFSET } },
     update: { checkOnStart: false },
+    // No skill-folder watcher: on macOS, closing it could hold a restart 15 s to minutes while
+    // the system's file-event service was busy (#914).
+    skills: { load: { watch: false } },
     // Everything the gateway itself fetches from beyond loopback (the plugin
     // catalog and its feed, plugin downloads, a remote tool server) goes
     // through this proxy, the instance's own scripted model, which refuses it
@@ -515,13 +628,13 @@ export function devConfig(
         [PROVIDER_ID]: {
           baseUrl: `http://127.0.0.1:${ports.providerPort}/v1`,
           api: "openai-completions",
-          apiKey: "scripted-dev-provider",
+          ...(options.firstBot ? {} : { apiKey: "scripted-dev-provider" }),
           models: [
             {
               id: MODEL_ID,
               name: "Scripted dev model",
               reasoning: true,
-              input: ["text"],
+              input: options.computer ? ["text", "image"] : ["text"],
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
               contextWindow: 128000,
               maxTokens: 8192,
@@ -543,7 +656,7 @@ export function devConfig(
       },
     },
     // Each scripted account's label; the credentials are in the account stores.
-    ...(accounts ? { auth: accounts.auth } : {}),
+    ...(accounts ? { auth: options.firstBot ? { profiles: {} } : accounts.auth } : {}),
     ...(accounts ? { logging: accounts.logging } : {}),
     agents: {
       defaults: {
@@ -557,7 +670,7 @@ export function devConfig(
       // The bots are declared here so their tool policy is part of the checked
       // config from the first start. Several bots need explicit ownership.
       ownership: "explicit",
-      entries: botEntries(stateDir, owner?.botBrowsers?.bots ?? null),
+      entries: botEntries(stateDir, owner?.botBrowsers?.bots ?? null, options.firstBot),
     },
     tools: {
       // Offer tools directly instead of behind tool_search/tool_call wrappers,
@@ -566,7 +679,13 @@ export function devConfig(
       // With no policy the gateway runs model shell commands without asking.
       // This global policy is inherited by every bot without its own override,
       // including bots created later. Only the shell bot overrides it, with "ask".
-      exec: { mode: "deny" },
+      // A command it runs on the gateway gets the login shell's PATH in front of the gateway's
+      // (both versions); the agent stand-ins go in front of that, inherited by every bot (#933),
+      // after a test's own, which come first there as on the gateway's PATH.
+      exec: {
+        mode: "deny",
+        pathPrepend: [...(options.standIns ? [options.standIns] : []), AGENT_STAND_INS_DIR],
+      },
       // Bot-to-bot messages only between the pair; both ends must match.
       agentToAgent: { enabled: true, allow: [...MESSAGING_PAIR] },
       // File tools stay inside each bot's own workspace.
@@ -586,10 +705,12 @@ export function devConfig(
         ...(browsers ? ["browser"] : []),
         ...(options.images ? ["image_generate"] : []),
         ...(options.messageTool ? ["message"] : []),
+        ...(options.computer ? ["computer"] : []),
         // A tool only the running version has that a scenario uses (versions.ts).
         ...form.extraAllowedTools,
         // 2026.11.10 adds skill_library beside skill_workshop itself (skillLibraryToolSplit).
         ...(options.skillReview ? form.skillReviewTools : []),
+        ...(options.t3Code || options.t3CodeSignIn ? [`${T3_CODE_SERVER}__*`] : []),
       ],
       // Denied as well, so a change to the allowlist cannot bring them back:
       // tools that reach the network, manage the gateway or its installation,
@@ -602,6 +723,7 @@ export function devConfig(
           !(browsers && tool === "browser") &&
           !(options.images && tool === "image_generate") &&
           !(options.messageTool && tool === "message") &&
+          !(options.computer && tool === "computer") &&
           !(options.skillReview && form.skillReviewTools.includes(tool)),
       ),
     },
@@ -613,13 +735,30 @@ export function devConfig(
       // server for each task, three processes and about 270 MB each (#845). It ends a
       // server once its task has been idle this long, checking once a minute.
       sessionIdleTtlMs: CODING_AGENT_IDLE_MS,
+      // MCP Apps, for show_board: the gateway serves them from its own sandbox listener on the
+      // port after its own, which an instance's port block keeps free.
+      apps: { enabled: true },
       servers: {
-        [CODING_AGENT_SERVER]: {
-          transport: "stdio",
-          command: process.execPath,
-          args: [CODING_AGENT_SCRIPT],
-          cwd: stateDir,
-        },
+        ...(options.noCodingAgent
+          ? {}
+          : {
+              [CODING_AGENT_SERVER]: {
+                transport: "stdio",
+                command: process.execPath,
+                args: [CODING_AGENT_SCRIPT],
+                cwd: stateDir,
+              },
+            }),
+        ...(options.t3Code
+          ? {
+              [T3_CODE_SERVER]: {
+                transport: "stdio",
+                command: process.execPath,
+                args: [T3_CODE_SCRIPT],
+                cwd: stateDir,
+              },
+            }
+          : {}),
       },
     },
     // No "Recent session creations" notice queued in a bot's main task for
@@ -789,7 +928,7 @@ export function devConfigContract(
   ) as unknown as Record<string, Record<string, unknown>>;
   // With accounts, the gateway itself writes profile entries (labels, sign-ins,
   // the CLI's saves): scripted accounts only, each of a closed shape.
-  if (options.accounts) {
+  if (options.accounts || options.firstBot) {
     (contract as Record<string, unknown>).auth = authContract();
     // A provider's list may grow by its later model (`LATER_MODELS`), as a check writes it.
     const providers = contract.models!.providers as Record<string, Record<string, unknown>>;
@@ -802,12 +941,42 @@ export function devConfigContract(
   const entries = (contract.agents!.entries as Record<string, Record<string, unknown>>) ?? {};
   for (const bot of SEED_BOTS) {
     // `agents set-identity` during the seed.
-    entries[bot.id]!.identity = optional({
+    const entry = entries[bot.id];
+    if (!entry) continue;
+    entry.identity = optional({
       name: bot.name,
       ...(bot.emoji === undefined ? {} : { emoji: bot.emoji }),
       ...(bot.theme === undefined ? {} : { theme: bot.theme }),
     });
   }
+  // T3 Code's entry as the app writes it (packages/core/src/t3-code.ts), off or on, and only at
+  // the instance's own stand-in.
+  if (options.t3CodeSignIn) {
+    const mcp = contract.mcp!.servers as Record<string, Contract>;
+    mcp[T3_CODE_SERVER] = optional({
+      enabled: matching("true or false", (value) => typeof value === "boolean"),
+      url: t3CodeAddress(ports),
+      transport: "streamable-http",
+      auth: "oauth",
+      toolFilter: { include: ["t3_thread_send"] },
+    });
+  }
+  // A plugin the start installed through the app's engine: its entry as the engine writes it
+  // (packages/core/src/plugin-install.ts, `entryShape`), off or on, with its grants or without.
+  const pluginEntries = contract.plugins!.entries as Record<string, Contract>;
+  for (const name of options.installPlugins ?? []) {
+    pluginEntries[name] = optional({
+      enabled: matching("true or false", (value) => typeof value === "boolean"),
+      hooks: optional(INSTALLED_GRANTS[name].hooks),
+      config: optional({}),
+    });
+  }
+  // The app switches Host Desktop on (`desktop.host.enabled` alone); its port stays this
+  // instance's scripted desktop, never this computer's own screen sharing.
+  (contract.desktop!.host as Record<string, unknown>).enabled = matching(
+    "true or false",
+    (value) => typeof value === "boolean",
+  );
   // The CLI stamps the version that last wrote the config, and the migrations
   // it considers applied, whenever it writes it.
   (contract as Record<string, unknown>).meta = optional({
@@ -862,6 +1031,14 @@ function recordedPlugins(inst: DevInstance): DevPlugin[] {
 const renewChoice = (value: unknown) =>
   value === undefined || (BOT_BROWSER_CHOICES.renewTimeoutMs as readonly unknown[]).includes(value);
 
+/** Absent, or a list of plugins `--install-plugin` takes, each once. */
+const installChoice = (value: unknown) =>
+  value === undefined ||
+  (Array.isArray(value) &&
+    value.length > 0 &&
+    new Set(value).size === value.length &&
+    value.every((name) => (INSTALLABLE as readonly unknown[]).includes(name)));
+
 /** The form of the OpenClaw version an instance's gateway runs, as its start recorded it. */
 export function instanceForm(inst: { runDir: string }): Shape {
   return shapeOf(recordedStartOptions(inst).openclaw ?? OPENCLAW_VERSION);
@@ -869,6 +1046,10 @@ export function instanceForm(inst: { runDir: string }): Shape {
 
 /** What this run of the instance was started with besides plugins, beside its run file. */
 const startOptionsFile = (inst: DevInstance) => join(inst.runDir, "start-options.json");
+
+/** A recorded test stand-ins folder: absent, or one absolute `PATH` entry, as `standInsDir` gave. */
+const recordedStandIns = (value: unknown) =>
+  value === undefined || (typeof value === "string" && isAbsolute(value) && !value.includes(":"));
 
 export function recordedStartOptions(inst: { runDir: string }): StartOptions {
   const path = join(inst.runDir, "start-options.json");
@@ -881,23 +1062,43 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     Object.keys(recorded).some(
       (key) =>
         key !== "accounts" &&
+        key !== "firstBot" &&
         key !== "defaultLocalPairing" &&
         key !== "renewTimeoutMs" &&
         key !== "images" &&
         key !== "messageTool" &&
+        key !== "computer" &&
         key !== "httpApi" &&
         key !== "skillReview" &&
-        key !== "openclaw",
+        key !== "noCodingAgent" &&
+        key !== "t3Code" &&
+        key !== "t3CodeSignIn" &&
+        key !== "browser" &&
+        key !== "installPlugins" &&
+        key !== "withNpm" &&
+        key !== "desktop" &&
+        key !== "openclaw" &&
+        key !== "standIns",
     ) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).accounts) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).firstBot) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).defaultLocalPairing) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).images) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).messageTool) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).computer) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).httpApi) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).noCodingAgent) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3Code) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3CodeSignIn) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).browser) ||
     !renewChoice((recorded as StartOptions).renewTimeoutMs) ||
+    !installChoice((recorded as StartOptions).installPlugins) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).withNpm) ||
+    ![undefined, "password", "none"].includes((recorded as StartOptions).desktop) ||
     ((recorded as StartOptions).openclaw !== undefined &&
-      !isOpenclawVersion((recorded as StartOptions).openclaw))
+      !isOpenclawVersion((recorded as StartOptions).openclaw)) ||
+    !recordedStandIns((recorded as StartOptions).standIns)
   ) {
     throw new Error(`${path} is not a record of start options`);
   }
@@ -936,13 +1137,52 @@ function writeFreshConfig(
   options: StartOptions = {},
 ): DevConnection {
   const token = randomBytes(24).toString("base64url");
-  writeFileSync(
-    inst.configPath,
-    `${JSON.stringify(devConfig(token, ports, inst.stateDir, plugins, options), null, 2)}\n`,
-    {
-      mode: 0o600,
-    },
-  );
+  const config = devConfig(token, ports, inst.stateDir, plugins, options);
+  const onboard = options.firstBot
+    ? inst.runner.runSync([
+        "onboard",
+        "--non-interactive",
+        "--accept-risk",
+        "--auth-choice",
+        "skip",
+        "--gateway-bind",
+        "loopback",
+        "--gateway-auth",
+        "token",
+        "--gateway-port",
+        String(ports.gatewayPort),
+        "--workspace",
+        join(inst.stateDir, "workspace"),
+        "--no-install-daemon",
+        "--skip-health",
+        "--skip-skills",
+        "--json",
+      ])
+    : null;
+  if (onboard && onboard.status !== 0) {
+    throw new Error(`first-bot onboarding failed:\n${onboard.stdout}${onboard.stderr}`);
+  }
+  if (onboard) {
+    const fresh = JSON.parse(readFileSync(inst.configPath, "utf8")) as {
+      agents?: { entries?: Record<string, { agentDir?: string }> };
+      auth?: { profiles?: Record<string, unknown> };
+    };
+    const entries = fresh.agents?.entries ?? {};
+    if (
+      Object.keys(entries).some((id) => id !== "main") ||
+      entries.main?.agentDir !== config.agents.entries.main?.agentDir ||
+      Object.keys(fresh.auth?.profiles ?? {}).length > 0
+    ) {
+      throw new Error(
+        "The first-bot fixture no longer matches the onboarding roster and accounts.",
+      );
+    }
+  }
+  // Keep the roster and account store as onboard created them, with the dev tool's
+  // model, network and tool policies in force before the gateway starts.
+  writeFileSync(inst.configPath, `${JSON.stringify(config, null, 2)}\n`, {
+    mode: 0o600,
+  });
   const connection = {
     url: `ws://127.0.0.1:${ports.gatewayPort}`,
     token,
@@ -958,7 +1198,7 @@ function writeFreshConfig(
   if (validation.status !== 0) {
     throw new Error(`generated config is invalid:\n${validation.stdout}${validation.stderr}`);
   }
-  if (options.accounts) {
+  if (options.accounts && !options.firstBot) {
     // Each account saved the way the gateway's own command line saves one,
     // its made-up credential on stdin; the config must still keep the contract.
     for (const account of SCRIPTED_ACCOUNTS) {
@@ -1167,6 +1407,36 @@ export function execScopeProblem(scope: ExecScope): string | null {
     : `exec for ${scope.agentId ?? "the default scope"} must be denied; it is ${got}`;
 }
 
+/**
+ * OpenClaw's answer to `approvals get` when the gateway that owns the state changed under the
+ * request, as it does while a restart settles (#1230). In 2026.10.6, 2026.11.10 and 2026.11.11 the
+ * gateway's `exec.approvals.get` checks its owner when the request starts and again after its
+ * read, and sends "Error: Gateway state owner or requester changed; rerun against the current
+ * owner." from either. The CLI puts that in its own sentence after the state folder and port, and
+ * ends it by which check it was: after the read, that the outcome may be partial (a read changes
+ * nothing); at the start, that nothing was attempted. It prints the sentence as its one
+ * `cli_error` on stdout, and again on stderr.
+ */
+const APPROVALS_OWNER_CHANGED =
+  /^Gateway owning \/[^\n]* on local port \d{1,5} could not complete exec\.approvals\.get for default exec approvals: /;
+const APPROVALS_OWNER_CHANGED_ENDS: readonly string[] = [
+  "Error: Gateway state owner or requester changed; rerun against the current owner.. The outcome may be partial; inspect openclaw approvals get --json and the target before retrying. No local fallback was attempted.",
+  "Error: Gateway state owner or requester changed; rerun against the current owner.. No local mutation was attempted. Update the Gateway or fix authentication and retry. To run offline, stop the Gateway through its service owner, wait for ownership to release, then rerun this exact command.",
+];
+
+/**
+ * An `approvals get` that failed with that answer: its output holds exactly one top-level `ok:
+ * false` failure, of any type, and that one is a `cli_error` whose message is the whole sentence.
+ */
+function isApprovalsOwnerChanged(error: unknown): boolean {
+  const failures = commandFailures(error);
+  if (failures.length !== 1 || failures[0]!.type !== "cli_error") return false;
+  const message = failures[0]!.message;
+  if (typeof message !== "string") return false;
+  const head = APPROVALS_OWNER_CHANGED.exec(message);
+  return head !== null && APPROVALS_OWNER_CHANGED_ENDS.includes(message.slice(head[0].length));
+}
+
 /** Ask the running gateway what exec policy each bot actually gets. */
 export async function execPolicyProblems(inst: DevInstance): Promise<string[]> {
   // A read, so safe to try again.
@@ -1178,7 +1448,11 @@ export async function execPolicyProblems(inst: DevInstance): Promise<string[]> {
   const scopes = snapshot.effectivePolicy?.scopes ?? [];
   if (scopes.length === 0) return ["the gateway reported no exec policy scopes"];
   const problems = scopes.flatMap((scope) => execScopeProblem(scope) ?? []);
-  if (!scopes.some((scope) => scope.agentId === SHELL_BOT)) {
+  if (recordedStartOptions(inst).firstBot) {
+    if (scopes.some((scope) => scope.agentId && scope.agentId !== "main")) {
+      problems.push("a first-bot fixture must have only the gateway's own bot");
+    }
+  } else if (!scopes.some((scope) => scope.agentId === SHELL_BOT)) {
     problems.push(`the gateway reported no exec policy for ${SHELL_BOT}`);
   }
   return problems;
@@ -1214,7 +1488,13 @@ function instancePortsToCheck(inst: DevInstance): number[] {
   } catch {
     // An unreadable record adds nothing; the processes are checked anyway.
   }
-  if (bots.length > 0 && ports.length === 2) {
+  let browser = false;
+  try {
+    browser = recordedStartOptions(inst).browser === true;
+  } catch {
+    // As above.
+  }
+  if ((bots.length > 0 || browser) && ports.length === 2) {
     const { pagesPort, defaultCdpPort, botCdpPorts } = browserPorts(
       { gatewayPort: ports[0]!, providerPort: ports[1]! },
       bots,
@@ -1336,6 +1616,7 @@ export async function start(
     runId?: string;
     plugins?: string[];
     accounts?: boolean;
+    firstBot?: boolean;
     defaultLocalPairing?: boolean;
     /** A paired machine: the gateway's own node host (`scripted-node.ts`); named instances only. */
     node?: boolean;
@@ -1345,10 +1626,28 @@ export async function start(
     images?: boolean;
     /** The message tool for every bot (`StartOptions.messageTool`). */
     messageTool?: boolean;
+    /** The computer tool for every bot (`StartOptions.computer`). */
+    computer?: boolean;
     /** The gateway's HTTP API (`StartOptions.httpApi`). */
     httpApi?: boolean;
     /** The background skill review (`StartOptions.skillReview`). */
     skillReview?: boolean;
+    /** No stand-in coding agent (`StartOptions.noCodingAgent`). */
+    noCodingAgent?: boolean;
+    /** The stand-in for T3 Code's tool server (`StartOptions.t3Code`). */
+    t3Code?: boolean;
+    /** T3 Code's tools with the app's own entry (`StartOptions.t3CodeSignIn`). */
+    t3CodeSignIn?: boolean;
+    iosT3ProofCa?: string;
+    iosT3ProofOrigin?: string;
+    /** The gateway's own browser without a plugin (`StartOptions.browser`). */
+    browser?: boolean;
+    /** Plugins the desktop app carries, installed through its install engine (install-plugin.ts). */
+    installPlugins?: string[];
+    /** The npm beside the gateway's Node on its `PATH` (`StartOptions.withNpm`). */
+    withNpm?: boolean;
+    /** What listens on the instance's desktop port (`StartOptions.desktop`). */
+    desktop?: "account" | "password" | "none";
   } = {},
 ): Promise<void> {
   assertInstanceStateDir(inst.stateDir, inst.name, inst.home);
@@ -1357,7 +1656,7 @@ export async function start(
   }
   const runId = options.runId ?? newRunId();
   if (!RUN_ID_PATTERN.test(runId)) throw new Error("--run-id must be 48 lowercase hex digits");
-  if (options.accounts && inst.name === null) {
+  if ((options.accounts || options.firstBot) && inst.name === null) {
     throw new Error("the default instance never has scripted accounts; use --instance <name>");
   }
   if (options.defaultLocalPairing && inst.name === null) {
@@ -1368,36 +1667,106 @@ export async function start(
   if (options.messageTool && inst.name === null) {
     throw new Error("the default instance never offers the message tool; use --instance <name>");
   }
+  if (options.computer && inst.name === null)
+    throw new Error("the default instance never offers the computer tool; use --instance <name>");
   if (options.httpApi && inst.name === null) {
     throw new Error("the default instance never serves the HTTP API; use --instance <name>");
   }
   if (options.skillReview && inst.name === null) {
     throw new Error("the default instance never reviews tasks for skills; use --instance <name>");
   }
+  if (options.t3Code && inst.name === null) {
+    throw new Error("the default instance never has the T3 Code stand-in; use --instance <name>");
+  }
+  let iosT3ProofAuthority: string | undefined;
+  if (options.iosT3ProofCa || options.iosT3ProofOrigin) {
+    const origin = URL.parse(options.iosT3ProofOrigin ?? "");
+    const ownAddress = Object.values(networkInterfaces()).some((interfaces) =>
+      interfaces?.some(
+        (address) =>
+          !address.internal && address.family === "IPv4" && address.address === origin?.hostname,
+      ),
+    );
+    // The iPhone check proves its stand-in this way; the hosted T3 Code check, the real one.
+    if (
+      !mayTrustCheckName(inst.name) ||
+      (inst.name?.startsWith("ios-") && !options.t3CodeSignIn) ||
+      !options.iosT3ProofCa ||
+      !origin ||
+      origin.protocol !== "https:" ||
+      origin.origin !== options.iosT3ProofOrigin ||
+      Number(origin.port) < 49152 ||
+      !ownAddress
+    ) {
+      throw new Error(
+        "The T3 Code proof needs a named iPhone instance, its CA and its local HTTPS fixture.",
+      );
+    }
+    iosT3ProofAuthority = origin.host;
+  }
+  if (options.t3CodeSignIn && inst.name === null)
+    throw new Error("the default instance never offers T3 Code's tools; use --instance <name>");
+  if (options.t3CodeSignIn && options.t3Code)
+    throw new Error(
+      "--with-t3-code-sign-in leaves the t3code entry to the app; not with --with-t3-code",
+    );
+  if (options.installPlugins?.length && inst.name === null)
+    throw new Error("the default instance loads no plugins; use --instance <name>");
+  if (options.browser && inst.name === null)
+    throw new Error("the default instance has no browser; use --instance <name>");
   if (!renewChoice(options.renewTimeoutMs)) {
     throw new Error(
       `--renew-timeout-ms must be one of ${BOT_BROWSER_CHOICES.renewTimeoutMs.join(", ")}`,
     );
   }
+  for (const name of options.installPlugins ?? [])
+    if (!(INSTALLABLE as readonly string[]).includes(name))
+      throw new Error(
+        `--install-plugin takes ${INSTALLABLE.join(", ")}, not ${JSON.stringify(name)}`,
+      );
   const startOptions: StartOptions = {
-    ...(options.accounts ? { accounts: true } : {}),
+    ...(options.accounts || options.firstBot ? { accounts: true } : {}),
+    ...(options.firstBot ? { firstBot: true } : {}),
     ...(options.defaultLocalPairing ? { defaultLocalPairing: true } : {}),
     ...(options.renewTimeoutMs !== undefined ? { renewTimeoutMs: options.renewTimeoutMs } : {}),
     ...(options.images ? { images: true } : {}),
     ...(options.messageTool ? { messageTool: true } : {}),
+    ...(options.computer ? { computer: true } : {}),
     ...(options.httpApi ? { httpApi: true } : {}),
     ...(options.skillReview ? { skillReview: true } : {}),
+    ...(options.noCodingAgent ? { noCodingAgent: true } : {}),
+    ...(options.t3Code ? { t3Code: true } : {}),
+    ...(options.t3CodeSignIn ? { t3CodeSignIn: true } : {}),
+    ...(options.browser ? { browser: true } : {}),
+    ...(options.installPlugins?.length
+      ? { installPlugins: [...new Set(options.installPlugins)] as (typeof INSTALLABLE)[number][] }
+      : {}),
+    ...(npmWanted(options) ? { withNpm: true } : {}),
+    ...(options.desktop && options.desktop !== "account" ? { desktop: options.desktop } : {}),
   };
+  // A test's stand-ins, refused here if they name a folder outside the temporary folder.
+  const standIns = standInsDir(process.env);
+  if (standIns) startOptions.standIns = standIns;
   // Refused before anything changes: a name that is not this checkout's own
   // plugin, or whose addition breaks the rule for plugins.
   const plugins = loadPlugins(inst, options.plugins ?? []);
+  const both = plugins.find((plugin) =>
+    (startOptions.installPlugins as string[] | undefined)?.includes(plugin.id),
+  );
+  if (both) {
+    throw new Error(
+      `${both.id} is loaded with --with-plugin and installed with --install-plugin; start with one of them`,
+    );
+  }
   const signIns = plugins.filter((plugin) => plugin.providers.length > 0);
-  if (signIns.length > 0 && !options.accounts) {
+  if (signIns.length > 0 && !startOptions.accounts) {
     throw new Error(
       `plugin ${signIns[0]!.name} declares sign-ins for the scripted account providers; start with --with-accounts`,
     );
   }
   const browserBots = plugins.find((plugin) => plugin.botBrowsers)?.botBrowsers?.bots ?? [];
+  // A browser runs with a plugin's bot browsers, or with `--with-browser` alone.
+  const browsing = browserBots.length > 0 || startOptions.browser === true;
   if (options.renewTimeoutMs !== undefined && browserBots.length === 0) {
     throw new Error("--renew-timeout-ms needs a plugin that gives bots browsers (--with-plugin)");
   }
@@ -1406,7 +1775,7 @@ export async function start(
     return [pagesPort, defaultCdpPort, ...botCdpPorts];
   };
   // Found before anything changes, so a missing Chromium refuses the start.
-  if (browserBots.length > 0) developmentChromium(inst.checkout);
+  if (browsing) developmentChromium(inst.checkout);
   const runner = inst.runner;
   await withInstanceLock(inst, async () => {
     if (ownership(inst.stateDir) === "foreign") throw new ForeignStateError(inst.stateDir);
@@ -1423,16 +1792,17 @@ export async function start(
         const picked =
           inst.name === null
             ? DEFAULT_PORTS
-            : await choosePorts(
-                inst.name,
-                inst.home,
-                undefined,
-                browserPortOffsets(browserBots.length),
-              );
+            : await choosePorts(inst.name, inst.home, undefined, [
+                ...browserPortOffsets(browserBots.length),
+                DESKTOP_PORT_OFFSET,
+                ...(startOptions.t3CodeSignIn ? [T3_CODE_PORT_OFFSET] : []),
+              ]);
         for (const port of [
           picked.gatewayPort,
           picked.providerPort,
-          ...(browserBots.length > 0 ? browserPortsOf(picked) : []),
+          picked.gatewayPort + DESKTOP_PORT_OFFSET,
+          ...(browsing ? browserPortsOf(picked) : []),
+          ...(startOptions.t3CodeSignIn ? [t3CodePort(picked)] : []),
         ]) {
           if (await inst.listening(port)) {
             throw new Error(`port ${port} is in use by a process this tool did not start`);
@@ -1467,6 +1837,7 @@ export async function start(
         console.log(trustedCodeNotice(plugin));
         copyPlugin(plugin, inst.stateDir, PLUGIN_RULE);
       }
+      if (startOptions.withNpm) runner.giveNpm();
       writeFileAtomic(
         pluginsFile(inst),
         `${JSON.stringify(plugins.map(({ name, digest }) => ({ name, digest })))}\n`,
@@ -1491,10 +1862,23 @@ export async function start(
                 : {}),
               // The background skill review's answers, on an instance that reviews.
               ...(startOptions.skillReview ? { SCRIPTED_SKILL_REVIEW: "1" } : {}),
+              // The computer Host Desktop attaches to, on the port the config names.
+              ...(startOptions.desktop === "none"
+                ? {}
+                : {
+                    SCRIPTED_DESKTOP_PORT: String(ports.gatewayPort + DESKTOP_PORT_OFFSET),
+                    SCRIPTED_DESKTOP_RECORD: join(inst.runDir, DESKTOP_RECORD_FILE),
+                    SCRIPTED_DESKTOP_KIND: startOptions.desktop ?? "account",
+                  }),
               // The pages the development browser may open, when there is one.
-              ...(browserBots.length > 0
+              ...(browsing
                 ? { SCRIPTED_PAGES_PORT: String(browserPorts(ports, browserBots).pagesPort) }
                 : {}),
+              // T3 Code's stand-in, signed in to over HTTP (t3-code-http.ts).
+              ...(startOptions.t3CodeSignIn
+                ? { SCRIPTED_T3_CODE_PORT: String(t3CodePort(ports)) }
+                : {}),
+              ...(iosT3ProofAuthority ? { SCRIPTED_T3_HTTPS_AUTHORITY: iosT3ProofAuthority } : {}),
             },
           },
         ),
@@ -1504,9 +1888,17 @@ export async function start(
         scriptedWatch(inst, "the scripted provider", ports.providerPort),
         SCRIPTED_START_MS,
       );
-      if (browserBots.length > 0) {
+      if (browsing) {
         const { pagesPort } = browserPorts(ports, browserBots);
         await waitForStart(scriptedWatch(inst, "the scripted pages", pagesPort), SCRIPTED_START_MS);
+      }
+      if (startOptions.t3CodeSignIn) {
+        await waitForStart(
+          scriptedWatch(inst, "T3 Code's stand-in", t3CodePort(ports)),
+          SCRIPTED_START_MS,
+        );
+        // Where a host of this checkout finds it (`readDevConnection`), once the instance is proven.
+        writeFileAtomic(join(inst.runDir, T3_CODE_ADDRESS_FILE), `${t3CodeAddress(ports)}\n`);
       }
 
       const gatewayLog = openSync(join(inst.runDir, "gateway.log"), "w");
@@ -1514,6 +1906,7 @@ export async function start(
         runner.spawnGated(
           ["gateway", "run", "--port", String(ports.gatewayPort), "--bind", "loopback"],
           { stdio: ["ignore", gatewayLog, gatewayLog] },
+          options.iosT3ProofCa,
         ),
       );
       closeSync(gatewayLog);
@@ -1549,7 +1942,8 @@ export async function start(
     if (options.node) {
       console.log(`  machine         ${SCRIPTED_NODE_NAME}, node host pid ${marker?.nodePid}`);
     }
-    if (browserBots.length > 0) {
+    if (startOptions.t3CodeSignIn) console.log(`  T3 Code         ${t3CodeAddress(ports)}`);
+    if (browsing) {
       const { pagesPort, botCdpPorts } = browserPorts(ports, browserBots);
       console.log(`  scripted pages  http://127.0.0.1:${pagesPort}/scripted/pages/sign-in`);
       browserBots.forEach((bot, i) =>
@@ -1558,12 +1952,110 @@ export async function start(
     }
     // Pip's workspace holds a picture and a git checkout for the Work pane's Files tab,
     // seeded or not: the scenario check reads the picture on an unseeded instance.
-    const filesWorkspace = join(inst.stateDir, "workspaces", FILES_BOT);
-    assertInside(filesWorkspace, inst.stateDir);
-    seedWorkspaceFiles(filesWorkspace);
-    // Unseeded starts are for checks that need a running gateway, not its data.
-    if (options.seed !== false) await seed(inst);
+    if (!options.firstBot) {
+      const filesWorkspace = join(inst.stateDir, "workspaces", FILES_BOT);
+      assertInside(filesWorkspace, inst.stateDir);
+      seedWorkspaceFiles(filesWorkspace);
+      // Unseeded starts are for checks that need a running gateway, not its data.
+      if (options.seed !== false) await seed(inst);
+    }
+    for (const plugin of options.installPlugins ?? []) await installCarried(inst, plugin);
   });
+}
+
+/** Whether a start gives its gateway npm: asked for, or implied by an install. */
+export const npmWanted = (options: { withNpm?: boolean; installPlugins?: string[] }) =>
+  Boolean(options.withNpm || options.installPlugins?.length);
+
+/** The scopes the install engine writes with: full control, as the app asks for at pairing. */
+const INSTALL_SCOPES = ["operator.admin", "operator.read", "operator.write"];
+/**
+ * The install client's connect, its approval by the gateway's own command line included, as
+ * e2e/plugin-install.spec.ts's: on a loaded machine that takes minutes, not 60 s.
+ */
+const INSTALL_CONNECT_MS = 240_000;
+
+/** The install engine's records on an instance: in its own state folder, gone with it at a reset. */
+export const installRecordsFile = (inst: { stateDir: string }) =>
+  join(inst.stateDir, "clawtrate-plugin-installs.json");
+
+/** How `installCarried` reaches the gateway: a paired client of its own, unpaired afterwards. */
+export type InstallIo = {
+  open(inst: DevInstance): Promise<OperatorSession>;
+  unpair(inst: DevInstance, deviceId: string): Promise<unknown>;
+};
+const INSTALL_IO: InstallIo = {
+  open: (inst) =>
+    openOperator(inst, "Clawtrate plugin install", INSTALL_SCOPES, [], INSTALL_CONNECT_MS),
+  unpair: (inst, deviceId) => must(inst, ["devices", "remove", deviceId]),
+};
+
+/**
+ * Installs `plugin`, packed from the checkout, through the desktop app's install engine on a
+ * paired admin connection of its own, which it unpairs afterwards (install-plugin.ts). The
+ * engine's record of the attempt is kept in the instance's state folder, so a run that lost a
+ * reply is resumed by the next one on the same instance (`install-plugin`), never started over.
+ */
+export async function installCarried(
+  inst: DevInstance,
+  plugin: string,
+  io: InstallIo = INSTALL_IO,
+): Promise<PluginOutcome> {
+  const packed = packCarried(inst.checkout, join(inst.runDir, "carried-plugins"), plugin);
+  const op = await io.open(inst);
+  try {
+    const outcome = await installPlugin(op, packed, recordFile(installRecordsFile(inst)));
+    console.log(describeOutcome(plugin, op.serverVersion, outcome));
+    if (outcome.kind !== "enabled") process.exitCode = 1;
+    return outcome;
+  } finally {
+    await op.close();
+    await io
+      .unpair(inst, op.deviceId)
+      .catch((error: unknown) =>
+        console.log(`Could not unpair the install client: ${String(error)}`),
+      );
+  }
+}
+
+/**
+ * `install-plugin <plugin>` on a running named instance: records the plugin with the start's
+ * options first, so the config contract accepts its entry, then installs it or resumes the
+ * attempt an earlier run left. All of it under the instance's lifecycle lock, as a start
+ * installs: a stop or reset waits for it, and so does another install, whose record it would
+ * otherwise read and write at the same time (#1401, 15).
+ */
+export async function installOnRunning(
+  inst: DevInstance,
+  plugin: string,
+  io: InstallIo = INSTALL_IO,
+): Promise<void> {
+  if (inst.name === null)
+    throw new Error("install-plugin is for a named instance; use --instance <name>");
+  await withInstanceLock(inst, () => installOnRunningLocked(inst, plugin, io));
+}
+
+async function installOnRunningLocked(
+  inst: DevInstance,
+  plugin: string,
+  io: InstallIo,
+): Promise<void> {
+  const refusal = inst.runner.refusal();
+  if (refusal) throw new Error(refusal);
+  if (recordedPlugins(inst).some((loaded) => loaded.id === plugin))
+    throw new Error(
+      `${plugin} is loaded with --with-plugin on ${label(inst)}; it can't be installed too`,
+    );
+  const options = recordedStartOptions(inst);
+  if (!options.withNpm)
+    throw new Error(`${label(inst)} has no npm; start it with --install-plugin or --with-npm`);
+  const installed = new Set(options.installPlugins ?? []);
+  installed.add(plugin as (typeof INSTALLABLE)[number]);
+  writeFileAtomic(
+    startOptionsFile(inst),
+    `${JSON.stringify({ ...options, installPlugins: [...installed] })}\n`,
+  );
+  await installCarried(inst, plugin, io);
 }
 
 /**
@@ -1776,6 +2268,7 @@ async function stopProcess(target: StopTarget, identify: Identify): Promise<bool
  */
 async function stopLocked(inst: DevInstance): Promise<void> {
   if (!lstatOrNull(inst.runFile)) {
+    forgetStandInAddress(inst);
     console.log(
       `Nothing to stop: this checkout has no running processes on record for ${label(inst)}.`,
     );
@@ -1798,6 +2291,7 @@ async function stopLocked(inst: DevInstance): Promise<void> {
     // The folder is gone or holds another run: the file proves nothing about
     // any process, so it is dropped and nothing is signalled.
     rmSync(inst.runFile, { force: true });
+    forgetStandInAddress(inst);
     console.log(
       `Discarded this checkout's stale run file for ${label(inst)}: ` +
         `${marker ? "its folder now holds another run" : "its folder is gone"}. Nothing was signalled.`,
@@ -1858,6 +2352,12 @@ async function stopLocked(inst: DevInstance): Promise<void> {
     );
   }
   rmSync(inst.runFile, { force: true });
+  forgetStandInAddress(inst);
+}
+
+/** T3 Code's stand-in goes with the run, so no later run finds its address. */
+function forgetStandInAddress(inst: DevInstance): void {
+  rmSync(join(inst.runDir, T3_CODE_ADDRESS_FILE), { force: true });
 }
 
 function lstatOrNull(path: string) {
@@ -1931,6 +2431,8 @@ export async function status(
   const owner = ownership(runner.stateDir);
   log(`instance    ${inst.name ?? "(default)"}`);
   log(`state dir   ${runner.stateDir} (${owner})`);
+  if (connection)
+    log(`desktop     127.0.0.1:${Number(new URL(connection.url).port) + DESKTOP_PORT_OFFSET}`);
   const marker = owner === "owned" ? readMarker(runner.stateDir) : null;
   for (const role of ["provider", "gateway", "node"] as const) {
     if (role === "node" && marker?.nodePid === undefined && marker?.nodePending !== true) continue;
@@ -2193,8 +2695,33 @@ export function isTransportFailure(error: unknown): boolean {
   // other than `gateway call`, such as `approvals get`, report that as a `cli_error`. They word
   // a connect the gateway didn't finish within the CLI's fixed 15 s as "gateway closed (4000):
   // connect timeout" (#883); `gateway call` reports the same as a transport error.
-  return /"type":\s*"gateway_transport_error"|Gateway not reachable at |gateway closed \(4000\): connect timeout/.test(
-    text,
+  return (
+    /"type":\s*"gateway_transport_error"|Gateway not reachable at |gateway closed \(4000\): connect timeout/.test(
+      text,
+    ) || isConnectTimeout(error)
+  );
+}
+
+/**
+ * The CLI's own failure when its `connect` request to the gateway timed out (#1233). In OpenClaw
+ * 2026.10.6, 2026.11.10 and 2026.11.11 the gateway client times that request out with
+ * `GatewayClientRequestTimeoutError` and wraps it in an error whose message is its name and
+ * words, and `gateway call` and `agent` print that message on stdout as their `cli_error`. They
+ * send their own request only once the connect has finished, so it wasn't sent. A request that
+ * timed out after the connect names its own method instead.
+ */
+const CONNECT_TIMED_OUT = "GatewayClientRequestTimeoutError: gateway request timeout for connect";
+
+/**
+ * A command that failed with `CONNECT_TIMED_OUT`: its output holds exactly one top-level `ok:
+ * false` failure, of any type, and that one is a `cli_error` with exactly those words.
+ */
+function isConnectTimeout(error: unknown): boolean {
+  const failures = commandFailures(error);
+  return (
+    failures.length === 1 &&
+    failures[0]!.type === "cli_error" &&
+    failures[0]!.message === CONNECT_TIMED_OUT
   );
 }
 
@@ -2209,9 +2736,10 @@ export const SEED_RETRY_DELAYS_MS: readonly number[] = [
 ];
 
 /**
- * `call`, tried again after each delay while it fails on transport; any other failure is thrown.
- * Only for reads. A write the gateway didn't answer may still be carried out, so the seed reads
- * what it did before writing again (`createSeedSession`, `runSeedTurn`).
+ * `call`, tried again after each delay while it fails on transport, or while `approvals get` meets
+ * the gateway's state owner changing (#1230); any other failure is thrown. Only for reads. A write
+ * the gateway didn't answer may still be carried out, so the seed reads what it did before writing
+ * again (`createSeedSession`, `runSeedTurn`).
  */
 export async function retryOnTransport<T>(
   call: () => Promise<T>,
@@ -2229,11 +2757,151 @@ export async function retryOnTransport<T>(
     try {
       return await call();
     } catch (error) {
-      if (!isTransportFailure(error) || attempt >= delays.length) throw error;
+      const ownerChanged = isApprovalsOwnerChanged(error);
+      if (!(ownerChanged || isTransportFailure(error)) || attempt >= delays.length) throw error;
       log(
-        `  the gateway didn't answer ${options.what ?? "a call"}; trying again in ${delays[attempt]! / 1000} s`,
+        ownerChanged
+          ? `  the gateway's state owner changed under ${options.what ?? "a call"}; asking again in ${delays[attempt]! / 1000} s`
+          : `  the gateway didn't answer ${options.what ?? "a call"}; trying again in ${delays[attempt]! / 1000} s`,
       );
       await wait(delays[attempt]!);
+    }
+  }
+}
+
+/**
+ * OpenClaw's two answers to a read of its agent database registry while another agent database is
+ * being registered (#1075). In 2026.10.6, 2026.11.10 and 2026.11.11 the registry throws
+ * `AgentDatabaseRegistryChangedError` with the first while a registration the read must wait for
+ * has begun and not settled, and with the second when one settled during the read; `sessions.list`
+ * and `chat.history` can meet either. It ends by itself when the registration settles, committed or
+ * rolled back, and 2026.10.6's own session-store reads wait for that and read again. The gateway
+ * sends the error as it sends any its handler throws: `UNAVAILABLE`, the class name before the
+ * words, and no `retryable` of its own.
+ */
+export const REGISTRY_ANSWERS: readonly string[] = [
+  "AgentDatabaseRegistryChangedError: Agent database registry ownership is changing during discovery",
+  "AgentDatabaseRegistryChangedError: Agent database registry changed during discovery; retry the read.",
+];
+
+/**
+ * The error a failed `gateway call` printed, as `must` throws it, or null. Only the CLI's own
+ * failure counts: a top-level JSON object with `ok: false` whose `error` is a
+ * `gateway_request_error`, so its code and message are read together. Other JSON in the output,
+ * such as a warning with an `error` of its own, is skipped. With no such failure, or more than
+ * one, it is null, and the failure is handled as it was before #1075.
+ */
+function gatewayError(error: unknown): Record<string, unknown> | null {
+  const failures = commandFailures(error).filter(
+    (failure) => failure.type === "gateway_request_error",
+  );
+  return failures.length === 1 ? failures[0]! : null;
+}
+
+/**
+ * The `error` of each top-level JSON object with `ok: false` that a failed OpenClaw command
+ * printed, as `must` throws it, in order; `{}` for one without an `error` object.
+ */
+function commandFailures(error: unknown): Record<string, unknown>[] {
+  const text = error instanceof Error ? error.message : String(error);
+  const failures: Record<string, unknown>[] = [];
+  // Each top-level object begins a line: the command's line comes first, and its `--params`
+  // don't begin one.
+  const starts = /^\{/gm;
+  for (let match = starts.exec(text); match; match = starts.exec(text)) {
+    for (let end = text.indexOf("}", match.index); end >= 0; end = text.indexOf("}", end + 1)) {
+      let answer: { ok?: unknown; error?: unknown } | null;
+      try {
+        answer = JSON.parse(text.slice(match.index, end + 1));
+      } catch {
+        continue;
+      }
+      if (answer?.ok === false)
+        failures.push(
+          typeof answer.error === "object" && answer.error !== null
+            ? (answer.error as Record<string, unknown>)
+            : {},
+        );
+      starts.lastIndex = end + 1;
+      break;
+    }
+  }
+  return failures;
+}
+
+/** A `gateway call` the gateway answered with one of `REGISTRY_ANSWERS`, as `must` throws it. */
+export function isRegistryChanging(error: unknown): boolean {
+  const failure = gatewayError(error);
+  return (
+    failure?.code === "UNAVAILABLE" &&
+    typeof failure.message === "string" &&
+    REGISTRY_ANSWERS.includes(failure.message)
+  );
+}
+
+/**
+ * How long one seed operation keeps reading again after `REGISTRY_ANSWERS`, from its first such
+ * answer, and the waits it uses, one after the other across the operation's reads. 30 s is what
+ * the seed gives that state, not how long it lasts: on the iPhone job that met it the gateway's
+ * agent database opens took 1 to 5 s, one registration may wait up to OpenClaw's 10 s SQLite
+ * admission limit, and a rollback, its settling and the next registration can add more.
+ */
+export const REGISTRY_ALLOWANCE_MS = 30_000;
+export const REGISTRY_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000];
+
+/**
+ * Whether a read that failed with `error` is read again: after a wait when it is a registry answer
+ * and the operation's allowance has room for the next wait, which this has waited out. Otherwise
+ * false, and the failure is handled as it was before #1075.
+ */
+export type RegistryAllowance = (error: unknown, what: string) => Promise<boolean>;
+
+/**
+ * One seed operation's allowance for `REGISTRY_ANSWERS`: a create's read-back loop, a turn's
+ * recovery loop, or a task's final check. It is made once for the operation and given to each of
+ * its reads, so a later poll in the same loop doesn't get a fresh one. Its cost over the seed
+ * without it: one operation takes at most `REGISTRY_ALLOWANCE_MS` longer, plus the reads it
+ * repeats inside it, each after a call that had already answered. Nothing else changes: no read's
+ * `--timeout`, transport handling, error or polling schedule. The seed's recovery loops have no
+ * overall time bound, with or without it.
+ */
+export function registryAllowance(
+  options: {
+    sleep?: (ms: number) => Promise<unknown>;
+    log?: (line: string) => void;
+    now?: () => number;
+  } = {},
+): RegistryAllowance {
+  const wait = options.sleep ?? sleep;
+  const log = options.log ?? console.log;
+  const now = options.now ?? Date.now;
+  let first: number | null = null;
+  let waits = 0;
+  return async (error, what) => {
+    if (!isRegistryChanging(error)) return false;
+    first ??= now();
+    const delay = REGISTRY_RETRY_DELAYS_MS[waits];
+    if (delay === undefined || now() + delay - first > REGISTRY_ALLOWANCE_MS) return false;
+    waits += 1;
+    log(
+      `  the gateway is registering an agent database; reading ${what} again in ${delay / 1000} s`,
+    );
+    await wait(delay);
+    return true;
+  };
+}
+
+/** `read`, read again while `allowance` says so; any other failure is thrown as it is. */
+export async function readThroughRegistry<T>(
+  read: () => Promise<T>,
+  allowance: RegistryAllowance,
+  what: string,
+): Promise<T> {
+  for (;;) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!(await allowance(error, what))) throw error;
     }
   }
 }
@@ -2257,7 +2925,46 @@ export function isTurnTransportFailure(error: unknown): boolean {
 export function neverReachedGateway(error: unknown): boolean {
   const text = error instanceof Error ? error.message : String(error);
   if (/Gateway agent call timed out|\(accepted run /.test(text)) return false;
-  return /Gateway not reachable at |connect timeout|Opening handshake has timed out/.test(text);
+  return (
+    /Gateway not reachable at |connect timeout|Opening handshake has timed out/.test(text) ||
+    isConnectTimeout(error)
+  );
+}
+
+/**
+ * The gateway's answer to a turn whose preparation outlasted one of its worker tasks (#1119). In
+ * OpenClaw 2026.10.6, 2026.11.10 and 2026.11.11 a worker task that doesn't settle within the
+ * pool's own 60 s fails with `WorkerTaskError("worker task timed out", "timeout")`; the `agent`
+ * handler answers it with `UNAVAILABLE` and the message with its code after " | ", and the command
+ * prints that as its `cli_error`. No run comes of the request, but the person's message may or may
+ * not have been staged in the task, and the gateway offers no read that proves it wasn't. So the
+ * seed never sends the turn again; it stops and says so.
+ */
+export const TURN_WORKER_TIMED_OUT = "worker task timed out | timeout";
+
+/**
+ * A turn's `agent` command that failed with `TURN_WORKER_TIMED_OUT`: its output holds exactly one
+ * top-level `ok: false` failure, of any type, and that one is a `cli_error` with exactly those
+ * words. Output with more than one failure is ambiguous and matches nothing.
+ */
+export function isTurnWorkerTimeout(error: unknown): boolean {
+  const failures = commandFailures(error);
+  return (
+    failures.length === 1 &&
+    failures[0]!.type === "cli_error" &&
+    failures[0]!.message === TURN_WORKER_TIMED_OUT
+  );
+}
+
+/**
+ * `error`, with what it means and what to do in front when it is `TURN_WORKER_TIMED_OUT`; any
+ * other failure as it is.
+ */
+function explainTurnWorkerTimeout(error: unknown, what: string, reset: string): unknown {
+  if (!isTurnWorkerTimeout(error)) return error;
+  return new Error(
+    `the gateway's worker timed out on ${what}: OpenClaw's own 60 s limit for a worker task, which a slow machine can reach. The turn's message may or may not have been staged, so the seed doesn't send it again. Reset this instance (\`${reset}\`) and seed it again; in CI, rerun the job (#1119).\n${error instanceof Error ? error.message : String(error)}`,
+  );
 }
 
 /** A history message's text, from a plain string or its text blocks. */
@@ -2614,12 +3321,17 @@ export function checkHistory(messages: HistoryMessage[], task: SeedTask): string
 
 /**
  * Run a bot's scripted conversations. Sessions are independent, so bots run in parallel.
- * `existing` is the bot's task keys as the seed found them.
+ * `existing` is the bot's task keys as the seed found them. `clock` is for tests.
  */
-async function seedConversations(
+export async function seedConversations(
   inst: DevInstance,
   bot: SeedBot,
   existing: Set<string>,
+  clock: {
+    sleep?: (ms: number) => Promise<unknown>;
+    log?: (line: string) => void;
+    now?: () => number;
+  } = {},
 ): Promise<void> {
   for (const task of bot.tasks) {
     const key = sessionKeyFor(bot.id, task.slug);
@@ -2629,23 +3341,31 @@ async function seedConversations(
     // A main conversation is the gateway's: its first message makes it.
     if (!alreadySeeded && !task.main) {
       const session = { key, agentId: bot.id, label: task.label };
+      const allowance = registryAllowance(clock);
       await createSeedSession({
         session,
         create: () => callGateway(inst, "sessions.create", session),
         // The bot's tasks the gateway finds for the key, then the one with exactly that key.
         find: async () =>
           (
-            await callGateway<{ sessions?: ListedSession[] }>(inst, "sessions.list", {
-              agentId: bot.id,
-              search: key,
-            })
+            await readThroughRegistry(
+              () =>
+                callGateway<{ sessions?: ListedSession[] }>(inst, "sessions.list", {
+                  agentId: bot.id,
+                  search: key,
+                }),
+              allowance,
+              `sessions.list for ${key}`,
+            )
           ).sessions?.find((row) => row.key === key),
+        ...clock,
       });
     }
     for (const [index, turn] of (alreadySeeded ? [] : task.turns).entries()) {
-      const send = async () =>
-        parseJsonOutput<AgentRunOutput>(
-          await must(inst, [
+      const send = async () => {
+        let result: string;
+        try {
+          result = await must(inst, [
             "agent",
             "--agent",
             bot.id,
@@ -2656,26 +3376,46 @@ async function seedConversations(
             "--thinking",
             "low",
             "--json",
-          ]),
-        );
+          ]);
+        } catch (error) {
+          throw explainTurnWorkerTimeout(
+            error,
+            `turn ${index + 1} of ${key}`,
+            `pnpm dev-gateway reset${instanceFlag(inst)}`,
+          );
+        }
+        return parseJsonOutput<AgentRunOutput>(result);
+      };
+      const allowance = registryAllowance(clock);
       const history = async () =>
         (
-          await callGateway<{ messages?: HistoryMessage[] }>(inst, "chat.history", {
-            sessionKey: key,
-            limit: 200,
-          })
+          await readThroughRegistry(
+            () =>
+              callGateway<{ messages?: HistoryMessage[] }>(inst, "chat.history", {
+                sessionKey: key,
+                limit: 200,
+              }),
+            allowance,
+            `chat.history for ${key}`,
+          )
         ).messages ?? [];
-      const problem = await runSeedTurn({ turn, index, send, history, what: key });
+      const problem = await runSeedTurn({ turn, index, send, history, what: key, ...clock });
       if (problem) throw new Error(`${bot.name} / ${task.label}: ${problem}`);
     }
     // A read, so safe to try again.
+    const allowance = registryAllowance(clock);
     const history = await retryOnTransport(
       () =>
-        callGateway<{ messages?: HistoryMessage[] }>(inst, "chat.history", {
-          sessionKey: key,
-          limit: 200,
-        }),
-      { what: `chat.history for ${key}` },
+        readThroughRegistry(
+          () =>
+            callGateway<{ messages?: HistoryMessage[] }>(inst, "chat.history", {
+              sessionKey: key,
+              limit: 200,
+            }),
+          allowance,
+          `chat.history for ${key}`,
+        ),
+      { what: `chat.history for ${key}`, ...clock },
     );
     const problems = checkHistory(history.messages ?? [], task);
     if (problems.length > 0) {
@@ -2684,7 +3424,7 @@ async function seedConversations(
         : "";
       throw new Error(`${bot.name} / ${task.label}: ${problems.join("; ")}${advice}`);
     }
-    console.log(
+    (clock.log ?? console.log)(
       `  ${bot.name}: ${task.label}${alreadySeeded ? " (already seeded, verified)" : ""}`,
     );
   }
@@ -2832,18 +3572,25 @@ async function seedScenarioExamples(
   // On a loaded hosted runner this connect took about 40 s of its 60, most of it the approval's
   // CLI call; on a loaded Mac one `sessions.patch` took the gateway 55 s (#883).
   const op = await openOperator(inst, SEED_CLIENT, SEED_SCOPES, SEED_CAPS, SEED_ANSWER_MS);
+  // Read only to explain a failed coding-agent example; whatever it throws is ignored there.
+  const offeredTools: OfferedTools = async (session, signal) => {
+    const { providerPort } = instancePorts(inst);
+    const url = `http://127.0.0.1:${providerPort}${OFFERED_TOOLS_PATH}?session=${encodeURIComponent(session)}`;
+    const answer = await fetch(url, { signal });
+    return offeredInAnswer(answer.status, await answer.json(), session);
+  };
   try {
-    for (const example of SCENARIO_EXAMPLES) {
-      const key = sessionKeyFor(example.botId, example.slug);
-      const bot = SEED_BOTS.find((b) => b.id === example.botId)?.name ?? example.botId;
-      if (keys.get(example.botId)?.has(key)) {
-        await verifyExample(op, example);
-        console.log(`  ${bot}: ${example.label} (already seeded, verified)`);
-        continue;
-      }
-      console.log(`  ${bot}: ${example.label}`);
-      await seedExample(op, example, console.log);
-    }
+    await seedExamples(op, examplesToSeed(recordedStartOptions(inst)), {
+      seeded: (example, key) => keys.get(example.botId)?.has(key) === true,
+      seed: (example) => seedExampleExplained(op, example, console.log, offeredTools),
+      log: console.log,
+    });
+    // The gateway runs turns of its own in a bot's main task, after the seed's (#576), in the
+    // main tasks NOTICED_MAIN_TASKS names (#1066).
+    console.log(
+      `Waiting until ${NOTICED_MAIN_TASKS.join(", ")} ${NOTICED_MAIN_TASKS.length === 1 ? "has" : "have"} had no run for ${MAIN_TASK_QUIET_MS / 1000} s`,
+    );
+    await settleTasks(op, NOTICED_MAIN_TASKS);
   } finally {
     await op.close();
     // The seed's device is not left paired.
@@ -3311,30 +4058,83 @@ export async function lockOrder(
   return (await lockMode(inst)) === "stopped" ? withGatewayStopped(inst, change) : change();
 }
 
+/**
+ * Stop a named instance's running gateway and start it again on the same state and port: a real
+ * restart, which closes every connection. With `account`, that scripted account is saved by the
+ * gateway's own command line while the gateway is stopped, as an owner saves a named account
+ * outside Clawtrate (OpenClaw 2026.11.10 refuses `--profile-id` beside a running gateway).
+ * Clawtrate the application never does this; the tool does, so that checks can.
+ */
+export async function restartGateway(inst: DevInstance, account?: string): Promise<void> {
+  if (inst.name === null) throw new Error("restart acts only on a named development instance");
+  const saving = account === undefined ? null : SCRIPTED_ACCOUNTS.find((a) => a.id === account);
+  if (saving === undefined) throw new Error(`not a scripted account: ${JSON.stringify(account)}`);
+  const refusal = inst.runner.refusal();
+  if (refusal) throw new Error(refusal);
+  if (saving) {
+    const store = "bot" in saving.store ? saving.store.bot : "main";
+    const problems = accountStoreProblems(inst.stateDir, readConfigForLock(inst), store);
+    if (problems.length > 0)
+      throw new Error(`refusing to save ${saving.id}: ${problems.join("; ")}`);
+  }
+  if (!(await gatewayHealthy(inst))) throw new Error(`${label(inst)} is not running`);
+  await withGatewayStopped(inst, async () => {
+    if (!saving) return;
+    const { args, stdin } = saveAccountCommand(saving);
+    const saved = inst.runner.runSync(args, { input: stdin });
+    if (saved.status !== 0) {
+      throw new Error(`could not save account ${saving.id}:\n${saved.stdout}${saved.stderr}`);
+    }
+  });
+}
+
 const USAGE =
   "usage: pnpm dev-gateway setup   (OpenClaw 2026.10.6 for this tool; start does it when needed)\n" +
-  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-http-api] [--with-skill-review] [--with-plugin <plugin>]... [--renew-timeout-ms <ms>]\n" +
+  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-computer] [--with-http-api] [--with-skill-review] [--no-coding-agent] [--with-t3-code] [--with-browser] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>] [--desktop account|password|none]\n" +
   "       pnpm dev-gateway lock --instance <name> --agent <bot> --provider <provider> <profileId>\n" +
   "       pnpm dev-gateway unlock --instance <name> --agent <bot> --provider <provider>\n" +
+  "       pnpm dev-gateway install-plugin --instance <name> <plugin>   (on a running instance; resumes an attempt it left)\n" +
   "       pnpm dev-gateway <list [--json]|prune>   (every instance on this machine)";
 
-export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<void> {
+const desktopKind = (value: string) => {
+  if (value !== "account" && value !== "password" && value !== "none")
+    throw new Error(`--desktop takes account, password or none, not ${JSON.stringify(value)}`);
+  return value;
+};
+
+export async function main(
+  argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  refuseWindows(platform);
   const { values, positionals } = parseArgs({
     args: argv,
     options: {
       instance: { type: "string" },
       json: { type: "boolean", default: false },
       "no-seed": { type: "boolean", default: false },
+      "first-bot": { type: "boolean", default: false },
       "run-id": { type: "string" },
       "with-plugin": { type: "string", multiple: true },
+      "install-plugin": { type: "string", multiple: true },
       "with-accounts": { type: "boolean", default: false },
+      "with-browser": { type: "boolean", default: false },
       "with-node": { type: "boolean", default: false },
       "default-local-pairing": { type: "boolean", default: false },
       "renew-timeout-ms": { type: "string" },
       "with-images": { type: "boolean", default: false },
       "with-message-tool": { type: "boolean", default: false },
+      "with-computer": { type: "boolean", default: false },
       "with-http-api": { type: "boolean", default: false },
       "with-skill-review": { type: "boolean", default: false },
+      "no-coding-agent": { type: "boolean", default: false },
+      "with-t3-code": { type: "boolean", default: false },
+      "with-t3-code-sign-in": { type: "boolean", default: false },
+      "ios-t3-proof-ca": { type: "string" },
+      "ios-t3-proof-origin": { type: "string" },
+      "with-npm": { type: "boolean", default: false },
+      desktop: { type: "string" },
       agent: { type: "string" },
       provider: { type: "string" },
     },
@@ -3344,6 +4144,48 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
   // The selector is validated before any command runs or any path is built.
   const selected = selectInstance(values.instance, env);
   const [command, ...rest] = positionals;
+  // Start options are refused before any command runs, setup, list and prune included.
+  if (command && command !== "start" && command !== "up") {
+    for (const option of [
+      "default-local-pairing",
+      "first-bot",
+      "with-images",
+      "with-message-tool",
+      "with-computer",
+      "with-http-api",
+      "with-skill-review",
+      "no-coding-agent",
+      "with-t3-code",
+      "with-t3-code-sign-in",
+      "ios-t3-proof-ca",
+      "ios-t3-proof-origin",
+      "with-browser",
+      "with-npm",
+      "renew-timeout-ms",
+      "desktop",
+    ] as const) {
+      if (values[option] !== undefined && values[option] !== false)
+        throw new Error(`--${option} is a start option; ${command} does not take it`);
+    }
+  }
+  // Before any command runs, any version is probed or any instance changes: only start takes
+  // it, only with plugins the desktop app carries, and never with the same plugin loaded.
+  if (values["install-plugin"] && command !== "start" && command !== "up")
+    throw new Error(`--install-plugin is a start option; ${command} does not take it`);
+  const installing =
+    command === "install-plugin" ? rest.slice(0, 1) : (values["install-plugin"] ?? []);
+  if (command === "install-plugin" && installing.length === 0)
+    throw new Error(`install-plugin takes the plugin to install: ${INSTALLABLE.join(", ")}`);
+  for (const name of installing)
+    if (!(INSTALLABLE as readonly string[]).includes(name))
+      throw new Error(
+        `--install-plugin takes ${INSTALLABLE.join(", ")}, not ${JSON.stringify(name)}`,
+      );
+  const both = installing.find((name) => (values["with-plugin"] ?? []).includes(name));
+  if (both)
+    throw new Error(
+      `${both} is loaded with --with-plugin and installed with --install-plugin; start with one of them`,
+    );
   if (command === "setup") {
     if (selected !== null)
       throw new Error("setup is for this checkout; it does not take --instance");
@@ -3359,7 +4201,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
         `${command} covers every instance on this machine; it does not take --instance or CLAWTRATE_DEV_INSTANCE`,
       );
     }
-    if (command === "list") list({ json: values.json });
+    // `list` only reads markers and prints, so it alone may identify live processes everywhere.
+    if (command === "list") list({ json: values.json, identify: readOnlyIdentity });
     else await prune();
     return;
   }
@@ -3374,27 +4217,14 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
     "approve",
     "lock",
     "unlock",
+    "install-plugin",
   ];
   if (!command || !known.includes(command)) {
     console.log(USAGE);
     process.exitCode = command ? 1 : 0;
     return;
   }
-  for (const option of [
-    "default-local-pairing",
-    "with-images",
-    "with-message-tool",
-    "with-http-api",
-    "with-skill-review",
-  ] as const) {
-    if (values[option] && command !== "start" && command !== "up") {
-      throw new Error(`--${option} is a start option; ${command} does not take it`);
-    }
-  }
   const renew = values["renew-timeout-ms"];
-  if (renew !== undefined && command !== "start" && command !== "up") {
-    throw new Error(`--renew-timeout-ms is a start option; ${command} does not take it`);
-  }
   const inst = openInstance(selected);
   const runId = values["run-id"];
   switch (command) {
@@ -3407,19 +4237,36 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
         seed: !values["no-seed"],
         ...(runId ? { runId } : {}),
         plugins: values["with-plugin"] ?? [],
+        installPlugins: values["install-plugin"] ?? [],
         accounts: values["with-accounts"],
+        browser: values["with-browser"],
+        firstBot: values["first-bot"],
         defaultLocalPairing: values["default-local-pairing"],
         node: values["with-node"],
         images: values["with-images"],
         messageTool: values["with-message-tool"],
+        computer: values["with-computer"],
         httpApi: values["with-http-api"],
         skillReview: values["with-skill-review"],
+        noCodingAgent: values["no-coding-agent"],
+        t3Code: values["with-t3-code"],
+        t3CodeSignIn: values["with-t3-code-sign-in"],
+        ...(values["ios-t3-proof-ca"] ? { iosT3ProofCa: values["ios-t3-proof-ca"] } : {}),
+        ...(values["ios-t3-proof-origin"]
+          ? { iosT3ProofOrigin: values["ios-t3-proof-origin"] }
+          : {}),
+        withNpm: values["with-npm"],
+        ...(values.desktop !== undefined ? { desktop: desktopKind(values.desktop) } : {}),
         ...(renew !== undefined ? { renewTimeoutMs: Number(renew) } : {}),
       });
     case "stop":
       return stop(inst);
     case "seed":
+      if (recordedStartOptions(inst).firstBot)
+        throw new Error("A first-bot instance stays unseeded.");
       return seed(inst);
+    case "install-plugin":
+      return installOnRunning(inst, rest[0]!);
     case "routines": {
       const ids = await addScriptedRoutines(async (method, params) =>
         parseJsonOutput(

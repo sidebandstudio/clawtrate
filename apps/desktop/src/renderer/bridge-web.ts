@@ -15,6 +15,8 @@ export function createWebBridge(): Promise<ClawtrateBridge> {
   return createRemoteBridge({
     // The browser socket has every member the bridge uses; its handler types are only narrower.
     open: () => new WebSocket(url) as unknown as WebSocketLike,
+    // A private host's session ended: reloading shows its sign-in form.
+    accessEnded: () => location.reload(),
     async attach(file) {
       // Files go on their own path; the bridge socket carries only small frames.
       const query = new URLSearchParams({

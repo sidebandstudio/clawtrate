@@ -4,7 +4,16 @@
 // Account page in each state. The fixture's accounts are made up
 // (apps/desktop/src/fixture/accounts.ts).
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  picture,
+  OTTO_DISK,
+  settle,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 type Scene = { name: string; query: string; ready: (page: Page) => Promise<void> };
 
@@ -12,11 +21,21 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 
 const newBot = (page: Page) => page.getByTestId("new-bot");
 
+/** Claude's tile: a key, or a setup token, alone, it waits behind Show more after the plans'. */
+const claudeTile = async (page: Page) => {
+  const grid = newBot(page).getByRole("list", { name: "Providers" });
+  await expect(grid).toBeVisible();
+  const more = newBot(page).getByRole("button", { name: "Show more" });
+  if (await more.isVisible()) await more.click();
+  return grid.getByRole("button", { name: /^Claude\b/ });
+};
+
 /** New bot, on its Account step. */
 async function accountStep(page: Page) {
   await page.keyboard.press("ControlOrMeta+n");
   await expect(newBot(page)).toBeVisible();
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await expect(page.getByRole("heading", { name: "Account", level: 2 })).toBeVisible();
 }
@@ -51,10 +70,27 @@ async function accounts(page: Page) {
   await expect(settings.getByRole("heading", { name: "Accounts", level: 3 })).toBeVisible();
 }
 
+/** The whole scrolled section in the picture: the view grows by what it holds past its height. */
+async function wholeSection(page: Page) {
+  const extra = await page
+    .getByRole("dialog", { name: "Settings" })
+    .locator(".b-section-body")
+    .evaluate((body) => body.scrollHeight - body.clientHeight);
+  const view = page.viewportSize()!;
+  if (extra > 0) await page.setViewportSize({ width: view.width, height: view.height + extra });
+}
+
 /** The open bot's Account page, in the Work pane's Settings tab. */
 async function accountPage(page: Page) {
   await page.getByRole("button", { name: /^Account: / }).click();
   await expect(page.getByRole("heading", { name: "Account", level: 3 })).toBeVisible();
+}
+
+/** The lock's own page, from the Account page's "Only this account" row. */
+async function lockPage(page: Page) {
+  await accountPage(page);
+  await page.getByRole("button", { name: /^Only this account: / }).click();
+  await expect(page.getByRole("heading", { name: "Only this account", level: 3 })).toBeVisible();
 }
 
 const PANE = `${OTTO_DISK}&panel=open&tab=settings`;
@@ -160,7 +196,20 @@ const SCENES: Scene[] = [
     ready: async (page) => {
       await connectStep(page);
       await newBot(page).getByRole("button", { name: "Show more" }).click();
-      await expect(newBot(page).getByRole("button", { name: /^MiniMax/ })).toBeFocused();
+      // The first tile behind it, Claude's key, takes the focus.
+      await expect(newBot(page).getByRole("button", { name: /^Claude\b/ })).toBeFocused();
+    },
+  },
+  {
+    // On a gateway without the setup sign-in, Claude's tile takes an Anthropic key: it opens the
+    // key's fields with Anthropic chosen.
+    name: "connect-claude",
+    query: `${ADMIN}&plan=0`,
+    ready: async (page) => {
+      await connectStep(page);
+      await (await claudeTile(page)).click();
+      await expect(page.getByTestId("api-key")).toBeFocused();
+      await expect(page.getByText(/This replaces the Anthropic key/)).toBeVisible();
     },
   },
   {
@@ -173,6 +222,47 @@ const SCENES: Scene[] = [
         .click();
       await expect(page.getByRole("heading", { name: "OpenAI", level: 2 })).toBeVisible();
       // The pointer off the rows, so none is drawn hovered.
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
+    // Claude's ways: the plan's setup token first, the key second (#932).
+    name: "connect-claude-ways",
+    query: `${ADMIN}&plan=1`,
+    ready: async (page) => {
+      await connectStep(page);
+      await (await claudeTile(page)).click();
+      await expect(page.getByRole("heading", { name: "Claude", level: 2 })).toBeVisible();
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
+    // The plan's step: the one thing to do outside the app, and a made-up token typed, masked.
+    name: "signin-token",
+    query: `${ADMIN}&plan=1`,
+    ready: async (page) => {
+      await connectStep(page);
+      await (await claudeTile(page)).click();
+      await newBot(page)
+        .getByRole("button", { name: /^Paste a setup token/ })
+        .click();
+      await page.getByTestId("paste").fill("made-up-fake-token-for-a-picture");
+      await expect(page.getByTestId("paste")).toHaveAttribute("type", "password");
+    },
+  },
+  {
+    // The plan connected: what changed on the bot, with Put back.
+    name: "signin-token-done",
+    query: `${ADMIN}&plan=1`,
+    ready: async (page) => {
+      await connectStep(page);
+      await (await claudeTile(page)).click();
+      await newBot(page)
+        .getByRole("button", { name: /^Paste a setup token/ })
+        .click();
+      await page.getByTestId("paste").fill("made-up-fake-token-for-a-picture");
+      await newBot(page).getByRole("button", { name: "Continue" }).click();
+      await expect(page.getByTestId("model-change")).toBeVisible();
       await page.mouse.move(0, 0);
     },
   },
@@ -219,10 +309,11 @@ const SCENES: Scene[] = [
     name: "signin-saving",
     query: `${ADMIN}&signin=saving`,
     ready: signIn("OpenAI", "Use a device code", async (page) => {
-      await expect(page.locator(".b-code")).toBeVisible();
-      await expect(
-        page.getByText("Too late to cancel: the gateway is saving the sign-in."),
-      ).toBeVisible();
+      // Saving: the steps are done, and the waiting line says so.
+      await expect(page.locator(".b-card-steps > li[data-done]")).toHaveCount(2);
+      await expect(page.locator(".b-connect-wait")).toHaveText(
+        "The gateway is saving the sign-in. It's too late to cancel.",
+      );
     }),
   },
   {
@@ -265,9 +356,20 @@ const SCENES: Scene[] = [
     ),
   },
   {
+    name: "signin-unsure-label",
+    query: `${ADMIN}&signin=unsure`,
+    ready: signIn("xAI", null, async (page) => {
+      await page.getByTestId("reread").getByRole("button", { name: "Name it" }).click();
+      await expect(page.getByRole("heading", { name: "xAI account found" })).toBeVisible();
+    }),
+  },
+  {
     name: "signin-label-clash",
     query: `${ADMIN}&signin=connected`,
     ready: signIn("OpenAI", "Use a device code", async (page) => {
+      // The step moves focus to its card a frame after it opens; typed into before that, Label
+      // loses its focus again (#1953).
+      await expect(page.getByTestId("connect-done").locator(".b-connect-head")).toBeFocused();
       await page.getByRole("textbox", { name: "Label" }).fill("work");
       await expect(
         page.getByText("Another OpenAI account is called Work. Choose a different label."),
@@ -369,6 +471,27 @@ const SCENES: Scene[] = [
   { name: "settings-accounts-unlabelled", query: `${ADMIN}&labels=none`, ready: accounts },
   { name: "settings-accounts-read", query: `scene=main&${OTTO_DISK}&access=read`, ready: accounts },
   { name: "settings-accounts-empty", query: `${ADMIN}&accounts=none`, ready: accounts },
+  // Marlow's and Pip's reads failed while the others answered: the note says whose (#1292).
+  {
+    name: "settings-accounts-partial",
+    query: `${ADMIN}&accounts=partial`,
+    ready: async (page) => {
+      await accounts(page);
+      await expect(page.getByTestId("accounts-partial")).toBeVisible();
+    },
+  },
+  // No account read at all: the heading's words alone, never the gateway's sentence (#1292).
+  {
+    name: "settings-accounts-failed",
+    query: `${ADMIN}&accounts=error`,
+    ready: async (page) => {
+      await accounts(page);
+      // One line with Try again; Connect an account stays below it.
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.getByTestId("accounts-failed")).toBeVisible();
+      await expect(settings.getByRole("button", { name: "Connect an account" })).toBeVisible();
+    },
+  },
   {
     name: "settings-account-page",
     query: ADMIN,
@@ -419,6 +542,16 @@ const SCENES: Scene[] = [
   { name: "bot-account-elsewhere", query: page$("elsewhere"), ready: accountPage },
   { name: "bot-account-unwritten", query: page$("unwritten"), ready: accountPage },
   { name: "bot-account-read-only", query: page$("locked", "read"), ready: accountPage },
+  // The lock's own page, in each state it has.
+  { name: "bot-lock-bound", query: page$("bound"), ready: lockPage },
+  { name: "bot-lock-locked", query: page$("locked"), ready: lockPage },
+  { name: "bot-lock-stale", query: page$("stale"), ready: lockPage },
+  { name: "bot-lock-gone", query: page$("gone"), ready: lockPage },
+  { name: "bot-lock-read-failed", query: page$("failed"), ready: lockPage },
+  { name: "bot-lock-multi", query: page$("multi"), ready: lockPage },
+  { name: "bot-lock-configured", query: page$("configured"), ready: lockPage },
+  { name: "bot-lock-unavailable", query: page$("unavailable"), ready: lockPage },
+  { name: "bot-lock-read-only", query: page$("locked", "read"), ready: lockPage },
   // OpenClaw 2026.10.10 on changes a bot's account order only while the gateway is stopped.
   {
     name: "bot-account-bound-stopped",
@@ -430,12 +563,22 @@ const SCENES: Scene[] = [
     query: `${page$("stale")}&version=2026.11.10`,
     ready: accountPage,
   },
+  {
+    name: "bot-lock-bound-stopped",
+    query: `${page$("bound")}&version=2026.11.10`,
+    ready: lockPage,
+  },
+  {
+    name: "bot-lock-stale-stopped",
+    query: `${page$("stale")}&version=2026.11.10`,
+    ready: lockPage,
+  },
   // Below admin the unlock and the clear stay the gateway's steps; with admin they are buttons.
   {
     name: "bot-account-unlock-stopped",
     query: `${page$("locked", "write")}&version=2026.11.10`,
     ready: async (page) => {
-      await accountPage(page);
+      await lockPage(page);
       await page.locator("details.b-disclosure", { hasText: "Unlock" }).locator("summary").click();
       await expect(page.getByTestId("stopped-steps")).toBeVisible();
     },
@@ -450,7 +593,7 @@ const SCENES: Scene[] = [
     name: "bot-account-unlock-confirm",
     query: `${page$("locked")}&version=2026.11.10`,
     ready: async (page) => {
-      await accountPage(page);
+      await lockPage(page);
       await page.getByRole("button", { name: "Unlock…" }).click();
       await expect(page.getByRole("alertdialog")).toBeVisible();
     },
@@ -459,7 +602,7 @@ const SCENES: Scene[] = [
     name: "bot-account-unlocked",
     query: page$("locked"),
     ready: async (page) => {
-      await accountPage(page);
+      await lockPage(page);
       await page.getByRole("button", { name: "Unlock…" }).click();
       await page.getByRole("button", { name: "Unlock", exact: true }).click();
       await expect(page.getByTestId("clear-outcome")).toBeVisible();
@@ -496,9 +639,73 @@ for (const size of SIZES) {
           await openFixture(page, scene.query, theme);
           await scene.ready(page);
           await settle(page);
-          await expect(page).toHaveScreenshot(`${scene.name}-${theme}-${size.name}.png`);
+          await picture(page, `${scene.name}-${theme}-${size.name}.png`);
         });
       }
+      // At phone width, Settings › Accounts whole: it runs past the phone's height.
+      if (size.phone)
+        test("accounts: settings-accounts, the whole section", async ({ page }) => {
+          await openFixture(page, ADMIN, theme);
+          await accounts(page);
+          await wholeSection(page);
+          await picture(page, `settings-accounts-whole-${theme}-${size.name}.png`);
+        });
     });
   }
+}
+
+test.describe("1440 dark", () => {
+  test.use(contextFor(SIZES[0]!, "dark"));
+  test("accounts: found on the gateway, after the accounts it holds", async ({ page }) => {
+    await openFixture(page, `${ADMIN}&found=1`, "dark");
+    // Settings on another section never asks the gateway's finder; Accounts does.
+    const finds = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+          ).clawtrateFixture.sent.filter((command) => command.type === "findAccounts").length,
+      );
+    // Settings opens on Accounts the first time; then on the Gateway, the section shown last.
+    await accounts(page);
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    await page.keyboard.press("Escape");
+    const before = await finds();
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(page.getByRole("heading", { name: "Gateway", level: 3 })).toBeVisible();
+    expect(await finds()).toBe(before);
+    await page.keyboard.press("Escape");
+    await accounts(page);
+    expect(await finds()).toBeGreaterThan(before);
+    const found = page.getByTestId("found");
+    await expect(found.locator("[data-found]")).toHaveCount(2);
+    await found.scrollIntoViewIfNeeded();
+    await settle(page);
+    await picture(page, "settings-accounts-found-dark-1440.png");
+  });
+});
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`${size.name} dark waiting binding`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("accounts: bot-settings-waiting", async ({ page }) => {
+      await openFixture(page, page$("waiting"), "dark");
+      await expect(page.getByTestId("account-word")).toHaveText("Waiting to apply");
+      await expect(page.getByText("Waiting for the gateway to apply a change.")).toBeVisible();
+      await expect(page.getByRole("combobox", { name: "Model" })).toHaveCount(0);
+      await settle(page);
+      await picture(page, `bot-settings-waiting-dark-${size.name}.png`);
+    });
+
+    test("accounts: bot-account-waiting", async ({ page }) => {
+      await openFixture(page, page$("waiting"), "dark");
+      await accountPage(page);
+      await expect(page.getByText("Waiting for the gateway to apply a change.")).toBeVisible();
+      await expect(page.getByText("The gateway's default model.")).toHaveCount(0);
+      await settle(page);
+      await picture(page, `bot-account-waiting-dark-${size.name}.png`);
+    });
+  });
 }

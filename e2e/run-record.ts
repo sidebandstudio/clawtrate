@@ -7,16 +7,19 @@
 
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import {
   processIdentity,
   processVerdict,
@@ -31,14 +34,24 @@ export type Proc = { pid: number; identity: string };
 export type RunRecord = {
   run: string;
   runner: Proc;
-  /** Each instance with the run id this run gave it, written before its start. */
-  instances: { name: string; runId: string }[];
+  /**
+   * Each instance with the run id this run gave it, written before its start, and the home folder
+   * the tool started it under when that is one of the run's own folders rather than the runner's
+   * home (e2e/dev-gateway-path.spec.ts): its state folder is there, so its reset runs there too.
+   */
+  instances: { name: string; runId: string; home?: string }[];
   /** Written before the preview host is spawned; it is gated until `host` is written. */
   hostPending?: true;
   host: Proc | null;
   /** A newer build a test starts on the host's data folder, written before it runs. */
   successor?: Proc;
   dirs: string[];
+  /**
+   * The temporary folder the run made its folders in (`tmpdir()`), written by `saveRecord`, so
+   * a later run started with another `TMPDIR` still finds them. A record without it, as an
+   * earlier version wrote, is read against the reader's own.
+   */
+  tmp?: string;
 };
 
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -48,7 +61,7 @@ export const recordPath = (dir: string, run: string) => join(dir, `${run}.json`)
 export function saveRecord(dir: string, record: RunRecord): void {
   mkdirSync(dir, { recursive: true });
   const temp = `${recordPath(dir, record.run)}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(record, null, 2)}\n`);
+  writeFileSync(temp, `${JSON.stringify({ ...record, tmp: record.tmp ?? tmpdir() }, null, 2)}\n`);
   renameSync(temp, recordPath(dir, record.run));
 }
 
@@ -59,33 +72,56 @@ const isProc = (p: unknown): p is Proc =>
   typeof (p as Proc).identity === "string" &&
   (p as Proc).identity !== "";
 
+/**
+ * What follows `e2e-<run>` in the name of each instance a run starts: the run's own and the
+ * sentinel (e2e/global-setup.ts), and each spec's own instance, named in that spec.
+ */
+export const INSTANCE_SUFFIXES = [
+  "",
+  "-other",
+  "-acct",
+  "-computer",
+  "-voice",
+  "-setup",
+  "-skills",
+  "-firstrun",
+  "-gwbot",
+  "-tools",
+  "-path",
+  "-code",
+  "-install",
+  "-phone",
+  "-native",
+  "-help",
+  "-helpbot",
+  "-found",
+] as const;
+
 export function readRecord(path: string): RunRecord | null {
   try {
     const record = JSON.parse(readFileSync(path, "utf8")) as RunRecord;
+    const root = tempRoot(record);
     if (
       /^[0-9a-f]{8}$/.test(record.run) &&
+      (record.tmp === undefined || isTempRoot(record.tmp)) &&
       isProc(record.runner) &&
       (record.host === null || isProc(record.host)) &&
       (record.successor === undefined || isProc(record.successor)) &&
       (record.hostPending === undefined || record.hostPending === true) &&
       Array.isArray(record.instances) &&
-      // Only this run's own instances, each with a run id of the tool's format.
+      Array.isArray(record.dirs) &&
+      // Only this run's own instances, each with a run id of the tool's format, and a home only
+      // when it is one of the run's own temporary folders and stays there.
       record.instances.every(
         (entry) =>
-          (entry?.name === `e2e-${record.run}` ||
-            entry?.name === `e2e-${record.run}-other` ||
-            entry?.name === `e2e-${record.run}-acct` ||
-            entry?.name === `e2e-${record.run}-computer` ||
-            // The bot voice check's own instance (e2e/bot-voice.spec.ts).
-            entry?.name === `e2e-${record.run}-voice` ||
-            // The setup checks' own instance, recorded by e2e/setup.spec.ts.
-            entry?.name === `e2e-${record.run}-setup` ||
-            // The skill-review instance, recorded by e2e/skill-notes.spec.ts.
-            entry?.name === `e2e-${record.run}-skills`) &&
+          INSTANCE_SUFFIXES.some((suffix) => entry?.name === `e2e-${record.run}${suffix}`) &&
           typeof entry.runId === "string" &&
-          /^[0-9a-f]{48}$/.test(entry.runId),
-      ) &&
-      Array.isArray(record.dirs)
+          /^[0-9a-f]{48}$/.test(entry.runId) &&
+          (entry.home === undefined ||
+            (record.dirs.includes(entry.home) &&
+              isRunTempDir(entry.home, root) &&
+              staysIn(entry.home, root))),
+      )
     ) {
       return record;
     }
@@ -137,29 +173,82 @@ export function successorAtCleanUp(path: string, runner: Proc): Proc | undefined
   return readRecord(path)?.successor;
 }
 
-/** A temporary folder a run may have created: directly in the system temp folder, with our prefix. */
-export const isRunTempDir = (dir: unknown): dir is string =>
-  typeof dir === "string" && dirname(dir) === tmpdir() && basename(dir).startsWith(TEMP_PREFIX);
+/** A temporary folder a run may have created: directly in its temporary folder, with our prefix. */
+export const isRunTempDir = (dir: unknown, root: string = tmpdir()): dir is string =>
+  typeof dir === "string" && dirname(dir) === root && basename(dir).startsWith(TEMP_PREFIX);
+
+/**
+ * A folder of the run's own at the temporary root resolved, for a check that needs a path with
+ * no link on the way, with the record's `tmp` set to that root: a folder made at a root reached
+ * through a link and recorded against the link would never be removed (#1401, 13).
+ */
+export function resolvedRunDir(record: RunRecord): string {
+  const root = realpathSync(tmpdir());
+  record.tmp = root;
+  return mkdtempSync(join(root, TEMP_PREFIX));
+}
+
+/** The temporary folder a record's run made its folders in. */
+const tempRoot = (record: RunRecord) => record.tmp ?? tmpdir();
+
+/**
+ * Whether a recorded temporary folder is one: this process's own, or a real folder other than the
+ * home folder that only its owner, this user, can add to (as macOS's `TMPDIR` and a `mkdtemp`
+ * folder), or that anyone can add to and only an entry's owner remove from (`/tmp`).
+ */
+export function isTempRoot(dir: unknown): dir is string {
+  if (typeof dir !== "string" || !isAbsolute(dir)) return false;
+  if (dir === tmpdir()) return true;
+  try {
+    const real = realpathSync(dir);
+    const stat = statSync(real);
+    if (!stat.isDirectory() || real === realpathSync(homedir())) return false;
+    const shared = (stat.mode & 0o1002) === 0o1002;
+    const own = stat.uid === process.getuid?.() && (stat.mode & 0o077) === 0;
+    return shared || own;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a run's folder stays inside its temporary folder: a folder, not a link, whose real
+ * path is directly in the temporary folder's. One already gone leads nowhere.
+ */
+function staysIn(dir: string, root: string): boolean {
+  let stat;
+  try {
+    stat = lstatSync(dir);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+  try {
+    return realpathSync(dir) === join(realpathSync(root), basename(dir));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Remove everything a record lists, synchronously, so it also works from a
  * signal or exit handler. The preview host is signalled only while it is
- * still the recorded process, and its folders are removed only once it is
- * proven gone; if that cannot be determined, nothing of it is touched. Each
- * instance goes through `reset` by name and run id, which proves
- * its processes itself. Returns what could not be cleaned up; the record is
- * removed only when nothing is left.
+ * still the recorded process. Each instance goes through `reset` by name and
+ * run id, which proves its processes itself, under the home it was started in.
+ * The run's folders go last, only once the host is proven gone and every reset
+ * has succeeded: an instance's home is one of them. If that cannot be
+ * determined, they are kept. Returns what could not be cleaned up; the record
+ * is removed only when nothing is left.
  */
 export function cleanUp(
   dir: string,
   record: RunRecord,
-  reset: (name: string, runId: string) => void,
+  reset: (name: string, runId: string, home?: string) => void,
   identify: Identify = processIdentity,
   hostStopMs = 10_000,
 ): string[] {
   const problems: string[] = [];
   // A pending host without a record never ran: its gate opens only after the record.
-  let hostGone = true;
   const hosts = [
     ...(record.host ? [{ proc: record.host, label: "the preview host" }] : []),
     ...(record.successor ? [{ proc: record.successor, label: "the newer build" }] : []),
@@ -177,7 +266,6 @@ export function cleanUp(
       }
     }
     if (verdict.state !== "dead") {
-      hostGone = false;
       problems.push(
         verdict.state === "alive"
           ? `${label} (pid ${pid}) did not exit after SIGTERM; its folders are kept`
@@ -185,19 +273,20 @@ export function cleanUp(
       );
     }
   }
-  if (hostGone) {
-    for (const path of record.dirs) {
-      if (isRunTempDir(path)) rmSync(path, { recursive: true, force: true });
-    }
-  }
-  for (const { name, runId } of [...record.instances].reverse()) {
+  for (const { name, runId, home } of [...record.instances].reverse()) {
     try {
-      reset(name, runId);
+      reset(name, runId, home);
     } catch (error) {
       problems.push(`reset ${name}: ${String(error)}`);
     }
   }
-  if (problems.length === 0) rmSync(recordPath(dir, record.run), { force: true });
+  if (problems.length === 0) {
+    const root = tempRoot(record);
+    for (const path of record.dirs) {
+      if (isRunTempDir(path, root)) rmSync(path, { recursive: true, force: true });
+    }
+    rmSync(recordPath(dir, record.run), { force: true });
+  }
   return problems;
 }
 
@@ -208,7 +297,7 @@ export function cleanUp(
  */
 export function recoverDeadRuns(
   dir: string,
-  reset: (name: string, runId: string) => void,
+  reset: (name: string, runId: string, home?: string) => void,
   log: (line: string) => void = console.log,
   identify: Identify = processIdentity,
 ): void {

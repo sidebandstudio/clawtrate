@@ -9,15 +9,20 @@ import type {
   ApprovalDecision,
   Bot,
   BotMessageCard,
+  InterSessionMessage,
   McpCallCard,
   QuestionCard,
   QuestionItem,
   Run,
   RunState,
   StartedTaskState,
+  StepRaw,
   Task,
 } from "@clawtrate/core";
 import { cleanLine, MAX_TITLE_CHARS, startedTaskOf } from "@clawtrate/core";
+import type { RawContent } from "./raw.ts";
+import { timeOf, tookOf } from "./raw-format.ts";
+import type { StepRawState } from "./raw-reads.ts";
 
 // Names ---------------------------------------------------------------------------
 
@@ -489,6 +494,7 @@ export type MessagedKey =
   | "working"
   | "recipient-waiting"
   | "no-reply"
+  | "finished"
   | "replied"
   | "recipient-stopped"
   | "recipient-failed"
@@ -510,6 +516,7 @@ export const MESSAGED_STATES: Record<
   working: ["working", "Working", "accent"],
   "recipient-waiting": ["waiting", "Recipient waiting", "warn"],
   "no-reply": ["queued", "No reply yet", null],
+  finished: ["check", "Finished", null],
   replied: ["check", "Replied", "accent"],
   "recipient-stopped": ["stopped", "Recipient stopped", null],
   "recipient-failed": ["failed", "Recipient failed", "danger"],
@@ -532,6 +539,7 @@ const DELIVERED: ReadonlySet<MessagedKey> = new Set([
   "working",
   "recipient-waiting",
   "no-reply",
+  "finished",
   "replied",
   "recipient-stopped",
   "recipient-failed",
@@ -565,6 +573,10 @@ export function botMessageKey(card: BotMessageCard): MessagedKey {
     case "recipient-waiting":
       return "recipient-waiting";
     case "no-reply-yet":
+      // A send that didn't wait has no reply in the call; Finished once the recipient run completed.
+      return card.resultStatus === "accepted" && card.recipientRunState === "completed"
+        ? "finished"
+        : "no-reply";
     case "recipient-outcome-unknown":
       return "no-reply";
     case "replied":
@@ -630,7 +642,8 @@ function notSentLine(
 export function botMessageNote(
   key: MessagedKey,
   card: BotMessageCard,
-  names: { sender: string; recipient: string },
+  /** `task`: the title of the task the message went to, when the card names one. */
+  names: { sender: string; recipient: string; task?: string | null },
   approvals: ApprovalCard[],
   run: Pick<Run, "state"> | undefined,
 ): string {
@@ -646,6 +659,10 @@ export function botMessageNote(
       return `${r} is waiting on its user in its own task: it asked a question, or it needs an approval.`;
     case "no-reply":
       return `${card.resultStatus === "timeout" ? "The message was sent, and no reply came in time." : `${r}'s run finished without a reply.`} A reply that names this message appears here; any other arrives as a message from ${r}.`;
+    case "finished":
+      return card.recipientRunHasAnswer
+        ? `Finished. The answer is in ${names.task ?? `${r}'s task`}.`
+        : "Finished.";
     case "recipient-stopped":
       return `${r}'s run for this message was stopped before it replied.`;
     case "recipient-failed":
@@ -788,6 +805,232 @@ export function sentToTask(
 /** The first line of a message, for the folded card. */
 export function firstLineOf(text: string | null): string {
   return text ? (text.split("\n").find((line) => line.trim()) ?? "").trim() : "";
+}
+
+/** A bot for an avatar: the listed one, or one drawn from its id. */
+export function botFor(bots: Bot[], id: string | null, name: string): Bot {
+  return (
+    bots.find((bot) => bot.id === id) ?? {
+      id: id ?? name,
+      name,
+      emoji: null,
+      avatarUrl: null,
+      theme: null,
+      model: null,
+      isDefault: false,
+    }
+  );
+}
+
+/** A Messaged card's time of day, "3:04 PM"; nothing for a time the gateway did not report. */
+export function clockOf(at: number | null): string {
+  return at === null
+    ? ""
+    : new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+}
+
+function rawArgs(raw: StepRaw | null): unknown {
+  const call = raw?.call as Record<string, unknown> | null | undefined;
+  const value = call?.args ?? call?.arguments ?? call?.input;
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value) as unknown;
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
+function rawResult(raw: StepRaw | null): unknown {
+  const result = raw?.result as Record<string, unknown> | null | undefined;
+  if (!result) return undefined;
+  return result.result ?? result;
+}
+
+/** Raw for a call card: the call's tool, arguments and result as the gateway sent them. */
+export function callRaw(
+  read: StepRawState,
+  step: { toolName: string | null; startedAt: number | null; endedAt: number | null },
+  ids: Array<{ label: string; value: string | null }>,
+  error: string | null,
+  running: boolean,
+  truncated: boolean,
+): RawContent {
+  if (read.state !== "available") return read.content;
+  const raw = read.raw;
+  return {
+    state: "loaded",
+    ...(read.cut ? { notes: [read.cut] } : {}),
+    tool: step.toolName,
+    args: rawArgs(raw) ?? null,
+    result: rawResult(raw),
+    error,
+    running,
+    truncated: truncated || read.cut !== undefined,
+    timing: [
+      { label: "Started", value: timeOf(step.startedAt) },
+      { label: "Ended", value: timeOf(running ? null : step.endedAt) },
+      { label: "Took", value: running ? "not reported" : tookOf(step.startedAt, step.endedAt) },
+    ],
+    ids: ids.flatMap((id) => (id.value ? [{ label: id.label, value: id.value }] : [])),
+  };
+}
+
+/** The identifiers a "Messaged <bot>" card's Raw names. */
+export function botMessageIds(
+  card: BotMessageCard,
+): Array<{ label: string; value: string | null }> {
+  return [
+    { label: "Tool call", value: card.toolCallId },
+    { label: "Run", value: card.runId },
+    { label: "Recipient session", value: card.recipient.sessionKey },
+    { label: "Recipient run", value: card.recipientRunId },
+    { label: "Approval", value: card.approvalId },
+  ];
+}
+
+/** The recipient's live phrase, where this viewer holds its task: its running step's title. */
+export function recipientPhrase(
+  transcripts: Record<string, { runs: Run[] }>,
+  sessionKey: string | null,
+  runId: string | null,
+): string | null {
+  if (!sessionKey || !runId) return null;
+  const run = transcripts[sessionKey]?.runs.find((each) => each.id === runId);
+  if (!run) return null;
+  const step = [...run.steps].reverse().find((each) => each.status === "running");
+  return step?.title ?? "Thinking";
+}
+
+/**
+ * The recipient's task "Open in <bot>" goes to: only the one the send's result named, of a bot
+ * known by its id. A session key is never built from a label.
+ */
+export function recipientTask(card: BotMessageCard): { botId: string; key: string } | null {
+  const id = card.recipient.agentId;
+  return card.recipient.source === "result" && card.recipient.sessionKey !== null && id !== null
+    ? { botId: id, key: card.recipient.sessionKey }
+    : null;
+}
+
+/** What a card says of a task the list here doesn't hold, which it can't open. */
+export const NOT_LISTED_LINE =
+  "This task is not in the task list here, so it can't be opened from this card.";
+
+// "Message from <bot>" ------------------------------------------------------------------
+
+/** The receiving card's states: the recipient's own run. */
+export type ReceivedState = "working" | "waiting" | "completed" | "failed" | "stopped" | "unknown";
+
+/** [mark, word, tone] for each receiving state. */
+export const RECEIVED_STATES: Record<
+  ReceivedState,
+  [string, string, "accent" | "warn" | "danger" | null]
+> = {
+  working: ["working", "Working", "accent"],
+  waiting: ["waiting", "Waiting for you", "warn"],
+  completed: ["check", "Completed", null],
+  failed: ["failed", "Failed", "danger"],
+  stopped: ["stopped", "Stopped", null],
+  unknown: ["queued", "Unknown", null],
+};
+
+export function receivedState(run: Run | undefined): ReceivedState {
+  if (!run) return "unknown";
+  if (
+    !run.outcomeKnown &&
+    (run.state === "completed" ||
+      run.state === "failed" ||
+      run.state === "stopped" ||
+      run.state === "cancelled")
+  ) {
+    return "unknown";
+  }
+  switch (run.state) {
+    case "queued":
+    case "running":
+    case "stopping":
+      return "working";
+    case "waiting":
+      return "waiting";
+    case "completed":
+      return "completed";
+    case "failed":
+      return "failed";
+    case "stopped":
+    case "cancelled":
+      return "stopped";
+  }
+}
+
+/** Who sent a message from another session: the bot its sender names, or its session's. */
+export function senderOf(
+  message: InterSessionMessage,
+  bots: Bot[],
+): { id: string | null; name: string } {
+  const id = message.senderAgentId ?? agentOfKey(message.sourceSessionKey);
+  return { id, name: nameOf(bots, id, message.senderLabel ?? "another bot") };
+}
+
+/** The request a waiting receiving card's run waits on, approval or question, if it is listed. */
+export function receivedPending(
+  state: ReceivedState,
+  run: Run | undefined,
+  approvals: ApprovalCard[],
+  questions: QuestionCard[],
+): { id: string; kind: "approval" | "question" } | null {
+  if (state !== "waiting") return null;
+  const pending = [...approvals, ...questions].find(
+    (card) => card.runId === run?.id && card.status === "pending",
+  );
+  return pending ? { id: pending.id, kind: "kind" in pending ? "approval" : "question" } : null;
+}
+
+/** What the open receiving card says of its run, in every state but Working. */
+export function receivedNote(
+  state: ReceivedState,
+  /** The recipient's own name. */
+  me: string,
+  pending: "approval" | "question" | null,
+  run: Pick<Run, "error"> | undefined,
+): string {
+  switch (state) {
+    case "waiting":
+      return pending === "approval"
+        ? `${me} needs your approval below.`
+        : `${me} asked you a question below.`;
+    case "completed":
+      return "This run has finished.";
+    case "failed":
+      return `This run failed${run?.error?.message ? `: ${run.error.message}` : "."}`;
+    case "stopped":
+      return "This run was stopped before it replied.";
+    default:
+      return "How this run ended is not known.";
+  }
+}
+
+/**
+ * Raw for a message from another session. The engine keeps the message's text
+ * and where it came from, not the history row itself, so Raw says so and shows
+ * the identifiers it does keep; it invents no record.
+ */
+export function incomingRaw(message: InterSessionMessage, run: Run | undefined): RawContent {
+  return {
+    state: "loaded",
+    notes: [
+      "This app does not keep the history row this message came from: only its text, shown above, and the identifiers below.",
+    ],
+    ids: [
+      { label: "Message", value: message.itemId },
+      ...(message.sourceSessionKey
+        ? [{ label: "Sender session", value: message.sourceSessionKey }]
+        : []),
+      ...(message.sourceTool ? [{ label: "Sent with", value: message.sourceTool }] : []),
+      ...(run ? [{ label: "Run", value: run.id }] : []),
+    ],
+  };
 }
 
 /**

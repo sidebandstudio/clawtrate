@@ -1,0 +1,121 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning" [expanded]: Pip planning
+      - list "Pip's tasks":
+        - listitem:
+          - button "Plan the week, unread": Plan the week
+        - listitem:
+          - button "Trip to the coast in March, last run failed": Trip to the coast in March
+        - listitem:
+          - button "Birthday dinner"
+        - listitem:
+          - button "Reading list for the spring"
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Pip. Show details.": Pip
+  - button "Hide work panel" [pressed]
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Pip anything, or to put work in a task.
+  - region "Access":
+    - text: Read-only. You can follow Pip's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - heading "Pip" [level=2]
+  - button "About changing Pip's name"
+  - paragraph: planning
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files"
+    - tab "Computer"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition: Plans my week and reminds me of what's coming up.
+    - heading "Model" [level=3]
+    - 'button "Account: OpenAI openai:home, Bound. Open."': Account OpenAI openai:home Bound
+    - 'button "Model: gpt-5.5-mini" [disabled]': Model gpt-5.5-mini
+    - 'button "Effort: Low" [disabled]': Effort Low
+    - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
+    - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
+    - switch "Fast mode" [disabled]
+    - button "Memory"
+    - 'button "Usage: 379,000 tokens this week. Open."': Usage 379,000 tokens this week
+    - heading "Runs on" [level=3]
+    - 'button "Where Pip runs: Command setting: not set. Open."': "Where Pip runs Command setting: not set"
+    - heading "Manage" [level=3]
+    - button "Duplicate…" [disabled]
+    - button "About Duplicate"
+    - button "Export…"
+    - button "Delete bot…"
+    - region "Access":
+      - text: Read-only. Changing Pip's settings needs admin access.
+      - button "Request admin access"
+  - status
+- dialog "Export Pip":
+  - banner:
+    - heading "Export Pip" [level=2]
+    - button "Close"
+  - paragraph: "A Clawtrate file: this app's own JSON format, for another Clawtrate to read. The gateway doesn't know it."
+  - heading "The file will hold exactly this" [level=3]
+  - term: Name
+  - definition: Pip
+  - term: Label
+  - definition: planning
+  - term: Picture
+  - definition: PNG, 1 by 1
+  - term: Model
+  - definition: openai/gpt-5.5-mini · its account, Home, left out
+  - term: Effort
+  - definition: low
+  - term: What it's for
+  - definition:
+    - button "Hide" [expanded]
+    - text: Plans the week with the household and keeps the lists short.
+  - heading "Instructions, if you choose them" [level=3]
+  - list:
+    - listitem:
+      - checkbox "How it works · 3 lines" [checked]
+      - text: How it works · 3 lines
+      - button "About How it works"
+      - text: "# Pip Plan the week with the household. Keep lists short."
+    - listitem:
+      - checkbox "Personality · 1 line"
+      - text: Personality · 1 line
+      - button "About Personality"
+  - paragraph: The file leaves out account bindings and sign-in stores. The fields you export can contain private text, credentials or paths. Review them before saving.
+  - heading "Never in a Clawtrate file" [level=3]
+  - list:
+    - listitem: Tool permissions and skills
+    - listitem: Memory and About you (MEMORY.md, notes, USER.md)
+    - listitem: Tasks and their transcripts
+    - listitem: Routines
+    - listitem: Approvals and rules
+    - listitem: Channel routes
+    - listitem: Other files in the workspace folder
+  - contentinfo:
+    - button "Reload from gateway"
+    - button "Export file…"
+  - status
+- status

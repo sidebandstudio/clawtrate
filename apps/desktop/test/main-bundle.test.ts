@@ -64,8 +64,8 @@ describe("the desktop main bundle", () => {
     // The walk reaches the setup's synthetic gateway, the one module that needs `ws`.
     expect(packages.get("ws")).toMatch(/synthetic-gateway\.ts$/);
     expect(bundled.has("ws")).toBe(true);
-    // And local connect's connector, which dials through `undici`.
-    expect(packages.get("undici")).toMatch(/local-connect\.ts$/);
+    // And the two that dial through `undici`: local connect's connector and a setup code's socket.
+    expect(packages.get("undici")).toMatch(/(local-connect|code-socket)\.ts$/);
     expect(bundled.has("undici")).toBe(true);
   });
 

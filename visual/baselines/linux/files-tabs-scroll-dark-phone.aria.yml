@@ -71,6 +71,7 @@
 - dialog "Work":
   - button "Close work panel"
   - heading "Otto" [level=2]
+  - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
     - tab "Details"
@@ -108,6 +109,7 @@
         - button "AGENTS.md, 189 B, changed Fri": AGENTS.md Fri 189 B
       - listitem:
         - button "inventory.md, 235 B, changed Nov 9": inventory.md Nov 9 235 B
+    - heading "Workspace" [level=3]
     - list:
       - listitem:
         - button "Otto's workspace, all files, by folder": Otto's workspace All files, by folder

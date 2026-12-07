@@ -3,7 +3,8 @@
 // process is started. The only processes started are `sleep` stand-ins and
 // lock workers, stopped by PID.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { devConfig, list, prune, reset, sandboxProblems, start, stop } from "../src/cli.ts";
@@ -22,6 +23,7 @@ import {
 import { instanceLockPath, portLockPath, withLock } from "../src/lock.ts";
 import { candidateBlocks, choosePorts } from "../src/registry.ts";
 import {
+  activityRefusal,
   inUseRefusal,
   MARKER_FILE,
   newRunId,
@@ -194,37 +196,48 @@ describe("instance names", () => {
 
   it("the CLI validates the selector before any command and creates nothing (A4)", () => {
     const home = tempDir("clawtrate-home-");
-    const run = (args: string[], env: NodeJS.ProcessEnv = {}) =>
-      spawnSync(process.execPath, [CLI, ...args], {
-        env: { PATH: process.env.PATH, HOME: home, ...env },
-        encoding: "utf8",
-      });
-    for (const args of [
-      ["start", "--instance", "../../.openclaw"],
-      ["reset", "--instance", "default"],
-      ["status", "--instance", "DEV"],
-      ["prune", "--instance", "../bad"],
-      ["list", "--instance", "../bad"],
-    ]) {
-      const result = run(args);
-      expect(result.status, args.join(" ")).toBe(1);
-      expect(result.stderr).toMatch(/refusing instance name/);
+    try {
+      // Node takes its home from USERPROFILE on Windows and from HOME elsewhere.
+      const base = { PATH: process.env.PATH, HOME: home, USERPROFILE: home };
+      const run = (args: string[], env: NodeJS.ProcessEnv = {}) =>
+        spawnSync(process.execPath, [CLI, ...args], { env: { ...base, ...env }, encoding: "utf8" });
+      // Unless the CLI's own home is this folder, the empty-folder check below proves nothing.
+      // The child compares the two itself and only exits, so no path reaches the test output.
+      const probe = spawnSync(
+        process.execPath,
+        ["-e", "process.exit(require('node:os').homedir() === process.argv[1] ? 0 : 1)", home],
+        { env: base, stdio: "ignore" },
+      );
+      expect(probe.status, "the CLI would not run in its temporary home").toBe(0);
+      for (const args of [
+        ["start", "--instance", "../../.openclaw"],
+        ["reset", "--instance", "default"],
+        ["status", "--instance", "DEV"],
+        ["prune", "--instance", "../bad"],
+        ["list", "--instance", "../bad"],
+      ]) {
+        const result = run(args);
+        expect(result.status, args.join(" ")).toBe(1);
+        expect(result.stderr).toMatch(/refusing instance name/);
+      }
+      expect(run(["stop"], { [INSTANCE_ENV]: "a/b" }).status).toBe(1);
+      // A valid selector on the machine-wide commands is refused, not ignored.
+      for (const [args, env] of [
+        [["prune", "--instance", "alpha"], {}],
+        [["prune"], { [INSTANCE_ENV]: "beta" }],
+        [["list", "--instance", "alpha"], {}],
+      ] as const) {
+        const result = run([...args], env);
+        expect(result.status, args.join(" ")).toBe(1);
+        expect(result.stderr).toMatch(/covers every instance on this machine/);
+      }
+      const disagree = run(["prune", "--instance", "alpha"], { [INSTANCE_ENV]: "beta" });
+      expect(disagree.status).toBe(1);
+      expect(disagree.stderr).toMatch(/disagree/);
+      expect(readdirSync(home)).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
     }
-    expect(run(["stop"], { [INSTANCE_ENV]: "a/b" }).status).toBe(1);
-    // A valid selector on the machine-wide commands is refused, not ignored.
-    for (const [args, env] of [
-      [["prune", "--instance", "alpha"], {}],
-      [["prune"], { [INSTANCE_ENV]: "beta" }],
-      [["list", "--instance", "alpha"], {}],
-    ] as const) {
-      const result = run([...args], env);
-      expect(result.status, args.join(" ")).toBe(1);
-      expect(result.stderr).toMatch(/covers every instance on this machine/);
-    }
-    const disagree = run(["prune", "--instance", "alpha"], { [INSTANCE_ENV]: "beta" });
-    expect(disagree.status).toBe(1);
-    expect(disagree.stderr).toMatch(/disagree/);
-    expect(readdirSync(home)).toEqual([]);
     // Starts the CLI as a process for each case: seconds alone, many more on a loaded machine.
   }, 120_000);
 });
@@ -259,6 +272,27 @@ describe("per-instance folders, markers and the spawn boundary", () => {
     expect(call!.env.OPENCLAW_PROFILE).toBe("clawtrate-dev-alpha");
     expect(call!.env.OPENCLAW_STATE_DIR).toBe(stateDir);
     expect(call!.env.OPENCLAW_GATEWAY_PORT).toBe("19240");
+    // #933: OpenClaw adds nothing to this PATH, and an agent tool found by name is a stand-in.
+    expect(call!.env.OPENCLAW_PATH_BOOTSTRAPPED).toBe("1");
+    const [standIns, nodeDir, ...system] = call!.env.PATH!.split(":");
+    expect(standIns).toBe(join(import.meta.dirname, "../.run/path/agent-tools"));
+    expect(nodeDir).toMatch(/\/tools\/dev-gateway\/\.run\/path\/[0-9a-f]{12}$/);
+    expect(system).toEqual(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
+    expect(readdirSync(standIns!)).toContain("claude");
+    // #933: a home of the instance's own, there before OpenClaw starts, with no profile in it;
+    // OpenClaw's own folders still follow the person's home.
+    expect(call!.env.HOME).toBe(join(stateDir, "home"));
+    expect(readdirSync(call!.env.HOME!)).toEqual([]);
+    expect(call!.env.OPENCLAW_HOME).toBe(homedir());
+  });
+
+  it("refuses to run on Windows before anything else", () => {
+    const options = { stateDir: "/h/.openclaw-dev", runFile: "/r/state.json" };
+    expect(() => new OpenclawRunner({ ...options, platform: "win32" })).toThrow(
+      "The development gateway runs on macOS and Linux only, not on Windows.",
+    );
+    for (const platform of ["darwin", "linux"] as const)
+      expect(() => new OpenclawRunner({ ...options, platform })).not.toThrow();
   });
 
   it("never lets a caller pick the profile", () => {
@@ -281,16 +315,18 @@ describe("per-instance folders, markers and the spawn boundary", () => {
       [
         "PATH",
         "HOME",
+        "OPENCLAW_HOME",
         "OPENCLAW_PROFILE",
         "OPENCLAW_STATE_DIR",
         "OPENCLAW_CONFIG_PATH",
         "OPENCLAW_GATEWAY_PORT",
+        "OPENCLAW_PATH_BOOTSTRAPPED",
         "NO_COLOR",
       ].sort(),
     );
     expect(env.OPENCLAW_PROFILE).toBe("clawtrate-dev-alpha");
     expect(providerEnv(shell, 19250)).toEqual({
-      PATH: "/usr/bin",
+      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
       SCRIPTED_PROVIDER_PORT: "19250",
     });
   });
@@ -300,6 +336,7 @@ describe("per-instance folders, markers and the spawn boundary", () => {
     expect(sandboxProblems(devConfig("t", ports), ports)).toEqual([]);
     expect(sandboxProblems(devConfig("t"), ports)).toEqual([
       "gateway.port must be 19240, found 19001",
+      "desktop.host.port must be 19248, found 19009",
       'proxy.proxyUrl must be "http://127.0.0.1:19250", found "http://127.0.0.1:19091"',
       'models.providers.scripted.baseUrl must be "http://127.0.0.1:19250/v1", found "http://127.0.0.1:19091/v1"',
       'plugins.entries.ollama.config.webSearch.baseUrl must be "http://127.0.0.1:19250", found "http://127.0.0.1:19091"',
@@ -561,6 +598,27 @@ describe("deletion needs proof that nothing runs (A5)", () => {
     }
   });
 
+  it("proves an instance idle once its recorded processes have exited, with no command on PATH", () => {
+    // This test's own folder holds its home and an empty PATH folder, where no command such as
+    // `true` can be found by name. It is removed afterwards, and nothing else.
+    const root = tempDir("clawtrate-idle-");
+    try {
+      const home = join(root, "home");
+      const emptyPath = join(root, "path");
+      mkdirSync(home);
+      mkdirSync(emptyPath);
+      vi.stubEnv("PATH", emptyPath);
+      const { stateDir } = seedInstance(home, "alpha", {
+        gateway: deadProcess(),
+        provider: deadProcess(),
+      });
+      expect(activityRefusal(stateDir, "alpha")).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("removes an instance once everything recorded on it is proven gone", async () => {
     const home = tempDir("clawtrate-home-");
     const runRoot = tempDir("clawtrate-run-");
@@ -593,6 +651,11 @@ describe("deletion needs proof that nothing runs (A5)", () => {
   });
 });
 
+// The three tests here that start lock workers have a limit of 20 s (#1138). A worker is a Node
+// process that loads TypeScript: about 0.2 s to start at a load average of 30, up to 1.3 s near
+// 100. Each test starts its workers in two rounds, the second once the first holds the lock, and
+// adds about 1 s of deliberate waits. In 20 runs of this file and 3 runs of the whole suite, at
+// load averages from 21 to 98, the slowest took 3.7 s: too close to vitest's default of 5 s.
 describe("one lock for the life of an instance (A3, A6)", () => {
   it("a crashed holder's lock goes to one contender at a time, across processes", async () => {
     const home = tempDir("clawtrate-home-");
@@ -616,7 +679,7 @@ describe("one lock for the life of an instance (A3, A6)", () => {
       const [kindOut, idOut] = events[i + 1]!.split(" ");
       expect([kindIn, kindOut, idOut]).toEqual(["in", "out", id]);
     }
-  });
+  }, 20_000);
 
   it("two starts after a crashed holder never get the same ports", async () => {
     const home = tempDir("clawtrate-home-");
@@ -632,7 +695,7 @@ describe("one lock for the life of an instance (A3, A6)", () => {
     const portsA = JSON.parse(outA) as { gatewayPort: number };
     const portsB = JSON.parse(outB) as { gatewayPort: number };
     expect(portsA.gatewayPort).not.toBe(portsB.gatewayPort);
-  });
+  }, 20_000);
 
   it("reset and prune wait for a start in progress, then leave its new folder alone", async () => {
     for (const command of ["reset", "prune"] as const) {
@@ -656,7 +719,7 @@ describe("one lock for the life of an instance (A3, A6)", () => {
       expect(marker.startPid).toBe(starter.pid);
       starter.kill("SIGTERM");
     }
-  });
+  }, 20_000);
 
   it("locks each instance on its own and the ports separately", () => {
     const home = "/h";

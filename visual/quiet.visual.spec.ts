@@ -1,12 +1,19 @@
 // The conversation with "Show commands" and "Show thinking" off, the default
 // (docs/design/conversation.md, 7.11): what the bot says, one status line while it
 // works, and one run line after it that opens to its actions in plain words. The
-// switches in Settings → Advanced bring back the cards and the commands, here and
-// in the Computer tab, and the bot's thinking.
+// switches in Settings → General bring back the cards and the commands, and the
+// bot's thinking.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { computerPanel, OTTO_COMPUTER } from "./computer-helpers.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, paintedFinal, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  paintedFinal,
+  picture,
+  SIZES,
+} from "./fixture.ts";
 
 const open = (page: Page, scene: string, extra = "") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed${extra}`);
@@ -149,56 +156,6 @@ test.describe("the default conversation (7.11)", () => {
     await expect(line.locator(".run-record")).toContainText("run-1");
   });
 
-  test("F-530: Show in chat from the Computer tab opens the run line that holds the step and focuses it", async ({
-    page,
-  }) => {
-    await openFixture(page, `${OTTO_COMPUTER}&computer=watching`);
-    const commands = computerPanel(page).getByTestId("computer-commands");
-    await expect(commands.locator(".command-row").first()).toContainText("Ran a command");
-    await expect(commands.locator("code")).toHaveCount(0);
-    await expect(commands.locator(".command-row").first()).toContainText("Done · 0.4s");
-    await expect(computerPanel(page).getByTestId("computer-actions")).toContainText(
-      "Ran a command",
-    );
-    // Each row's button says which command it shows, in plain words.
-    const buttons = commands.getByRole("button", {
-      name: /^Show Ran a command, Done · \d\.\ds, .+, in the chat$/,
-    });
-    await expect(buttons).toHaveCount(2);
-    const names = await buttons.evaluateAll((nodes) =>
-      nodes.map((node) => node.getAttribute("aria-label")),
-    );
-    expect(new Set(names).size).toBe(2);
-    await buttons.first().click();
-    const focused = page.locator(".transcript [data-call]:focus-within");
-    await expect(focused).toHaveCount(1);
-    await expect(focused).toContainText("Ran a command");
-    await expect(
-      focused.locator("xpath=ancestor::details[contains(@class,'run-line')]"),
-    ).toHaveAttribute("open", "");
-  });
-
-  test("F-530 F-551: Show in chat from the Computer tab to a failed step opens the run line that holds it", async ({
-    page,
-  }) => {
-    await openFixture(page, `${OTTO_COMPUTER}&computer=watching`);
-    await changeRun(
-      page,
-      `return { ...run, steps: run.steps.map((s) => s.toolCallId === "x2"
-         ? { ...s, status: "failed", error: "mv: cannot move: Permission denied" } : s) };`,
-      "fixture-computer-2",
-    );
-    const commands = computerPanel(page).getByTestId("computer-commands");
-    const row = commands.locator(".command-row", { hasText: "Failed" });
-    await expect(row).toHaveCount(1);
-    await row.getByRole("button", { name: /^Show .+ in the chat$/ }).click();
-    const focused = page.locator('.transcript [data-call="x2"]:focus-within');
-    await expect(focused).toHaveCount(1);
-    await expect(
-      focused.locator("xpath=ancestor::details[contains(@class,'run-line')]"),
-    ).toHaveAttribute("open", "");
-  });
-
   test("F-551: a focused action waiting for the person that is then refused leaves focus on the transcript while the run works", async ({
     page,
   }) => {
@@ -238,17 +195,14 @@ test.describe("the default conversation (7.11)", () => {
     }
   });
 
-  test("F-531: Settings → Advanced's Show commands switch, off by default, brings the cards and commands back at once and is kept", async ({
+  test("F-531: Settings → General's Show commands switch, off by default, brings the cards and commands back at once and is kept", async ({
     page,
   }) => {
     await open(page, "actions-short");
     await expect(looseCards(page)).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings
-      .getByRole("button", { name: /Advanced/ })
-      .first()
-      .click();
+    await settings.getByRole("button", { name: "General", exact: true }).click();
     const toggle = settings.getByRole("switch", { name: "Show commands" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await toggle.click();
@@ -261,10 +215,7 @@ test.describe("the default conversation (7.11)", () => {
     await page.reload();
     await expect(looseCards(page)).toHaveCount(2);
     await page.keyboard.press("ControlOrMeta+,");
-    await settings
-      .getByRole("button", { name: /Advanced/ })
-      .first()
-      .click();
+    await settings.getByRole("button", { name: "General", exact: true }).click();
     await settings.getByRole("switch", { name: "Show commands" }).click();
     await page.keyboard.press("Escape");
     await expect(looseCards(page)).toHaveCount(0);
@@ -335,7 +286,7 @@ test.describe("the default conversation (7.11)", () => {
     }
   });
 
-  test("F-551 F-531 F-519 F-563: Settings → Advanced holds Show commands, Show thinking, Show external channel chats and Show sessions from other tools, all off; Show thinking brings the thinking back at once, is kept, and leaves the commands hidden", async ({
+  test("F-551 F-531 F-519 F-563: Settings → General holds Show commands, Show thinking, Show external channel chats and Show sessions from other tools, all off; Show thinking brings the thinking back at once, is kept, and leaves the commands hidden", async ({
     page,
   }) => {
     // The fixture keeps the gateway's own bot shown; here every switch is at its default.
@@ -343,31 +294,33 @@ test.describe("the default conversation (7.11)", () => {
     await expect(transcript(page).locator("details.thought")).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+    await settings.getByRole("button", { name: "General", exact: true }).click();
     const commands = settings.getByRole("switch", { name: "Show commands" });
     const thinking = settings.getByRole("switch", { name: "Show thinking" });
     await expect(commands).toHaveAttribute("aria-checked", "false");
     await expect(thinking).toHaveAttribute("aria-checked", "false");
     await expect(thinking).toHaveAccessibleDescription(/Thought lines/);
-    // The switches, in this order: the two that hide other apps' sessions as a pair, then the
-    // gateway's own bot's (F-562).
+    // General's switches, in this order: the two that show more of a run, then Bot voice.
     expect(
       await settings
         .getByRole("switch")
         .evaluateAll((all) => all.map((s) => s.getAttribute("aria-labelledby"))),
-    ).toEqual([
-      "show-commands-label",
-      "show-thinking-label",
-      "channel-chats-label",
-      "other-tools-label",
-      "gateway-bot-label",
-    ]);
-    await expect(
-      settings.getByRole("switch", { name: "Show external channel chats" }),
-    ).toHaveAttribute("aria-checked", "false");
-    const others = settings.getByRole("switch", { name: "Show sessions from other tools" });
+    ).toEqual(["show-thinking-label", "show-commands-label", "bot-voice-label"]);
+    // Other chats, one level down: the two that hide other apps' sessions, then the gateway's own bot.
+    await settings.getByRole("button", { name: "Other chats", exact: true }).click();
+    expect(
+      await settings
+        .getByRole("switch")
+        .evaluateAll((all) => all.map((s) => s.getAttribute("aria-labelledby"))),
+    ).toEqual(["channel-chats-label", "other-tools-label", "gateway-bot-label"]);
+    await expect(settings.getByRole("switch", { name: "Chats from channels" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    const others = settings.getByRole("switch", { name: "Sessions other tools started" });
     await expect(others).toHaveAttribute("aria-checked", "false");
     await expect(others).toHaveAccessibleDescription(/API client, a scheduled routine/);
+    await settings.getByRole("button", { name: "Back to General" }).click();
     await thinking.click();
     await expect(thinking).toHaveAttribute("aria-checked", "true");
     expect(await page.evaluate(() => localStorage.getItem("clawtrate.thinking"))).toBe("show");
@@ -380,15 +333,6 @@ test.describe("the default conversation (7.11)", () => {
     await expect(page.getByTestId("status-thought")).toContainText(
       "I'll check its size before suggesting anything.",
     );
-  });
-
-  test("F-531: with commands shown, the Computer tab lists command lines again", async ({
-    page,
-  }) => {
-    await openFixture(page, `${OTTO_COMPUTER}&computer=watching&commands=show`);
-    const commands = computerPanel(page).getByTestId("computer-commands");
-    await expect(commands.locator("code").first()).toContainText("mv /var/lib/transcode-cache");
-    await expect(commands.locator(".command-row").first()).toContainText("exit 0 · 0.4s");
   });
 });
 
@@ -454,17 +398,17 @@ for (const size of SIZES) {
       await expect(page).toHaveScreenshot(`quiet-default-${size.name}.png`);
     });
 
-    test(`F-551 F-519 F-563: Settings → Advanced, at ${size.name}`, async ({ page }) => {
+    test(`F-551 F-519 F-563: Settings → General, at ${size.name}`, async ({ page }) => {
       await open(page, "actions-failed", "&gatewaybot=off");
       await page.keyboard.press("ControlOrMeta+,");
       const settings = page.getByRole("dialog", { name: "Settings" });
-      await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+      await settings.getByRole("button", { name: "General", exact: true }).click();
       await expect(settings.getByRole("switch", { name: "Show thinking" })).toBeVisible();
       await expect(
-        settings.getByRole("switch", { name: "Show external channel chats" }),
+        settings.getByRole("button", { name: "Other chats", exact: true }),
       ).toBeVisible();
       await paintedFinal(page);
-      await expect(page).toHaveScreenshot(`quiet-advanced-${size.name}.png`);
+      await picture(page, `quiet-advanced-${size.name}.png`);
     });
   });
 }

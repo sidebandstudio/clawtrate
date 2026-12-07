@@ -6,6 +6,7 @@
 
 import {
   copyFileSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -18,7 +19,8 @@ import { join } from "node:path";
 import { createServer, type Server } from "node:http";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHECKOUT_DIR } from "../src/env.ts";
+import { CHECKOUT_DIR, openclawEnv } from "../src/env.ts";
+import { stateDirFor } from "../src/instance.ts";
 import { MARKER_FILE } from "../src/state-guard.ts";
 
 const SOURCE = join(CHECKOUT_DIR, "plugins", "clawtrate-dev-signin", "index.js");
@@ -82,7 +84,10 @@ function instance(options: { marker?: Record<string, unknown> | null; name?: str
       }),
     );
   }
-  vi.stubEnv("HOME", home);
+  // The gateway's environment as `openclawEnv` gives it: the person's home as OPENCLAW_HOME, a
+  // home of the instance's own as HOME (#933).
+  vi.stubEnv("HOME", join(stateDir, "home"));
+  vi.stubEnv("OPENCLAW_HOME", home);
   vi.stubEnv("OPENCLAW_STATE_DIR", stateDir);
   vi.stubEnv("OPENCLAW_PROFILE", `clawtrate-dev-${name}`);
   return { home, stateDir, copy };
@@ -146,11 +151,39 @@ describe("the sign-in plugin outside a development instance", () => {
         /is not a named development instance's/,
       ],
       [
+        "no OPENCLAW_HOME",
+        () => {
+          const { copy } = instance();
+          vi.stubEnv("OPENCLAW_HOME", "");
+          return copy;
+        },
+        /is not a named development instance's/,
+      ],
+      [
+        "a state folder that is not in OPENCLAW_HOME",
+        () => {
+          const { copy } = instance();
+          vi.stubEnv("OPENCLAW_HOME", temp());
+          return copy;
+        },
+        /is not a named development instance's/,
+      ],
+      [
+        "a gateway running in the person's own home",
+        () => {
+          const { home, copy } = instance();
+          vi.stubEnv("HOME", home);
+          return copy;
+        },
+        /the gateway's home is .*, not the instance's own/,
+      ],
+      [
         "a state folder that is a link",
         () => {
           const { home, stateDir } = instance();
           symlinkSync(stateDir, join(home, ".openclaw-clawtrate-dev-link"));
           vi.stubEnv("OPENCLAW_STATE_DIR", join(home, ".openclaw-clawtrate-dev-link"));
+          vi.stubEnv("HOME", join(home, ".openclaw-clawtrate-dev-link", "home"));
           vi.stubEnv("OPENCLAW_PROFILE", "clawtrate-dev-link");
           return join(
             home,
@@ -195,6 +228,48 @@ describe("the sign-in plugin outside a development instance", () => {
     }
     expect(fetched).not.toHaveBeenCalled();
     fetched.mockRestore();
+  });
+});
+
+describe("the development plugins under the environment the tool runs a gateway with", () => {
+  // #933 gave the gateway a home of the instance's own; both plugins' instance checks then found
+  // the state folder outside `homedir()` and registered nothing, so every sign-in check failed
+  // ("No provider plugins found") and every computer call needed operator.admin (an unregistered
+  // method's scope). The environment here is `openclawEnv`'s own, not one written for the test.
+  it("finds the instance the tool started, for the sign-in plugin and the computer plugin", async () => {
+    const home = temp();
+    vi.stubEnv("HOME", home);
+    const name = "plugins";
+    const stateDir = stateDirFor(name, home);
+    const env = openclawEnv({}, { name, stateDir, gatewayPort: 1 });
+    const signin = join(stateDir, "clawtrate-plugins", "clawtrate-dev-signin", "index.js");
+    mkdirSync(join(signin, ".."), { recursive: true });
+    copyFileSync(SOURCE, signin);
+    const computer = join(stateDir, "clawtrate-plugins", "clawtrate-computer", "lib");
+    cpSync(join(CHECKOUT_DIR, "plugins", "clawtrate-computer", "lib"), computer, {
+      recursive: true,
+    });
+    writeFileSync(
+      join(stateDir, MARKER_FILE),
+      JSON.stringify({
+        createdBy: "clawtrate tools/dev-gateway",
+        instance: name,
+        gatewayPid: process.pid,
+      }),
+    );
+    for (const key of ["HOME", "OPENCLAW_HOME", "OPENCLAW_STATE_DIR", "OPENCLAW_PROFILE"]) {
+      vi.stubEnv(key, env[key]);
+    }
+    expect(process.env.HOME).not.toBe(home);
+    type Check = { developmentInstanceProblem(): string | null };
+    loads += 1;
+    const checks = [
+      (await import(`${pathToFileURL(signin).href}?load=${loads}`)) as Check,
+      (await import(
+        `${pathToFileURL(join(computer, "development.js")).href}?load=${loads}`
+      )) as Check,
+    ];
+    expect(checks.map((check) => check.developmentInstanceProblem())).toEqual([null, null]);
   });
 });
 

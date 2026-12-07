@@ -1,0 +1,122 @@
+import { toBase64, type BridgeCommand, type BridgeResultFor, type FileRead } from "@clawtrate/core";
+import { expect, it } from "vitest";
+import { deferred } from "../../../packages/core/test/fake-gateway.ts";
+import {
+  isHtmlSource,
+  previewBody,
+  readPreview,
+  taskDocumentBytes,
+  type FileSelection,
+  type Preview,
+  type PreviewBody,
+} from "../src/task-files.ts";
+
+const file: FileSelection = {
+  source: "workspace",
+  name: "map.png",
+  path: "notes/map.png",
+  size: 4,
+  updatedAt: 42,
+};
+const bytes = Uint8Array.of(137, 80, 78, 71);
+const image: Extract<FileRead, { status: "content" }> = {
+  status: "content",
+  reader: "agents.workspace.get",
+  kind: "image",
+  mimeType: "image/png",
+  facts: { ...file, mimeType: "image/png" },
+  bytes: bytes.length,
+  hash: "hash",
+  transfer: { id: "file", chunks: 2, data: toBase64(bytes.subarray(0, 2)) },
+};
+const show = (read: typeof image, reduce = false) =>
+  previewBody({ ...read, data: bytes }, file.name, "Otto", reduce);
+
+it("F-449: draws a supported picture, gives other formats details, and holds GIFs with Reduce Motion", () => {
+  expect(show(image)).toEqual({ kind: "image", uri: `data:image/png;base64,${toBase64(bytes)}` });
+  expect(show({ ...image, mimeType: "image/gif" }, true)).toEqual({
+    kind: "note",
+    text: "GIFs play only when Reduce Motion is off.",
+  });
+  expect(show({ ...image, mimeType: "image/gif" })).toMatchObject({ kind: "image" });
+  expect(show({ ...image, kind: "audio", mimeType: "audio/mp4" })).toEqual({
+    kind: "note",
+    text: "This iPhone can't preview this type of file.",
+  });
+});
+
+it("F-319: collects every byte from the workspace reader the open task allows", async () => {
+  const commands: BridgeCommand[] = [];
+  const send: Parameters<typeof readPreview>[0] = async <C extends BridgeCommand>(command: C) => {
+    commands.push(command);
+    return (
+      command.type === "readWorkspaceFile" ? image : { data: toBase64(bytes.subarray(2)) }
+    ) as BridgeResultFor<C>;
+  };
+  const result = await readPreview(send, file, "task", "otto", () => true);
+  expect(result).toMatchObject({ status: "content", data: bytes });
+  expect(commands).toEqual([
+    { type: "readWorkspaceFile", botId: "otto", key: "task", path: file.path, size: file.size },
+    { type: "readFileChunk", id: "file", index: 1 },
+  ]);
+});
+
+it("releases a late file transfer and reads no further chunks once the reader leaves", async () => {
+  const commands: BridgeCommand[] = [];
+  const first = deferred<FileRead>();
+  const send: Parameters<typeof readPreview>[0] = async <C extends BridgeCommand>(command: C) => {
+    commands.push(command);
+    return (
+      command.type === "readWorkspaceFile" ? await first.promise : undefined
+    ) as BridgeResultFor<C>;
+  };
+  let current = true;
+  const result = readPreview(send, file, "task", "otto", () => current);
+  current = false;
+  first.resolve(image);
+  await expect(result).resolves.toBeNull();
+  expect(commands).toEqual([
+    { type: "readWorkspaceFile", botId: "otto", key: "task", path: file.path, size: file.size },
+    { type: "releaseFile", id: "file" },
+  ]);
+});
+
+it("F-450: uses Quick Look only for bytes the existing reader cannot draw", () => {
+  const rejected: Preview = {
+    status: "cannot-show",
+    facts: image.facts,
+    limit: { code: "not-text-or-media", mimeType: "application/pdf" },
+  };
+  const note: PreviewBody = { kind: "note", text: "File could not be drawn." };
+  expect(taskDocumentBytes(rejected, note, "one.pdf")).toBeNull();
+  const content: Preview = { ...image, data: bytes };
+  expect(taskDocumentBytes(content, show(image), "map.png")).toBeNull();
+  expect(taskDocumentBytes(content, show(image), "map.png", true)).toBe(bytes);
+  expect(taskDocumentBytes(content, note, "map.png")).toBe(bytes);
+  expect(taskDocumentBytes({ ...content, mimeType: "image/gif" }, note, "map.gif")).toBeNull();
+  expect(taskDocumentBytes(content, note, "readme.HTML")).toBeNull();
+});
+
+it("reads an HTML document as its plain source", () => {
+  const html = "<h1>One</h1><script>doNotRun()</script>";
+  const data = Uint8Array.from(html, (char) => char.charCodeAt(0));
+  const content: Preview = { ...image, data, kind: "text", mimeType: "text/html" };
+  expect(isHtmlSource("readme.HTML")).toBe(true);
+  expect(previewBody(content, "readme.HTML", "Otto", false)).toEqual({
+    kind: "text",
+    text: html,
+    markdown: false,
+  });
+});
+
+it("F-242: a workspace file from the bot profile needs no task", async () => {
+  const commands: BridgeCommand[] = [];
+  const send: Parameters<typeof readPreview>[0] = async <C extends BridgeCommand>(command: C) => {
+    commands.push(command);
+    return { status: "missing", facts: null } satisfies FileRead as BridgeResultFor<C>;
+  };
+  await readPreview(send, file, null, "otto", () => true);
+  expect(commands).toEqual([
+    { type: "readWorkspaceFile", botId: "otto", key: null, path: file.path, size: file.size },
+  ]);
+});

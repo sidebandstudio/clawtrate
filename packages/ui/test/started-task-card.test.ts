@@ -23,7 +23,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, OpenTaskContext, type CardEnv } from "../src/cards/context.tsx";
 import { StartedTaskCardView } from "../src/cards/StartedTaskCard.tsx";
-import { CardScope, RunCardList } from "../src/cards/TranscriptCards.tsx";
+import { CardFor, CardScope, refKey, useScopeCards } from "../src/cards/TranscriptCards.tsx";
 import { isCardCall } from "../src/cards/useCards.ts";
 
 // The "Show commands" switch reads the device's storage, which a markup render has none of: off,
@@ -479,9 +479,18 @@ describe("F-587: a follow-up to the bot's own task on the Messaged card", () => 
     targetDisposition: "queued",
     delivery: { status: "pending" },
   };
+  /** The follow-up's run's cards, as the feed draws them: each of its refs through CardFor. */
+  const RunCards = () =>
+    (useScopeCards().placement.byRun.get("run-2") ?? []).map((ref) =>
+      createElement(CardFor, { key: refKey(ref), cardRef: ref }),
+    );
   /** The follow-up's card, drawn by the conversation's own card scope, against this list. */
-  const messaged = (tasks: Task[], rows = followUp(accepted)) => {
-    const transcript = transcriptOf(rows);
+  const messaged = (
+    tasks: Task[],
+    rows = followUp(accepted),
+    linkedRuns: Transcript["linkedRuns"] = {},
+  ) => {
+    const transcript = { ...transcriptOf(rows), linkedRuns };
     shown.state = {
       ...initialState,
       bots: [pip, marlow],
@@ -500,7 +509,7 @@ describe("F-587: a follow-up to the bot's own task on the Messaged card", () => 
           children: createElement(CardScope, {
             taskKey: HERE,
             transcript,
-            children: createElement(RunCardList, { runId: "run-2" }),
+            children: createElement(RunCards),
           }),
         }),
       }),
@@ -515,6 +524,32 @@ describe("F-587: a follow-up to the bot's own task on the Messaged card", () => 
     expect(words(markup)).toContain("Sent to Compare trail maps");
     expect(markup).toContain('aria-label="Open Compare trail maps"');
     expect(markup).toContain(">Open Compare trail maps</button>");
+  });
+
+  it("F-587: once the task's run for it has finished, says so and where the answer is", () => {
+    const run = (state: "completed" | "running", hasAnswer = state === "completed") => ({
+      "34fc6031": {
+        id: "34fc6031",
+        sessionKey: CHILD,
+        state,
+        outcomeKnown: true,
+        hasAnswer,
+        startedAt: T + 700,
+        endedAt: state === "completed" ? T + 9_000 : null,
+      },
+    });
+    const markup = messaged([listedTask("done")], followUp(accepted), run("completed", true));
+    expect(markup).toContain('data-state="finished"');
+    expect(words(markup)).toContain("Finished. The answer is in Compare trail maps.");
+    expect(words(markup)).not.toContain("No reply yet");
+    // A completed run with no readable answer stays neutral and promises no answer.
+    const empty = messaged([listedTask("done")], followUp(accepted), run("completed", false));
+    expect(empty).toContain('data-state="finished"');
+    expect(words(empty)).toContain("Finished.");
+    expect(words(empty)).not.toContain("The answer is in");
+    expect(messaged([listedTask("running")], followUp(accepted), run("running"))).toContain(
+      'data-state="working"',
+    );
   });
 
   it("F-587: a task started from another conversation stays Messaged <bot>", () => {

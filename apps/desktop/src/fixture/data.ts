@@ -15,8 +15,17 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+/**
+ * `&pictures=none` gives the bot that has a picture one of Clawtrate's own creatures, like
+ * the rest. The website's screenshots are taken that way.
+ */
+const NO_PICTURES =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("pictures") === "none";
+
 /** A small picture, drawn here, for the bot whose gateway identity carries an image. */
-function pictureAvatar(): string {
+function pictureAvatar(): string | null {
+  if (NO_PICTURES) return null;
   const canvas = document.createElement("canvas");
   canvas.width = 96;
   canvas.height = 96;
@@ -337,6 +346,8 @@ export function fixtureTasks(now: number, bots: Bot[]): Record<string, Task[]> {
       updatedAt: now - spec.ago * MINUTE,
       status: spec.status ?? "done",
       unread: spec.unread ?? false,
+      // The bot's main session, marked as the engine marks it from the gateway's row.
+      ...(spec.slug === "main" ? { isMain: true } : {}),
       // Marlow's gateway reports no context use, so its task shows no context line.
       ...(bot.id === "marlow"
         ? {}

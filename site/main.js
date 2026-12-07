@@ -1,5 +1,7 @@
-// The home page's script: the install commands, the approval demo, the questions,
-// and the entrances. theme.js is the theme switch; claws.js adds the Claws and the logo row.
+// The home page's script, also run by the use cases page: the install commands, the questions,
+// and the entrances.
+// theme.js is the theme switch; claws.js adds the Claws and the logo row; clips.js plays
+// the film and the tiles; live.js the name's entrance and the Claws that watch.
 // The page reads fully without either, in dark.
 // Screens follow the theme through CSS, so the first paint is already right.
 
@@ -71,102 +73,45 @@
   });
   choose("brew");
 
-  // The approval demo: Allow once or Deny, then reset.
-  const demo = document.querySelector(".demo");
-  const tag = demo.querySelector("[data-tag]");
-  const live = demo.querySelector(".demo-live");
-  const pill = demo.querySelector(".pill .claw-art");
-  const states = {
-    pending: { tag: "Needs approval", face: "waiting", say: "" },
-    allowed: {
-      tag: "Allowed once",
-      face: "done",
-      say: "Allowed once. Otto ran the command.",
-    },
-    denied: { tag: "Denied", face: "blocked", say: "Denied. Otto changed nothing." },
-  };
-  const runs = demo.querySelectorAll(".run");
-  function show(state, focus) {
-    demo.dataset.state = state;
-    runs.forEach((run) => (run.open = false));
-    tag.textContent = states[state].tag;
-    pill.dataset.state = states[state].face;
-    live.textContent = states[state].say;
-    if (focus) focus.focus();
-  }
-  // Reserve the tallest state's height, so answering never moves the page.
-  const win = demo.querySelector(".win");
-  function fit() {
-    const current = demo.dataset.state;
-    win.style.minHeight = "0px";
-    let tallest = 0;
-    for (const state of Object.keys(states)) {
-      demo.dataset.state = state;
-      tallest = Math.max(tallest, win.getBoundingClientRect().height);
-    }
-    demo.dataset.state = current;
-    win.style.minHeight = `${Math.ceil(tallest)}px`;
-  }
-  let fitting = 0;
-  window.addEventListener("resize", () => {
-    cancelAnimationFrame(fitting);
-    fitting = requestAnimationFrame(fit);
-  });
-  document.fonts.ready.then(fit);
-  fit();
-
-  demo.querySelectorAll("[data-answer]").forEach((button) => {
-    button.addEventListener("click", () => {
-      show(
-        button.dataset.answer === "allow" ? "allowed" : "denied",
-        demo.querySelector("[data-reset]"),
-      );
-    });
-  });
-  demo.querySelector("[data-reset]").addEventListener("click", () => {
-    show("pending", demo.querySelector('[data-answer="allow"]'));
-  });
-
-  // Questions: one open at a time, chosen by click or arrow keys. On phones a
-  // second click closes it.
+  // Questions: one open at a time, under its question. A second click closes it; the arrow
+  // keys move between questions. The use cases page has none.
   const faq = document.querySelector("[data-faq]");
-  const questions = [...faq.querySelectorAll(".faq-q h3")].map((heading) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.id = heading.id;
-    button.textContent = heading.textContent;
-    button.setAttribute("aria-controls", heading.nextElementSibling.id);
-    heading.replaceWith(button);
-    return button;
-  });
-  const wide = window.matchMedia("(min-width: 761px)");
-  const answerOf = (button) => document.getElementById(button.getAttribute("aria-controls"));
-  function open(button) {
-    questions.forEach((each) => {
-      const on = each === button;
-      each.setAttribute("aria-expanded", String(on));
-      answerOf(each).hidden = !on;
+  if (faq) {
+    const questions = [...faq.querySelectorAll(".faq-q h3")].map((heading) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.id = heading.id;
+      button.textContent = heading.textContent;
+      button.setAttribute("aria-controls", heading.nextElementSibling.id);
+      heading.replaceWith(button);
+      return button;
     });
-  }
-  questions.forEach((button, index) => {
-    button.addEventListener("click", () => {
-      if (button.getAttribute("aria-expanded") === "true" && !wide.matches) {
-        button.setAttribute("aria-expanded", "false");
-        answerOf(button).hidden = true;
-      } else open(button);
+    const answerOf = (button) => document.getElementById(button.getAttribute("aria-controls"));
+    function open(button) {
+      questions.forEach((each) => {
+        const on = each === button;
+        each.setAttribute("aria-expanded", String(on));
+        answerOf(each).hidden = !on;
+      });
+    }
+    questions.forEach((button, index) => {
+      button.addEventListener("click", () => {
+        if (button.getAttribute("aria-expanded") === "true") {
+          button.setAttribute("aria-expanded", "false");
+          answerOf(button).hidden = true;
+        } else open(button);
+      });
+      button.addEventListener("keydown", (event) => {
+        const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        questions[(index + step + questions.length) % questions.length].focus();
+      });
     });
-    button.addEventListener("keydown", (event) => {
-      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-      if (!step) return;
-      event.preventDefault();
-      const next = questions[(index + step + questions.length) % questions.length];
-      next.focus();
-      if (wide.matches) open(next);
-    });
-  });
 
-  open(questions[0]);
-  faq.dataset.interactive = "";
+    open(questions[0]);
+    faq.dataset.interactive = "";
+  }
 
   // Entrances: the parts that arrive together rise in turn, once.
   const parts = [...document.querySelectorAll(".rise")];

@@ -1,17 +1,24 @@
 // CI splits the iPhone Simulator checks across jobs by the lists in apps/mobile/simulator/jobs.ts
 // (#415). A check in no list still runs, in the last job; one in two lists would run twice, and an
 // entry that starts no check, or several, is a mistake.
+import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
+  FOLLOWS,
   JOBS,
   PAIRING,
   SUITE,
+  checkPattern,
+  duoPattern,
   jobPattern,
   jobProblems,
+  selectedTitles,
   startsOnItsOwn,
   unlisted,
+  versionProblems,
 } from "../apps/mobile/simulator/jobs.ts";
 import { listVitest } from "./parity.ts";
 
@@ -23,21 +30,40 @@ const LISTING = 240_000;
 const selected = (pattern: string, titles: readonly string[]) =>
   titles.filter((title) => new RegExp(pattern).test(`${SUITE} > ${title}`));
 
+/** The Simulator checks' titles, listed once for the tests that need them. */
+let listing: ReturnType<typeof listVitest> | undefined;
+const listChecks = () => (listing ??= listVitest(ROOT, join(ROOT, "apps/mobile/simulator")));
+
 describe("the iOS job lists", () => {
   it(
     "name each Simulator check at most once and nothing else, and the jobs run each check once",
     async () => {
-      const checks = await listVitest(ROOT, join(ROOT, "apps/mobile/simulator"));
+      const checks = await listChecks();
       expect(checks.every((path) => path.length === 2 && path[0] === SUITE)).toBe(true);
       const titles = checks.map((path) => path[1]!);
       expect(titles.length).toBeGreaterThan(10);
       expect(jobProblems(titles)).toEqual([]);
+      const pictures = selectedTitles(["--tagsFilter=bot-pictures"]);
+      expect(pictures).toHaveLength(1);
+      expect(pictures).toEqual(titles.filter((title) => title.startsWith("F-535:")));
+      const profile = selectedTitles(["--tagsFilter=bot-profile"]);
+      expect(profile).toHaveLength(1);
+      expect(profile).toEqual(
+        selectedTitles([`--testNamePattern=${checkPattern("F-037 F-038:", titles)}`]),
+      );
+      const ordinary = selectedTitles(["--tagsFilter=!bot-profile && !bot-pictures"]);
+      expect([...ordinary, ...profile, ...pictures].sort()).toEqual([...titles].sort());
       const left = unlisted(titles);
+      for (const prefix of ["F-230 F-389 F-390:", "F-230 F-507:"]) {
+        expect(titles.some((title) => title.startsWith(prefix))).toBe(true);
+        expect(left.some((title) => title.startsWith(prefix))).toBe(false);
+      }
       // Not a failure: it runs in the last job until someone places it.
       if (left.length > 0)
         console.log(`In no list yet, so in the last iOS job: ${left.join("; ")}`);
       const runs = JOBS.flatMap((_, i) => selected(jobPattern(i + 1), titles));
       expect([...runs].sort()).toEqual([...titles].sort());
+      expect(unlisted(titles)).not.toContainEqual(expect.stringMatching(/^F-044 F-045:/));
       // The first two checks set the app up themselves, and the first after them doesn't.
       expect(titles.slice(0, 2).every((title) => startsOnItsOwn(title))).toBe(true);
       expect(startsOnItsOwn(titles[2]!)).toBe(false);
@@ -47,10 +73,89 @@ describe("the iOS job lists", () => {
     LISTING,
   );
 
+  it(
+    "gives each setup-code check its own app launch and places it in one job",
+    async () => {
+      const titles = (await listChecks()).map((path) => path[1]!);
+      const codeChecks = titles.filter((title) => title.startsWith("F-507"));
+      expect(codeChecks).toHaveLength(3);
+      for (const title of codeChecks) {
+        expect(startsOnItsOwn(title)).toBe(true);
+        expect(JOBS.flat().filter((entry) => title.startsWith(entry))).toHaveLength(1);
+      }
+    },
+    LISTING,
+  );
+
+  it("runs the PDF preview check once, with its own protected pairing", () => {
+    const title = "F-115: on iPhone, tapping a PDF opens the system preview";
+    const jobs = JOBS.flatMap((_, i) =>
+      selected(jobPattern(i + 1), [title]).length ? [i + 1] : [],
+    );
+    expect(jobs).toEqual([4]);
+    expect(startsOnItsOwn(title)).toBe(true);
+  });
+
+  it(
+    "runs the folded checks only on Duo and lists the open checks on both kinds of job",
+    async () => {
+      const { stdout } = await promisify(execFile)(
+        join(ROOT, "node_modules/.bin/vitest"),
+        ["list", "--json", "--staticParse=false", "--root", join(ROOT, "apps/mobile/simulator")],
+        { env: { ...process.env, CLAWTRATE_IOS_FORM: "duo" } },
+      );
+      const titles = (JSON.parse(stdout) as { name: string }[]).map(({ name }) =>
+        name.slice(`${SUITE} > `.length),
+      );
+      const open = [expect.stringMatching(/^F-666:/), expect.stringMatching(/^F-667:/)];
+      const sample = expect.stringMatching(/^F-675:/);
+      const firstRun = expect.stringMatching(/^F-684:/);
+      const nameValue = expect.stringMatching(/^F-685:/);
+      const lists = expect.stringMatching(/^F-686:/);
+      const sentFiles = expect.stringMatching(/^F-687:/);
+      const frame = expect.stringMatching(/^F-678:/);
+      expect(selected(duoPattern(), titles)).toEqual([
+        ...open,
+        expect.stringMatching(/^F-622 F-668:/),
+        expect.stringMatching(/^F-622:/),
+        expect.stringMatching(/^F-622 F-693:/),
+        expect.stringMatching(/^F-622 F-665:/),
+        sample,
+        firstRun,
+        nameValue,
+        lists,
+        sentFiles,
+        frame,
+      ]);
+      const phoneTitles = (await listChecks()).map((path) => path[1]!);
+      expect(selected(duoPattern(), phoneTitles)).toEqual([
+        ...open,
+        sample,
+        firstRun,
+        nameValue,
+        lists,
+        sentFiles,
+        frame,
+      ]);
+      expect(selected(jobPattern(JOBS.length), phoneTitles)).toEqual(expect.arrayContaining(open));
+      expect(
+        selected(jobPattern(2), phoneTitles).filter((title) => title.startsWith("F-665:")),
+      ).toHaveLength(1);
+    },
+    LISTING,
+  );
+
   it("are the ones CI's iOS workflow runs, one job each", () => {
     const ios = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
     const job = ios.slice(ios.indexOf("\n  simulator:\n"), ios.indexOf("\n  report:\n"));
-    expect(job).toContain(`job: [${JOBS.map((_, i) => i + 1).join(", ")}]`);
+    // A pull request's run has one job per numbered list; every other run that names no check
+    // adds one for Duo.
+    const numbered = JOBS.map((_, i) => i + 1).join(", ");
+    expect(job).toContain(
+      `(github.event_name == 'pull_request' && '[${numbered}]' || '[${numbered}, "duo"]')`,
+    );
+    expect(job).toContain("CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo");
+    expect(job).toContain("CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1");
     expect(job).toContain("fail-fast: false");
     expect(job).toContain("pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})");
     expect(job).toContain(
@@ -100,5 +205,141 @@ describe("the iOS job lists", () => {
     expect(jobProblems(titles, [["A:", "B:"]], [], { "A:": "B:" })).toEqual([
       `"A:" starts where "B:" leaves the app: keep them in one job`,
     ]);
+  });
+});
+
+describe("the pattern for one check, by the start of its title (#1198)", () => {
+  it("selects the one check the start names, after the suite, and refuses a start that names none or several", () => {
+    const titles = ["A: one", "A: two", "B: three", "x B: four"];
+    expect(selected(checkPattern("B:", titles, {}), titles)).toEqual(["B: three"]);
+    expect(selected(checkPattern("A: t", titles, {}), titles)).toEqual(["A: two"]);
+    expect(checkPattern("B:", titles, {})).toBe(`^${SUITE} > (?:B:)`);
+    expect(() => checkPattern("C:", titles, {})).toThrow(`"C:" starts no iOS check's title`);
+    expect(() => checkPattern("A:", titles, {})).toThrow(
+      `"A:" starts 2 iOS checks' titles: "A: one…", "A: two…"`,
+    );
+    expect(() => checkPattern("", titles, {})).toThrow(`"" starts 4 iOS checks' titles`);
+  });
+
+  it("matches a shell's or a regular expression's characters only as themselves", () => {
+    const titles = [
+      "a.b one",
+      "axb two",
+      "c (d)? three",
+      "c d four",
+      "e|f five",
+      "e six",
+      "f seven",
+      '$(touch g) `id`; h\'s \\w* [i] {2} ^j > k "l" eight',
+      "nine",
+    ];
+    expect(selected(checkPattern("a.b", titles, {}), titles)).toEqual(["a.b one"]);
+    expect(selected(checkPattern("c (d)?", titles, {}), titles)).toEqual(["c (d)? three"]);
+    expect(selected(checkPattern("e|f", titles, {}), titles)).toEqual(["e|f five"]);
+    expect(selected(checkPattern("$(touch g)", titles, {}), titles)).toEqual([titles[7]]);
+    expect(selected(checkPattern(titles[7]!, titles, {}), titles)).toEqual([titles[7]]);
+    expect(checkPattern("e|f", titles, {})).toBe(`^${SUITE} > (?:e\\|f)`);
+  });
+
+  it("runs a check that starts where another leaves the app after that one", () => {
+    const titles = ["A: welcome", "B: pairing", "C: other"];
+    const follows = { "B:": "A:" };
+    expect(selected(checkPattern("B: pa", titles, follows), titles)).toEqual([
+      "A: welcome",
+      "B: pairing",
+    ]);
+    expect(selected(checkPattern("A:", titles, follows), titles)).toEqual(["A: welcome"]);
+    expect(selected(checkPattern("C:", titles, follows), titles)).toEqual(["C: other"]);
+  });
+
+  it(
+    "picks each Simulator check by its title or its job list's entry, and the pairing check after the welcome",
+    async () => {
+      const titles = (await listChecks()).map((path) => path[1]!);
+      const welcome = titles.find((title) => title.startsWith(FOLLOWS[PAIRING]!))!;
+      for (const title of titles)
+        expect(selected(checkPattern(title, titles), titles)).toEqual(
+          title.startsWith(PAIRING) ? [welcome, title] : [title],
+        );
+      for (const entry of JOBS.flat())
+        expect(selected(checkPattern(entry, titles), titles)).toHaveLength(
+          entry === PAIRING ? 2 : 1,
+        );
+    },
+    LISTING,
+  );
+
+  it(
+    "is what `jobs.ts check` prints, and the command fails, saying why, for a start that names none or several",
+    async () => {
+      const titles = (await listChecks()).map((path) => path[1]!);
+      // Outside this Vitest worker, as the workflow runs it.
+      const env = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !key.startsWith("VITEST")),
+      );
+      const run = (start: string) =>
+        promisify(execFile)(
+          process.execPath,
+          [join(ROOT, "apps/mobile/simulator/jobs.ts"), "check", start],
+          { cwd: ROOT, env, encoding: "utf8" },
+        ).then(
+          ({ stdout }) => ({ code: 0, stdout, stderr: "" }),
+          (error: { code: number; stdout: string; stderr: string }) => error,
+        );
+      const [one, none, several] = await Promise.all([
+        run("F-519:"),
+        run("Gone:"),
+        run("on iPhone, the app switcher"),
+      ]);
+      expect(one).toMatchObject({ code: 0, stdout: `${checkPattern("F-519:", titles)}\n` });
+      expect(none).toMatchObject({ code: 1, stdout: "" });
+      expect(none.stderr).toContain(`"Gone:" starts no iOS check's title`);
+      expect(several).toMatchObject({ code: 1, stdout: "" });
+      expect(several.stderr).toContain(`"on iPhone, the app switcher" starts 2 iOS checks' titles`);
+    },
+    LISTING,
+  );
+});
+
+describe("the list of checks whose behaviour depends on the OpenClaw version", () => {
+  it(
+    "names each one by exactly one check that a job's list names, and a row with no check by none",
+    async () => {
+      const titles = (await listChecks()).map((path) => path[1]!);
+      expect(versionProblems(titles)).toEqual([]);
+      expect(jobProblems(titles)).toEqual([]);
+    },
+    LISTING,
+  );
+
+  it("finds an unknown entry, one that starts several checks or none in a list, a duplicate, and a row that has a check", () => {
+    const titles = ["F-1 F-2: one", "F-3: two", "on iPhone, x", "on iPhone, y", "F-4: unlisted"];
+    const jobs = [
+      ["F-1 F-2:", "F-3:"],
+      ["on iPhone, x", "on iPhone, y"],
+    ];
+    const entry = (check: string) => ({ check, versions: "2026.11.10", why: "test" });
+    const row = (id: string) => ({ check: null, row: id, versions: "2026.11.10", why: "test" });
+    expect(versionProblems(titles, [entry("F-1 F-2:"), entry("F-3:"), row("F-5")], jobs)).toEqual(
+      [],
+    );
+    expect(versionProblems(titles, [entry("Gone:")], jobs)).toEqual([
+      `VERSION_SENSITIVE names "Gone:", which starts no check`,
+    ]);
+    expect(versionProblems(titles, [entry("on iPhone")], jobs)).toEqual([
+      `VERSION_SENSITIVE names "on iPhone", which starts 2 checks`,
+    ]);
+    expect(versionProblems(titles, [entry("F-3:"), entry("F-3: tw")], jobs)).toEqual([
+      `VERSION_SENSITIVE names "F-3: tw" twice`,
+    ]);
+    expect(versionProblems(titles, [entry("F-4:")], jobs)).toEqual([
+      `VERSION_SENSITIVE names "F-4:", which no job's list names`,
+    ]);
+    // A row inside a title's ids has a check; one that only starts the same way doesn't.
+    expect(versionProblems(titles, [row("F-2"), row("F-5"), row("F-5")], jobs)).toEqual([
+      `VERSION_SENSITIVE says F-2 has no check, but "F-1 F-2: one…" is one: name it`,
+      "VERSION_SENSITIVE names F-5 twice",
+    ]);
+    expect(versionProblems(["F-10: ten"], [row("F-1")], [["F-10:"]])).toEqual([]);
   });
 });

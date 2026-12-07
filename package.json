@@ -11,6 +11,7 @@
     "format": "prettier --write .",
     "typecheck": "pnpm -r --parallel typecheck && tsc -p tsconfig.json",
     "test": "vitest run",
+    "bounds": "vitest run apps/desktop/test/documented-bounds.test.ts",
     "e2e": "playwright test",
     "scenarios": "node e2e/scenario-check.ts",
     "fixture": "pnpm --filter @clawtrate/desktop fixture",
@@ -31,18 +32,19 @@
     "brand:icons": "node tools/brand/src/make-icons.ts",
     "brand:strip": "node tools/brand/src/strip-logo.ts",
     "brand:creatures": "node tools/brand/src/make-creatures.ts",
-    "brand:cards": "node tools/brand/src/make-cards.ts"
+    "brand:cards": "node tools/brand/src/make-cards.ts",
+    "credits:build": "node tools/credits/src/generate.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.65.1",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "eslint": "10.15.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.14.0",
     "prettier": "3.10.1",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.73.0",
-    "vitest": "5.1.1"
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
   }
 }

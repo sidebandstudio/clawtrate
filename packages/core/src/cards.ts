@@ -5,11 +5,12 @@
 // events do not tie two things together, the selector does not either.
 
 import type { ApprovalCard } from "./approvals.ts";
-import { asRecord, type RawRecord } from "./mapping.ts";
+import { asRecord, interSessionStart, type RawRecord } from "./mapping.ts";
 import type { TranscriptItem } from "./types.ts";
 import {
   isOpenStep,
   isTerminal,
+  runHasAnswer,
   type Run,
   type RunState,
   type Step,
@@ -28,6 +29,8 @@ export type LinkedRun = {
    * recipient's outcome.
    */
   outcomeKnown: boolean;
+  /** True when the run has a readable answer of its own, not an empty or quiet end. */
+  hasAnswer: boolean;
   startedAt: number | null;
   endedAt: number | null;
 };
@@ -42,6 +45,11 @@ export type InterSessionMessage = {
   senderLabel: string | null;
   senderAgentId: string | null;
   timestamp: number | null;
+  /**
+   * The run the gateway's row is keyed to (`<runId>:user`, with no run id of its own): the turn it
+   * started, shown by this row even when that turn wrote none of its own (#842).
+   */
+  runId?: string;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -98,6 +106,8 @@ export type BotMessageCard = {
   /** `result.details.runId`: the recipient's run. */
   recipientRunId: string | null;
   recipientRunState: RunState | null;
+  /** True when the recipient's run has a readable answer of its own, once seen. */
+  recipientRunHasAnswer: boolean;
   /** `result.details.status` exactly as sent. */
   resultStatus: string | null;
   /** The error the call returned or its result states, whenever it has one, including after Stop. */
@@ -521,6 +531,7 @@ function botMessageCard(
     reply,
     recipientRunId,
     recipientRunState: linked?.state ?? null,
+    recipientRunHasAnswer: linked?.hasAnswer ?? false,
     resultStatus: status,
     error:
       state === "failed" || state === "blocked-by-policy" || (hasResult && step.status === "failed")
@@ -630,12 +641,12 @@ export function selectMessageCards(input: CardInput, options: CardOptions): Sele
   // A previous state holds only for the same result: an explicit correction starts again from the facts.
   const previousBot = new Map(options.previous?.botMessages.map((card) => [card.id, card]));
   const previousMcp = new Map(options.previous?.mcpCalls.map((card) => [card.id, card]));
-  const prior = <T extends { state: S; correction: number }, S>(
+  const prior = <T extends { correction: number }>(
     previous: Map<string, T>,
     card: { id: string; correction: number },
-  ): S | undefined => {
+  ): T | undefined => {
     const before = previous.get(card.id);
-    return before && before.correction === card.correction ? before.state : undefined;
+    return before && before.correction === card.correction ? before : undefined;
   };
   const botMessages: BotMessageCard[] = [];
   const mcpCalls: McpCallCard[] = [];
@@ -646,14 +657,20 @@ export function selectMessageCards(input: CardInput, options: CardOptions): Sele
       const raw = rawOf(step);
       if (step.toolName === BOT_MESSAGE_TOOL) {
         const card = botMessageCard(step, run, raw, input);
-        card.state = advanceBotMessageState(prior(previousBot, card), card.state);
+        const before = prior(previousBot, card);
+        card.state = advanceBotMessageState(before?.state, card.state);
+        // The recipient's outcome once seen holds after its run leaves `linkedRuns`: Finished reads it.
+        if (card.recipientRunState === null && before) {
+          card.recipientRunState = before.recipientRunState;
+          card.recipientRunHasAnswer = before.recipientRunHasAnswer;
+        }
         botMessages.push(card);
         continue;
       }
       const identity = mcpIdentity(step, resultBody(raw), options);
       if (!identity) continue;
       const card = mcpCallCard(step, run, raw, identity, input);
-      card.state = advanceMcpCallState(prior(previousMcp, card), card.state);
+      card.state = advanceMcpCallState(prior(previousMcp, card)?.state, card.state);
       mcpCalls.push(card);
     }
   }
@@ -684,6 +701,9 @@ export function interSessionMessages(
     const itemId = `${str(meta.id) ?? `row-${index}`}:${index}`;
     if (briefs.has(itemId)) return;
     const senderSession = asRecord(row.senderSession) ?? asRecord(meta.senderSession);
+    // As `runsFromHistory` reads a turn's start (`interSessionStart`): a row of the gateway's, not
+    // a user row, keyed by the run it started, and naming no other run.
+    const started = interSessionStart(row);
     const content = row.content;
     const text =
       typeof content === "string"
@@ -702,6 +722,7 @@ export function interSessionMessages(
       senderLabel: str(row.senderLabel) ?? str(meta.senderLabel),
       senderAgentId: str(senderSession?.agentId),
       timestamp: typeof row.timestamp === "number" ? row.timestamp : null,
+      ...(started !== null ? { runId: started } : {}),
     });
   });
   return out;
@@ -714,6 +735,7 @@ export function linkedRunOf(run: Run, sessionKey: string): LinkedRun {
     sessionKey,
     state: run.state,
     outcomeKnown: run.outcomeKnown,
+    hasAnswer: runHasAnswer(run),
     startedAt: run.startedAt,
     endedAt: run.endedAt,
   };

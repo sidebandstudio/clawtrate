@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   groupTasks,
+  interSessionStart,
   isSessionRemoval,
   mapAgents,
   mapHistory,
@@ -32,6 +33,14 @@ describe("mapAgents", () => {
   it("falls back to the agent id and drops avatar URLs it cannot safely render", () => {
     const bare = mapAgents(agentsList).find((bot) => bot.id === "bare");
     expect(bare).toMatchObject({ name: "bare", avatarUrl: null, emoji: null, model: null });
+  });
+
+  it("F-627: keeps the gateway's creation record of a bot, where it gives a whole one (#1750)", () => {
+    const made = (createdAt: unknown) =>
+      mapAgents({ defaultId: "pip", agents: [{ id: "pip", createdAt }] })[0]?.createdAt;
+    expect(made(1_700_000_000_000)).toBe(1_700_000_000_000);
+    for (const bad of [undefined, -1, 1.5, "1700000000000", Number.MAX_SAFE_INTEGER + 2])
+      expect(made(bad)).toBeUndefined();
   });
 
   it("tolerates malformed input", () => {
@@ -113,6 +122,75 @@ describe("sessions.changed deltas", () => {
   it("recognizes removals", () => {
     expect(isSessionRemoval({ sessionKey: "k", reason: "delete" })).toBe(true);
     expect(isSessionRemoval({ sessionKey: "k", reason: "send" })).toBe(false);
+  });
+});
+
+describe("a message from another session that started a run (F-120)", () => {
+  /** The recipient's task as `chat.history` shows it; `named` puts the run on the message's row. */
+  const rows = (named: boolean) => [
+    {
+      role: "assistant",
+      content: "Could you look over the plan?",
+      provenance: { kind: "inter_session", sourceSessionKey: "agent:atlas:main" },
+      timestamp: 1,
+      __openclaw: {
+        id: "m1",
+        seq: 1,
+        idempotencyKey: "run-2:user",
+        ...(named ? { runId: "run-2" } : {}),
+      },
+    },
+    {
+      role: "assistant",
+      content: [{ type: "toolCall", id: "call_1", name: "read", arguments: { path: "plan.md" } }],
+      timestamp: 2,
+      __openclaw: { id: "a1", seq: 2, runId: "run-2" },
+    },
+    {
+      role: "toolResult",
+      toolCallId: "call_1",
+      toolName: "read",
+      content: [{ type: "text", text: "The plan." }],
+      timestamp: 3,
+      __openclaw: { id: "t1", seq: 3, runId: "run-2" },
+    },
+    {
+      role: "assistant",
+      content: [{ type: "text", text: "Happy to help." }],
+      timestamp: 4,
+      __openclaw: { id: "a2", seq: 4, runId: "run-2" },
+    },
+  ];
+
+  it("keeps its own item, and the run's reply is shown in the run's own, when its row names the run", () => {
+    // OpenClaw 2026.11.10 on a bot whose runtime mirrors its rows names the run on the message's
+    // row. Joined to that run, the reply would sit in the item the "Message from" card replaces.
+    const items = mapHistory(rows(true));
+    expect(items.map((item) => item.id)).toEqual(["m1:0", "a1:1"]);
+    expect(items[0]!.blocks).toMatchObject([
+      { kind: "text", text: "Could you look over the plan?" },
+    ]);
+    expect(items[1]!.blocks.map((block) => block.kind)).toEqual(["tool-call", "text"]);
+    expect(items[1]!.blocks.at(-1)).toMatchObject({ kind: "text", text: "Happy to help." });
+  });
+
+  it("maps the same whether or not the gateway names the run on its row", () => {
+    expect(mapHistory(rows(true))).toEqual(mapHistory(rows(false)));
+  });
+
+  it("is told by its key: another run's key, a user row or no provenance is not one", () => {
+    const [message] = rows(true);
+    expect(interSessionStart(message!)).toBe("run-2");
+    expect(interSessionStart(rows(false)[0]!)).toBe("run-2");
+    expect(
+      interSessionStart({
+        ...message,
+        __openclaw: { id: "m1", runId: "run-3", idempotencyKey: "run-2:user" },
+      }),
+    ).toBeNull();
+    expect(interSessionStart({ ...message, role: "user" })).toBeNull();
+    expect(interSessionStart({ ...message, provenance: { kind: "external_user" } })).toBeNull();
+    expect(interSessionStart({ ...message, __openclaw: { id: "m1", runId: "run-2" } })).toBeNull();
   });
 });
 

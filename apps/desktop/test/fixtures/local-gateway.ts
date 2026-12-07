@@ -11,10 +11,12 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   closeSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -22,6 +24,7 @@ import {
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const OPENCLAW_DEFAULT_PORT = 18789;
 export const FOLDER = ".openclaw-clawtrate";
@@ -193,7 +196,10 @@ export async function startGateway(
 /**
  * A program of the test's own, in a process of its own: a listener that counts
  * what it is sent. It may first load a native module and open files, read-only,
- * to look more like OpenClaw.
+ * to look more like OpenClaw. When its standard input ends it stops listening,
+ * waits for every socket it accepted to close, so that it has read all their
+ * peers sent, and writes its totals in a last line: what it accepted, what it was
+ * sent, and how many connections failed before it had read them to their end.
  */
 const LISTENER = `
 const fs = require("node:fs");
@@ -202,28 +208,58 @@ const [listen, target] = process.argv.slice(1, 3).map(Number);
 const [load, ...hold] = process.argv.slice(3);
 if (load) process.dlopen({ exports: {} }, load);
 const held = hold.map((file) => fs.openSync(file, "r"));
+let accepted = 0;
 let bytes = 0;
-net.createServer((socket) => {
-  socket.on("error", () => {});
+let unread = 0;
+const server = net.createServer((socket) => {
+  accepted += 1;
+  // An error before the end, such as a reset, can drop what the peer sent before it was read.
+  let ended = false;
+  socket.on("end", () => (ended = true));
+  socket.on("error", () => { if (!ended) unread += 1; });
   socket.on("data", (data) => { bytes += data.length; process.stdout.write("bytes " + bytes + "\\n"); });
   if (target) {
     const onward = net.connect(target, "127.0.0.1");
-    onward.on("error", () => socket.destroy());
     socket.pipe(onward);
     onward.pipe(socket);
+    // An upstream that fails or closes is let go, and this side is still read to its end and
+    // counted: destroying it would drop what its peer sent that the loop hadn't read yet.
+    // unpipe pauses the socket, so it is resumed.
+    const detach = () => { socket.unpipe(onward); socket.end(); socket.resume(); };
+    onward.on("error", detach);
+    onward.on("close", detach);
   }
   process.stdout.write("accepted\\n");
 }).listen(listen, "127.0.0.1", () => process.stdout.write("ready\\n"));
+// A connection made before the test ends this input is waiting to be accepted when the end is
+// read, so the loop accepts it in that same turn, before setImmediate's callback closes the
+// listener. close() calls back once every accepted socket has closed: each was read to its end.
+process.stdin.on("end", () => setImmediate(() =>
+  server.close(() => process.stdout.write("done " + accepted + " " + bytes + " " + unread + "\\n")),
+)).resume();
 `;
 
-export type StandIn = { accepted: () => number; bytes: () => number; stop: () => Promise<void> };
+/** What a stand-in accepted and was sent, by its own count, once all its sockets have closed. */
+export type StandInTotals = { accepted: number; bytes: number };
+
+export type StandIn = {
+  accepted: () => number;
+  bytes: () => number;
+  /**
+   * Its final totals. Its lines as it goes come through a pipe and can still be on their way
+   * when a test reads `accepted()` or `bytes()`; these come in its last line, after all of them.
+   */
+  finish: () => Promise<StandInTotals>;
+  stop: () => Promise<void>;
+};
 
 /**
- * A listener at `port` in a process of its own, forwarding every byte to
- * `target` when given one. `wrap` runs it under another program
- * (`sandbox-exec`); `load` maps a native module into it first, and `hold`
- * keeps files open. It reports what it accepted and was sent.
+ * How long a stand-in has to report its totals once told to finish. The test has stopped its
+ * client by then, so its sockets are closing already; this is the time it is given to start
+ * (`startMs`'s default), for a loaded runner.
  */
+const FINISH_MS = 20_000;
+
 export async function standIn(
   port: number,
   target: number | null,
@@ -238,19 +274,33 @@ export async function standIn(
     String(target ?? 0),
     ...(options.load ? [options.load, ...(options.hold ?? [])] : []),
   ];
-  const child = spawn(program!, args, { stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(program!, args, { stdio: ["pipe", "pipe", "inherit"] });
   let accepted = 0;
   let bytes = 0;
+  let totals: StandInTotals | null = null;
+  let unread = 0;
   let ready = false;
   let exited = false;
+  let ended = false;
   child.once("exit", () => (exited = true));
+  // A chunk can end inside a line: the rest waits for the next chunk.
+  let partial = "";
   child.stdout!.setEncoding("utf8").on("data", (text: string) => {
-    for (const line of text.split("\n")) {
+    const lines = (partial + text).split("\n");
+    partial = lines.pop()!;
+    for (const line of lines) {
       if (line === "ready") ready = true;
       if (line === "accepted") accepted += 1;
       if (line.startsWith("bytes ")) bytes = Number(line.slice(6));
+      const done = /^done (\d+) (\d+) (\d+)$/.exec(line);
+      if (done) {
+        totals = { accepted: Number(done[1]), bytes: Number(done[2]) };
+        unread = Number(done[3]);
+      }
     }
   });
+  child.stdout!.once("end", () => (ended = true));
+  child.stdin!.on("error", () => {});
   const stop = async () => {
     if (exited) return;
     child.kill("SIGKILL");
@@ -264,5 +314,65 @@ export async function standIn(
     }
     await sleep(50);
   }
-  return { accepted: () => accepted, bytes: () => bytes, stop };
+  const finish = async () => {
+    child.stdin!.end();
+    const started = performance.now();
+    while (!totals) {
+      if (ended || performance.now() - started > FINISH_MS)
+        throw new Error("the stand-in didn't report its totals");
+      await sleep(50);
+    }
+    // Its totals leave out what a connection that failed before its end had been sent.
+    if (unread > 0)
+      throw new Error(`the stand-in couldn't read ${unread} of its connections to their end`);
+    return totals;
+  };
+  return { accepted: () => accepted, bytes: () => bytes, finish, stop };
+}
+
+// A stand-in for the settings reader's parse worker (settings-parse.ts), written into a folder
+// of the test's own. Each start adds a line to its `starts` file. `slow-once` gives no answer
+// at its first start, as a worker still starting at its deadline on a busy computer, then
+// parses as the real one does; `answers-once` parses at its first start and never answers again;
+// `never` never answers; `real` parses as the real one does.
+const EXTRACT = pathToFileURL(join(import.meta.dirname, "../../src/setup/settings-extract.ts"));
+
+export type StandInWorker = { url: URL; starts: () => number };
+
+export function standInParseWorker(
+  dir: string,
+  /** `lingers` answers, then keeps running until it is ended. */
+  mode: "slow-once" | "answers-once" | "never" | "real" | "lingers",
+): StandInWorker {
+  const starts = join(dir, `parse-worker-${mode}.starts`);
+  const once = join(dir, `parse-worker-${mode}.once`);
+  if (mode === "slow-once" || mode === "answers-once") writeFileSync(once, "");
+  const file = join(dir, `parse-worker-${mode}.mjs`);
+  writeFileSync(
+    file,
+    `import { appendFileSync, existsSync, unlinkSync } from "node:fs";
+import { parentPort, workerData } from "node:worker_threads";
+import { extractSettings } from ${JSON.stringify(EXTRACT.href)};
+appendFileSync(${JSON.stringify(starts)}, "start\\n");
+const answer = () => parentPort.postMessage(extractSettings(workerData.text, workerData.profile));
+if (${JSON.stringify(mode)} === "never") setInterval(() => {}, 1_000);
+else if (${JSON.stringify(mode)} === "lingers") {
+  answer();
+  setInterval(() => {}, 1_000);
+}
+else if (${JSON.stringify(mode)} === "answers-once") {
+  if (existsSync(${JSON.stringify(once)})) {
+    unlinkSync(${JSON.stringify(once)});
+    answer();
+  } else setInterval(() => {}, 1_000);
+} else if (existsSync(${JSON.stringify(once)})) {
+  unlinkSync(${JSON.stringify(once)});
+  setTimeout(answer, 60_000);
+} else answer();
+`,
+  );
+  return {
+    url: pathToFileURL(file),
+    starts: () => (existsSync(starts) ? readFileSync(starts, "utf8").split("\n").length - 1 : 0),
+  };
 }

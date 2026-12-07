@@ -196,7 +196,11 @@ test.describe("rows of the gateway's skill-note shape", () => {
       items: mapHistory([ASK, failure, note("note-1")]),
       run: stoppedRun("failed", ERROR),
     });
-    await expect(page.getByTestId("turn-error")).toBeVisible();
+    const card = page.getByTestId("turn-error");
+    await expect(card).toBeVisible();
+    // The gateway's words are behind Details, and nowhere else.
+    await expect(transcript(page).getByText(ERROR)).toHaveCount(0);
+    await card.getByRole("button", { name: "Details" }).click();
     await expect(transcript(page).getByText(ERROR)).toHaveCount(1);
     await expect(transcript(page).getByText(NOTE_TEXT)).toHaveCount(1);
     await expect(page.getByTestId("incomplete")).toHaveCount(0);
@@ -292,7 +296,8 @@ async function showRows(
   /** The run's message still in this device's outbox, so the engine draws the finished run. */
   held = false,
 ) {
-  const items = mapHistory(rows);
+  // As the client maps them once the gateway's list of skill changes confirms each note.
+  const items = mapHistory(rows, { skillNoteConfirmed: () => true });
   const built = runsFromHistory(rows, null, {
     sessionKey: TASK,
     now: NOW.getTime(),
@@ -495,7 +500,11 @@ test.describe("the folded skill note's undo and activity", () => {
     await open(page);
     await update(page, { items: mapHistory(PAGE) });
     const top = await readBack(page);
-    await update(page, { items: mapHistory([...PAGE.slice(1), skillNote(true, 5_000)]) });
+    await update(page, {
+      items: mapHistory([...PAGE.slice(1), skillNote(true, 5_000)], {
+        skillNoteConfirmed: () => true,
+      }),
+    });
     await expect(jump(page)).toHaveCount(0);
     expect((await measured(page)).top).toBe(top);
   });

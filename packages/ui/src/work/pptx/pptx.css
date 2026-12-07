@@ -1,0 +1,262 @@
+/* A presentation in the reader (F-652): its slides in one scroll, each a card at the deck's shape
+   with its shapes placed as shares of it, text sized by the card's width (`cqw`). The card keeps
+   the deck's own background, as a document keeps its colours. */
+.pptx {
+  display: grid;
+  gap: 20px;
+  outline-offset: 4px;
+}
+
+.pptx-slide {
+  margin: 0;
+}
+
+.pptx-card {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  container-type: inline-size;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--border);
+  font-family: var(--font-ui);
+  line-height: 1.18;
+}
+
+.pptx-card > * {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.pptx-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+
+.pptx-text[data-anchor="middle"] {
+  justify-content: center;
+}
+
+.pptx-text[data-anchor="bottom"] {
+  justify-content: flex-end;
+}
+
+.pptx-card .pptx-p {
+  margin: 0 0 0.25em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pptx-bullet {
+  display: inline-block;
+  min-width: 1.1em;
+  margin-left: -1.1em;
+  padding-right: 0.25em;
+}
+
+.pptx-text .pptx-p:has(> .pptx-bullet) {
+  padding-left: 1.1em;
+}
+
+.pptx-picture .picture-open,
+.pptx-picture .picture-open img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pptx-picture .picture-open img {
+  object-fit: fill;
+}
+
+.pptx .pptx-table table {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: inherit;
+}
+
+.pptx-table :is(th, td) {
+  padding: 0.3em 0.5em;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  text-align: left;
+  vertical-align: top;
+}
+
+.pptx-notes {
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.pptx-notes summary {
+  cursor: pointer;
+}
+
+.pptx-notes p {
+  margin: 6px 0 0;
+}
+
+/* The slides' own scroll, in the PDF viewer's box (.pdf-viewer): it fills the pane's height, and
+   the slide you are on is in the head or in the viewer's row under it, never over a slide. */
+/* The slides and, when it is open, their strip: a column beside them, or a row over them in a
+   narrow viewer (strip.ts, as the PDF's strip of pages). */
+.pptx-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.pptx-body[data-across] {
+  flex-direction: column;
+}
+
+.pptx-where {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pptx-strip {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 124px;
+  border-right: 1px solid var(--border);
+}
+
+.pptx-strip[data-across] {
+  width: auto;
+  border-right: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.pptx-strip-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* The step between thumbnails is strip.ts's: a thumbnail, its number's line and the gap. */
+.pptx-strip-slides {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px; /* THUMB_GAP */
+  margin: 0;
+  padding: 10px 0;
+  list-style: none;
+}
+
+.pptx-strip[data-across] .pptx-strip-slides {
+  flex-direction: row;
+  align-items: flex-start;
+  width: max-content;
+  padding: 10px 12px;
+}
+
+.pptx-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.pptx-thumb:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.pptx-thumb-box {
+  display: block;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-bubble);
+  box-shadow: 0 0 0 1px var(--border);
+  pointer-events: none;
+}
+
+.pptx-thumb-box .pptx-card {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.pptx-thumb-number {
+  height: 18px; /* THUMB_NUMBER */
+  line-height: 18px;
+}
+
+.pptx-thumb:hover .pptx-thumb-box {
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.pptx-thumb[aria-current="true"] {
+  color: var(--accent);
+}
+
+.pptx-thumb[aria-current="true"] .pptx-thumb-box {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.pptx-deck {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  /* Focus scrolls a slide into view with room for its ring. */
+  scroll-padding-block: 12px;
+}
+
+/* A slide's table keeps the slide's colours, not the report's muted headings. */
+.pptx .pptx-table :is(th, td) {
+  color: inherit;
+  background: none;
+  font-size: inherit;
+  line-height: 1.18;
+}
+
+.pptx .pptx-table th {
+  font-weight: var(--weight-strong);
+}
+
+/* A slide in the pane opens larger on a click or Enter, as a picture does: its focus ring is the
+   app's, outside the card. */
+.pptx-card[role="group"] {
+  cursor: zoom-in;
+}
+
+.pptx-card[role="group"]:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 3px;
+}
+
+/* In the large view: the same card drawn wide, its text still text to select, its pictures part
+   of the slide. */
+.picture-zoom-frame > .picture-zoom-content {
+  cursor: auto;
+  user-select: text;
+}
+
+.pptx-large .pptx-card {
+  box-shadow: none;
+}
+
+.pptx-still {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}

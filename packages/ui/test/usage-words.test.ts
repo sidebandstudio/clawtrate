@@ -14,21 +14,21 @@ import {
   CONTEXT_HINT,
   contextValue,
   budgetLine,
-  budgetWindow,
+  budgetMeterLine,
   costHint,
   costValue,
   deviceTimeZone,
   figureLine,
+  limitNoteWords,
+  limitWords,
   meterTone,
   moreTasks,
   reachedLine,
   reportFits,
-  reportWindow,
   sourceBars,
   sourcesNote,
   stillClosed,
   warnedLine,
-  warningWords,
 } from "../src/usage/words.ts";
 
 const NY = "America/New_York";
@@ -92,8 +92,9 @@ describe("a figure the gateway is still counting", () => {
       `1,800 tokens · about $0.00, as of ${clock(Date.UTC(2026, 10, 19, 15, 7))}`,
     );
     expect(costValue(cold.cost, true)).toBe("About $0.00 so far");
-    expect(costHint(cold.cost, cold.asOf, true)).toBe(
-      "The gateway's estimate so far from its configured prices, in US dollars, while the gateway is still counting.",
+    expect(costHint(cold.cost, cold.asOf, true)).toBeNull();
+    expect(costHint({ status: "partial", usd: 1, unpriced: 2 }, cold.asOf, true)).toBe(
+      "Partial: 2 usage records have no price configured.",
     );
     expect(budgetLine(routine, count({ counting: true }))).toMatch(/ so far$/);
     // A recount that failed keeps the earlier count's state, and says it failed.
@@ -138,29 +139,62 @@ describe("every bot's bars", () => {
     )[0]!;
     expect(barText(settled)).toBe(`1,800 tokens, as of ${clock(Date.UTC(2026, 10, 19, 15, 7))}`);
   });
+
+  it("F-237: the largest comes first and bots with nothing last, ties in the gateway's order", () => {
+    const tokens = (total: number) => figure({ tokens: { ...figure({}).tokens, total } });
+    const report: UsageReport = {
+      botId: null,
+      period: "week",
+      range: { startDate: "2026-11-16", endDate: "2026-11-19", timeZone: NY },
+      figure: figure({}),
+      bots: [
+        { botId: "zero", figure: tokens(0), error: null },
+        { botId: "small", figure: tokens(10), error: null },
+        { botId: "largest", figure: tokens(900), error: null },
+        { botId: "unread", figure: null, error: "usage.cost timed out after 60 seconds." },
+        { botId: "middle", figure: tokens(400), error: null },
+        { botId: "tied", figure: tokens(10), error: null },
+      ],
+      tasks: null,
+      tasksOmitted: 0,
+      tasksCapped: false,
+      detailCounting: false,
+      sources: null,
+      detailError: null,
+    };
+    expect(botBars(report, (id) => id).map((bar) => bar.id)).toEqual([
+      "largest",
+      "middle",
+      "small",
+      "tied",
+      "zero",
+      "unread",
+    ]);
+  });
 });
 
-describe("a budget's window and a report's", () => {
-  // Thursday 19 November 2026 at 15:00 in Tokyo, 01:00 in New York.
-  const NOW = Date.UTC(2026, 10, 19, 6);
+describe("a budget's time zone", () => {
   const weekly: Budget = { ...routine, id: "bot:otto", routineId: null, period: "weekly" };
 
-  it("F-234: each names its own days and time zone; neither says it is the other's figure", () => {
-    const words = budgetWindow(weekly, null, NOW);
-    expect(words).toBe(
-      `Counts the total the gateway reports this week (Nov 16 to Nov 19, ${NY === deviceTimeZone() ? "your time" : NY}): input, output and cache.`,
+  it("F-234: the meter names the budget's zone only when it isn't this device's", () => {
+    const here: Budget = { ...weekly, timeZone: deviceTimeZone() };
+    expect(budgetMeterLine(here, count({}))).toBe("200 of 1,000 tokens this week");
+    const elsewhere = deviceTimeZone() === "Asia/Tokyo" ? NY : "Asia/Tokyo";
+    expect(budgetMeterLine({ ...weekly, timeZone: elsewhere }, count({}))).toBe(
+      `200 of 1,000 tokens this week · ${elsewhere}`,
     );
-    expect(words).not.toMatch(/same figure/);
-    expect(
-      reportWindow("today", {
-        startDate: "2026-11-20",
-        endDate: "2026-11-20",
-        timeZone: "Asia/Tokyo",
-      }),
-    ).toBe(`today (Nov 20, ${deviceTimeZone() === "Asia/Tokyo" ? "your time" : "Asia/Tokyo"})`);
-    expect(
-      reportWindow("month", { startDate: "2026-10-21", endDate: "2026-11-19", timeZone: NY }),
-    ).toMatch(/^the last 30 days \(Oct 21 to Nov 19, /);
+  });
+
+  it("F-234: after a failed recount the meter says when the count it kept is from", () => {
+    const here: Budget = { ...weekly, timeZone: deviceTimeZone() };
+    const at = Date.UTC(2026, 10, 19, 15, 7);
+    expect(budgetMeterLine(here, count({ asOf: at, error: "read timed out" }))).toBe(
+      `200 of 1,000 tokens this week, refresh failed, as of ${clock(at)}`,
+    );
+    // No count kept: nothing to date.
+    expect(budgetMeterLine(here, count({ used: null, error: "read timed out" }))).toBe(
+      "1,000 tokens this week, count unavailable",
+    );
   });
 
   it("F-234: changing a budget keeps the time zone it was set in; a new one counts in this device's", () => {
@@ -236,7 +270,6 @@ describe("a budget reached", () => {
     expect(reachedLine("Otto", weekly)).toBe(
       "Otto has reached its weekly warning budget. Runs continue when this warning appears: nothing stops Otto, here or in other apps, channels or routines.",
     );
-    expect(warningWords("Otto")).toMatch(/Runs continue when it appears/);
     expect(meterTone(799, 1_000)).toBeUndefined();
     expect(meterTone(800, 1_000)).toBe("warn");
     expect(meterTone(1_000, 1_000)).toBe("warn");
@@ -285,5 +318,35 @@ describe("counts on screen", () => {
       "Otto has used 82% of its daily budget: 2,050,000 of 2,500,000 tokens.",
     );
     expect(barText({ id: "otto", name: "Otto", tokens: 41_200 })).toBe("41,200 tokens");
+  });
+});
+
+describe("a provider's limit, in the app's words", () => {
+  const at = "as of 3:48 PM";
+  it("F-236: the note above the composer says its weekly, Opus or plain limit, never the gateway's label", () => {
+    expect(limitNoteWords("OpenAI", { label: "168h", usedPercent: 92 }, at, "Dec 9")).toBe(
+      "OpenAI reports 92% of its weekly limit used, as of 3:48 PM. It doesn't say which of your OpenAI accounts.",
+    );
+    expect(limitNoteWords("OpenAI", { label: "168h", usedPercent: 100 }, at, "Dec 9")).toBe(
+      "OpenAI reports its weekly limit reached, as of 3:48 PM. It resets Dec 9.",
+    );
+    expect(limitNoteWords("Claude", { label: "Opus", usedPercent: 91 }, at, null)).toBe(
+      "Claude reports 91% of its Opus limit used, as of 3:48 PM. It doesn't say which of your Claude accounts.",
+    );
+    expect(limitNoteWords("OpenAI", { label: "Limit", usedPercent: 92 }, at, null)).toBe(
+      "OpenAI reports 92% of its limit used, as of 3:48 PM. It doesn't say which of your OpenAI accounts.",
+    );
+  });
+
+  it("F-235: the Usage page's heading and spoken line name the window in the app's words", () => {
+    const week = limitWords("OpenAI", { label: "168h", usedPercent: 92, resetAt: null }, null);
+    expect(week.heading).toBe("OpenAI · Weekly");
+    expect(
+      limitWords("Claude", { label: "5h", usedPercent: 40, resetAt: null }, null).heading,
+    ).toBe("Claude · 5-hour");
+    expect(
+      limitWords("Claude", { label: "Opus", usedPercent: 40, resetAt: null }, null).heading,
+    ).toBe("Claude · Opus");
+    expect(week.spoken).toBe("OpenAI's weekly limit: 92% used");
   });
 });

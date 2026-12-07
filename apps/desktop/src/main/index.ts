@@ -7,21 +7,48 @@ import {
   parseBridgeCommand,
   type ClawtrateState,
   type HostInfo,
+  macOSSetsUp,
   PendingSaves,
+  T3_USUAL_ADDRESS,
 } from "@clawtrate/core";
 import {
   app,
   BrowserWindow,
   dialog,
   ipcMain,
+  type IpcMainInvokeEvent,
+  Notification,
+  type WebFrameMain,
   nativeImage,
   safeStorage,
+  screen,
   session,
   shell,
+  systemPreferences,
   type WebContents,
 } from "electron";
-import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { STATE_FILE } from "@clawtrate/core/node";
@@ -29,6 +56,48 @@ import { applyUnreadBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
+import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
+import { fromFramedPage } from "./framed.ts";
+import {
+  followEngine,
+  notificationFileAt,
+  serveNotifications,
+  startNotifications,
+  systemNotifierFor,
+} from "./notifications.ts";
+import { OpenedPictures } from "./open-picture.ts";
+import { answerPhoneCommand, isPhoneCommand } from "./phone-commands.ts";
+import { answerSetupCodeCommand, isSetupCodeCommand } from "./setup-code-commands.ts";
+import {
+  answerClaudeCodeCommand,
+  ClaudeCodeMoves,
+  isClaudeCodeCommand,
+} from "./claude-code-commands.ts";
+import {
+  lookThenClean,
+  answerClaudeCodeSetUp,
+  ClaudeCodeSetUps,
+  isClaudeCodeSetUpCommand,
+} from "./claude-code-set-up.ts";
+import {
+  claudeCodeInstaller,
+  fetchInstaller,
+  installLockFile,
+  lockUsable,
+  sharedStartRecord,
+} from "../setup/claude-code-install.ts";
+import {
+  answerClaudeCodeSignIn,
+  ClaudeCodeLooks,
+  ClaudeCodeSignIns,
+  isClaudeCodeSignInCommand,
+} from "./claude-code-sign-in.ts";
+import {
+  claudeCodeQuestions,
+  claudeCodeSignInStarter,
+  findClaudeCode,
+  runnableFile,
+} from "../setup/claude-code.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -42,13 +111,21 @@ import {
   usesSecureStorage,
 } from "./secret-box.ts";
 import {
+  devT3CodeAddress,
   readDevConnection,
   selectInstance,
   startHostRuntime,
   type HostRuntime,
 } from "../host/runtime.ts";
-import { SetupController } from "../setup/controller.ts";
-import { localConnectFor, provedRouteFor } from "../setup/local-connect.ts";
+import { computerHost, PILL_FADE, PILL_STOP, PILL_WINDOW } from "./computer.ts";
+import { messageBoxOptions, SetupController, type Confirmation } from "../setup/controller.ts";
+import { catchT3Return } from "./t3-return.ts";
+import { codeSocket } from "../setup/code-socket.ts";
+import { computerPlace, Installer, installSupported } from "../setup/install.ts";
+import { installTarget, PINS } from "../setup/install-pins.ts";
+import { InstallRunner } from "../setup/install-runner.ts";
+import { quitGate } from "../setup/quit.ts";
+import { localConnectFor, provedRouteFor, type Launchd } from "../setup/local-connect.ts";
 import { ProgramRunner } from "../setup/programs.ts";
 import { resolveSetupLaunch, sandboxOpener, type Opened } from "../setup/sandbox.ts";
 import { startSyntheticGateway } from "../setup/synthetic-gateway.ts";
@@ -97,17 +174,169 @@ function openExternally(raw: string): void {
 }
 
 let runtime: HostRuntime | null = null;
+
+/** This Mac for the bot (`computer.ts`): the helper, the prompts and the pill; null off a Mac. */
+const thisMacHost = computerHost(
+  {
+    platform: process.platform,
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    mainPid: process.pid,
+    appPids: () => app.getAppMetrics().map((metric) => metric.pid),
+    isTrustedAccessibilityClient: (prompt) =>
+      systemPreferences.isTrustedAccessibilityClient(prompt),
+    openExternal: (url) => void shell.openExternal(url),
+    makePill,
+  },
+  () => void runtime?.client.thisMacStop(),
+);
+
+/**
+ * The pill: small, on top of everything, on every Space, never taking focus from what the person
+ * does. Its page is `pillHtml`; its Stop link is caught here and goes nowhere.
+ */
+function makePill(html: string, onStop: () => void): { close(): void; shown: Promise<boolean> } {
+  const { workArea } = screen.getPrimaryDisplay();
+  const pill = new BrowserWindow({
+    ...PILL_WINDOW,
+    x: workArea.x + Math.round((workArea.width - PILL_WINDOW.width) / 2),
+    y: workArea.y + 12,
+  });
+  pill.setAlwaysOnTop(true, "screen-saver");
+  pill.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  pill.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  pill.webContents.on("will-navigate", (event, url) => {
+    event.preventDefault();
+    if (url === PILL_STOP) onStop();
+  });
+  // It shows once its page has painted, a moment after it is made: the bot's input waits for it.
+  const shown = new Promise<boolean>((resolve) => {
+    pill.once("ready-to-show", () => {
+      pill.showInactive();
+      resolve(true);
+    });
+    pill.once("closed", () => resolve(false));
+  });
+  void pill.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  return {
+    shown,
+    close: () => {
+      if (pill.isDestroyed()) return;
+      // It fades from here, as it came, then goes; under reduced motion it just goes.
+      const steps = systemPreferences.getAnimationSettings().prefersReducedMotion ? [] : PILL_FADE;
+      let step = 0;
+      const fade = () => {
+        if (pill.isDestroyed()) return;
+        if (step === steps.length) return pill.destroy();
+        pill.setOpacity(steps[step++]!);
+        setTimeout(fade, 35);
+      };
+      fade();
+    },
+  };
+}
+
 let window: BrowserWindow | null = null;
 /** The programs setup started, ended by PID when the app quits. */
 const programs = new ProgramRunner();
 let closeSetup: () => Promise<void> = async () => {};
+/** The programs an install started, each in its own process group, ended and waited for when the app quits. */
+const installPrograms = new InstallRunner();
+/** Aborted when the app quits: an install downloads nothing more and starts no further step. */
+const installStop = new AbortController();
+/** How long the quit waits for setting OpenClaw up, its downloads and its programs to end. */
+const INSTALL_QUIT_WAIT_MS = 5_000;
+/** The setup controller's own close, once it exists: nothing new starts and its operation is waited for. */
+let closeController: () => Promise<void> = async () => {};
+/** Set once the IPC handlers are in place, so a window can be opened for a link. */
+let started = false;
+/**
+ * Set as the app begins to quit, and kept: every quit ends the app once setup has ended its
+ * programs, so from then on no link is taken in and no window opens or comes forward.
+ */
+let quitting = false;
 
-/** Whether a command-line switch was given, to Chromium or to the app. */
-function hasSwitch(name: string): boolean {
+// A link waits here until the window takes it; the window is told one is waiting.
+const links = new LinkInbox(() => {
+  if (window && !window.isDestroyed()) window.webContents.send("clawtrate:link");
+});
+
+/**
+ * The one page the window loads, and the address it is checked against: the dev server's when
+ * one is named, else the renderer's index.html as a file URL, a literal `%` in its path escaped.
+ */
+const APP_PAGE = DEV_SERVER || pathToFileURL(join(RENDERER_DIR, "index.html")).href;
+
+/** A document's address: the URL in full without its fragment, or null when it isn't a URL. */
+function documentUrl(raw: string): string | null {
+  const url = URL.parse(raw);
+  if (url === null) return null;
+  url.hash = "";
+  return url.href;
+}
+
+/** The app's page as a document; null for a dev server address that isn't a URL, which no page is. */
+const APP_DOCUMENT = documentUrl(APP_PAGE);
+
+/**
+ * The app's page as the window's top frame last committed it, a navigation to a new document;
+ * null once that frame committed anything else. A navigation within a document commits nothing,
+ * so a page that changes its own address does not become the app's page.
+ */
+let committedPage: { contents: WebContents; frame: WebFrameMain } | null = null;
+/** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
+let pageCommits = 0;
+
+/** Follow what a web contents' top frame commits, for `fromAppPage`. */
+function trackPage(contents: WebContents): void {
+  contents.on("did-navigate", (_event, url) => {
+    pageCommits += 1;
+    if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
+      committedPage = { contents, frame: contents.mainFrame };
+    else if (committedPage?.contents === contents) committedPage = null;
+  });
+}
+
+/**
+ * Whether a call comes from the app's page as the window shows it now: the live window's own
+ * contents, their current top frame, the document that frame committed as the app's page, and
+ * that document still at its own address, a fragment aside. Anything else is refused.
+ */
+function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">): boolean {
+  if (!window || window.isDestroyed() || event.sender !== window.webContents) return false;
+  const frame = event.senderFrame;
   return (
-    app.commandLine?.hasSwitch(name) === true ||
-    process.argv.some((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`))
+    frame !== null &&
+    !frame.detached &&
+    frame === window.webContents.mainFrame &&
+    committedPage?.contents === window.webContents &&
+    committedPage.frame === frame &&
+    documentUrl(frame.url) === APP_DOCUMENT
   );
+}
+
+/**
+ * Whether the app's page that made this call is still that page: `fromAppPage`, and no document
+ * committed since. Asked when a credential command arrives, at the moment each of its requests
+ * leaves, and before its answer goes back.
+ */
+function stillAppPage(event: IpcMainInvokeEvent): () => boolean {
+  const commits = pageCommits;
+  return () => pageCommits === commits && fromAppPage(event);
+}
+
+/**
+ * The launch's own arguments, for a relaunch: its switches and, in development, the app's path.
+ * Never the link it was given, nor anything Windows split off it: all of that follows the first `--`.
+ */
+function relaunchArgs(): string[] {
+  const end = process.argv.indexOf("--");
+  return process.argv.slice(1, end === -1 ? undefined : end);
+}
+
+/** Whether a command-line switch was given, to Chromium or to the app, before any `--`. */
+function hasSwitch(name: string): boolean {
+  return app.commandLine?.hasSwitch(name) === true || givesSwitch(process.argv, name);
 }
 
 /** A switch's value, given to Chromium or to the app; empty when it has none. */
@@ -155,6 +384,23 @@ const KEYCHAIN_CHECK = keychainCheckName(
 );
 if (KEYCHAIN_CHECK) app.setName(KEYCHAIN_CHECK);
 
+/** Run a fixed system tool with a deadline. The caller uses only its label or exit status. */
+function launchAgentTool(program: "/usr/bin/plutil" | "/bin/launchctl", args: string[]) {
+  return new Promise<string | null>((resolve) => {
+    execFile(
+      program,
+      args,
+      { timeout: 5_000, killSignal: "SIGKILL", maxBuffer: 8192 },
+      (error, stdout) => resolve(error ? null : stdout.trim()),
+    );
+  });
+}
+
+const macLaunchd: Launchd = {
+  labelAt: (plist) => launchAgentTool("/usr/bin/plutil", ["-extract", "Label", "raw", plist]),
+  run: async (args) => ((await launchAgentTool("/bin/launchctl", args)) === null ? 1 : 0),
+};
+
 /**
  * Local connect (docs/design/setup-effortless.md §3): a person's packaged Mac app only, with its
  * Keychain, its native helper in Contents/Helpers and the account's own home. Off in every other
@@ -171,9 +417,57 @@ const LOCAL_CONNECT =
           // packaging/config.ts `LOCAL_GATEWAY_HELPER`, built and signed with the app.
           helper: join(process.resourcesPath, "..", "Helpers", "ClawtrateLocalGateway"),
           platform: process.platform,
+          launchd: macLaunchd,
         },
       )
     : null;
+
+/** The empty folder the app owns that Claude Code's two questions run in (#1657). */
+const CLAUDE_CODE_FOLDER = join(app.getPath("userData"), "claude-code-check");
+/** Claude Code's own runner, which runs its two questions there and nothing else. */
+const claudePrograms = claudeCodeQuestions(CLAUDE_CODE_FOLDER, LOCAL_CONNECT?.home ?? "");
+/**
+ * Claude Code on this Mac (#1657): asked only where local connect is on, the person's packaged Mac
+ * app, through its own runner; every other launch has no check, and answers `unavailable`.
+ */
+// Found by any look: Set up's start records listed before it began go (#1657), and a failed
+// cleanup changes nothing of what the look found. No lock is let go by it.
+const claudeFind = LOCAL_CONNECT
+  ? () =>
+      lookThenClean(claudeSetUps, claudeInstallRecord, () =>
+        findClaudeCode({
+          home: LOCAL_CONNECT.home,
+          folder: CLAUDE_CODE_FOLDER,
+          run: claudePrograms.run,
+          runnable: runnableFile,
+          lang: process.env.LANG,
+        }),
+      )()
+  : null;
+/** Every look at Claude Code, one at a time: the page's, a move's, and Sign in's (#1657). */
+const claudeLooks = new ClaudeCodeLooks();
+const claudeCode = claudeFind
+  ? (still: () => boolean) => claudeLooks.run(claudeFind, still).then((found) => found.check)
+  : null;
+/** Sign in to Claude Code: one at a time across every window, started apart from the questions. */
+const claudeSignIns = new ClaudeCodeSignIns();
+const startClaudeSignIn = claudeCodeSignInStarter(CLAUDE_CODE_FOLDER, LOCAL_CONNECT?.home ?? "");
+/**
+ * Set up installs Claude Code (#1657): one install for the whole app, its attempts' folders in the
+ * app's own data, under the lock every copy of the app shares, with its start record beside it.
+ */
+const claudeSetUps = new ClaudeCodeSetUps();
+const CLAUDE_CODE_INSTALLS = join(app.getPath("userData"), "claude-code-install");
+const claudeInstallLock = installLockFile(LOCAL_CONNECT?.home ?? "");
+/** The start record beside that lock: one for every copy, whatever its own data folder. */
+const claudeInstallRecord = sharedStartRecord(claudeInstallLock);
+/** Prepares an attempt and starts only that one, with its own command and environment. */
+const claudeInstaller = claudeCodeInstaller({
+  lockFile: claudeInstallLock,
+  root: CLAUDE_CODE_INSTALLS,
+  home: LOCAL_CONNECT?.home ?? "",
+  lang: process.env.LANG ?? "en_US.UTF-8",
+});
 
 /**
  * The checkout whose run records prove a sandbox's run: this development
@@ -227,21 +521,43 @@ function setupOpener(): {
   };
 }
 
+/**
+ * A new installer for each attempt (docs/design/setup.md §10), offered only where local
+ * connect is on: a person's packaged Mac app that nothing automates. Every development build
+ * and automated run gets none: it never downloads or runs OpenClaw's installer.
+ */
+function setupInstaller(): (() => Installer) | null {
+  if (SETUP.kind !== "production" || !LOCAL_CONNECT || process.platform !== "darwin") return null;
+  const target = installTarget(process.platform, process.arch, false);
+  const home = LOCAL_CONNECT.home;
+  if (!target || !installSupported(home, app.getPath("userData"))) return null;
+  return () =>
+    new Installer({
+      place: computerPlace({
+        home,
+        appData: app.getPath("userData"),
+        platform: "darwin",
+        target,
+        env: process.env,
+      }),
+      pins: PINS,
+      run: (request, check, lock, unwatched, keeperFirst) =>
+        installPrograms.run(request, check, lock, unwatched, keeperFirst),
+      watched: true,
+      keepersLetGo: () => installPrograms.keepersLetGo(),
+      signal: installStop.signal,
+      trashSetup: (path) => shell.trashItem(path),
+      programsLeft: () => installPrograms.stillRunning(),
+      personsApp: true,
+      accountHome: home,
+      macOSVersion: process.getSystemVersion(),
+      log: (line) => console.log(line),
+    });
+}
+
 /** The host's own confirmation (docs/design/setup.md §2): a native dialog, never the page. */
-async function confirmNatively(confirmation: {
-  message: string;
-  detail: string;
-  confirm: string;
-}): Promise<boolean> {
-  const options = {
-    type: "question" as const,
-    message: confirmation.message,
-    detail: confirmation.detail,
-    buttons: [confirmation.confirm, "Cancel"],
-    defaultId: 0,
-    cancelId: 1,
-    noLink: true,
-  };
+async function confirmNatively(confirmation: Confirmation): Promise<boolean> {
+  const options = messageBoxOptions(confirmation);
   const owner = window && !window.isDestroyed() ? window : null;
   const answer = owner
     ? await dialog.showMessageBox(owner, options)
@@ -282,8 +598,7 @@ function createWindow(): BrowserWindow {
     if (!process.env.CLAWTRATE_SCREENSHOT) win.show();
   });
 
-  if (DEV_SERVER) void win.loadURL(DEV_SERVER);
-  else void win.loadFile(join(RENDERER_DIR, "index.html"));
+  void win.loadURL(APP_PAGE);
   return win;
 }
 
@@ -308,7 +623,8 @@ async function captureAndQuit(win: BrowserWindow, path: string): Promise<void> {
 
 /**
  * Every web contents, the window's and any other: no new windows (links from
- * transcripts open in the system browser), no navigation, no webviews.
+ * transcripts open in the system browser), no navigation, no webviews. What its
+ * top frame commits is followed, for the links it may take (`fromAppPage`).
  */
 app.on("web-contents-created", (_event, contents) => {
   contents.setWindowOpenHandler(({ url }) => {
@@ -317,12 +633,14 @@ app.on("web-contents-created", (_event, contents) => {
   });
   contents.on("will-navigate", (event) => event.preventDefault());
   contents.on("will-attach-webview", (event) => event.preventDefault());
+  trackPage(contents);
 });
 
 /**
  * Nothing but the app's own files is loaded. The one exception is a bot's
  * picture, an https image the gateway names (the page's policy allows it as
- * `img-src https:`). The renderer is granted no permissions except writing
+ * `img-src https:`). Nothing at all is loaded for a frame or from inside one:
+ * the only frames are a bot's pages. The renderer is granted no permissions except writing
  * text to the clipboard for the copy buttons.
  */
 function lockDownSession(): void {
@@ -340,7 +658,9 @@ function lockDownSession(): void {
       details.url.startsWith("devtools:") ||
       details.url.startsWith("data:") ||
       (details.resourceType === "image" && details.url.startsWith("https://"));
-    callback({ cancel: !allowed });
+    // A bot's page in its frame reaches nothing, whatever the address (`framed.ts`).
+    const framed = !details.url.startsWith("devtools:") && fromFramedPage(details);
+    callback({ cancel: !allowed || framed });
   });
   const allowedPermission = (permission: string) => permission === "clipboard-sanitized-write";
   ses.setPermissionRequestHandler((_contents, permission, grant) =>
@@ -416,6 +736,7 @@ async function main(): Promise<void> {
     runtime = await startHostRuntime({
       kind: "desktop",
       displayName: "Clawtrate Desktop",
+      packaged: app.isPackaged,
       dataDir: privateDataDir(),
       // This device's credentials in the Keychain: a person's app on macOS, or a launch check's.
       ...(usesSecureStorage(
@@ -432,7 +753,18 @@ async function main(): Promise<void> {
       devGateway: STARTUP.devGateway,
       recheckDevGateway: () => readDevConnection(REPO_ROOT, { instance: devInstance }),
       autoConnectDev: STARTUP.autoConnectDev,
+      // A development build never uses T3 Code's own port here, whoever typed it.
+      devBuild: !app.isPackaged,
+      // A gateway on another computer: the browser's return to its sign-in is caught here.
+      catchT3Return,
+      // T3 Code's usual address only in the packaged app; a development build, only its instance's stand-in.
+      t3CodeAddress: app.isPackaged
+        ? T3_USUAL_ADDRESS
+        : STARTUP.devGateway
+          ? devT3CodeAddress(REPO_ROOT, devInstance)
+          : undefined,
       resume: STARTUP.resume,
+      ...(thisMacHost ? { thisMac: thisMacHost } : {}),
       // A gateway set up through local connect reopens only on sockets proved the same way.
       ...(LOCAL_CONNECT
         ? {
@@ -464,7 +796,7 @@ async function main(): Promise<void> {
       try {
         const dir = privateDataDir();
         await keepAside(recover === "settings" ? join(dir, STATE_FILE) : dir, new Date());
-        app.relaunch();
+        app.relaunch({ args: relaunchArgs() });
         app.exit(0);
       } catch {
         dialog.showErrorBox(
@@ -503,14 +835,26 @@ async function main(): Promise<void> {
   );
   ipcMain.handle("clawtrate:update:track", (_event, track: unknown) => updates.chooseTrack(track));
   ipcMain.handle("clawtrate:update:download", (_event, id: unknown) => updates.download(id));
+  ipcMain.handle("clawtrate:update:background", (_event, on: unknown) =>
+    updates.setBackgroundDownload(on),
+  );
+  // At launch and every hour, by itself: nothing downloads unless background downloads are on.
+  updates.checkHourly();
   // Setup on this computer. A development build and every automated run look only in a sandbox.
   const opener = setupOpener();
   closeSetup = opener.close;
+  const offered = setupInstaller();
+  // A Mac too old for setup gets no installer, and the card says why (#1156).
+  const macOSTooOld = offered !== null && !macOSSetsUp(process.getSystemVersion());
+  const installer = macOSTooOld ? null : offered;
   const setup = new SetupController({
     client,
+    installer,
     open: opener.open,
     stopPrograms: () => programs.stopAll(),
     confirm: confirmNatively,
+    // A pasted setup code only where it can pair this device: its token kept in secure storage.
+    ...(runtime.takesSetupCodes === true ? { codeSocket } : {}),
     log: (line) => console.log(line),
     // The settings reader's parse worker is an entry of the main bundle (electron.vite.config.ts).
     ...(LOCAL_CONNECT
@@ -518,12 +862,23 @@ async function main(): Promise<void> {
           localConnect: {
             ...LOCAL_CONNECT,
             worker: new URL("./settings-parse.js", import.meta.url),
+            log: (line) => console.log(line),
           },
         }
       : {}),
   });
   policy.setup = setup;
-  info.setup = { look: true, pair: true, platform: process.platform, local: !!LOCAL_CONNECT };
+  closeController = () => setup.close();
+  info.setup = {
+    look: true,
+    pair: true,
+    platform: process.platform,
+    local: !!LOCAL_CONNECT,
+    install: installer !== null,
+    ...(macOSTooOld ? { macOSTooOld } : {}),
+    code: runtime.takesSetupCodes === true,
+    phone: true,
+  };
   // With local connect, the look only reads files and proves a socket, so it runs before the
   // person is asked anything: a gateway found here is offered on the first screen.
   if (LOCAL_CONNECT && client.state.connection.gatewayUrl === null) void setup.lookAtStart();
@@ -532,6 +887,8 @@ async function main(): Promise<void> {
     info,
     state: client.state,
   }));
+  // The moves onto Claude Code this host made, for their Undo (#1657).
+  const claudeCodeMoves = new ClaudeCodeMoves();
   // One bridge session per window, so a closed window releases its transcripts.
   const sessions = new Map<number, BridgeSession>();
   ipcMain.handle("clawtrate:command", async (event, raw: unknown) => {
@@ -546,8 +903,55 @@ async function main(): Promise<void> {
       });
       session = created;
     }
+    const command = parseBridgeCommand(raw);
+    // A phone code is a credential: only the app's own page asks for one, follows it or removes
+    // the device it let in, only while that page is still there, and every outcome is a value
+    // with a kind, never a rejection (F-506).
+    if (isPhoneCommand(command))
+      return answerPhoneCommand(command, { client, setup }, stillAppPage(event));
+    // A pasted setup code is a credential too: the same guard, and only kinds come back (F-508).
+    if (isSetupCodeCommand(command))
+      return answerSetupCodeCommand(command, setup, stillAppPage(event));
+    // Claude Code on this Mac (#1657): asked, and a bot moved onto it or back, only here, only for
+    // the app's own page and a gateway on this Mac; the moves kept here, for Undo.
+    if (isClaudeCodeCommand(command))
+      return answerClaudeCodeCommand(
+        command,
+        { check: claudeCode, client, moves: claudeCodeMoves },
+        stillAppPage(event),
+      );
+    // Sign in to Claude Code (#1657): the same guard; the page sends only its stamp.
+    if (isClaudeCodeSignInCommand(command))
+      return answerClaudeCodeSignIn(
+        command,
+        claudeSignIns,
+        {
+          find: claudeFind,
+          looks: claudeLooks,
+          start: startClaudeSignIn,
+          client,
+          watch: (listener) => client.store.subscribe(listener),
+        },
+        stillAppPage(event),
+      );
+    // Set up (#1657): the same guard; the page sends only its stamp, and the install outlives it.
+    if (isClaudeCodeSetUpCommand(command))
+      return answerClaudeCodeSetUp(
+        command,
+        claudeSetUps,
+        {
+          find: claudeFind,
+          looks: claudeLooks,
+          client,
+          lockUsable: () => lockUsable(claudeInstallLock),
+          fetch: () => fetchInstaller(),
+          installer: claudeInstaller,
+          record: claudeInstallRecord,
+        },
+        stillAppPage(event),
+      );
     // Only the command's plain-data answer crosses back to the renderer.
-    return session.apply(parseBridgeCommand(raw));
+    return session.apply(command);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
   ipcMain.handle("clawtrate:attach", (_event, raw: unknown) => {
@@ -572,6 +976,31 @@ async function main(): Promise<void> {
     const ticket = saves.hold(event.sender.id, data);
     return saveHeld(saves, ticket, event.sender, safeFileName(file?.name));
   });
+  // A picture of the conversation, opened in the system's default app for its type (#1385):
+  // a PNG the page drew arrives, never a path; only a whole PNG is written, to a file of this
+  // process's making in a folder of the app's own data, and opened. Gone at start and quit;
+  // clearing never throws, so a file still held open elsewhere never stops the app.
+  const pictures = new OpenedPictures(
+    join(app.getPath("userData"), "opened-pictures"),
+    {
+      lstat,
+      mkdir,
+      mkdtemp,
+      realpath,
+      writeFile,
+      rm,
+      lstatSync,
+      unlinkSync,
+      rmSync,
+      readdirSync: (path) => readdirSync(path),
+    },
+    (path) => shell.openPath(path),
+  );
+  app.on("will-quit", () => pictures.clear());
+  ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
+    if (!fromAppPage(event)) throw new Error("not the app's page");
+    return pictures.open(raw);
+  });
   // Unread activity on the dock (macOS, Linux) or the taskbar button (Windows).
   const dot = nativeImage.createFromBitmap(Buffer.from(dotBitmap(16, [10, 110, 92])), {
     width: 16,
@@ -593,49 +1022,177 @@ async function main(): Promise<void> {
       count,
     );
   });
+  // System notifications (docs/design/notifications.md): made here from the engine's state, so
+  // they come with the window closed too. Choosing one brings the window, which takes its task.
+  // Only a person's own packaged app reaches the system: never a development build or a test.
+  const notifications = startNotifications({
+    system: systemNotifierFor(SETUP.kind, () => ({
+      show(text, events) {
+        // No notifications on this system: `show` would do nothing and say nothing.
+        if (!Notification.isSupported()) return null;
+        const shown = new Notification({ title: text.title, body: text.body });
+        shown.on("click", events.chosen);
+        shown.on("show", events.shown);
+        shown.on("failed", events.failed);
+        shown.on("close", events.closed);
+        shown.show();
+        return { close: () => shown.close() };
+      },
+    })),
+    file: notificationFileAt(join(userDir, "notifications.json")),
+    platform: process.platform,
+    focused: () => !!window && !window.isDestroyed() && window.isFocused(),
+    current: () => client.state,
+    now: () => Date.now(),
+    settling: (key) => client.outcomePending(key),
+    setTimer: (run, ms) => setTimeout(run, ms),
+    clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    changed(snapshot) {
+      if (window && !window.isDestroyed())
+        window.webContents.send("clawtrate:notifications:changed", snapshot);
+    },
+    chosen() {
+      if (quitting) return;
+      if (!window) window = createWindow();
+      else bringForward();
+      if (!window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
+    },
+  });
+  // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
+  // Only a state a gateway event made notifies; what a read brought is taken in silently.
+  followEngine(notifications, client);
+  app.on("quit", () => notifications.stop());
+  serveNotifications(notifications, fromAppPage, {
+    handle: (channel, answer) => ipcMain.handle(channel, answer),
+    on: (channel, listen) => void ipcMain.on(channel, listen),
+  });
   batchSnapshots(client.store.subscribe, (state) => {
     // A snapshot can fire after the window closed, during quit for one.
     if (window && !window.isDestroyed()) window.webContents.send("clawtrate:state", state);
   });
 
+  // The app registers no scheme itself. Only the app's page in the current window takes a
+  // waiting link: any other caller gets nothing and leaves the link for it.
+  ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
+
+  started = true;
   window = createWindow();
+  // Pictures opened before go once the window is asked for, so their removal never holds it up.
+  pictures.clear();
   if (process.env.CLAWTRATE_SCREENSHOT)
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) window = createWindow();
+    if (!quitting && !window) window = createWindow();
   });
+  // Back from System Settings, a permission granted there is read again.
+  app.on("did-become-active", () => void runtime?.client.thisMacRefresh());
 }
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin" || process.env.CLAWTRATE_SCREENSHOT) app.quit();
 });
 
+/**
+ * Setting OpenClaw up is closed first, so that no dialog's answer or queued step starts
+ * anything; then its downloads are aborted and every program it started, descendants too, is
+ * ended. The quit waits, within one bound, for the operation and the install's groups, and
+ * every quit asked while it waits is held too.
+ */
+const mayQuit = quitGate(
+  () => {
+    const operation = closeController();
+    installStop.abort();
+    const deadline = new Promise<void>((done) => setTimeout(done, INSTALL_QUIT_WAIT_MS));
+    return Promise.race([
+      Promise.all([operation, installPrograms.close(INSTALL_QUIT_WAIT_MS)]).then(() => {}),
+      deadline,
+    ]);
+  },
+  () => app.quit(),
+);
+
 /** Set once setup's programs and their workers are gone: quitting then goes ahead. */
 let programsEnded = false;
+/** Set once this Mac's node has stopped and let go of what a bot held: quitting then goes ahead. */
+let thisMacClosed = false;
 app.on("before-quit", (event) => {
-  // The programs setup started, and the workers in their groups, end before the app does:
-  // quitting waits for them (killed after their grace), then quits again.
-  if (!programsEnded && programs.running().length + programs.groupsLeft() > 0) {
+  quitting = true;
+  if (!mayQuit(event)) return;
+  // Quitting goes ahead: no question of Claude Code's, and no sign-in, starts from here on (#1657).
+  claudePrograms.stop();
+  void claudeSignIns.stopAndWait();
+  // The programs setup started, Claude Code's questions and its sign-in (#1657), and the workers
+  // in setup's groups, end before the app does: quitting waits for them (killed after their
+  // grace), then quits again.
+  if (
+    !programsEnded &&
+    programs.running().length +
+      programs.groupsLeft() +
+      claudePrograms.left() +
+      claudeSignIns.left() >
+      0
+  ) {
     event.preventDefault();
-    void programs.stopAllAndWait().finally(() => {
+    void Promise.all([
+      programs.stopAllAndWait(),
+      claudePrograms.stopAndWait(),
+      claudeSignIns.stopAndWait(),
+    ]).finally(() => {
       programsEnded = true;
       app.quit();
     });
     return;
   }
+  // The node stops with the app; a key or button a bot held is let go before the app ends.
+  if (!thisMacClosed && runtime?.client.thisMacRan) {
+    event.preventDefault();
+    const bound = new Promise<void>((done) => setTimeout(done, 2_000));
+    void Promise.race([runtime.client.thisMacClose(), bound]).finally(() => {
+      thisMacClosed = true;
+      app.quit();
+    });
+    return;
+  }
   void closeSetup();
+  void claudePrograms.stopAndWait();
   runtime?.client.stop();
 });
 
-// One app per data folder: a second launch focuses the running window and exits.
+/** Bring the window forward, for a second launch or a link. */
+function bringForward(): void {
+  if (!window) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
+/** A link from the system: held for the window, which comes forward, or opens if there is none. */
+function openLink(raw: string): void {
+  links.receive(raw);
+  if (!window && started) window = createWindow();
+  else bringForward();
+}
+
+// One app per data folder: a second launch focuses the running window and exits,
+// handing over the link it was started with, if any. Once the app is quitting, a
+// link or a second launch is let go and nothing comes forward.
 if (app.requestSingleInstanceLock()) {
-  app.on("second-instance", () => {
-    if (!window) return;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
+  // macOS: a link opened while the app runs, or the one that launched it, which
+  // can come before the window exists.
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    if (!quitting) openLink(url);
   });
+  app.on("second-instance", (_event, argv) => {
+    if (quitting) return;
+    const link = linkArgument(argv);
+    if (link === null) bringForward();
+    else openLink(link);
+  });
+  // Windows: the link the app was started with.
+  const launchLink = linkArgument(process.argv);
+  if (launchLink !== null) links.receive(launchLink);
   void main();
 } else {
   app.quit();

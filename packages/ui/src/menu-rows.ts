@@ -1,0 +1,150 @@
+// The composer's "/" and "@" menus as a person sees them (F-071, F-070): what opens one, which
+// rows match what follows its trigger, what a row and its chip show, what a choice leaves in the
+// field, and what a message with a chip sends. Core reads the rows (`composer-menus.ts`); the
+// desktop's composer and the iPhone's both draw them by these rules.
+
+import type { MenuRow } from "@clawtrate/core";
+
+/** The tag each kind of "/" or "@" row carries (F-071, F-070): whose a skill is, in words. */
+export const TAG: Record<MenuRow["kind"], string> = {
+  "your-skill": "Your skill",
+  "team-skill": "Team skill",
+  skill: "Bot skill",
+  command: "Command",
+  bot: "Bot",
+  routine: "Routine",
+  thread: "Task",
+};
+
+/**
+ * What a row and its chip show: a library skill by its slug, since the generated command name it
+ * inserts (`/skill s_tide_tabl_…`) means nothing to a person, and a thread by its title, never its
+ * link; anything else by what it inserts.
+ */
+export const shown = (row: MenuRow) =>
+  row.kind === "your-skill" || row.kind === "team-skill" || row.kind === "thread"
+    ? row.name
+    : row.insert;
+
+/** The words as a message sends them: each chosen chip's text in front, then what was typed. */
+export function sentText(chips: readonly MenuRow[], words: string): string {
+  return [...chips.map((chip) => chip.insert), words.trim()].filter(Boolean).join(" ");
+}
+
+/**
+ * The command a message begins with, whether chosen from "/" (a chip) or typed at the start of
+ * its first line: that line, the words after it, and what kind of command it is, from the "/"
+ * menu's rows when they are known (`unknown` otherwise; `/skill …` is always a skill).
+ */
+export function leadingCommand(
+  chips: readonly MenuRow[],
+  words: string,
+  rows: readonly MenuRow[] | null = null,
+): { line: string; rest: string; kind: MenuRow["kind"] | "unknown" } | null {
+  if (chips.length > 0)
+    return { line: chips.map((chip) => chip.insert).join(" "), rest: words, kind: chips[0]!.kind };
+  const typed = words.trimStart();
+  if (!/^\/\S/.test(typed)) return null;
+  const end = typed.indexOf("\n");
+  const line = (end < 0 ? typed : typed.slice(0, end)).trimEnd();
+  const [first = "", second] = line.split(/\s+/);
+  const named = second === undefined ? first : `${first} ${second}`;
+  const row = rows?.find(
+    (each) =>
+      each.insert === first ||
+      each.insert === named ||
+      each.aliases?.some((alias) => alias === first || alias === named),
+  );
+  return {
+    line,
+    rest: end < 0 ? "" : typed.slice(end + 1),
+    kind: first.toLowerCase() === "/skill" ? "skill" : (row?.kind ?? "unknown"),
+  };
+}
+
+/**
+ * Why this draft's tasks can't go, or null: behind one of the gateway's own commands, chosen from
+ * "/" or typed, which reads only its first line and would drop their links. A skill takes them.
+ */
+export function tasksRefusal(
+  chips: readonly MenuRow[],
+  tasks: number,
+  words = "",
+  rows: readonly MenuRow[] | null = null,
+): string | null {
+  return tasks > 0 && leadingCommand(chips, words, rows)?.kind === "command"
+    ? TASK_COMMAND_REFUSED
+    : null;
+}
+/** Why a gateway command can't go with tasks above the composer. */
+export const TASK_COMMAND_REFUSED =
+  "This command doesn't take tasks. Remove the command or the tasks to send it.";
+
+/** A menu the words before the caret open: its trigger, what follows it, and where it starts. */
+export type MenuAt = { trigger: "/" | "@"; query: string; start: number };
+
+/**
+ * The menu the words before the caret open, or null. "/" opens only at the start of the message,
+ * as a command is written, and only while no skill or command is `chosen`: the gateway runs one
+ * per message, so a second is never offered.
+ */
+export function menuAt(before: string, chosen: boolean): MenuAt | null {
+  const found = /(^|\s)([/@])([^\s/@]*)$/.exec(before);
+  if (!found) return null;
+  const trigger = found[2] as "/" | "@";
+  const start = before.length - found[3]!.length - 1;
+  if (trigger === "/" && (before.slice(0, start).trim() !== "" || chosen)) return null;
+  return { trigger, query: found[3]!, start };
+}
+
+/** The most rows a menu shows at once. */
+export const MAX_SHOWN = 50;
+
+/**
+ * Whether a row matches what was typed after the trigger: by what it shows or inserts. A thread
+ * only by its title: its link holds a session key no one sees.
+ */
+export function matches(row: MenuRow, query: string): boolean {
+  const typed = query.toLowerCase();
+  return (
+    !typed ||
+    row.name.toLowerCase().includes(typed) ||
+    (row.kind !== "thread" && row.insert.toLowerCase().includes(typed))
+  );
+}
+
+/**
+ * The field once `row` is chosen from the menu `at`, the caret at `caret`. A mention stays where
+ * it was typed, as text, the caret after it: the gateway's mentions are people only. A thread
+ * becomes a chip sent after the words (`withThreadLinks`), so the trigger and what follows it
+ * leave them, the caret where they were. A skill or command becomes a chip, so the trigger and
+ * what follows it leave the words.
+ */
+export function chosenText(
+  text: string,
+  at: MenuAt,
+  caret: number,
+  row: MenuRow,
+): { text: string; caret: number | null } {
+  if (row.kind === "bot" || row.kind === "routine") {
+    const inserted = `${row.insert} `;
+    return {
+      // The spaces after it give way to the one it brings; a line break stays.
+      text: text.slice(0, at.start) + inserted + text.slice(caret).replace(/^[^\S\r\n]+/, ""),
+      caret: at.start + inserted.length,
+    };
+  }
+  if (row.kind === "thread")
+    return { text: text.slice(0, at.start) + text.slice(caret), caret: at.start };
+  return { text: (text.slice(0, at.start) + text.slice(caret)).replace(/^\s+/, ""), caret: null };
+}
+
+/** The menus' own words. */
+export const MENU_WORDS = {
+  loading: { "/": "Loading skills and commands…", "@": "Loading bots, routines and tasks…" },
+  label: { "/": "Skills and commands", "@": "Mention a bot, routine or task" },
+  failed: (error: string) => `Couldn't load the list: ${error}`,
+  added: (row: MenuRow) => `${shown(row)} added`,
+  removed: (row: MenuRow) => `${row.name} removed`,
+  remove: (row: MenuRow) => `Remove ${shown(row)}`,
+} as const;

@@ -1,16 +1,13 @@
 import { LIVE_UPDATES_NOT_STARTED, type ClawtrateState, type Transcript } from "@clawtrate/core";
 import { useEffect, useId, useState } from "react";
-import { updatingHere, updatingStripWords } from "./bots/update-words.ts";
+import { ordinaryUpdate, updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { gatewayTitle } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
+import { taskInSync, type SyncPhase } from "./live-flags.ts";
+import { detailText } from "./strip-detail.ts";
 
-/**
- * Where the shell is after a connection problem: "dropped" from the moment the
- * connection is not connected until the gateway's bots and tasks (and the open
- * task) have loaded again, then "synced" for four seconds. Only a drop leads
- * to "Synced"; a first load never does.
- */
-export type SyncPhase = "none" | "dropped" | "synced";
+export { DETAIL_SHOWN_CHARS, detailText } from "./strip-detail.ts";
+export { liveFlags, taskInSync, type SyncPhase } from "./live-flags.ts";
 
 export const SYNCED_FOR_MS = 4000;
 
@@ -38,51 +35,6 @@ export function refreshNoteWords(transcript: Transcript | undefined): string {
     : "Couldn't refresh this conversation. Showing what was loaded before.";
 }
 
-/**
- * The open task's history has loaded since the latest connect. A transcript
- * kept from before the drop still says "ready", so its load time decides.
- */
-export function taskInSync(state: ClawtrateState, taskKey: string | null): boolean {
-  if (!taskKey) return true;
-  const transcript = state.transcripts[taskKey];
-  return (
-    transcript?.status === "ready" &&
-    (transcript.loadedAt ?? 0) >= (state.connection.connectedAt ?? 0)
-  );
-}
-
-/**
- * What the conversation may say about the connection and about the open task's live work.
- * `connected` is the connection alone: only it makes the composer say "Offline", an outgoing
- * message "Sends when reconnected" and the window read as lost. Loads being tried again, or
- * failed, never do (#592). `current` is that the open task's live work on screen is this
- * connection's: the connection is up, the task's live updates were started, and nothing it
- * shows is from before the connection came back. After a drop the task must have loaded again
- * since; otherwise a history it holds must have been loaded since. Until then, and after that
- * reload failed, the run line and the action cards say what was last seen. Bots and tasks don't hold
- * it: they don't change what the open task shows.
- */
-export function liveFlags(
-  state: ClawtrateState,
-  phase: SyncPhase,
-  taskKey: string | null,
-): { connected: boolean; current: boolean } {
-  const connected = state.connection.status === "connected";
-  const transcript = taskKey ? state.transcripts[taskKey] : undefined;
-  if (!connected || transcript?.error === LIVE_UPDATES_NOT_STARTED)
-    return { connected, current: false };
-  if (phase === "dropped") return { connected, current: taskInSync(state, taskKey) };
-  // The phase is the window's: a task opened after the open one synced may hold a history from
-  // before this connection. Until it loads again, its live work is last seen. One not loaded
-  // yet has nothing on screen to call last seen.
-  const loadedAt = transcript?.loadedAt ?? null;
-  const connectedAt = state.connection.connectedAt;
-  return {
-    connected,
-    current: loadedAt === null || connectedAt === null || loadedAt >= connectedAt,
-  };
-}
-
 export function useSyncPhase(state: ClawtrateState, taskKey: string | null): SyncPhase {
   const connected = state.connection.status === "connected";
   const [phase, setPhase] = useState<SyncPhase>(connected ? "none" : "dropped");
@@ -106,7 +58,8 @@ export function useSyncPhase(state: ClawtrateState, taskKey: string | null): Syn
 }
 
 export type Strip = {
-  tone: "warn" | "danger" | "ok" | "off";
+  /** `busy`: OpenClaw updating or restarting as it should, grey with its pulse. */
+  tone: "warn" | "danger" | "ok" | "off" | "busy";
   /** The state. It keeps its place beside the action and shortens only after the explanation. */
   text: string;
   /** The state in fewer words, for the one-pane layout. */
@@ -138,15 +91,21 @@ export function stripFor(
   switch (connection.status) {
     case "reconnecting":
     case "connecting": {
-      // OpenClaw updating on this gateway, as the update engine knows it (#590).
+      // OpenClaw updating on this gateway, as the update engine knows it (#590), or restarting,
+      // as the gateway said (#913).
       const updating = updatingHere(state);
       if (updating) {
         const words = updatingStripWords(updating);
         return {
-          tone: updating.stage === "away" ? "danger" : "warn",
+          tone:
+            updating.stage === "away" || updating.stage === "not-back"
+              ? "danger"
+              : ordinaryUpdate(updating)
+                ? "busy"
+                : "warn",
           text: words.text,
           short: words.short,
-          more: "showing saved messages",
+          more: words.more ?? "showing saved messages",
           action: words.retry ? "retry" : null,
           countdown: false,
         };
@@ -217,22 +176,6 @@ export function stripFor(
  * conversation. It overlays the transcript, so nothing moves when it comes or
  * goes, and it mounts only when needed, so its countdown starts then.
  */
-/** The most of the gateway's message the strip shows. */
-export const DETAIL_SHOWN_CHARS = 600;
-
-/** The gateway's message as plain text: no control characters, spaces collapsed, bounded. */
-export function detailText(detail: string): string {
-  const plain = detail
-    // eslint-disable-next-line no-control-regex -- control characters are what is removed
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-  return plain.length > DETAIL_SHOWN_CHARS
-    ? `${plain.slice(0, DETAIL_SHOWN_CHARS - 1).trimEnd()}…`
-    : plain;
-}
-
 export function StatusStrip({
   strip,
   retryAt,
@@ -289,7 +232,7 @@ export function StatusStrip({
         {detail && (
           <button
             type="button"
-            className="strip-detail-toggle"
+            className="button strip-detail-toggle"
             aria-label="Gateway's message"
             aria-expanded={open}
             aria-controls={detailId}
@@ -300,7 +243,11 @@ export function StatusStrip({
           </button>
         )}
         {strip.action && (
-          <button type="button" onClick={strip.action === "reload" ? onReload : onRetry}>
+          <button
+            type="button"
+            className="button"
+            onClick={strip.action === "reload" ? onReload : onRetry}
+          >
             {strip.action === "retry"
               ? "Retry now"
               : strip.action === "reconnect"

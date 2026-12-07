@@ -1,11 +1,12 @@
 // Edit picture (bots.md section 8): the Work pane's picture opens the same
-// picker New bot has. Save sends the picture to the gateway with
-// `agents.update` and closes once the gateway's bot list shows it. The pane
-// owns the dialog: it opens it for one bot, and closes it when that bot, the
-// connection or admin access goes.
+// picker New bot has. Save sends the picture, with the one the dialog opened on,
+// to the gateway's bots plugin, or without it to the gateway's settings as read
+// when the dialog opened (`bot-picture.ts`), and closes once the gateway's bot
+// list shows it. The pane owns the dialog: it opens it for one bot, and closes it
+// when that bot, the connection or admin access goes.
 
-import type { Bot, GatewayStamp } from "@clawtrate/core";
-import { useLayoutEffect, useRef, useState } from "react";
+import { PICTURE_REFUSED, pictureDigest, type Bot, type GatewayStamp } from "@clawtrate/core";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
 import {
@@ -20,6 +21,33 @@ import { Dialog } from "./Dialog.tsx";
 /** What the foot says when a save did not land. Fixed words: the gateway's own stay in its log. */
 export const PICTURE_NOT_SAVED = "Couldn't save the picture. Your changes are still here.";
 export const PICTURE_NOT_CONFIRMED = "The gateway hasn't confirmed this picture yet.";
+
+const REFUSED: readonly string[] = Object.values(PICTURE_REFUSED);
+
+/** Refusals that pressing again would only meet again: Save stays off until the choice changes. */
+const REPEATS: ReadonlySet<string> = new Set([
+  PICTURE_REFUSED.authority,
+  PICTURE_REFUSED.bot,
+  PICTURE_REFUSED.missing,
+  PICTURE_REFUSED.unavailable,
+  PICTURE_REFUSED["uploads-disabled"],
+  PICTURE_REFUSED["picture-elsewhere"],
+]);
+
+/**
+ * The foot's words for a save that failed: a refusal in the host's own `PICTURE_REFUSED` as it is.
+ * In the desktop app the host's error arrives after Electron's own words ("Error invoking remote
+ * method 'clawtrate:command': PictureSaveRefused: …"), so the refusal is what ends the message
+ * after the host's own error name; any other text that happens to end in a sentence is not one.
+ */
+export function pictureProblem(error: unknown): string {
+  const said = error instanceof Error ? error.message : "";
+  const refusal = REFUSED.find(
+    (words) => said === words || said.endsWith(`PictureSaveRefused: ${words}`),
+  );
+  if (refusal) return refusal;
+  return /needs admin access\.$/.test(said) ? PICTURE_REFUSED.authority : PICTURE_NOT_SAVED;
+}
 
 const same = (a: PictureDraft, b: PictureDraft) =>
   a.upload === b.upload &&
@@ -43,10 +71,24 @@ export function EditPicture({
 }) {
   const bridge = useBridge();
   const [initial] = useState(() => draftOf(bot));
+  // The picture the dialog opened on: the save is refused if the gateway has another by then.
+  const [shown] = useState(() => bot.avatarUrl);
   const [draft, setDraft] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // The choice a refusal that will come again was met on: Save is off until the choice changes.
+  const [stuckOn, setStuckOn] = useState<PictureDraft | null>(null);
+  const stuck = stuckOn !== null && same(draft, stuckOn);
+  const choose = (next: PictureDraft) => {
+    setDraft(next);
+    if (stuckOn !== null && !same(next, stuckOn)) {
+      setStuckOn(null);
+      setProblem(null);
+      // What refused it may have changed since: the next press writes under a fresh read.
+      readSettings();
+    }
+  };
   const previewRef = useRef<HTMLSpanElement>(null);
   // Whether this opening still stands: not once it is closed or replaced, and not without access.
   // Layout effects, so the guard changes as the dialog is committed, before a save can resume.
@@ -69,20 +111,44 @@ export function EditPicture({
     };
   }, []);
   const stands = () => live.current && allowed.current;
+  // The settings a save writes under where the gateway has no bots plugin: read as the dialog
+  // opens, and again after a refusal; null where the plugin saves or the read failed.
+  const reading = useRef<Promise<string | null>>(Promise.resolve(null));
+  const readSettings = () => {
+    reading.current = canSave
+      ? bridge
+          .invoke({
+            type: "readBotPicture",
+            botId: bot.id,
+            stamp: { gatewayId: gateway.current, target },
+          })
+          .then(
+            ({ read }) => read,
+            () => null,
+          )
+      : Promise.resolve(null);
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the dialog opens
+  useEffect(readSettings, []);
   const unchanged = same(draft, initial);
   const save = async () => {
-    if (saving || busy || unchanged || !canSave) return;
+    if (saving || busy || unchanged || stuck || !canSave) return;
     setSaving(true);
     setProblem(null);
+    const tried = draft;
     try {
       const avatar = await pictureFor(draft, previewRef.current?.querySelector("svg"));
       if (!stands()) return;
       if (!avatar) throw new Error("not drawn");
+      const read = await reading.current;
+      if (!stands()) return;
       const { confirmed } = await bridge.invoke({
         type: "setBotPicture",
         botId: bot.id,
         avatar,
+        expected: pictureDigest(shown),
         stamp: { gatewayId: gateway.current, target },
+        read,
       });
       if (!stands()) return;
       if (!confirmed) {
@@ -92,10 +158,13 @@ export function EditPicture({
       }
       onSaved();
       onClose();
-    } catch {
+    } catch (error) {
       if (!stands()) return;
-      setProblem(PICTURE_NOT_SAVED);
+      const words = pictureProblem(error);
+      setProblem(words);
       setSaving(false);
+      if (REPEATS.has(words)) setStuckOn(tried);
+      else readSettings();
     }
   };
   return (
@@ -121,7 +190,7 @@ export function EditPicture({
             label={`${bot.name}'s new picture`}
             previewRef={previewRef}
           />
-          <AvatarPicker draft={draft} onChange={setDraft} onBusy={setBusy} frozen={saving} />
+          <AvatarPicker draft={draft} onChange={choose} onBusy={setBusy} frozen={saving} />
         </div>
         <footer className="b-foot">
           {problem && (
@@ -134,7 +203,7 @@ export function EditPicture({
             className="button"
             data-variant="primary"
             data-size="lg"
-            disabled={saving || busy || unchanged || !canSave}
+            disabled={saving || busy || unchanged || stuck || !canSave}
             onClick={() => void save()}
           >
             {saving ? "Saving…" : "Save"}

@@ -1,22 +1,61 @@
 // The status strip's state and words (docs/design/visual-language.md, section 11),
 // derived from state the shell already has.
 
-import type { ClawtrateState, Transcript } from "@clawtrate/core";
-import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
+import {
+  LIVE_UPDATES_NOT_STARTED,
+  type BridgeCommand,
+  type ClawtrateState,
+  type Transcript,
+} from "@clawtrate/core";
+import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
+import { detailText } from "../../../../packages/ui/src/strip-detail.ts";
+import { SIZE_TOKENS as S } from "../theme/tokens.ts";
+import { CONVERSATION_WORDS } from "./conversation-words.ts";
 
 /**
  * Where the shell is after a connection problem: "dropped" from the moment the
  * connection is not connected until the gateway's bots and tasks (and the open
- * task) have loaded again, then "synced" for four seconds. Only a drop leads
- * to "Synced"; a first load never does.
+ * task) have loaded again.
  */
-export type SyncPhase = "none" | "dropped" | "synced";
+export type SyncPhase = "none" | "dropped";
 
-export const SYNCED_FOR_MS = 4000;
+/**
+ * Whether the chat itself says the open task failed and offers its Try again: always without a
+ * drop, and after one when bots and tasks failed too, since the strip then says that instead
+ * (#592). Otherwise the strip says it, with the one Try again: never both.
+ */
+export function failureInChat(state: ClawtrateState, phase: SyncPhase): boolean {
+  return phase !== "dropped" || state.discovery.status === "error";
+}
 
-/** The open task failed to reload but still shows what was loaded before. */
-export function refreshFailed(transcript: Transcript | undefined): boolean {
-  return transcript?.status === "error" && transcript.items.length > 0;
+/** The chat notes, above what it shows of the open task, that the task failed to reload. */
+export function refreshNoteShown(
+  state: ClawtrateState,
+  phase: SyncPhase,
+  transcript: Transcript | undefined,
+): boolean {
+  return failureInChat(state, phase) && transcript?.status === "error";
+}
+
+/** The note's words: what failed, the task's live updates or its reload. */
+export function refreshNoteWords(transcript: Transcript | undefined): string {
+  return transcript?.error === LIVE_UPDATES_NOT_STARTED
+    ? LIVE_UPDATES_NOT_STARTED
+    : CONVERSATION_WORDS.refreshFailed;
+}
+
+/**
+ * Try again for the open task: the request core offers the desktop. It reads the task again,
+ * subscribing again if it failed, and only while it still failed with the error shown, so a
+ * second press before the retry is seen reads nothing more.
+ */
+export function reloadCommand(
+  key: string,
+  transcript: Transcript | undefined,
+): Extract<BridgeCommand, { type: "reloadSession" }> {
+  return transcript?.status === "error" && transcript.error !== null
+    ? { type: "reloadSession", key, failed: transcript.error }
+    : { type: "reloadSession", key };
 }
 
 /**
@@ -32,14 +71,49 @@ export function taskInSync(state: ClawtrateState, taskKey: string | null): boole
   );
 }
 
+type TaskSync = {
+  target: ClawtrateState["connection"]["target"];
+  connectedAt: number | null;
+  dropped: ReadonlySet<string>;
+};
+
+/** The tasks still catching up, including any chat covered by another screen. */
+export function taskSyncAfter(previous: TaskSync | null, state: ClawtrateState): TaskSync {
+  const { target, connectedAt, status } = state.connection;
+  const sameTarget = previous?.target === target;
+  const before = sameTarget ? previous : null;
+  const dropped =
+    status !== "connected" || (before?.connectedAt != null && before.connectedAt !== connectedAt)
+      ? Object.keys(state.transcripts)
+      : [...(before?.dropped ?? [])];
+  const pending = dropped.filter(
+    (key) =>
+      state.transcripts[key] !== undefined &&
+      (status !== "connected" || state.discovery.status !== "ready" || !taskInSync(state, key)),
+  );
+  if (
+    before &&
+    connectedAt === before.connectedAt &&
+    pending.length === before.dropped.size &&
+    pending.every((key) => before.dropped.has(key))
+  )
+    return before;
+  return { target, connectedAt, dropped: new Set(pending) };
+}
+
 export type Strip = {
-  tone: "warn" | "danger" | "ok" | "off";
+  tone: "warn" | "danger" | "off";
   /** The state. It keeps its place beside the action and shortens only after the explanation. */
   text: string;
   /** The state in fewer words, for the one-pane layout. */
   short?: string;
   /** The explanation after the middle dot; it shortens first. */
   more: string | null;
+  /**
+   * The gateway's own words for the failure, behind the strip's "Gateway's message" disclosure:
+   * never the headline, and never in the strip's own text.
+   */
+  detail?: string | null;
   action: "retry" | "reload" | "reconnect" | null;
   /** Show the host's retry countdown in the text. */
   countdown: boolean;
@@ -62,7 +136,7 @@ export function stripFor(
     case "connecting":
       return {
         tone: "warn",
-        text: "Reconnecting",
+        text: connection.gatewayName ? `Reconnecting to ${connection.gatewayName}` : "Reconnecting",
         more: "showing saved messages",
         action: "retry",
         countdown: true,
@@ -70,8 +144,8 @@ export function stripFor(
     case "error":
       return {
         tone: "danger",
-        text: `Can't reach ${gatewayLabel(connection.gatewayUrl)}`,
-        short: "Can't reach the gateway",
+        text: `Can't reach ${gatewayTitle(connection)}`,
+        ...(!connection.gatewayName && { short: "Can't reach the gateway" }),
         more: connection.error?.message ?? "showing saved messages",
         action: "retry",
         countdown: false,
@@ -79,7 +153,9 @@ export function stripFor(
     case "disconnected":
       return {
         tone: "off",
-        text: "Disconnected",
+        text: connection.gatewayName
+          ? `Disconnected from ${connection.gatewayName}`
+          : "Disconnected",
         more: "showing saved messages",
         action: "reconnect",
         countdown: false,
@@ -95,25 +171,19 @@ export function stripFor(
       text: "Couldn't load bots and tasks",
       short: "Couldn't load bots",
       more: discovery.error,
+      detail: discovery.detail,
       action: "retry",
       countdown: false,
     };
   }
-  if (phase === "dropped") {
-    if (transcript?.status === "error") {
-      return {
-        tone: "danger",
-        text: "Couldn't sync this task",
-        more: null,
-        action: "reload",
-        countdown: false,
-      };
-    }
-    // Back, but bots, tasks or the open task have not loaded again yet.
-    return { tone: "warn", text: "Connected", more: "catching up", action: null, countdown: false };
-  }
-  if (phase === "synced") {
-    return { tone: "ok", text: "Synced", more: null, action: null, countdown: false };
+  if (phase === "dropped" && transcript?.status === "error") {
+    return {
+      tone: "danger",
+      text: "Couldn't sync this task",
+      more: transcript.error === LIVE_UPDATES_NOT_STARTED ? LIVE_UPDATES_NOT_STARTED : null,
+      action: "reload",
+      countdown: false,
+    };
   }
   return null;
 }
@@ -121,8 +191,38 @@ export function stripFor(
 /** The strip's words for its state, with the host's retry countdown when it shows one. */
 export function stripText(strip: Strip, seconds: number | null): string {
   if (!strip.countdown) return strip.text;
-  return seconds ? `Reconnecting in ${seconds}s` : "Reconnecting…";
+  return seconds ? `${strip.text} in ${seconds}s` : `${strip.text}…`;
 }
+
+/**
+ * The gateway's message as the disclosure shows it, or null when there is none to show: every
+ * credential this host holds scrubbed out of the whole message first, so a bound can't cut one
+ * in two and leave part of it, then the desktop's rules (`detailText`).
+ */
+export function stripDetail(strip: Strip, redact: (text: string) => string): string | null {
+  return strip.detail ? detailText(redact(strip.detail)) || null : null;
+}
+
+/** The disclosure's name, as the desktop's: its button and its panel. */
+export const STRIP_DETAIL_LABEL = "Gateway's message";
+
+/** The strip's height at the usual text size (visual-language.md, section 11), in points. */
+export const STRIP_HEIGHT = 34;
+/** The strip's buttons are 26 points tall; each one's touch reaches 44 (`tap-min`). */
+export const STRIP_BUTTON_HEIGHT = 26;
+export const ACTION_SLOP = (S["tap-min"] - STRIP_BUTTON_HEIGHT) / 2;
+/** The disclosure is its chevron alone, as on the desktop's phone layout. */
+export const DETAIL_TOGGLE = { width: 28, height: STRIP_BUTTON_HEIGHT };
+export const DETAIL_TOGGLE_SLOP = {
+  top: ACTION_SLOP,
+  bottom: ACTION_SLOP,
+  left: (S["tap-min"] - DETAIL_TOGGLE.width) / 2,
+  right: (S["tap-min"] - DETAIL_TOGGLE.width) / 2,
+};
+/** Room after the chevron so its touch and the action's don't overlap. */
+export const DETAIL_TOGGLE_CLEAR = DETAIL_TOGGLE_SLOP.right + ACTION_SLOP - S["space-2"];
+/** The open message's most, as a share of the window's height; longer, it scrolls within. */
+export const DETAIL_MAX_SHARE = 0.4;
 
 /** The strip's action, in words. */
 export const STRIP_ACTION_WORDS: Record<NonNullable<Strip["action"]>, string> = {

@@ -3,21 +3,19 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Gateway":
+    - paragraph: Clawtrate 0.1.0
+  - region "Details":
     - button "Close settings"
-    - heading "Gateway" [level=3]
+    - button "Back to Gateway"
+    - heading "Details" [level=3]
     - term: Address
     - definition: ws://127.0.0.1:18789
-    - term: State
-    - definition: Pairing pending
     - term: This device
     - definition: Clawtrate Web · a41c9e02
     - term: Granted scopes
@@ -30,8 +28,6 @@
     - status
     - text: Request 7c41d09e
     - button "Copy request id"
-    - button "Disconnect"
-    - button "Use another gateway"
     - paragraph: 127.0.0.1:18789 keeps this device's pairing while it is disconnected. This device reads. Re-pair to ask for sending, stopping and answering.
   - status
 - navigation "Bots":
@@ -59,14 +55,15 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"

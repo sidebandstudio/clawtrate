@@ -41,16 +41,6 @@ export function privateAddresses(text: string): string[] {
 /** A home-directory path (under /home or /Users) in `text`. */
 const HOME_PATH = /(?<![A-Za-z0-9_.~-])\/(?:home|Users)\/[A-Za-z0-9_.-]+/g;
 
-/**
- * Home-directory paths already in the repository from other work, each a
- * made-up fixture; nothing new may join them.
- */
-const home = (name: string) => ["", "home", name].join("/");
-const KNOWN_HOME_PATHS = new Set([
-  `docs/design/prototype/js/kinds.js: ${home("bot")}`,
-  `tools/dev-gateway/test/instances.test.ts: ${home("x")}`,
-]);
-
 describe("tracked files", () => {
   it("recognizes each private range, and leaves documentation, loopback and unspecified addresses", () => {
     const join4 = (...parts: number[]) => parts.join(".");
@@ -111,7 +101,7 @@ describe("tracked files", () => {
         found.push(`${file}: ${address}`);
       }
       for (const match of text.matchAll(HOME_PATH)) {
-        if (!KNOWN_HOME_PATHS.has(`${file}: ${match[0]}`)) found.push(`${file}: ${match[0]}`);
+        found.push(`${file}: ${match[0]}`);
       }
     }
     expect(found).toEqual([]);

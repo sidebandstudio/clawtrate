@@ -1,0 +1,76 @@
+import type { WindowShape } from "./panes.ts";
+import type { ChatMenu, ChatMenuChoice } from "./chat-menu.ts";
+
+export type BarItem = {
+  id: string;
+  symbol: string;
+  title: string;
+  label?: string;
+  hint?: string;
+  group: "leading" | "pinned" | "trailing";
+  quiet?: boolean;
+  enabled: boolean;
+  menu?: ChatMenu;
+};
+
+type BarButton = BarItem & { press: () => void };
+type BarMenu = BarItem & { menu: ChatMenu; choose: (choice: ChatMenuChoice) => void };
+export type BarAction = BarButton | BarMenu;
+
+export function barAction(
+  id: string,
+  symbol: string,
+  title: string,
+  group: BarItem["group"],
+  press: () => void,
+  options: Pick<BarItem, "label" | "hint"> = {},
+): BarButton {
+  return { id, symbol, title, group, enabled: true, press, ...options };
+}
+
+export function barBack(title: string, press: () => void, id = "back"): BarButton {
+  return barAction(id, "chevron.backward", title, "leading", press);
+}
+
+export function chatBarActions(
+  back: string,
+  onBack: () => void,
+  title: string,
+  menu: ChatMenu,
+  choose: (choice: ChatMenuChoice) => void,
+): [BarButton, BarMenu] {
+  return [
+    { ...barBack(back, onBack), quiet: true },
+    {
+      id: "chat-more",
+      symbol: "ellipsis",
+      title,
+      group: "leading",
+      quiet: true,
+      enabled: menu.rows.length > 0,
+      menu,
+      choose,
+    },
+  ];
+}
+
+export const TASK_INFO_HINT = "Opens task info";
+
+export function barTaskInfo(
+  botName: string,
+  redact: (text: string) => string,
+  press: () => void,
+): BarButton {
+  return barAction("title-pill", "info.circle", "Task info", "trailing", press, {
+    label: redact(botName),
+    hint: TASK_INFO_HINT,
+  });
+}
+
+export function barHoldsItems(shape: WindowShape | null, active: boolean): boolean {
+  return (
+    active &&
+    shape?.nativeBar === true &&
+    (shape.verticalBarEdge === "left" || shape?.verticalBarEdge === "right")
+  );
+}

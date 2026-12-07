@@ -763,8 +763,11 @@ describe.skipIf(!BIN || !mac)(
         const refused = await refusedThrough(gateway, port, token);
         // It can't hold the profile's lock open, so (f) refuses it before its program is opened.
         expect(refused[0]).toBe("lock");
-        expect(proxy.accepted()).toBeGreaterThanOrEqual(2);
-        expect(proxy.bytes()).toBe(0);
+        // Its own totals once every socket it accepted has closed: its lines as it goes can
+        // still be in the pipe here, a late accept and a late byte alike.
+        const totals = await proxy.finish();
+        expect(totals.accepted).toBeGreaterThanOrEqual(2);
+        expect(totals.bytes).toBe(0);
       } finally {
         await proxy.stop();
       }
@@ -784,7 +787,7 @@ describe.skipIf(!BIN || !mac)(
         const refused = await refusedThrough(gateway, port, token);
         // It can't hold the profile's lock open, so (f) refuses it before its program is opened.
         expect(refused[0]).toBe("lock");
-        expect(proxy.bytes()).toBe(0);
+        expect((await proxy.finish()).bytes).toBe(0);
       } finally {
         await proxy.stop();
       }
@@ -798,9 +801,23 @@ describe.skipIf(!BIN || !mac)(
         const refused = await refusedThrough(gateway, Number(port), token);
         // Its descriptors are invisible to this account, so no holder of this account is found.
         expect(refused[0]).toBe("holder");
-        const lines = readFileSync(log!, "utf8").split("\n");
-        expect(lines).toContain("accepted");
-        expect(lines.some((line) => line.startsWith("bytes "))).toBe(false);
+        // Its own totals once every socket it accepted has closed: a byte it hadn't read yet, or a
+        // connection still waiting to be accepted, is counted there and may not be in its log yet.
+        writeFileSync(`${log}.finish`, "");
+        // The whole line, to its newline: a line still being written could end inside a number.
+        const done = () => /^done (\d+) (\d+) (\d+)\n/m.exec(readFileSync(log!, "utf8"));
+        // It looks for that file every 0.1 s; 20 s, what the stand-in proxy gets, is for a loaded runner.
+        const started = performance.now();
+        while (!done()) {
+          if (performance.now() - started > 20_000)
+            throw new Error("the listener logged no totals");
+          await sleep(100);
+        }
+        const [, accepted, bytes, unread] = done()!;
+        expect(Number(accepted)).toBeGreaterThanOrEqual(1);
+        expect(Number(bytes)).toBe(0);
+        // A connection that failed before its end may have been sent bytes that were never read.
+        expect(Number(unread)).toBe(0);
       },
     );
 
@@ -857,7 +874,7 @@ describe.skipIf(!BIN || !mac)(
         try {
           const refused = await refusedThrough(gateway, port, token);
           expect(refused[0], why).toBe(why);
-          expect(impostor.bytes()).toBe(0);
+          expect((await impostor.finish()).bytes).toBe(0);
         } finally {
           await impostor.stop();
         }
@@ -872,7 +889,7 @@ describe.skipIf(!BIN || !mac)(
         const refused = await refusedThrough(gateway, gateway.port, token);
         // The stopped gateway's lock is gone, or names a process that no longer holds it.
         expect(["lock", "module"]).toContain(refused[0]);
-        expect(holder.bytes()).toBe(0);
+        expect((await holder.finish()).bytes).toBe(0);
       } finally {
         await holder.stop();
       }

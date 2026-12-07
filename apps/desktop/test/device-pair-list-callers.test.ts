@@ -53,10 +53,23 @@ function senders(dir: string, tops: string[]): Record<string, number> {
 }
 
 /**
+ * Any way a string can spell the name: each character as itself or as an escape (`\x2e`, `\u002e`,
+ * `\u{2e}`, `\56`, `\.`), with line continuations between them. A file without a match has no
+ * string whose value is the name, so it needs no parse. Parsing every file was the scan's cost.
+ */
+const ESCAPE = /\\(?:u\{[0-9a-f]+\}|u[0-9a-f]{4}|x[0-9a-f]{2}|[0-7]{1,3}|.)/.source;
+const CONTINUATIONS = /(?:\\(?:\r\n|[\r\n\u2028\u2029]))*/.source;
+const SPELLED = new RegExp(
+  [..."device.pair.list"].map((c) => `(?:${c === "." ? "\\." : c}|${ESCAPE})`).join(CONTINUATIONS),
+  "i",
+);
+
+/**
  * The method's name as a string in `text`, wherever it is: a send passes it straight or through a
  * variable or a constant, and either needs the string. A comment's mention isn't one.
  */
 function named(file: string, text: string): number {
+  if (!SPELLED.test(text)) return 0;
   let count = 0;
   const visit = (node: ts.Node): void => {
     if (ts.isStringLiteralLike(node) && node.text === "device.pair.list") count += 1;
@@ -117,6 +130,30 @@ describe("device.pair.list's sender", () => {
         ].join("\n"),
       );
       expect(senders(dir, ["packages"])).toEqual({ "packages/lib/src/reads.ts": 1 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("is found when the method's name is spelled with escapes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pair-list-senders-"));
+    try {
+      const spellings = [
+        String.raw`"device\x2epair.list"`,
+        String.raw`"\u{64}evice\u002Epair.lis\164"`,
+        String.raw`'device\.pair\.list'`,
+        "`device.pair.\\\nlist`",
+      ];
+      mkdirSync(join(dir, "packages/lib/src"), { recursive: true });
+      spellings.forEach((spelling, i) =>
+        writeFileSync(
+          join(dir, `packages/lib/src/read${i}.ts`),
+          `export const read = (ctx) => ctx.request(${spelling}, {});\n`,
+        ),
+      );
+      expect(senders(dir, ["packages"])).toEqual(
+        Object.fromEntries(spellings.map((_, i) => [`packages/lib/src/read${i}.ts`, 1])),
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

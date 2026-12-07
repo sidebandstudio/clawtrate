@@ -8,14 +8,18 @@
 //
 // With CLAWTRATE_ACCOUNT_SHOTS=<folder outside the repository>, it also saves
 // screenshots of what it checked there, at 1440 and 390 px in both themes.
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { choiceFromPicture } from "../packages/core/src/avatar.ts";
+import { runTag } from "../packages/core/src/bot-names.ts";
+import { createBridgeSession } from "../packages/core/src/bridge.ts";
+import { ClawtrateClient } from "../packages/core/src/client.ts";
+import { createNodeHost } from "../packages/core/src/node/index.ts";
 import { ACCOUNT_CLIENTS, SIGNIN_CHOICES } from "../tools/dev-gateway/src/account-checks.ts";
-import { openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
+import { openInstance, openOperator, readDevConnection } from "../tools/dev-gateway/src/cli.ts";
 import { TERMINAL_CHAT_STATES, type OperatorSession } from "../tools/dev-gateway/src/operator.ts";
 import { ACCOUNTS, test } from "./accounts-instance.ts";
 import { devGateway, listInstances, startHost, stopChild } from "./global-setup.ts";
@@ -53,6 +57,59 @@ async function view(bot: string, provider: string) {
     }>;
   }>("models.authStatus", { agentId: bot, refresh: true });
   return status.providers?.find((each) => each.provider === provider);
+}
+
+/**
+ * The timing of #1008's two sightings, on purpose: refreshing status reads of bots other than
+ * main, as an accounts load sends them, kept out back to back until the gateway refuses one as
+ * superseded (an account was saved under it), then no more. `stop()` ends them and says how many
+ * were refused so. The gateway doesn't refuse every time a save lands under a read, so a run
+ * says which it met; what the sheet shows is checked against the host's result either way.
+ */
+function readsUnderTheSave(bots: string[]) {
+  let refused = 0;
+  let stopped = false;
+  const loops = bots.map(async (bot) => {
+    while (!stopped && refused === 0) {
+      await admin.request("models.authStatus", { agentId: bot, refresh: true }).catch((error) => {
+        if (/superseded/.test(String(error))) refused += 1;
+      });
+    }
+  });
+  return {
+    stop: async () => {
+      stopped = true;
+      await Promise.all(loops);
+      return refused;
+    },
+  };
+}
+
+/** Where the last sign-in the host published a result for landed, as the host said (#1008). */
+function lastLanded(): string | null {
+  for (let n = frames.length - 1; n >= 0; n -= 1) {
+    if (!frames[n]!.includes('"landed"')) continue;
+    const state = (JSON.parse(frames[n]!) as { state?: Json }).state;
+    const signIn = (state?.accounts as Json | undefined)?.signIn as Json | null | undefined;
+    const result = signIn?.result as Json | null | undefined;
+    if (result) return (result.landed as string | null) ?? null;
+  }
+  return null;
+}
+
+/**
+ * The line that says where it landed, as the host's result has it: none when the other bot's
+ * read was refused to the end (`unknown`), else `expected`. Says which, for the run's record.
+ */
+async function landedSaid(settings: ReturnType<typeof dialog>, refused: number, expected: RegExp) {
+  const landed = lastLanded();
+  test.info().annotations.push({
+    type: "#1008",
+    description: `reads refused under the save: ${refused}; landed: ${landed}`,
+  });
+  if (landed === "unknown") await expect(settings.getByTestId("landed")).toHaveCount(0);
+  else await expect(settings.getByTestId("landed")).toHaveText(expected);
+  return landed;
 }
 
 async function scripted<T = Json>(path: string, body?: unknown): Promise<T> {
@@ -179,6 +236,7 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
 
 test.afterAll(async () => {
   await admin?.close();
+  await page?.context().close();
   if (host) {
     await stopChild(host.child);
     rmSync(host.data, { recursive: true, force: true });
@@ -195,6 +253,7 @@ test("F-034 F-472: New bot asks for admin access, then creates a bot on the seco
   await create.getByRole("radio", { name: "Shellfolk" }).click();
   await create.getByRole("radio", { name: "Turret" }).click();
   await create.getByRole("radio", { name: "Sky" }).click();
+  await create.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await create.getByRole("button", { name: "Next" }).click();
   const account = dialog("Account");
   await expect(account.getByText("Choose the account Second runs on.")).toBeVisible();
@@ -247,7 +306,17 @@ test("F-034 F-472: New bot asks for admin access, then creates a bot on the seco
   expect(requests.every((each) => each.account === "acme:home")).toBe(true);
 });
 
-test("F-037: Edit picture saves a new creature on the gateway with agents.update, and it reads back", async () => {
+test("F-037: Edit picture saves a new creature in the bot's settings only, its IDENTITY.md byte for byte as it was, and it reads back", async () => {
+  // The bot keeps an IDENTITY.md written its own way: a name of its own, CRLF and a byte-order mark.
+  await admin.request("agents.files.set", {
+    agentId: "second",
+    name: "IDENTITY.md",
+    content:
+      "\ufeff# IDENTITY.md - Who Am I?\r\n\r\n- **Name:** Vale\r\n- **Creature:** a lantern moth\r\n" +
+      "- **Theme:** dusk\r\n\r\nI wrote this myself. Keep it.\r\n",
+  });
+  const file = await workspaceFile("second", "IDENTITY.md");
+  const identity = entry(await config(), "second")!.identity as Json;
   // The bot just created is open; its picture in the Work pane opens Edit picture on admin.
   await page.keyboard.press("ControlOrMeta+\\");
   await page.getByRole("button", { name: "Change Second's picture" }).click();
@@ -257,9 +326,10 @@ test("F-037: Edit picture saves a new creature on the gateway with agents.update
   await edit.getByRole("radio", { name: "Reach" }).click();
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(edit).toHaveCount(0, { timeout: 30_000 });
-  const kept = String(
-    (entry(await config(), "second")!.identity as Json | undefined)?.avatar ?? "",
-  );
+  expect(await workspaceFile("second", "IDENTITY.md")).toEqual(file);
+  const after = entry(await config(), "second")!.identity as Json;
+  expect({ ...after, avatar: null }).toEqual({ ...identity, avatar: null });
+  const kept = String(after.avatar ?? "");
   expect(choiceFromPicture(kept)).toEqual({
     family: "lantern",
     body: "round",
@@ -275,6 +345,7 @@ test("F-472: a bot created with Let the gateway choose is stored with no account
   await page.keyboard.press("ControlOrMeta+n");
   const create = dialog("New bot");
   await create.getByRole("textbox", { name: "Name" }).fill("Chooser");
+  await create.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await create.getByRole("button", { name: "Next" }).click();
   const account = dialog("Account");
   const choose = account.getByRole("radio", { name: /^Let the gateway choose/ });
@@ -358,6 +429,7 @@ test("F-520: a bot made in New bot starts as itself: no first-run sequence, its 
   await create.getByRole("radio", { name: "Shellfolk" }).click();
   await create.getByRole("radio", { name: "Turret" }).click();
   await create.getByRole("radio", { name: "Sky" }).click();
+  await create.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await create.getByRole("button", { name: "Next" }).click();
   const account = dialog("Account");
   await account.getByRole("radio", { name: /^Let the gateway choose/ }).click();
@@ -435,15 +507,16 @@ test("F-520: a bot made in New bot starts as itself: no first-run sequence, its 
   await admin.request("agents.delete", { agentId: made.agentId, deleteFiles: true });
 });
 
-test("F-552: a bot made in New bot with no name takes one in the chat, and is renamed once the person confirms it, its picture kept out of its file", async () => {
-  test.setTimeout(270_000);
+test("F-552: a bot made in New bot takes a name in the chat and is renamed at once, with Undo; a second client connected throughout applies nothing", async () => {
+  test.setTimeout(300_000);
   await page.keyboard.press("ControlOrMeta+n");
   const create = dialog("New bot");
   await expect(create.getByRole("textbox", { name: "Name" })).toBeFocused();
-  // A picture, as most bots made in New bot have: the gateway would copy it into the file.
+  // A picture, as most bots made in New bot have: a rename must not copy it into the file.
   await create.getByRole("radio", { name: "Shellfolk" }).click();
   await create.getByRole("radio", { name: "Turret" }).click();
   await create.getByRole("radio", { name: "Sky" }).click();
+  await create.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await create.getByRole("button", { name: "Next" }).click();
   const account = dialog("Account");
   await account.getByRole("radio", { name: /^Let the gateway choose/ }).click();
@@ -460,63 +533,177 @@ test("F-552: a bot made in New bot with no name takes one in the chat, and is re
   expect(await identity()).toBe("New bot");
   await expect(botRow("New bot")).toHaveAttribute("aria-current", "true", { timeout: 20_000 });
 
-  const field = page.getByTestId("composer-input");
-  await expect(field).toBeVisible({ timeout: 20_000 });
-  const card = page.getByRole("region", { name: "A new name for New bot" });
-  const ran = async (count: number) =>
-    expect
-      .poll(async () => (await requestsFor("agent:new-bot:main")).length, { timeout: 60_000 })
-      .toBeGreaterThanOrEqual(count);
-  await field.fill("can i name u");
-  await field.press("Enter");
-  await ran(1);
-  // That turn has ended before the next message goes. Sent while the app still has the run as
-  // active, the message would steer it, and the gateway can refuse a steer that reaches the run as
-  // it ends ("Session … placement authority changed"). Steering isn't what this check is about.
-  await expect(
-    page.getByRole("region", { name: "Transcript" }).getByText("It has no reply written for:"),
-  ).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByRole("button", { name: "Stop New bot" })).toHaveCount(0, {
-    timeout: 60_000,
+  // A second Clawtrate, with admin, its conversation open: it must never apply the name too.
+  const connection = readDevConnection(openInstance(INSTANCE).connectionFile)!;
+  const dataDir = mkdtempSync(join(tmpdir(), "clawtrate-second-device-"));
+  const node = createNodeHost({
+    dataDir,
+    client: {
+      displayName: "Clawtrate second device",
+      version: "0.0.0",
+      platform: process.platform,
+    },
   });
-  // The scripted model makes the bot's own edit; what is asserted is the file, the card and the config.
-  await field.fill("#take-name Johnny");
-  await field.press("Enter");
-  await expect(card).toContainText("New bot would like to be called “Johnny”", { timeout: 60_000 });
-  expect((await workspaceFile("new-bot", "IDENTITY.md")).content).toMatch(
-    /^- \*\*Name:\*\* Johnny$/m,
-  );
-  // The edit alone renamed nothing.
-  expect(await identity()).toBe("New bot");
-  await expect(page.locator(".title-pill-name")).toHaveText("New bot");
-
-  await card.getByRole("button", { name: "Rename" }).click();
-  await expect(card).toHaveCount(0, { timeout: 30_000 });
-  expect(await identity()).toBe("Johnny");
-  // The gateway wrote the picture into the file with the name; Clawtrate takes it out again, and
-  // the picture is still the one chosen, in the bot's settings. The card goes as soon as the bot
-  // list shows the new name, which can be before that write lands (seen on OpenClaw 2026.11.10),
-  // so the file is read until it has; a line that is never taken out still fails here (#608).
-  let file = "";
-  await expect
-    .poll(
-      async () => {
-        file = String((await workspaceFile("new-bot", "IDENTITY.md")).content);
-        return file;
+  // Every request the second client sends, by method: it must never send a rename (the file's
+  // save or the settings' patch), nor `agents.update`, which rewrote the whole file.
+  const secondSent: string[] = [];
+  const second = new ClawtrateClient(
+    {
+      ...node,
+      createWebSocket(url) {
+        const socket = node.createWebSocket(url);
+        const send = socket.send.bind(socket);
+        socket.send = (data) => {
+          try {
+            const method = (JSON.parse(data) as { method?: unknown }).method;
+            if (typeof method === "string") secondSent.push(method);
+          } catch {
+            // Not a request frame.
+          }
+          send(data);
+        };
+        return socket;
       },
-      { timeout: 30_000 },
-    )
-    .not.toMatch(/^- Avatar:/m);
-  expect(file.match(/^- \*{0,2}Name:/gm)).toEqual(["- Name:"]);
-  expect(file).toMatch(/^- Name: Johnny$/m);
-  expect(file).not.toMatch(/New bot/);
-  expect(file.length).toBeLessThan(1_000);
-  expect(await picture()).toEqual(chosen);
-  await expect(page.locator(".title-pill-name")).toHaveText("Johnny");
-  await expect(botRow("Johnny")).toBeVisible();
-  await shots("bot-name-renamed");
-  // Johnny stays: deleting it behind the page's back would leave the page listing a bot the
-  // gateway no longer has, and the accounts checks after this read every listed bot.
+    },
+    { allowGatewayUrl: (url) => url === connection.url },
+  );
+  const renames = () =>
+    secondSent.filter((method) =>
+      ["agents.update", "agents.files.set", "config.patch"].includes(method),
+    );
+  // Each name check the second client begins, with its run's tag: the last one is waited for.
+  const names = second["botNames"];
+  const checks: Array<{ run: string | null; done: Promise<void> }> = [];
+  const afterRun = names.afterRun.bind(names);
+  names.afterRun = (botId: string, sessionKey: string, runId?: string) => {
+    const done = afterRun(botId, sessionKey, runId);
+    checks.push({ run: runId === undefined ? null : runTag(runId), done });
+    return done;
+  };
+  const viewer = createBridgeSession(second);
+  const key = "agent:new-bot:main";
+  const followed = new Set<string>();
+  const stopFollowing = second.store.subscribe((state) => {
+    for (const run of state.transcripts[key]?.runs ?? []) {
+      if (run.state === "running" && run.followed) followed.add(runTag(run.id));
+    }
+  });
+  try {
+    await second.start();
+    await second.connect({ url: connection.url, token: connection.token });
+    await approve();
+    await expect.poll(() => second.state.connection.status, { timeout: 30_000 }).toBe("connected");
+    await viewer.apply({ type: "requestAccess", tier: "admin" });
+    await approve();
+    await expect.poll(() => second.state.connection.canAdmin, { timeout: 30_000 }).toBe(true);
+    await expect.poll(() => second.state.discovery.status).toBe("ready");
+    second.openSession(key);
+    await expect.poll(() => second.state.transcripts[key]?.status).toBe("ready");
+
+    const field = page.getByTestId("composer-input");
+    await expect(field).toBeVisible({ timeout: 20_000 });
+    const line = page.getByTestId("name-line");
+    const transcript = page.getByRole("region", { name: "Transcript" });
+    // Each turn has ended before the next message goes: sent while the app still has the run as
+    // active, a message would steer it, which isn't what this check is about.
+    const ended = async (reply: string, count: number) => {
+      await expect(transcript.getByText(reply, { exact: true })).toHaveCount(count, {
+        timeout: 60_000,
+      });
+      await expect(page.getByRole("button", { name: "Stop New bot" })).toHaveCount(0, {
+        timeout: 60_000,
+      });
+    };
+    await field.fill("can i name u");
+    await field.press("Enter");
+    // Its own reply, after the one to New bot's setup message: that one can be on screen already.
+    await expect(transcript.getByText("It has no reply written for:")).toHaveCount(2, {
+      timeout: 60_000,
+    });
+    await expect(page.getByRole("button", { name: "Stop New bot" })).toHaveCount(0, {
+      timeout: 60_000,
+    });
+
+    // The bot's file as New bot made it: each change below may differ from it only in the Name.
+    const made = String((await workspaceFile("new-bot", "IDENTITY.md")).content);
+    const madeName = /^- \*\*Name:\*\* New bot$/m;
+    expect(made).toMatch(madeName);
+    const names = async () => {
+      const each = entry(await config(), "new-bot")!;
+      return { name: each.name, identity: ((each.identity ?? {}) as Json).name };
+    };
+    // Renamed at once, and Undo is offered. The scripted bot reads its IDENTITY.md before it
+    // edits it, and a read of that file counts as reading a file: the line is the bot's own.
+    await field.fill("#take-name Johnny");
+    await field.press("Enter");
+    await expect(line.getByRole("status")).toHaveText(
+      "New bot renamed itself to Johnny after reading a file",
+      { timeout: 60_000 },
+    );
+    expect(await names()).toEqual({ name: "Johnny", identity: "Johnny" });
+    // The file is the bot's own edit of its Name line, nothing more: no picture copied in, no
+    // Theme or Emoji from the settings.
+    const file = String((await workspaceFile("new-bot", "IDENTITY.md")).content);
+    expect(file).toBe(made.replace(madeName, "- **Name:** Johnny"));
+    expect(await picture()).toEqual(chosen);
+    await expect(page.locator(".title-pill-name")).toHaveText("Johnny");
+    // The second client shows the first one's change, and made none of its own.
+    await expect
+      .poll(() => second.state.botNames?.[0], { timeout: 30_000 })
+      .toMatchObject({ to: "Johnny", status: "renamed", whose: "bot" });
+    const changes = second.state.botNameRecord?.changes;
+    expect(changes).toHaveLength(1);
+    expect([...followed]).toContain(changes![0]!.run);
+    expect(renames()).toEqual([]);
+    await shots("bot-name-renamed");
+
+    // Undo names the name it puts back, puts it back everywhere, and says so once the gateway
+    // lists it.
+    await line.getByRole("button", { name: "Undo: back to New bot" }).click();
+    await expect(line.getByRole("status")).toHaveText("Back to New bot.", { timeout: 30_000 });
+    expect(await names()).toEqual({ name: "New bot", identity: "New bot" });
+    // Undo put the Name back in the file's own line, every other byte as it was.
+    expect(String((await workspaceFile("new-bot", "IDENTITY.md")).content)).toBe(made);
+    expect(await picture()).toEqual(chosen);
+    await expect.poll(() => second.state.botNames?.[0]?.status, { timeout: 30_000 }).toBe("undone");
+    // A fresh request for the same name is a new edit: applied again, with its line.
+    await field.fill("#take-name Johnny");
+    await field.press("Enter");
+    await ended("Johnny it is.", 2);
+    await expect(line.getByRole("status")).toHaveText(
+      "New bot renamed itself to Johnny after reading a file",
+      { timeout: 60_000 },
+    );
+    expect(await identity()).toBe("Johnny");
+
+    // After a step that read a file first: renamed, as the bot's own doing. (Not Maple: the
+    // bot an earlier check made has that name, and a name another bot has isn't applied.)
+    await field.fill("#read\n#take-name Thistle");
+    await field.press("Enter");
+    await expect(line.getByRole("status")).toHaveText(
+      "Johnny renamed itself to Thistle after reading a file",
+      { timeout: 60_000 },
+    );
+    expect(await identity()).toBe("Thistle");
+    await expect
+      .poll(() => second.state.botNameRecord?.changes.length, { timeout: 30_000 })
+      .toBe(3);
+    // Throughout, the second client renamed nothing, and only read the record and files: its
+    // check of the last run, and any it led to, has ended (its wait before a claim included).
+    const last = second.state.botNameRecord!.changes[2]!.run;
+    await expect
+      .poll(() => checks.some((each) => each.run === last), { timeout: 30_000 })
+      .toBe(true);
+    for (let n = 0; n < checks.length; n += 1) await checks[n]!.done;
+    expect(renames()).toEqual([]);
+    await shots("bot-name-own");
+    // Thistle stays: deleting it behind the page's back would leave the page listing a bot the
+    // gateway no longer has, and the accounts checks after this read every listed bot.
+  } finally {
+    stopFollowing();
+    second.stop();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
 });
 
 /** Open Settings on Accounts, and the connect component. */
@@ -603,14 +790,54 @@ test("F-474: a browser sign-in with the code pasted back lands where the screen 
     account: "browse",
   });
   await paste.fill(answered.code);
-  await settings.getByRole("button", { name: "Continue" }).click();
-  await expect(settings.getByRole("heading", { name: "Connected to Acme" })).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(settings.getByTestId("landed")).toContainText("Every bot can use it");
-  expect(
-    (await view("otto", "acme"))?.profiles.find((p) => p.profileId === "acme:browse")?.source,
-  ).toBe("inherited");
+  // Answered while other bots' refreshing reads are out (#1008): main's own read confirms it.
+  const reads = readsUnderTheSave(["chooser", "maple", "marlow", "otto", "pip"]);
+  let refused: number;
+  try {
+    await settings.getByRole("button", { name: "Continue" }).click();
+    await expect(settings.getByRole("heading", { name: "Connected to Acme" })).toBeVisible({
+      timeout: 30_000,
+    });
+  } finally {
+    // Whatever threw above, the reads end here, not in teardown.
+    refused = await reads.stop();
+  }
+  // Said only when known, and then true: another bot's refreshed view lists it as inherited.
+  // This check's own read can meet the same refusal, which on 2026.11.11 and later can last minutes
+  // (#1292): asked again until the gateway answers. If it never does, only that refusal may stand.
+  if ((await landedSaid(settings, refused, /^Every bot can use it/)) !== "unknown") {
+    // Answers kept apart from refusals: a later refusal never hides an earlier answer.
+    const answers: Array<string | undefined> = [];
+    const errors: string[] = [];
+    let refusals = 0;
+    await expect
+      .poll(
+        async () =>
+          await view("otto", "acme").then(
+            (each) => {
+              const source = each?.profiles.find((p) => p.profileId === "acme:browse")?.source;
+              answers.push(source);
+              return source;
+            },
+            (error: unknown) => {
+              if (/superseded/.test(String(error))) refusals += 1;
+              else errors.push(String(error));
+              return undefined;
+            },
+          ),
+        { timeout: 45_000, intervals: [1_000, 2_000, 4_000, 8_000] },
+      )
+      .toBe("inherited")
+      .catch(() => {
+        // Only when every read that completed was refused as superseded.
+        expect({ answers, errors }, "otto's view, or only the gateway's lasting refusal").toEqual({
+          answers: [],
+          errors: [],
+        });
+        expect(refusals).toBeGreaterThan(0);
+        test.info().annotations.push({ type: "#1008", description: "otto's view stayed refused" });
+      });
+  }
   // The pasted code went to the gateway; the host sent none of it back.
   expect(frames.some((frame) => frame.includes(answered.code))).toBe(false);
   await settings.getByRole("textbox", { name: "Label" }).fill("Browse");
@@ -633,11 +860,20 @@ test("F-474 F-475: an API key typed into the key path reaches the gateway once a
   await expect(settings.getByText(/This replaces the Acme key/)).toHaveCount(0);
   const field = settings.getByTestId("api-key");
   await field.fill(TYPED_KEY);
-  await settings.getByRole("button", { name: "Save key" }).click();
-  await expect(field).toHaveCount(0, { timeout: 30_000 });
-  await expect(settings.getByRole("heading", { name: "Key saved" })).toBeVisible({
-    timeout: 30_000,
-  });
+  // Saved while other bots' refreshing reads are out (#1008): main's own read confirms it.
+  const reads = readsUnderTheSave(["chooser", "maple", "marlow", "otto", "pip"]);
+  let refused: number;
+  try {
+    await settings.getByRole("button", { name: "Save key" }).click();
+    await expect(field).toHaveCount(0, { timeout: 30_000 });
+    await expect(settings.getByRole("heading", { name: "Key saved" })).toBeVisible({
+      timeout: 30_000,
+    });
+  } finally {
+    // Whatever threw above, the reads end here, not in teardown.
+    refused = await reads.stop();
+  }
+  await landedSaid(settings, refused, /^Every bot can use it/);
   expect(
     (await view("main", "acme"))?.profiles.find((p) => p.profileId === "acme:typed")?.type,
   ).toBe("api_key");
@@ -650,6 +886,23 @@ test("F-474 F-475: an API key typed into the key path reaches the gateway once a
   await expect(settings.getByRole("button", { name: /^Acme · Typed, API key/ })).toBeVisible({
     timeout: 20_000,
   });
+  await page.keyboard.press("Escape");
+});
+
+test("F-474 #932: Claude's tile opens the Anthropic API key path", async () => {
+  const settings = await connectFromSettings();
+  await settings.getByRole("button", { name: "Connect an account" }).first().click();
+  const tiles = settings.getByRole("list", { name: "Providers" }).getByRole("button");
+  // A key alone is billed per token: Claude's tile waits behind Show more, after the plans.
+  await expect(tiles.filter({ hasText: /^Claude/ })).toHaveCount(0);
+  await settings.getByRole("button", { name: "Show more" }).click();
+  // One grey line: connected, or else billed per token.
+  const claude = tiles.filter({ hasText: /^Claude\s*(Connected|Billed per token)$/ });
+  await expect(claude).toHaveCount(1);
+  await claude.click();
+  await expect(settings.getByRole("button", { name: /^Paste a setup token/ })).toHaveCount(0);
+  await expect(settings.getByRole("combobox", { name: "Provider" })).toHaveValue("anthropic");
+  await expect(settings.getByTestId("api-key")).toHaveValue("");
   await page.keyboard.press("Escape");
 });
 
@@ -696,16 +949,33 @@ async function accountPage() {
   if (!(await page.getByTestId("work-panel").isVisible()))
     await page.keyboard.press("ControlOrMeta+\\");
   await page.getByRole("tab", { name: "Settings" }).click();
+  // From the lock's own page, back to the Account page.
+  const toAccount = page.getByRole("button", { name: "Back to account" });
+  if (await toAccount.isVisible()) await toAccount.click();
   const back = page.getByRole("button", { name: "Back to settings" });
   if (!(await back.isVisible())) await page.getByRole("button", { name: /^Account: / }).click();
   return page.getByTestId("bot-settings");
 }
 
+/** Second's lock page: the Account page's "Only this account" row (the product desk's design). */
+async function lockPage() {
+  const settings = await accountPage();
+  await settings.getByRole("button", { name: /^Only this account: / }).click();
+  return settings;
+}
+
+/** The order read again, by the lock page's Check now, and back on the Account page. */
+async function recheck(settings: Locator) {
+  await settings.getByRole("button", { name: /^Only this account: / }).click();
+  await settings.getByRole("button", { name: "Check now" }).click();
+  await page.getByRole("button", { name: "Back to account" }).click();
+}
+
 test("F-476 F-490 F-592: a bot locked with the tool's command shows as Locked, and Unlock clears it on the running gateway", async () => {
   test.setTimeout(480_000);
-  const settings = await accountPage();
-  await expect(settings.getByTestId("bound-note")).toContainText(
-    "Bound. Second runs on Acme · Home.",
+  const settings = await lockPage();
+  await expect(settings.getByTestId("lock-does")).toContainText(
+    "A lock keeps Second on Acme · Home alone",
   );
   // The lock command, for the gateway's owner to run, in the instance's own form; on a gateway
   // that changes orders only while stopped, between the steps that stop and start it.
@@ -713,23 +983,26 @@ test("F-476 F-490 F-592: a bot locked with the tool's command shows as Locked, a
   await expect(command).toContainText(
     `openclaw --profile clawtrate-dev-${INSTANCE} models auth order set --provider acme --agent second acme:home`,
   );
-  await expect(settings.getByTestId("evidence")).toContainText("Not locked. Checked at");
+  await expect(settings.getByTestId("lock-state-words")).toHaveText("Not locked");
+  await expect(settings.getByTestId("evidence")).toContainText("Checked at");
   await shots("account-page-bound");
   await toolOrder("lock", "--agent", "second", "--provider", "acme", "acme:home");
   // Check now is offered once Clawtrate has reconnected.
   const checkNow = settings.getByRole("button", { name: "Check now" });
   await expect(checkNow).toBeEnabled({ timeout: 180_000 });
   await checkNow.click();
-  await expect(settings.getByTestId("locked-note")).toContainText(
-    "Locked. Second's ordinary runs use Acme · Home only",
-    { timeout: 20_000 },
+  await expect(settings.getByTestId("locked-note")).toHaveText("Locked", { timeout: 20_000 });
+  await expect(settings.getByTestId("lock-does")).toContainText(
+    "Second's ordinary runs use Acme · Home alone",
   );
   await expect(settings.getByTestId("evidence")).toContainText("Checked with the gateway at");
   await shots("account-page-locked");
+  await page.getByRole("button", { name: "Back to account" }).click();
   await page.getByRole("button", { name: "Back to settings" }).click();
   await expect(page.getByTestId("account-word")).toHaveText("Locked");
   // Unlock, with admin: one confirmation, then the gateway clears the order while it runs.
   await page.getByRole("button", { name: /^Account: / }).click();
+  await settings.getByRole("button", { name: /^Only this account: / }).click();
   await settings.getByRole("button", { name: "Unlock…" }).click();
   await page
     .getByRole("alertdialog", { name: "Unlock Second?" })
@@ -742,7 +1015,7 @@ test("F-476 F-490 F-592: a bot locked with the tool's command shows as Locked, a
     "Unlocked. The gateway no longer keeps an order for Second that names only Acme · Home",
     { timeout: 30_000 },
   );
-  await expect(settings.getByTestId("bound-note")).toBeVisible();
+  await expect(settings.getByTestId("lock-does")).toContainText("A lock keeps Second");
   await expect(settings.getByText(/The lock is gone/)).toHaveCount(0);
   await shots("account-page-unlocked");
   // No restart: "Unlocked." comes only from a read on the connection the press was sent on, and
@@ -753,12 +1026,13 @@ test("F-476 F-490 F-592: a bot locked with the tool's command shows as Locked, a
 test("F-473: changing a locked bot to another account of its provider shows the lock out of date", async () => {
   test.setTimeout(480_000);
   await toolOrder("lock", "--agent", "second", "--provider", "acme", "acme:home");
-  const settings = await accountPage();
+  const settings = await lockPage();
   // Check now is offered once Clawtrate has reconnected.
   const checkNow = settings.getByRole("button", { name: "Check now" });
   await expect(checkNow).toBeEnabled({ timeout: 180_000 });
   await checkNow.click();
   await expect(settings.getByTestId("locked-note")).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Back to account" }).click();
   await settings.getByRole("button", { name: "Change account" }).click();
   await settings.getByRole("radio", { name: /^Acme · Work/ }).click();
   await expect(
@@ -767,6 +1041,9 @@ test("F-473: changing a locked bot to another account of its provider shows the 
     ),
   ).toBeVisible();
   await settings.getByRole("button", { name: "Save" }).click();
+  await settings
+    .getByRole("button", { name: "Only this account: Out of date. Open." })
+    .click({ timeout: 20_000 });
   await expect(settings.getByTestId("stale-note")).toContainText(
     "The lock is out of date. Second runs on Acme · Work first, but the gateway's order for Second still lists only Acme · Home",
     { timeout: 20_000 },
@@ -799,7 +1076,7 @@ test("F-490: a bot whose model on the gateway lists fallbacks, or lost its accou
     agents: { entries: { second: { model: { fallbacks: ["globex/dev-1"] } } } },
   });
   const settings = await accountPage();
-  await settings.getByRole("button", { name: "Check now" }).click();
+  await recheck(settings);
   const note = settings.getByTestId("fallbacks-note");
   await expect(note).toContainText(
     "Second can move to another model. Its model on the gateway lists fallbacks (globex/dev-1)",
@@ -814,7 +1091,7 @@ test("F-490: a bot whose model on the gateway lists fallbacks, or lost its accou
   // The account suffix removed on the gateway, where Clawtrate set one: reported as such,
   // not as "Gateway chooses".
   await patchConfig({ agents: { entries: { second: { model: { primary: "acme/dev-1" } } } } });
-  await settings.getByRole("button", { name: "Check now" }).click();
+  await recheck(settings);
   await expect(
     settings.getByText(
       "The gateway's model for Second has no account. It now uses the gateway's choice of Acme account.",
@@ -837,14 +1114,15 @@ test("F-476 F-490: an order in the gateway's settings is named as that, never as
   try {
     const status = await view("second", "acme");
     expect(status?.profileOrder).toEqual(["acme:work"]);
-    const settings = await accountPage();
+    const settings = await lockPage();
     await settings.getByRole("button", { name: "Check now" }).click();
     await expect(settings.getByTestId("evidence")).toContainText(
       "The gateway's settings order Acme's accounts as Acme · Work. That order is the gateway's, not Second's own, so it is not a lock.",
       { timeout: 20_000 },
     );
     await expect(settings.getByTestId("locked-note")).toHaveCount(0);
-    await expect(settings.getByTestId("bound-note")).toBeVisible();
+    await page.getByRole("button", { name: "Back to account" }).click();
+    await expect(settings.getByTestId("account-line")).toBeVisible();
     await page.getByRole("button", { name: "Back to settings" }).click();
     await expect(page.getByTestId("account-word")).toHaveText("Bound");
   } finally {
@@ -981,9 +1259,10 @@ test("F-476 F-490: a locked bot whose account answers 401, 402 or 429 fails the 
     await page.keyboard.press("ControlOrMeta+\\");
   await page.getByRole("tab", { name: "Settings" }).click();
   await page.getByRole("button", { name: /^Account: / }).click();
+  await page.getByRole("button", { name: /^Only this account: / }).click();
   // Its account has no label: it is named by its provider and its id on the gateway.
-  await expect(page.getByTestId("locked-note")).toContainText(
-    "Locked. Fence's ordinary runs use Acme acme:fence429 only",
+  await expect(page.getByTestId("lock-does")).toContainText(
+    "Fence's ordinary runs use Acme acme:fence429 alone",
     { timeout: 30_000 },
   );
   await toolOrder("unlock", "--agent", bot, "--provider", "acme");

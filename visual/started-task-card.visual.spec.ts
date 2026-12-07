@@ -265,6 +265,142 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
   }
 }
 
+/**
+ * One task Otto started under Marlow whose first message the gateway couldn't run while the task
+ * was still being set up (#1314, OpenClaw 2026.11.11 and 2026.11.12): the task's row says it failed,
+ * names that first run, and keeps the gateway's words, which the card doesn't show.
+ */
+const PARTNER = {
+  key: "agent:marlow:dashboard:route-review",
+  run: "child-route",
+  label: "Review the route",
+  task: "Read over the Saturday route and say what you would change.",
+} as const;
+
+async function settingUpScene(page: Page) {
+  const rows = [
+    row("user", "ask", 0, {
+      content: "Ask Marlow to look over the route.",
+      __openclaw: { idempotencyKey: `${RUN}:user` },
+    }),
+    row("assistant", "a-0", 1_000, {
+      content: [
+        {
+          type: "toolCall",
+          id: "call-0",
+          name: "sessions_spawn",
+          arguments: { task: PARTNER.task, label: PARTNER.label, visible: true, agentId: "marlow" },
+        },
+      ],
+      __openclaw: { runId: RUN },
+    }),
+    row("toolResult", "r-0", 1_050, {
+      toolCallId: "call-0",
+      toolName: "sessions_spawn",
+      isError: false,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              status: "accepted",
+              childSessionKey: PARTNER.key,
+              runId: PARTNER.run,
+              mode: "run",
+              label: PARTNER.label,
+            },
+            null,
+            2,
+          ),
+        },
+      ],
+      __openclaw: { runId: RUN },
+    }),
+    row("assistant", "said", 1_500, {
+      content: [{ type: "text", text: "I started a task for it under Marlow." }],
+      __openclaw: { runId: RUN },
+    }),
+  ];
+  const items = mapHistory(rows);
+  const runs = runsFromHistory(rows, null, {
+    sessionKey: HERE,
+    now: NOW.getTime(),
+    raw: new RawTable(),
+  });
+  const task = mapSessionRow({
+    key: PARTNER.key,
+    agentId: "marlow",
+    createdVia: "spawn",
+    spawnedBy: HERE,
+    label: PARTNER.label,
+    status: "failed",
+    lastRunId: PARTNER.run,
+    lastRunError:
+      "SessionMutationAuthorizationChangedError: session changed before sessions.create; retry the request",
+    updatedAt: T + 2_000,
+  })!;
+  await page.evaluate(
+    ({ items, runs, task, key }) => {
+      const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+      fixture.setState((state) => ({
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [key]: { ...state.transcripts[key]!, items, live: null, runs, outbox: [] },
+        },
+        tasksByBot: {
+          ...state.tasksByBot,
+          marlow: [...(state.tasksByBot.marlow ?? []).filter((t) => t.key !== task.key), task],
+        },
+      }));
+    },
+    { items, runs, task, key: HERE },
+  );
+  await settle(page);
+}
+
+for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
+  for (const theme of THEMES) {
+    test.describe(`a partner's task whose first message didn't run ${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      test(`F-587 #1314: Failed with its note, not the gateway's words, matches its baseline, ${theme}, ${size.name}`, async ({
+        page,
+      }) => {
+        await open(page, theme);
+        await settingUpScene(page);
+        const cards = page.getByTestId("started-task-card");
+        await expect(cards).toHaveCount(1);
+        await expect(cards.locator(".state")).toHaveText(["Failed"]);
+        await expect(cards).toContainText("The task was made, but its first message didn't run.");
+        await expect(cards).not.toContainText("The gateway says");
+        await expect(cards).not.toContainText("session changed");
+        await settle(page);
+        await expect(page).toHaveScreenshot(`started-task-setting-up-${theme}-${size.name}.png`);
+      });
+    });
+  }
+}
+
+/** Otto's model refused by its list (#799), as an admin connection sees it: the card's press. */
+const MODEL_LIST = `scene=main&${OTTO_DISK}&panel=closed&access=admin&lock=bound&modellist=refused`;
+
+for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
+  for (const theme of THEMES) {
+    test.describe(`a start refused for Otto's own model ${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      test(`F-587 #799: Couldn't start with Allow matches its baseline, ${theme}, ${size.name}`, async ({
+        page,
+      }) => {
+        await openFixture(page, MODEL_LIST, theme);
+        await scene(page, [], refusedForModel());
+        await expect(page.getByTestId("started-task-card")).toHaveCount(1);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`started-task-model-allow-${theme}-${size.name}.png`);
+      });
+    });
+  }
+}
+
 test.describe("a started task's card", () => {
   test.use(contextFor(SIZES[0]!));
 
@@ -306,6 +442,32 @@ test.describe("a started task's card", () => {
     await expect(refused).not.toContainText("model not allowed");
     await expect(refused.getByTestId("started-task-reason")).toHaveCount(0);
     await expect(refused.getByRole("button", { name: /^Open/ })).toHaveCount(0);
+  });
+
+  test("F-587 #799: Allow on a start refused for the bot's own model puts it on the list, with the same line", async ({
+    page,
+  }) => {
+    await openFixture(page, MODEL_LIST);
+    await scene(page, [], refusedForModel());
+    const refused = page.getByRole("group", {
+      name: "Couldn't start a task: Rotate the media logs",
+    });
+    // The card already says why: only the press.
+    await expect(refused.getByTestId("model-refused")).toHaveText("Allow gpt-5.5");
+    await refused.getByRole("button", { name: "Allow OpenAI's gpt-5.5 for Otto's tasks" }).click();
+    await expect(refused.getByTestId("model-allowed")).toHaveText(
+      "Added OpenAI's gpt-5.5 to the models this gateway allows. · Undo",
+    );
+  });
+
+  test("F-587 #799: below admin access the card offers no press", async ({ page }) => {
+    await openFixture(page, MODEL_LIST.replace("access=admin", "access=write"));
+    await scene(page, [], refusedForModel());
+    const refused = page.getByRole("group", {
+      name: "Couldn't start a task: Rotate the media logs",
+    });
+    await expect(refused).toContainText("This gateway doesn't allow tasks on OpenAI's gpt-5.5.");
+    await expect(refused.getByRole("button", { name: /^Allow/ })).toHaveCount(0);
   });
 
   test("F-587: the report back is offered, and goes to Otto's reply", async ({ page }) => {

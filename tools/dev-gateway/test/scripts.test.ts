@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { chunkText } from "../src/fake-provider.ts";
 import {
+  EARLIER_UNANSWERED_LINE,
   effectivePrompt,
   lastUserText,
   normalizePrompt,
@@ -8,8 +9,8 @@ import {
   WORK_CONTEXT_LINE,
   type ChatMessage,
 } from "../src/scripts.ts";
-import { SEED_BOTS } from "../src/seed-data.ts";
-import { LEARNED_REASON, LEARNED_SKILL, SKILL_REVIEW_PROMPT } from "../src/scenarios.ts";
+import { SCENARIO_EXAMPLES, SEED_BOTS } from "../src/seed-data.ts";
+import { LEARNED_REASON, LEARNED_SKILL, SCENARIOS, SKILL_REVIEW_PROMPT } from "../src/scenarios.ts";
 
 const ALL_TOOLS = new Set(["ls", "read", "write", "exec"]);
 
@@ -29,6 +30,160 @@ describe("normalizePrompt", () => {
     expect(normalizePrompt(`[Mon 09:00] #text\n\n${WORK_CONTEXT_LINE}\n{"page":"Clawtrate"}`)).toBe(
       "#text",
     );
+  });
+});
+
+describe("a message the gateway marked as earlier unanswered (#1082)", () => {
+  const otto = SEED_BOTS.find((bot) => bot.id === "otto")!;
+  const turn = otto.tasks[0]!.turns[0]!;
+  const stamp = "[Sat 2026-11-28 14:00 UTC] ";
+  const runtime = "\n\nRuntime: name=Otto | agent=otto | session=agent:otto:disk-full";
+  const marked = (earlier: string, current: string) =>
+    `${stamp}${EARLIER_UNANSWERED_LINE}\n${earlier}\n\n${current}${runtime}`;
+  const reply = (content: string) =>
+    planReply(
+      [
+        { role: "system", content: `Runtime: agent=otto | session=agent:otto:disk-full` },
+        { role: "user", content },
+      ],
+      ALL_TOOLS,
+    );
+
+  it("gets its scripted reply, alone or before the run's own input", () => {
+    // The earlier message alone: the run had no input of its own.
+    expect(reply(`${stamp}${EARLIER_UNANSWERED_LINE}\n${turn.prompt}\n\n`)).toEqual(turn.rounds[0]);
+    // The run's own input is answered: the line says the latest instruction wins.
+    expect(reply(`${EARLIER_UNANSWERED_LINE}\nWhat time is it?\n\n${turn.prompt}`)).toEqual(
+      turn.rounds[0],
+    );
+  });
+
+  it("is matched behind the gateway's timestamp and before its runtime line", () => {
+    expect(normalizePrompt(marked(turn.prompt, ""))).toBe(turn.prompt);
+    expect(normalizePrompt(marked("hello", turn.prompt))).toBe(turn.prompt);
+    // A client's working context stays with the words it follows.
+    expect(
+      normalizePrompt(marked("hello", `${turn.prompt}\n\n${WORK_CONTEXT_LINE}\n{"page":"x"}`)),
+    ).toBe(turn.prompt);
+  });
+
+  it("plays all of a turn's rounds, with no input of its own or a stamped copy of the earlier one", () => {
+    for (const content of [
+      marked(turn.prompt, ""),
+      marked(turn.prompt, `[Sat 13:58] ${turn.prompt}`),
+    ]) {
+      const messages: ChatMessage[] = [{ role: "user", content }];
+      for (const round of turn.rounds) {
+        expect(planReply(messages, ALL_TOOLS)).toEqual(round);
+        messages.push({ role: "assistant", content: null }, { role: "tool", content: "result" });
+      }
+    }
+  });
+
+  it("takes up the earlier message when the run's input is the gateway's prompt to go on (#1479)", () => {
+    // CONTINUATION_PROMPT as OpenClaw 2026.10.6 sends it, with the line it adds after a failed
+    // tool, and as 2026.12.1 words it.
+    const goOn =
+      "Continue the current task from the existing transcript, preserving completed work. If an action was interrupted, inspect its state before deciding whether to retry it. Do not restart the task or repeat completed actions.";
+    for (const input of [
+      goOn,
+      `${goOn} If a tool failed, say so; never claim completion or success.`,
+      "Continue the current task from the existing transcript, preserving completed work and the user's constraints. Use recorded tool results to determine what completed. Before retrying an action with an unknown outcome, inspect its state. If the recorded results already satisfy the remaining request, report them without additional tool calls. Do not restart the task or repeat completed actions.",
+    ]) {
+      expect(normalizePrompt(marked(turn.prompt, input))).toBe(turn.prompt);
+      expect(reply(marked(turn.prompt, input))).toEqual(turn.rounds[0]);
+    }
+  });
+
+  it("takes the whole earlier message, paragraphs and all, when the run has no input", () => {
+    expect(normalizePrompt(marked("First paragraph.\n\nSecond paragraph.", ""))).toBe(
+      "First paragraph.\n\nSecond paragraph.",
+    );
+    // A quoted scripted prompt after an opening paragraph is not that prompt.
+    const quoting = `Before you start, a note.\n\n> ${turn.prompt}`;
+    expect(reply(marked(quoting, ""))).toEqual(reply(quoting));
+    expect(reply(marked(quoting, ""))).not.toEqual(turn.rounds[0]);
+  });
+
+  it("takes the run's input after an earlier message with paragraphs of its own", () => {
+    const memory = "What do you remember about me?";
+    expect(reply(marked("First paragraph.\n\nSecond paragraph.", memory))).toEqual(reply(memory));
+    expect(reply(marked("First paragraph.\n\nSecond paragraph.", memory))).toEqual([
+      { kind: "text", text: "I have no root memory for this task." },
+    ]);
+  });
+
+  it("chooses scenarios and their arguments from the one input it answers", () => {
+    // A directive in each message: only the answered one's plays.
+    const question = "What is the weather like?";
+    expect(reply(marked("#reply-to parent-42", question))).toEqual(reply(question));
+    expect(reply(marked("First, slowly. #slow 6", "Then this. #text"))).toEqual(
+      reply("Then this. #text"),
+    );
+    // With no input of its own, the earlier message's directive and its argument.
+    expect(reply(marked("#reply-to parent-42", ""))).toEqual(reply("#reply-to parent-42"));
+  });
+
+  it("leaves other bracketed text alone", () => {
+    const others = [
+      // The gateway's line for an earlier message from another session.
+      "[Queued user message from a previous active turn; preserved as context only. Continue with the active prompt below.]",
+      "[Earlier unanswered user message.]",
+      EARLIER_UNANSWERED_LINE.slice(0, -1),
+    ];
+    for (const line of others) {
+      expect(normalizePrompt(`${stamp}${line}\n${turn.prompt}`)).toBe(`${line}\n${turn.prompt}`);
+    }
+    // Only as a whole line, and only first.
+    expect(normalizePrompt(`${stamp}${EARLIER_UNANSWERED_LINE} ${turn.prompt}`)).toBe(
+      `${EARLIER_UNANSWERED_LINE} ${turn.prompt}`,
+    );
+    expect(normalizePrompt(`${stamp}hello\n${EARLIER_UNANSWERED_LINE}\n${turn.prompt}`)).toBe(
+      `hello\n${EARLIER_UNANSWERED_LINE}\n${turn.prompt}`,
+    );
+  });
+
+  // Each version's QUEUED_USER_MESSAGE_MARKER, as its published package has it.
+  it.each([
+    [
+      "2026.10.6",
+      "[Earlier unanswered user message. Address this request alongside the current input; follow the latest user instruction if they conflict.]",
+    ],
+    [
+      "2026.11.10",
+      "[Earlier unanswered user message. Address this request alongside the current input; follow the latest user instruction if they conflict.]",
+    ],
+    [
+      "2026.11.11",
+      "[Earlier unanswered user message. Address this request alongside the current input; follow the latest user instruction if they conflict.]",
+    ],
+    [
+      "2026.11.12",
+      "[Earlier unanswered user message. Address this request alongside the current input; follow the latest user instruction if they conflict.]",
+    ],
+    [
+      "2026.11.13",
+      "[Earlier unanswered user message. Address this request alongside the current input; follow the latest user instruction if they conflict.]",
+    ],
+    [
+      "2026.12.1",
+      "[Earlier unanswered user message. Address this request alongside the current input; follow the latest user instruction if they conflict.]",
+    ],
+  ])("is matched in OpenClaw %s's wording", (_version, line) => {
+    expect(normalizePrompt(`${stamp}${line}\nWhat time is it?\n\n${turn.prompt}${runtime}`)).toBe(
+      turn.prompt,
+    );
+  });
+
+  // The input is read from the last empty line on, so no text matched on may hold one.
+  it("has no empty line in anything the scripted model matches on", () => {
+    const matched = [
+      ...SEED_BOTS.flatMap((bot) => bot.tasks.flatMap((task) => task.turns.map((t) => t.prompt))),
+      ...SCENARIO_EXAMPLES.map((example) => example.prompt),
+      ...SCENARIOS.flatMap((scenario) => [scenario.name, scenario.phrase]),
+    ];
+    expect(matched.length).toBeGreaterThan(90);
+    expect(matched.filter((text) => /\n[ \t]*\n/.test(text))).toEqual([]);
   });
 });
 

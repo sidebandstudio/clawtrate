@@ -203,6 +203,64 @@ describe("F-115: a bot's file among the iPhone chat's rows", () => {
     client.stop();
   });
 
+  it("F-115: a picture block produces a preview row with the gateway's artifact id", async () => {
+    const { client } = await iphone(fakeNative().native, [
+      { type: "image", artifactId: PDF, alt: "../../Lake", mimeType: "image/jpeg", sizeBytes: 3 },
+    ]);
+    try {
+      const rows = chatRows(TASK, client.state.transcripts[KEY]!, "Otto", Date.now(), LINK);
+      const at = rows.findIndex((row) => row.kind === "bot" && row.text === TEXT);
+      expect(at).toBeGreaterThan(-1);
+      expect(rows[at + 1]).toMatchObject({
+        kind: "files",
+        files: [{ artifactId: PDF, name: "Lake.jpg", mimeType: "image/jpeg", sizeBytes: 3 }],
+      });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-535: a mirrored picture appears once after its own caption and before a later action, and a textless turn keeps its own copy", async () => {
+    const picture = {
+      type: "image",
+      artifactId: PDF,
+      mimeType: "image/png",
+      url: "https://unused.example/picture",
+    };
+    const message = (id: string, runId: string, content: unknown[]) => ({
+      role: "assistant",
+      model: "delivery-mirror",
+      provider: "openclaw",
+      content,
+      __openclaw: { id, runId },
+    });
+    const { client } = await iphone(
+      fakeNative().native,
+      [],
+      [
+        message("first", "send", [{ type: "text", text: TEXT }, picture]),
+        message("later", "send", [
+          { type: "toolCall", id: "list", name: "read", arguments: { path: "notes.md" } },
+          picture,
+        ]),
+        message("empty", "following-turn", [picture]),
+      ],
+    );
+    try {
+      const rows = chatRows(TASK, client.state.transcripts[KEY]!, "Otto", Date.now(), LINK);
+      expect(rows.map((row) => row.kind)).toEqual(["bot", "files", "action", "files"]);
+      expect(rows[1]).toMatchObject({
+        files: [{ picture: { artifactId: PDF, messageId: "first" } }],
+      });
+      expect(rows[3]).toMatchObject({
+        files: [{ picture: { artifactId: PDF, messageId: "empty" } }],
+      });
+      expect(JSON.stringify(rows)).not.toContain("unused.example");
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-115: in a turn of two messages, a file goes under the first, the one that carried it, not at the turn's end", async () => {
     const LATER = "And here is what I did next.";
     const { client } = await iphone(
@@ -254,6 +312,7 @@ describe("F-115: a bot's file among the iPhone chat's rows", () => {
         status: "ready",
         items,
         runs: [],
+        interSession: [],
         hasMore: false,
       }) as unknown as Parameters<typeof chatRows>[1];
     const elsewhere = file({ messageId: "row-9" });
@@ -759,12 +818,14 @@ describe("F-115: the share step", () => {
   it("F-115: a sweep tried again later, while another file is being shared, still spares that file", async () => {
     const fake = fakeSystem();
     const { share, sweep } = createSharing(fake.system);
+    // The share starts first, so its own sweep has nothing to take.
+    const sharing = share("a.pdf", BYTES, here());
+    await until(() => fake.opened("folder-1"));
+    // Then a sweep fails on what an earlier run left: only its delayed retry can delete it.
     fake.leftOver("stale");
     fake.failNextRemove();
     sweep();
     expect(fake.folders.has("stale")).toBe(true);
-    const sharing = share("a.pdf", BYTES, here());
-    await until(() => fake.opened("folder-1"));
     fake.runLater();
     expect(fake.folders.has("stale")).toBe(false);
     expect(fake.folders.has("folder-1")).toBe(true);
@@ -843,10 +904,28 @@ describe("F-115: the share step", () => {
   });
 
   it("F-115: a row gone while its file was written opens no sheet, and the file is deleted", async () => {
-    const { system, log } = fakeSystem(saved);
-    expect(await createSharing(system).share("a.pdf", BYTES, away())).toBe("dismissed");
-    expect(log.some((line) => line.startsWith("sheet"))).toBe(false);
-    expect(log.at(-1)).toBe("remove folder-1");
+    const fake = fakeSystem(saved);
+    const viewer = createViewer();
+    let asked = 0;
+    const system: ShareSystem = {
+      ...fake.system,
+      // The person goes Back once the write has begun.
+      write: async (folder, name, bytes) => {
+        const uri = fake.system.write(folder, name, bytes);
+        viewer.leave();
+        return uri;
+      },
+      sheet: (id, uri) => {
+        asked += 1;
+        return fake.system.sheet(id, uri);
+      },
+    };
+    expect(await createSharing(system).share("a.pdf", BYTES, viewer)).toBe("dismissed");
+    // Stopped by the share step itself, after the write: the native side is never asked.
+    expect(asked).toBe(0);
+    expect(fake.log).not.toContain("cancel folder-1");
+    expect(fake.log.at(-1)).toBe("remove folder-1");
+    expect(fake.folders.size).toBe(0);
   });
 
   it("F-115: a row gone between the check and the native present is cancelled there: nothing is presented and the file is deleted", async () => {

@@ -1,13 +1,11 @@
 - status
 - dialog "Settings":
-  - region "Gateway":
+  - region "Details":
     - button "Close settings"
-    - button "Back to settings"
-    - heading "Gateway" [level=3]
+    - button "Back to Gateway"
+    - heading "Details" [level=3]
     - term: Address
     - definition: wss://gateway.example
-    - term: State
-    - definition: Connected
     - term: This device
     - definition: Clawtrate Web · a41c9e02
     - term: Granted scopes
@@ -17,8 +15,6 @@
     - term: Gateway
     - definition: OpenClaw 2026.10.6 · protocol 4
     - paragraph: "OpenClaw granted less than full control. Not granted: sending and stopping, deciding approvals, answering questions, changing gateway settings, approving devices. This device keeps what was granted."
-    - button "Disconnect"
-    - button "Use another gateway"
     - paragraph: gateway.example keeps this device's pairing while it is disconnected.
   - status
 - region "Conversation":

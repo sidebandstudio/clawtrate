@@ -2,7 +2,7 @@
 // this client stops a run it started, as any Stop: "Stopping…" until the gateway confirms.
 
 import { describe, expect, it, vi } from "vitest";
-import { ClawtrateClient } from "../src/client.ts";
+import { ClawtrateClient, type ClientOptions } from "../src/client.ts";
 import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { FAST, grantingGateway, KEY, URL_A } from "./client-harness.ts";
 import {
@@ -15,8 +15,10 @@ import {
   until,
 } from "./fake-gateway.ts";
 
-function started(turnLimit: string | null) {
+function started(turnLimit: string | null, options: ClientOptions = {}) {
   const gateway = grantingGateway();
+  // A waiting message goes only to the gateway that names itself as the one it was written for.
+  gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-test" });
   const storage = memoryStorage({
     connection: JSON.stringify({ url: URL_A, token: null }),
     [tokenKey(URL_A)]: JSON.stringify({
@@ -28,7 +30,7 @@ function started(turnLimit: string | null) {
   });
   let offset = 0;
   const host = { ...testHost(gateway, storage), now: () => Date.now() + offset };
-  const client = new ClawtrateClient(host, FAST);
+  const client = new ClawtrateClient(host, { ...FAST, ...options });
   return { client, gateway, storage, advance: (ms: number) => (offset += ms) };
 }
 
@@ -115,8 +117,8 @@ describe("the turn time limit (F-100)", () => {
   });
 
   /** A client whose task runs one message past a 1-minute limit, with one queued behind it. */
-  async function pastTheLimit(abort: (params: unknown) => unknown) {
-    const parts = started("1");
+  async function pastTheLimit(abort: (params: unknown) => unknown, options?: ClientOptions) {
+    const parts = started("1", options);
     const { client, gateway, advance } = parts;
     gateway.handlers["chat.abort"] = abort;
     await client.start();
@@ -159,6 +161,16 @@ describe("the turn time limit (F-100)", () => {
     // As after any Stop: nothing queued starts by itself.
     expect(client.state.transcripts[KEY]!.outbox[1]!.status).toBe("not-sent");
     expect(gateway.calls("chat.send")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("F-100: a client that stops no run by itself (`unattendedStops: false`, the iOS app's) leaves a run past the limit going", async () => {
+    const { client, gateway, run } = await pastTheLimit(() => ({ ok: true, aborted: true }), {
+      unattendedStops: false,
+    });
+    await sleep(50);
+    expect(gateway.calls("chat.abort")).toEqual([]);
+    expect(run()!.state).toBe("running");
     client.stop();
   });
 

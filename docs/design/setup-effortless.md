@@ -85,7 +85,7 @@ The rules that stay:
   | `operator.pairing`   | Receive pairing events and use pairing methods within the gateway's caller, device, role and scope rules. A pairing-only device token can't approve or remove another device.          |
 
 - **Clawtrate's ladder before 2026-11-25**, with full access off (#318 added the six behind `ClientOptions.fullAccess`; the owner's decision of 2026-11-25 removed that switch, `docs/decisions.md`), has three sources:
-  - Every connect asks for `operator.read` alone. That comes from `REQUESTED_SCOPES` in `packages/core/src/client.ts`, and `normalizeHeldScopes` in `packages/core/src/scopes.ts` drops admin and pairing.
+  - Every connect asks for `operator.read` alone. That comes from `READ_SCOPES`, and `normalizeHeldScopes` drops admin and pairing, both in `packages/core/src/scopes.ts`.
   - Each later tier is a separate `device.scopes.requestUpgrade`, from the composer and cards, from `bots/parts.tsx` and from `machines/Machines.tsx`.
   - That request always waits, even on loopback (`<openclaw>/dist/devices-mOg4_HQd.mjs` lines 37-110).
 
@@ -120,7 +120,7 @@ On every card that pairs (this Mac, SSH, the address form, a setup code), direct
 A "What this means" link opens a short page with these points:
 
 - The terminal runs as the gateway's user and inherits that process's environment. It is on by default, within the gateway's and the sandbox's limits (`config-gateway.md` line 201).
-- Disconnecting this device leaves its pairing on the gateway. Removing it (Settings, Gateway, Devices, from another admin device) ends that pairing.
+- Disconnecting this device leaves its pairing on the gateway. Removing it (Settings, Computer, Paired devices, from another admin device) ends that pairing.
 - If this device is lost, remove it from another admin connection.
 - If the shared token leaked, rotate it on the gateway and review the other paired devices.
 - Protecting this app's data limits copies made from backups and app files. It doesn't protect a computer that is already compromised.
@@ -151,6 +151,10 @@ A gateway-side revoke and a narrower replacement are later work (§14). A reject
 
 Clawtrate reads where the gateway listens and its token from OpenClaw's own settings file. It runs no OpenClaw program before or after Connect: OpenClaw's launcher may repair its own installation before any command (`<openclaw>/openclaw.mjs` lines 649-715). Before any credential leaves the host, Clawtrate checks who holds the other end of that exact socket, and that it matches this account's OpenClaw profile (below).
 
+When neither supported profile has settings, Clawtrate checks for other CLI profile folders and their settings file names. It checks file metadata alone. A named profile opens a card naming it and offers Advanced. When both supported profiles have settings, Start and Connect name the profile they will use.
+
+When no gateway answers at the settings’ port, This computer offers Start OpenClaw if it finds an account-owned LaunchAgent definition with the expected label. The label can’t establish which settings that service will use. The press asks macOS to start the job in this account’s session. Clawtrate keeps checking for the gateway after Back and offers Connect when the socket passes the same proof. If the start is refused or the gateway doesn't answer in time, the Start screen offers Try again and Look again. After Back, the stopped card offers Start OpenClaw and Look again.
+
 ### The send gate
 
 The product owner decided how local connect works on this Mac: one-click Connect, with no TLS switch and no OpenClaw restart. As built, the gate is the account check (e) and the profile check (f): the holder holds this profile's gateway lock and state database open, and is the process that lock names. The check of the listening program's executable that the decision first named was dropped; it appears below only in the dated account of the earlier test. With TLS on, This computer offers no Connect: the card says these settings may require a secure address and offers Advanced, where the person connects with the gateway's address. Pinning OpenClaw's certificate (b) is a design option, not built.
@@ -168,7 +172,7 @@ What 2026.10.6 offers, checked against the source and, where it could work, live
 | (e) The account that holds the accepted end of this exact connection                                           | Yes, as an account check only                            | **Live**, below. The confirming review showed that a same-account proxy passes it even when a sandbox denies that proxy the settings file.                                                                                                                                                                                   |
 | (f) The profile's files: what the kernel says that holder holds open, and the process the profile's lock names | Yes, as a check that the connection matches this profile | **Live**, below. It refused a same-account forwarding proxy that (e) alone would have passed.                                                                                                                                                                                                                                |
 
-**With TLS on: a design option, not built.** As built, a profile whose settings turn TLS on (`gateway.tls.enabled: true`, the one switch in both versions) gets no Connect: the look says these settings may require a secure address, and offers Advanced. The pin (b) is how This computer could connect to it:
+**With TLS on: a design option, not built.** As built, a profile whose settings turn TLS on (`gateway.tls.enabled: true`, the one switch in all three pinned releases) gets no Connect: the look says these settings may require a secure address, and offers Advanced. The pin (b) is how This computer could connect to it:
 
 - **Where the pin comes from.** The public leaf certificate at the configured `gateway.tls.certPath`, or else `<state>/gateway/tls/gateway-cert.pem`.
 - **How it is read.**
@@ -189,10 +193,10 @@ What 2026.10.6 offers, checked against the source and, where it could work, live
    - At least one holder must be found, every holder the helper can see must be a process of this account, and one of them must pass (f).
    - The macOS kernel returns `EPERM` for another account's or root's descriptors to an ordinary caller (XNU `proc_security_policy`, cited by the review), so their holders are invisible: a connection held only by such a process finds no holder, and is refused. One held beside a visible holder of this account's isn't seen (below, "That no other holder exists").
 2. **(f) A match with this account's OpenClaw profile.** For that holder's PID, the kernel's own facts must all match. None of them come from the process's own arguments, which OpenClaw overwrites anyway: the live gateway's argument list read `openclaw-gateway`. As built, there is no check of the executable (a gateway run by Bun, as the OpenClaw Mac app's, would fail one), and the module is a consistency check only:
-   - **OpenClaw's native module, where the app has a pin.** If the holder maps a file laid out as `node_modules/@openclaw/fs-safe-<platform>-<arch>/fs-safe-native.node` inside a package whose `package.json` names a version with pins (2026.10.6, 2026.11.10), the module's SHA-256 must equal that version's pin, from the published `@openclaw/fs-safe-*` packages it depends on exactly. The module is ad-hoc signed with no team, so its code signature says nothing. This check authenticates nothing: the package's `package.json` and the module's path are files the holder's own account can write, so a holder with no module mapped, or whose package names no pinned version, skips it. Once the module sits in a package that names a pinned version, its hash is required: a module the helper can't hash is refused (`pin`), as is one that differs.
+   - **OpenClaw's native module, where the app has a pin.** If the holder maps a file laid out as `node_modules/@openclaw/fs-safe-<platform>-<arch>/fs-safe-native.node` inside a package whose `package.json` names a version with pins (2026.10.6, 2026.11.10, 2026.11.11, 2026.11.12, 2026.11.13), the module's SHA-256 must equal that version's pin, from the published `@openclaw/fs-safe-*` packages it depends on exactly. The module is ad-hoc signed with no team, so its code signature says nothing. This check authenticates nothing: the package's `package.json` and the module's path are files the holder's own account can write, so a holder with no module mapped, or whose package names no pinned version, skips it. Once the module sits in a package that names a pinned version, its hash is required: a module the helper can't hash is refused (`pin`), as is one that differs.
    - **The profile's files.** It holds open descriptors on the profile's `tmp/openclaw-<uid>/gateway.state.lock` and `state/openclaw.sqlite`. Each is matched by device and inode against Clawtrate's own no-follow open of the same file.
    - **The lock names it.** The lock is OpenClaw's compatibility projection of its gateway owner (`<openclaw>/docs/gateway/gateway-lock.md`), owner-only, read with the reader's rules. It must name this PID, role `gateway`, this port and this profile's state folder, with a `startTime` equal to the kernel's start time for the PID, to within a second.
-   - **The lock names the settings file that was read.** Both versions write the settings file the gateway loaded into its lock (`configPath`), and OpenClaw's `OPENCLAW_CONFIG_PATH` can choose a file other than the profile's own. It must be the profile's own `openclaw.json`, the file the reader read the port, token and TLS from; a gateway started on another file is refused, with no Connect.
+   - **The lock names the settings file that was read.** Every pinned release writes the settings file the gateway loaded into its lock (`configPath`), and OpenClaw's `OPENCLAW_CONFIG_PATH` can choose a file other than the profile's own. It must be the profile's own `openclaw.json`, the file the reader read the port, token and TLS from; a gateway started on another file is refused, with no Connect.
 3. **Bounds.**
    - Both checks run in a small helper off the main thread, with a 2 s deadline and bounded output. On macOS the helper uses libproc (`proc_pidfdinfo`, `proc_pidpath`, region and vnode info), as `lsof` does. On Linux it reads `/proc/net/tcp`, `/proc/<pid>/exe`, `/proc/<pid>/maps` and `/proc/<pid>/fd`.
    - A missing helper, a timeout, denied access or malformed output all mean unverified, and nothing is sent.
@@ -261,7 +265,7 @@ A bounded, read-only reader. It never repairs a file or a permission, and runs n
     - at most 32 levels of nesting;
     - at most 20,000 tokens;
     - the keys of every object recorded, for the rejections below.
-  - The parse runs in a worker with `resourceLimits` and a deadline.
+  - The parse runs in a worker with `resourceLimits` and a deadline. A worker that gives no answer within it says nothing about the file, so it is started again, a bounded number of times, each with a longer deadline (`docs/decisions.md`, "A settings read that gives no answer is read again"); only then is the read unfinished.
   - It rejects:
     - duplicate keys;
     - the names `__proto__`, `constructor` and `prototype`;
@@ -344,7 +348,7 @@ More rules for addresses:
 
 - A code's payload doesn't say its profile, and `AUTH_BOOTSTRAP_TOKEN_INVALID` also means expired, used, revoked or malformed. So Clawtrate never takes that error as proof of a limited code.
 - When the issuing Clawtrate knows the profile, it uses that. Otherwise it says "This code didn't work. Ask for a fresh one."
-- A limited code permits four of Clawtrate's six (read, write, approvals, questions), and neither admin nor pairing (`<openclaw>/dist/device-bootstrap-profile-DQKf7Vz1.mjs` lines 3-43). After a known limited code, Clawtrate offers "Connect with limited access".
+- A limited code permits four of Clawtrate's six (read, write, approvals, questions), and neither admin nor pairing (`<openclaw>/dist/device-bootstrap-profile-DQKf7Vz1.mjs` lines 3-43). Its ceiling also holds `operator.talk.secrets` and the node role, and a device that says it is OpenClaw's own phone app is paired by it alone, with no approval (live on 2026.10.6 and 2026.11.12; `setup.md` §12). Clawtrate's apps never ask for those. After a known limited code, Clawtrate offers "Connect with limited access".
 - Only a full code made for loopback was exercised live.
 
 **Waiting for the one approval.** The screen is titled "Approve this Mac" and shows:
@@ -394,6 +398,7 @@ An earlier version of this section had the approver type a 16-character code and
 - **Who decides.** `device.pair.approve` and `device.pair.reject` on a connection with `operator.admin` decide any request; the approver must hold every scope it grants, which admin does (`devices-mOg4_HQd.mjs` lines 355-365; `device-pairing-core.worker-B-kYFMQS.mjs` lines 127-143). A device-token connection without admin lists and decides only its own request (lines 303 and 341-354). So the six, which a first pairing asks for where it is safe (secure storage, writes allowed and a protected route, §2), approve a request for the six or for fewer; a device paired with less, or a read-and-pairing device, approves nobody.
 - **Who is told.** `device.pair.requested` and `device.pair.resolved` go to connections holding `operator.pairing`, which admin satisfies (`EVENT_SCOPE_GUARDS`, `server-start-D6vaUNGz.mjs` lines 4309-4311; 2026.11.10 `gateway-prewarm.js`). `requested` is sent for a new request, not a refresh (`message-handler-CRCo2VX0.mjs` line 2141).
 - **The waiting device.** Every connect answers `PAIRING_REQUIRED` with its request id (line 2180), and Clawtrate retries every 3 seconds (§4). After an approval the next connect is let in, so its screen moves on by itself. A rejection deletes the request and revokes the device's setup codes (`rejectDevicePairingInWorker`, lines 327-341). A device connecting with the shared token then files a new id on its next connect, and Clawtrate says "This request is no longer pending."; one that came with a setup code is refused it (`AUTH_BOOTSTRAP_TOKEN_INVALID`), which also stops its retries (§4). A request lives 5 minutes from its last refresh (`DEVICE_PAIRING_PENDING_TTL_MS`, `device-pairing-identity-D438fF14.mjs` line 602), so it doesn't expire while the device retries.
+- **A device already paired asking for more.** A paired device that connects with the shared token asking for scopes it doesn't hold gets `PAIRING_REQUIRED` with a request id (`requirePairing("scope-upgrade")`, `message-handler-CRCo2VX0.mjs` lines 1548-1556); on its device token alone it is refused (`AUTH_SCOPE_MISMATCH`) and files nothing. The row is a first pairing's with `isRepair: true` (`requestDevicePairingInWorker`, line 283), and its `scopes` are everything asked, not only what is added, merged with any earlier request of the device's when a new id is made (lines 296-305). So a request keeps the widest set the device asked for while it waits: asking for the six and then the four again refreshes the six's id. The paired device's entry is unchanged meanwhile. `device.pair.approve` adds the request's scopes to what the device holds and makes its operator token anew, with a new secret and `rotatedAtMs`, holding the same (`approveDevicePairingInWorker`, lines 92-173); the device's old token is refused from then on, and its next connect with the shared token is let in with the new one. The paired name becomes the request's reported name; a name given on the gateway (`operatorLabel`) stays. A denial changes nothing the device holds. 2026.11.12 (`device-pairing-core.worker-BZ8W4r8j.mjs`) is the same, but for ignoring a revoked token when it works out what is added. The pairing checks hold it on each version.
 - **No bound.** Neither version caps pending device requests or rate-limits filing them, beyond one per device id and the five minutes; twenty keys make twenty requests. (2026.11.10's cap of 32 applies only to its own browser pairing requests.)
 
 ### The code
@@ -428,7 +433,7 @@ An earlier version of this section had the approver type a 16-character code and
 - **What it would be allowed to do**, each scope in plain words.
 - **"Which code does the waiting device show?"**: "I didn't start this" and "None of these match" first, then the four codes. A screen reader reads each as "Code K 7 Q F, 2 M X A".
 - **Focus** starts on the title, outside the decisions. Tab reaches the two refusals before any code. Escape is "Not now", which decides nothing.
-- **Not approved here**, with no codes and only "I didn't start this": a request whose roles aren't exactly `operator` (machines, `device-node.md`), one from a device already paired asking for more, one asking for a scope outside the six, and one whose key doesn't match its device id.
+- **Not approved here**, with no codes and only "I didn't start this": a request whose roles aren't exactly `operator` (machines, `device-node.md`), one asking for a scope outside the six, one whose key doesn't match its device id, and those of a device already paired below.
 
 ### A pick
 
@@ -441,9 +446,29 @@ An earlier version of this section had the approver type a 16-character code and
 - **After a denial** a device on the shared token learns of it on its next connect, which files one more request as it stops (§4). That request is listed, and the five quiet minutes above keep it from opening the sheet by itself.
 - **Several windows and hosts.** Each decision reads the list again, so another window's or host's decision, an expiry or a supersession ends as "no longer pending". The app never names who decided.
 - **One connection.** Every read and write of a decision goes on the connection the sheet was read on. If it changes before the approval is sent, nothing is approved; after, nothing more is read or removed there, and the result is "not known".
-- **The reads are ordered.** Every `device.pair.list` on a connection goes through one function, whichever path asks (the list read, a decision's read again, the read of a device just paired, or Settings, Machines reading, renaming or removing a paired device), and is numbered as it goes out; that function applies every reply's waiting requests on a connection with admin, and Machines takes its paired devices from the same reply. A source check fails for any other sender of the method in the app's code. A reply without a pending list changes nothing, and a decision resting on one approves nothing. A reply older than the newest one applied changes nothing: it prunes nothing, publishes nothing, and a decision resting on it sends no approval (it ends "not allowed" and the list is read again). A decision whose read is the newest applies it like any list read, then decides on the list as published: a request not in it (hidden past the sixteen) or blocked in it takes no approval.
+- **The reads are ordered.** Every `device.pair.list` on a connection goes through one function, whichever path asks (the list read, a decision's read again, the read of a device just paired, or Settings, Computer, Paired devices reading, renaming or removing a paired device), and is numbered as it goes out; that function applies every reply's waiting requests on a connection with admin, and Machines takes its paired devices from the same reply. A source check fails for any other sender of the method in the app's code. A reply without a pending list changes nothing, and a decision resting on one approves nothing. A reply older than the newest one applied changes nothing: it prunes nothing, publishes nothing, and a decision resting on it sends no approval (it ends "not allowed" and the list is read again). A decision whose read is the newest applies it like any list read, then decides on the list as published: a request not in it (hidden past the sixteen) or blocked in it takes no approval.
 - **One decision at a time per request.** A pick takes its request before anything is sent, with a token of its own, and keeps it until the gateway's answer: a second press, another window's pick, "None of these match" or "I didn't start this" on that request in the meantime decide nothing. Only the decision holding the token frees the request, so one that ends after Clawtrate moved to another gateway frees nothing a newer decision holds. A decision the gateway may have acted on (approved, a denial, or either whose answer was lost) keeps the request taken until it leaves the list.
 - **A sheet belongs to the connection that listed it.** The list carries the connection it was read on, and every decision carries it back; one made on a list an earlier connection published sends nothing, spends no pick and starts no quiet minutes, and the new connection has read its own list on its hello.
+
+### A device already paired asks for more
+
+The same sheet, on a connection with full control, for a request the gateway lists with `isRepair: true`. A connection without full control sees what it saw before: the notice, or nothing.
+
+- **No code.** The gateway files such a request only for a device it has already paired, under that device's key, so it ties the request to the device itself. The sheet keeps its lede, "Approve it only if you started it on a device you can see."
+- **What it shows.** "This device is already paired and asks for more access.", then "Paired as" with the name the gateway keeps for it (a name given it on the gateway as it is; otherwise the device's own, marked "(reported)"), then the facts a first pairing shows. "Has now" is the paired device's scopes, read from the same `device.pair.list` reply as the request; "Asks to add" is what the request asks for that it doesn't hold. Both in the sheet's plain words.
+- **The decisions.** "I didn't start this", "Approve" and "Not now", in that order. Focus starts on the title; Escape is "Not now".
+- **Approved here only** when the paired device has the request's key, is paired as exactly an operator device (roles and every live token `operator`), holds only scopes the six name, has one live operator token holding what its pairing holds, and would hold after the approval no more than `operator.read`, `operator.write`, `operator.approvals` and `operator.questions`. Otherwise one sentence, and only "I didn't start this" and "Not now":
+  - with `operator.admin` afterwards: "With this it could change the gateway's settings, bots and accounts, so Clawtrate doesn't approve it here."
+  - with `operator.pairing` afterwards: "With this it could approve and remove other devices, so Clawtrate doesn't approve it here."
+  - asking for a scope outside the six: "It asks for access Clawtrate can't describe, so Clawtrate doesn't approve it here."
+  - paired as more than an operator device, or holding a scope outside the six: "This device is paired for more than Clawtrate can describe, so Clawtrate doesn't approve more for it here."
+  - not among the paired devices of the same reply, or a token that holds other than its pairing: "Clawtrate can't tell what this device holds now, so it doesn't approve more for it here."
+  - asking for nothing it doesn't hold: "It asks for nothing it doesn't already have, so there is nothing to approve."
+  - a key that doesn't match: the first pairing's sentence.
+- **Approve.** The sheet sends what it showed, both lists. The app reads `device.pair.list` again on the same connection, as for a pick: gone is "no longer pending"; a request whose key, roles, scopes or origin changed, or a device that now holds other than "Has now" or is no longer listed, approves nothing, and the sheet says what changed ("its access", "its current access", "its key"). Otherwise `device.pair.approve {requestId}`, once; the app never sends it again by itself.
+- **Afterwards.** The app reads the paired device: its key, its roles, its scopes and its one live operator token's scopes must be exactly "Has now" and "Asks to add" together. Then: "Approved. The device can now:" and what it holds. If any differs: "The gateway gave the device another access than shown. It stays paired until you remove it. It can now:", what it holds as read, and "Remove this device". Nothing is removed without that press: the device is the person's own, unlike a first pairing, which is removed at once. "Remove this device" removes it the way Settings, Computer, Paired devices does (`device.pair.remove`, then a read that no longer lists it): "Removed. The device is no longer paired.", or "Clawtrate couldn't remove it: … Look in Settings, Computer, Paired devices."
+- **A lost answer** is read back once: holding both lists is "Approved"; holding exactly "Has now" still, or not listed or not readable, is "not known"; anything else is what differs, as above. The request stays taken until it leaves the list.
+- **Everything else is the first pairing's:** one connection, ordered reads, one decision at a time per request with its token, a sheet tied to its connection's list, the quiet minutes after "I didn't start this", "no longer pending" for another window's or host's decision, the gateway's words only where a first pairing says them, and the reported fields cleaned and bounded the same way. "None of these match" isn't offered.
 
 ### The waiting device
 
@@ -451,8 +476,7 @@ Its pairing screen shows its code, large, in mono, and one sentence: "Or approve
 
 ### Not here yet
 
-- Approving a scope upgrade of a device that is already paired: the same sheet fits, with what it holds beside what is added, once the after-check compares against that.
-- Removing or renaming paired devices: Settings, Machines.
+- Removing or renaming paired devices: Settings, Computer.
 - The iPhone app's own code while it waits (§9).
 
 ## 6. Existing pairings: a one-time upgrade (F-500)
@@ -516,7 +540,7 @@ The iPhone app (#14, #52) isn't on `main`.
 - **Its first screen**: "Scan a code from Clawtrate", "Paste a setup code", "Enter an address and token".
 - **Waiting.** Its waiting screen shows its code (§5), to pick in Clawtrate on a device with full control.
 - **"Connect a phone" on the desktop** (F-506) works with no command.
-  - With admin, the desktop calls `device.pair.setupCode` with an address the phone can reach. It shows the QR code and expiry, and keeps the dialog open. The phone's request then opens §5's prompt.
+  - With admin, the desktop calls `device.pair.setupCode` for a limited code, at the address the gateway itself gives. It shows the QR code and expiry, and keeps the dialog open. The phone's request then opens §5's prompt (`setup.md` §12).
   - Live: a full code made this way lived 600 s. A new device redeeming it for six waited; the admin device approved; the device's retry with the same code got all six. A limited code refused six.
   - The request carries no `setupId`, so the picked code is what ties the phone to the sheet.
 - **Addresses.** A loopback-only gateway has no address for a phone. A plain `ws://` LAN address is refused by the transport rule.

@@ -69,10 +69,11 @@
     - alert:
       - paragraph: Otto couldn't finish this turn
       - button "Dismiss this error"
-      - paragraph: The model provider is overloaded. Nothing ran after step 1, and steps already completed are not undone.
+      - paragraph: The model provider is overloaded.
       - button "Try again"
       - button "Copy request ID"
-      - button "Raw"
+      - button "Get help"
+      - button "Details"
     - status
   - button "Attach files"
   - textbox "Message Otto"

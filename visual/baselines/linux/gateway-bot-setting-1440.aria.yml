@@ -3,32 +3,26 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Advanced":
+    - paragraph: Clawtrate 0.1.0
+  - region "Other chats":
     - button "Close settings"
-    - heading "Advanced" [level=3]
-    - text: Show commands
-    - button "About Show commands"
-    - switch "Show commands"
-    - text: Show thinking
-    - button "About Show thinking"
-    - switch "Show thinking"
-    - text: Show external channel chats
-    - button "About Show external channel chats"
-    - switch "Show external channel chats"
-    - text: Show sessions from other tools
-    - button "About Show sessions from other tools"
-    - switch "Show sessions from other tools"
-    - text: Show the gateway's own bot
-    - button "About Show the gateway's own bot"
-    - switch "Show the gateway's own bot"
+    - button "Back to General"
+    - heading "Other chats" [level=3]
+    - text: Chats from channels
+    - button "About Chats from channels"
+    - switch "Chats from channels"
+    - text: Sessions other tools started
+    - button "About Sessions other tools started"
+    - switch "Sessions other tools started"
+    - text: The gateway's own bot
+    - button "About The gateway's own bot"
+    - switch "The gateway's own bot"
   - status
 - navigation "Bots":
   - button "Routines"
@@ -55,14 +49,15 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"

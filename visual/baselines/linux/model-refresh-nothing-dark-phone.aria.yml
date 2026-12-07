@@ -72,14 +72,20 @@
 - dialog "Work":
   - button "Close work panel"
   - button "Change Otto's picture"
-  - heading "Otto" [level=2]
-  - paragraph: home server operations
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Details"
     - tab "Files"
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
     - 'button "Account: OpenAI · Work, Locked. Open."': Account OpenAI · Work Locked
     - 'button "Model: gpt-5.5" [expanded]': Model gpt-5.5
@@ -97,13 +103,15 @@
       - text: Your gateway runs OpenClaw 2026.10.6, and 2026.11.6 is out. Updating the gateway is how newer models get listed.
       - button "Settings › Updates"
     - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
-    - heading "Memory" [level=3]
+    - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
+    - switch "Fast mode"
     - button "Memory"
-    - heading "Usage" [level=3]
-    - 'button "Usage: Budget 1,640,000 of 2,500,000 tokens this week · This week: 1,640,000 tokens · about $3.29, as of 5:39 PM. Open."': "Usage Budget 1,640,000 of 2,500,000 tokens this week · This week: 1,640,000 tokens · about $3.29, as of 5:39 PM"
+    - 'button "Usage: 1.64M of 2.5M tokens this week. Open."': Usage 1.64M of 2.5M tokens this week
     - heading "Runs on" [level=3]
     - 'button "Where Otto runs: Command setting: media-box. Open."': "Where Otto runs Command setting: media-box"
     - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
     - button "Delete bot…"
   - status: Nothing new. The gateway's config names which of OpenAI's models it lists and lets a task switch to; a bot's own model can still be one it doesn't name.
 - status

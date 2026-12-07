@@ -1,12 +1,19 @@
 // The OpenClaw versions the development gateway runs (#609): the pin, which `pnpm dev-gateway
-// setup` installs and every pull request tests, and npm's newest, which the OpenClaw latest
-// workflow runs through OPENCLAW_BIN. Where the two differ only in form, the generated config,
+// setup` installs and every pull request tests, and newer releases the OpenClaw latest workflow
+// runs through OPENCLAW_BIN. Where versions differ only in form, the generated config,
 // the seed, the scripted model and the checks ask `shape()` for the running version's form.
 // The running version is the one the gateway itself reports in its hello (`server.version`), or,
 // before a gateway runs, the version of the program that will start it. Never a guess.
 
 /** The pin first. A version that is not listed is refused, not run. */
-export const OPENCLAW_VERSIONS = ["2026.10.6", "2026.11.10"] as const;
+export const OPENCLAW_VERSIONS = [
+  "2026.10.6",
+  "2026.11.10",
+  "2026.11.11",
+  "2026.11.12",
+  "2026.11.13",
+  "2026.12.1",
+] as const;
 export type OpenclawVersion = (typeof OPENCLAW_VERSIONS)[number];
 export const PINNED_OPENCLAW: OpenclawVersion = OPENCLAW_VERSIONS[0];
 
@@ -76,10 +83,28 @@ export type Shape = {
   queuedFinalMessage: boolean;
   /** The gateway runs a queued turn under an id of its own, which it names beside the send's. */
   queuedTurnOwnId: boolean;
+  /**
+   * The gateway tells a task's subscribers when its active run has taken a steer in, to join at
+   * the run's next boundary: `sessions.changed` with reason `agent.input.steering`. 2026.10.6
+   * tells no client; its answer to the steer's `chat.send` can come before the run has it.
+   */
+  steerTakenEvent: boolean;
+  /**
+   * A person's turn whose answer is exactly the silent token `NO_REPLY` ends with no message
+   * ("Human WebChat turns honor that explicit silence", docs/web/webchat.md). 2026.10.6 asks the
+   * model again for a visible answer: a silent token cannot complete such a turn.
+   */
+  silentReplyEndsTurn: boolean;
   /** A task's row reports a context figure (`totalTokens`) while its first run is still going. */
   contextWhileRunning: boolean;
   /** A picture image_generate made arrives in a turn of the gateway's own, with its text. */
   pictureTurn: boolean;
+  /**
+   * After that turn the gateway runs one more of its own in the task, under the task's completion
+   * key alone (`image_generate:<task>:ok`): the same report with the picture taken out, and the
+   * gateway's note that it already sent it.
+   */
+  pictureSentTurn: boolean;
   /** A turn ends with a visible send of the message tool, without asking the model again. */
   messageSendEndsTurn: boolean;
   /** The pattern of the ticket in a download path `artifacts.download` issues. */
@@ -100,6 +125,61 @@ export type Shape = {
   hiddenSpawnLabel: boolean;
   /** A routine as the automations tool returns it names its `ownerProfileId`. */
   routineOwnerProfile: boolean;
+  /** A send under the id of an input stopped before it ran is refused (`chat-input-cancelled`). */
+  resendStoppedRefused: boolean;
+};
+
+const SHAPE_2026_11_10: Omit<Shape, "version"> = {
+  heartbeat: false,
+  migrations: [
+    "modelPolicyAllowlist",
+    "utilityModelSeparation",
+    "skillWorkshopPlugin",
+    "skillLibraryToolSplit",
+  ],
+  // Offered unless denied, or reaching the network, as DENIED_TOOLS' own are.
+  extraDeniedTools: ["skill_library", "deep_research", "github_read", "github_search"],
+  extraAllowedTools: ["sessions_create"],
+  skillReviewTools: ["skill_workshop", "skill_library"],
+  reviewsCliTurns: false,
+  compactToolJson: true,
+  titlesWithArguments: false,
+  thinkingPersisted: true,
+  extraErrorDetail: ["providerErrorCode"],
+  pairedAutomations: true,
+  emptyReplyError: "No answer was returned. Ask again if you still need one.",
+  execOutputInDetails: false,
+  execTimeoutMessage: true,
+  execTimeoutAdvice:
+    "Do not automatically rerun commands unless repeating them is safe. Use a higher timeout only when the command is known to be safe to retry.",
+  execDeclinedNote: "\nCommand did not run: an operator declined this execution approval.",
+  pictureTurn: false,
+  messageSendEndsTurn: true,
+  mediaTicket: String.raw`[0-9a-f-]{36}%2F[A-Za-z0-9_-]+`,
+  addedGatewayTools: [
+    "deep_research",
+    "github_read",
+    "github_search",
+    "sessions_create",
+    "skill_library",
+  ],
+  removedGatewayTools: ["heartbeat_respond"],
+  sessionsOffsetCountsRead: true,
+  shortSessionKeys: false,
+  spawnedTaskCreator: "owner",
+  preambleItems: false,
+  queuedFinalMessage: false,
+  queuedTurnOwnId: false,
+  steerTakenEvent: true,
+  silentReplyEndsTurn: true,
+  contextWhileRunning: true,
+  reportsPersonsRun: true,
+  reportsFollowUpRun: false,
+  briefFromTask: true,
+  hiddenSpawnLabel: true,
+  routineOwnerProfile: true,
+  resendStoppedRefused: false,
+  pictureSentTurn: false,
 };
 
 const SHAPES: Record<OpenclawVersion, Shape> = {
@@ -133,61 +213,33 @@ const SHAPES: Record<OpenclawVersion, Shape> = {
     preambleItems: true,
     queuedFinalMessage: true,
     queuedTurnOwnId: true,
+    steerTakenEvent: false,
+    silentReplyEndsTurn: false,
     contextWhileRunning: false,
     reportsPersonsRun: false,
     reportsFollowUpRun: true,
     briefFromTask: false,
     hiddenSpawnLabel: false,
     routineOwnerProfile: false,
+    resendStoppedRefused: false,
+    pictureSentTurn: false,
   },
-  "2026.11.10": {
-    version: "2026.11.10",
-    heartbeat: false,
-    migrations: [
-      "modelPolicyAllowlist",
-      "utilityModelSeparation",
-      "skillWorkshopPlugin",
-      "skillLibraryToolSplit",
-    ],
-    // Offered unless denied, or reaching the network, as DENIED_TOOLS' own are.
-    extraDeniedTools: ["skill_library", "deep_research", "github_read", "github_search"],
-    extraAllowedTools: ["sessions_create"],
-    skillReviewTools: ["skill_workshop", "skill_library"],
-    reviewsCliTurns: false,
-    compactToolJson: true,
-    titlesWithArguments: false,
-    thinkingPersisted: true,
-    extraErrorDetail: ["providerErrorCode"],
-    pairedAutomations: true,
-    emptyReplyError: "No answer was returned. Ask again if you still need one.",
-    execOutputInDetails: false,
-    execTimeoutMessage: true,
-    execTimeoutAdvice:
-      "Do not automatically rerun commands unless repeating them is safe. Use a higher timeout only when the command is known to be safe to retry.",
-    execDeclinedNote: "\nCommand did not run: an operator declined this execution approval.",
-    pictureTurn: false,
-    messageSendEndsTurn: true,
-    mediaTicket: String.raw`[0-9a-f-]{36}%2F[A-Za-z0-9_-]+`,
-    addedGatewayTools: [
-      "deep_research",
-      "github_read",
-      "github_search",
-      "sessions_create",
-      "skill_library",
-    ],
-    removedGatewayTools: ["heartbeat_respond"],
-    sessionsOffsetCountsRead: true,
-    shortSessionKeys: false,
-    spawnedTaskCreator: "owner",
-    preambleItems: false,
-    queuedFinalMessage: false,
-    queuedTurnOwnId: false,
-    contextWhileRunning: true,
-    reportsPersonsRun: true,
-    reportsFollowUpRun: false,
-    briefFromTask: true,
-    hiddenSpawnLabel: true,
-    routineOwnerProfile: true,
+  "2026.11.10": { ...SHAPE_2026_11_10, version: "2026.11.10" },
+  "2026.11.11": { ...SHAPE_2026_11_10, version: "2026.11.11" },
+  "2026.11.12": { ...SHAPE_2026_11_10, version: "2026.11.12", resendStoppedRefused: true },
+  "2026.11.13": {
+    ...SHAPE_2026_11_10,
+    version: "2026.11.13",
+    resendStoppedRefused: true,
+    pictureSentTurn: true,
+  },
+  "2026.12.1": {
+    ...SHAPE_2026_11_10,
+    version: "2026.12.1",
+    resendStoppedRefused: true,
+    pictureSentTurn: true,
+    // The gateway's own `session_project`, outside the tools the instance allows.
+    addedGatewayTools: [...SHAPE_2026_11_10.addedGatewayTools, "session_project"],
   },
 };
 

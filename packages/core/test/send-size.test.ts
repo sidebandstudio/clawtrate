@@ -8,7 +8,7 @@ import { SendTooLargeError } from "../src/client.ts";
 import { utf8Length } from "../src/encoding.ts";
 import { sendFrameBytes, sendRefusal } from "../src/send-size.ts";
 type ConnectParams = { scopes: string[] };
-import { grantingGateway, KEY, openTask } from "./client-harness.ts";
+import { identifiedGateway, KEY, openTask } from "./client-harness.ts";
 import { helloOk, until } from "./fake-gateway.ts";
 
 const base64 = (bytes: number) => "A".repeat(Math.ceil(bytes / 3) * 4);
@@ -21,7 +21,7 @@ const LIMITS = {
 
 describe("one size for a message (F-074, F-285)", () => {
   it("F-074 F-285: the size a draft is checked at is the frame the engine writes, every escape, the reply id and a command's text counted", async () => {
-    const { client, gateway } = await openTask();
+    const { client, gateway } = await openTask({ gateway: identifiedGateway() });
     const socket = gateway.sockets.at(-1)!;
     const frames: string[] = [];
     const send = socket.send.bind(socket);
@@ -93,7 +93,7 @@ describe("one size for a message (F-074, F-285)", () => {
   });
 
   it("F-285: a message waiting for the connection is checked again against the policy the gateway gives on reconnecting", async () => {
-    const gateway = grantingGateway();
+    const gateway = identifiedGateway();
     let fileBytes = 1_000_000;
     gateway.connectReply = (params) => {
       const hello = helloOk((params as ConnectParams).scopes, "device-token");

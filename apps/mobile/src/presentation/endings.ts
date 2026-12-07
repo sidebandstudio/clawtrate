@@ -1,0 +1,473 @@
+// How a run ended, in a task's chat on iPhone (conversation.md, sections 7.7, 16 and 17; F-090
+// F-092 F-102 F-299 F-301 F-419 F-433), by the desktop's rules and in its words
+// (packages/ui/src/live.ts, LiveTurn.tsx): the stop's note, with what the gateway reported stopped
+// with the run; a finish that beat Stop; the failed turn's card, with what its Try again sends;
+// "Incomplete" under a reply a stop or a failure cut off; and the run line after everything the
+// run put in the transcript. An end core reads as a quiet answer (`quietEnd`, #680) is a
+// completed run, so it has no failure card. A run's ending follows its last steer. While the engine
+// still holds the run or a joined steer, or no message anchors it, the ending is at the foot.
+// Each run's rows are kept while the run and what they're read from stay the same.
+// The notices above the composer that a Stop the gateway refused leaves are here too. Pure, so
+// the unit tests cover it.
+
+import {
+  actionWords,
+  activeRun,
+  callFromStep,
+  isTerminal,
+  noReplyWords,
+  readingContextOf,
+  runLineOf,
+  unansweredMessage,
+  type Bot,
+  type Run,
+  type Transcript,
+} from "@clawtrate/core";
+import {
+  botOfSession,
+  endingOf,
+  heldByEngine,
+  historyEnding,
+  resentCopies,
+  saidErrorRow,
+  steersMayRun,
+  stoppedWithLines,
+  turnErrorOf,
+  type RunEnding,
+} from "../../../../packages/ui/src/live.ts";
+import { createKept } from "./kept.ts";
+
+/** The note a stop leaves, or a finish that beat Stop (section 16). */
+export type StopNoteRow = {
+  kind: "ending";
+  id: string;
+  runId: string;
+  /** Its mark: stopped, or done for a finish that beat Stop. */
+  mark: "stopped" | "done";
+  /** Its first sentence, in bold. */
+  lead: string;
+  /** The whole note, as VoiceOver reads it. */
+  text: string;
+  /** What stopped with it and what may go on, a line each. */
+  lines: string;
+};
+
+/** A failed turn's card (section 17). Its fields are words, so a kept row draws the same. */
+export type TurnErrorRow = {
+  kind: "turn-error";
+  id: string;
+  runId: string;
+  title: string;
+  reason: string;
+  /** The card's further lines, a line each: what Try again can't do, and why. */
+  notes: string;
+  /** Try again: offered, on its way, or not offered (no message to send, or no write here). */
+  tryAgain: "offered" | "busy" | null;
+  /** The id of the request that started the run, where this device sent it (F-301). */
+  requestId: string | null;
+  /** The gateway's own words, behind "Details" in place of Raw. */
+  details: string | null;
+  /** The card can show its Details or Raw disclosure. */
+  raw: boolean;
+  /** The gateway event can also be read behind Details for an ordinary failed turn. */
+  rawEvent: boolean;
+  /** Dismiss lets go of what the host holds to try a message the gateway couldn't run again. */
+  releases: boolean;
+};
+
+/** "Worked for 1m 12s · 14 actions · 1 failed" (7.7). */
+export type RunLineRow = {
+  kind: "run-line";
+  id: string;
+  runId: string;
+  /** "Worked for 1m 12s · 14 actions", with "· 2 shown" when some aren't kept here. */
+  head: string;
+  /** "1 failed", in the danger colour. */
+  failed: string | null;
+  /** "1 unavailable · 1 stopped", in the muted colour. */
+  problems: string;
+  /** The whole line: its accessible name. */
+  text: string;
+  /** The model the run used, as the gateway reported it. */
+  model: string | null;
+  /** The session effort requested around this run, when this device recorded a change. */
+  effort?: string | null;
+};
+
+export type EndingRow =
+  StopNoteRow | TurnErrorRow | RunLineRow | { kind: "no-reply"; id: string; text: string };
+
+/** The desktop's words for an ending's parts (packages/ui/src/LiveTurn.tsx). */
+export const ENDING_WORDS = {
+  notUndone: "Completed actions are not undone.",
+  mayStillRun: "The gateway may still run messages it already accepted.",
+  omitted: "Some actions are no longer shown. Other bots' work may continue.",
+  incomplete: "Incomplete",
+  repeated: "This happened on the previous attempt too. Sending again is unlikely to help.",
+  otherGatewayFilesGone:
+    "This message went to a different gateway. Its files are no longer available to retry.",
+  otherGateway: "This message went to a different gateway, so it can't be retried here.",
+  filesGone:
+    "This device can no longer resend the files. To try again, attach them to a new message.",
+  filesUnknown:
+    "This device can't tell whether this message had files. To try again, send it again with any files it had.",
+  wordsCut:
+    "The full text of this message isn't available here. To try again, send it again in full.",
+  tryAgain: "Try again",
+  copyRequestId: "Copy request ID",
+  copiedRequestId: "Copied request ID",
+  raw: "Raw",
+  details: "Details",
+  requestId: "Request ID",
+  dismiss: "Dismiss this error",
+  notSentAgain: (why: string) => `Couldn't send it again: ${why}`,
+  copyRunId: "Copy run id",
+  copiedRunId: "Copied run id",
+  reading: "Reading…",
+  holds: {
+    "chat-event": "The chat event that ended the turn",
+    "lifecycle-data": "The data of the agent lifecycle event that ended the turn",
+    "send-answer": "The gateway's answer to the send that started the turn",
+  },
+  tooLarge: (holds: string, chars: number, limit: number) =>
+    `${holds} was too large to keep here: ${chars.toLocaleString("en-US")} characters, past the ${limit.toLocaleString("en-US")} Clawtrate keeps.`,
+  notKept: (holds: string | null) =>
+    holds
+      ? `${holds} is no longer kept here.`
+      : "Clawtrate kept nothing the gateway sent for this failure.",
+} as const;
+
+/** The note of a stop, of a stop not confirmed, or of a finish that beat Stop; null otherwise. */
+function stopNote(
+  run: Run,
+  ending: RunEnding,
+  transcript: Transcript,
+  bot: string,
+  bots: readonly Pick<Bot, "id" | "name">[],
+): StopNoteRow | null {
+  const note = (mark: StopNoteRow["mark"], lead: string, rest: string, lines: string[] = []) => ({
+    kind: "ending" as const,
+    id: `ending:${run.id}`,
+    runId: run.id,
+    mark,
+    lead,
+    text: [`${lead} ${rest}`, ...lines].join("\n"),
+    lines: lines.join("\n"),
+  });
+  const W = ENDING_WORDS;
+  if (ending.kind === "stop-unknown")
+    return note(
+      "stopped",
+      "Stop requested.",
+      "The gateway has not confirmed that the turn stopped.",
+    );
+  if (ending.kind === "finished-before-stop")
+    return note("done", "Finished before Stop took effect.", "The turn completed normally.");
+  if (ending.kind !== "stopped") return null;
+  const after = ending.after ? `Stopped after ${ending.after}` : "Stopped";
+  const said =
+    ending.timeouts !== null
+      ? [
+          `Stopped after ${ending.timeouts} tool calls in a row timed out.`,
+          `The machine ${bot} works on may not be responding. ${W.notUndone}`,
+        ]
+      : ending.followUp
+        ? [
+            `${after}.`,
+            `The gateway started this turn on its own after your Stop of the one before, so Clawtrate stopped it too. ${W.notUndone}`,
+          ]
+        : [
+            `${after}${ending.elsewhere ? "," : "."}`,
+            `${ending.elsewhere ? "with no local Stop confirmed. " : ""}${W.notUndone}`,
+          ];
+  const lines = [
+    ...(ending.timeouts === null && steersMayRun(run, transcript) ? [W.mayStillRun] : []),
+    ...((run.omittedTools ?? 0) > 0 ? [W.omitted] : []),
+    ...stoppedWithLines(run, (key) => botOfSession(bots, key)),
+  ];
+  return note("stopped", said[0]!, said[1]!, lines);
+}
+
+/** A failed turn's card, as the desktop's says it; null where it draws none. */
+function turnError(
+  run: Run,
+  ending: RunEnding,
+  transcript: Transcript,
+  bot: string,
+  bots: readonly Pick<Bot, "id" | "name">[],
+  writes: boolean,
+): TurnErrorRow | null {
+  if (
+    ending.kind === "stopped" ||
+    ending.kind === "stop-unknown" ||
+    ending.kind === "finished-before-stop"
+  )
+    return null;
+  // A send the gateway refused already says so under your message.
+  if (run.error?.kind === "not-started") return null;
+  const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot);
+  if (said.resentAway) return null;
+  const W = ENDING_WORDS;
+  const retry = said.retry;
+  const notes = [
+    ...(said.repeated ? [W.repeated] : []),
+    ...(ending.kind === "turn-limit" && (run.omittedTools ?? 0) > 0 ? [W.omitted] : []),
+    ...(ending.kind === "turn-limit"
+      ? stoppedWithLines(run, (key) => botOfSession(bots, key))
+      : []),
+    ...(run.retryGatewayChanged
+      ? [run.retryFiles === "gone" ? W.otherGatewayFilesGone : W.otherGateway]
+      : []),
+    ...(retry?.kind === "files-gone" ? [W.filesGone] : []),
+    ...(retry?.kind === "files-unknown" ? [W.filesUnknown] : []),
+    ...(retry?.kind === "words-cut" ||
+    ((retry?.kind === "files-gone" || retry?.kind === "files-unknown") && retry.wordsCut)
+      ? [W.wordsCut]
+      : []),
+  ];
+  const requestId = run.requestId ?? null;
+  const { details } = said;
+  return {
+    kind: "turn-error",
+    id: `turn-error:${run.id}`,
+    runId: run.id,
+    title: said.title,
+    reason: said.reason ?? "",
+    notes: notes.join("\n"),
+    tryAgain: writes && said.resend ? (said.sending ? "busy" : "offered") : null,
+    requestId,
+    details,
+    raw: requestId !== null || run.error?.raw !== undefined || details !== null,
+    rawEvent: ending.kind === "failed" && run.error?.raw !== undefined,
+    releases: said.notRun !== null && (retry?.kind === "retained" || retry?.kind === "again"),
+  };
+}
+
+/** The run line: only for a run that ended with at least one action (7.7). */
+function runLine(run: Run, transcript: Transcript): RunLineRow | null {
+  const calls = run.steps
+    .filter((step) => step.kind === "tool")
+    .map((step) => callFromStep(step, run));
+  const line = runLineOf(run, calls, readingContextOf(transcript));
+  if (!line) return null;
+  const R = actionWords.RUN_LINE;
+  return {
+    kind: "run-line",
+    id: `run-line:${run.id}`,
+    runId: run.id,
+    head: [
+      line.label,
+      R.actions(line.actions),
+      ...(line.shown < line.actions ? [R.shown(line.shown)] : []),
+    ].join(" · "),
+    failed: line.failed > 0 ? R.failedCount(line.failed) : null,
+    problems: line.problems.join(" · "),
+    text: line.text,
+    model: run.model,
+  };
+}
+
+// The placement helpers read run ids and anchors, and no-reply also checks whether another
+// run took this run's id as a steer. A streaming text update changes none of these.
+const keptRunShape = createKept<Transcript["runs"], { placement: string; steers: Set<string> }>();
+const runShape = (runs: Transcript["runs"]) =>
+  keptRunShape(runs, null, [], () => ({
+    placement: JSON.stringify(runs.map(({ id, anchorItemId }) => [id, anchorItemId])),
+    steers: new Set(runs.flatMap((run) => run.steers ?? [])),
+  }));
+
+/** Each ended run's rows, kept while the run and what they're read from stay the same. */
+const keptRows = createKept<Run, EndingRow[]>();
+const NO_BOTS: readonly Pick<Bot, "id" | "name">[] = [];
+
+/**
+ * How a run ended, in its rows: the stop's note or the failed turn's card, then the run line.
+ * None while it goes on. `writes`: Try again is offered, where the connection writes to the
+ * gateway the chat was opened on. `bots` name the other bots' runs a stop stopped.
+ */
+export function endingRows(
+  run: Run,
+  transcript: Transcript,
+  bot: string,
+  writes: boolean,
+  bots: readonly Pick<Bot, "id" | "name">[] = NO_BOTS,
+): EndingRow[] {
+  if (!isTerminal(run.state)) return [];
+  const ending = endingOf(run, transcript);
+  // A message the gateway couldn't run reads what the task's other runs said (`repeatedNotRun`).
+  const notRun = ending?.kind === "not-run";
+  const shape = run.endReadWhole ? runShape(transcript.runs) : null;
+  const deps = [
+    bot,
+    writes,
+    bots,
+    transcript.sessionKey,
+    transcript.items,
+    transcript.outbox,
+    transcript.steerAliases,
+    transcript.queueAliases,
+    transcript.interSession,
+    notRun ? transcript.runs : null,
+    shape?.placement,
+    shape?.steers.has(run.id),
+    transcript.mcpTools,
+    transcript.builtinTools,
+    transcript.workspaceRoot,
+  ];
+  return keptRows(run, null, deps, () => {
+    const rows: EndingRow[] = [];
+    if (ending) {
+      const said =
+        stopNote(run, ending, transcript, bot, bots) ??
+        turnError(run, ending, transcript, bot, bots, writes);
+      if (said) rows.push(said);
+    }
+    if (unansweredMessage(run, transcript) !== null)
+      rows.push({ kind: "no-reply", id: `no-reply:${run.id}`, text: noReplyWords(bot) });
+    const line = runLine(run, transcript);
+    if (line) rows.push(line);
+    return rows;
+  });
+}
+
+/** Where each run's ending goes, and which of history's rows its end marks. */
+export type EndPlaces = {
+  /** Runs drawn at the chat's foot, including those whose joined steer is still in the outbox. */
+  foot: Run[];
+  /** Runs placed in history, keyed by the next turn's first message (null: history's end). */
+  before: Map<string | null, Run[]>;
+  /**
+   * History items a failed run's card says: the run's own error row as core marks it, wherever
+   * the card is drawn (`saidErrorRow`), and an anchored run's last row that only repeats its error.
+   */
+  echoes: Set<string>;
+  /** History items that end a reply a stop or a failure cut off. */
+  incomplete: Set<string>;
+  /** The failed copies that give way to a resend. */
+  resent: ReturnType<typeof resentCopies>;
+};
+
+/** Each run's place, kept while the run and history stay the same. */
+const keptPlaces = createKept<
+  Run,
+  { foot: boolean; next: string | null; cut: ReturnType<typeof historyEnding>["cut"] } | null
+>();
+
+// The transcript and outbox read the same places from this snapshot.
+const keptEndPlaces = createKept<Transcript, EndPlaces>();
+
+/** Where each run ends, with another bot's message treated as the start of a turn on iPhone. */
+export function endPlaces(transcript: Transcript): EndPlaces {
+  return keptEndPlaces(transcript, null, [], () => placeRuns(transcript));
+}
+
+const keptTurns = createKept<Transcript["items"], Transcript["items"]>();
+
+function placeRuns(transcript: Transcript): EndPlaces {
+  const active = activeRun(transcript);
+  const places: EndPlaces = {
+    foot: [],
+    before: new Map(),
+    echoes: new Set(),
+    incomplete: new Set(),
+    resent: resentCopies(transcript, transcript.sessionKey),
+  };
+  // Some gateways keep a message that started a run from another bot as an assistant row.
+  const { placement } = runShape(transcript.runs);
+  const turns = keptTurns(transcript.items, null, [placement], () => {
+    const anchors = new Set(transcript.runs.map((run) => run.anchorItemId));
+    return transcript.items.map((item) =>
+      item.role !== "user" && anchors.has(item.id) ? { ...item, role: "user" as const } : item,
+    );
+  });
+  const history = { ...transcript, items: turns };
+  for (const run of transcript.runs) {
+    // Wherever the run's card is drawn, as the desktop's `buildLive` leaves it (#818).
+    const said = saidErrorRow(run);
+    if (said) places.echoes.add(said);
+    if (places.resent.runs.has(run.id)) continue;
+    const place = keptPlaces(
+      run,
+      null,
+      [
+        run === active,
+        transcript.items,
+        transcript.outbox,
+        placement,
+        transcript.steerAliases,
+        transcript.queueAliases,
+      ],
+      () => {
+        if (run.state === "queued" || run.state === "cancelled") return null;
+        const atFoot = run === active || heldByEngine(run, transcript) || run.anchorItemId === null;
+        if (atFoot && (run.anchorItemId === null || run.state !== "failed"))
+          return { foot: true, next: null, cut: null };
+        const ending = historyEnding(run, history);
+        if (atFoot)
+          return { foot: true, next: null, cut: ending.cut?.kind === "echo" ? ending.cut : null };
+        return { foot: ending.foot.length > 0, next: ending.at, cut: ending.cut };
+      },
+    );
+    if (place === null) continue;
+    if (place.foot) places.foot.push(run);
+    else places.before.set(place.next, [...(places.before.get(place.next) ?? []), run]);
+    if (place.cut?.kind === "echo") places.echoes.add(place.cut.itemId);
+    else if (place.cut) places.incomplete.add(place.cut.itemId);
+  }
+  return places;
+}
+
+/**
+ * What VoiceOver hears once as a run it followed ends in the failed turn's card: the card's title
+ * and reason, as the desktop's alert reads them. Null where no card is drawn.
+ */
+export function failedSaid(run: Run, transcript: Transcript, bot: string): string | null {
+  if (run.state !== "failed") return null;
+  const card = endingRows(run, transcript, bot, false).find((row) => row.kind === "turn-error");
+  return card ? [card.title, card.reason].filter(Boolean).join(". ") : null;
+}
+
+/** The words of the notices above the composer, the desktop's shelf's (Composer.tsx). */
+export const NOTICE_WORDS = {
+  group: "Notifications",
+  tryAgain: "Try again",
+  dismiss: "Dismiss",
+  clearAll: "Clear all",
+} as const;
+
+/** A notice above the composer (F-103): its words, and what its Try again does, if anything. */
+export type Notice = {
+  id: string;
+  title: string;
+  reason: string | null;
+  /** The run whose Stop the gateway refused. */
+  stop?: string;
+  /** Try again is offered: that run is the one Stop stops here now. */
+  again?: true;
+};
+
+/**
+ * The notices a refused Stop leaves (section 16, "The stop request fails"): "Couldn't stop Otto."
+ * with the gateway's reason, until it is dismissed (`dismissed`: the refusal dismissed, by run),
+ * and Try again while that run is the one Stop stops here (`stoppable`).
+ */
+export function stopNotices(
+  transcript: Transcript | undefined,
+  bot: string,
+  dismissed: ReadonlyMap<string, string>,
+  stoppable: string | null,
+): Notice[] {
+  return (transcript?.runs ?? []).flatMap((run) =>
+    run.stopError && dismissed.get(run.id) !== run.stopError
+      ? [
+          {
+            id: `${run.id}:${run.stopError}`,
+            title: `Couldn't stop ${bot}.`,
+            reason: run.stopError,
+            stop: run.id,
+            ...(run.id === stoppable ? { again: true as const } : {}),
+          },
+        ]
+      : [],
+  );
+}

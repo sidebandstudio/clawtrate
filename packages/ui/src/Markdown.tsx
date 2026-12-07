@@ -1,14 +1,81 @@
-import { memo } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import { Component, lazy, memo, Suspense, useEffect, type ReactNode } from "react";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
+import { parseThreadLink } from "@clawtrate/core";
+import type { Root } from "mdast";
 import remarkGfm from "remark-gfm";
+import { ReplyCodeBlock } from "./work/CodeBlock.tsx";
+import { formOfSelection, plainOfSelection } from "./rich-copy.ts";
+import { MERMAID_WORDS } from "./work/mermaid/words.ts";
+import { ThreadLinkChip } from "./ThreadLink.tsx";
+
+// A diagram's reader, loaded only when a document has one (F-639).
+const MermaidBlock = lazy(() => import("./work/mermaid/MermaidBlock.tsx"));
+
+/** What of a fenced block's node is read: its code element's class and text. */
+type Node = {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: { className?: unknown; dataDiagram?: unknown };
+  children?: Node[];
+};
+
+/**
+ * Number a document's `mermaid` blocks in order, so each knows whether it is past the diagrams a
+ * document draws (`MAX_MERMAID_DIAGRAMS`).
+ */
+export function numberDiagrams() {
+  return (tree: Node) => {
+    let count = 0;
+    const visit = (node: Node) => {
+      const classes = node.properties?.className;
+      if (node.tagName === "code" && Array.isArray(classes) && classes.includes("language-mermaid"))
+        node.properties = { ...node.properties, dataDiagram: count++ };
+      node.children?.forEach(visit);
+    };
+    visit(tree);
+  };
+}
+/**
+ * A diagram's block that couldn't be drawn at all (its reader's chunk didn't load, or it threw):
+ * its source and one sentence, in its own place, never the message or panel around it.
+ */
+export class DiagramBoundary extends Component<
+  { children: ReactNode; source: string },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="md-diagram-refused">
+        <p className="md-diagram-why">{MERMAID_WORDS.why.failed}</p>
+        <ReplyCodeBlock text={this.props.source} language="mermaid" />
+      </div>
+    );
+  }
+}
+
+const textOf = (node: Node): string =>
+  node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join("");
 
 const components: Components = {
-  // Links leave the app; hosts open them in the system browser.
-  a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noreferrer noopener">
-      {children}
-    </a>
-  ),
+  // A thread's link is the thread (`ThreadLink.tsx`). Other links leave the app; hosts open them
+  // in the system browser.
+  a: ({ href, children, node }) => {
+    const link = href ? parseThreadLink(href) : null;
+    if (link) return <ThreadLinkChip link={link} title={node ? textOf(node as Node) : ""} />;
+    return (
+      <a href={href} target="_blank" rel="noreferrer noopener">
+        {children}
+      </a>
+    );
+  },
   // A table may be wider than the bubble's text: it takes the room beside the
   // message, and scrolls inside itself when even that is not enough.
   table: ({ children }) => (
@@ -16,15 +83,122 @@ const components: Components = {
       <table>{children}</table>
     </div>
   ),
+  // A fenced block that names its language: highlighted, numbered past a few lines, cut when
+  // long, with Copy (#1370).
+  pre: ({ node, children }) => {
+    const code = (node as Node | undefined)?.children?.find((child) => child.type === "element");
+    if (code?.tagName !== "code") return <pre>{children}</pre>;
+    const classes = code.properties?.className;
+    const named = Array.isArray(classes)
+      ? classes.find(
+          (name): name is string => typeof name === "string" && name.startsWith("language-"),
+        )
+      : undefined;
+    // A block that names no language stays as it always was.
+    if (!named) return <pre>{children}</pre>;
+    // A diagram: drawn by the app's own reader, off the page's thread (F-639).
+    if (named === "language-mermaid") {
+      const index = code.properties?.dataDiagram;
+      const source = textOf(code);
+      return (
+        <DiagramBoundary source={source}>
+          <Suspense
+            fallback={
+              <p className="md-diagram-drawing" role="status">
+                {MERMAID_WORDS.drawing}
+              </p>
+            }
+          >
+            <MermaidBlock source={source} index={typeof index === "number" ? index : 0} />
+          </Suspense>
+        </DiagramBoundary>
+      );
+    }
+    return <ReplyCodeBlock text={textOf(code)} language={named.slice("language-".length)} />;
+  },
   // Transcripts are untrusted; never load remote images from them.
   img: ({ alt }) => <span>{alt ? `[image: ${alt}]` : "[image]"}</span>,
 };
 
-/** Model output rendered as GitHub-flavored markdown. Raw HTML is not rendered. */
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+/**
+ * A selection copied from rendered Markdown, wholly inside one: its plain text as the browser
+ * would give it, and beside it the selected part's clean form (`rich-copy.ts`), never the page's
+ * own markup with its colours, fonts and classes. Heard on the document, since the browser sends
+ * a copy to the focused element, which needn't be the Markdown that is selected; so it does
+ * nothing anywhere else: a selection reaching past the Markdown, Markdown not shown (a closed
+ * pane's, a hidden view's), and any copy while a field has focus or is the copy's target, are
+ * the browser's own.
+ */
+function copyClean(event: ClipboardEvent) {
+  if (event.defaultPrevented || !event.clipboardData) return;
+  if (editable(event.target) || editable(document.activeElement)) return;
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  const at = range.commonAncestorContainer;
+  // This component's own Markdown: the Word and presentation readers draw with `.md` too.
+  const md = (at instanceof Element ? at : at.parentElement)?.closest("[data-markdown]");
+  if (!md || !md.checkVisibility()) return;
+  let plain: string;
+  let html: string | null;
+  try {
+    plain = plainOfSelection(selection);
+    html = formOfSelection(range, plain, md);
+  } catch {
+    // Anything here failing leaves the copy the browser's own.
+    return;
+  }
+  event.preventDefault();
+  event.clipboardData.setData("text/plain", plain);
+  if (html !== null) event.clipboardData.setData("text/html", html);
+}
+
+/** A field a person types in: its own copy is the browser's. */
+const editable = (node: EventTarget | null) =>
+  node instanceof Element &&
+  node.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !==
+    null;
+
+let listening = false;
+/** The one listener for copies of rendered Markdown, set when the first is drawn. */
+function useCleanCopy() {
+  useEffect(() => {
+    if (listening) return;
+    listening = true;
+    document.addEventListener("copy", copyClean);
+  }, []);
+}
+
+/** A thread's link as written; any other address as react-markdown's own rule leaves it. */
+const keepThreadLinks = (url: string) => (parseThreadLink(url) ? url : defaultUrlTransform(url));
+
+/** A parser that gives back `tree`, a text's Markdown parsed already, off the page's thread. */
+function parsedAlready(this: { parser?: unknown }, tree: Root) {
+  this.parser = () => tree;
+}
+
+/**
+ * Model output rendered as GitHub-flavored markdown. Raw HTML is not rendered. With `tree`, the
+ * text's own Markdown parsed off the page's thread (`markdown-preview.ts`), it is drawn from that
+ * tree and the text is not parsed again.
+ */
+export const Markdown = memo(function Markdown({
+  text,
+  tree,
+}: {
+  text: string;
+  tree?: Root | undefined;
+}) {
+  useCleanCopy();
   return (
-    <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} skipHtml>
+    <div className="md" data-markdown="">
+      <ReactMarkdown
+        remarkPlugins={tree ? [[parsedAlready, tree]] : [remarkGfm]}
+        rehypePlugins={[numberDiagrams]}
+        components={components}
+        urlTransform={keepThreadLinks}
+        skipHtml
+      >
         {text}
       </ReactMarkdown>
     </div>

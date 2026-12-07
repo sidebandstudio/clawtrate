@@ -1,0 +1,596 @@
+import {
+  ADMIN_SCOPE,
+  cleanJob,
+  NEEDS_A_JOB,
+  sameStamp,
+  type ClawtrateState,
+} from "@clawtrate/core";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
+import {
+  AccessibilityInfo,
+  KeyboardAvoidingView,
+  Modal,
+  Pressable,
+  ScrollView,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import type Svg from "react-native-svg";
+import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import {
+  accountGroups,
+  accountLine,
+  accountParts,
+  defaultRef,
+  firstNewBotAccount,
+  GATEWAY_CHOICE,
+  gatewayLine,
+  levelWord,
+  providerName,
+  sharedAccounts,
+} from "../../../../packages/ui/src/bots/words.ts";
+import { Access } from "../components/Access.tsx";
+import { BotJobInput } from "../components/BotJobInput.tsx";
+import { useKeyboardHeight } from "../components/ComposerMenu.tsx";
+import { Creature } from "../components/Creature.tsx";
+import {
+  capturePicture,
+  CreaturePicker,
+  PictureForCapture,
+  PICKER_VARIATION,
+} from "../components/CreaturePicker.tsx";
+import { BackIcon, CheckIcon, CloseIcon } from "../components/icons.tsx";
+import { Button, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
+import { useOpenedOn } from "../gateway-read.ts";
+import {
+  accountPlan,
+  drawBotPicture,
+  newBotFoot,
+  newBotSetup,
+  NO_ACCOUNTS_POINTER,
+  PICTURE_FAILED,
+  READ_ACCOUNTS_AGAIN,
+  READING_ACCOUNTS,
+  STARTER,
+  type NewBotDraft,
+  type useNewBotDraft,
+} from "../presentation/new-bot.ts";
+import { useRuntime } from "../runtime.ts";
+import { FONTS, stacked, useTheme } from "../theme/index.ts";
+
+const announce = (text: string) =>
+  AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
+
+export function NewBotSheet({
+  state,
+  draftState,
+  onClose,
+  onCreated,
+}: {
+  state: ClawtrateState;
+  draftState: ReturnType<typeof useNewBotDraft>;
+  onClose: () => void;
+  onCreated: (botId: string, ask?: SetupAsk) => void;
+}) {
+  return (
+    <NewBot
+      state={state}
+      draft={draftState.draft}
+      setDraft={draftState.patch}
+      onClose={onClose}
+      onCreated={(botId, ask) => {
+        draftState.reset();
+        onCreated(botId, ask);
+      }}
+    />
+  );
+}
+
+function NewBot({
+  state,
+  draft,
+  setDraft,
+  onClose,
+  onCreated,
+}: {
+  state: ClawtrateState;
+  draft: NewBotDraft;
+  setDraft: (patch: Partial<NewBotDraft>) => void;
+  onClose: () => void;
+  onCreated: (botId: string, ask?: SetupAsk) => void;
+}) {
+  const { c, scheme } = useTheme();
+  const { fontScale, width, height } = useWindowDimensions();
+  const wide = width > height;
+  const keyboard = useKeyboardHeight(wide);
+  const largeText = stacked(fontScale);
+  const { send, client, redact } = useRuntime();
+  const { accounts, bots, connection } = state;
+  const stamp = useOpenedOn(connection);
+  const same = sameStamp(stamp, connection);
+  const connected = same && connection.status === "connected";
+  const admin = connected && connection.canAdmin;
+  const hasJob = jobGiven(draft.job);
+  const onAccount = draft.step === "account" && hasJob;
+  const picture = draft.picture ?? STARTER;
+  const name = draft.name.trim() || "New bot";
+  const svg = useRef<Svg>(null);
+  const jobField = useRef<ComponentRef<typeof TextInput>>(null);
+  const pending = useRef(false);
+  const handledCreation = useRef(false);
+  const active = useRef(false);
+  const autoChosen = useRef(false);
+  const [working, setWorking] = useState(false);
+  const [jobMissing, setJobMissing] = useState(false);
+  const [problem, setProblem] = useState<"picture" | "create" | null>(null);
+  const [granted, setGranted] = useState(false);
+  const hadAdmin = useRef(connection.canAdmin);
+  const connectedAt = connection.connectedAt;
+  const refreshing = useRef(false);
+  const [readingAccounts, setReadingAccounts] = useState(false);
+  const refresh = () => {
+    if (refreshing.current) return;
+    refreshing.current = true;
+    setReadingAccounts(true);
+    void send({ type: "refreshAccounts" })
+      .catch(() => {})
+      .finally(() => {
+        refreshing.current = false;
+        if (active.current) setReadingAccounts(false);
+      });
+  };
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (connected) void send({ type: "refreshAccounts" }).catch(() => {});
+  }, [connected, connectedAt, send]);
+  useEffect(() => {
+    const newlyGranted =
+      admin &&
+      !hadAdmin.current &&
+      connection.upgrade.status === "approved" &&
+      connection.upgrade.scopes.includes(ADMIN_SCOPE);
+    hadAdmin.current = connection.canAdmin;
+    if (newlyGranted) {
+      setGranted(true);
+      announce("Admin access granted. You can change this now.");
+    }
+  }, [admin, connection.canAdmin, connection.upgrade]);
+  useEffect(() => {
+    if (!granted) return;
+    const timer = setTimeout(() => setGranted(false), 4000);
+    return () => clearTimeout(timer);
+  }, [granted]);
+  const currentRead =
+    connected && sameStamp(stamp, accounts.readOn) && accounts.readOn?.connectedAt === connectedAt;
+  const failed = connected && accounts.status === "error";
+  const ready = currentRead && accounts.status === "ready";
+  const shared = ready ? sharedAccounts(accounts) : [];
+  const named = firstNewBotAccount(accounts, shared);
+  useEffect(() => {
+    if (onAccount && !autoChosen.current && draft.account === null && named) {
+      autoChosen.current = true;
+      setDraft({ account: named });
+    }
+  }, [draft.account, named, onAccount, setDraft]);
+  const plan = currentRead ? accountPlan(accounts, draft.account) : null;
+  const creation = same ? accounts.creation : null;
+  const partial = creation?.status === "partial" ? creation : null;
+  // Finish and a check after an uncertain Create use the original creation plan.
+  const canGoBack = !partial && !creation?.uncertain;
+  const foot = newBotFoot(creation, working, problem === "create", admin && !!plan && hasJob);
+  const live = () => {
+    const now = client.store.get().connection;
+    return active.current && now.status === "connected" && now.canAdmin && sameStamp(stamp, now);
+  };
+  const submitted = draft.submittedJob;
+  const retainedSubmission =
+    submitted &&
+    submitted.gatewayId === stamp.gatewayId &&
+    submitted.name === creation?.name &&
+    (submitted.botId === null || submitted.botId === creation.botId)
+      ? submitted
+      : null;
+  const showCreated = (botId: string, name: string, job: string | undefined, automatic = false) => {
+    if (handledCreation.current) return;
+    handledCreation.current = true;
+    void send({ type: "dismissBotCreation" }).catch(() => {});
+    announce(`Created ${redact(name)}`);
+    onCreated(botId, job ? newBotSetup(botId, job, stamp, automatic) : undefined);
+  };
+  useEffect(() => {
+    // Core keeps a settled creation across a reconnect to the same gateway.
+    // Wait for the bot's row before opening a conversation from that read.
+    if (
+      connected &&
+      !pending.current &&
+      creation?.status === "created" &&
+      creation.botId &&
+      bots.some((bot) => bot.id === creation.botId)
+    ) {
+      showCreated(creation.botId, creation.name, retainedSubmission?.text);
+    }
+  });
+  const changeStep = (step: NewBotDraft["step"]) => {
+    if (foot.busy || (step === "look" && !canGoBack)) return;
+    if (step === "account" && !hasJob) {
+      setJobMissing(true);
+      const field = jobField.current;
+      if (field) {
+        field.focus();
+        AccessibilityInfo.sendAccessibilityEvent(field, "focus");
+      }
+      announce(NEEDS_A_JOB);
+      return;
+    }
+    setDraft({ step });
+  };
+  const close = () => {
+    if (!pending.current && !foot.busy) onClose();
+  };
+  const create = async (finish?: string) => {
+    if (
+      !live() ||
+      stamp.gatewayId === null ||
+      pending.current ||
+      (finish === undefined && (foot.disabled || !plan))
+    )
+      return;
+    pending.current = true;
+    setWorking(true);
+    setProblem(null);
+    try {
+      let avatar: string | null = null;
+      if (!finish) {
+        try {
+          avatar = await drawBotPicture(draft.picture, () => capturePicture(svg.current));
+        } catch {
+          if (live()) {
+            setProblem("picture");
+            announce(PICTURE_FAILED);
+          }
+          return;
+        }
+        if (!live()) return;
+      }
+      announce("Creating the bot");
+      const resuming = finish !== undefined || creation?.uncertain;
+      const submission = resuming
+        ? retainedSubmission
+        : { text: cleanJob(draft.job), gatewayId: stamp.gatewayId, name, botId: null };
+      if (!resuming) setDraft({ submittedJob: submission });
+      const result = finish
+        ? await send({ type: "finishBot", botId: finish, stamp })
+        : await send({
+            type: "createBot",
+            name: draft.name.trim(),
+            job: submission?.text ?? cleanJob(draft.job),
+            avatar,
+            ...plan!,
+            stamp,
+          });
+      const now = client.store.get().connection;
+      if (active.current && sameStamp(stamp, now)) {
+        if (result.missing.length === 0)
+          showCreated(
+            result.botId,
+            submission?.name ?? name,
+            submission?.text,
+            finish === undefined,
+          );
+        else if (submission) setDraft({ submittedJob: { ...submission, botId: result.botId } });
+      }
+    } catch {
+      if (live()) {
+        setProblem("create");
+        announce("Could not create the bot");
+      }
+    } finally {
+      pending.current = false;
+      if (active.current) setWorking(false);
+    }
+  };
+  const radio = (id: string, title: string, detail: string, accountId?: string, warn?: string) => {
+    const checked = draft.account === id;
+    const disabled = !admin || foot.busy || partial !== null;
+    return (
+      <Pressable
+        key={id}
+        testID={id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : undefined}
+        accessibilityRole="radio"
+        accessibilityLabel={[title, accountId, detail].filter(Boolean).join(", ")}
+        accessibilityState={{ checked, disabled }}
+        disabled={disabled}
+        onPress={() => setDraft({ account: id })}
+        style={{
+          minHeight: 44,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          backgroundColor: checked ? c["bg-selected"] : c["bg-bubble"],
+          borderRadius: 14,
+          padding: 12,
+        }}
+      >
+        <View style={{ flex: 1 }}>
+          <Txt weight="medium">{title}</Txt>
+          {!!accountId && (
+            <Txt size={13} style={{ fontFamily: FONTS.mono }}>
+              {accountId}
+            </Txt>
+          )}
+          <Txt size={13} color={warn ? "warn" : "text-muted"}>
+            {detail}
+          </Txt>
+        </View>
+        {checked && <CheckIcon color={c.text} />}
+      </Pressable>
+    );
+  };
+  const gw = currentRead ? defaultRef(accounts) : null;
+  const gatewayDetail = redact(
+    gatewayLine(accounts, gw?.provider ?? null, gw?.model ?? null, null),
+  );
+  const note =
+    problem === "picture"
+      ? PICTURE_FAILED
+      : creation?.status === "checking" && !creation.slow
+        ? `Checking whether ${redact(creation.name)} was created…`
+        : foot.note;
+  return (
+    // Keep the React Native root in the window to receive system appearance changes.
+    <Modal presentationStyle="overFullScreen" visible animationType="slide" onRequestClose={close}>
+      <ScreenFrame
+        testID="new-bot"
+        accessibilityViewIsModal
+        style={{ flex: 1, backgroundColor: c.bg }}
+      >
+        <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+          <ClockRow style={{ flexDirection: "row", gap: 12, alignItems: "center", padding: 16 }}>
+            {onAccount && !foot.busy && canGoBack && (
+              <RoundButton label="Back" testID="new-bot-back" onPress={() => changeStep("look")}>
+                <BackIcon color={c.text} />
+              </RoundButton>
+            )}
+            <PageTitle style={{ flex: 1 }}>{onAccount ? "Account" : "New bot"}</PageTitle>
+            {!foot.busy && (
+              <RoundButton label="Close" testID="new-bot-close" onPress={close}>
+                <CloseIcon color={c.text} />
+              </RoundButton>
+            )}
+          </ClockRow>
+          <ScrollView
+            key={draft.step}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
+          >
+            {(onAccount || !wide || keyboard === 0) && (
+              <View style={{ alignItems: "center" }}>
+                {onAccount ? (
+                  <PictureForCapture choice={picture} size={56} svg={svg} />
+                ) : (
+                  <Creature choice={picture} variation={PICKER_VARIATION} size={104} />
+                )}
+              </View>
+            )}
+            {onAccount ? (
+              <>
+                <Txt style={{ textAlign: "center" }}>
+                  Choose the account {redact(name)} runs on. The sign-in stays on your gateway.
+                </Txt>
+                <View
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel="Accounts"
+                  style={{ gap: 8 }}
+                >
+                  {failed ? (
+                    <>
+                      <Txt>Couldn't load the gateway's accounts.</Txt>
+                      <Button label="Try again" onPress={refresh} />
+                    </>
+                  ) : !ready ? (
+                    <Txt color="text-muted" accessibilityState={{ busy: true }}>
+                      Loading accounts…
+                    </Txt>
+                  ) : shared.length === 0 ? (
+                    <>
+                      <View style={{ gap: 4 }}>
+                        <Txt color="text-muted">No accounts yet</Txt>
+                        <Txt size={13} color="text-muted" testID="new-bot-no-accounts-pointer">
+                          {NO_ACCOUNTS_POINTER}
+                        </Txt>
+                      </View>
+                      <Button
+                        testID="new-bot-refresh-accounts"
+                        label={readingAccounts ? READING_ACCOUNTS : READ_ACCOUNTS_AGAIN}
+                        disabled={readingAccounts || foot.busy}
+                        busy={readingAccounts}
+                        onPress={refresh}
+                      />
+                    </>
+                  ) : null}
+                  {accountGroups(shared, false).map((group) => (
+                    <View key={group.title} style={{ gap: 4 }}>
+                      <Txt accessibilityRole="header" size={13} color="text-muted">
+                        {group.title}
+                      </Txt>
+                      {group.accounts.map((account) => {
+                        const { label, id } = accountParts(account, accounts);
+                        const line = accountLine(account, accounts, bots, Date.now());
+                        return radio(
+                          account.id,
+                          redact(
+                            [providerName(account.provider), label].filter(Boolean).join(" · "),
+                          ),
+                          redact(
+                            [line.kind, line.state?.word, line.users].filter(Boolean).join(" · "),
+                          ),
+                          id ? redact(id) : undefined,
+                          line.state?.word,
+                        );
+                      })}
+                    </View>
+                  ))}
+                  <View style={{ marginTop: 12 }}>
+                    {radio(GATEWAY_CHOICE, "Let the gateway choose", gatewayDetail)}
+                  </View>
+                </View>
+                {named && named === draft.account && (
+                  <Txt size={13} color="text-muted">
+                    Chosen because the gateway's default model names it.
+                  </Txt>
+                )}
+                {plan && (
+                  <View style={{ flexDirection: "row", gap: 12 }}>
+                    <View style={{ flex: 1 }}>
+                      <Txt size={13} color="text-muted">
+                        Model
+                      </Txt>
+                      <Txt>{redact(plan.model)}</Txt>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Txt size={13} color="text-muted">
+                        Effort
+                      </Txt>
+                      <Txt>{levelWord(plan.effort)}</Txt>
+                    </View>
+                  </View>
+                )}
+              </>
+            ) : (
+              <ClockRow clear={wide} style={{ gap: 12 }}>
+                <TextInput
+                  testID="new-bot-name"
+                  accessibilityLabel="Name"
+                  // At accessibility text sizes the keyboard can cover the picker's scroll area.
+                  autoFocus={draft.name.length === 0 && !largeText}
+                  placeholder="Name"
+                  placeholderTextColor={c["text-faint"]}
+                  keyboardAppearance={scheme}
+                  value={draft.name}
+                  onChangeText={(name) => setDraft({ name })}
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() =>
+                    hasJob ? changeStep("account") : jobField.current?.focus()
+                  }
+                  style={{
+                    minHeight: 52,
+                    borderRadius: 26,
+                    backgroundColor: c["bg-inset"],
+                    color: c.text,
+                    fontFamily: FONTS.medium,
+                    fontSize: 17,
+                    textAlign: "center",
+                    paddingHorizontal: 16,
+                  }}
+                />
+                <View style={{ gap: 6 }}>
+                  <Txt weight="medium" accessibilityElementsHidden>
+                    {JOB_PROMPT}
+                  </Txt>
+                  <BotJobInput
+                    inputRef={jobField}
+                    id="new-bot-job"
+                    label={JOB_PROMPT}
+                    value={draft.job}
+                    onChange={(job) => setDraft({ job })}
+                  />
+                  {jobMissing && !hasJob && (
+                    <Txt testID="new-bot-job-error" color="danger" accessibilityRole="alert">
+                      {NEEDS_A_JOB}
+                    </Txt>
+                  )}
+                </View>
+                <CreaturePicker choice={picture} onChoose={(picture) => setDraft({ picture })} />
+              </ClockRow>
+            )}
+          </ScrollView>
+          <View style={{ padding: 16, gap: 8 }}>
+            {!onAccount ? (
+              <ClockRow clear={wide}>
+                <Button
+                  label="Next"
+                  testID="new-bot-next"
+                  large
+                  variant="primary"
+                  onPress={() => changeStep("account")}
+                />
+              </ClockRow>
+            ) : !same ? (
+              <Txt color="text-muted">Reopen New bot to use this gateway. Your draft is kept.</Txt>
+            ) : admin && granted ? (
+              <Txt accessibilityLiveRegion="polite">
+                Admin access granted. You can change this now.
+              </Txt>
+            ) : !admin ? (
+              <Access connection={connection} testID="new-bot-access" need="admin" />
+            ) : (
+              <>
+                {note && (
+                  <Txt accessibilityLiveRegion="polite" color={foot.busy ? "text-muted" : "danger"}>
+                    {note}
+                  </Txt>
+                )}
+                {partial?.botId ? (
+                  <>
+                    <Txt color="text-muted">
+                      {redact(partial.name)} exists, and isn't finished.{" "}
+                      {redact(partial.error ?? "")}
+                    </Txt>
+                    <Button
+                      testID="new-bot-finish"
+                      label={`Finish ${redact(partial.name)}`}
+                      variant="primary"
+                      large
+                      disabled={foot.busy}
+                      onPress={() => void create(partial.botId!)}
+                    />
+                    {!partial.missing.includes("listed") &&
+                      !partial.missing.includes("identity") && (
+                        <Button
+                          label={`Open ${redact(partial.name)} as it is`}
+                          disabled={foot.busy}
+                          onPress={() => {
+                            if (live())
+                              showCreated(
+                                partial.botId!,
+                                partial.name,
+                                partial.missing.includes("job")
+                                  ? undefined
+                                  : retainedSubmission?.text,
+                              );
+                          }}
+                        />
+                      )}
+                  </>
+                ) : (
+                  <Button
+                    label={foot.label}
+                    testID="new-bot-create"
+                    variant="primary"
+                    large
+                    disabled={foot.disabled}
+                    busy={foot.busy}
+                    onPress={() => void create()}
+                  />
+                )}
+                {draft.account === null && !foot.busy && (
+                  <Txt size={13} color="text-muted" style={{ textAlign: "center" }}>
+                    Choose an account, or let the gateway choose.
+                  </Txt>
+                )}
+              </>
+            )}
+          </View>
+        </KeyboardAvoidingView>
+      </ScreenFrame>
+    </Modal>
+  );
+}

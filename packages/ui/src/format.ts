@@ -1,3 +1,5 @@
+import { loopbackHost } from "@clawtrate/core";
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -55,28 +57,6 @@ export function fullDate(timestamp: number | null): string {
   });
 }
 
-/** One-line summary of a tool call's arguments, for the collapsed row. */
-export function summarizeArguments(argumentsText: string): string {
-  try {
-    const parsed: unknown = JSON.parse(argumentsText);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const entries = Object.entries(parsed);
-      const shown = entries.slice(0, 2).map(([key, value]) => {
-        const text = (typeof value === "string" ? value : JSON.stringify(value)).replace(
-          /\s+/g,
-          " ",
-        );
-        return `${key}: ${text.length > 40 ? `${text.slice(0, 40)}…` : text}`;
-      });
-      if (entries.length > 2) shown.push(`+${entries.length - 2}`);
-      return shown.join("  ");
-    }
-  } catch {
-    // Not JSON; show it raw.
-  }
-  return argumentsText.replace(/\s+/g, " ");
-}
-
 export function gatewayLabel(url: string | null): string {
   if (!url) return "No gateway";
   try {
@@ -95,15 +75,41 @@ export function gatewayTitle(connection: {
 }
 
 /**
+ * The Gateway's first row names the gateway, never its address: the name it was given, else
+ * "This computer" when it runs here, else its host when that is a name, else "Another
+ * computer" for an IP address. The address is on Details.
+ */
+export function gatewayRowName(connection: {
+  gatewayUrl: string | null;
+  gatewayName: string | null;
+}): string {
+  if (connection.gatewayName) return connection.gatewayName;
+  let host = "";
+  try {
+    host = new URL(connection.gatewayUrl ?? "").hostname;
+  } catch {
+    // No address, or not one: nothing to name it by.
+  }
+  if (loopbackHost(host)) return "This computer";
+  const ip = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.startsWith("[");
+  return host && !ip ? host : "Another computer";
+}
+
+/**
  * A task's context use, for its header: "Context: 18,432 of 128,000 tokens".
  * Null unless the task's row carries both figures: a task before its first run
  * has none yet, and a line saying so would read as an error. "about" marks a
  * count the gateway says is from before the latest run.
  */
-export function contextWords(
+export function contextValue(
   context: { used: number; window: number; fresh: boolean } | undefined,
 ): string | null {
   if (!context) return null;
   const n = (value: number) => value.toLocaleString(undefined);
-  return `Context: ${context.fresh ? "" : "about "}${n(context.used)} of ${n(context.window)} tokens`;
+  return `${context.fresh ? "" : "about "}${n(context.used)} of ${n(context.window)} tokens`;
+}
+
+export function contextWords(context: Parameters<typeof contextValue>[0]): string | null {
+  const value = contextValue(context);
+  return value === null ? null : `Context: ${value}`;
 }

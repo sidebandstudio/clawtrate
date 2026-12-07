@@ -224,6 +224,28 @@ test.describe("approval cards", () => {
     expect((await sent(page)).map((command) => command.decision)).toEqual(["deny"]);
   });
 
+  test("F-163: while a decision is on its way, Allow once keeps its disabled colours under the pointer", async ({
+    browser,
+  }) => {
+    for (const theme of ["light", "dark"] as const) {
+      const context = await browser.newContext(contextFor(WIDE, theme));
+      const page = await context.newPage();
+      await openFixture(page, "commands=show&scene=approval-sending", theme);
+      const allow = approvalCard(page).getByRole("button", { name: "Allow once" });
+      await expect(allow).toHaveAttribute("aria-disabled", "true");
+      const colours = () =>
+        allow.evaluate((element) => {
+          const style = getComputedStyle(element);
+          return { fill: style.backgroundColor, label: style.color };
+        });
+      await page.mouse.move(0, 0);
+      const rest = await colours();
+      await allow.hover({ force: true });
+      expect(await colours(), theme).toEqual(rest);
+      await context.close();
+    }
+  });
+
   test("F-165: Deny sends deny, the buttons go, and the card says the command was not run", async ({
     page,
   }) => {
@@ -714,6 +736,8 @@ test.describe("question cards", () => {
         key: "agent:otto:transcode-cache",
         questionId: QUESTION_ID,
         answers: { keep_cache: [{ option: 0 }] },
+        // Where the card was drawn (#1255).
+        stamp: { gatewayId: expect.any(String), target: 0 },
       },
     ]);
   });
@@ -839,6 +863,7 @@ test.describe("question cards", () => {
       type: "dismissQuestion",
       key: "agent:otto:transcode-cache",
       questionId: QUESTION_ID,
+      stamp: { gatewayId: expect.any(String), target: 0 },
     });
     expect((await transcript(page)).runs[0]!.state).toBe("running");
   });
@@ -1259,7 +1284,7 @@ test.describe("Messaged cards", () => {
     };
     expect(await word("messaged-recipient-stopped")).toBe("Recipient stopped");
     expect(await word("messaged-recipient-waiting")).toBe("Recipient waiting");
-    expect(await word("messaged-no-reply")).toBe("No reply yet");
+    expect(await word("messaged-no-reply")).toBe("Finished");
     expect(await word("messaged-recipient-failed")).toBe("Recipient failed");
   });
 
@@ -1610,9 +1635,14 @@ test.describe("Messaged T3 Code cards", () => {
     await expect(card.locator(".exchange-item").nth(1).locator(".exchange-meta")).toHaveText(
       /^T3 Code· the call returned\d+:\d\d [AP]M$/,
     );
-    await expect(
-      card.getByText("This shows the call was made. It does not show that the work is finished."),
-    ).toBeVisible();
+    // The heading says Call made once; what the return can't show sits behind its "i"
+    // (docs/design/standard.md, 16 and 20).
+    const reply = card.locator(".exchange-item").nth(1);
+    await expect(reply.locator(".exchange-note")).toHaveCount(0);
+    const behind = reply.getByText("Its return doesn't show that the work is finished.");
+    await expect(behind).toBeHidden();
+    await reply.getByRole("button", { name: "About the call" }).click();
+    await expect(behind).toBeVisible();
     await expect(card.locator(".messaged-body > .chips .chip")).toHaveText(["plan.md"]);
     const link = card.getByRole("link", { name: "Open the T3 Code thread in your browser" });
     await expect(link).toHaveAttribute(
@@ -1653,9 +1683,32 @@ test.describe("Messaged T3 Code cards", () => {
     const card = page.getByTestId("t3-card");
     await expect(card.locator("summary .state")).toHaveText("Call made");
     await card.locator("summary").click();
-    await expect(
-      card.getByText("The call was made. Work handed to T3 Code may continue there."),
-    ).toHaveCSS("font-weight", "500");
+    // The outcome is the heading's alone (docs/design/standard.md, 16).
+    await expect(card.locator(".exchange-continue")).toHaveText([
+      "Work handed to T3 Code may continue there.",
+    ]);
+    await expect(card.locator(".exchange-continue")).toHaveCSS("font-weight", "500");
+    await expect(card.locator(".exchange-note")).toHaveCount(0);
+  });
+
+  test("F-133: with no text sent and none returned, the card carries one grey sentence", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=t3-empty", "light");
+    const card = page.getByTestId("t3-card");
+    await card.locator("summary").click();
+    await expect(card.locator(".exchange-note")).toHaveText([
+      "The gateway's record of this call has no message text.",
+    ]);
+    const reply = card.locator(".exchange-item").nth(1);
+    await expect(reply.locator(".exchange-meta")).toHaveText(
+      /^T3 Code· the call returned no text\d+:\d\d [AP]M$/,
+    );
+    await expect(reply.locator(".exchange-text")).toHaveCount(0);
+    const behind = reply.getByText("Its return doesn't show that the work is finished.");
+    await expect(behind).toBeHidden();
+    await reply.getByRole("button", { name: "About the call" }).click();
+    await expect(behind).toBeVisible();
   });
 
   test("F-138: nothing goes to T3 Code: not on first render, updates, opening, Raw, a stop or a reconnect; the link opens only when chosen; no address is kept", async ({

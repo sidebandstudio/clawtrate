@@ -1,5 +1,5 @@
 /* The Work pane's Computer tab (docs/design/work-pane.md, Part 3): the tile,
-   the full view and its control bar, the machine, recent actions and
+   the full view and its control bar, and
    commands. The prototype's rules (docs/design/prototype/css/work.css), on
    the app's tokens. */
 
@@ -87,12 +87,6 @@
   margin: 0;
 }
 
-.computer-plugin-note {
-  max-width: 40ch;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
 .screen {
   position: relative;
   display: grid;
@@ -122,11 +116,6 @@
   max-width: 34ch;
   margin: 0;
   font-size: var(--text-sm);
-  color: var(--text);
-}
-
-.screen-blank .button {
-  background: var(--bg-bubble);
   color: var(--text);
 }
 
@@ -223,22 +212,6 @@
   color: var(--text-faint);
 }
 
-.screen-auto {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 10px 4px 0;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
-.screen-auto input {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--text);
-}
-
 .screen-canvas {
   display: block;
   width: 100%;
@@ -291,121 +264,6 @@
 
 .computer-banner .button {
   gap: 6px;
-}
-
-.machine-name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 14px 4px 6px;
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
-}
-
-.machine-state {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.machine-state .glyph {
-  margin: 0;
-}
-
-.machine-foot {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 12px;
-  margin: 8px 4px 0;
-  font-size: var(--text-sm);
-  color: var(--text-faint);
-}
-
-.computer .facts + .facts {
-  margin-top: 8px;
-}
-
-.computer .facts dd {
-  white-space: normal;
-  text-align: right;
-}
-
-.action-list,
-.command-list {
-  display: grid;
-  gap: 1px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.action-row {
-  display: grid;
-  grid-template-columns: 58px 16px minmax(0, 1fr);
-  column-gap: 10px;
-  align-items: center;
-  width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  font-size: var(--text-md);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-
-.action-row:hover {
-  background: var(--bg-hover);
-}
-
-.action-row time {
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-faint);
-}
-
-.action-row .icon {
-  color: var(--text-faint);
-}
-
-.action-row em {
-  grid-column: 3;
-  font-size: var(--text-xs);
-  font-style: normal;
-  color: var(--text-faint);
-}
-
-.command-row {
-  display: grid;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-}
-
-.command-row code {
-  overflow: hidden;
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.command-row span {
-  font-size: var(--text-xs);
-  color: var(--text-faint);
-}
-
-/* Without commands shown (conversation.md, 7.11): the row in plain words. */
-.command-row span.command-plain {
-  font-size: var(--text-sm);
-  color: var(--text);
-}
-
-.command-row .link-button {
-  justify-self: start;
 }
 
 .stop-confirm {
@@ -628,19 +486,6 @@
 }
 
 .screen-caption span {
-  color: var(--text-faint);
-}
-
-.machine-sub {
-  display: block;
-  font-size: var(--text-xs);
-  color: var(--text-faint);
-  white-space: normal;
-}
-
-.machine-asof {
-  margin: 6px 4px 0;
-  font-size: var(--text-xs);
   color: var(--text-faint);
 }
 
@@ -867,4 +712,24 @@
 [data-input="touch"] .zoom-controls .icon-button {
   width: 44px;
   height: 44px;
+}
+
+/* A plain statement of what is wrong, with the gateway's reason behind its "i" (#1243). */
+.computer-failure {
+  margin: 0 0 8px;
+}
+
+.computer-failure .files-alert {
+  margin: 0;
+}
+
+.computer-steps-lead {
+  margin: 12px 0 10px;
+  font-size: var(--text-md);
+}
+
+.computer-none {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 14px;
 }

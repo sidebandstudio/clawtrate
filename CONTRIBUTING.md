@@ -4,7 +4,7 @@ Clawtrate is young and moves fast. A small team builds most of it, a lot of it w
 
 ## Where things stand
 
-- There is no release yet. The desktop app runs against a development gateway, and the iOS app is not on `main` yet.
+- Clawtrate is in beta on macOS. Windows builds are not published yet, and the iPhone app is in development in `apps/mobile` on `main` with no release yet.
 - The plan is [docs/roadmap.md](docs/roadmap.md). It splits the work into milestones, and each piece is an issue.
 - The definition of done is [docs/parity.md](docs/parity.md). Each row is one behavior with a stable id such as `F-012`, and a row is done when an automated check whose title starts with that id passes.
 - The maintainers merge their own work once its checks pass. Review time for outside pull requests is limited for now, so talk on the issue before you start anything large.
@@ -92,12 +92,12 @@ Keep your branch mergeable. When `main` moves under it and it conflicts, merge `
 
 ## Publication
 
-The repository is public, so every commit, pull request and issue is published. Commit no secrets or tokens, no private hostnames or IP addresses, no usernames or home-directory paths, no email addresses, no personal data, and no third-party images or copied assets. The same goes for pull request titles and bodies. Describe Clawtrate on its own terms: never describe a feature as matching, copying or improving on another product, whether that product is named or not. Naming what Clawtrate works with, such as OpenClaw, model providers and T3 Code, is fine. Never use another product's logos, icons or copied assets. These two rules, on third-party images and on other products' logos, have one exception: each model provider's own logo on its tile in Connect an account (`docs/decisions.md`, Brand), with its source recorded in `packages/ui/src/bots/logos/SOURCES.md`. Commits on your branch are small and describe the change.
+The repository is public, so every commit, pull request and issue is published. Commit no secrets or tokens, no private hostnames or IP addresses, no usernames or home-directory paths, no email addresses, no personal data, and no third-party images or copied assets. The same goes for pull request titles and bodies. Describe Clawtrate on its own terms: never describe a feature as matching, copying or improving on another product, whether that product is named or not. Naming what Clawtrate works with, such as OpenClaw, model providers and T3 Code, is fine. Never use another product's logos, icons or copied assets. These two rules, on third-party images and on other products' logos, have one exception: a model provider's own logo where that provider, or an account or plan of it, is shown for a person to choose or recognise: its tile in Connect an account, a found account's row, a saved account's row in Settings, and the plan's own row and tile. Its source is recorded in `packages/ui/src/bots/logos/SOURCES.md` (`docs/decisions.md`, Brand). Commits on your branch are small and describe the change.
 
 ## Security
 
 Report security problems privately, as [SECURITY.md](SECURITY.md) describes, and never in a public issue.
 
-## License
+## License and credits
 
-Clawtrate is MIT licensed, and so is everything you contribute to it.
+Clawtrate is MIT licensed, and so is everything you contribute to it. When you add or update ported code, third-party marks, embedded fonts, or runtime dependencies, update `tools/credits/manual.json` when needed and run `pnpm credits:build` to refresh [CREDITS.md](CREDITS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the shipped app notices.

@@ -1,0 +1,118 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning" [expanded]: Pip planning
+      - list "Pip's tasks":
+        - listitem:
+          - button "Plan the week, unread": Plan the week
+        - listitem:
+          - button "Trip to the coast in March, last run failed": Trip to the coast in March
+        - listitem:
+          - button "Birthday dinner"
+        - listitem:
+          - button "Reading list for the spring"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Pip. Show details.": Pip
+  - button "Hide work panel" [pressed]
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Pip anything, or to put work in a task.
+  - button "Attach files"
+  - textbox "Message Pip"
+  - button "Send" [disabled]
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - button "Change Pip's picture"
+  - heading "Pip" [level=2]:
+    - button "Pip. Rename": Pip
+  - button "Change Pip's label, planning": planning
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files"
+    - tab "Computer"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Plans my week and reminds me of what''s coming up.. Change"': Plans my week and reminds me of what's coming up.
+    - heading "Model" [level=3]
+    - 'button "Account: OpenAI · Home, Bound. Open."': Account OpenAI · Home Bound
+    - 'button "Model: gpt-5.5-mini"': Model gpt-5.5-mini
+    - 'button "Effort: Low"': Effort Low
+    - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
+    - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
+    - switch "Fast mode"
+    - button "Memory"
+    - 'button "Usage: 379,000 tokens this week. Open."': Usage 379,000 tokens this week
+    - heading "Runs on" [level=3]
+    - 'button "Where Pip runs: Command setting: not set. Open."': "Where Pip runs Command setting: not set"
+    - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
+    - button "Delete bot…"
+  - status
+- dialog "Duplicate Pip":
+  - banner:
+    - heading "Duplicate Pip" [level=2]
+    - button "Close"
+  - text: Name of the copy
+  - textbox "Name of the copy": Pip copy
+  - text: What is it for?
+  - textbox "What is it for?":
+    - /placeholder: "For example: keeps my reading list and tells me what to read next"
+    - text: Plans the week with the household and keeps the lists short.
+  - heading "Copied to it About copies" [level=3]:
+    - text: Copied to it
+    - button "About copies"
+  - list:
+    - listitem:
+      - checkbox "Picture and label The picture the gateway has for it, and its label." [checked]
+      - text: Picture and label The picture the gateway has for it, and its label.
+    - listitem:
+      - checkbox "Model, account and effort Home, openai/gpt-5.5-mini, effort low." [checked]
+      - text: Model, account and effort Home, openai/gpt-5.5-mini, effort low.
+      - button "About Model, account and effort"
+    - listitem:
+      - checkbox "Instructions and personality AGENTS.md and SOUL.md, as they are now. A file the source doesn't have leaves the copy's starting file." [checked]
+      - text: Instructions and personality AGENTS.md and SOUL.md, as they are now. A file the source doesn't have leaves the copy's starting file.
+    - listitem:
+      - checkbox "Tool permissions and skills Without it the copy gets the gateway's defaults for a new bot, which may allow more than Pip is allowed."
+      - text: Tool permissions and skills Without it the copy gets the gateway's defaults for a new bot, which may allow more than Pip is allowed.
+  - heading "Not copied" [level=3]
+  - list:
+    - listitem: "Its memory: MEMORY.md, its notes, and About you (USER.md)"
+    - listitem: Its tasks and their history
+    - listitem: "Its routines: Weekly plan, Sunday reminder. A copy would run them twice."
+    - listitem: The other files in its workspace folder
+    - listitem: Its own sign-ins (Pip's key), which only Pip can use
+    - listitem: Approvals saved for its commands, and rules kept by Clawtrate's rules plugin
+  - contentinfo:
+    - button "Cancel"
+    - button "Duplicate"
+  - status
+- status

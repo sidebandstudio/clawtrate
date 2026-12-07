@@ -2,126 +2,355 @@
 // what happened to the connection while the shell keeps what it has. Its state
 // and words are defined in `presentation/strip.ts`. On the phone it sits
 // under the top controls of every shell screen, so a dropped connection is said
-// on Home and in a bot's task list as well as in the chat.
+// on Home and in a bot's task list as well as in the chat. The gateway's own message
+// for a failure is behind its "Gateway's message" disclosure, a chevron in the strip
+// that opens the message under it as plain text, outside the strip's own words.
+// VoiceOver reads the words once, whole, then the chevron and the action. At the
+// usual text size the strip is one 34-point line whose explanation shortens first;
+// at the larger sizes the explanation and the buttons take lines of their own.
 
-import type { ClawtrateState } from "@clawtrate/core";
+import type { ClawtrateState, Transcript } from "@clawtrate/core";
+import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
 import {
+  ACTION_SLOP,
+  DETAIL_MAX_SHARE,
+  DETAIL_TOGGLE,
+  DETAIL_TOGGLE_CLEAR,
+  DETAIL_TOGGLE_SLOP,
+  reloadCommand,
   STRIP_ACTION_WORDS,
+  STRIP_BUTTON_HEIGHT,
+  STRIP_DETAIL_LABEL,
+  STRIP_HEIGHT,
+  stripDetail,
   stripFor,
   stripText,
-  SYNCED_FOR_MS,
-  taskInSync,
+  taskSyncAfter,
   type SyncPhase,
 } from "../presentation/strip.ts";
-import { useEffect, useState } from "react";
-import { Pressable, View } from "react-native";
+import { createContext, useContext, useEffect, useState } from "react";
+import {
+  AccessibilityInfo,
+  Animated,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { useRuntime } from "../runtime.ts";
-import { S, useTheme } from "../theme/index.ts";
-import { Dot, Txt, type DotTone } from "./ui.tsx";
+import { S, stacked, useTheme } from "../theme/index.ts";
+import { useReduceMotion } from "./motion.ts";
+import { ChevronIcon } from "./icons.tsx";
+import { Dot, lineHeight, Txt, type DotTone } from "./ui.tsx";
 
-/** Dropped from the moment the connection is lost until everything has loaded again, then synced for four seconds. */
-export function useSyncPhase(state: ClawtrateState, taskKey: string | null): SyncPhase {
-  const connected = state.connection.status === "connected";
-  const [phase, setPhase] = useState<SyncPhase>(connected ? "none" : "dropped");
-  if (!connected && phase !== "dropped") setPhase("dropped");
-  else if (
-    connected &&
-    phase === "dropped" &&
-    state.discovery.status === "ready" &&
-    taskInSync(state, taskKey)
-  )
-    setPhase("synced");
-  useEffect(() => {
-    if (phase !== "synced") return;
-    const timer = setTimeout(() => setPhase("none"), SYNCED_FOR_MS);
-    return () => clearTimeout(timer);
-  }, [phase]);
-  return phase;
+/** Remember each task's drop for the lifetime of the shell. */
+export function useTaskSync(state: ClawtrateState) {
+  const [previous, setPrevious] = useState(() => taskSyncAfter(null, state));
+  const current = taskSyncAfter(previous, state);
+  if (current !== previous) setPrevious(current);
+  return current.dropped;
 }
 
-const TONE: Record<"warn" | "danger" | "ok" | "off", DotTone> = {
+/** The visible strip can move between panes without repeating the same problem. */
+export function createStatusAnnouncement() {
+  let last: string | null = null;
+  return (problem: string | null) => {
+    if (last === problem) return;
+    last = problem;
+    if (problem) AccessibilityInfo.announceForAccessibilityWithOptions(problem, { queue: true });
+  };
+}
+
+export const StatusAnnouncement = createContext<ReturnType<typeof createStatusAnnouncement> | null>(
+  null,
+);
+
+const TONE: Record<"warn" | "danger" | "off", DotTone> = {
   warn: "connecting",
   danger: "error",
-  ok: "connected",
   off: "off",
 };
 
-export function StatusStrip({ state, taskKey }: { state: ClawtrateState; taskKey: string | null }) {
+/** The explanation gives way first: it shrinks this much faster than the state beside it. */
+const GIVES_WAY = 1000;
+
+/** Try again for the open task, wherever the chat or the strip offers it. */
+export type TaskRetry = {
+  /** Pressed, and core hasn't published the task as settled since: the button says it tries. */
+  pending: boolean;
+  /** The task as its failure is said: as it was when pressed, until the retry settles. */
+  shown: Transcript | undefined;
+  retry: () => void;
+};
+
+/**
+ * One Try again for the open task, shared by the chat and its strip. Pressed, it sends the
+ * request core offers the desktop, says "Retrying…" (and VoiceOver hears it) and keeps the failure
+ * in view until core publishes the task read again; a press meanwhile sends nothing. It ends as
+ * well when the connection goes, which core reads the task again after, or another task is open.
+ */
+export function useTaskRetry(
+  key: string,
+  transcript: Transcript | undefined,
+  connected: boolean,
+): TaskRetry {
+  const { send } = useRuntime();
+  const [pressed, setPressed] = useState<{ key: string; transcript: Transcript } | null>(null);
+  const held = pressed?.key === key ? pressed : null;
+  // Settled: core has published the task again and isn't reading it any more, or can't read it.
+  const settled =
+    held !== null &&
+    (!connected || (transcript !== held.transcript && transcript?.status !== "loading"));
+  if (pressed !== null && (held === null || settled)) setPressed(null);
+  const pending = held !== null && !settled;
+  return {
+    pending,
+    shown: pending ? held.transcript : transcript,
+    retry: () => {
+      if (pending || !transcript) return;
+      const at = { key, transcript };
+      if (connected) {
+        setPressed(at);
+        AccessibilityInfo.announceForAccessibility(CONVERSATION_WORDS.retrying);
+      }
+      void send(reloadCommand(key, transcript)).catch(() =>
+        setPressed((was) => (was === at ? null : was)),
+      );
+    },
+  };
+}
+
+export function StatusStrip({
+  state,
+  taskKey,
+  phase = "none",
+  retry,
+  compact = false,
+}: {
+  state: ClawtrateState;
+  taskKey: string | null;
+  phase?: SyncPhase;
+  /** The open task's Try again, which the chat shares with the strip. */
+  retry?: TaskRetry | undefined;
+  compact?: boolean;
+}) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
-  const phase = useSyncPhase(state, taskKey);
-  const strip = stripFor(state, phase, taskKey);
+  const { height, fontScale } = useWindowDimensions();
+  const large = stacked(fontScale) && !compact;
+  // A line of the strip's text at the larger sizes: the dot's, and the action's own height.
+  const line = lineHeight(S["text-sm"]) * fontScale;
+  // While a Try again is under way, the strip says what it said when it was pressed.
+  const shown =
+    taskKey && retry?.pending && retry.shown
+      ? { ...state, transcripts: { ...state.transcripts, [taskKey]: retry.shown } }
+      : state;
+  const strip = stripFor(shown, phase, taskKey);
+  const [ownAnnouncement] = useState(createStatusAnnouncement);
+  const announce = useContext(StatusAnnouncement) ?? ownAnnouncement;
+  const problem = strip ? redact(strip.text) : null;
+  useEffect(() => announce(problem), [announce, problem]);
   const [now, setNow] = useState(() => Date.now());
+  const [open, setOpen] = useState(false);
+  const [opacity] = useState(() => new Animated.Value(1));
+  const reduceMotion = useReduceMotion(true);
+  const visible = strip !== null;
+  useEffect(() => {
+    if (!visible || reduceMotion) {
+      opacity.setValue(1);
+      return;
+    }
+    opacity.setValue(0.75);
+    const fade = Animated.timing(opacity, { toValue: 1, duration: 120, useNativeDriver: true });
+    fade.start();
+    return () => fade.stop();
+  }, [visible, reduceMotion, opacity]);
   const countdown = strip?.countdown ?? false;
   useEffect(() => {
     if (!countdown) return;
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
   }, [countdown]);
+  const message = strip ? stripDetail(strip, redact) : null;
+  // A message that has gone closes its disclosure: the next one starts closed.
+  if (!message && open) setOpen(false);
   if (!strip) return null;
   const retryAt = state.connection.retryAt;
   const seconds =
     strip.countdown && retryAt !== null ? Math.max(0, Math.ceil((retryAt - now) / 1000)) : null;
   const text = redact(strip.short ?? stripText(strip, seconds));
-  const detail = strip.more === null ? null : redact(strip.more);
+  // The whole state is read, as the desktop's strip keeps it in its text, though the phone
+  // shows its shorter words.
+  const spoken = redact(stripText(strip, seconds));
+  const more = strip.more === null ? null : redact(strip.more);
+  const trying = strip.action === "reload" && retry?.pending === true;
+  const actionWords =
+    strip.action === null
+      ? null
+      : trying
+        ? CONVERSATION_WORDS.retrying
+        : STRIP_ACTION_WORDS[strip.action];
   const onAction = () => {
     if (strip.action === "reload" && taskKey) {
-      void send({ type: "closeSession", key: taskKey }).then(() =>
-        send({ type: "openSession", key: taskKey }),
-      );
+      if (retry) retry.retry();
+      else void send(reloadCommand(taskKey, state.transcripts[taskKey])).catch(() => {});
     } else void send({ type: "retry" });
   };
-  return (
-    <View
-      testID="status-strip"
-      accessibilityRole="summary"
-      accessibilityLabel={detail ? `${text} · ${detail}` : text}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        alignSelf: "center",
-        gap: S["space-2"],
-        minHeight: 34,
-        maxWidth: "100%",
-        paddingLeft: S["space-3"],
-        paddingRight: strip.action ? 4 : S["space-3"],
+  const toggle = message && (
+    <Pressable
+      testID="status-strip-detail-toggle"
+      accessibilityRole="button"
+      accessibilityLabel={STRIP_DETAIL_LABEL}
+      accessibilityState={{ expanded: open }}
+      accessibilityValue={open ? undefined : { text: "collapsed" }}
+      onPress={() => setOpen((was) => !was)}
+      hitSlop={DETAIL_TOGGLE_SLOP}
+      style={({ pressed }) => ({
+        ...DETAIL_TOGGLE,
+        ...(large && {
+          width: DETAIL_TOGGLE.width * Math.max(1, line / DETAIL_TOGGLE.height),
+          height: Math.max(DETAIL_TOGGLE.height, line),
+        }),
+        marginRight: strip.action ? DETAIL_TOGGLE_CLEAR : 0,
         borderRadius: 999,
-        backgroundColor: c["bg-raised"],
-        borderWidth: 1,
-        borderColor: c.border,
-      }}
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+      })}
     >
-      <Dot tone={TONE[strip.tone]} />
-      <Txt
-        testID="status-strip-text"
-        size={S["text-sm"]}
-        weight="medium"
-        numberOfLines={1}
-        style={{ flexShrink: 1 }}
-      >
-        {text}
-        {detail ? <Txt size={S["text-sm"]} color="text-muted">{` · ${detail}`}</Txt> : null}
+      {/* Down while closed, up while the message shows under the strip. */}
+      <View style={{ transform: [{ rotate: open ? "-90deg" : "90deg" }] }}>
+        <ChevronIcon color={c.text} size={large ? 14 * fontScale : 14} />
+      </View>
+    </Pressable>
+  );
+  const action = actionWords && (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={actionWords}
+      accessibilityState={{ busy: trying }}
+      testID="status-strip-action"
+      onPress={() => onAction()}
+      hitSlop={ACTION_SLOP}
+      style={({ pressed }) => ({
+        minHeight: STRIP_BUTTON_HEIGHT,
+        paddingHorizontal: S["space-3"],
+        borderRadius: 999,
+        justifyContent: "center",
+        backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+      })}
+    >
+      <Txt size={S["text-sm"]} weight="medium">
+        {actionWords}
       </Txt>
-      {strip.action && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={STRIP_ACTION_WORDS[strip.action]}
-          testID="status-strip-action"
-          onPress={onAction}
-          hitSlop={9}
-          style={{
-            height: 26,
-            paddingHorizontal: S["space-3"],
-            borderRadius: 999,
-            justifyContent: "center",
-            backgroundColor: c["bg-bubble"],
-          }}
+    </Pressable>
+  );
+  // One frame whether or not the message is open, so opening it keeps the chevron where it was,
+  // focus included.
+  return (
+    <Animated.View pointerEvents="box-none" style={{ gap: 6, opacity }}>
+      <View
+        testID="status-strip"
+        style={[
+          {
+            alignSelf: "center",
+            maxWidth: "100%",
+            minHeight: STRIP_HEIGHT,
+            borderRadius: S["radius-lg"],
+            backgroundColor: c["bg-raised"],
+            borderWidth: 1,
+            borderColor: c.border,
+          },
+          large
+            ? { gap: S["space-2"], padding: S["space-3"] }
+            : {
+                flexDirection: "row",
+                alignItems: "center",
+                gap: S["space-2"],
+                paddingLeft: S["space-3"],
+                paddingRight: strip.action ? 4 : S["space-3"],
+              },
+        ]}
+      >
+        {/* The words, read once and whole: the state, then why. */}
+        <View
+          testID="status-strip-text"
+          accessible
+          accessibilityLabel={more ? `${spoken} · ${more}` : spoken}
+          style={large ? { gap: 4 } : { flexDirection: "row", alignItems: "center", flexShrink: 1 }}
         >
-          <Txt size={S["text-sm"]} weight="medium">
-            {STRIP_ACTION_WORDS[strip.action]}
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: large ? "flex-start" : "center",
+              gap: S["space-2"],
+              flexShrink: 1,
+            }}
+          >
+            {/* At the larger sizes the state can wrap: the dot stays beside its first line. */}
+            <View style={large && { height: line, justifyContent: "center" }}>
+              <Dot tone={TONE[strip.tone]} />
+            </View>
+            <Txt
+              size={S["text-sm"]}
+              weight="medium"
+              numberOfLines={compact ? 1 : undefined}
+              style={{ flexShrink: 1 }}
+            >
+              {text}
+            </Txt>
+          </View>
+          {!compact &&
+            more !== null &&
+            (large ? (
+              <Txt size={S["text-sm"]} color="text-muted">
+                {more}
+              </Txt>
+            ) : (
+              <Txt
+                size={S["text-sm"]}
+                color="text-muted"
+                numberOfLines={1}
+                style={{ flexShrink: GIVES_WAY }}
+              >
+                {` · ${more}`}
+              </Txt>
+            ))}
+        </View>
+        {large ? (
+          (toggle || action) && (
+            <View style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-end" }}>
+              {toggle}
+              {toggle && action ? <View style={{ width: S["space-2"] }} /> : null}
+              {action}
+            </View>
+          )
+        ) : (
+          <>
+            {toggle}
+            {action}
+          </>
+        )}
+      </View>
+      {/* Under the strip and outside its words: opened on request, as plain text. */}
+      {message && open && (
+        <ScrollView
+          testID="status-strip-detail"
+          accessibilityLabel={STRIP_DETAIL_LABEL}
+          style={{
+            maxHeight: height * DETAIL_MAX_SHARE,
+            borderRadius: S["radius-md"],
+            backgroundColor: c["bg-raised"],
+            borderWidth: 1,
+            borderColor: c.border,
+          }}
+          contentContainerStyle={{ padding: S["space-3"] }}
+        >
+          <Txt testID="status-strip-detail-text" size={S["text-sm"]} selectable>
+            {message}
           </Txt>
-        </Pressable>
+        </ScrollView>
       )}
-    </View>
+    </Animated.View>
   );
 }

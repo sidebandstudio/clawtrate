@@ -1,0 +1,1548 @@
+// A file a bot handed over, open in the Work pane (work-pane.md, section 13;
+// #1370): its head and facts at once, "Sent by … · Show in chat", then a body
+// made on this device from the bytes the gateway sent, or one sentence saying
+// why there is none. The bytes are read through the host, from the gateway
+// that drew the file's row and the task it belongs to; an answer that comes
+// after the pane moved on is dropped. Download saves the bytes as they came,
+// and Copy copies the text as it came, whatever the body draws.
+
+import {
+  isTooLargeToSave,
+  MAX_DRAWN_PAGE_BYTES,
+  MAX_MARKDOWN_NESTING,
+  pictureTypeOf,
+  type ChatFile,
+  type ClawtrateBridge,
+} from "@clawtrate/core";
+import {
+  Component,
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { flushSync } from "react-dom";
+import { copyText, selectContents } from "../clipboard.ts";
+import { stampTime } from "../format.ts";
+import { OpenablePicture, type PicturePlace } from "../PictureViewer.tsx";
+import { reopenedView } from "../zoom.ts";
+import {
+  BackIcon,
+  CollapseIcon,
+  CompareIcon,
+  CopyIcon,
+  DownloadIcon,
+  ExpandIcon,
+  MoreIcon,
+} from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import type { Root as MarkdownRoot } from "mdast";
+import { Markdown } from "../Markdown.tsx";
+import { Menu, type MenuEntry } from "../Menu.tsx";
+import { screenStamp, type ShownStamp } from "../stamp.ts";
+import {
+  ARTIFACT_WORDS,
+  bodyOf,
+  bytesAddress,
+  contentDigest,
+  delimiterOf,
+  kindOf,
+  languageOf,
+  nestingOf,
+  previewOf,
+  textOf,
+  typeWords,
+} from "./artifact.ts";
+import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
+import { collectBytes } from "./content.ts";
+import { useCopyForm } from "./copy-form.ts";
+import { parseOffThread, readMarkdownPhase } from "./markdown-preview.ts";
+import { downloadBytes } from "./download.ts";
+import { useAskAboutThis } from "./ask-about-this.tsx";
+import { currentReadingAsk, setReadingAsk } from "./reading-ask.ts";
+import { editable, ReadingBar, selectAllKey, selectPageText, stepKey } from "./ReadingBar.tsx";
+import type { ReaderPlace } from "./reader-steps.ts";
+import type { Step } from "./ReaderSteps.tsx";
+import { AskCells } from "./cells-quote.ts";
+import { whenNotSelecting } from "./selection-hold.ts";
+import { formatSize } from "./files-format.ts";
+import type { Line } from "./highlight.ts";
+import { formatJson } from "./json.ts";
+import { DocxBody, readDocxOffThread, readDocxPhase } from "./docx/DocxBody.tsx";
+import { readXlsxOffThread, readXlsxPhase, XlsxBody } from "./xlsx/XlsxBody.tsx";
+import { PptxBody, readPptxOffThread, readPptxPhase } from "./pptx/PptxBody.tsx";
+import type { Deck } from "./pptx/pptx.ts";
+import type { Workbook } from "./xlsx/xlsx.ts";
+import type { DocxDocument } from "./docx/docx.ts";
+import { DOCX_WORDS } from "./docx/words.ts";
+import { XLSX_WORDS } from "./xlsx/words.ts";
+import { foldHead } from "./head-fold.ts";
+import { MediaPlayer, type MediaPlace } from "./MediaPlayer.tsx";
+import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
+import { PdfPages, ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
+import { useReading } from "./reading.ts";
+import {
+  headPdfControls,
+  reopenedZoom,
+  zoomAfter,
+  zoomIn,
+  zoomKey,
+  zoomOut,
+  zoomWords,
+  type Zoom,
+} from "./pdf-view.ts";
+import { CodeView } from "./Reader.tsx";
+import { findScope } from "./reader-find.ts";
+import { FIND_NAME, useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
+import { COMPARE_WORDS, ReaderCompare } from "./ReaderCompare.tsx";
+import type { Handed } from "./reader-steps.ts";
+import { tableOf, type Table } from "./table.ts";
+import { TableView } from "./TableView.tsx";
+import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
+import { keepPlayed, keepZoom, keptPlayed, keptZoom } from "./read-places.ts";
+
+/** What "Open in the Work pane" on a handed-over file asks the pane to show. */
+export type ArtifactRequest = {
+  /** The task whose conversation drew the file: the pane opens it only for that task. */
+  taskKey: string;
+  file: ChatFile;
+  /** When its message was sent, when the conversation knows. */
+  sentAt: number | null;
+  /** The gateway that drew the row: the file is read only while the host still has it. */
+  shown: ShownStamp;
+  /** The row's element, for "Show in chat". */
+  rowId: string;
+  /** The connection the file was opened on, when it was pressed: it is kept only on that one. */
+  openedOn: ShownStamp;
+  /** Grows with every request, so the same file asked twice opens twice. */
+  nonce: number;
+  /** Opened from "Sent in chat" in Files (F-635): Previous and Next follow that list. */
+  list?: "files";
+};
+
+/**
+ * Whether `request` belongs to the connection live now and the task open now: the same task, on
+ * the very connection it was opened on (the host's target, the connection's start and the
+ * gateway's name, each the same). A new connection of any kind, a reconnect included, or a gateway
+ * whose name isn't known, is not where it belongs: the file is cleared and opened again with one
+ * press. So another gateway at the same address never shows it, even with the same task key.
+ */
+export function artifactBelongs(
+  request: Pick<ArtifactRequest, "taskKey" | "openedOn">,
+  connection: { gatewayId: string | null; target: number; connectedAt: number | null },
+  taskKey: string | null,
+): boolean {
+  const opened = request.openedOn;
+  return (
+    request.taskKey === taskKey &&
+    opened.gatewayId !== null &&
+    opened.gatewayId === connection.gatewayId &&
+    opened.target === connection.target &&
+    opened.connectedAt !== null &&
+    opened.connectedAt === connection.connectedAt
+  );
+}
+
+/** The pane's scroll, as the reading place keeps it (`useReadPlace.ts`). */
+const paneScroller = (body: HTMLElement) => body.closest<HTMLElement>(".work-sections");
+
+/** The pane scrolled back to where the file was read, and focus on its text. */
+function readBack(body: HTMLElement | null, top: number) {
+  const scroller = body && paneScroller(body);
+  if (scroller) scroller.scrollTop = top;
+  body?.focus({ preventScroll: true });
+}
+
+/** Where an opened file is: what the pane shows for it. */
+export type ArtifactPhase =
+  | { status: "loading" }
+  | { status: "failed"; message: string }
+  | { status: "unsupported" }
+  | { status: "not-handed-over" }
+  /** `url` is null when the address carries a sign-in: then it is never a link. */
+  | { status: "elsewhere"; url: string | null; host: string }
+  | { status: "too-large"; size: number | null }
+  | {
+      status: "content";
+      mimeType: string | null;
+      data: Uint8Array;
+      body: ArtifactBody;
+      /** The whole text, for a body that shows text (what Copy gives); null otherwise. */
+      text: string | null;
+      /** The part of the text the pane draws, and what it leaves out; null with no text. */
+      preview: Preview | null;
+      /**
+       * Markdown nested deeper than `MAX_MARKDOWN_NESTING`, or JSON deeper than `MAX_JSON_NESTING`:
+       * shown as its source, never rendered or laid out.
+       */
+      sourceOnly: boolean;
+      /** A table file's rows, read from the preview's text; null for any other body. */
+      table: Table | null;
+      /** JSON laid out from the preview's text, cut at the same bounds; null for any other body. */
+      layout: Preview | null;
+      /** A Word document's tree, once read (F-650). */
+      docx?: DocxDocument;
+      /** A spreadsheet's workbook, once read (F-651). */
+      xlsx?: Workbook;
+      /** A presentation's deck, once read (F-652). */
+      pptx?: Deck;
+      /** A Markdown file's Preview, parsed off the page's thread; null: it couldn't be (#1632). */
+      markdown?: MarkdownRoot | null;
+      /** Why a file with no preview has none, when it isn't just its kind. */
+      why?: string;
+    };
+
+/** What the pane shows before anything is read: some files are known not to open. */
+export function firstPhase(file: ChatFile): ArtifactPhase {
+  if (file.artifactId === null) return { status: "not-handed-over" };
+  if (isTooLargeToSave(file.sizeBytes)) return { status: "too-large", size: file.sizeBytes };
+  return { status: "loading" };
+}
+
+const TEXT_BODIES = new Set<ArtifactBody>(["markdown", "html", "code", "table", "json", "svg"]);
+
+/** Bodies with a preview and, beside it, Source: the text as it came. */
+const VIEWED_BODIES = new Set<ArtifactBody>(["markdown", "html", "table", "json", "svg"]);
+
+/** Whether the pane offers Preview and Source for this content. */
+export const hasViews = (content: Extract<ArtifactPhase, { status: "content" }>): boolean =>
+  VIEWED_BODIES.has(content.body) && !content.sourceOnly && content.markdown !== null;
+
+/** The phase a read's bytes give: the body they make, and their text when it is shown. */
+export function contentPhase(
+  file: Pick<ChatFile, "name" | "mimeType">,
+  mimeType: string | null,
+  data: Uint8Array,
+): ArtifactPhase {
+  const type = mimeType || file.mimeType;
+  let body = bodyOf(file.name, type, data);
+  const text = TEXT_BODIES.has(body) ? textOf(data) : null;
+  const preview = text === null ? null : previewOf(text);
+  // Read from the preview's text alone: what was cut before is never parsed.
+  const table =
+    body === "table" && preview ? tableOf(preview.text, delimiterOf(file.name, type)) : null;
+  // An empty table has nothing to draw: its text shows.
+  if (table?.rows.length === 0) body = "code";
+  const json = body === "json" && preview ? formatJson(preview) : null;
+  // JSON that doesn't parse shows as text, and nothing says it is broken.
+  if (body === "json" && json === null) body = "code";
+  return {
+    status: "content",
+    mimeType: type,
+    data,
+    body,
+    text,
+    preview,
+    // Counted before anything is rendered: past the bound, the renderer never sees the text.
+    sourceOnly:
+      (body === "markdown" && preview !== null && nestingOf(preview.text) > MAX_MARKDOWN_NESTING) ||
+      json?.status === "too-deep",
+    table: body === "table" ? table : null,
+    layout: json?.status === "formatted" ? json.preview : null,
+    // A Word document or a spreadsheet whose bytes are no zip says so in its own words, as one
+    // that can't be read.
+    ...(body === "none" ? unreadableWhy(kindOf(file.name, type), kindOf(file.name, null)) : {}),
+  };
+}
+
+/**
+ * The sentence an Office file that can't be read gives, by its kind, or by its name's when the
+ * type it was served as says otherwise (`report.docx` served as a picture); none for another kind.
+ */
+function unreadableWhy(kind: Kind, named: Kind): { why: string } | Record<string, never> {
+  if (kind === "word" || named === "word") return { why: DOCX_WORDS.unreadable };
+  if (kind === "sheet" || named === "sheet") return { why: XLSX_WORDS.unreadable };
+  return {};
+}
+
+/**
+ * Read the file through the host, with the stamp of the gateway that drew its row: the host
+ * refuses it once that gateway is gone, and drops an answer a reconnect or a switch crossed.
+ */
+export async function readArtifact(
+  bridge: ClawtrateBridge,
+  request: ArtifactRequest,
+  current: () => boolean = () => true,
+): Promise<ArtifactPhase | null> {
+  const { file } = request;
+  if (file.artifactId === null) return { status: "not-handed-over" };
+  try {
+    const stamp = await screenStamp(bridge, request.shown);
+    const read = await bridge.invoke({
+      type: "readChatFile",
+      key: request.taskKey,
+      artifactId: file.artifactId,
+      stamp,
+    });
+    switch (read.status) {
+      case "too-large":
+        return { status: "too-large", size: file.sizeBytes };
+      case "unsupported":
+        return { status: "unsupported" };
+      case "elsewhere":
+        return { status: "elsewhere", url: read.url, host: read.host };
+      case "failed":
+        return { status: "failed", message: read.message };
+    }
+    const data = await collectBytes(bridge, read.transfer, read.bytes);
+    if (!(data instanceof Uint8Array)) return { status: "failed", message: data.message };
+    const phase = contentPhase(file, read.mimeType || null, data);
+    return phase.status === "content" && phase.body === "docx"
+      ? readDocxPhase(phase, readDocxOffThread, current)
+      : phase.status === "content" && phase.body === "xlsx"
+        ? readXlsxPhase(phase, readXlsxOffThread, current)
+        : phase.status === "content" && phase.body === "pptx"
+          ? readPptxPhase(phase, readPptxOffThread, current)
+          : phase.status === "content" &&
+              phase.body === "markdown" &&
+              !phase.sourceOnly &&
+              phase.preview !== null
+            ? readMarkdownPhase(phase, parseOffThread, current)
+            : phase;
+  } catch (error) {
+    return { status: "failed", message: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export function ArtifactReader({
+  bridge,
+  request,
+  bot,
+  backLabel,
+  onBack,
+  onShowInChat,
+  announce,
+  headingRef,
+  wide,
+  onWide,
+  steps,
+  others = [],
+  creature = null,
+  stepper = null,
+}: {
+  /** The bot's creature, for the reading view's title pill. */
+  creature?: ReactNode;
+  /** Where the file stands among the task's files, and the step: the reading view's menu and keys. */
+  stepper?: { place: ReaderPlace; onStep: (step: Step) => void } | null;
+  bridge: ClawtrateBridge;
+  request: ArtifactRequest;
+  bot: string;
+  backLabel: string;
+  onBack: () => void;
+  onShowInChat: (rowId: string) => void;
+  announce: (text: string) => void;
+  headingRef: React.RefObject<HTMLHeadingElement | null>;
+  wide: boolean;
+  /** `asked` when a question about the file was just sent from the reading view. */
+  onWide: (wide: boolean, asked?: boolean) => void;
+  steps?: ReactNode;
+  /** The other text files handed over in this task, to compare this one with (F-638). */
+  others?: readonly Handed[];
+}) {
+  // While it is open, the docked pane is at its reading width (#1370).
+  useReading();
+  const { file } = request;
+  const [phase, setPhase] = useState<ArtifactPhase>(() => firstPhase(file));
+  const generation = useRef(0);
+  const requestRef = useRef(request);
+  const load = useCallback(() => {
+    const request = requestRef.current;
+    if (firstPhase(request.file).status !== "loading") return;
+    generation.current += 1;
+    const mine = generation.current;
+    setPhase({ status: "loading" });
+    void readArtifact(bridge, request, () => mine === generation.current).then((next) => {
+      if (next && mine === generation.current) setPhase(next);
+    });
+  }, [bridge]);
+  // The reader is keyed by its request: it reads once mounted, and nothing after it leaves.
+  useEffect(() => {
+    let live = true;
+    queueMicrotask(() => {
+      if (live) load();
+    });
+    return () => {
+      live = false;
+      generation.current += 1;
+    };
+  }, [load]);
+
+  const [actionNote, setActionNote] = useState<string | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const content = phase.status === "content" ? phase : null;
+  // A Markdown file's clean form for Copy, built off the page's thread once it is open.
+  const copyForm = useCopyForm(content?.body === "markdown" ? content.text : null);
+  // A PDF's zoom: Fit width until the person chooses another, and the scale it draws at.
+  const [zoom, setZoom] = useState<Zoom>("fit");
+  const [scale, setScale] = useState(1);
+  // Where the PDF's page field and zoom stand: in the head, or in the bar under the pages.
+  const [pdfPlace, setPdfPlace] = useState<"head" | "row">("head");
+  // Where the page indicator goes when the head has room for it (`PdfPages` puts it there).
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  // The reading view: its strip of pages, closed at first; the page on screen, for the composer's
+  // chip; and where the conversation's composer floats over it.
+  const [stripOpen, setStripOpen] = useState(false);
+  const [page, setPage] = useState(0);
+  const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
+  if (!wide && stripOpen) setStripOpen(false);
+  // The content's own digest, so a changed file of the same length doesn't take its place (F-634).
+  const version = useMemo(() => (content ? contentDigest(content.data) : null), [content]);
+  // A PDF reopens at the zoom it was read at, for the same content (F-634): set as its content
+  // arrives, in the same render, so no page is drawn at another zoom first; and kept as it
+  // changes. `zoomOf` is the content the zoom was set for, so another file's is never kept for it.
+  const zoomWhere = useMemo(() => artifactWhere(request), [request]);
+  const [zoomOf, setZoomOf] = useState<string | null>(null);
+  const isPdf = content?.body === "pdf";
+  if (isPdf && version !== null && zoomOf !== version) {
+    const reopened = reopenedZoom(keptZoom(zoomWhere, version));
+    setZoomOf(version);
+    setZoom(reopened);
+    // A share is the scale drawn, so the zoom says it from the first; Fit's waits for the width.
+    if (reopened !== "fit") setScale(reopened);
+  }
+  useEffect(() => {
+    if (!isPdf || version === null || zoomOf !== version) return;
+    keepZoom(zoomWhere, version, { kind: "pdf", zoom });
+  }, [isPdf, version, zoomWhere, zoomOf, zoom]);
+  // The pane's picture opens at the view it was read at, for the same content, and keeps each.
+  const picturePlace = useMemo((): PicturePlace | undefined => {
+    if (version === null) return undefined;
+    const kept = keptZoom(zoomWhere, version);
+    return {
+      initial: kept?.kind === "picture" ? reopenedView(kept.view) : null,
+      onView: (view) => keepZoom(zoomWhere, version, { kind: "picture", view }),
+    };
+  }, [version, zoomWhere]);
+  // A recording or video opens where it was paused or closed, for the same content.
+  const mediaPlace = useMemo((): MediaPlace | undefined => {
+    if (version === null) return undefined;
+    return {
+      at: keptPlayed(zoomWhere, version),
+      onPlayed: (seconds) => keepPlayed(zoomWhere, version, seconds),
+    };
+  }, [version, zoomWhere]);
+  // Where it was read last in this session, and in which view (F-634).
+  const [view, setView] = useReadPlace<"preview" | "source">(
+    artifactWhere(request),
+    "preview",
+    null,
+    version,
+    bodyRef,
+  );
+  // "Compare with…" (F-638): the comparison takes the body's place while it shows; the file's own
+  // body stays drawn underneath, hidden, and the pane goes back to where it was read on Close.
+  const [comparing, setComparing] = useState(false);
+  const compareRef = useRef<HTMLDivElement>(null);
+  const readAt = useRef<number | null>(null);
+  const canCompare =
+    content !== null &&
+    (content.body === "markdown" || content.body === "code") &&
+    content.preview !== null &&
+    others.length > 0;
+  const startCompare = () => {
+    const body = bodyRef.current;
+    const scroller = body && paneScroller(body);
+    if (!comparing) readAt.current = scroller?.scrollTop ?? null;
+    setComparing(false);
+    queueMicrotask(() => setComparing(true));
+  };
+  const closeCompare = () => setComparing(false);
+  useLayoutEffect(() => {
+    if (comparing || readAt.current === null) return;
+    readBack(bodyRef.current, readAt.current);
+    readAt.current = null;
+  }, [comparing]);
+  // Find searches the comparison while it shows, the file's own text otherwise.
+  const tools = useReaderTools({
+    scope: findScope(content, view, file.name),
+    pdf: content?.body === "pdf",
+    view,
+    drawn: content,
+    bodyRef: comparing ? compareRef : bodyRef,
+    headingRef,
+  });
+  const pdfOpen = tools.pdf?.open ?? null;
+  const pdfField = tools.pdf?.fieldRef ?? null;
+  const pdfClose = tools.pdf?.onClose ?? null;
+  const pdfZoom = useMemo<PdfZoom>(
+    () => ({
+      zoom,
+      onZoom: setZoom,
+      onScale: setScale,
+      slot,
+      place: version !== null ? { where: artifactWhere(request), version } : null,
+      find:
+        pdfOpen !== null && pdfField && pdfClose
+          ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
+          : null,
+      reading: wide ? { stripOpen, onCount: () => setStripOpen((open) => !open) } : null,
+      onPage: setPage,
+      onPlace: setPdfPlace,
+    }),
+    [zoom, slot, version, request, pdfOpen, pdfField, pdfClose, wide, stripOpen],
+  );
+  // A selection here is quoted in the message field of the task the file belongs to.
+  const { taskKey, openedOn } = request;
+  const place = useMemo(
+    () => ({ gatewayId: openedOn.gatewayId, taskKey }),
+    [openedOn.gatewayId, taskKey],
+  );
+  const asked = useCallback(() => onWide(false), [onWide]);
+  const { action: ask, ask: askQuote } = useAskAboutThis({
+    bridge,
+    bodyRef,
+    title: file.name,
+    place,
+    announce,
+    onAsked: asked,
+  });
+
+  // The reading view's ask for the chat's composer: this file, the page on screen for a kind with
+  // pages, and the file handed to the host as a chosen file is when a message goes.
+  const paged = content?.body === "pdf";
+  useEffect(() => {
+    if (!wide || !content) {
+      setReadingAsk(null);
+      return;
+    }
+    const now = currentReadingAsk();
+    setReadingAsk({
+      gatewayId: openedOn.gatewayId,
+      taskKey,
+      page: paged ? page + 1 : null,
+      chip: now && now.taskKey === taskKey ? now.chip : true,
+      file: {
+        key: `${file.messageId ?? ""}:${file.artifactId ?? ""}:${file.name}`,
+        name: file.name,
+        type: file.mimeType ?? "application/octet-stream",
+        bytes: content.data.byteLength,
+      },
+      attach: () =>
+        bridge.attach({
+          name: file.name,
+          type: file.mimeType ?? "application/octet-stream",
+          data: content.data.slice().buffer,
+        }),
+      onSent: () => onWide(false, true),
+      slot: composerSlot,
+    });
+  }, [wide, content, paged, page, taskKey, openedOn.gatewayId, bridge, file, onWide, composerSlot]);
+  useEffect(() => () => setReadingAsk(null), []);
+  // The view's file has focus when it shows with none (its opener has gone, and a step to the next
+  // file is a new reader), so its keys, Escape among them, work at once: the reader while the file
+  // loads, then the file.
+  useEffect(() => {
+    if (!wide) return;
+    const at = document.activeElement;
+    if (!at || at === document.body || at === rootRef.current)
+      (bodyRef.current ?? rootRef.current)?.focus({ preventScroll: true });
+  }, [wide, content]);
+  // Closing the view returns to the pane, with focus on what opened it.
+  const wasWide = useRef(wide);
+  useEffect(() => {
+    if (wasWide.current && !wide) {
+      const opener = document.querySelector<HTMLElement>('[data-testid="artifact-wide"]');
+      const lost = document.activeElement === document.body || !document.activeElement;
+      if (opener && (lost || opener.closest(".artifact-reader")?.contains(document.activeElement)))
+        opener.focus();
+    }
+    wasWide.current = wide;
+  }, [wide]);
+
+  const copy = async () => {
+    if (content?.text == null) return;
+    // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
+    // it is ready; the press never waits for it. Not while a comparison shows in its place.
+    const html =
+      content.body === "markdown" && hasViews(content) && view === "preview" && !comparing
+        ? copyForm(content.text)
+        : null;
+    const result = await copyText(content.text, html);
+    if (result === "copied") {
+      setActionNote(null);
+      announce(`Copied ${file.name}`);
+    } else {
+      const body = bodyRef.current?.querySelector(".code-view, .reader-preview");
+      if (body) selectContents(body);
+      setActionNote("Couldn't copy. The text is selected.");
+      announce("Couldn't copy. The text is selected.");
+    }
+  };
+  const download = async () => {
+    if (!content) return;
+    const result = await downloadBytes(bridge, file.name, content.data);
+    if (!result) return;
+    setActionNote(
+      result.ok
+        ? null
+        : `${result.announcement} ${"detail" in result ? (result.detail ?? "") : ""}`,
+    );
+    announce(result.announcement);
+  };
+
+  // A table's selected cells are quoted the same way (`AskCells`).
+  const cells = useMemo(
+    () => (askQuote ? { title: file.name, ask: askQuote } : null),
+    [askQuote, file.name],
+  );
+  return (
+    <AskCells.Provider value={cells}>
+      <div
+        ref={rootRef}
+        className="reader artifact-reader"
+        tabIndex={wide ? -1 : undefined}
+        data-testid="artifact-reader"
+        data-state={phase.status}
+        data-body={content?.body}
+        data-zoom={content?.body === "pdf" ? zoomWords(zoom, scale) : undefined}
+        onKeyDown={(event) => {
+          // A PDF's zoom keys, from anywhere in the reader: ⌘ or Ctrl with +, - and 0.
+          const key = content?.body === "pdf" ? zoomKey(event) : null;
+          if (key) {
+            event.preventDefault();
+            setZoom((now) => zoomAfter(now, scale, key));
+            return;
+          }
+          if (tools.onKeyDown(event)) return;
+          // The reading view's keys: the previous and next file; select-all takes the page's
+          // text, never the bar's words (rule 7).
+          if (wide) {
+            const step = stepKey(event);
+            const off =
+              step &&
+              stepper &&
+              (step === "previous" ? stepper.place.previous : stepper.place.next) === null;
+            if (step && stepper && !off) {
+              event.preventDefault();
+              stepper.onStep(step);
+              return;
+            }
+            if (selectAllKey(event) && !editable(event.target)) {
+              event.preventDefault();
+              selectPageText(bodyRef.current);
+              return;
+            }
+          }
+          // Escape closes the strip of pages first, then gives the window back; Back is the next.
+          if (event.key === "Escape" && wide && stripOpen) {
+            event.preventDefault();
+            event.stopPropagation();
+            setStripOpen(false);
+            return;
+          }
+          if (event.key === "Escape" && wide) {
+            event.preventDefault();
+            event.stopPropagation();
+            onWide(false);
+          }
+        }}
+      >
+        <ArtifactView
+          file={file}
+          bot={bot}
+          sentAt={request.sentAt}
+          phase={phase}
+          view={view}
+          onView={setView}
+          wide={wide}
+          backLabel={backLabel}
+          actionNote={actionNote}
+          headingRef={headingRef}
+          bodyRef={bodyRef}
+          onBack={onBack}
+          onWide={onWide}
+          onDownload={() => void download()}
+          onCopy={() => void copy()}
+          onRetry={load}
+          pdfZoom={pdfZoom}
+          {...(picturePlace ? { picturePlace } : {})}
+          {...(mediaPlace ? { mediaPlace } : {})}
+          pdfScale={scale}
+          pdfPlace={pdfPlace}
+          onPdfSlot={setSlot}
+          onShowInChat={() => onShowInChat(request.rowId)}
+          tools={tools}
+          steps={steps}
+          reading={wide ? { creature, steps: stepper, onClose: () => onWide(false) } : null}
+          composerSlot={setComposerSlot}
+          {...(canCompare ? { onCompare: startCompare } : {})}
+          compare={
+            comparing && content?.preview ? (
+              <ReaderCompare
+                bridge={bridge}
+                request={request}
+                text={content.preview.cut ? null : content.preview.text}
+                others={others}
+                rootRef={compareRef}
+                onClose={closeCompare}
+              />
+            ) : null
+          }
+          onCannotDraw={() =>
+            setPhase((now) =>
+              now.status === "content"
+                ? {
+                    ...now,
+                    body: "none",
+                    text: null,
+                    preview: null,
+                    sourceOnly: false,
+                    table: null,
+                    layout: null,
+                  }
+                : now,
+            )
+          }
+        />
+        {ask}
+      </div>
+    </AskCells.Provider>
+  );
+}
+
+/** The pane's view of a handed-over file in one phase: drawn from its props alone. */
+export function ArtifactView({
+  reading = null,
+  composerSlot,
+  file,
+  bot,
+  sentAt,
+  phase,
+  view,
+  onView,
+  wide,
+  backLabel,
+  actionNote,
+  headingRef,
+  bodyRef,
+  onBack,
+  onWide,
+  onDownload,
+  onCopy,
+  onRetry,
+  onShowInChat,
+  onCannotDraw,
+  pdfZoom,
+  picturePlace,
+  mediaPlace,
+  pdfScale = 1,
+  pdfPlace = "head",
+  onPdfSlot,
+  tools,
+  steps,
+  onCompare,
+  compare = null,
+}: {
+  /** The reading view (the file in the whole window): its bar replaces the head. */
+  reading?: {
+    creature: ReactNode;
+    steps: { place: ReaderPlace; onStep: (step: Step) => void } | null;
+    onClose: () => void;
+  } | null;
+  /** Where the conversation's composer floats in the reading view. */
+  composerSlot?: (node: HTMLElement | null) => void;
+  file: ChatFile;
+  bot: string;
+  sentAt: number | null;
+  phase: ArtifactPhase;
+  view: "preview" | "source";
+  onView: (view: "preview" | "source") => void;
+  wide: boolean;
+  backLabel: string;
+  actionNote: string | null;
+  headingRef?: React.RefObject<HTMLHeadingElement | null>;
+  bodyRef?: React.RefObject<HTMLDivElement | null>;
+  onBack: () => void;
+  onWide: (wide: boolean) => void;
+  onDownload: () => void;
+  onCopy: () => void;
+  onRetry: () => void;
+  onShowInChat: () => void;
+  onCannotDraw: () => void;
+  /** A PDF's zoom, which the head's zoom group shows and sets. */
+  pdfZoom?: PdfZoom;
+  /** Where the pane's picture was read last, to open at again (F-634). */
+  picturePlace?: PicturePlace;
+  /** Where a recording or video was paused or closed, to open at again (F-634). */
+  mediaPlace?: MediaPlace;
+  /** The scale a PDF draws at now. */
+  pdfScale?: number;
+  /** Where the PDF's page field and zoom stand: the head holds them only when they stand there. */
+  pdfPlace?: "head" | "row";
+  /** The head's place for a PDF's page indicator. */
+  onPdfSlot?: (slot: HTMLElement | null) => void;
+  /** Find and Wrap lines, where the file open has text to find (`ReaderFind.tsx`). */
+  tools?: ReaderTools;
+  steps?: ReactNode;
+  /** Opens "Compare with…", where the file open can be compared (F-638). */
+  onCompare?: () => void;
+  /** The comparison, in the body's place while it shows. */
+  compare?: ReactNode;
+}) {
+  const name = file.name;
+  const factsId = `artifact-facts-${useId()}`;
+  const content = phase.status === "content" ? phase : null;
+  // The head's width, so its actions fold into More as room runs out (`head-fold.ts`).
+  const [headWidth, setHeadWidth] = useState<number | null>(null);
+  const headObserver = useRef<ResizeObserver | null>(null);
+  const headRef = useCallback((head: HTMLDivElement | null) => {
+    headObserver.current?.disconnect();
+    headObserver.current = null;
+    if (!head) return;
+    const observer = new ResizeObserver(([entry]) =>
+      setHeadWidth(Math.round(entry?.contentRect.width ?? head.clientWidth)),
+    );
+    observer.observe(head);
+    headObserver.current = observer;
+  }, []);
+  const pdf = content?.body === "pdf" && pdfZoom ? pdfZoom : null;
+  // In a narrow viewer a PDF's page field and zoom stand in the bar under its pages, where they
+  // act: the head holds neither, and neither is folded into More.
+  const pdfControls = headPdfControls(pdfPlace);
+  // A deck's slide field takes the PDF's page field's place in the head, and folds as it does.
+  const paged =
+    (pdf && pdfControls.includes("page")) ||
+    (!pdf && pdfZoom && (content?.pptx?.slides.length ?? 0) > 1);
+  const headActions: HeadItem[] = [];
+  if (paged)
+    headActions.push({
+      id: "page",
+      width: 96,
+      node: <span className="pdf-where-slot" ref={onPdfSlot} />,
+      entries: [],
+    });
+  if (tools?.outline)
+    headActions.push({
+      id: "outline",
+      width: 36,
+      node: tools.outline,
+      entries: [{ kind: "item", label: "Outline", onSelect: tools.startOutline }],
+    });
+  if (tools?.find)
+    headActions.push({
+      id: "find",
+      width: 36,
+      node: tools.find,
+      entries: [{ kind: "item", label: FIND_NAME, onSelect: tools.start }],
+    });
+  if (onCompare)
+    headActions.push({
+      id: "compare",
+      width: 36,
+      node: (
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label={COMPARE_WORDS.actionLabel(name)}
+          title={COMPARE_WORDS.action}
+          onClick={onCompare}
+          data-testid="reader-compare"
+        >
+          <CompareIcon />
+        </button>
+      ),
+      entries: [{ kind: "item", label: COMPARE_WORDS.action, onSelect: onCompare }],
+    });
+  if (content)
+    headActions.push({
+      id: "download",
+      width: 36,
+      node: (
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label={`Download ${name}`}
+          title="Download"
+          onClick={onDownload}
+        >
+          <DownloadIcon />
+        </button>
+      ),
+      entries: [{ kind: "item", label: "Download", onSelect: onDownload }],
+    });
+  if (content?.text != null)
+    headActions.push({
+      id: "copy",
+      width: 36,
+      node: (
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label={`Copy the text of ${name}`}
+          title="Copy"
+          onClick={onCopy}
+        >
+          <CopyIcon />
+        </button>
+      ),
+      entries: [{ kind: "item", label: "Copy text", onSelect: onCopy }],
+    });
+  if (pdf && pdfControls.includes("zoom")) {
+    const out = zoomOut(pdfScale);
+    const into = zoomIn(pdfScale);
+    headActions.push({
+      id: "zoom",
+      width: 124,
+      node: <ZoomGroup zoom={pdf} scale={pdfScale} />,
+      entries: [
+        {
+          kind: "item",
+          label: "Zoom out",
+          disabled: out === null,
+          onSelect: () => out !== null && pdf.onZoom(out),
+        },
+        { kind: "item", label: "Fit width", onSelect: () => pdf.onZoom("fit") },
+        {
+          kind: "item",
+          label: "Zoom in",
+          disabled: into === null,
+          onSelect: () => into !== null && pdf.onZoom(into),
+        },
+      ],
+    });
+  }
+  const wideName = wide ? "Show beside the conversation" : "Show in the whole window";
+  const downloadButton = content && (
+    <button
+      type="button"
+      className="icon-button"
+      data-variant="quiet"
+      aria-label={`Download ${name}`}
+      title="Download"
+      onClick={onDownload}
+    >
+      <DownloadIcon />
+    </button>
+  );
+  const top = reading ? (
+    <ReadingBar
+      creature={reading.creature}
+      bot={bot}
+      title={name}
+      facts={factRows(factsOf(file, phase), sentAt, undefined, bot)}
+      onShowInChat={onShowInChat}
+      steps={reading.steps}
+      slot={(pdf || paged) && onPdfSlot ? onPdfSlot : null}
+      find={tools?.find ?? null}
+      zoom={pdf ? <ZoomGroup zoom={pdf} scale={pdfScale} /> : null}
+      download={downloadButton}
+      onClose={reading.onClose}
+    />
+  ) : null;
+  return (
+    <>
+      {top}
+      {!reading && (
+        <>
+          <div className="files-head" ref={headRef}>
+            <button
+              type="button"
+              className="icon-button"
+              data-variant="quiet"
+              aria-label={backLabel}
+              title={`${backLabel} (⌘[)`}
+              onClick={onBack}
+            >
+              <BackIcon />
+            </button>
+            <h3 tabIndex={-1} ref={headingRef} title={name}>
+              {name}
+            </h3>
+            <InfoTip id={factsId} about={name} describes={false} />
+            <HeadActions actions={headActions} width={headWidth} />
+            <button
+              type="button"
+              className="icon-button"
+              data-variant="quiet"
+              aria-label={wideName}
+              aria-pressed={wide}
+              title={wide ? `${wideName} (Esc)` : wideName}
+              onClick={() => onWide(!wide)}
+              data-testid="artifact-wide"
+            >
+              {wide ? <CollapseIcon /> : <ExpandIcon />}
+            </button>
+          </div>
+          {/* Its facts, one press away: what it is, its size, who sent it and when. */}
+          <InfoCard id={factsId} block>
+            <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} bot={bot} />
+          </InfoCard>
+          <div className="reader-source-row">
+            <p className="reader-source">
+              <button type="button" className="button" data-size="sm" onClick={onShowInChat}>
+                Show in chat
+              </button>
+            </p>
+            {steps}
+          </div>
+        </>
+      )}
+      {actionNote && (
+        <p className="files-alert" role="status">
+          {actionNote}
+        </p>
+      )}
+      {content && hasViews(content) && compare === null && (
+        <div className="seg reader-views" role="tablist" aria-label="View">
+          {(["preview", "source"] as const).map((each) => (
+            <button
+              key={each}
+              type="button"
+              role="tab"
+              aria-selected={view === each}
+              tabIndex={view === each ? 0 : -1}
+              data-view={each}
+              onClick={() => onView(each)}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+                event.preventDefault();
+                const next = each === "preview" ? "source" : "preview";
+                onView(next);
+                (
+                  event.currentTarget.parentElement?.querySelector(
+                    `[data-view="${next}"]`,
+                  ) as HTMLElement | null
+                )?.focus();
+              }}
+            >
+              {each === "preview" ? "Preview" : "Source"}
+            </button>
+          ))}
+        </div>
+      )}
+      {tools?.bar}
+      <ArtifactState
+        file={file}
+        sentAt={sentAt}
+        phase={phase}
+        onRetry={onRetry}
+        onDownload={onDownload}
+      />
+      {content && content.body !== "none" && (
+        <div
+          className="reader-body"
+          ref={bodyRef}
+          hidden={compare !== null}
+          tabIndex={0}
+          aria-label={`${name}, ${hasViews(content) && view === "preview" ? "preview" : "content"}`}
+        >
+          <ArtifactBodyView
+            phase={content}
+            name={name}
+            view={view}
+            wrap={tools?.wrap ?? false}
+            onCannotDraw={onCannotDraw}
+            {...(pdfZoom ? { pdfZoom } : {})}
+            {...(picturePlace ? { picturePlace } : {})}
+            {...(mediaPlace ? { mediaPlace } : {})}
+          />
+        </div>
+      )}
+      {compare}
+      {/* The conversation's own composer floats here, over the view (rule 6). */}
+      {reading && <div className="reading-composer" ref={composerSlot} />}
+    </>
+  );
+}
+
+/** The line or block for every phase that has no body to show. */
+function ArtifactState({
+  file,
+  sentAt,
+  phase,
+  onRetry,
+  onDownload,
+}: {
+  file: ChatFile;
+  sentAt: number | null;
+  phase: ArtifactPhase;
+  onRetry: () => void;
+  onDownload: () => void;
+}) {
+  const name = file.name;
+  const facts = <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} />;
+  switch (phase.status) {
+    case "loading":
+      return (
+        <p className="files-loading artifact-loading" aria-busy="true" role="status">
+          {ARTIFACT_WORDS.loading(name)}
+        </p>
+      );
+    case "failed":
+      return (
+        <div className="files-alert" role="alert" data-testid="artifact-failed">
+          <span>
+            {ARTIFACT_WORDS.failed(name)} {phase.message}
+          </span>
+          <button type="button" className="button" onClick={onRetry}>
+            Try again
+          </button>
+        </div>
+      );
+    case "unsupported":
+    case "not-handed-over":
+    case "too-large":
+      return (
+        <div className="reader-cannot" data-testid="artifact-cannot">
+          {facts}
+          <p className="reader-why">
+            {phase.status === "unsupported"
+              ? ARTIFACT_WORDS.unsupported
+              : phase.status === "not-handed-over"
+                ? ARTIFACT_WORDS.notHandedOver
+                : ARTIFACT_WORDS.tooLarge(name, phase.size)}
+          </p>
+        </div>
+      );
+    case "elsewhere":
+      return (
+        <div className="reader-cannot" data-testid="artifact-cannot">
+          <ArtifactFacts file={file} sentAt={sentAt} from={phase.host} />
+          {phase.url === null ? (
+            // A sign-in in the address: its host as text, never a link.
+            <p className="reader-why">{ARTIFACT_WORDS.elsewhereNoLink(phase.host)}</p>
+          ) : (
+            <>
+              <p className="reader-why">{ARTIFACT_WORDS.elsewhere(phase.host)}</p>
+              {/* The person chooses: the system browser opens it. Its title names the host only. */}
+              <p className="reader-why">
+                <a
+                  className="button"
+                  data-variant="default"
+                  href={phase.url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  title={`Opens ${phase.host} in your browser`}
+                >
+                  Open in your browser
+                </a>
+              </p>
+            </>
+          )}
+        </div>
+      );
+    case "content":
+      if (phase.body !== "none") return null;
+      return (
+        <div className="reader-cannot" data-testid="artifact-cannot">
+          {facts}
+          <p className="reader-why">{phase.why ?? ARTIFACT_WORDS.noPreview}</p>
+          <p className="reader-why">
+            <button type="button" className="button" data-variant="default" onClick={onDownload}>
+              Download
+            </button>
+          </p>
+        </div>
+      );
+  }
+}
+
+/**
+ * The file as its facts name it: once its bytes are read, with the type they came as, so the
+ * facts' Type says what the body was drawn from (the message's type until then).
+ */
+export const factsOf = (file: ChatFile, phase: ArtifactPhase): ChatFile =>
+  phase.status === "content" && phase.mimeType ? { ...file, mimeType: phase.mimeType } : file;
+
+/** Name, Type, Size and Sent, as the facts block of Details draws them. */
+/** A file's facts, label and value: what its "i" says, and the reading view's pill menu. */
+function factRows(
+  file: ChatFile,
+  sentAt: number | null,
+  from?: string,
+  bot?: string,
+): Array<[string, string]> {
+  const rows: Array<[string, string]> = [
+    ["Name", file.name],
+    [
+      "Type",
+      from
+        ? `${typeWords(file.name, file.mimeType)} · from ${from}`
+        : typeWords(file.name, file.mimeType),
+    ],
+    ["Size", file.sizeBytes === null ? "Not reported" : formatSize(file.sizeBytes)],
+  ];
+  if (bot !== undefined)
+    rows.push(["Sent", sentAt === null ? `By ${bot}` : `By ${bot}, ${stampTime(sentAt)}`]);
+  else if (sentAt !== null) rows.push(["Sent", stampTime(sentAt)]);
+  return rows;
+}
+
+function ArtifactFacts({
+  file,
+  sentAt,
+  from,
+  bot,
+}: {
+  file: ChatFile;
+  sentAt: number | null;
+  from?: string;
+  /** Who sent it, beside when: in the head's "i". */
+  bot?: string;
+}) {
+  const rows = factRows(file, sentAt, from, bot);
+  return (
+    <dl className="facts reader-facts">
+      {rows.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd title={typeof value === "string" ? value : undefined}>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** One action of the reader's head: its width inline, and its items in "More" when it folds. */
+type HeadItem = { id: string; width: number; node: ReactNode; entries: MenuEntry[] };
+
+/**
+ * The head's actions: those the room holds, in their order, and the rest in one "More" menu, by
+ * the fold rule (`foldHead`): least used first, a PDF's page field and zoom last.
+ */
+function HeadActions({ actions, width }: { actions: HeadItem[]; width: number | null }) {
+  const [open, setOpen] = useState<HTMLButtonElement | null>(null);
+  // The menu opens under the row below the head ("Show in chat" and the file stepper), covering
+  // neither: its top, from the More button's.
+  const [menuTop, setMenuTop] = useState<number | null>(null);
+  const fold =
+    width === null
+      ? { shown: actions.map((each) => each.id), folded: [] as string[] }
+      : foldHead(actions, width);
+  const folded = actions.filter((each) => fold.folded.includes(each.id));
+  const entries = folded.flatMap((each) => each.entries);
+  const choose = (entry: MenuEntry) =>
+    entry.kind === "item"
+      ? {
+          ...entry,
+          onSelect: () => {
+            open?.focus();
+            setOpen(null);
+            entry.onSelect();
+          },
+        }
+      : entry;
+  return (
+    <>
+      {actions
+        .filter((each) => fold.shown.includes(each.id))
+        .map((each) => (
+          <Fragment key={each.id}>{each.node}</Fragment>
+        ))}
+      {entries.length > 0 && (
+        <span className="reader-more">
+          <button
+            type="button"
+            className="icon-button"
+            data-variant="quiet"
+            aria-label="More actions"
+            title="More"
+            aria-haspopup="menu"
+            aria-expanded={open !== null}
+            data-testid="reader-more"
+            onClick={(event) => {
+              const from = event.currentTarget;
+              const row = from
+                .closest(".files-head")
+                ?.parentElement?.querySelector(":scope > .reader-source-row");
+              const start = from.parentElement!.getBoundingClientRect().top;
+              // Once that row has scrolled away under the held head, under the button.
+              const under = row ? row.getBoundingClientRect().bottom - start + 4 : null;
+              setMenuTop(under !== null && under > from.offsetHeight ? under : null);
+              setOpen((now) => (now ? null : from));
+            }}
+          >
+            <MoreIcon />
+          </button>
+          {open && (
+            <Menu
+              label="More actions"
+              className="reader-more-menu"
+              {...(menuTop === null ? {} : { style: { top: menuTop } })}
+              entries={entries.map(choose)}
+              trigger={open}
+              onClose={(refocus) => {
+                if (refocus) open.focus();
+                setOpen(null);
+              }}
+            />
+          )}
+        </span>
+      )}
+    </>
+  );
+}
+
+export function ArtifactBodyView({
+  phase,
+  name,
+  view,
+  wrap,
+  onCannotDraw,
+  pdfZoom,
+  picturePlace,
+  mediaPlace,
+}: {
+  phase: Extract<ArtifactPhase, { status: "content" }>;
+  name: string;
+  view: "preview" | "source";
+  wrap: boolean;
+  onCannotDraw: () => void;
+  pdfZoom?: PdfZoom;
+  /** Where the pane's picture was read last, to open at again (F-634). */
+  picturePlace?: PicturePlace;
+  /** Where a recording or video was paused or closed, to open at again (F-634). */
+  mediaPlace?: MediaPlace;
+}) {
+  const { body, data, mimeType } = phase;
+  // JSON's preview is its layout; every other text shows the preview of the text as it came.
+  const laidOut = body === "json" && view === "preview" && phase.layout !== null;
+  // Only the preview is drawn; the whole text stays for Copy and the bytes for Download.
+  const text = (laidOut ? phase.layout?.text : phase.preview?.text) ?? null;
+  const cut = (laidOut ? phase.layout?.cut : phase.preview?.cut) ?? null;
+  const language =
+    body === "markdown"
+      ? "markdown"
+      : body === "json"
+        ? "json"
+        : body === "svg"
+          ? "xml"
+          : body === "table"
+            ? null
+            : languageOf(name, mimeType);
+  // The highlighter and its grammars load with the first file shown as code; plain until then.
+  const [coloured, setColoured] = useState<{ text: string; lines: Line[] } | null>(null);
+  // A table's and an SVG's preview draw no code: nothing to colour for them.
+  const shownAsCode =
+    text !== null && !((body === "table" || body === "svg") && view === "preview");
+  useEffect(() => {
+    if (!shownAsCode || text === null) return;
+    let live = true;
+    let cancel = () => {};
+    void import("./highlight.ts").then(({ highlightLines }) => {
+      if (!live) return;
+      const coloured = { text, lines: highlightLines(text, language) };
+      // Never under a live selection: it would lose the text it is in (`whenNotSelecting`). Drawn
+      // at once when allowed, so no selection can be made between the check and the drawing.
+      cancel = whenNotSelecting(() => flushSync(() => setColoured(coloured)));
+    });
+    return () => {
+      live = false;
+      cancel();
+    };
+  }, [shownAsCode, text, language]);
+  const lines = coloured?.text === text ? coloured.lines : undefined;
+  const url = useMemo(
+    () =>
+      body === "picture"
+        ? // Drawn as the type its bytes are, which may not be the type it came as.
+          bytesAddress(pictureTypeOf(data) ?? mimeType, data)
+        : body === "audio" || body === "video"
+          ? bytesAddress(mimeType, data)
+          : body === "svg"
+            ? bytesAddress("image/svg+xml", data)
+            : null,
+    [body, mimeType, data],
+  );
+  const note = cut && (
+    <p className="reader-why artifact-cut" data-testid="artifact-cut">
+      {ARTIFACT_WORDS.textCut(cut)}
+    </p>
+  );
+  const source = (
+    <>
+      {note}
+      <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
+    </>
+  );
+  switch (body) {
+    case "pdf":
+      return (
+        <PdfPages
+          data={data}
+          name={name}
+          onFail={onCannotDraw}
+          {...(pdfZoom ? { zoom: pdfZoom } : {})}
+        />
+      );
+    case "markdown":
+      return (
+        <>
+          {note}
+          {phase.sourceOnly || phase.markdown === null ? (
+            <>
+              <p className="reader-why artifact-cut" data-testid="artifact-source-only">
+                {phase.sourceOnly ? ARTIFACT_WORDS.markdownNesting : ARTIFACT_WORDS.markdownFailed}
+              </p>
+              <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
+            </>
+          ) : view === "preview" ? (
+            // Whatever the renderer throws ends here, with the source shown.
+            <MarkdownBoundary source={<CodeView text={text ?? ""} wrap={wrap} lines={lines} />}>
+              <div className="reader-preview">
+                <Markdown text={text ?? ""} tree={phase.markdown} />
+              </div>
+            </MarkdownBoundary>
+          ) : (
+            <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
+          )}
+        </>
+      );
+    case "html":
+      return view === "preview" ? (
+        // The whole page, not the cut preview: a page over what a frame draws isn't drawn.
+        <ArtifactPage text={phase.text ?? ""} name={name} bytes={data.length} />
+      ) : (
+        source
+      );
+    case "json":
+      return phase.sourceOnly ? (
+        <>
+          {note}
+          <p className="reader-why artifact-cut" data-testid="artifact-source-only">
+            {ARTIFACT_WORDS.jsonNesting}
+          </p>
+          <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
+        </>
+      ) : laidOut ? (
+        // Its rows are the layout's, not the file's lines: a quote from it names no lines.
+        <div data-laid-out="">{source}</div>
+      ) : (
+        source
+      );
+    case "table":
+      return view === "preview" && phase.table ? (
+        <>
+          {ARTIFACT_WORDS.tableCut(phase.table, phase.preview?.cut ?? null) !== null && (
+            <p className="reader-why artifact-cut" data-testid="artifact-cut">
+              {ARTIFACT_WORDS.tableCut(phase.table, phase.preview?.cut ?? null)}
+            </p>
+          )}
+          <TableView
+            table={phase.table}
+            name={name}
+            text={phase.text}
+            partial={phase.preview?.cut != null || phase.table.totalRows > phase.table.rows.length}
+          />
+        </>
+      ) : (
+        source
+      );
+    case "svg":
+      // Drawn only as a picture from the bytes held here: its scripts never run and it loads nothing.
+      return view === "preview" ? (
+        <div className="reader-image reader-svg">
+          <OpenablePicture url={url!} alt={name} onError={onCannotDraw} />
+        </div>
+      ) : (
+        source
+      );
+    case "code":
+      return source;
+    case "picture":
+      return (
+        <div className="reader-image">
+          <OpenablePicture
+            url={url!}
+            alt={name}
+            onError={onCannotDraw}
+            inPane
+            {...(picturePlace ? { place: picturePlace } : {})}
+          />
+        </div>
+      );
+    case "pptx":
+      return phase.pptx ? (
+        <PptxBody
+          // A deck of its own for each file read: its place and the slide it is on are that file's.
+          key={pdfZoom?.place ? `${pdfZoom.place.where.fileKey}:${pdfZoom.place.version}` : name}
+          deck={phase.pptx}
+          name={name}
+          slot={pdfZoom?.slot ?? null}
+          place={pdfZoom?.place ?? null}
+        />
+      ) : null;
+    case "xlsx":
+      return phase.xlsx ? <XlsxBody workbook={phase.xlsx} name={name} /> : null;
+    case "docx":
+      return phase.docx ? <DocxBody doc={phase.docx} drawn={String(phase.data.length)} /> : null;
+    case "audio":
+    case "video":
+      return (
+        <MediaPlayer
+          kind={body}
+          url={url!}
+          name={name}
+          onError={onCannotDraw}
+          {...(mediaPlace ? { place: mediaPlace } : {})}
+        />
+      );
+    case "none":
+      return null;
+  }
+}
+
+/**
+ * A page a bot handed over, drawn in its fence (`PageFrame`, docs/design/work-pane.md, "Drawing a
+ * bot's HTML"), with the one line behind its "i" that its scripts are not run. A page over
+ * `MAX_DRAWN_PAGE_BYTES` is not drawn: Source still shows it.
+ */
+export function ArtifactPage({ text, name, bytes }: { text: string; name: string; bytes: number }) {
+  const tooLarge = bytes > MAX_DRAWN_PAGE_BYTES;
+  // Whatever goes wrong in making it ready ends here, as a line: Source still shows it.
+  const prepared = usePreparedPage(tooLarge ? null : text);
+  if (tooLarge) return <p className="reader-why">{ARTIFACT_WORDS.pageTooLarge(name, bytes)}</p>;
+  if (prepared?.status !== "ready")
+    return (
+      <p className="reader-why" data-testid="artifact-page-not-drawn">
+        {prepared?.status === "too-much-work"
+          ? ARTIFACT_WORDS.pageTooMuchWork
+          : ARTIFACT_WORDS.noPreview}{" "}
+        Source shows it as code.
+      </p>
+    );
+  return (
+    <div className="artifact-page" data-testid="artifact-page">
+      <p className="artifact-page-about">
+        <InfoTip id="artifact-page-scripts" about="this page" describes={false} />
+      </p>
+      <InfoCard id="artifact-page-scripts">{ARTIFACT_WORDS.html}</InfoCard>
+      <div className="artifact-page-stage">
+        <PageFrame srcdoc={prepared.srcdoc} title={`Page: ${name}`} />
+      </div>
+    </div>
+  );
+}
+
+/** A handed-over Markdown file's preview: if the renderer throws, its source, inside the reader. */
+export class MarkdownBoundary extends Component<
+  { children: ReactNode; source: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <>
+        <p className="reader-why artifact-cut" data-testid="artifact-source-only">
+          {ARTIFACT_WORDS.markdownFailed}
+        </p>
+        {this.props.source}
+      </>
+    );
+  }
+}

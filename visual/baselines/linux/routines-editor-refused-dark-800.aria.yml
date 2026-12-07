@@ -30,17 +30,18 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
       - list "Marlow's tasks":
         - listitem:
           - button "Morning digest, routine run": Morning digest
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - main "Routines":
   - button "Back to conversation"
   - heading "Routines" [level=1]
@@ -87,10 +88,7 @@
         - button "Nightly backup check, Otto, Every day at 3:30 AM, New York, next run tomorrow 3:30 AM, last today, failed": Nightly backup check Every day at 3:30 AM, New York · Next tomorrow 3:30 AM · Last today, failed
         - switch "Nightly backup check runs on schedule" [checked]
       - listitem:
-        - button "Certificate renewal, Otto, 0 9 1 * *, gateway's time, next run Dec 1 3:00 AM, last oct 29, succeeded":
-          - text: Certificate renewal
-          - code: 0 9 1 * *
-          - text: ", gateway's time · Next Dec 1 3:00 AM · Last Oct 29, succeeded"
+        - button "Certificate renewal, Otto, Custom schedule, next run Dec 1 3:00 AM, last oct 29, succeeded": Certificate renewal Custom schedule · Next Dec 1 3:00 AM · Last Oct 29, succeeded
         - switch "Certificate renewal runs on schedule" [checked]
   - region "Pip":
     - heading "Pip" [level=2]

@@ -1,0 +1,12 @@
+- status
+- main:
+  - heading "On this computer" [level=2]
+  - heading "Clawtrate didn't find OpenClaw here" [level=3]
+  - paragraph:
+    - text: Setting OpenClaw up on this Mac needs macOS 13.5 or later, so update macOS or use OpenClaw on another computer.
+    - button "About the macOS setup needs"
+  - button "Use another computer"
+  - button "Look again"
+  - paragraph:
+    - button "Advanced"
+  - paragraph: On this computer

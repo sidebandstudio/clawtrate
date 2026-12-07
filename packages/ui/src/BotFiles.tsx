@@ -5,6 +5,7 @@
 // save, the desktop app's save dialog or the browser's download. Nothing is
 // opened or run. "Saved" is said only once the host says the bytes are there.
 // The file is read only while the host still has the gateway that drew the row.
+// Choosing the row opens the file in the Work pane (work-pane.md, section 12).
 
 import {
   isTooLargeToSave,
@@ -12,13 +13,16 @@ import {
   type ChatFile,
   type ClawtrateBridge,
 } from "@clawtrate/core";
-import { useRef, useState } from "react";
+import { Fragment, useContext, useEffect, useId, useRef, useState } from "react";
 import { useBridge } from "./bridge.tsx";
-import { size } from "./Composer.tsx";
+import { HandedCode, HandedPage, isCodeFile, isPageFile } from "./HandedPreview.tsx";
 import { FileIcon } from "./icons.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
+import { metaLine } from "./work/artifact.ts";
 import { collectBytes } from "./work/content.ts";
 import { downloadBytes } from "./work/download.ts";
+import { WorkLinksContext } from "./work/links.tsx";
+import { noteRow } from "./work/reader-steps.ts";
 
 export type Phase =
   | { status: "ready" }
@@ -82,8 +86,28 @@ export async function saveChatFile(
   }
 }
 
-function BotFile({ taskKey, file }: { taskKey: string; file: ChatFile }) {
+/** The row's second line: its kind in the reader's own words, then its size; never its media type. */
+export const fileDetails = (file: Pick<ChatFile, "name" | "mimeType" | "sizeBytes">) =>
+  metaLine(file);
+
+/** The row's name for its open button: "reviews-draft.pdf, PDF, 861 B. Open in the Work pane." */
+export const openName = (file: ChatFile) =>
+  `${[file.name, ...metaLine(file).split(" · ")].join(", ")}. Open in the Work pane.`;
+
+function BotFile({
+  taskKey,
+  file,
+  sentAt,
+}: {
+  taskKey: string;
+  file: ChatFile;
+  sentAt: number | null;
+}) {
   const bridge = useBridge();
+  const links = useContext(WorkLinksContext);
+  const rowId = `bot-file-${useId().replace(/[^\w-]/g, "")}`;
+  // So Previous and Next in the pane know this file's row for "Show in chat".
+  useEffect(() => noteRow(file, rowId), [file, rowId]);
   // The gateway this row was drawn from: Save reads the file only while the host still has it.
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
   const [phase, setPhase] = useState<Phase>({ status: "ready" });
@@ -116,16 +140,38 @@ function BotFile({ taskKey, file }: { taskKey: string; file: ChatFile }) {
   };
 
   const note = fileNote(file, phase);
-  const details = [file.sizeBytes === null ? null : size(file.sizeBytes), file.mimeType]
-    .filter(Boolean)
-    .join(" · ");
-  return (
-    <div className="bot-file" data-testid="bot-file" data-state={state} ref={row} tabIndex={-1}>
+  const details = fileDetails(file);
+  const text = (
+    <>
       <FileIcon aria-hidden="true" />
       <span className="bot-file-text">
         <span className="bot-file-name">{file.name}</span>
         {details && <span className="bot-file-details">{details}</span>}
       </span>
+    </>
+  );
+  const open = links?.openArtifact;
+  return (
+    <div
+      className="bot-file artifact"
+      data-testid="bot-file"
+      data-state={state}
+      ref={row}
+      tabIndex={-1}
+      id={rowId}
+    >
+      {open ? (
+        <button
+          type="button"
+          className="bot-file-open"
+          aria-label={openName(file)}
+          onClick={() => open({ taskKey, file, sentAt, shown, rowId })}
+        >
+          {text}
+        </button>
+      ) : (
+        text
+      )}
       {savable && (
         <button
           ref={button}
@@ -147,12 +193,30 @@ function BotFile({ taskKey, file }: { taskKey: string; file: ChatFile }) {
 }
 
 /** Files of a bot's message, in the order it gave them. */
-export function BotFiles({ taskKey, files }: { taskKey: string; files: readonly ChatFile[] }) {
+export function BotFiles({
+  taskKey,
+  files,
+  sentAt = null,
+}: {
+  taskKey: string;
+  files: readonly ChatFile[];
+  /** When the message that carried them was sent, when the conversation knows. */
+  sentAt?: number | null;
+}) {
   if (files.length === 0) return null;
   return (
     <div className="bot-files" data-testid="bot-files">
       {files.map((file, index) => (
-        <BotFile key={`${file.artifactId ?? "none"}:${index}`} taskKey={taskKey} file={file} />
+        <Fragment key={`${file.artifactId ?? "none"}:${index}`}>
+          <BotFile taskKey={taskKey} file={file} sentAt={sentAt} />
+          {/* A page is drawn under its row, and code shown there (#1370). */}
+          {file.artifactId !== null &&
+            (isPageFile(file) ? (
+              <HandedPage taskKey={taskKey} file={file} sentAt={sentAt} />
+            ) : isCodeFile(file) ? (
+              <HandedCode taskKey={taskKey} file={file} sentAt={sentAt} />
+            ) : null)}
+        </Fragment>
       ))}
     </div>
   );

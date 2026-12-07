@@ -1,0 +1,512 @@
+// What the iPhone's search screen shows (docs/design/search.md, sections 7 to 12): for the chosen
+// scope, the groups that found something in section 5's order, each row's lines and accessible
+// name, the lines under a group or a row, the status lines and what the live region says. The
+// rules are the desktop's (`packages/ui/src/search/rules.ts`); this module chooses what a phone
+// scope shows and cuts. Every name, title, snippet, address and gateway message is scrubbed of
+// the credentials this phone holds before anything matches or draws it, a snippet or a title the
+// gateway or core cut also of a credential's piece at its edges (`redactExcerpt`), and the status
+// lines once, before they are drawn or said. A view is drawn for one connection (`from`): what the
+// gateway answered on another is never in it, and another gateway's view is empty until Search
+// has started again for it.
+
+import {
+  botMainConversationKey,
+  listedBots,
+  listedTasks,
+  tasksUnderBot,
+  type ClawtrateState,
+  type ConnectionState,
+  type Task,
+} from "@clawtrate/core";
+import { gatewayLabel, rowTime } from "../../../../packages/ui/src/format.ts";
+import { findIn, indexLinks } from "../../../../packages/ui/src/search/match.ts";
+import {
+  announcement,
+  botRowName,
+  FIRST_ROWS,
+  goneLine,
+  GROUP_WORD,
+  hitTitle,
+  isDrawn,
+  linkRefusedLine,
+  linkRowName,
+  messageRowName,
+  messagesGroup,
+  newestFirst,
+  openedSaid,
+  SEARCH_WORDS,
+  searchStatus,
+  snippetText,
+  taskRowName,
+  unheldLine,
+  type GroupFacts,
+  type GroupId,
+  type MessagesAction,
+  type MessagesState,
+  type OpeningHit,
+} from "../../../../packages/ui/src/search/rules.ts";
+import { withoutSaidErrors } from "../../../../packages/ui/src/live.ts";
+import { asksMessages, sameConnection, switchedGateway, type Scope } from "../search.ts";
+import { scrubText } from "./action-details.ts";
+
+/**
+ * What this phone's chat draws of a task's history: all of it but a failed run's error row, which
+ * its card says, as the desktop's does (`withoutSaidErrors`).
+ */
+export const drawnHere = withoutSaidErrors;
+
+/** The phone's own words for its search. */
+export const SEARCH_SCREEN_WORDS = {
+  /** The round button at Home's top right, and the field's name and placeholder. */
+  search: "Search",
+  cancel: "Cancel",
+  back: "Back to Search",
+  /** The gateway's sources the phone asks, as the offline line names them. */
+  asked: "Messages",
+} as const;
+
+/** The scope bar, in order. */
+export const SCOPES: ReadonlyArray<{ id: Scope; label: string }> = [
+  { id: "all", label: "All" },
+  { id: "messages", label: "Messages" },
+  { id: "bots", label: "Bots" },
+];
+
+/** The groups each scope shows, in section 5's order. Tasks and Links sit in Messages. */
+export const SCOPE_GROUPS: Readonly<Record<Scope, readonly GroupId[]>> = {
+  all: ["bots", "tasks", "messages", "links"],
+  messages: ["tasks", "messages", "links"],
+  bots: ["bots"],
+};
+
+/** The scope "See all" chooses for a group in All. */
+const SCOPE_OF: Partial<Record<GroupId, Scope>> = {
+  bots: "bots",
+  tasks: "messages",
+  messages: "messages",
+  links: "messages",
+};
+
+/** Rows each group shows in All before "See all". */
+export const ALL_ROWS = 3;
+
+const GROUP_NAME: Partial<Record<GroupId, string>> = {
+  bots: "Bots",
+  tasks: "Tasks",
+  messages: "Messages",
+  links: "Links",
+};
+
+/** A message result being opened, and what reading its task's history found so far. */
+export type Opening = {
+  rowKey: string;
+  hit: OpeningHit;
+  /** What the app's announcer says once it opens. */
+  said: string;
+  status: "loading" | "failed" | "earlier" | "missing" | "gone";
+  line: string | null;
+  generation: number;
+  /** The connection its row was drawn for: it opens only while core's is still that one. */
+  from: ConnectionState;
+  /** Try again's read has not begun: the failed history still shown says nothing yet. */
+  reread: boolean;
+};
+
+/** What touching a row does. */
+export type SearchOpen =
+  | { kind: "bot"; botId: string }
+  | { kind: "task"; botId: string; key: string }
+  | { kind: "message"; hit: OpeningHit; said: string }
+  | { kind: "messages"; action: MessagesAction }
+  | { kind: "show-all"; group: GroupId }
+  | { kind: "see-all"; scope: Scope }
+  | { kind: "latest" }
+  | { kind: "retry-open" };
+
+export type SearchRow = {
+  key: string;
+  kind: "bot" | "task" | "message" | "link" | "action";
+  /** The avatar's bot, for a bot, task or message row. */
+  botId: string | null;
+  first: string;
+  /** Where the phone itself found the query in `first`. */
+  mark: [number, number] | null;
+  /** A message's sender, beside its task title. */
+  sender?: string;
+  /** A message's or task's time, after its sender or bot name. */
+  time?: string;
+  /** A link's whole address, under its host. */
+  address: string | null;
+  second: string | null;
+  /** The row read whole: what it is and where it leads, and its line when it has one. */
+  spoken: string;
+  note: { text: string; tone?: "danger" } | null;
+  open: SearchOpen;
+};
+
+export type SearchSection = { line: string | null; tone?: "danger"; rows: SearchRow[] };
+
+export type SearchGroup = Omit<GroupFacts, "sections" | "actions"> & {
+  /** "Messages · 25", and how it is read. */
+  heading: string;
+  spoken: string;
+  sections: SearchSection[];
+  actions: SearchRow[];
+};
+
+export type SearchView = {
+  /** The connection every row was drawn for: a row opens only while core's is still that one. */
+  from: ConnectionState;
+  groups: SearchGroup[];
+  status: string[];
+  /** Results in the chosen scope. */
+  found: number;
+  /** A source the scope shows has not answered. */
+  pending: boolean;
+  /** What the live region says once nothing is pending. */
+  said: string;
+};
+
+export type SearchInput = {
+  query: string;
+  scope: Scope;
+  state: ClawtrateState;
+  /** The bot kept on Home (F-562). */
+  kept: string | null;
+  messages: MessagesState;
+  /** The connection `messages` belongs to (`SearchState.on`). */
+  on: ConnectionState;
+  /** Groups whose "Show all" was chosen. */
+  shown: ReadonlySet<GroupId>;
+  opening: Opening | null;
+  now: number;
+  redact: (text: string) => string;
+  /** `redact` for a text the gateway or core cut, with a credential's piece at its edges. */
+  redactExcerpt: (text: string) => string;
+};
+
+const action = (key: string, label: string, open: SearchOpen): SearchRow => ({
+  key,
+  kind: "action",
+  botId: null,
+  first: label,
+  mark: null,
+  address: null,
+  second: null,
+  spoken: label,
+  note: null,
+  open,
+});
+
+export function searchView(input: SearchInput): SearchView {
+  const { query, scope, state, kept, on, redact, redactExcerpt, now } = input;
+  const from = state.connection;
+  // Another gateway's search starts empty, from the moment core's connection names it.
+  if (!query || switchedGateway(on, from))
+    return { from, groups: [], status: [], found: 0, pending: false, said: "" };
+  // What the gateway answered on another connection is gone before anything is drawn for this
+  // one; Search asks again for it.
+  const messages: MessagesState =
+    input.messages.status === "idle" || sameConnection(on, from)
+      ? input.messages
+      : { status: from.status === "connected" ? "searching" : "offline" };
+  const botsById = new Map(state.bots.map((bot) => [bot.id, bot]));
+  const botName = (id: string) => redact(botsById.get(id)?.name ?? id);
+  const taskByKey = new Map<string, Task>(
+    Object.values(state.tasksByBot).flatMap((list) => list.map((task) => [task.key, task])),
+  );
+  const mainKey = (botId: string) => botMainConversationKey(botId, state.tasksByBot[botId]);
+  const listed = listedBots(state, kept);
+  const discoveryFailed = state.discovery.status === "error";
+  const shows = SCOPE_GROUPS[scope];
+  const asks = asksMessages(scope);
+  const groups: Array<SearchGroup & { searching: boolean }> = [];
+  const facts = (
+    id: GroupId,
+    body: Pick<SearchGroup, "count" | "lines" | "tone" | "sections" | "actions"> & {
+      searching?: boolean;
+    },
+  ) => {
+    const name = GROUP_NAME[id]!;
+    groups.push({
+      id,
+      name,
+      heading: body.count > 0 ? `${name} · ${body.count}` : name,
+      spoken: body.count > 0 ? `${name}, ${body.count}` : name,
+      ...body,
+      searching: body.searching ?? false,
+    });
+  };
+
+  if (shows.includes("bots")) {
+    const rows = listed.flatMap((bot): SearchRow[] => {
+      const name = redact(bot.name);
+      const mark = findIn(name, query);
+      if (!mark) return [];
+      const label = bot.theme ? redact(bot.theme) : null;
+      return [
+        {
+          key: `bot:${bot.id}`,
+          kind: "bot",
+          botId: bot.id,
+          first: name,
+          mark,
+          address: null,
+          second: label,
+          spoken: botRowName({ name, theme: label }),
+          note: null,
+          open: { kind: "bot", botId: bot.id },
+        },
+      ];
+    });
+    facts("bots", {
+      count: rows.length,
+      lines: discoveryFailed ? [SEARCH_WORDS.botsStale] : [],
+      sections: [{ line: null, rows }],
+      actions: [],
+    });
+  }
+
+  if (shows.includes("tasks")) {
+    const rows = Object.values(listedTasks(state, kept))
+      .flatMap(tasksUnderBot)
+      .flatMap((task): SearchRow[] => {
+        // Core cuts a title, perhaps through a credential, so its edges are scrubbed too.
+        const title = redactExcerpt(task.title);
+        const mark = findIn(title, query);
+        if (!mark) return [];
+        const when = rowTime(task.updatedAt, now);
+        const bot = botName(task.botId);
+        return [
+          {
+            key: `task:${task.key}`,
+            kind: "task",
+            botId: task.botId,
+            first: title,
+            mark,
+            address: null,
+            second: bot,
+            time: when,
+            spoken: taskRowName(title, bot, when),
+            note: null,
+            open: { kind: "task", botId: task.botId, key: task.key },
+          },
+        ];
+      });
+    facts("tasks", {
+      count: rows.length,
+      lines: discoveryFailed ? [SEARCH_WORDS.tasksStale] : [],
+      sections: [{ line: null, rows }],
+      actions: [],
+    });
+  }
+
+  const listedKeys = messages.status === "done" ? messages.listed : new Set<string>();
+  if (shows.includes("messages")) {
+    const group = messagesGroup(
+      messages,
+      listed.map((bot) => bot.id),
+      botName,
+    );
+    if (group.drawn === "searching")
+      facts("messages", { count: 0, lines: [], sections: [], actions: [], searching: true });
+    else if (group.drawn === "yes")
+      facts("messages", {
+        count: group.count,
+        lines: group.lines.map(redact),
+        ...(group.tone ? { tone: group.tone } : {}),
+        sections: group.sections.map((section) => ({
+          line: section.line === null ? null : redact(section.line),
+          ...(section.tone ? { tone: section.tone } : {}),
+          rows: newestFirst(section.hits).map((hit): SearchRow => {
+            const bot = botName(hit.botId);
+            const title =
+              hit.sessionKey === mainKey(hit.botId)
+                ? bot
+                : redactExcerpt(
+                    hitTitle(taskByKey.get(hit.sessionKey), section.reply, hit.sessionKey),
+                  );
+            const when = rowTime(hit.timestamp, now);
+            // Scrubbed as the gateway sent it, before its white space is made one.
+            const snippet = snippetText(redactExcerpt(hit.snippet));
+            return {
+              key: `message:${hit.sessionKey}:${hit.messageId}`,
+              kind: "message",
+              botId: hit.botId,
+              first: title,
+              mark: null,
+              sender: hit.role === "user" ? "User" : bot,
+              time: when,
+              address: null,
+              second: snippet,
+              spoken: messageRowName(title, hit.role, bot, hit.timestamp, snippet),
+              note: null,
+              open: {
+                kind: "message",
+                hit: {
+                  key: hit.sessionKey,
+                  botId: hit.botId,
+                  messageId: hit.messageId,
+                  timestamp: hit.timestamp,
+                  sessionId: hit.sessionId,
+                  wasListed: listedKeys.has(hit.sessionKey),
+                },
+                said: openedSaid(title, hit.role, bot, hit.timestamp),
+              },
+            };
+          }),
+        })),
+        actions: group.actions.map((each) =>
+          action(each.key, redact(each.label), { kind: "messages", action: each }),
+        ),
+        searching: group.searching,
+      });
+  }
+
+  if (shows.includes("links")) {
+    const ordinals = new Map<string, number>();
+    const rows = indexLinks(state.transcripts, drawnHere).flatMap((link): SearchRow[] => {
+      const messageKey = `link:${link.sessionKey}:${link.messageId}`;
+      const ordinal = ordinals.get(messageKey) ?? 0;
+      ordinals.set(messageKey, ordinal + 1);
+      // Scrubbed as an action's text is (`scrubText`), so an address that carries a credential
+      // percent-encoded goes whole before it is matched, drawn or said.
+      const address = scrubText(link.address, redact);
+      if (!address.toLowerCase().includes(query.toLowerCase())) return [];
+      const task = taskByKey.get(link.sessionKey);
+      const botId = task?.botId ?? link.sessionKey.split(":")[1] ?? "";
+      const title =
+        link.sessionKey === mainKey(botId)
+          ? botName(botId)
+          : redactExcerpt(task?.title ?? link.sessionKey);
+      return [
+        {
+          key: `${messageKey}:${ordinal}`,
+          kind: "link",
+          botId: null,
+          first: link.host === null ? address : redact(link.host),
+          mark: null,
+          address,
+          second: `${title} · ${botName(botId)}`,
+          spoken: linkRowName({ address, refused: link.refused }, title),
+          note: link.refused ? { text: linkRefusedLine(link.refused) } : null,
+          open: {
+            kind: "message",
+            hit: {
+              key: link.sessionKey,
+              botId,
+              messageId: link.messageId,
+              timestamp: null,
+              sessionId: task?.sessionId ?? null,
+              wasListed: task !== undefined,
+            },
+            said: openedSaid(title, link.role, botName(botId), null),
+          },
+        },
+      ];
+    });
+    facts("links", {
+      count: rows.length,
+      lines: [],
+      sections: [{ line: null, rows }],
+      actions: [],
+    });
+  }
+
+  const pending = groups.some((group) => group.searching);
+  // Once, before they are drawn or said: "No results for …" holds the query as typed.
+  const status = searchStatus({
+    query,
+    pending,
+    groups,
+    firstReply:
+      asks && messages.status === "done" && messages.each === null ? messages.reply : null,
+    discoveryFailed,
+    connected: state.connection.status === "connected",
+    notSearched: asks ? SEARCH_SCREEN_WORDS.asked : null,
+    gatewayName: gatewayLabel(state.connection.gatewayUrl),
+  }).map(redact);
+  const drawn = groups.filter(isDrawn).map((group) => withOpening(cut(group, input), input));
+  return {
+    from,
+    groups: drawn,
+    status,
+    found: groups.reduce((sum, group) => sum + group.count, 0),
+    pending,
+    said: announcement(drawn, status),
+  };
+}
+
+/**
+ * Why a message result can't open on the phone, or null: its bot no longer listed, its task's
+ * conversation replaced, or its task not under that bot in this device's task list, said in the
+ * list's words. The desktop opens a task its list leaves out (F-563); the phone opens a task only
+ * from its list, where Back and its chat can find it, so it says so instead.
+ */
+export function placeLine(
+  state: Pick<ClawtrateState, "bots" | "tasksByBot">,
+  botName: (id: string) => string,
+  hit: Pick<OpeningHit, "botId" | "key" | "sessionId" | "wasListed">,
+): string | null {
+  const gone = goneLine(state, botName, hit.botId, hit.key, hit.sessionId);
+  if (gone) return gone;
+  const tasks = Object.hasOwn(state.tasksByBot, hit.botId) ? state.tasksByBot[hit.botId]! : [];
+  if (!hit.wasListed && hit.key === botMainConversationKey(hit.botId, tasks)) return null;
+  return unheldLine({ tasksByBot: { [hit.botId]: tasks } }, hit.key, hit.wasListed);
+}
+
+/**
+ * A group's first rows and the action that shows the rest: in All, its first 3 and "See all",
+ * which chooses its scope; in a scope, its first 5 and "Show all", in place (search.md §7, §11).
+ */
+function cut(group: SearchGroup, { scope, shown }: SearchInput): SearchGroup {
+  const total = group.sections.reduce((sum, section) => sum + section.rows.length, 0);
+  const first = scope === "all" ? ALL_ROWS : FIRST_ROWS;
+  if (total <= first || (scope !== "all" && shown.has(group.id))) return group;
+  let left = first;
+  const sections = group.sections.map((section) => {
+    const rows = section.rows.slice(0, Math.max(0, left));
+    left -= rows.length;
+    return { ...section, rows };
+  });
+  const [one, many] = GROUP_WORD[group.id];
+  const word = total === 1 ? one : many;
+  const more =
+    scope === "all"
+      ? action(`${group.id}:see-all`, `See all ${total} ${word}`, {
+          kind: "see-all",
+          scope: SCOPE_OF[group.id] ?? "all",
+        })
+      : action(`${group.id}:all`, `Show all ${total} ${word}`, {
+          kind: "show-all",
+          group: group.id,
+        });
+  return { ...group, sections, actions: [more, ...group.actions] };
+}
+
+/** The opening line under its row, and the action that follows it (search.md §9). */
+function withOpening(group: SearchGroup, { opening, redact }: SearchInput): SearchGroup {
+  if (!opening) return group;
+  return {
+    ...group,
+    sections: group.sections.map((section) => ({
+      ...section,
+      rows: section.rows.flatMap((row): SearchRow[] => {
+        if (row.key !== opening.rowKey) return [row];
+        const text =
+          opening.status === "loading" ? SEARCH_WORDS.opening : redact(opening.line ?? "");
+        const note = text
+          ? { text, ...(opening.status === "failed" ? { tone: "danger" as const } : {}) }
+          : row.note;
+        const marked = { ...row, note, spoken: note ? `${row.spoken} ${note.text}` : row.spoken };
+        const follow =
+          opening.status === "earlier" || opening.status === "missing"
+            ? [action(`${row.key}:latest`, SEARCH_WORDS.openLatest, { kind: "latest" })]
+            : opening.status === "failed"
+              ? [action(`${row.key}:retry`, SEARCH_WORDS.tryAgain, { kind: "retry-open" })]
+              : [];
+        return [marked, ...follow];
+      }),
+    })),
+  };
+}

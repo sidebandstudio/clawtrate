@@ -1,0 +1,37 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Juniper"
+  - status
+  - button "New gateway, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Juniper. Show details.": Juniper
+  - button "Show work panel"
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Juniper anything, or to put work in a task.
+  - region "What Juniper is for":
+    - paragraph: Juniper has no job yet.
+    - button "Set what it's for"
+    - button "Close"
+  - button "Attach files"
+  - textbox "Message Juniper"
+  - button "Send" [disabled]
+  - status
+- dialog "Make your first bot":
+  - banner:
+    - heading "Make your first bot" [level=2]
+    - button "Close"
+  - status: Juniper is set to run on your Claude Max plan, through Claude Code on this Mac.
+  - paragraph: Send a message to try it.
+  - button "Message Juniper"
+  - button "Undo"
+  - status: Creating the bot
+- status

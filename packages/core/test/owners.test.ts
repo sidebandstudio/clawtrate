@@ -11,6 +11,7 @@
 import { describe, expect, it } from "vitest";
 import { AttachmentStore } from "../src/attachments.ts";
 import { createBridgeSession } from "../src/bridge.ts";
+import { MAX_CHECKED_RUN_CHARS } from "../src/bot-names.ts";
 import { worstCase } from "../src/bounds.ts";
 import { ClawtrateClient, MAX_FULL_READS } from "../src/client.ts";
 import { MAX_PENDING_SAVES, MAX_SAVE_BYTES, PendingSaves } from "../src/files.ts";
@@ -26,7 +27,13 @@ import {
   VIEWER_OWNERS,
   type Owner,
 } from "../src/owners.ts";
-import { APPROVAL, MAX_ID_CHARS, MAX_RUN_TEXT_CHARS, MAX_UNROUTED } from "../src/state-bounds.ts";
+import {
+  APPROVAL,
+  MAX_ID_CHARS,
+  MAX_RUN_TEXT_CHARS,
+  MAX_TITLE_CHARS,
+  MAX_UNROUTED,
+} from "../src/state-bounds.ts";
 import { createStore, MAX_STORE_LISTENERS } from "../src/store.ts";
 import { agentEvent, FAST, grantingGateway, KEY, openTask, URL_A } from "./client-harness.ts";
 import { deferred, memoryStorage, sleep, testHost, tokenKey, until } from "./fake-gateway.ts";
@@ -46,12 +53,16 @@ const WALKED = new Set([
   "AccountsEngine",
   "RoutinesEngine",
   "UsageEngine",
+  "GatewaySettingsEngine",
+  "T3SignInEngine",
   "BotNames",
   "OpenClawUpdates",
   "DeviceApprovals",
   "MachinesEngine",
   "WaitingIndex",
   "QuietChecks",
+  "QuietTailReads",
+  "NotRunFiles",
   "ComputerViews",
 ]);
 /**
@@ -142,6 +153,13 @@ function expectRegistered(
 const size = (value: unknown) => JSON.stringify(value).length;
 
 describe("the registry of what the host keeps", () => {
+  it("F-552: budgets the JSON-escaped run ID of a start read", () => {
+    const start = { botId: "pip", name: "Pip" };
+    expect(size(["\u0000".repeat(MAX_CHECKED_RUN_CHARS), start])).toBeLessThanOrEqual(
+      CLIENT_OWNERS["botNames.starts"]!.each,
+    );
+  });
+
   it("keeps no stopped startup in its registry across start and stop cycles", async () => {
     const storage = memoryStorage({ connection: JSON.stringify({ url: URL_A, token: null }) });
     const gate = deferred<void>();
@@ -246,6 +264,27 @@ describe("the registry of what the host keeps", () => {
       viewer.dispose();
       client.stop();
     }
+  });
+
+  it("bounds a first-message title's entry by its worst case: its key, title, message, session and connection", () => {
+    const entry = {
+      // Each quotation mark is two characters as JSON.
+      title: '"'.repeat(MAX_TITLE_CHARS),
+      from: "m".repeat(MAX_ID_CHARS),
+      session: "s".repeat(MAX_ID_CHARS),
+      epoch: Number.MAX_SAFE_INTEGER,
+    };
+    // As a map's entry: its key, then a colon, and a comma after it.
+    expect(size("k".repeat(MAX_ID_CHARS)) + size(entry) + 2).toBeLessThanOrEqual(
+      CLIENT_OWNERS.firstMessageTitles!.each,
+    );
+    const origin = { session: "s".repeat(MAX_ID_CHARS), epoch: Number.MAX_SAFE_INTEGER };
+    expect(size("k".repeat(MAX_ID_CHARS)) + size(origin) + 2).toBeLessThanOrEqual(
+      CLIENT_OWNERS.historyReads!.each,
+    );
+    expect(size("m".repeat(MAX_ID_CHARS)) + size(origin) + 2).toBeLessThanOrEqual(
+      CLIENT_OWNERS.outboxOrigins!.each,
+    );
   });
 
   it("names the waiting files' collections", () => {
@@ -486,6 +525,70 @@ describe("private owners hold only what is bounded (A8)", () => {
       client.stop();
     }
   }, 30_000);
+
+  it("a pending thread read keeps the fourth slot available for approval even when another history read arrives first", async () => {
+    const gateway = grantingGateway();
+    const messages = [{ role: "user", content: "Read the report", __openclaw: { id: "u1" } }];
+    gateway.handlers["chat.history"] = () => ({ messages });
+    gateway.handlers["exec.approval.list"] = () => [
+      {
+        id: "pending",
+        request: {
+          sessionKey: KEY,
+          command: "c".repeat(100_000),
+          allowedDecisions: ["allow-once", "deny"],
+        },
+        createdAtMs: 1,
+        expiresAtMs: 9e12,
+      },
+    ];
+    const { client, transcript } = await openTask({ gateway });
+    const viewer = createBridgeSession(client);
+    const held = deferred<unknown>();
+    try {
+      await viewer.apply({ type: "openSession", key: KEY });
+      await until(() => transcript().approvals.length === 1);
+      const itemId = transcript().items[0]!.id;
+      const before = gateway.calls("chat.history").length;
+      gateway.handlers["chat.history"] = () => held.promise;
+      const command = { type: "readHistoryItem" as const, key: KEY, itemId };
+      const readers = Array.from({ length: MAX_FULL_READS - 1 }, (_, index) =>
+        viewer.apply(index === 0 ? { ...command, priority: "low" } : command),
+      );
+      await until(() => gateway.calls("chat.history").length === before + readers.length);
+      const contenders = Promise.allSettled([
+        viewer.apply({ ...command, priority: "low" }),
+        viewer.apply(command),
+      ]);
+      try {
+        const approval = await viewer.apply({
+          type: "readApprovalText",
+          key: KEY,
+          approvalId: "pending",
+        });
+        expect(approval.text.command).toEqual("c".repeat(100_000));
+        expect(gateway.calls("chat.history")).toHaveLength(before + readers.length);
+      } finally {
+        held.resolve({ messages });
+        await Promise.all(readers);
+      }
+      const refused = {
+        status: "rejected",
+        reason: new Error("Other whole texts are being read; try again in a moment."),
+      };
+      expect(await contenders).toEqual([refused, refused]);
+      const ordinaryReads = await Promise.allSettled(
+        Array.from({ length: MAX_FULL_READS }, () => viewer.apply(command)),
+      );
+      expect(ordinaryReads.map((result) => result.status)).toEqual(
+        Array(MAX_FULL_READS).fill("fulfilled"),
+      );
+    } finally {
+      held.resolve({ messages });
+      viewer.dispose();
+      client.stop();
+    }
+  });
 
   it("whole approval reads share the gate of the other whole reads", async () => {
     const gateway = grantingGateway();

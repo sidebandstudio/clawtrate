@@ -1,6 +1,8 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { HelpState } from "./diagnostics.ts";
+import type { NewBotLine } from "./bot-requests.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
@@ -12,10 +14,15 @@ import type { TaskActivity } from "./runs.ts";
 import type { SkillNote } from "./skill-notes.ts";
 import type { StartTasks } from "./start-tasks.ts";
 import type { SetupState } from "./setup.ts";
+import type { ComputerUseUndo } from "./not-run.ts";
 import type { CheckInsState } from "./check-ins.ts";
 import type { SidebarState } from "./sidebar.ts";
+import type { OpenQuestion } from "./open-questions.ts";
 import type { ComputerState } from "./computer.ts";
+import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
+import type { GatewaySettingsState } from "./gateway-settings.ts";
+import type { T3CodeState } from "./t3-sign-in.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -137,6 +144,16 @@ export type ConnectionState = {
   retryAt: number | null;
   /** Epoch ms of the latest hello: what was loaded before it is not yet in sync. */
   connectedAt: number | null;
+  /**
+   * Hellos this client has had, raised at every one and never a clock value: the identity of
+   * the connection, which two connections never share. 0 before the first.
+   */
+  hello: number;
+  /**
+   * The gateway said it is restarting (its `shutdown` event with `restartExpectedMs`):
+   * "restarting" until the next hello, "late" once `RESTART_WAIT_MS` has passed without one.
+   */
+  restart: "restarting" | "late" | null;
   /** True once this device holds a device token for the current gateway. */
   paired: boolean;
   /**
@@ -169,6 +186,8 @@ export const sameStamp = (a: GatewayStamp | null | undefined, b: GatewayStamp | 
  * gateway that answers it.
  */
 export type ReadStamp = GatewayStamp & { connectedAt: number | null };
+/** A phone code's connection (F-506): its gateway, target and hello count (`hello`). */
+export type PhoneStamp = GatewayStamp & { hello: number };
 
 /**
  * Why a write that had already sent part of itself stopped: the connection changed before its
@@ -208,6 +227,11 @@ export type Bot = {
    * first bot, which is the person's like any other, not the gateway's own (F-562).
    */
   ownerless?: boolean;
+  /**
+   * When the gateway made the bot (`agents.list` `createdAt`), absent where it keeps no record: a
+   * bot remade under the same id has another.
+   */
+  createdAt?: number;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -237,6 +261,10 @@ export type Task = {
   title: string;
   preview: string | null;
   updatedAt: number | null;
+  /** When the person last interacted with this session, if the gateway reported it. */
+  lastInteractionAt?: number;
+  /** When the gateway says the run named by the session's status began. */
+  runStartedAt?: number;
   status: TaskStatus;
   unread: boolean;
   /**
@@ -264,6 +292,12 @@ export type Task = {
    * row), as the gateway names it. Absent when the task records none.
    */
   effort?: string;
+  /** The session model override, as distinct from the last run's model. */
+  modelOverride?: string;
+  /** The model the gateway lists for a chat that inherits its model. */
+  inheritedModel?: string;
+  /** Its speed as its session row reports it (`fast-mode.ts`); absent when the row doesn't. */
+  fast?: TaskFast;
   /**
    * Another tool opened this session, not the person (`origins.ts`): an API client, a scheduled
    * run, a plugin. Present and true only then; such a task is listed only with
@@ -280,6 +314,11 @@ export type Task = {
    * it was started from (`spawnedBy`) and that task's bot. Absent for every other task.
    */
   startedBy?: TaskStarter;
+  /**
+   * The run (`lastRunId`) of a message the gateway couldn't run because the task was still being
+   * set up (`stillSettingUp`, #1314), while the row says that run is its latest and failed.
+   */
+  stillSettingUp?: string;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -303,7 +342,8 @@ export type ToolResult = {
   text: string;
   /**
    * What the reading reads of the few `details` the gateway's history keeps
-   * (`exitCode`, `ok`, `changed`, `created`, and a diff's line counts), so a
+   * (`exitCode`, `ok`, `changed`, `created`, a diff's line counts, and the MCP
+   * App a result names, `mcpApp`), so a
    * call history alone holds reads as its step does. Absent when none was kept.
    */
   facts?: Record<string, unknown>;
@@ -338,6 +378,13 @@ export type TranscriptBlock =
        * later message. Present and true only then.
        */
       afterCall?: true;
+      /**
+       * The gateway sent only the start of this text (#1257): its row is flagged
+       * `__openclaw.truncated` and the text ends with the gateway's note (`GATEWAY_CUT_NOTE`), or
+       * the gateway left the row out as too large and this is its placeholder. Present and true
+       * only then; a row cut only in its thinking or a tool's text leaves it off.
+       */
+      clipped?: true;
     }
   | { kind: "reasoning"; text: string }
   | {
@@ -366,11 +413,20 @@ export type ChatPicture = {
   width: number | null;
   height: number | null;
   sizeBytes: number | null;
+  /** When the gateway recorded the message that handed it over. */
+  sentAt?: number;
   /**
    * The row that carried it (`__openclaw.id`): a message the bot sent with its
    * message tool is a row of its own, and the picture is drawn with that row's text.
    */
   messageId?: string;
+  /**
+   * A picture the bot only looked at while it worked, which the gateway put on its reply all
+   * the same (F-682): OpenClaw's Codex plugin saves what a Codex tool returns and names its file
+   * `codex-tool-output-image-…`, the name the gateway gives the block as `alt`. Read from that
+   * label alone (`isLookedAtPicture`); absent for every other picture, drawn as before.
+   */
+  lookedAt?: true;
 };
 
 /**
@@ -386,6 +442,8 @@ export type ChatFile = {
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
+  /** When the gateway recorded the message that handed it over. */
+  sentAt?: number;
   /** The row that carried it (`__openclaw.id`), as for a picture. */
   messageId?: string;
 };
@@ -438,12 +496,19 @@ export type TranscriptItem = {
    */
   idempotencyKey?: string;
   /**
+   * The gateway stored this user row as the owner's (`__openclaw.senderIsOwner`, both versions:
+   * a connection with admin, or the owner in a chat app). Present and true only then.
+   */
+  owner?: true;
+  /**
    * An assistant item whose first row names no run (neither `__openclaw.runId` nor
    * `openclawAbort.runId`), such as a row the gateway appends after a turn: not a run's reply,
    * so never a stopped or failed run's last text. Present and true only then. It goes by the run
    * alone, never by the row's other fields.
    */
   runless?: true;
+  /** The run id the gateway stored on this assistant turn. */
+  runId?: string;
   /**
    * The gateway's note that a background skill review saved or changed a skill (`skillNoteOf`):
    * folded into the line of the run it follows, never drawn as the bot's message. Absent on any
@@ -491,6 +556,17 @@ export type TranscriptItem = {
    * cleaned and bounded (`eventText`). Present and true only then.
    */
   gatewayEvent?: true;
+  /**
+   * A system item for the gateway's notice that a task the bot watches changed
+   * (`session-notices.ts`): its event text is the notice. Never a task's preview, and never what
+   * makes it unread. Present and true only then.
+   */
+  sessionNotice?: true;
+  /**
+   * On an item with `sessionNotice`: the latest time of any row stored before it, every row of a
+   * merged turn included. Absent when an earlier row had none.
+   */
+  sessionNoticeAfter?: number;
   /** Paths of fields cut to their bound; `readHistoryItem` reads the item whole, keeping nothing. */
   cut?: string[];
 };
@@ -523,6 +599,18 @@ export type Transcript = TaskActivity & {
   items: TranscriptItem[];
   error: string | null;
   hasMore: boolean;
+  /**
+   * The history shown begins inside a run whose start, the message that began it, was not read
+   * (#1670): the earlier pages it took were more than a read reads, one failed, or what they held
+   * would not fit what a transcript keeps. Present and true only then.
+   */
+  startsInRun?: true;
+  /**
+   * The task has history before what is shown that this conversation keeps no more of (#1670):
+   * the page before it, with the start of the run it begins in, would pass what a transcript keeps
+   * or what a read reads. Present and true only then.
+   */
+  earlierLimit?: true;
   /**
    * Text of the task's active run, before it lands in history. Derived from
    * `runs`; kept for views that only draw one streaming bubble.
@@ -566,7 +654,29 @@ export type Transcript = TaskActivity & {
   cut?: string[];
   /** Epoch ms of the latest successful history load. */
   loadedAt: number | null;
+  /**
+   * The task's row as the list held it when this history was asked for: the history holds
+   * whatever made that row (`historyHoldsRow`). Absent until the first read.
+   */
+  listedAs?: ListedRow;
 };
+
+/** A task's list row, as far as a read of its history is checked against it. */
+export type ListedRow = { updatedAt: number | null; preview: string | null };
+
+/**
+ * The quiet lines a task's history ends with (`quietEnd`, F-560, F-590). `readFrom`: the time a
+ * viewer must have read the task at to have read it through, 0 for any read, null for none.
+ * `shown`: the latest text before them, its preview in a list; null when none was read.
+ */
+export type QuietEnd = { readFrom: number | null; shown: string | null };
+
+/**
+ * A read of a task's last rows (`quiet-tails.ts`) on the gateway `gatewayId`, asked for while the
+ * list held this row, and the quiet lines it ended with, or null when it didn't end with any or the
+ * read failed.
+ */
+export type QuietTail = ListedRow & { gatewayId: string; end: QuietEnd | null };
 
 /** Loading bots and tasks after each connect, separate from the socket's own state. */
 export type DiscoveryState = {
@@ -579,10 +689,13 @@ export type DiscoveryState = {
   partial: boolean;
   /** Where the task list shown was read (`ReadStamp`); null before the first list. */
   tasksRead: ReadStamp | null;
+  /** Where the bot list shown was read; null or absent before the first list. */
+  botsRead?: ReadStamp | null;
 };
 
 export type ClawtrateState = {
   connection: ConnectionState;
+  computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;
@@ -649,6 +762,11 @@ export type ClawtrateState = {
    */
   sidebar?: SidebarState;
   /**
+   * Tasks with a `needs_` question still open after the gateway's wait (`open-questions.ts`): a
+   * hint for the list, kept with the gateway (`kept: "gateway"`) or on this device; null until read.
+   */
+  openQuestions?: { kept: "gateway" | "device" | null; open: OpenQuestion[] };
+  /**
    * The Work pane's Computer tab (`computer.ts`): whether the gateway has the
    * computer plugin, the latest control event of each bot's tab, and each
    * viewer's pane. Never a ticket, a frame or a lease's generation of this
@@ -662,6 +780,11 @@ export type ClawtrateState = {
    */
   setup?: SetupState;
   /**
+   * Get help with no model (`diagnostics.ts`, #1649): the checks of the connection, the gateway
+   * and this computer, and the one repair, while the panel is open; absent or null otherwise.
+   */
+  help?: HelpState | null;
+  /**
    * The bots' check-ins (`check-ins.ts`): their heartbeat jobs, the scheduler,
    * their own settings and the save under way. Absent until a screen reads them
    * (`refreshCheckIns`).
@@ -674,15 +797,43 @@ export type ClawtrateState = {
    */
   usage?: UsageState;
   /**
-   * Names bots wrote for themselves that wait for the person (`bot-names.ts`): one card each in
-   * that bot's conversation. Absent until the first.
+   * OpenClaw's own settings (`gateway-settings.ts`): the edits waiting for one Save and restart,
+   * each with its baseline, and the last write's outcome. Absent until the first edit.
    */
-  botNames?: NameProposal[];
+  gatewaySettings?: GatewaySettingsState;
+  /** T3 Code on the gateway and this run's sign-in window (`t3-sign-in.ts`). Absent until read. */
+  t3Code?: T3CodeState;
+  /**
+   * Names bots wrote for themselves (`bot-names.ts`): one line each in that bot's conversation,
+   * what happened and Undo. Absent until the first.
+   */
+  botNames?: NameLine[];
+  /**
+   * The record of changes as last read from the gateway, for Undo in a bot's settings; absent
+   * when this connection has none to read.
+   */
+  botNameRecord?: { stamp: GatewayStamp; changes: NameRecordChange[] } | null;
+  /**
+   * Bots the Main Bot made with the person (`bot-requests.ts`): one line each in its conversation,
+   * "Made <Bot>" with Open and Undo, or why none was made. Absent until the first.
+   */
+  botRequests?: NewBotLine[];
+  /**
+   * The runs whose request for a new bot was judged, by gateway (`bot-requests.ts`): each is acted
+   * on once, ever, whatever became of its line. The latest `MAX_JUDGED_RUNS`.
+   */
+  botRequestRuns?: { gatewayId: string | null; run: string }[];
   /**
    * Updating OpenClaw from Clawtrate (`openclaw-update.ts`): the run followed, the press being
    * sent, and why the gateway can't update itself. Absent until the first.
    */
   openclawUpdating?: OpenClawUpdateState;
+  /**
+   * On a connection that doesn't write, the reads of the last rows of tasks whose preview may be a
+   * quiet line and whose history isn't held (`quiet-tails.ts`), by task: each for the row it was
+   * read for. Gone with the rest of the state when the host is pointed at another gateway.
+   */
+  quietTails?: Record<string, QuietTail>;
   /**
    * Devices waiting for approval, as an admin connection lists them, or a notice of them on a
    * connection without admin (`device-approval.ts`). Absent until the first hello.
@@ -693,20 +844,71 @@ export type ClawtrateState = {
 };
 
 /**
- * A bot's IDENTITY.md names it otherwise than the gateway's config does (#424): the card in
- * its conversation, whose Rename saves `name` with `agents.update`.
+ * What a run read before it wrote a bot's name, when its steps say: a web page, a file (the bot's
+ * own IDENTITY.md included), another conversation's history or results, a tool's output, or the
+ * files the person's message carried.
  */
-export type NameProposal = {
+export type NameSource = "web" | "file" | "conversation" | "tool" | "attachment" | null;
+
+/**
+ * Whose a rename was, as the device that applied it judged it (`judgeRename`), and as every device
+ * shows it: shown to be the person's own ask (`person`); written by the run, but not shown to be
+ * the person's (`bot`); or picked up from the file with no write by the run seen (`file`).
+ */
+export type NameWhose = "person" | "bot" | "file";
+
+/**
+ * A bot's IDENTITY.md named it otherwise than the gateway's config did (F-552): one line in that
+ * bot's conversation, saying what happened, with Undo (`bot-names.ts`).
+ */
+export type NameLine = {
   botId: string;
-  /** The file's name made plain, exactly as Rename saves it (`plainName`). */
-  name: string;
-  /** The bot's name when the file was read; Rename sends nothing once the bot is named otherwise. */
+  /** The name before and the name the bot wrote, made plain (`plainName`). */
   from: string;
-  /** Where the file was read (`gatewayStamp`): Rename sends only there. */
+  to: string;
+  /** Where the file was read (`gatewayStamp`): Undo sends only there. */
   stamp: GatewayStamp;
-  /** `renaming` while Rename is out; `failed` with `error` when it didn't land. */
-  status: "open" | "renaming" | "failed";
+  /** The record's tag for the run (`runTag`), naming its change in the record of changes. */
+  run: string;
+  whose: NameWhose;
+  source: NameSource;
+  /**
+   * `found`: after a run the bot's identity file names it `to`, but nothing shows the run wrote
+   * it; the line offers the rename by hand (`renameBot`).
+   */
+  status: "renaming" | "renamed" | "undoing" | "undone" | "not-done" | "failed" | "found";
+  /**
+   * Why a rename wasn't made: a name another bot has, a name before that another bot has too (so
+   * Undo couldn't put it back), the day's limit, no room, no admin, no record.
+   */
+  reason: "taken" | "claimed" | "shared" | "limit" | "full" | "no-admin" | "no-record" | null;
+  /** After Undo: the bot's name as the gateway's bot list gave it back, or null before. */
+  after: string | null;
   error: string | null;
+};
+
+/** One change in the record of changes on the gateway (`users.prefs`): a bot's name only. */
+export type NameRecordChange = {
+  bot: string;
+  field: "name";
+  from: string;
+  to: string;
+  at: number;
+  run: string;
+  whose: NameWhose;
+  source: NameSource;
+  /** The record's tag for IDENTITY.md as it was read (`runTag` of its text): what Undo declines. */
+  file: string;
+  /** When the bot list confirmed the rename; a claim without it never landed, as far as known. */
+  done?: number;
+  /**
+   * How far a rename that writes its file and its settings apart got (`bot-name-write.ts`):
+   * `file` until its file is known to name it, `settings` from then on. Absent in a change an
+   * earlier build made with one request, whose bot list alone says whether it landed.
+   */
+  step?: "file" | "settings";
+  /** When Undo put the name back, from any device. */
+  undone?: number;
 };
 
 /**
@@ -741,6 +943,11 @@ export type TaskCreation = {
    * of that same start, which holds its idempotency record.
    */
   gatewayBootId: string | null;
+  /**
+   * The identity of the gateway the task was asked of, null until it is sent. Its first message is
+   * written for that gateway, also when the task is found created after its answer was lost.
+   */
+  gatewayId: string | null;
 };
 
 export const initialScopeUpgrade: ScopeUpgradeState = {
@@ -775,6 +982,8 @@ export const initialConnectionState: ConnectionState = {
   error: null,
   retryAt: null,
   connectedAt: null,
+  hello: 0,
+  restart: null,
   paired: false,
   sendLimits: null,
 };
@@ -785,6 +994,7 @@ export const initialDiscoveryState: DiscoveryState = {
   detail: null,
   partial: false,
   tasksRead: null,
+  botsRead: null,
 };
 
 export const initialState: ClawtrateState = {
@@ -800,6 +1010,15 @@ export const initialState: ClawtrateState = {
   routines: initialRoutinesState,
   retention: { estimated: 0, bound: 0, near: false },
   sidebar: { status: "unknown", prefs: null },
-  computer: { plugin: null, control: [], panes: {} },
+  openQuestions: { kept: null, open: [] },
+  computer: {
+    plugin: null,
+    native: null,
+    takeable: null,
+    desktop: null,
+    control: [],
+    panes: {},
+    thisMac: { status: "unavailable", bot: null },
+  },
   usage: initialUsage,
 };

@@ -177,6 +177,7 @@ export const FORMS = {
   itsLimit: (seconds: number | null) => (seconds ? `its ${seconds}s limit` : "its time limit"),
   runLimit: "the run's time limit",
   wouldDo: (effect: string) => `would ${effect}`,
+  noScreenControl: "This gateway can't control its computer's screen yet",
   pagesAsked: (pages: string) => `pages ${pages}`,
   ofDone: (done: number, all: number) => `${done} of ${all} done`,
   exit: (code: number) => `exit ${code}`,
@@ -533,6 +534,8 @@ export const LABELS = {
   to: "To",
   server: "Server",
   tool: "Tool",
+  /** The result block's label when the gateway marked the result as an MCP App, or its own line. */
+  appFrom: (server: string) => `An app from ${server}`,
   gatewayCallsIt: "The gateway calls it",
   question: "Question",
   plan: "Plan",

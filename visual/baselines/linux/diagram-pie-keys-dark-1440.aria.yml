@@ -1,0 +1,207 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: How does signing in reach the gateway? And send the deploy report.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: "Like this:"
+    - figure:
+      - button "Sequence diagram between Person, App and Gateway":
+        - img "Sequence diagram between Person, App and Gateway"
+      - group: Source
+    - paragraph: "And the report:"
+    - button "deploy-report.md, Markdown, 1.1 KB. Open in the Work pane.": deploy-report.md Markdown · 1.1 KB
+    - button "Save deploy-report.md": Save
+    - status
+    - button "disk-flowcharts.md, Markdown, 702 B. Open in the Work pane.": disk-flowcharts.md Markdown · 702 B
+    - button "Save disk-flowcharts.md": Save
+    - status
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files" [selected]
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Files":
+    - button "Back to this task's files"
+    - heading "deploy-report.md" [level=3]
+    - button "About deploy-report.md"
+    - button "Find in this file"
+    - button "Compare deploy-report.md with another file"
+    - button "Download deploy-report.md"
+    - button "Copy the text of deploy-report.md"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 5 of 6
+    - button "Next file"
+    - tablist "View":
+      - tab "Preview" [selected]
+      - tab "Source"
+    - heading "Deploy report" [level=1]
+    - paragraph: How the nightly deploy runs, step by step.
+    - figure:
+      - button "Sequence diagram between Build server, Registry and Home server":
+        - img "Sequence diagram between Build server, Registry and Home server"
+      - group: Source
+    - paragraph: "Where the disk goes:"
+    - figure:
+      - 'button "Pie chart: Disk use"':
+        - 'img "Pie chart: Disk use"'
+      - text: Arrow keys go through its slices.
+      - status
+      - table "Disk use":
+        - caption: Disk use
+        - rowgroup:
+          - row "Slice Value Share":
+            - columnheader "Slice"
+            - columnheader "Value"
+            - columnheader "Share"
+        - rowgroup:
+          - row "Logs 40 53.3%":
+            - rowheader "Logs"
+            - cell "40"
+            - cell "53.3%"
+          - row "Images 35 46.7%":
+            - rowheader "Images"
+            - cell "35"
+            - cell "46.7%"
+      - group: Source
+    - paragraph: "And by folder:"
+    - figure:
+      - 'button "Pie chart: Where the space goes on the archive server, by folder and year"':
+        - 'img "Pie chart: Where the space goes on the archive server, by folder and year"'
+      - text: Arrow keys go through its slices.
+      - status: "Slice 8 of 8: Scratch, 0.5, 0.1%"
+      - table "Where the space goes on the archive server, by folder and year":
+        - caption: Where the space goes on the archive server, by folder and year
+        - rowgroup:
+          - row "Slice Value Share":
+            - columnheader "Slice"
+            - columnheader "Value"
+            - columnheader "Share"
+        - rowgroup:
+          - row "Photos from the family archive, sorted by year 212 38.5%":
+            - rowheader "Photos from the family archive, sorted by year"
+            - cell "212"
+            - cell "38.5%"
+          - row "Old system backups kept for a rollback 148 26.9%":
+            - rowheader "Old system backups kept for a rollback"
+            - cell "148"
+            - cell "26.9%"
+          - row "Downloads 61 11.1%":
+            - rowheader "Downloads"
+            - cell "61"
+            - cell "11.1%"
+          - row "Videos recorded on the doorbell camera 57.5 10.4%":
+            - rowheader "Videos recorded on the doorbell camera"
+            - cell "57.5"
+            - cell "10.4%"
+          - row "Logs 40 7.2%":
+            - rowheader "Logs"
+            - cell "40"
+            - cell "7.2%"
+          - row "Music 23 4.2%":
+            - rowheader "Music"
+            - cell "23"
+            - cell "4.2%"
+          - row "Mail attachments saved over the last three years 9 1.6%":
+            - rowheader "Mail attachments saved over the last three years"
+            - cell "9"
+            - cell "1.6%"
+          - row "Scratch 0.5 0.1%":
+            - rowheader "Scratch"
+            - cell "0.5"
+            - cell "0.1%"
+      - group: Source
+    - paragraph: "The services it touches:"
+    - paragraph: This kind of diagram isn't drawn here, so its source is shown.
+    - code: classDiagram Registry <|-- HomeServer
+    - button "Copy the code"
+    - status
+    - paragraph: "A draft that was never finished:"
+    - paragraph: This diagram couldn't be read at line 3, so its source is shown.
+    - code: "sequenceDiagram CI->>R: Push CI=>H: Deploy"
+    - button "Copy the code"
+    - status
+  - status
+- status

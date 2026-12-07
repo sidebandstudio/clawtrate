@@ -3,10 +3,12 @@ import { PROTOCOL_VERSION } from "@openclaw/gateway-client/browser";
 import { describe, expect, it } from "vitest";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { ClawtrateClient, GatewayChangedError } from "../src/client.ts";
+import { gatewayStamp } from "../src/types.ts";
 import { MAX_GATEWAY_URL_CHARS } from "../src/gateway-url.ts";
 import { pairingEnded, protocolMismatch } from "../src/connect-errors.ts";
 import {
   FakeGateway,
+  GatewayError,
   deferred,
   helloOk,
   memoryStorage,
@@ -310,6 +312,56 @@ describe("connecting", () => {
     client.stop();
   });
 
+  it("F-457: after Reconnect, a catch-up whose reads time out and fail keeps the one connection; nothing reconnects again", async () => {
+    const gateway = new FakeGateway();
+    gateway.connectReply = () => ({
+      ok: true,
+      payload: helloOk(["operator.read"], "device-token"),
+    });
+    const client = new ClawtrateClient(testHost(gateway, memoryStorage()), {
+      ...FAST,
+      requestTimeoutMs: 40,
+      readAgainMs: 10,
+    });
+    await client.start();
+    await client.connect({ url: URL, token: "bootstrap" });
+    await until(() => client.state.discovery.status === "ready");
+    client.openSession("agent:main:main");
+    await client.suspend();
+    // A slow gateway: after Reconnect, every read either outlasts its time or fails.
+    const quick = { ...gateway.handlers };
+    let slow = true;
+    let asked = 0;
+    for (const [method, handler] of Object.entries(quick)) {
+      gateway.handlers[method] = (params) => {
+        if (!slow) return handler(params);
+        asked += 1;
+        return asked % 2
+          ? new Promise(() => {})
+          : Promise.reject(new GatewayError({ code: "UNAVAILABLE", message: "busy" }));
+      };
+    }
+    const statuses: string[] = [client.state.connection.status];
+    const stop = client.store.subscribe(({ connection }) => {
+      if (statuses.at(-1) !== connection.status) statuses.push(connection.status);
+    });
+    const socketsBefore = gateway.sockets.length;
+    await client.retryNow();
+    await until(() => client.state.connection.status === "connected");
+    // Long enough for every read and each of its tries again to time out or fail.
+    await until(() => client.state.discovery.status === "error", 4000);
+    await sleep(300);
+    // The gateway catches up, and the strip's Retry reloads on the same connection.
+    slow = false;
+    await client.retryNow();
+    await until(() => client.state.discovery.status === "ready");
+    stop();
+    expect(asked, "the catch-up's reads were slow").toBeGreaterThan(4);
+    expect(statuses).toEqual(["disconnected", "reconnecting", "connected"]);
+    expect(gateway.sockets.length - socketsBefore, "one socket since Reconnect").toBe(1);
+    client.stop();
+  });
+
   it("F-457: after Disconnect, a restarted client stays disconnected until Reconnect, which then lasts across a restart too", async () => {
     const gateway = new FakeGateway();
     gateway.connectReply = () => ({
@@ -431,6 +483,46 @@ describe("connecting", () => {
     expect(savedSettings(storage)).toMatchObject({ url: URL, suspended: true });
     expect(client.state.connection).toMatchObject({ status: "disconnected", gatewayUrl: URL });
     client.stop();
+  });
+
+  it("F-662: a queued Settings action for the old gateway cannot affect the gateway being saved", async () => {
+    const gateway = new FakeGateway();
+    gateway.connectReply = () => ({
+      ok: true,
+      payload: helloOk(["operator.read"], "device-token"),
+    });
+    const storage = orderedStorage();
+    storage.data.set("connection", JSON.stringify({ url: URL, suspended: true }));
+    const client = new ClawtrateClient(testHost(gateway, storage), FAST);
+    const bridge = createBridgeSession(client);
+    await client.start();
+    const stamp = gatewayStamp(client.state.connection);
+    const release = storage.holdAnswer("connection");
+    try {
+      const switched = bridge.apply({ type: "connect", url: OTHER_URL, token: "second" });
+      await until(() => savedSettings(storage)?.url === OTHER_URL);
+      expect(client.state.connection.target).toBe(stamp.target);
+      expect(client.state.connection.gatewayUrl).toBe(URL);
+      const stale = Promise.allSettled([
+        bridge.apply(parseBridgeCommand({ type: "retry", stamp })),
+        bridge.apply(parseBridgeCommand({ type: "suspend", stamp })),
+      ]);
+      release();
+      await switched;
+      expect((await stale).map((result) => result.status)).toEqual(["rejected", "rejected"]);
+      await until(() => client.state.connection.status === "connected");
+      await expect(
+        bridge.apply(parseBridgeCommand({ type: "requestAccess", stamp })),
+      ).rejects.toThrow("connection changed");
+      expect(client.state.connection.gatewayUrl).toBe(OTHER_URL);
+      expect(savedSettings(storage)?.suspended).not.toBe(true);
+      expect(gateway.sockets).toHaveLength(1);
+      expect(gateway.calls("device.scopes.requestUpgrade")).toHaveLength(0);
+    } finally {
+      release();
+      bridge.dispose();
+      client.stop();
+    }
   });
 
   it.each(["Connect", "Reconnect"])(

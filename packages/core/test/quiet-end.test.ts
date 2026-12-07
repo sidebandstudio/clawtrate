@@ -28,6 +28,7 @@ import {
   quietInHistory,
   runAliases,
 } from "../src/quiet-end.ts";
+import { selectMessageCards } from "../src/cards.ts";
 import { neverRan } from "../src/not-run.ts";
 import { mergeSessionRow } from "../src/mapping.ts";
 import { agentEvent, grantingGateway, KEY, openTask } from "./client-harness.ts";
@@ -1381,6 +1382,127 @@ describe("a sender's card follows a recipient open beside it (#680)", () => {
       client.state.transcripts[OTHER]?.runs.find((run) => run.id === "wake-33");
     await until(() => recipient()?.state === "failed");
     await until(() => transcript().linkedRuns["wake-33"]?.state === "failed");
+    client.stop();
+  }, 30_000);
+
+  it("F-309: a marked end while history is pending, a silent settle, and an empty chat final promise no answer on the sender's card", async () => {
+    let releaseHistory: ((messages: unknown[]) => void) | null = null;
+    let holdHistory = false;
+    const gateway = gatewayWith(
+      [
+        { key: KEY, agentId: "otto", hasActiveRun: false, updatedAt: T0 },
+        { key: OTHER, agentId: "otto", hasActiveRun: false, updatedAt: T0 },
+      ],
+      () => [],
+    );
+    gateway.handlers["chat.history"] = (params) => {
+      if (holdHistory && (params as { sessionKey: string }).sessionKey === OTHER) {
+        return new Promise((resolve) => {
+          releaseHistory = (messages) => resolve({ messages, hasMore: false });
+        });
+      }
+      return { messages: [], hasMore: false };
+    };
+    const { client, transcript } = await openTask({ gateway });
+    client.openSession(OTHER);
+    await until(() => client.state.transcripts[OTHER]?.status === "ready");
+    const sendAccepted = (senderRun: string, callId: string, recipientRun: string) => {
+      gateway.emit("agent", {
+        ...agentEvent(recipientRun, 3, "lifecycle", { phase: "start" }, OTHER),
+        ts: T0 + 2_000,
+      });
+      gateway.emit("agent", agentEvent(senderRun, 1, "lifecycle", { phase: "start" }));
+      gateway.emit(
+        "agent",
+        agentEvent(senderRun, 2, "tool", {
+          phase: "start",
+          name: "sessions_send",
+          toolCallId: callId,
+          args: { sessionKey: OTHER, message: "Anything new?" },
+        }),
+      );
+      gateway.emit(
+        "agent",
+        agentEvent(senderRun, 3, "tool", {
+          phase: "result",
+          name: "sessions_send",
+          toolCallId: callId,
+          isError: false,
+          result: {
+            content: [{ type: "text", text: "{}" }],
+            details: { runId: recipientRun, sessionKey: OTHER, status: "accepted" },
+          },
+        }),
+      );
+    };
+    const cardOf = (callId: string) =>
+      selectMessageCards(
+        {
+          runs: transcript().runs,
+          approvals: transcript().approvals,
+          linkedRuns: transcript().linkedRuns,
+        },
+        {},
+      ).botMessages.find((card) => card.toolCallId === callId);
+
+    // 2026.11.10 marked end: enters completed while history is pending, then settles silent.
+    sendAccepted("run-s1", "c1", "wake-34");
+    await until(() => transcript().linkedRuns["wake-34"]?.state === "running");
+    holdHistory = true;
+    gateway.emit("chat", markedChat("wake-34", OTHER));
+    await until(() => transcript().linkedRuns["wake-34"]?.state === "completed");
+    expect(
+      client.state.transcripts[OTHER]?.runs.find((run) => run.id === "wake-34")?.quietEnd,
+    ).toBe("pending");
+    expect(transcript().linkedRuns["wake-34"]?.hasAnswer).toBe(false);
+    expect(cardOf("c1")).toMatchObject({
+      state: "no-reply-yet",
+      recipientRunState: "completed",
+      recipientRunHasAnswer: false,
+    });
+    await until(() => releaseHistory !== null);
+    holdHistory = false;
+    releaseHistory!([eventRow]);
+    await until(
+      () =>
+        client.state.transcripts[OTHER]?.runs.find((run) => run.id === "wake-34")?.quietEnd ===
+        "settled",
+    );
+    expect(transcript().linkedRuns["wake-34"]).toMatchObject({
+      state: "completed",
+      hasAnswer: false,
+    });
+    expect(cardOf("c1")?.recipientRunHasAnswer).toBe(false);
+
+    // Empty chat final with no message: completed, no readable answer.
+    sendAccepted("run-s2", "c2", "wake-35");
+    await until(() => transcript().linkedRuns["wake-35"]?.state === "running");
+    gateway.emit("chat", { runId: "wake-35", sessionKey: OTHER, seq: 4, state: "final" });
+    await until(() => transcript().linkedRuns["wake-35"]?.state === "completed");
+    expect(transcript().linkedRuns["wake-35"]?.hasAnswer).toBe(false);
+    expect(cardOf("c2")).toMatchObject({
+      state: "no-reply-yet",
+      recipientRunState: "completed",
+      recipientRunHasAnswer: false,
+    });
+
+    // Chat final with a readable message: completed with an answer.
+    sendAccepted("run-s3", "c3", "wake-36");
+    await until(() => transcript().linkedRuns["wake-36"]?.state === "running");
+    gateway.emit("chat", {
+      runId: "wake-36",
+      sessionKey: OTHER,
+      seq: 4,
+      state: "final",
+      message: { role: "assistant", content: [{ type: "text", text: "All quiet." }] },
+    });
+    await until(() => transcript().linkedRuns["wake-36"]?.state === "completed");
+    expect(transcript().linkedRuns["wake-36"]?.hasAnswer).toBe(true);
+    expect(cardOf("c3")).toMatchObject({
+      state: "no-reply-yet",
+      recipientRunState: "completed",
+      recipientRunHasAnswer: true,
+    });
     client.stop();
   }, 30_000);
 });

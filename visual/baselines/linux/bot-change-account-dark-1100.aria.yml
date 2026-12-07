@@ -30,14 +30,15 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Hide work panel" [pressed]
@@ -110,8 +111,9 @@
 - dialog "Work":
   - button "Close work panel"
   - button "Change Otto's picture"
-  - heading "Otto" [level=2]
-  - paragraph: home server operations
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Details"
     - tab "Files"
@@ -144,7 +146,7 @@
       - listitem:
         - button "Connect an account A sign-in here is shared with every bot."
     - paragraph: A run in progress finishes on OpenAI · Work. The next run uses OpenAI · Home.
-    - paragraph: Otto is locked to OpenAI · Work. After saving, Otto runs on OpenAI · Home first, and the gateway still tries OpenAI · Work when OpenAI · Home fails, until you lock to OpenAI · Home or unlock. Account then shows the lock command, and Unlock.
+    - paragraph: Otto is locked to OpenAI · Work. After saving, Otto runs on OpenAI · Home first, and the gateway still tries OpenAI · Work when OpenAI · Home fails, until you lock to OpenAI · Home or unlock. Only this account then shows the lock command, and Unlock.
     - button "Save"
     - button "Cancel"
   - status

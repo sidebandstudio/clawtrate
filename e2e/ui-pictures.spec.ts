@@ -3,8 +3,10 @@
 // (`--with-images`). The bot's run asks for the picture, the gateway delivers
 // it in a turn of its own (on 2026.11.10, a row of its own), and the page
 // draws the bytes the host fetched through the download the gateway issued.
-// The file runs after preview.spec.ts, whose checks read Otto's task list as
-// the seed left it.
+// It adds a task to Otto, whose task list preview.spec.ts reads as the seed
+// left it. The two are in different e2e/shards/ lists; in one list this file
+// would still run after preview.spec.ts, since a runner takes its files in
+// name order.
 import { expect, test, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -15,6 +17,7 @@ import { instanceForm, openInstance, readDevConnection } from "../tools/dev-gate
 import { parseJsonOutput } from "../tools/dev-gateway/src/env.ts";
 import {
   IMAGE_PROMPT,
+  LOOKED_AT_TEXT,
   SEND_PICTURE_AFTER,
   SEND_PICTURE_TEXT,
 } from "../tools/dev-gateway/src/scenarios.ts";
@@ -59,7 +62,11 @@ async function openTask(page: Page, bot: string, task: string) {
   const back = page.getByRole("button", { name: "Back to bots" });
   if (await back.isVisible()) await back.click();
   const row = page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}\\b`) });
-  if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+  if ((await row.getAttribute("aria-expanded")) !== "true") {
+    // The row opens the bot's main conversation; on a phone, Back shows its tasks under it.
+    await row.click();
+    if (await back.isVisible()) await back.click();
+  }
   const list = page.getByRole("list", { name: `${bot}'s tasks` });
   const all = list.getByRole("button", { name: /^Show all/ });
   if (await all.isVisible()) await all.click();
@@ -194,6 +201,67 @@ test("F-535: a picture the bot sends with its message tool shows under that mess
     const after = (await turn.getByText(SEND_PICTURE_AFTER).boundingBox())!;
     expect(shown.y + shown.height).toBeLessThan(after.y);
   }
+  expect(toGateway).toEqual([]);
+});
+
+// F-682: a reply carrying pictures as OpenClaw's Codex plugin saves them (seeded in Pip's
+// workspace under its file names and handed over with `MEDIA:` lines, `#looked-at`): the gateway
+// names each after its file, and the one Codex made is drawn full size, the two it only looked at
+// folded under one line that opens to them.
+test("F-682: pictures the bot only looked at fold under its reply; the one it made stays full size", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const key = "agent:pip:e2e-looked-at";
+  const task = "Pictures looked at in the end-to-end run";
+  await gatewayCall("sessions.create", { key, agentId: "pip", label: task });
+  await gatewayCall("chat.send", {
+    sessionKey: key,
+    message: "#looked-at",
+    idempotencyKey: "e2e-looked-at",
+  });
+  // The gateway writes the pictures into the reply's row just after the run ends.
+  await expect
+    .poll(
+      async () => {
+        const history = await gatewayCall<{ messages: Array<{ content?: unknown }> }>(
+          "chat.history",
+          { sessionKey: key, limit: 50 },
+        );
+        const last = history.messages.at(-1)?.content;
+        return Array.isArray(last)
+          ? last.filter((part: { type?: string }) => part.type === "image").length
+          : 0;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(3);
+
+  const gatewayPort = String(listInstances().find((row) => row.name === INSTANCE)!.gatewayPort);
+  const toGateway: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).port === gatewayPort) toGateway.push(request.url());
+  });
+
+  await openShell(page);
+  await openTask(page, "Pip", task);
+  const turn = page.getByTestId("transcript-turn").filter({ hasText: LOOKED_AT_TEXT });
+  const made = turn.getByRole("img", { name: "A picture the bot handed over" });
+  await expect(made).toBeVisible({ timeout: 30_000 });
+  expect(await made.getAttribute("src")).toBe(
+    `data:image/png;base64,${trailMap(256, 256).toString("base64")}`,
+  );
+  const line = turn.getByTestId("looked-at");
+  await expect(line.locator("summary")).toHaveText("Looked at 2 pictures");
+  await expect(turn.getByTestId("picture")).toHaveCount(1);
+  await line.locator("summary").click();
+  const small = line.getByRole("img", { name: "A picture the bot handed over" });
+  await expect(small).toHaveCount(2, { timeout: 30_000 });
+  expect(await small.evaluateAll((all) => all.map((img) => img.getAttribute("src")))).toEqual(
+    [trailMap(200, 140), trailMap(240, 160)].map(
+      (png) => `data:image/png;base64,${png.toString("base64")}`,
+    ),
+  );
   expect(toGateway).toEqual([]);
 });
 

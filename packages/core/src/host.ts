@@ -1,5 +1,6 @@
 // What a host process provides to the core. Core itself uses no DOM and no
 // Node APIs, so the same code runs in Electron's main process, plain Node and Expo.
+import type { ThisMacHost } from "./this-mac.ts";
 
 /**
  * Async key/value persistence. Values are strings; core stores JSON. `set` and
@@ -34,6 +35,11 @@ export type WebSocketLike = {
   onmessage: ((event: { data: unknown }) => void) | null;
   onclose: ((event: { code: number; reason: string }) => void) | null;
   onerror: ((event: unknown) => void) | null;
+  /**
+   * Not WHATWG: the system's code for why this socket couldn't open (`ECONNREFUSED`, `ENOTFOUND`,
+   * a certificate code), where the host can tell; read once it has closed. Get help's history.
+   */
+  readonly failure?: string | null;
 };
 
 export type WebSocketFactory = (url: string) => WebSocketLike;
@@ -104,4 +110,6 @@ export type ClawtrateHost = {
   approvalInstructions?: (gatewayUrl: string, requestId: string) => ApprovalInstructions;
   /** Fetches the pictures the gateway serves (`pictures.ts`); without it, none is shown from the gateway. */
   fetch?: HttpFetch;
+  /** This Mac for the bot (`this-mac.ts`): the desktop app on a Mac; absent elsewhere. */
+  thisMac?: ThisMacHost;
 };

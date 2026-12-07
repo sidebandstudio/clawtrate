@@ -1,0 +1,327 @@
+// Mount the same attachment group as the transcript. Its image source must be the
+// bounded transfer, and a late transfer must be released when its row has left.
+import { mapHistory, fromBase64, type BridgeCommand } from "@clawtrate/core";
+import { createElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, expect, it, vi } from "vitest";
+import { BotFiles } from "../src/components/BotFiles.tsx";
+import { createInlinePictures } from "../src/inline-pictures.ts";
+import { handedOverFiles, splitBotFiles } from "../src/transcript.ts";
+import { creaturePng } from "./fixtures/creature-png.ts";
+
+const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
+vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
+vi.mock("react-native", () => ({
+  Image: "Image",
+  Text: "Text",
+  View: "View",
+  Modal: "Modal",
+  Pressable: "Pressable",
+  StyleSheet: { absoluteFill: {} },
+  useWindowDimensions: () => ({ fontScale: 1 }),
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("../src/components/MessageActions.tsx", () => ({}));
+vi.mock("../src/components/icons.tsx", () => ({ CloseIcon: "CloseIcon", FileIcon: "FileIcon" }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const key = "agent:pip:picture";
+const stamp = { gatewayId: "gateway", target: 1, connectedAt: 20 };
+const expectedStamp = { gatewayId: stamp.gatewayId, target: stamp.target };
+const artifactId = "artifact_managed_image_2de197ca-510c-4299-bd7a-ded7fe92de0c";
+const data = creaturePng;
+const uri = `data:image/png;base64,${data}`;
+const bytes = fromBase64(data)!.length;
+const content = {
+  status: "content",
+  bytes,
+  mimeType: "image/png",
+  transfer: { chunks: 1, id: null, data },
+};
+const image = {
+  type: "image",
+  artifactId,
+  url: "https://unused.example/map.png",
+  mimeType: "image/png",
+  alt: "trail.png",
+};
+const [turn] = mapHistory([
+  { role: "assistant", content: [image, image], __openclaw: { id: "carrier" } },
+]);
+const files = handedOverFiles(turn!);
+
+it("F-683: splits the pictures by the gateway's label and keeps the order of each group", () => {
+  const looked = (id: string | number) => ({
+    ...image,
+    artifactId: `looked-${id}`,
+    alt: `codex-tool-output-image-${id}.png`,
+  });
+  const sent = { ...image, artifactId: "sent-picture" };
+  const made = { ...image, artifactId: "made-picture", alt: "codex-image-generation-1.png" };
+  const [reply] = mapHistory([{ role: "assistant", content: [looked(1), made, looked(2), sent] }]);
+  const mixed = handedOverFiles(reply!);
+  const document = { artifactId: "doc", name: "Notes.txt", mimeType: null, sizeBytes: null };
+  const { shown, lookedAt } = splitBotFiles([document, ...mixed]);
+  expect(shown.map(({ artifactId }) => artifactId)).toEqual([
+    "doc",
+    "made-picture",
+    "sent-picture",
+  ]);
+  expect(lookedAt.map(({ artifactId }) => artifactId)).toEqual(["looked-1", "looked-2"]);
+  expect(splitBotFiles(files)).toEqual({ shown: files, lookedAt: [] });
+  expect(splitBotFiles([])).toEqual({ shown: [], lookedAt: [] });
+});
+
+let tree: ReactTestRenderer | undefined;
+afterEach(async () => {
+  await act(async () => tree?.unmount());
+  tree = undefined;
+});
+function phone(
+  send: (command: BridgeCommand) => Promise<unknown>,
+  gatewayId: string | null = stamp.gatewayId,
+) {
+  const drawnOn = { ...stamp, gatewayId };
+  const connection = { ...drawnOn, status: "connected" };
+  const listeners = new Set<() => void>();
+  const picturePixels = vi.fn(async () => 16);
+  runtime.mockReturnValue({
+    previews: { picturePixels },
+    inlinePictures: createInlinePictures(),
+    client: {
+      store: {
+        get: () => ({ connection }),
+        subscribe: (listener: () => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      },
+    },
+    send,
+    redact: (s: string) => s.replaceAll("private words", "•••"),
+  });
+  return {
+    connection,
+    picturePixels,
+    identify: (id: string) =>
+      act(async () => {
+        connection.gatewayId = id;
+        for (const listener of listeners) listener();
+      }),
+    show: (onScreen: boolean, canLoad = true, fill = false, attachments = files) =>
+      act(async () => {
+        const el = createElement(BotFiles, {
+          taskKey: key,
+          drawnOn,
+          files: attachments,
+          onScreen,
+          canLoad,
+          fill,
+        });
+        if (tree) tree.update(el);
+        else tree = create(el);
+      }),
+  };
+}
+const host = (id: string) =>
+  tree!.root.find((n) => typeof n.type === "string" && n.props.testID === id);
+const images = () => tree!.root.findAll((n) => (n.type as unknown) === "Image");
+
+it("F-535: the visible image-only message reads its id once, shows the failure, retries and opens the verified bytes larger", async () => {
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce({ status: "failed", message: "Refused private words." })
+    .mockResolvedValue(content);
+  const app = phone(send);
+  await app.show(false);
+  expect(send).not.toHaveBeenCalled();
+  await app.show(true);
+  expect(JSON.stringify(host("bot-picture-error").props.children)).toContain("Refused •••.");
+  expect(images()).toHaveLength(0);
+  await act(async () => host("bot-picture-retry").props.onPress({ nativeEvent: {} }));
+  expect(images().map((n) => n.props.source.uri)).toEqual([uri]);
+  expect(() => host("bot-picture")).toThrow();
+  expect(host("bot-picture-loading").props.accessibilityState.busy).toBe(true);
+  await act(async () =>
+    images()[0]!.props.onLoad({ nativeEvent: { source: { width: 800, height: 400 } } }),
+  );
+  expect(host("bot-picture").props.accessibilityLabel).toBe("A picture the bot handed over");
+  expect(send.mock.calls).toEqual(
+    Array(2).fill([{ type: "readChatPicture", key, artifactId, stamp: expectedStamp }]),
+  );
+  await act(async () => host("bot-picture").props.onPress({ nativeEvent: {} }));
+  expect(host("picture-viewer")).toBeDefined();
+  expect(images().map((n) => n.props.source.uri)).toEqual([uri]);
+  await act(async () => host("picture-viewer-close").props.onPress({ nativeEvent: {} }));
+  await act(async () => images()[0]!.props.onError());
+  expect(JSON.stringify(host("bot-picture-error").props.children)).toContain("couldn't draw");
+  await act(async () => host("bot-picture-retry").props.onPress({ nativeEvent: {} }));
+  expect(images()).toHaveLength(1);
+  expect(() => host("bot-picture")).toThrow();
+});
+
+it("F-535: the inline image receives bytes only after the device checks their dimensions and frames", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  let finish!: (pixels: number) => void;
+  app.picturePixels.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await app.show(true);
+  expect(app.picturePixels).toHaveBeenCalledWith(data, "image/png");
+  expect(images()).toHaveLength(0);
+  await act(async () => finish(0));
+  expect(images()).toHaveLength(0);
+  expect(host("bot-picture-retry")).toBeDefined();
+});
+
+it("F-535: a picture from an old connection or an unprotected route asks for no bytes", async () => {
+  const send = vi.fn().mockResolvedValue(content);
+  const app = phone(send);
+  await app.show(true, false);
+  expect(JSON.stringify(host("bot-picture-error").props.children)).toContain("connection");
+  app.connection.target++;
+  await app.show(true);
+  expect(JSON.stringify(host("bot-picture-error").props.children)).toContain(
+    "connection couldn't be confirmed",
+  );
+  expect(send).not.toHaveBeenCalled();
+  expect(images()).toHaveLength(0);
+});
+
+it("F-535: waits for the history connection to identify itself before requesting a picture", async () => {
+  const send = vi.fn().mockResolvedValue(content);
+  const app = phone(send, null);
+  await app.show(true);
+  expect(send).not.toHaveBeenCalled();
+  await app.identify(stamp.gatewayId);
+  expect(send.mock.calls).toEqual([
+    [{ type: "readChatPicture", key, artifactId, stamp: expectedStamp }],
+  ]);
+});
+
+it("F-535: a later connection cannot supply the missing identity for a picture", async () => {
+  const send = vi.fn().mockResolvedValue(content);
+  const app = phone(send, null);
+  await app.show(true);
+  app.connection.connectedAt++;
+  await app.identify("another-gateway");
+  expect(send).not.toHaveBeenCalled();
+  expect(host("bot-picture-error")).toBeDefined();
+});
+
+it.each(["row leaves", "gateway changes"] as const)(
+  "F-535: releases the transfer before asking for another part when the %s",
+  async (change) => {
+    let finish!: (value: unknown) => void;
+    const send = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValue(undefined);
+    const app = phone(send);
+    await app.show(true);
+    expect(send).toHaveBeenCalledWith({
+      type: "readChatPicture",
+      key,
+      artifactId,
+      stamp: expectedStamp,
+    });
+    if (change === "row leaves") await app.show(false);
+    else await app.identify("replacement");
+    await act(async () => finish({ ...content, transfer: { id: "pending", chunks: 2, data } }));
+    expect(send.mock.calls).toEqual([
+      [{ type: "readChatPicture", key, artifactId, stamp: expectedStamp }],
+      [{ type: "releaseFile", id: "pending" }],
+    ]);
+    expect(images()).toHaveLength(0);
+  },
+);
+
+it("F-535: the same picture in the task's file list keeps its file preview and Save button", async () => {
+  const send = vi.fn();
+  await phone(send).show(false, true, true);
+  expect(host("bot-file-info").props.accessibilityHint).toBe("Opens a preview");
+  expect(host("bot-file-save").props.accessibilityLabel).toBe("Save trail.png");
+  expect(images()).toHaveLength(0);
+  expect(send).not.toHaveBeenCalled();
+});
+
+const attachments = (count: number) =>
+  Array.from({ length: count }, (_, index) => {
+    const file = files[0]!;
+    const id = artifactId.slice(0, -1) + (index + 2);
+    return {
+      ...file,
+      artifactId: id,
+      picture: { ...file.picture!, artifactId: id, prompt: `Picture ${index + 1}` },
+    };
+  });
+
+it("F-535: counts the actual canvas of each inline picture, lets the user show another and reuses the recent checked bytes on scroll", async () => {
+  const send = vi.fn().mockResolvedValue(content);
+  const app = phone(send);
+  const batch = attachments(3);
+  app.picturePixels.mockResolvedValue(8_388_608);
+  await app.show(true, true, false, batch);
+  expect(images()).toHaveLength(2);
+  expect(host("bot-picture-show").props.accessibilityLabel).toBe("Show picture: Picture 3");
+  await act(async () => host("bot-picture-show").props.onPress({ nativeEvent: {} }));
+  expect(images()).toHaveLength(2);
+  expect(host("bot-picture-show").props.accessibilityLabel).toBe("Show picture: Picture 2");
+  const reads = send.mock.calls.length;
+  await app.show(false);
+  await app.show(true, true, false, [batch[2]!]);
+  expect(images()).toHaveLength(1);
+  expect(send).toHaveBeenCalledTimes(reads);
+  await app.show(false);
+  app.connection.connectedAt++;
+  await app.show(true, true, false, [batch[2]!]);
+  expect(host("bot-picture-error")).toBeDefined();
+  expect(images()).toHaveLength(0);
+});
+
+it("F-535: limits tiny pictures too and gives the next visible one space when another leaves", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  const batch = attachments(7);
+  await app.show(true, true, false, batch);
+  expect(images()).toHaveLength(6);
+  expect(host("bot-picture-show").props.accessibilityLabel).toBe("Show picture: Picture 7");
+  await app.show(true, true, false, batch.slice(1));
+  expect(images()).toHaveLength(6);
+  expect(() => host("bot-picture-show")).toThrow();
+});
+
+it("F-535: only one gateway picture transfer runs at once, and queued rows that leave never read", async () => {
+  let finish!: (value: unknown) => void;
+  const send = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue(content);
+  const app = phone(send);
+  const batch = attachments(4);
+  await app.show(true, true, false, batch);
+  expect(send).toHaveBeenCalledTimes(1);
+  await app.show(false);
+  await app.show(true, true, false, [batch[3]!]);
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => finish(content));
+  expect(send.mock.calls.map(([cmd]) => cmd.artifactId)).toEqual([
+    batch[0]!.artifactId,
+    batch[3]!.artifactId,
+  ]);
+  expect(images()).toHaveLength(1);
+});

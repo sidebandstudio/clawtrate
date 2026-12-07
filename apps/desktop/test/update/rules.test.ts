@@ -5,11 +5,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   BUILD_FEED_ADDRESS,
   BUILD_RELEASE_DATE,
-  DEFAULT_LIMITS,
-  isUpdateRequired,
-  MAX_FEED_BYTES,
   startDesktopUpdates,
-} from "../../src/main/update/index.ts";
+} from "../../src/main/update/build-info.ts";
+import { DEFAULT_LIMITS, isUpdateRequired, MAX_FEED_BYTES } from "../../src/main/update/engine.ts";
 import { buildAddressProblem, checkFeedAddress } from "../../src/main/update/address.ts";
 import { parseReleaseDate } from "../../src/main/update/feed.ts";
 import {

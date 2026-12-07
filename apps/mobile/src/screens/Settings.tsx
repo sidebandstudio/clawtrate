@@ -1,335 +1,848 @@
-// Settings, a sheet over the shell, with the desktop's Gateway pane in its words
-// (`presentation/gateway-state.ts`): the address, the state and its dot, this
-// device, the scopes the connection can use, the gateway's version, the error when
-// there is one; Disconnect, which keeps the pairing, Reconnect, and Use another
-// gateway, which forgets this one. Then the desktop's Conversation section, which
-// here holds "Show external channel chats" alone (F-519).
-
-import type { ConnectionState } from "@clawtrate/core";
+import { barAction, barBack } from "../presentation/vertical-bar.ts";
+import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import {
+  gatewayStamp,
+  type ClawtrateState,
+  type ConnectionState,
+  type UsagePeriod,
+} from "@clawtrate/core";
 import { isCleartext, scopeWords } from "../presentation/connect-words.ts";
 import {
   addressWords,
-  CHANNEL_CHATS_NOTE,
+  DEVICE_SWITCHES,
   GATEWAY_APPEARANCE,
   gatewayActions,
   gatewayProblem,
   gatewayState,
   grantedWords,
-  pairingNote,
   serverWords,
+  settingsGatewayName,
   SETTINGS_WORDS as W,
+  type DeviceSwitch,
 } from "../presentation/gateway-state.ts";
-import { useState, type ReactNode } from "react";
-import { Modal, ScrollView, Switch, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { BackIcon, CloseIcon } from "../components/icons.tsx";
-import { FONT_LICENSES } from "../font-licenses.ts";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentRef,
+  type ReactNode,
+  type Ref,
+} from "react";
+import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
+  Image,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  useWindowDimensions,
+  View,
+  type Text,
+} from "react-native";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
+import { NameValueRow } from "../components/NameValueRow.tsx";
+import MARK from "../../assets/logo-mark.png";
+import { T3CodeConnect } from "../components/T3CodeConnect.tsx";
+import { Access } from "../components/Access.tsx";
+import { BackIcon, CheckIcon, CloseIcon, CopyIcon } from "../components/icons.tsx";
+import {
+  SettingsDivider,
+  SettingsGroup,
+  SettingsHeader,
+  SettingsRow,
+  settingsColumn,
+  settingsRowStyle,
+} from "../components/SettingsRows.tsx";
+import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
+import { GatewaysPage, useGatewayStatus } from "./Gateways.tsx";
 import { Cleartext, UseAnotherGateway } from "./Connect.tsx";
-import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
-import { DEVICE_NAME } from "../host/index.ts";
+import { Button, Choice, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
+import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
+import type { Panes } from "../presentation/panes.ts";
+import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
+import { useReduceMotion } from "../components/motion.ts";
+import { FONTS, S, stacked, type BubblePreference, useTheme } from "../theme/index.ts";
 
-/** Where the embedded fonts' licenses are read. */
-const LICENSES_TITLE = "Font licenses";
+const LICENSES_TITLE = "Licenses";
+const MESSAGES = "Your messages";
 
-function Fact({
-  label,
-  children,
+const sheetBody = {
+  ...settingsColumn,
+  paddingBottom: S["space-6"],
+  gap: S["space-5"],
+} as const;
+
+function SettingsHeading({
+  title,
   testID,
+  ref,
 }: {
-  label: string;
-  children: ReactNode;
-  testID?: string;
+  title: string;
+  testID?: string | undefined;
+  ref?: Ref<ComponentRef<typeof Text>>;
 }) {
-  const { c } = useTheme();
   return (
-    <View
-      style={{
-        minHeight: 42,
-        paddingVertical: 10,
-        paddingHorizontal: S["space-4"],
-        borderBottomWidth: 1,
-        borderBottomColor: c.border,
-        gap: 2,
-      }}
-    >
-      <Txt size={S["text-sm"]} color="text-faint">
+    <PageTitle testID={testID} ref={ref ?? null} style={{ flex: 1 }}>
+      {title}
+    </PageTitle>
+  );
+}
+
+const factPadding = { paddingHorizontal: S["space-4"], paddingVertical: S["space-3"] };
+const factLabel = { size: S["text-sm"], color: "text-muted" } as const;
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <View style={[factPadding, { gap: 2 }]}>
+      <Txt size={S["text-sm"]} color="text-muted">
         {label}
       </Txt>
-      <View
-        testID={testID}
-        style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}
-      >
-        {children}
-      </View>
+      {children}
     </View>
   );
 }
 
-export function Settings({
+function DeviceSwitchRow({ setting, shown }: { setting: DeviceSwitch; shown: boolean }) {
+  const { saves } = useRuntime();
+  const { c } = useTheme();
+  const { asked, saving, error } = useSyncExternalStore(saves.subscribe, () =>
+    saves.get(setting.id),
+  );
+  // Keep a pending choice until core reports it, even when the person leaves and comes back.
+  useEffect(() => {
+    if (!saving) saves.settle(setting.id, shown);
+  }, [saves, setting.id, shown, asked, saving]);
+  const value = asked ?? shown;
+  const toggle = (on: boolean) => saves.toggle(setting, on);
+  return (
+    <>
+      <Pressable
+        accessible={false}
+        disabled={saving}
+        onPress={() => toggle(!value)}
+        style={settingsRowStyle}
+      >
+        <View
+          style={{ flex: 1, gap: 2 }}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          <Txt>{setting.label}</Txt>
+          <Txt testID={`${setting.id}-note`} size={S["text-sm"]} color="text-muted">
+            {setting.note}
+          </Txt>
+        </View>
+        <Switch
+          testID={setting.id}
+          accessibilityLabel={setting.label}
+          accessibilityHint={setting.note}
+          value={value}
+          disabled={saving}
+          onValueChange={toggle}
+          trackColor={{ false: c["border-strong"], true: c["bg-inverse"] }}
+          ios_backgroundColor={c["border-strong"]}
+          thumbColor={value ? c["text-inverse"] : undefined}
+        />
+      </Pressable>
+      {error && (
+        <View
+          testID={`${setting.id}-error`}
+          accessibilityRole="alert"
+          style={{ backgroundColor: c["danger-soft"], padding: S["space-4"] }}
+        >
+          <Txt size={S["text-md"]}>{error}</Txt>
+        </View>
+      )}
+    </>
+  );
+}
+
+function GatewayDetails({
   connection,
-  showChannelChats,
+  onGateways,
+  onForget,
+  busy,
+}: {
+  connection: ConnectionState;
+  onGateways: () => void;
+  onForget: () => void;
+  busy: boolean;
+}) {
+  const { c } = useTheme();
+  const { send, redact } = useRuntime();
+  const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
+  const problem = gatewayProblem(connection);
+  const actions = gatewayActions(connection);
+  const server = serverWords(connection);
+  const stamp = gatewayStamp(connection);
+  const deviceId = connection.deviceId && redact(connection.deviceId);
+  const copyDeviceId = async (id: string) => {
+    const { copyAndSay } = await import("./SelectText.tsx");
+    await copyAndSay(id, "Copied device ID");
+  };
+
+  return (
+    <ScrollView testID="gateway-details" contentContainerStyle={sheetBody}>
+      <SettingsGroup>
+        {actions.reconnect && (
+          <>
+            <SettingsRow
+              label={W.reconnect}
+              testID="reconnect"
+              onPress={() => void send({ type: "retry", stamp }).catch(() => {})}
+              disabled={busy}
+              navigates={false}
+              strong
+            />
+            <SettingsDivider />
+          </>
+        )}
+        <SettingsRow label="Gateways" testID="gateways-open" onPress={onGateways} />
+      </SettingsGroup>
+      {problem && (
+        <View
+          testID="gateway-problem"
+          accessibilityRole="alert"
+          style={{
+            backgroundColor: c["danger-soft"],
+            borderRadius: S["radius-md"],
+            padding: S["space-4"],
+            gap: S["space-1"],
+          }}
+        >
+          <Txt weight="medium">{problem.title}</Txt>
+          <Txt size={S["text-md"]}>{redact(problem.message)}</Txt>
+        </View>
+      )}
+      <SettingsGroup title="Connection">
+        <NameValueRow
+          style={factPadding}
+          label={W.address}
+          labelProps={{ ...factLabel, testID: "gateway-address-label" }}
+          value={redact(addressWords(connection.gatewayUrl))}
+          valueProps={{ testID: "gateway-address", selectable: true }}
+          testID="gateway-address-row"
+        />
+        <SettingsDivider />
+        <NameValueRow
+          style={factPadding}
+          label={W.state}
+          labelProps={factLabel}
+          state={{ label: status, tone: dot === "disconnected" ? "off" : dot }}
+          stateID="gateway-state"
+          valueProps={{ testID: "gateway-state-text" }}
+        />
+        {server && (
+          <>
+            <SettingsDivider />
+            <NameValueRow
+              style={factPadding}
+              label="Software"
+              labelProps={{ ...factLabel, testID: "gateway-version-label" }}
+              value={redact(server)}
+              valueProps={{ testID: "gateway-version", selectable: true }}
+            />
+          </>
+        )}
+      </SettingsGroup>
+      {isCleartext(connection.gatewayUrl) && <Cleartext />}
+      <SettingsGroup title={W.device}>
+        <NameValueRow
+          style={factPadding}
+          label="Name"
+          labelProps={factLabel}
+          value={DEVICE_NAME}
+          valueProps={{ testID: "gateway-device" }}
+        />
+        {deviceId && (
+          <>
+            <SettingsDivider />
+            <NameValueRow
+              style={factPadding}
+              label="Device ID"
+              labelProps={factLabel}
+              value={deviceId.slice(0, 8)}
+              valueProps={{ testID: "gateway-device-id" }}
+              valueAccessory={
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Copy device ID"
+                  testID="gateway-device-copy"
+                  hitSlop={S["space-2"]}
+                  onPress={() => void copyDeviceId(deviceId)}
+                  style={({ pressed }) => ({
+                    width: 28,
+                    height: 28,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    borderRadius: S["radius-sm"],
+                    backgroundColor: pressed ? c["bg-selected"] : "transparent",
+                  })}
+                >
+                  <CopyIcon color={c["text-muted"]} />
+                </Pressable>
+              }
+            />
+          </>
+        )}
+        <SettingsDivider />
+        <Fact label={W.scopes}>
+          <Txt testID="granted-scopes" selectable>
+            {redact(grantedWords(connection))}
+          </Txt>
+          {connection.status === "connected" &&
+            connection.scopes.map((scope) => (
+              <Txt key={scope} size={S["text-sm"]} color="text-muted">
+                {redact(scopeWords(scope))}
+              </Txt>
+            ))}
+        </Fact>
+      </SettingsGroup>
+      <Access
+        connection={connection}
+        testID="settings-access"
+        cleartextShown
+        stamp={stamp}
+        disabled={busy}
+        briefReadOnly
+      />
+      {actions.forget && (
+        <UseAnotherGateway
+          gatewayUrl={connection.gatewayUrl}
+          label="Forget"
+          testID="gateway-forget"
+          onForgotten={onForget}
+          destructive
+          confirm={stamp}
+          disabled={busy}
+        />
+      )}
+    </ScrollView>
+  );
+}
+
+type Page = "gateway" | "gateways" | "messages" | "conversation" | "licenses";
+
+export function Settings({
+  appearance,
+  state,
+  now,
   visible,
   onClose,
   onForget,
+  onAddGateway,
+  layout,
+  fullScreen = false,
 }: {
-  connection: ConnectionState;
-  /** "Show external channel chats" as core reports it. */
-  showChannelChats: boolean;
+  appearance: BubblePreference;
+  state: Pick<
+    ClawtrateState,
+    "connection" | "discovery" | "bots" | "t3Code" | DeviceSwitch["stateKey"]
+  >;
+  now: number;
+  layout?: Panes;
+  fullScreen?: boolean;
   visible: boolean;
   onClose: () => void;
   /** After Use another gateway: the address screen. */
   onForget: () => void;
+  onAddGateway: () => void;
 }) {
-  const { send, redact } = useRuntime();
+  const { connection } = state;
+  const { busy } = useGatewayStatus();
+  const { send, redact, sample } = useRuntime();
   const { c } = useTheme();
-  const [licenses, setLicenses] = useState(false);
-  const { label: state, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
-  const problem = gatewayProblem(connection);
-  const actions = gatewayActions(connection);
-  const server = serverWords(connection);
-  const pairing = pairingNote(connection);
-  // The system's switch flips as it is tapped: it keeps the choice asked for until core
-  // reports it, and goes back when the choice could not be kept.
-  const [asked, setAsked] = useState<boolean | null>(null);
-  const [channelError, setChannelError] = useState<string | null>(null);
-  // One save at a time: a second tap before the first is kept could show the first's answer.
-  const [saving, setSaving] = useState(false);
-  if (asked !== null && asked === showChannelChats) setAsked(null);
-  const channelChats = asked ?? showChannelChats;
-  const toggleChannelChats = (on: boolean) => {
-    setAsked(on);
-    setSaving(true);
-    setChannelError(null);
-    void send({ type: "setShowChannelChats", on })
-      .catch((failure: unknown) => {
-        setAsked(null);
-        setChannelError(redact(failure instanceof Error ? failure.message : String(failure)));
-      })
-      .finally(() => setSaving(false));
+  const { fontScale } = useWindowDimensions();
+  const [page, setPage] = useState<Page | null>(null);
+  const gatewayRow = useRef<ComponentRef<typeof Pressable>>(null);
+  const gatewayHeading = useRef<ComponentRef<typeof Text>>(null);
+  const gatewayWasShown = useRef(false);
+  const [bubbleSaveFailed, setBubbleSaveFailed] = useState(false);
+  const [usage, setUsage] = useState<{
+    botId: string | null;
+    botName?: string;
+    period: UsagePeriod;
+    overview?: UsageSnapshot;
+  } | null>(null);
+  const [settingsReveal, setSettingsReveal] = useState<BackReveal | null>(null);
+  const [progress] = useState(() => new Animated.Value(1));
+  const [direction, setDirection] = useState(1);
+  const reduceMotion = useReduceMotion(visible);
+  const vertical = useVerticalBar();
+  const inline = fullScreen || vertical;
+  const indexUsesBar = vertical && layout?.kind !== "split";
+  const railActions = vertical && (indexUsesBar || usage !== null);
+  if (!visible && (usage || page)) {
+    setPage(null);
+    setUsage(null);
+  }
+  useEffect(() => {
+    if (!visible || reduceMotion) {
+      progress.setValue(1);
+      return;
+    }
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      duration: 170,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [page, progress, reduceMotion, visible]);
+  const split = layout?.kind === "split" && usage !== null ? layout : null;
+  const leftCovered = usage !== null && !split;
+  const settingsShown = page === null && !leftCovered;
+  const gatewayShown = visible && page === "gateway" && !leftCovered;
+  useEffect(() => {
+    if (gatewayWasShown.current === gatewayShown) return;
+    gatewayWasShown.current = gatewayShown;
+    const node = gatewayShown ? gatewayHeading.current : settingsShown ? gatewayRow.current : null;
+    if (visible && node) AccessibilityInfo.sendAccessibilityEvent(node, "focus");
+  }, [gatewayShown, settingsShown, visible]);
+  const close = () => {
+    setPage(null);
+    setUsage(null);
+    setBubbleSaveFailed(false);
+    onClose();
   };
+  const openPage = (next: Page) => {
+    progress.setValue(reduceMotion ? 1 : 0);
+    setDirection(1);
+    setPage(next);
+  };
+  const goBack = (animate = true) => {
+    progress.setValue(animate && !reduceMotion ? 0 : 1);
+    setDirection(-1);
+    setPage(page === "gateways" ? "gateway" : null);
+  };
+  const backFromUsage = () => {
+    if (usage?.botId) setUsage({ ...usage, botId: null });
+    else setUsage(null);
+  };
+  const leftPageUsesBar = indexUsesBar && !split;
+  const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
+  const actions = gatewayActions(connection);
+  const header = (
+    title: string,
+    usesBar: boolean,
+    back?: { label: string; id: string; press: () => void },
+    canClose = true,
+    titleId?: string,
+    heading?: ReactNode,
+  ) => (
+    <SettingsHeader>
+      {!usesBar && back && (
+        <RoundButton label={back.label} onPress={back.press} testID={back.id}>
+          <BackIcon color={c.text} />
+        </RoundButton>
+      )}
+      {heading ?? <SettingsHeading title={title} testID={titleId} />}
+      {!usesBar && canClose && (!back || !stacked(fontScale)) && (
+        <RoundButton label={W.close} onPress={close} testID="settings-close">
+          <CloseIcon color={c.text} />
+        </RoundButton>
+      )}
+    </SettingsHeader>
+  );
+  const leftPane = split ? { left: split.list.x, width: split.list.width } : undefined;
+  const settingsPage = (
+    <ScreenFrame
+      rail={indexUsesBar}
+      pane={split ? "list" : undefined}
+      top={fullScreen || !!split}
+      style={{ flex: 1 }}
+    >
+      {header(W.title, indexUsesBar, undefined, !split, "settings-title")}
+      <ScrollView
+        testID="settings"
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+        contentContainerStyle={sheetBody}
+      >
+        <SettingsGroup title={W.gateway}>
+          <SettingsRow
+            label={redact(settingsGatewayName(connection))}
+            rowRef={gatewayRow}
+            {...(!sample && {
+              value: status,
+              valueID: "settings-gateway-state",
+              valueDot: dot === "disconnected" ? "off" : dot,
+            })}
+            testID="gateway-details-open"
+            onPress={sample ? undefined : () => openPage("gateway")}
+            strong
+          />
+          {(sample || actions.disconnect || actions.forget) && (
+            <View
+              testID="settings-gateway-actions"
+              style={{
+                flexDirection: sample || stacked(fontScale) ? "column" : "row",
+                alignItems: "stretch",
+                gap: S["space-2"],
+                paddingHorizontal: S["space-4"],
+                paddingBottom: S["space-3"],
+              }}
+            >
+              {sample ? (
+                <Button
+                  label="Connect your gateway"
+                  testID="settings-leave-sample-bots"
+                  onPress={sample.leave}
+                  variant="primary"
+                  style={{ alignSelf: "stretch" }}
+                />
+              ) : (
+                <>
+                  {actions.disconnect && (
+                    <Button
+                      label={W.disconnect}
+                      testID="disconnect"
+                      onPress={() =>
+                        void send({ type: "suspend", stamp: gatewayStamp(connection) }).catch(
+                          () => {},
+                        )
+                      }
+                      disabled={busy}
+                      small
+                      // As wide as its word beside "Use another gateway", which takes the rest of the row on one line;
+                      // its own height when that one grows an error line.
+                      style={
+                        stacked(fontScale)
+                          ? { alignSelf: "stretch" }
+                          : { alignSelf: "flex-start", ...(!actions.forget && { flexGrow: 1 }) }
+                      }
+                    />
+                  )}
+                  {actions.forget && (
+                    <UseAnotherGateway
+                      gatewayUrl={connection.gatewayUrl}
+                      label={W.useAnother}
+                      testID="forget"
+                      onForgotten={onForget}
+                      confirm={gatewayStamp(connection)}
+                      disabled={busy}
+                      pill
+                    />
+                  )}
+                </>
+              )}
+            </View>
+          )}
+        </SettingsGroup>
+        <SettingsGroup title="Tools">
+          {!sample && visible && connection.status === "connected" && (
+            <>
+              <T3CodeConnect
+                key={connection.target}
+                connection={connection}
+                state={state.t3Code}
+                now={now}
+                disabled={busy}
+              />
+              <SettingsDivider />
+            </>
+          )}
+          <SettingsRow
+            label={USAGE_TITLE}
+            testID="usage-open"
+            onPress={() => setUsage({ botId: null, period: "week" })}
+          />
+        </SettingsGroup>
+        <SettingsGroup title="Appearance">
+          <SettingsRow
+            label={MESSAGES}
+            value={appearance.bubbles === "accent" ? "Accent" : "Neutral"}
+            testID="bubbles-open"
+            onPress={sample ? undefined : () => openPage("messages")}
+          />
+        </SettingsGroup>
+        {!sample && (
+          <SettingsGroup title="Chats">
+            <SettingsRow
+              label={W.conversation}
+              testID="conversation-open"
+              onPress={() => openPage("conversation")}
+            />
+          </SettingsGroup>
+        )}
+        <SettingsGroup>
+          <SettingsRow
+            label={LICENSES_TITLE}
+            testID="licenses-open"
+            onPress={() => openPage("licenses")}
+          />
+        </SettingsGroup>
+        <View style={{ alignItems: "center", gap: S["space-1"], marginTop: S["space-4"] }}>
+          <Image
+            source={MARK}
+            style={{ width: 34, height: 34, marginBottom: S["space-1"] }}
+            accessibilityElementsHidden
+          />
+          <Txt weight="strong">Clawtrate</Txt>
+          <Txt testID="settings-version" size={S["text-sm"]} color="text-muted">
+            {APP_VERSION}
+          </Txt>
+        </View>
+      </ScrollView>
+    </ScreenFrame>
+  );
+  const usagePage = (selection: NonNullable<typeof usage>, preview?: UsageSnapshot) => (
+    <ScreenFrame
+      rail={vertical}
+      pane={split ? "detail" : undefined}
+      top={fullScreen || !!split}
+      style={{ flex: 1 }}
+    >
+      {header(USAGE_TITLE, vertical, {
+        label: selection.botId === null ? W.title : USAGE_TITLE,
+        id: "usage-back",
+        press: backFromUsage,
+      })}
+      <Usage
+        state={state}
+        now={now}
+        botId={selection.botId}
+        botName={selection.botName}
+        period={selection.period}
+        {...(preview ? { preview } : {})}
+        onPeriod={(period) => setUsage({ ...selection, period })}
+        onBot={(botId, botName, overview) => setUsage({ ...selection, botId, botName, overview })}
+      />
+    </ScreenFrame>
+  );
+  const detail =
+    page &&
+    {
+      gateway: { title: W.gateway, back: "gateway-details-back" },
+      gateways: { title: "Gateways", back: "gateways-back" },
+      messages: { title: MESSAGES, back: "messages-settings-back" },
+      conversation: { title: W.conversation, back: "conversation-settings-back" },
+      licenses: { title: LICENSES_TITLE, back: "licenses-back" },
+    }[page];
+  const gatewayPage = (heading?: ReactNode) => (
+    <ScreenFrame rail={leftPageUsesBar} top={fullScreen} style={{ flex: 1 }}>
+      {header(
+        W.gateway,
+        leftPageUsesBar,
+        { label: W.title, id: "gateway-details-back", press: () => goBack() },
+        !split,
+        "gateway-details-heading",
+        heading,
+      )}
+      <GatewayDetails
+        connection={connection}
+        onGateways={() => openPage("gateways")}
+        onForget={onForget}
+        busy={busy}
+      />
+    </ScreenFrame>
+  );
+  const backAction = usage
+    ? barBack(usage.botId === null ? W.title : USAGE_TITLE, backFromUsage, "usage-back")
+    : detail
+      ? barBack(page === "gateways" ? "Back to Gateway" : W.title, () => goBack(), detail.back)
+      : null;
+  const content = (
+    <View
+      style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]}
+      accessibilityViewIsModal={inline}
+      onAccessibilityEscape={inline ? close : undefined}
+    >
+      {railActions && (
+        <VerticalBar
+          actions={[
+            ...(backAction ? [backAction] : []),
+            ...(page !== "gateways" || !leftPageUsesBar
+              ? [
+                  barAction(
+                    "settings-close",
+                    "xmark",
+                    W.close,
+                    backAction ? "pinned" : "leading",
+                    close,
+                  ),
+                ]
+              : []),
+          ]}
+        />
+      )}
+      <Animated.View
+        accessibilityElementsHidden={leftCovered}
+        importantForAccessibility={leftCovered ? "no-hide-descendants" : "auto"}
+        pointerEvents={leftCovered ? "none" : "auto"}
+        style={[
+          StyleSheet.absoluteFill,
+          leftPane,
+          !reduceMotion && {
+            opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.84, 1] }),
+            transform: [
+              {
+                translateX: progress.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [8 * direction, 0],
+                }),
+              },
+            ],
+          },
+        ]}
+      >
+        <BackLayer shown={settingsShown} reveal={settingsReveal}>
+          {settingsPage}
+        </BackLayer>
+        {page && detail && (
+          <SwipeBack
+            page={page}
+            onBack={() => goBack(false)}
+            onPreview={page === "gateways" ? undefined : setSettingsReveal}
+            preview={page === "gateways" ? () => gatewayPage() : null}
+          >
+            {page === "gateways" ? (
+              <GatewaysPage
+                connection={connection}
+                inSettings
+                fullScreen={fullScreen}
+                vertical={leftPageUsesBar}
+                settingsBackLabel="Back to Gateway"
+                onBack={() => goBack()}
+                onSwitch={close}
+                onAdd={onAddGateway}
+              />
+            ) : page === "gateway" ? (
+              gatewayPage(
+                <SettingsHeading
+                  title={W.gateway}
+                  testID="gateway-details-heading"
+                  ref={gatewayHeading}
+                />,
+              )
+            ) : (
+              <ScreenFrame rail={leftPageUsesBar} top={fullScreen} style={{ flex: 1 }}>
+                {header(
+                  detail.title,
+                  leftPageUsesBar,
+                  { label: W.title, id: detail.back, press: () => goBack() },
+                  !split,
+                  page === "conversation" ? "settings-conversation" : undefined,
+                )}
+                {page === "messages" && (
+                  <ScrollView testID="messages-settings" contentContainerStyle={sheetBody}>
+                    <SettingsGroup>
+                      <View
+                        accessibilityRole="radiogroup"
+                        accessibilityLabel={MESSAGES}
+                        style={{ padding: S["space-2"], gap: S["space-1"] }}
+                      >
+                        {(["accent", "neutral"] as const).map((choice) => (
+                          <Choice
+                            key={choice}
+                            label={choice === "accent" ? "Accent" : "Neutral"}
+                            selected={choice === appearance.bubbles}
+                            selectedAccessory={<CheckIcon color={c.text} />}
+                            onPress={() => {
+                              try {
+                                appearance.chooseBubbles(choice);
+                                setBubbleSaveFailed(false);
+                              } catch {
+                                setBubbleSaveFailed(true);
+                              }
+                            }}
+                            testID={`bubbles-${choice}`}
+                          />
+                        ))}
+                      </View>
+                    </SettingsGroup>
+                    {bubbleSaveFailed && (
+                      <Txt accessibilityRole="alert" color="danger">
+                        This iPhone couldn't save the message color.
+                      </Txt>
+                    )}
+                  </ScrollView>
+                )}
+                {page === "conversation" && (
+                  <ScrollView testID="conversation-settings" contentContainerStyle={sheetBody}>
+                    <SettingsGroup>
+                      {DEVICE_SWITCHES.map((setting, i) => (
+                        <View key={setting.id}>
+                          {i > 0 && <SettingsDivider />}
+                          <DeviceSwitchRow
+                            setting={setting}
+                            shown={state[setting.stateKey] === true}
+                          />
+                        </View>
+                      ))}
+                    </SettingsGroup>
+                  </ScrollView>
+                )}
+                {page === "licenses" && (
+                  <ScrollView testID="licenses" contentContainerStyle={sheetBody}>
+                    {[...FONT_LICENSES, ...DESKTOP_LICENSES, ...THIRD_PARTY_LICENSES].map(
+                      (license) => (
+                        <SettingsGroup key={license.name}>
+                          <View style={{ padding: S["space-4"], gap: S["space-2"] }}>
+                            <Txt weight="medium" accessibilityRole="header">
+                              {license.name}
+                            </Txt>
+                            <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
+                              {license.text}
+                            </Txt>
+                          </View>
+                        </SettingsGroup>
+                      ),
+                    )}
+                  </ScrollView>
+                )}
+              </ScreenFrame>
+            )}
+          </SwipeBack>
+        )}
+      </Animated.View>
+      {visible && usage && (
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            split && { left: split.chat.x, width: split.chat.width },
+            split &&
+              !split.atFold && {
+                borderLeftWidth: StyleSheet.hairlineWidth,
+                borderLeftColor: c.border,
+              },
+          ]}
+        >
+          <SwipeBack
+            page={usage.botId === null ? "usage" : `bot:${usage.botId}`}
+            left={split?.chat.x ?? 0}
+            onBack={backFromUsage}
+            onPreview={!split && usage.botId === null ? setSettingsReveal : undefined}
+            preview={
+              usage.botId !== null
+                ? usagePage({ ...usage, botId: null }, usage.overview ?? { key: "", read: null })
+                : null
+            }
+          >
+            {usagePage(usage)}
+          </SwipeBack>
+        </View>
+      )}
+    </View>
+  );
+  // Keep the same Settings tree while the Duo moves its controls into or out of the rail.
+  if (inline) return visible ? content : null;
   return (
     <Modal
       visible={visible}
-      animationType="slide"
+      animationType={reduceMotion ? "none" : "slide"}
       presentationStyle="pageSheet"
-      onRequestClose={onClose}
+      allowSwipeDismissal
+      onRequestClose={close}
     >
-      <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            padding: S["space-4"],
-            gap: S["space-3"],
-          }}
-        >
-          {licenses && (
-            <RoundButton label={W.title} onPress={() => setLicenses(false)} testID="licenses-back">
-              <BackIcon color={c.text} />
-            </RoundButton>
-          )}
-          <Txt size={22} weight="strong" accessibilityRole="header" style={{ flex: 1 }}>
-            {licenses ? LICENSES_TITLE : W.title}
-          </Txt>
-          <RoundButton label={W.close} onPress={onClose} testID="settings-close">
-            <CloseIcon color={c.text} />
-          </RoundButton>
-        </View>
-        {/* Each page has its own key, so each opens at its start: one scroll view
-            for both would open the licenses as far down as Settings was. */}
-        {licenses ? (
-          <ScrollView
-            key="licenses"
-            testID="licenses"
-            contentContainerStyle={{ padding: S["space-4"], gap: S["space-4"] }}
-          >
-            {FONT_LICENSES.map((license) => (
-              <View key={license.name} style={{ gap: S["space-2"] }}>
-                <Txt weight="medium" accessibilityRole="header">
-                  {license.name}
-                </Txt>
-                <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
-                  {license.text}
-                </Txt>
-              </View>
-            ))}
-          </ScrollView>
-        ) : (
-          <ScrollView
-            key="settings"
-            testID="settings"
-            contentContainerStyle={{ padding: S["space-4"], gap: S["space-4"] }}
-          >
-            <Txt size={S["text-sm"]} color="text-faint">
-              {W.gateway}
-            </Txt>
-            <View
-              style={{
-                backgroundColor: c["bg-bubble"],
-                borderRadius: S["radius-lg"],
-                overflow: "hidden",
-              }}
-            >
-              <Fact label={W.address}>
-                <Txt testID="gateway-address" selectable style={{ flexShrink: 1 }}>
-                  {redact(addressWords(connection.gatewayUrl))}
-                </Txt>
-              </Fact>
-              {isCleartext(connection.gatewayUrl) && (
-                <View style={{ padding: S["space-3"] }}>
-                  <Cleartext />
-                </View>
-              )}
-              <Fact label={W.state} testID="gateway-state">
-                <Dot tone={dot === "disconnected" ? "off" : dot} />
-                <Txt testID="gateway-state-text">{state}</Txt>
-              </Fact>
-              <Fact label={W.device}>
-                <Txt testID="gateway-device">
-                  {DEVICE_NAME}
-                  {connection.deviceId ? ` · ${connection.deviceId.slice(0, 8)}` : ""}
-                </Txt>
-              </Fact>
-              <Fact label={W.scopes}>
-                <Txt testID="granted-scopes">{redact(grantedWords(connection))}</Txt>
-              </Fact>
-              {connection.status === "connected" &&
-                connection.scopes.map((scope) => (
-                  <Txt
-                    key={scope}
-                    size={S["text-sm"]}
-                    color="text-muted"
-                    style={{ paddingHorizontal: S["space-4"], paddingTop: 6 }}
-                  >
-                    {redact(scopeWords(scope))}
-                  </Txt>
-                ))}
-              {server && (
-                <Fact label={W.server}>
-                  <Txt testID="gateway-version">{redact(server)}</Txt>
-                </Fact>
-              )}
-            </View>
-            {problem && (
-              <View
-                testID="gateway-problem"
-                accessibilityRole="alert"
-                style={{
-                  backgroundColor: c["danger-soft"],
-                  borderRadius: S["radius-md"],
-                  padding: S["space-4"],
-                  gap: S["space-1"],
-                }}
-              >
-                <Txt weight="medium">{problem.title}</Txt>
-                <Txt size={S["text-md"]}>{redact(problem.message)}</Txt>
-              </View>
-            )}
-            <View style={{ gap: S["space-2"] }}>
-              {actions.reconnect && (
-                <Button
-                  label={W.reconnect}
-                  variant="primary"
-                  large
-                  onPress={() => void send({ type: "retry" })}
-                  testID="reconnect"
-                />
-              )}
-              {actions.disconnect && (
-                <Button
-                  label={W.disconnect}
-                  large
-                  onPress={() => void send({ type: "suspend" })}
-                  testID="disconnect"
-                />
-              )}
-              {actions.forget && connection.gatewayUrl !== null && (
-                <UseAnotherGateway
-                  gatewayUrl={connection.gatewayUrl}
-                  label={W.useAnother}
-                  testID="forget"
-                  onForgotten={onForget}
-                />
-              )}
-              {actions.forget && (
-                <Txt testID="forget-keeps" size={S["text-sm"]} color="text-faint">
-                  {
-                    "This device keeps its identity and any saved device token. Pairings are managed on the gateway."
-                  }
-                </Txt>
-              )}
-            </View>
-            {pairing && (
-              <Txt size={S["text-sm"]} color="text-faint">
-                {redact(pairing)}
-              </Txt>
-            )}
-            <Txt testID="settings-conversation" size={S["text-sm"]} color="text-faint">
-              {W.conversation}
-            </Txt>
-            <View
-              style={{
-                minHeight: TOUCH.taskRow,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: S["space-3"],
-                paddingVertical: 10,
-                paddingHorizontal: S["space-4"],
-                backgroundColor: c["bg-bubble"],
-                borderRadius: S["radius-lg"],
-              }}
-            >
-              {/* The switch carries the same name for VoiceOver. */}
-              <Txt
-                style={{ flex: 1 }}
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-              >
-                {W.channelChats}
-              </Txt>
-              <Switch
-                testID="channel-chats"
-                accessibilityLabel={W.channelChats}
-                accessibilityHint={CHANNEL_CHATS_NOTE.join("")}
-                value={channelChats}
-                disabled={saving}
-                onValueChange={toggleChannelChats}
-                trackColor={{ false: c["border-strong"], true: c["bg-inverse"] }}
-                ios_backgroundColor={c["border-strong"]}
-                thumbColor={channelChats ? c["text-inverse"] : undefined}
-              />
-            </View>
-            <Txt testID="channel-chats-note" size={S["text-sm"]} color="text-faint">
-              {CHANNEL_CHATS_NOTE[0]}
-              <Txt size={S["text-sm"]} color="text-faint" style={{ fontFamily: FONTS.mono }}>
-                {CHANNEL_CHATS_NOTE[1]}
-              </Txt>
-              {CHANNEL_CHATS_NOTE[2]}
-            </Txt>
-            {channelError && (
-              <View
-                testID="channel-chats-error"
-                accessibilityRole="alert"
-                style={{
-                  backgroundColor: c["danger-soft"],
-                  borderRadius: S["radius-md"],
-                  padding: S["space-4"],
-                }}
-              >
-                <Txt size={S["text-md"]}>{channelError}</Txt>
-              </View>
-            )}
-            <Button
-              label={LICENSES_TITLE}
-              variant="quiet"
-              onPress={() => setLicenses(true)}
-              testID="licenses-open"
-            />
-          </ScrollView>
-        )}
-      </SafeAreaView>
+      {content}
     </Modal>
   );
 }

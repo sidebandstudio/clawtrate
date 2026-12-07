@@ -1,6 +1,7 @@
 // Whether this process is the gateway of a named development instance that
-// Clawtrate's dev-gateway tool started. Until the plugin is ready for other
-// gateways (issue #29) it registers nothing anywhere else, whatever the
+// Clawtrate's dev-gateway tool started. It gates taking control: until that has a
+// review of its own (issue #29), the plugin registers its take, input and
+// release only there, and watches only on any other gateway, whatever the
 // gateway's configuration says.
 //
 // The same check as plugins/clawtrate-dev-signin's, kept as a copy because
@@ -31,8 +32,13 @@ export function developmentInstanceProblem(
   const stateDir = env.OPENCLAW_STATE_DIR;
   if (!stateDir) return "the gateway runs with no OPENCLAW_STATE_DIR";
   const match = STATE_FOLDER.exec(basename(stateDir));
-  if (!match || dirname(stateDir) !== homedir()) {
+  // The tool passes the person's home as OPENCLAW_HOME and gives the gateway a home of the
+  // instance's own inside the state folder (tools/dev-gateway/src/env.ts, `openclawEnv`).
+  if (!match || !env.OPENCLAW_HOME || dirname(stateDir) !== env.OPENCLAW_HOME) {
     return `the gateway's state folder ${stateDir} is not a named development instance's (~/.openclaw-clawtrate-dev-<name>)`;
+  }
+  if (homedir() !== join(stateDir, "home")) {
+    return `the gateway's home is ${homedir()}, not the instance's own (${join(stateDir, "home")})`;
   }
   const instance = match[1];
   if (env.OPENCLAW_PROFILE !== `clawtrate-dev-${instance}`) {

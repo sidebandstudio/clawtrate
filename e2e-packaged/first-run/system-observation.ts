@@ -1,0 +1,198 @@
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
+import { createSampler, installerName, type Installer, type Window } from "./sampler.ts";
+import type { Element, Step } from "./verdict.ts";
+
+type Observation = { windows: Window[]; installerProcesses: Installer[] };
+type Sample = Observation & { step: Step; seconds: number };
+
+const run = promisify(execFile);
+
+/**
+ * Capture process identity and windows independently of the application's AX tree. `until` is
+ * the walk's own deadline: no retry of a sample pauses past it.
+ */
+export function observeMac(out: string, until: () => number) {
+  const began = new Date();
+  const samples: Sample[] = [];
+  const sampler = createSampler(
+    {
+      windows: async () =>
+        (
+          await run(
+            "/usr/bin/osascript",
+            ["-l", "JavaScript", join(import.meta.dirname, "window-server.js")],
+            { timeout: 10_000 },
+          )
+        ).stdout,
+      processes: async () =>
+        (await run("/bin/ps", ["-axww", "-o", "pid=,comm="], { timeout: 5000 })).stdout,
+    },
+    { until },
+  );
+  const installers = sampler.installers();
+  const alerts = new Map<number, Window>();
+  const execs: { seconds: number; executable: string }[] = [];
+  let auditReady = false;
+  let auditReadyBeforeLaunch = false;
+  let auditError = "";
+  let auditExecEvents = 0;
+  let samplesTaken = 0;
+  let installerDialogFromAccessibility = false;
+  // eslogger excludes its own process group from the event stream.
+  const audit = spawn("/usr/bin/sudo", ["-n", "/usr/bin/eslogger", "exec"], {
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  audit.on("error", (error) => (auditError = error.message));
+  audit.stderr.on("data", (chunk: Buffer) => {
+    auditError = (auditError + chunk.toString()).slice(0, 1000);
+  });
+  const input = createInterface({ input: audit.stdout });
+  input.on("line", (line) => {
+    try {
+      const { target, args } = JSON.parse(line).event?.exec ?? {};
+      const path = target?.executable?.path;
+      if (typeof path === "string") auditExecEvents += 1;
+      if (path === "/usr/bin/true") auditReady = true;
+      const stub =
+        path === "/usr/bin/git" || (path === "/usr/bin/xcrun" && args?.includes("/usr/bin/git"));
+      if (stub || (typeof path === "string" && installerName.test(path))) {
+        execs.push({ seconds: (Date.now() - began.getTime()) / 1000, executable: path });
+      }
+    } catch {
+      // A monitor that never emits the probe does not establish a negative.
+    }
+  });
+
+  async function probeAudit() {
+    auditReady = false;
+    for (let i = 0; i < 20 && !auditReady && audit.exitCode === null; i += 1) {
+      execFileSync("/usr/bin/true");
+      await sleep(250);
+    }
+    return auditReady;
+  }
+
+  async function confirmAudit() {
+    auditReadyBeforeLaunch = await probeAudit();
+  }
+
+  /**
+   * One whole sample of the system's windows: tried again on a walk's sample, once for the reads
+   * around a picture (`retry: false`). Throws when the sample could not be taken whole.
+   */
+  async function sample(
+    step: Step,
+    appPid: number | undefined,
+    atStep = false,
+    { retry = true } = {},
+  ): Promise<Element[]> {
+    const seen = await sampler.sample(appPid, { retry });
+    samplesTaken += 1;
+    if (atStep) {
+      samples.push({
+        step,
+        seconds: (Date.now() - began.getTime()) / 1000,
+        windows: seen.windows,
+        installerProcesses: seen.installerProcesses,
+      });
+    }
+    for (const window of seen.alerts) alerts.set(window.id, window);
+    return seen.elements;
+  }
+
+  function notePrompt(text: string) {
+    if (installerName.test(text)) installerDialogFromAccessibility = true;
+  }
+
+  async function finish() {
+    const auditReadyAfterWalk = auditReadyBeforeLaunch && (await probeAudit());
+    if (audit.pid && audit.exitCode === null && audit.signalCode === null) {
+      await run("/usr/bin/sudo", ["-n", "/bin/kill", "-TERM", String(audit.pid)], {
+        timeout: 5000,
+      }).catch((error: unknown) => {
+        auditError = (auditError + String(error)).slice(0, 1000);
+      });
+    }
+    input.close();
+    audit.stdout.destroy();
+    audit.stderr.destroy();
+    const stamp = (date: Date) => date.toISOString().slice(0, 19).replace("T", " ");
+    const predicate = [
+      'process == "xcode-select"',
+      'process == "xcrun"',
+      'process == "Install Command Line Developer Tools"',
+      'eventMessage CONTAINS[c] "command line developer tools"',
+      'eventMessage CONTAINS[c] "CommandLineTools"',
+    ].join(" OR ");
+    const log = await run(
+      "/usr/bin/log",
+      [
+        "show",
+        "--style",
+        "compact",
+        "--start",
+        stamp(began),
+        "--end",
+        stamp(new Date()),
+        "--info",
+        "--debug",
+        "--predicate",
+        predicate,
+      ],
+      { env: { PATH: "/usr/bin:/bin", TZ: "UTC" }, timeout: 25_000 },
+    ).then(
+      ({ stdout }) => stdout,
+      (error: unknown) => `Unified log unavailable: ${String(error)}\n`,
+    );
+    writeFileSync(join(out, "developer-tools-unified-log.txt"), log);
+    writeFileSync(
+      join(out, "window-server.json"),
+      JSON.stringify(
+        {
+          samplesTaken,
+          samples,
+          installerProcesses: [...installers.values()],
+          alerts: [...alerts.values()],
+          execs,
+          auditError,
+          auditExecEvents,
+          auditReadyBeforeLaunch,
+          auditReadyAfterWalk,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return {
+      stubCalled: execs.some(
+        ({ executable }) => executable === "/usr/bin/git" || executable === "/usr/bin/xcrun",
+      )
+        ? "called"
+        : auditReadyAfterWalk
+          ? "not-called"
+          : "unverified",
+      dialogShown:
+        installerDialogFromAccessibility ||
+        [...alerts.values()].some(
+          ({ pid, owner }) => installers.has(pid) || installerName.test(owner ?? ""),
+        )
+          ? "shown"
+          : samplesTaken > 0
+            ? "not-observed"
+            : "unverified",
+      installerProcessObserved:
+        installers.size > 0 || execs.some(({ executable }) => installerName.test(executable)),
+      permissionWindowOwners: [
+        ...new Set([...alerts.values()].flatMap(({ owner }) => (owner ? [owner] : []))),
+      ],
+    };
+  }
+
+  return { confirmAudit, sample, notePrompt, finish, lists: sampler.lists };
+}

@@ -1,12 +1,21 @@
 name: iOS
 
-# A run holds four macOS runners for about an hour and a half, so pull requests run it only
+# A run holds six macOS runners for about an hour and a half, so pull requests run it only
 # when they change the iPhone app, this workflow, or what the Simulator checks use outside
-# them: the development gateway, which seeds the bots the checks look for, and the two files
-# the checks import from elsewhere. test/ci-ios-gate.test.ts checks that list against the
-# checks' imports. Most desktop pull requests change the shared code under packages/ that the
-# app builds from, so that is checked once a day on main. Use workflow_dispatch to run it on a
-# branch sooner.
+# them: the development gateway, which seeds the bots the checks look for, the two files the
+# checks import from elsewhere, and the app's plugin packer, which the gateway tool starts by
+# path. test/ci-ios-gate.test.ts checks that list against the checks' imports. Most desktop
+# pull requests change the shared code under packages/ that the app builds from, so that is
+# checked once a day on main. Use workflow_dispatch to run it on a branch sooner.
+#
+# Pull requests and the 09:00 nightly test the OpenClaw version docs/decisions.md pins. A second
+# nightly tests npm's newest OpenClaw, the version Update OpenClaw moves a person's gateway to,
+# and a run started by hand tests the version or dist-tag it names, the pinned one by default.
+# The checks start a development gateway, which runs only the versions
+# tools/dev-gateway/src/versions.ts lists (pinned.ts refuses the rest), so another version fails
+# when that gateway starts. On the newest-version nightly that failure is the signal that the
+# tool needs bringing up for a new OpenClaw, as with openclaw-latest.yml. Neither nightly gates
+# anything: each keeps its failures in an issue of its own.
 on:
   pull_request:
     paths:
@@ -15,30 +24,112 @@ on:
       - "tools/dev-gateway/**"
       - "tools/brand/src/png.ts"
       - "apps/desktop/src/host/runtime.ts"
+      - "apps/desktop/packaging/carried-plugins.ts"
+      - "apps/desktop/packaging/plugin-npm.ts"
+      - "apps/desktop/src/main/carried-plugins.ts"
+      - "apps/desktop/src/main/update/version.ts"
   schedule:
+    # The pinned OpenClaw. The resolve and report jobs tell this run from the one below by
+    # github.event.schedule.
     - cron: "0 9 * * *"
+    # npm's newest OpenClaw, ending before the run above starts. The resolve and report jobs find
+    # this run by this string, so keep them equal to it (test/ci-ios-gate.test.ts checks it).
+    - cron: "0 6 * * *"
   workflow_dispatch:
+    inputs:
+      openclaw:
+        description: OpenClaw version or npm dist-tag to test. The development gateway runs only the versions tools/dev-gateway/src/versions.ts lists; another fails when it starts.
+        type: string
+        default: "2026.10.6"
+      shots:
+        description: Save each check's screenshots in light and dark, and upload them for 3 days.
+        type: boolean
+        default: false
+      check:
+        description: "Run only the check whose title starts with this, in one Simulator job. It must start exactly one check's title, in letters, digits, spaces and ' , - . / : ; alone."
+        type: string
+        default: ""
+      duo:
+        description: Run the named check on iPhone Duo, folded, for its pictures there. Checks whose title starts with F-622 always do.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# A newer push to a pull request replaces the older run; nightly and hand-started runs keep
+# their own.
 concurrency:
-  group: ios-${{ github.event.pull_request.number || github.ref }}
+  group: ios-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
-  # The checks are split across four jobs by apps/mobile/simulator/jobs.ts, which lists each
+  # One OpenClaw version for every Simulator job of the run, even if a dist-tag moves while it
+  # runs. A pull request, the 09:00 nightly and a hand-started run that names none get the pinned
+  # version, the 06:00 nightly npm's newest, and a hand-started run the version or dist-tag it
+  # names. npm never reads the input as a spec: it must be, by exact match, one of the package's
+  # dist-tags or one of its published versions, so no range, alias, URL or file gets through.
+  # The check input is checked here too, before any macOS runner starts, and only this job's
+  # output passes it on.
+  resolve:
+    name: OpenClaw version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      check: ${{ steps.check.outputs.check }}
+    steps:
+      - id: resolve
+        env:
+          SPEC: ${{ inputs.openclaw || (github.event.schedule == '0 6 * * *' && 'latest') || '2026.10.6' }}
+        run: |
+          if [[ ! "$SPEC" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+            echo "::error::The openclaw input must be 1 to 64 letters, digits, periods, hyphens or underscores."
+            exit 1
+          fi
+          meta=$(npm view openclaw --json dist-tags versions)
+          version=$(jq -r --arg spec "$SPEC" '
+            .versions as $all
+            | (.["dist-tags"][$spec] // ($all | map(select(. == $spec)) | first)) as $v
+            | select($v != null and ($all | any(. == $v))) | $v' <<< "$meta")
+          exact='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          if [[ ! "$version" =~ $exact ]] || [[ "$version" =~ \.(tgz|tar\.gz|tar)$ ]]; then
+            echo "::error::The openclaw input is not a dist-tag or published version of OpenClaw on npm."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Testing OpenClaw $version (openclaw@$SPEC)" | tee -a "$GITHUB_STEP_SUMMARY"
+      # The characters the checks' titles use, and no line break, so the start can't add a line of
+      # its own to the output. Whether it starts exactly one title is jobs.ts's question, below.
+      - id: check
+        if: inputs.check
+        env:
+          CHECK: ${{ inputs.check }}
+        run: |
+          form="^[A-Za-z0-9 ',./:;-]+$"
+          if [[ ${#CHECK} -gt 400 || ! "$CHECK" =~ $form ]]; then
+            echo "::error::The check input must be 1 to 400 letters, digits, spaces or ' , - . / : ; characters."
+            exit 1
+          fi
+          echo "check=$CHECK" >> "$GITHUB_OUTPUT"
+
+  # The checks are split across six jobs by apps/mobile/simulator/jobs.ts, which lists each
   # job's checks; the last job also runs every check no list names. Each job builds, boots and
   # seeds on its own (about 30 minutes here) and then runs about an hour of checks. One job's
-  # failure doesn't stop the others, so a run reports every job's result.
+  # failure doesn't stop the others, so a run reports every job's result. A run started by hand
+  # that names a check runs one job, "check", instead. A pull request's run has the six numbered
+  # jobs; every other run (scheduled, or started by hand with no check) adds a seventh, "duo",
+  # which runs the iPhone Duo checks on that device. A pull request that changes the Duo's layout
+  # gets a run by hand naming its check before it merges.
   simulator:
+    needs: resolve
     runs-on: xcode-27
     strategy:
       fail-fast: false
       matrix:
-        job: [1, 2, 3, 4]
-    # About 1.6 times the longest job's expected time on GitHub's runner.
-    timeout-minutes: 150
+        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}
+    # About 1.25 times the longest job seen on GitHub's runner, 143 minutes on a loaded one.
+    timeout-minutes: 180
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       CLAWTRATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-0
@@ -50,8 +141,34 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: npm install --global openclaw@2026.10.6
-      # The development gateway runs this runner's copy, which is the pinned version.
+      - name: Select iPhone Duo on iOS 27.1
+        if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)
+        run: |
+          echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo" >> "$GITHUB_ENV"
+          echo "CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1" >> "$GITHUB_ENV"
+          xcrun simctl list runtimes -j | jq -e '
+            .runtimes[] | select(.isAvailable and .identifier == "com.apple.CoreSimulator.SimRuntime.iOS-27-1")
+            | .supportedDeviceTypes[] | select(.identifier == "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo")
+          ' > /dev/null
+      # The named check's pattern, before anything is built: jobs.ts lists the checks with Vitest
+      # and fails, saying why, unless the input starts exactly one check's title.
+      - id: one
+        if: needs.resolve.outputs.check
+        env:
+          CHECK: ${{ needs.resolve.outputs.check }}
+        run: |
+          if [[ "$CLAWTRATE_IOS_DEVICE_TYPE" == "iPhone Duo" ]]; then
+            export CLAWTRATE_IOS_FORM=duo
+          fi
+          if ! pattern=$(node apps/mobile/simulator/jobs.ts check "$CHECK"); then
+            echo "::error::The check input must start exactly one check's title; the log says what it started."
+            exit 1
+          fi
+          echo "pattern=$pattern" >> "$GITHUB_OUTPUT"
+      - env:
+          OPENCLAW_UNDER_TEST: ${{ needs.resolve.outputs.version }}
+        run: npm install --global "openclaw@$OPENCLAW_UNDER_TEST"
+      # The development gateway runs this runner's copy, the version resolve chose.
       - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
       - name: Install Maestro
         working-directory: ${{ runner.temp }}
@@ -65,11 +182,20 @@ jobs:
           echo "MAESTRO=$RUNNER_TEMP/maestro/bin/maestro" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
       - run: pnpm mobile:build
-      - run: |
-          pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})
+      - env:
+          ONE_CHECK: ${{ steps.one.outputs.pattern }}
+          CLAWTRATE_IOS_SHOTS: ${{ inputs.shots && format('{0}/ios-shots', runner.temp) || '' }}
+        run: |
+          if [ -n "$ONE_CHECK" ]; then
+            pattern=$ONE_CHECK
+          elif [[ "${{ matrix.job }}" == duo ]]; then
+            pattern=$(node apps/mobile/simulator/jobs.ts duo)
+          else
+            pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})
+          fi
           pnpm mobile:check --bail=1 --reporter=verbose --testNamePattern="$pattern"
-      # What a failed check saw: Maestro's screenshots and screen hierarchies, kept for a few
-      # days. Only those: each step's flow, command list and log hold the token it typed.
+      # Keep the screenshots, screen hierarchies and redacted development logs for a few days.
+      # Each Maestro flow, command list and log can hold the token it typed.
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -77,45 +203,85 @@ jobs:
           path: |
             apps/mobile/build/maestro/**/screenshots/*.png
             apps/mobile/build/maestro/**/screen-hierarchy/*.json
+            apps/mobile/build/maestro/logs/gateway.log
+            apps/mobile/build/maestro/logs/provider.log
+            apps/mobile/build/maestro/logs/ordinary/gateway.log
+            apps/mobile/build/maestro/logs/ordinary/provider.log
+            apps/mobile/build/maestro/logs/profile/gateway.log
+            apps/mobile/build/maestro/logs/profile/provider.log
           include-hidden-files: true
+          retention-days: 3
+      # A run started by hand with shots on keeps the checks' pictures for 3 days, also when a
+      # check fails. Only shoot() in apps/mobile/simulator/harness.ts reads CLAWTRATE_IOS_SHOTS,
+      # and it writes nothing into that folder but <name>-light.png and <name>-dark.png, taken
+      # with simctl: no flow, command list or log. A picture is the app's screen as a check left
+      # it: the development gateway's sample bots and tasks, the messages the checks add, the
+      # addresses they type (loopback ports, a documentation address and, for a protected
+      # address, this runner's own network address) and this run's pairing request. Some show the
+      # Connect screen after a token was typed, its field masked. That token belongs to the job's
+      # own development gateway, started for it on this runner and reset when it ends. Every other
+      # address is one the checks open on this runner, or one nothing answers.
+      - if: ${{ !cancelled() && inputs.shots }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-shots-${{ matrix.job }}
+          path: ${{ runner.temp }}/ios-shots/*.png
           retention-days: 3
 
   # A scheduled run's failure shows only in the Actions tab, so it is kept in one open issue,
-  # found by its label, until a later scheduled run passes. This is its own job so that the
+  # found by its label, until a later scheduled run passes. Each nightly has a label of its own,
+  # so one never closes or adds to the other's issue, and a concurrency group of its own, so two
+  # reports for the same nightly never run at once (a waiting report is replaced by a newer one).
+  # Only a run's first attempt reports, so a re-run of an older nightly can neither close a newer
+  # failure's issue nor open a second one; a re-run that passes leaves the issue for the next
+  # nightly to close. A failed resolve is reported as a failure. This is its own job so that the
   # Simulator job keeps contents: read, and so that a failure here cannot mask the Simulator's.
   # cancelled() is the whole run, replaced by a newer one; a Simulator job past its
   # timeout-minutes is cancelled alone, and is reported like a failure. The result is the
   # matrix's: success only when every Simulator job passed.
   report:
-    needs: simulator
-    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    needs: [resolve, simulator]
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.run_attempt == 1 }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    concurrency:
+      group: ios-report-${{ github.event.schedule == '0 6 * * *' && 'newest' || 'pinned' }}
+      cancel-in-progress: false
     permissions:
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      RESOLVE: ${{ needs.resolve.result }}
       RESULT: ${{ needs.simulator.result }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      NEWEST: ${{ github.event.schedule == '0 6 * * *' }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       LABEL: "ci: daily ios"
     steps:
       - run: |
+          [ "$RESOLVE" = success ] || RESULT=failure
           [ "$RESULT" = skipped ] && exit 0
+          title="The daily iPhone Simulator check is failing"
+          about="The daily iPhone Simulator check on main is failing"
+          if [ "$NEWEST" = true ]; then
+            LABEL="ci: ios openclaw latest"
+            title="The iPhone Simulator check against the newest OpenClaw is failing"
+            about="The nightly iPhone Simulator check against npm's newest OpenClaw is failing on main"
+          fi
           open=$(gh issue list --state open --label "$LABEL" --json number --jq '.[0].number // empty')
           if [ "$RESULT" = success ]; then
             if [ -n "$open" ]; then
-              gh issue close "$open" --comment "The scheduled run $RUN_URL passed on main at $GITHUB_SHA."
+              gh issue close "$open" --comment "The scheduled run $RUN_URL passed with OpenClaw $VERSION on main at $GITHUB_SHA."
             fi
             exit 0
           fi
           ended=failed
           [ "$RESULT" = cancelled ] && ended="did not finish in its time limit"
-          message="The scheduled run $RUN_URL $ended on main at $GITHUB_SHA."
+          message="The scheduled run $RUN_URL $ended with OpenClaw ${VERSION:-(not resolved)} on main at $GITHUB_SHA."
           if [ -n "$open" ]; then
             gh issue comment "$open" --body "$message"
           else
-            gh label create "$LABEL" --force --color b60205 \
-              --description "The daily iPhone Simulator check on main is failing"
-            gh issue create --title "The daily iPhone Simulator check is failing" --label "$LABEL" --body "$message"
+            gh label create "$LABEL" --force --color b60205 --description "$about"
+            gh issue create --title "$title" --label "$LABEL" --body "$message"
           fi

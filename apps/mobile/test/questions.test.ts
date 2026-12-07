@@ -1,0 +1,597 @@
+// A bot's question cards on iPhone (#57), as pure rules: where a card goes among the chat's rows,
+// what a folded one says and how VoiceOver reads it, which card opening a task brings into view,
+// the access line for answering, what the rows on Home and in a bot's task list say while a task
+// waits for an answer, and the chat's running line then.
+
+import {
+  applyAgentEvent,
+  askUserQuestionId,
+  emptyActivity,
+  initialState,
+  mapHistory,
+  newRun,
+  RawTable,
+  type ClawtrateState,
+  type ConnectionState,
+  type OutgoingMessage,
+  type QuestionCard,
+  type Run,
+  type Task,
+  type Transcript,
+} from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { homeModel, taskRows } from "../src/lists.ts";
+import { accessWords, phoneAccess, shownCommand } from "../src/presentation/access.ts";
+import { composerView } from "../src/presentation/composer.ts";
+import { outgoingRow, spokenState, withOutgoing } from "../src/presentation/outbox.ts";
+import {
+  answersHere,
+  cardToShow,
+  CLOSED_UNKNOWN,
+  optionSpoken,
+  redactCard,
+  settledLines,
+  settledSpoken,
+  withQuestions,
+  type ChatShownRow,
+} from "../src/presentation/questions.ts";
+import { chatRows, runningWords } from "../src/transcript.ts";
+
+const KEY = "agent:otto:saturday";
+const RUN = "run-q";
+const LINK = { connected: true, closed: false };
+const TASK: Task = {
+  key: KEY,
+  botId: "otto",
+  sessionId: null,
+  title: "Saturday",
+  preview: null,
+  updatedAt: 1,
+  status: "idle",
+  unread: false,
+};
+
+function transcript(extra: Partial<Transcript> = {}): Transcript {
+  return {
+    ...emptyActivity,
+    linkedRuns: {},
+    interSession: [],
+    mcpTools: {},
+    sessionKey: KEY,
+    status: "ready",
+    items: [],
+    error: null,
+    hasMore: false,
+    live: null,
+    loadedAt: 1,
+    ...extra,
+  };
+}
+
+const run = (state: Run["state"], extra: Partial<Run> = {}): Run => ({
+  ...newRun(RUN, { state, origin: "local", bound: true }, 1),
+  ...extra,
+});
+
+function card(extra: Partial<QuestionCard> = {}): QuestionCard {
+  return {
+    id: "ask_1",
+    runId: RUN,
+    status: "pending",
+    questions: [
+      {
+        id: "route",
+        header: "Route",
+        question: "Which route should I plan for Saturday?",
+        options: [
+          { index: 0, label: "Lake loop", description: "3 miles, mostly flat", value: null },
+          { index: 1, label: "Ridge trail", description: null, value: null },
+        ],
+        optionsOmitted: 0,
+        multiSelect: false,
+        allowsOther: true,
+      },
+    ],
+    createdAt: 10,
+    expiresAt: null,
+    answers: null,
+    submitting: false,
+    error: null,
+    raw: null,
+    ordinary: true,
+    sent: null,
+    settledBy: [],
+    ...extra,
+  };
+}
+
+/** A message of yours that waits on the shelf. */
+const waiter = (status: OutgoingMessage["status"]): OutgoingMessage => ({
+  id: `m-${status}`,
+  text: "Pick the shortest",
+  mode: "steer",
+  status,
+  runId: null,
+  messageSeq: null,
+  leftAt: null,
+  createdAt: 1,
+  error: null,
+  attachments: [],
+});
+
+const user = (id: string, text: string, seq: number) => ({
+  role: "user",
+  content: text,
+  __openclaw: { id, seq },
+});
+const said = (id: string, text: string, seq: number) => ({
+  role: "assistant",
+  content: [{ type: "text", text }],
+  __openclaw: { id, seq, runId: RUN },
+});
+
+/** Each row as its kind and, for a card, which. */
+const shape = (rows: ChatShownRow[]) =>
+  rows.map((row) => (row.kind === "question" ? `question:${row.id}` : row.kind));
+
+/** A connection that is sent questions, and one that isn't (read-only, or without the scope). */
+const ANSWERS = { canAnswer: true, gatewayId: "gw-1", target: 1 };
+const NOT_SENT = { canAnswer: false, gatewayId: "gw-1", target: 1 };
+/** The gateway the chat was opened on. */
+const OPENED = { gatewayId: "gw-1", target: 1 };
+
+const rowsOf = (t: Transcript, connection = ANSWERS) =>
+  withQuestions(withOutgoing(chatRows(TASK, t, "Otto", 0, LINK), t, true, "Otto"), t, connection);
+
+describe("where a question card goes among the chat's rows", () => {
+  it("after the message that started its run, before the run's reply", () => {
+    const items = mapHistory([user("u1", "Plan Saturday", 1), said("a1", "Ridge trail it is.", 2)]);
+    const t = transcript({
+      items,
+      runs: [run("completed", { anchorItemId: items[0]!.id })],
+      questions: [card({ status: "answered", answers: { route: ["Ridge trail"] } })],
+    });
+    expect(shape(rowsOf(t))).toEqual(["user", "question:ask_1", "bot"]);
+  });
+
+  it("in place of the ask-user call's line, so the question shows once; another call's line stays", () => {
+    const asked = askUserQuestionId(RUN, "call_ask");
+    const items = mapHistory([
+      user("u1", "Plan Saturday", 1),
+      {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "call_ls", name: "exec", arguments: { command: "ls" } },
+          { type: "toolCall", id: "call_ask", name: "ask_user", arguments: { questions: [] } },
+          { type: "text", text: "Ridge trail it is." },
+        ],
+        __openclaw: { id: "a1", seq: 2, runId: RUN },
+      },
+    ]);
+    const t = transcript({
+      items,
+      runs: [run("completed", { anchorItemId: items[0]!.id })],
+      questions: [card({ id: asked, status: "answered", answers: { route: ["Ridge trail"] } })],
+    });
+    const rows = rowsOf(t);
+    expect(shape(rows)).toEqual(["user", "action", `question:${asked}`, "bot"]);
+    expect(rows[1]).toMatchObject({ kind: "action", id: "call_ls" });
+  });
+
+  it("a card whose run isn't placed goes at the end: before what the run writes, the running line and the messages that wait", () => {
+    const held = waiter("held");
+    const t = transcript({
+      items: mapHistory([user("u1", "Earlier", 1)]),
+      runs: [run("waiting", { text: "Let me ask you first." })],
+      questions: [card()],
+      outbox: [held],
+    });
+    expect(shape(rowsOf(t))).toEqual(["user", "question:ask_1", "bot", "running", "outgoing"]);
+    // With no run going, still before the messages that wait.
+    const ended = transcript({
+      items: mapHistory([user("u1", "Earlier", 1)]),
+      runs: [run("stopped")],
+      questions: [card({ status: "cancelled" })],
+      outbox: [waiter("not-sent")],
+    });
+    // Before how the run ended, too.
+    expect(shape(rowsOf(ended)).slice(-3)).toEqual(["question:ask_1", "ending", "outgoing"]);
+  });
+
+  it("with no run to place it by, at the very end; and a chat with no question is unchanged", () => {
+    const items = mapHistory([user("u1", "Earlier", 1)]);
+    expect(shape(rowsOf(transcript({ items, questions: [card({ runId: null })] })))).toEqual([
+      "user",
+      "question:ask_1",
+    ]);
+    const plain = chatRows(TASK, transcript({ items }), "Otto", 0, LINK);
+    expect(withQuestions(plain, transcript({ items }), ANSWERS)).toEqual(plain);
+  });
+});
+
+/** A run of Otto's that has called ask_user, its question not sent to this connection. */
+function asking(status: "start" | "result" = "start") {
+  const events: Array<[string, Record<string, unknown>]> = [
+    ["lifecycle", { phase: "start" }],
+    [
+      "tool",
+      {
+        phase: "start",
+        name: "ask_user",
+        toolCallId: "call_ask",
+        args: { questions: [{ questionId: "route", question: "Which route should I plan?" }] },
+      },
+    ],
+  ];
+  if (status === "result")
+    events.push([
+      "tool",
+      {
+        phase: "result",
+        name: "ask_user",
+        toolCallId: "call_ask",
+        isError: false,
+        result: {
+          content: [{ type: "text", text: "Route: Lake loop" }],
+          details: { status: "answered" },
+        },
+      },
+    ]);
+  const raw = new RawTable();
+  let activity = transcript();
+  events.forEach(([stream, data], seq) => {
+    activity = {
+      ...activity,
+      ...applyAgentEvent(
+        activity,
+        { runId: RUN, seq, stream, ts: 1_000 + seq, sessionKey: KEY, data },
+        {
+          sessionKey: KEY,
+          now: 5_000,
+          raw,
+        },
+      ).activity,
+    };
+  });
+  return activity;
+}
+
+describe("a question the gateway doesn't send this connection (conversation.md 7.10)", () => {
+  it("while the call is open, its line takes the card's place, with the question from the call's arguments", () => {
+    const t = asking();
+    const rows = rowsOf(t, NOT_SENT);
+    expect(shape(rows)).toEqual(["asked", "running"]);
+    expect(rows[0]).toEqual({
+      kind: "asked",
+      id: "call_ask",
+      title: "Asking you a question",
+      question: "Which route should I plan?",
+    });
+  });
+
+  it("in place of the call's line where history already shows it", () => {
+    const t = {
+      ...asking(),
+      items: mapHistory([
+        user("u1", "Plan Saturday", 1),
+        {
+          role: "assistant",
+          content: [
+            { type: "toolCall", id: "call_ask", name: "ask_user", arguments: { questions: [] } },
+          ],
+          __openclaw: { id: "a1", seq: 2, runId: RUN },
+        },
+      ]),
+    };
+    expect(shape(rowsOf(t, ANSWERS))).toEqual(["user", "action", "running"]);
+    expect(shape(rowsOf(t, NOT_SENT))).toEqual(["user", "asked", "running"]);
+  });
+
+  it("not on a connection that is sent questions, nor once a card answers the call, nor once the call returned", () => {
+    expect(shape(rowsOf(asking(), ANSWERS))).toEqual(["running"]);
+    const carded = { ...asking(), questions: [card({ id: askUserQuestionId(RUN, "call_ask") })] };
+    expect(shape(rowsOf(carded, NOT_SENT))).toEqual([
+      `question:${carded.questions[0]!.id}`,
+      "running",
+    ]);
+    expect(shape(rowsOf(asking("result"), NOT_SENT))).not.toContain("asked");
+  });
+});
+
+describe("the card opening a task brings into view", () => {
+  it("is the oldest pending card it can be answered from", () => {
+    expect(cardToShow(transcript())).toBeNull();
+    expect(
+      cardToShow(
+        transcript({
+          questions: [
+            card({ id: "answered", status: "answered", createdAt: 1 }),
+            card({ id: "form", ordinary: false, createdAt: 2 }),
+            card({ id: "newer", createdAt: 20 }),
+            card({ id: "older", createdAt: 5 }),
+          ],
+        }),
+      ),
+    ).toBe("older");
+  });
+});
+
+describe("a folded card (F-113, F-302)", () => {
+  it("says each answer with its letter, a typed one as typed, and reads as one sentence for each question", () => {
+    const answered = card({
+      status: "answered",
+      questions: [
+        card().questions[0]!,
+        { ...card().questions[0]!, id: "time", question: "When should we leave" },
+      ],
+      answers: { route: ["Lake loop", "Ridge trail"], time: ["Noon"] },
+    });
+    const lines = settledLines(answered, undefined);
+    expect(lines.map((line) => [line.title, line.answers, line.note])).toEqual([
+      [
+        "Which route should I plan for Saturday?",
+        [
+          { letter: "A", text: "Lake loop" },
+          { letter: "B", text: "Ridge trail" },
+        ],
+        null,
+      ],
+      ["When should we leave", [{ letter: null, text: "Noon" }], null],
+    ]);
+    expect(settledSpoken(lines)).toBe(
+      "Which route should I plan for Saturday? Answered A, Lake loop; B, Ridge trail. When should we leave. Answered Noon.",
+    );
+  });
+
+  it("says how it ended when nothing was answered, in the desktop's words", () => {
+    const note = (status: QuestionCard["status"], state?: Run["state"]) =>
+      settledSpoken(
+        settledLines(card({ status }), state ? { state, outcomeKnown: true } : undefined),
+      );
+    expect(note("dismissed")).toBe("Which route should I plan for Saturday? Dismissed.");
+    expect(note("expired")).toBe(`Which route should I plan for Saturday? ${CLOSED_UNKNOWN}.`);
+    expect(note("cancelled")).toBe(
+      "Which route should I plan for Saturday? Cancelled: you stopped the run.",
+    );
+    expect(note("closed", "completed")).toBe(
+      "Which route should I plan for Saturday? Closed: the run ended.",
+    );
+    expect(note("closed", "failed")).toBe(
+      "Which route should I plan for Saturday? Closed: the run failed.",
+    );
+  });
+
+  it("closed without an end the gateway established, says how it ended isn't known", () => {
+    const closed = card({ status: "closed" });
+    const noteOf = (run?: { state: Run["state"]; outcomeKnown: boolean }) =>
+      settledLines(closed, run)[0]!.note;
+    // A lost reply or an answer elsewhere while offline: the run goes on, or nothing shows it.
+    expect(noteOf(undefined)).toBe(CLOSED_UNKNOWN);
+    expect(noteOf({ state: "running", outcomeKnown: false })).toBe(CLOSED_UNKNOWN);
+    // An end this client inferred isn't one the gateway established.
+    expect(noteOf({ state: "completed", outcomeKnown: false })).toBe(CLOSED_UNKNOWN);
+    expect(noteOf({ state: "completed", outcomeKnown: true })).toBe("Closed: the run ended");
+    expect(CLOSED_UNKNOWN).toBe("Closed: how it ended isn't known");
+  });
+});
+
+describe("what VoiceOver hears and what is scrubbed", () => {
+  it("an option is its letter, its words and its second line", () => {
+    expect(optionSpoken("A", { label: "Lake loop", description: "3 miles, mostly flat" })).toBe(
+      "A, Lake loop, 3 miles, mostly flat",
+    );
+    expect(optionSpoken("B", { label: "Ridge trail", description: null })).toBe("B, Ridge trail");
+    expect(optionSpoken("C", { label: "Town walk", description: "" })).toBe("C, Town walk");
+  });
+
+  it("every word the gateway sent is scrubbed; ids and places stay, and an answer still matches its option", () => {
+    const secret = "tok-123";
+    const redact = (text: string) => text.replaceAll(secret, "•••");
+    const leaky = card({
+      status: "answered",
+      questions: [
+        {
+          ...card().questions[0]!,
+          header: `H ${secret}`,
+          question: `Q ${secret}`,
+          options: [
+            { index: 0, label: `L ${secret}`, description: `D ${secret}`, value: `V ${secret}` },
+          ],
+        },
+      ],
+      answers: { route: [`L ${secret}`] },
+      error: `E ${secret}`,
+    });
+    const shown = redactCard(leaky, redact);
+    expect(JSON.stringify(shown)).not.toContain(secret);
+    expect(shown.id).toBe(leaky.id);
+    expect(shown.questions[0]!.id).toBe("route");
+    expect(shown.questions[0]!.options[0]!.index).toBe(0);
+    const lines = settledLines(leaky, undefined, redact);
+    expect(JSON.stringify(lines)).not.toContain(secret);
+    expect(lines[0]!.answers).toEqual([{ letter: "A", text: "L •••" }]);
+  });
+
+  it("an answer is matched to its option before anything is scrubbed, so the letter is the one chosen", () => {
+    const secret = "tok-123";
+    const redact = (text: string) => text.replaceAll(secret, "•••");
+    // Option A holds the credential; option B is its scrubbed spelling. B was chosen.
+    const twins = card({
+      status: "answered",
+      questions: [
+        {
+          ...card().questions[0]!,
+          options: [
+            { index: 0, label: `L ${secret}`, description: null, value: null },
+            { index: 1, label: "L •••", description: null, value: null },
+          ],
+        },
+      ],
+      answers: { route: ["L •••"] },
+    });
+    expect(settledLines(twins, undefined, redact)[0]!.answers).toEqual([
+      { letter: "B", text: "L •••" },
+    ]);
+  });
+});
+
+describe("what a message held by the question says (F-292)", () => {
+  it("to answer the question above while this phone can answer it, else on the computer", () => {
+    const asked = transcript({ runs: [run("waiting")], questions: [card()] });
+    expect(answersHere(asked, ANSWERS, OPENED)).toBe(true);
+    expect(answersHere(asked, NOT_SENT, OPENED)).toBe(false);
+    expect(
+      answersHere(transcript({ questions: [card({ ordinary: false })] }), ANSWERS, OPENED),
+    ).toBe(false);
+    expect(
+      answersHere(transcript({ questions: [card({ status: "answered" })] }), ANSWERS, OPENED),
+    ).toBe(false);
+    expect(answersHere(undefined, ANSWERS, OPENED)).toBe(false);
+    // Another gateway named now than the chat's, whose card isn't drawn: not above. One still
+    // saying who it is is the same.
+    expect(answersHere(asked, { ...ANSWERS, gatewayId: "gw-2" }, OPENED)).toBe(false);
+    expect(answersHere(asked, { ...ANSWERS, gatewayId: null }, OPENED)).toBe(true);
+    const held = waiter("held");
+    expect(outgoingRow(held, true, true, true)).toMatchObject({
+      reason: "Answer the question above.",
+      status: "Held until you answer. Answer the question above.",
+    });
+    expect(spokenState(held, true, null, false, true)).toBe(
+      "Held until you answer. Answer the question above.",
+    );
+    expect(outgoingRow(held, true)).toMatchObject({
+      reason: "Answer it in Clawtrate on your computer.",
+    });
+    expect(composerView(asked, "Otto", true, true).placeholder).toBe("Answer above, or ask Otto");
+    expect(composerView(asked, "Otto", true).placeholder).toBe(
+      "Answer on your computer, or ask Otto",
+    );
+  });
+});
+
+describe("the access line for answering", () => {
+  const connection = (extra: Partial<ConnectionState> = {}): ConnectionState => ({
+    ...initialState.connection,
+    status: "connected",
+    canWrite: true,
+    canAnswer: false,
+    ...extra,
+  });
+
+  it("while the connection writes but can't answer, says so in the desktop card's words with Request access", () => {
+    const writes = connection();
+    expect(phoneAccess(writes)).toBe("writes");
+    expect(accessWords(writes)).toBeNull();
+    expect(phoneAccess(writes, "answer")).toBe("reads");
+    expect(accessWords(writes, "Otto", "answer")).toEqual({
+      lead: "You can read this question but not answer it from this device.",
+      rest: "",
+      action: "Request access",
+    });
+    // A full pairing asks for nothing more.
+    expect(accessWords(connection({ fullPairing: true }), undefined, "answer")).toEqual({
+      lead: "You can read this question but not answer it from this device.",
+      rest: "",
+      action: null,
+    });
+  });
+
+  it("then follows the request as the composer's line does, and goes once it answers", () => {
+    const waiting = connection({
+      upgrade: {
+        ...initialState.connection.upgrade,
+        status: "pending",
+        approveCommand: "openclaw devices approve 1",
+      },
+    });
+    expect(accessWords(waiting, undefined, "answer")).toMatchObject({
+      lead: "Waiting for the gateway's owner.",
+    });
+    expect(shownCommand(waiting, (text) => text, "answer")).toBe("openclaw devices approve 1");
+    expect(shownCommand(waiting, (text) => text)).toBeNull();
+    expect(accessWords(connection({ canAnswer: true }), undefined, "answer")).toBeNull();
+  });
+
+  it("approved, and connected again having asked for answering without it, may ask again", () => {
+    const approved = (requestedScopes: string[]) =>
+      connection({
+        requestedScopes,
+        upgrade: { ...initialState.connection.upgrade, status: "approved" },
+      });
+    expect(phoneAccess(approved(["operator.read", "operator.write"]), "answer")).toBe("approved");
+    const less = approved(["operator.read", "operator.write", "operator.questions"]);
+    expect(phoneAccess(less, "answer")).toBe("granted-less");
+    expect(accessWords(less, undefined, "answer")).toMatchObject({
+      lead: "You can read this question but not answer it from this device.",
+      action: "Request again",
+    });
+  });
+});
+
+describe("rows while a task waits for an answer (F-292)", () => {
+  const otto = {
+    id: "otto",
+    name: "Otto",
+    emoji: null,
+    avatarUrl: null,
+    theme: null,
+    model: null,
+    isDefault: false,
+  };
+  const state = (
+    tasks: Task[],
+    status: ConnectionState["status"] = "connected",
+  ): ClawtrateState => ({
+    ...initialState,
+    connection: { ...initialState.connection, status },
+    discovery: { ...initialState.discovery, status: "ready" },
+    bots: [otto],
+    tasksByBot: { otto: tasks },
+  });
+  const asking: Task = { ...TASK, status: "waiting", waitingFor: "question", waitingSince: 50 };
+
+  it("the bot's row and the task's row say it waits for you, as the desktop's do", () => {
+    const row = homeModel(state([asking]), {}, 100).rows[0]!;
+    expect(row).toMatchObject({
+      preview: "Waiting for you: a question",
+      state: "waiting",
+    });
+    expect(row.spoken).toBe(`Otto, waiting for you, 1 task, ${row.time}`);
+    const [task] = taskRows([asking], {}, 100);
+    expect([task!.state, task!.spoken]).toEqual(["waiting", `Saturday, needs you, ${task!.time}`]);
+  });
+
+  it("not while the connection is down, nor for an approval this phone shows no card for", () => {
+    const offline = homeModel(state([asking], "disconnected"), {}, 100).rows[0]!;
+    expect(offline.state).toBeNull();
+    expect(offline.preview).not.toMatch(/waiting for you/i);
+    expect(taskRows([asking], {}, 100, false)[0]!.state).toBeNull();
+    const approval = { ...asking, waitingFor: "approval" as const };
+    expect(homeModel(state([approval]), {}, 100).rows[0]!.preview).not.toMatch(/waiting for you/i);
+  });
+});
+
+describe("the chat's running line while a question waits (F-292)", () => {
+  it("says Waiting for you in the warning colour for a question; an approval this phone doesn't show isn't said to wait for you", () => {
+    const waiting = run("waiting", {
+      pendingCards: [{ kind: "question", id: "ask_1", since: 10 }],
+    });
+    const asked = transcript({ runs: [waiting], questions: [card()] });
+    expect(runningWords(TASK, asked, "Otto", LINK)).toEqual({
+      text: "Waiting for you",
+      name: "Otto",
+      tone: "live",
+      warn: true,
+      state: "waiting",
+      badge: "waiting",
+      shimmer: false,
+      callId: null,
+    });
+    const approving = transcript({
+      runs: [run("waiting", { pendingCards: [{ kind: "approval", id: "ap-1", since: 10 }] })],
+    });
+    const line = runningWords(TASK, approving, "Otto", LINK);
+    expect(line?.text).not.toBe("Waiting for you");
+    expect(line?.warn).toBeUndefined();
+  });
+});

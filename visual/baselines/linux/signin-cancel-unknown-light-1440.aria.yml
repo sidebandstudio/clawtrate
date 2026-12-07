@@ -30,14 +30,15 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"
@@ -112,20 +113,21 @@
     - heading "Sign in to xAI" [level=2]
     - button "Close"
   - paragraph: Clawtrate couldn't tell whether the gateway cancelled the sign-in (The gateway did not answer the cancel within 60 seconds.). It is reading the gateway's accounts again. Cancel again, or wait for the sign-in to end.
+  - text: xAI Open a page and enter a code
   - list:
     - listitem:
-      - paragraph: Open xAI's sign-in page.
-      - link "Open xAI's page":
+      - paragraph: Open xAI's sign-in page
+      - link "Open browser":
         - /url: https://sign-in.example/device
+      - button "Copy the sign-in link"
+      - button "Cancel"
       - paragraph: sign-in.example
     - listitem:
-      - paragraph: Enter this code there, and approve.
+      - paragraph: Enter this code there and approve
       - group "Code QK4F 7PZD":
         - code: QK4F-7PZD
         - button "Copy code"
   - status: Waiting for xAI. The code works for 15 minutes.
   - paragraph: Keep this open until it finishes. Closing Clawtrate or losing the connection to the gateway ends the sign-in.
-  - contentinfo:
-    - button "Cancel"
   - status
 - status

@@ -136,8 +136,9 @@ const botRow = (page: Page, name: string) =>
 async function setShown(page: Page, on: boolean): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
-  const toggle = settings.getByRole("switch", { name: "Show the gateway's own bot" });
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: "Other chats", exact: true }).click();
+  const toggle = settings.getByRole("switch", { name: "The gateway's own bot" });
   if ((await toggle.getAttribute("aria-checked")) !== String(on)) await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", String(on));
   await page.keyboard.press("Escape");
@@ -391,8 +392,10 @@ test("F-562: the gateway's own bot shows when it is the only bot, and leaves onc
     await expect(botRow(page, "Wren")).toBeVisible({ timeout: 30_000 });
     await expect(botRow(page, own.name)).toHaveCount(0);
     await expect(rail(page).getByTestId("bot")).toHaveCount(1);
-    // A bot just made has no tasks yet: its empty conversation names it.
-    await expect(page.getByTestId("transcript")).toContainText(`Conversations with ${name}`);
+    // A bot just made has no tasks yet: its main conversation opens, empty, and names it.
+    await expect(page.getByTestId("transcript")).toContainText(
+      `Ask ${name} anything, or to put work in a task.`,
+    );
     await expect(rail(page).getByTestId("primary-star")).toHaveCount(0);
   } finally {
     await admin.close();

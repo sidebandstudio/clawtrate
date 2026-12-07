@@ -7,11 +7,14 @@
 import type { SentAttachment } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { Image, Modal, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
+import { NameValueRow } from "./NameValueRow.tsx";
 import { useRuntime } from "../runtime.ts";
+import { useHeldPress, useHeldText } from "./MessageActions.tsx";
 import {
   drawsAsPicture,
   fileSize,
+  pictureLogLine,
   pictureRatio,
   SENT_PICTURE_LINES,
   sentPictureAlt,
@@ -24,7 +27,7 @@ import { CloseIcon, FileIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 /** A picture's frame, the desktop's: 70% of the row and at most 280 points wide, in its proportions. */
-const frame = (c: Theme["c"], ratio: number): ViewStyle => ({
+export const pictureFrame = (c: Theme["c"], ratio: number): ViewStyle => ({
   width: "70%",
   maxWidth: 280,
   minHeight: 72,
@@ -49,6 +52,7 @@ function FileLine({
   onRetry?: (() => void) | undefined;
 }) {
   const { c } = useTheme();
+  const held = useHeldText();
   const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
   return (
     <View
@@ -66,21 +70,17 @@ function FileLine({
       <View
         testID={testID}
         accessible
+        {...held}
         accessibilityLabel={[[file.fileName, size].filter(Boolean).join(", "), line]
           .filter(Boolean)
           .join(". ")}
         style={{ gap: 2 }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <FileIcon color={c["text-muted"]} />
-          <Txt size={S["text-sm"]} style={{ flexShrink: 1 }}>
-            {file.fileName}
-          </Txt>
-          {size !== "" && (
-            <Txt size={S["text-sm"]} color="text-muted">
-              {size}
-            </Txt>
-          )}
+          <View style={{ flexGrow: 1, flexShrink: 1 }}>
+            <NameValueRow label={file.fileName} labelProps={{ size: S["text-sm"] }} value={size} />
+          </View>
         </View>
         {line !== null && (
           <Txt size={S["text-sm"]} color="text-muted">
@@ -101,7 +101,7 @@ function FileLine({
 }
 
 /** A picture over the whole app, at its own size and never larger; Close or the backdrop closes it. */
-function PictureViewer({
+export function PictureViewer({
   uri,
   alt,
   size,
@@ -113,27 +113,16 @@ function PictureViewer({
   onClose: () => void;
 }) {
   const { c } = useTheme();
-  const inset = useSafeAreaInsets();
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View
-        accessibilityViewIsModal
-        testID="picture-viewer"
-        style={{
-          flex: 1,
-          paddingTop: inset.top,
-          paddingBottom: inset.bottom,
-          paddingLeft: inset.left,
-          paddingRight: inset.right,
-        }}
-      >
+      <ScreenFrame accessibilityViewIsModal testID="picture-viewer">
         <Pressable
           accessible={false}
-          onPress={onClose}
+          onPress={() => onClose()}
           style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, opacity: 0.96 }]}
         />
         {/* Close at the top, inside the safe area: the system's bar takes taps above it. */}
-        <View
+        <ClockRow
           pointerEvents="box-none"
           style={{ alignItems: "flex-end", paddingTop: 12, paddingHorizontal: 16 }}
         >
@@ -141,7 +130,7 @@ function PictureViewer({
             testID="picture-viewer-close"
             accessibilityRole="button"
             accessibilityLabel="Close"
-            onPress={onClose}
+            onPress={() => onClose()}
             style={({ pressed }) => ({
               flexDirection: "row",
               alignItems: "center",
@@ -151,13 +140,13 @@ function PictureViewer({
               borderRadius: 999,
               borderWidth: 1,
               borderColor: c.border,
-              backgroundColor: pressed ? c["bg-selected"] : c.bg,
+              backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
             })}
           >
             <CloseIcon color={c.text} />
             <Txt size={S["text-sm"]}>Close</Txt>
           </Pressable>
-        </View>
+        </ClockRow>
         <View
           pointerEvents="box-none"
           style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16 }}
@@ -175,7 +164,7 @@ function PictureViewer({
             }}
           />
         </View>
-      </View>
+      </ScreenFrame>
     </Modal>
   );
 }
@@ -199,6 +188,11 @@ function SentPicture({
   const [shown, setShown] = useState<SentPictureShown>(
     messageKey ? { status: "loading" } : { status: "cannot-load" },
   );
+  // Why it didn't load goes to the app's log, by its fixed reason: the line on screen says only
+  // that it didn't.
+  useEffect(() => {
+    if (shown.status === "failed") console.error(pictureLogLine(shown));
+  }, [shown]);
   const [attempt, setAttempt] = useState(0);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const [open, setOpen] = useState(false);
@@ -220,14 +214,18 @@ function SentPicture({
   }, [send, client, taskKey, messageKey, index, onScreen, attempt]);
 
   const alt = sentPictureAlt(file);
+  // In a message that can be held: its actions for VoiceOver, and the hold over its own press.
+  const held = useHeldText();
+  const press = useHeldPress();
   if (shown.status === "loading")
     return (
       <View
         testID="sent-picture"
         accessible
+        {...held}
         accessibilityLabel={`Loading ${alt}`}
         accessibilityState={{ busy: true }}
-        style={frame(c, 4 / 3)}
+        style={pictureFrame(c, 4 / 3)}
       />
     );
   if (shown.status === "shown")
@@ -238,8 +236,10 @@ function SentPicture({
           accessibilityRole="imagebutton"
           accessibilityLabel={alt}
           accessibilityHint="Opens it larger"
+          {...held}
+          {...press}
           onPress={() => setOpen(true)}
-          style={frame(c, size ? pictureRatio(size.width, size.height) : 4 / 3)}
+          style={pictureFrame(c, size ? pictureRatio(size.width, size.height) : 4 / 3)}
         >
           <Image
             source={{ uri: shown.uri }}
@@ -248,7 +248,7 @@ function SentPicture({
             onLoad={({ nativeEvent }) =>
               setSize({ width: nativeEvent.source.width, height: nativeEvent.source.height })
             }
-            onError={() => setShown({ status: "failed" })}
+            onError={() => setShown({ status: "failed", reason: "not-drawn" })}
           />
         </Pressable>
         {open && (

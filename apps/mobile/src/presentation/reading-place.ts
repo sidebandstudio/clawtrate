@@ -1,6 +1,8 @@
 // Where the reader is in a chat, kept while the chat changes width: folding or
 // unfolding iPhone Duo, or turning its inner display, rewraps every message,
-// so the same scroll offset no longer shows the same words. The place is the
+// so the same scroll offset no longer shows the same words. So does a note that
+// comes or goes above the messages at the same width: the chat's note that a
+// reload failed moves every row below it. The place is the
 // row at the top of the view and how far into it the view starts; after the
 // rows move, the view goes back to that row and that share of it. Pure, so the
 // unit tests cover it. So does when the return ends: once the content has
@@ -62,6 +64,11 @@ export type ReturnEvent =
       following: boolean;
       place: ReadingPlace | null;
     }
+  /**
+   * Something above the rows came, went or changed at the chat's width, `width` (the chat's
+   * note that a reload failed): every row moves, as when the width changes.
+   */
+  | { kind: "moved-above"; width: number; following: boolean; place: ReadingPlace | null }
   /** The content was laid out `width` points wide. */
   | { kind: "content-laid-out"; width: number }
   /** The frame after both layouts: the rows have reported where they moved. */
@@ -73,10 +80,10 @@ const sameWidth = (a: number, b: number) => Math.abs(a - b) < 0.5;
 
 /**
  * A new width starts a return to the reader's place, unless the reader follows
- * the end or has no place yet. The return ends once both the chat and its
- * content have been laid out at that width, whichever comes first, and their
- * rows have reported; or when the reader scrolls. A later change at the same
- * width leaves the view alone.
+ * the end or has no place yet, and so does a change above the rows at the same
+ * width. The return ends once both the chat and its content have been laid out
+ * at that width, whichever comes first, and their rows have reported; or when
+ * the reader scrolls. A later change at the same width leaves the view alone.
  */
 export function nextReturning(state: Returning, event: ReturnEvent): Returning {
   switch (event.kind) {
@@ -84,6 +91,11 @@ export function nextReturning(state: Returning, event: ReturnEvent): Returning {
       if (event.from === 0 || sameWidth(event.from, event.to)) return state;
       if (event.following || event.place === null) return null;
       return { width: event.to, contentLaidOut: sameWidth(event.contentWidth, event.to) };
+    case "moved-above":
+      // Before its first layout the chat has no width to lay the content out at.
+      if (event.width === 0 || event.following || event.place === null) return state;
+      // The content is laid out again with the change: the return waits for that.
+      return { width: event.width, contentLaidOut: false };
     case "content-laid-out":
       if (state === null || state.contentLaidOut || !sameWidth(event.width, state.width))
         return state;
@@ -106,8 +118,11 @@ export function returnOffset(
   place: ReadingPlace | null,
   rows: readonly RowBox[],
   maxScroll: number,
+  coveredTop = 0,
 ): number | null {
-  return state === null || place === null ? null : offsetFor(place, rows, maxScroll);
+  if (state === null || place === null) return null;
+  const visible = offsetFor(place, rows, maxScroll + coveredTop);
+  return visible === null ? null : Math.max(0, visible - coveredTop);
 }
 
 /**
@@ -121,6 +136,23 @@ export function keptPlace(
   place: ReadingPlace | null,
   rows: readonly RowBox[],
   scrollY: number,
+  coveredTop = 0,
 ): ReadingPlace | null {
-  return state !== null ? place : readingPlace(rows, scrollY);
+  return state !== null ? place : readingPlace(rows, scrollY > 0 ? scrollY + coveredTop : scrollY);
+}
+
+/**
+ * The smallest scroll that shows a row whole between the band over the top of the view and its
+ * foot, `gap` clear of each (search.md §9: a message opened from Search). A row already in view
+ * stays put; one taller than the room left shows from its top.
+ */
+export function revealOffset(
+  row: { y: number; height: number },
+  at: { scrollY: number; view: number; content: number; band: number; gap: number },
+): number {
+  const { scrollY, view, content, band, gap } = at;
+  const top = row.y - band - gap;
+  const bottom = row.y + row.height + gap - view;
+  const y = top < scrollY ? top : bottom > scrollY ? Math.min(bottom, top) : scrollY;
+  return Math.max(0, Math.min(Math.max(0, content - view), y));
 }

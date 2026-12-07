@@ -25,14 +25,15 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Hide work panel" [pressed]
@@ -102,8 +103,10 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
+  - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
     - tab "Details"
@@ -113,26 +116,17 @@
   - tabpanel "Settings":
     - button "Back to settings"
     - heading "Otto's memory" [level=3]
-    - region "Access":
-      - text: Read-only. Changing Otto's memory needs admin access.
-      - button "Request admin access"
-    - paragraph: Root memory and About you can load into new private tasks within the gateway's prompt limits. Tasks already open may keep their earlier copy. Routines, helpers, group and channel tasks can have different memory, and your own profile can take precedence over About you.
-    - heading "Root memory" [level=4]
-    - list:
-      - listitem:
-        - paragraph: Run the checks before opening a pull request.
-        - text: MEMORY.md · Otto only Revision 1c7e9a4, changed Nov 16, 5:40 PM. Who saved this revision isn't recorded. Loads into Otto's new private tasks, within the conditions above. Search for this revision is unconfirmed.
-      - listitem:
-        - paragraph: Keep meeting notes in Markdown.
-        - text: MEMORY.md · Otto only Revision 1c7e9a4, changed Nov 16, 5:40 PM. Who saved this revision isn't recorded. Loads into Otto's new private tasks, within the conditions above. Search for this revision is unconfirmed.
-    - heading "About you" [level=4]
+    - button "About Otto's memory"
+    - heading "What Otto knows about you" [level=4]
     - list:
       - listitem:
         - paragraph: Prefers weekly summaries on Friday.
-        - text: USER.md · Otto only Revision 2c7e9a4, changed Nov 16, 5:40 PM. Who saved this revision isn't recorded. Loads into Otto's new private tasks, within the conditions above. Search for this revision is unconfirmed.
-    - heading "Notes" [level=4]
-    - paragraph: Notes are stored separately and don't load into new tasks. Search can lag behind stored changes.
-    - paragraph: Notes are read-only here until the memory plugin's security review is recorded.
-    - button "memory/meeting-notes.md"
+    - heading "What Otto remembers" [level=4]
+    - list:
+      - listitem:
+        - paragraph: Run the checks before opening a pull request.
+      - listitem:
+        - paragraph: Keep meeting notes in Markdown.
+    - button "Saved Nov 16, 5:40 PM"
   - status
 - status

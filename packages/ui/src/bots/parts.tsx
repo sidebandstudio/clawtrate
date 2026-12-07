@@ -2,7 +2,13 @@
 // results, the waiting line, commands and codes with their copy buttons, the
 // model and effort selects, the access bar for admin, and the announcer.
 
-import type { ConnectionState, HostInfo } from "@clawtrate/core";
+import {
+  MAX_BOT_JOB_CHARS,
+  NEEDS_A_JOB,
+  type ConnectionState,
+  type HostInfo,
+} from "@clawtrate/core";
+import { JOB_EXAMPLE, JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useCommand } from "../bridge.tsx";
 import { copyText } from "../clipboard.ts";
@@ -17,6 +23,27 @@ import {
   WarnIcon,
 } from "../icons.tsx";
 import { CopyValue } from "../AccessBar.tsx";
+
+/**
+ * A state that can be well or unwell (rule 12): a dot and words, at a row's right end. The dot
+ * takes the state's tone; amber only where something needs the person (rule 13).
+ */
+export function StateDot({
+  tone,
+  word,
+  testId,
+}: {
+  tone: "ok" | "warn" | "danger" | null;
+  word: string;
+  testId?: string;
+}) {
+  return (
+    <span className="settings-card-state" data-testid={testId}>
+      <span className="settings-card-dot" data-tone={tone ?? undefined} aria-hidden="true" />
+      {word}
+    </span>
+  );
+}
 
 /** A sentence on a soft fill: neutral, something to act on, or a failure. */
 export function Note({
@@ -195,6 +222,8 @@ export function Select({
   onChoose,
   disabled,
   testId,
+  labelShown = true,
+  none,
 }: {
   label: string;
   value: string;
@@ -206,6 +235,10 @@ export function Select({
   onChoose: (value: string) => void;
   disabled?: boolean;
   testId?: string;
+  /** False where a heading above already says it: the label is then only the select's name. */
+  labelShown?: boolean;
+  /** What the select shows when its value is none of its choices; else the value itself. */
+  none?: string;
 }) {
   // Where the menu opens: the select's own box, taken when it opens.
   const [anchor, setAnchor] = useState<{ rect: DOMRect; element: HTMLButtonElement } | null>(null);
@@ -311,6 +344,7 @@ export function Select({
     );
   const shown =
     [...choices, ...(section?.choices ?? [])].find((choice) => choice.value === value)?.label ??
+    none ??
     value;
   const rect = anchor?.rect ?? null;
   // The menu stays inside the dialog it opens in (or the window): under the select when it fits,
@@ -337,6 +371,7 @@ export function Select({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${label}: ${shown}`}
+        data-label={labelShown ? undefined : "hidden"}
         disabled={unavailable}
         data-testid={testId}
         onClick={(event) => (open ? setAnchor(null) : openFrom(event.currentTarget))}
@@ -347,7 +382,7 @@ export function Select({
           }
         }}
       >
-        <small>{label}</small>
+        {labelShown && <small>{label}</small>}
         <span>{shown}</span>
         <ChevronIcon />
       </button>
@@ -375,11 +410,14 @@ export function Select({
 }
 
 /** One polite live region and a way to speak into it. */
-export function useAnnouncer(): [ReactNode, (text: string) => void] {
+export function useAnnouncer(): [ReactNode, (text: string, still?: () => boolean) => void] {
   const [text, setText] = useState("");
-  const announce = useCallback((next: string) => {
+  // `still` says whether the words still apply when the frame comes.
+  const announce = useCallback((next: string, still?: () => boolean) => {
     setText("");
-    requestAnimationFrame(() => setText(next));
+    requestAnimationFrame(() => {
+      if (still?.() ?? true) setText(next);
+    });
   }, []);
   const node = (
     <p className="visually-hidden" role="status" aria-live="polite" data-testid="b-announcer">
@@ -573,5 +611,48 @@ export function GrantedBar() {
         </span>
       </div>
     </section>
+  );
+}
+
+/**
+ * "What is it for?" (#1444), as New bot asks it: a bot's job, required. Duplicate and Import a bot
+ * show it filled with the job read, or empty, and say that it's needed while it's empty.
+ */
+export function JobField({
+  value,
+  onChange,
+  disabled,
+  testId,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  testId: string;
+}) {
+  const id = useId();
+  const empty = !jobGiven(value);
+  return (
+    <>
+      <label className="b-field">
+        <span>{JOB_PROMPT}</span>
+        <textarea
+          className="input b-job"
+          rows={2}
+          maxLength={MAX_BOT_JOB_CHARS}
+          placeholder={JOB_EXAMPLE}
+          value={value}
+          disabled={disabled}
+          data-testid={testId}
+          aria-invalid={empty || undefined}
+          aria-describedby={empty ? `${id}-error` : undefined}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </label>
+      {empty && (
+        <p className="b-field-error" id={`${id}-error`}>
+          {NEEDS_A_JOB}
+        </p>
+      )}
+    </>
   );
 }

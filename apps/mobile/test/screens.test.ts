@@ -6,6 +6,8 @@ import {
   foldLineOf,
   initialState,
   lineOf,
+  mapSessionRow,
+  MAX_TEXT_BLOCK_CHARS,
   type Bot,
   type ClawtrateState,
   type Task,
@@ -15,8 +17,22 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { addressAttemptInProgress, addressSubmission } from "../src/address.ts";
-import { homeModel, taskRows } from "../src/lists.ts";
-import { back, connectView, current, HOME, inShell, keptMismatch } from "../src/navigation.ts";
+import { homeModel, keptAfterOpening, taskRows } from "../src/lists.ts";
+import { createConversationRows } from "../src/presentation/conversation-list.ts";
+import {
+  back,
+  backFromTaskList,
+  connectView,
+  conversationRoute,
+  current,
+  HOME,
+  inShell,
+  keptMismatch,
+  mainRoute,
+  type Route,
+} from "../src/navigation.ts";
+import { pairingLede, setupSteps } from "../src/presentation/connect-words.ts";
+import { stripFor, stripText } from "../src/presentation/strip.ts";
 import { gatewayActions, gatewayState, pairingNote } from "../src/presentation/gateway-state.ts";
 import { chatRows, runningWords } from "../src/transcript.ts";
 
@@ -66,6 +82,26 @@ describe("submitting the iPhone gateway address", () => {
 });
 
 describe("iPhone gateway settings", () => {
+  it("F-526: reconnect lines use the name and pairing keeps the safe address beside it", () => {
+    const connection = {
+      ...initialState.connection,
+      gatewayName: "Print studio",
+      gatewayUrl: "wss://studio.example.test/work/?ticket=hidden",
+      status: "reconnecting" as const,
+    };
+    const gateway = "Print studio (wss://studio.example.test/work)";
+    expect(setupSteps(connection, false)[0]?.label).toBe(`Connecting to ${gateway}`);
+    expect(pairingLede(connection.gatewayUrl, true, connection.gatewayName)).toContain(
+      `${gateway} requires approval`,
+    );
+    const retry = stripFor({ ...initialState, connection }, "dropped", null)!;
+    expect(stripText(retry, 4)).toBe("Reconnecting to Print studio in 4s");
+    expect(
+      stripFor({ ...initialState, connection: { ...connection, status: "error" } }, "dropped", null)
+        ?.text,
+    ).toBe("Can't reach Print studio");
+  });
+
   it("shows a saved pairing only when the connection has confirmed one", () => {
     const closed = {
       ...initialState.connection,
@@ -124,6 +160,56 @@ function state(extra: Partial<ClawtrateState> = {}): ClawtrateState {
     ...extra,
   };
 }
+
+it("F-667: each bot's main row opens it directly and its other tasks keep their own previews", () => {
+  const pipTask = task("agent:pip:trip", NOW - 60_000, { preview: "The train leaves at nine." });
+  const ottoMain = task("agent:otto:main", NOW - 3_600_000, {
+    isMain: true,
+    preview: "Ready in the main chat.",
+  });
+  const ottoTask = task(KEY, NOW, { preview: "Cleared the cache." });
+  const s = state({
+    bots: [bot("otto"), bot("pip")],
+    tasksByBot: { otto: [ottoMain, ottoTask], pip: [pipTask] },
+  });
+  const rowsFor = createConversationRows();
+  const rows = rowsFor(s, s.bots, {}, NOW, pipTask.key);
+  expect(rows.map(({ key, nested, selected }) => ({ key, nested, selected }))).toEqual([
+    { key: ottoMain.key, nested: false, selected: false },
+    { key: ottoTask.key, nested: true, selected: false },
+    { key: "agent:pip:main", nested: false, selected: false },
+    { key: pipTask.key, nested: true, selected: true },
+  ]);
+  expect(rows[0]).toMatchObject({ preview: "Ready in the main chat." });
+  expect(rows[0]!.time).not.toBe(rows[1]!.time);
+  expect(rows[2]).toMatchObject({ preview: null, time: "" });
+  expect(rows[3]).toMatchObject({
+    title: "trip",
+    preview: "The train leaves at nine.",
+    time: expect.any(String),
+  });
+  expect(rows[3]!.time).not.toBe("");
+  expect(rowsFor({ ...s }, s.bots, {}, NOW, pipTask.key)).toBe(rows);
+  const next = rowsFor(s, s.bots, {}, NOW, ottoTask.key);
+  expect(next[0]).toBe(rows[0]);
+  expect(next[2]).toBe(rows[2]);
+  expect(next[1]).not.toBe(rows[1]);
+  expect(next[3]).not.toBe(rows[3]);
+});
+
+it("F-667: Back after folding leaves the Tasks screen and reaches Home", () => {
+  const s = state({ bots: [bot("otto")], tasksByBot: { otto: [task(KEY, NOW)] } });
+  const chat = conversationRoute(s, { botId: "otto", key: KEY });
+  const openedFromChat: Route = { name: "bot", botId: "otto", returnTo: chat };
+
+  const returned = backFromTaskList(s, openedFromChat, "otto", false);
+  expect(returned).toBe(chat);
+  const tasks = back(returned);
+  expect(tasks).toEqual({ name: "bot", botId: "otto" });
+  const main = backFromTaskList(s, tasks, "otto", false);
+  expect(main).toEqual(mainRoute(s, "otto"));
+  expect(back(main)).toBe(HOME);
+});
 
 describe("the iPhone app's screens", () => {
   it("F-003: opens Home as soon as the bots have loaded, before their tasks, and shows the steps until then", () => {
@@ -244,16 +330,70 @@ describe("the iPhone app's screens", () => {
     expect(model.rows.map((row) => row.bot.id)).toEqual(["otto", "clawtrate-main-bot"]);
     const [otto, juniper] = model.rows;
     expect(otto).toMatchObject({ time: "now", state: "working", unread: true, preview: "disk" });
-    expect(otto!.spoken).toBe("Otto, working, 2 tasks, unread");
+    expect(otto!.spoken).toBe("Otto, working, 2 tasks, unread, now");
     expect(juniper).toMatchObject({
       label: "research",
       primary: false,
       preview: "A summary of the week",
       unread: false,
     });
-    expect(juniper!.spoken).toBe("Juniper, 1 task, research");
+    expect(juniper!.spoken).toBe(`Juniper, 1 task, research, ${juniper!.time}`);
     // Read on this device, the dot goes.
     expect(homeModel(s, { "agent:otto:old": NOW - 86_400_000 }, NOW).rows[0]!.unread).toBe(false);
+  });
+
+  it("F-017: Home takes the line and time from the same latest interaction, while bot order still follows activity", () => {
+    const yesterday = NOW - 86_400_000;
+    const older = { key: "agent:otto:older", lastMessagePreview: "Earlier answer", updatedAt: NOW };
+    const latest = {
+      key: "agent:otto:latest",
+      lastMessagePreview: "The **latest** answer",
+      lastInteractionAt: yesterday,
+      updatedAt: NOW - 60_000,
+    };
+    const rows = (otto: Task[]) =>
+      homeModel(
+        state({
+          bots: [bot("pip"), bot("otto")],
+          tasksByBot: { otto, pip: [task("agent:pip:main", NOW - 30_000)] },
+        }),
+        {},
+        NOW,
+      ).rows;
+    const wanted = mapSessionRow(latest)!;
+    const renamed = mapSessionRow({ ...older, lastInteractionAt: yesterday - 60_000 })!;
+    for (const tasks of [
+      [renamed, wanted],
+      [wanted, renamed],
+    ]) {
+      const home = rows(tasks);
+      expect(home.map((row) => row.bot.id)).toEqual(["otto", "pip"]);
+      expect(home[0]).toMatchObject({
+        name: "Otto",
+        preview: "The latest answer",
+        time: "Yesterday",
+      });
+    }
+  });
+
+  it("F-017: Home falls back to a task's recorded activity and leaves an unknown time blank", () => {
+    const yesterday = NOW - 86_400_000;
+    const row = (tasks: Task[]) =>
+      homeModel(state({ bots: [bot("otto")], tasksByBot: { otto: tasks } }), {}, NOW).rows[0]!;
+    const saved = task("agent:otto:saved", yesterday);
+    const unknown = task("agent:otto:unknown", null);
+    expect(row([unknown, saved])).toMatchObject({ preview: "saved", time: "Yesterday" });
+    expect(row([unknown])).toMatchObject({ preview: "unknown", time: "" });
+    for (const lastInteractionAt of [null, "bad", NaN, Infinity, -1, Number.MAX_VALUE]) {
+      const legacy = mapSessionRow({
+        key: saved.key,
+        label: "Earlier reply",
+        lastInteractionAt,
+        lastActivityAt: yesterday,
+      })!;
+      expect(row([unknown, legacy])).toMatchObject({ preview: "Earlier reply", time: "Yesterday" });
+    }
+    expect(row([task(unknown.key, NaN)])).toMatchObject({ time: "" });
   });
 
   it("F-562: leaves the gateway's own bot and its tasks off Home while another bot exists, unless it is waiting, kept open or shown by the switch; alone, it is listed with the star", () => {
@@ -285,7 +425,42 @@ describe("the iPhone app's screens", () => {
     const alone = homeModel(state({ bots: [own], tasksByBot: { main: [ownTask] } }), {}, NOW);
     expect(alone.rows).toHaveLength(1);
     expect(alone.rows[0]).toMatchObject({ primary: true });
-    expect(alone.rows[0]!.spoken).toBe("Main, 1 task, primary bot");
+    expect(alone.rows[0]!.spoken).toBe(`Main, 1 task, primary bot, ${alone.rows[0]!.time}`);
+  });
+
+  it("F-562: turning the switch off takes the gateway's own bot off Home after the person opened it; one opened while it waited stays until another bot is opened, as on the desktop", () => {
+    const own = bot("main", { isDefault: true });
+    const juniper = bot("clawtrate-main-bot", { name: "Juniper" });
+    const ownTask = task("agent:main:main", NOW - 60_000);
+    const off = state({
+      bots: [own, juniper],
+      tasksByBot: {
+        main: [ownTask],
+        "clawtrate-main-bot": [task("agent:clawtrate-main-bot:a", NOW - 120_000)],
+      },
+    });
+    const on = { ...off, showGatewayBot: true };
+    const ids = (s: ClawtrateState, kept: string | null) =>
+      homeModel(s, {}, NOW, kept).rows.map((row) => row.bot.id);
+
+    // Opened while the switch lists it, then the switch turned off: it leaves Home.
+    const opened = keptAfterOpening(on, null, "main");
+    expect(ids(on, opened)).toEqual(["main", "clawtrate-main-bot"]);
+    expect(ids(off, opened)).toEqual(["clawtrate-main-bot"]);
+    // Waiting on the person, or the only bot, it stays listed with the switch off.
+    const waiting = { ...ownTask, status: "waiting" as const, waitingFor: "approval" as const };
+    const waits = { ...off, tasksByBot: { ...off.tasksByBot, main: [waiting] } };
+    expect(ids(waits, opened)).toEqual(["main", "clawtrate-main-bot"]);
+    expect(ids({ ...off, bots: [own] }, opened)).toEqual(["main"]);
+
+    // Opened while it waited with the switch off: kept after the wait ends, through the switch
+    // going on and off and through opening it again, until another bot is opened.
+    const kept = keptAfterOpening(waits, null, "main");
+    expect(ids(off, kept)).toEqual(["main", "clawtrate-main-bot"]);
+    expect(ids(off, keptAfterOpening(on, kept, "main"))).toEqual(["main", "clawtrate-main-bot"]);
+    expect(ids(off, keptAfterOpening(off, kept, "clawtrate-main-bot"))).toEqual([
+      "clawtrate-main-bot",
+    ]);
   });
 
   it("gives each task row its title, time and one mark, newest first as the engine orders them", () => {
@@ -303,8 +478,8 @@ describe("the iPhone app's screens", () => {
       ["old", "Nov 9", null, true],
       ["none", "", null, false],
     ]);
-    expect(rows[0]!.spoken).toBe("disk, working");
-    expect(rows[1]!.spoken).toBe("old, unread");
+    expect(rows[0]!.spoken).toBe("disk, working, now");
+    expect(rows[1]!.spoken).toBe("old, unread, Nov 9");
   });
 
   it("does not use a live Home state or relative time for an offline cached run", () => {
@@ -318,7 +493,11 @@ describe("the iPhone app's screens", () => {
     expect(row.spoken).not.toMatch(/, working,/i);
     expect(row.time).not.toBe("now");
     const [cached] = taskRows(offline.tasksByBot.otto!, {}, NOW, false);
-    expect([cached!.state, cached!.time, cached!.spoken]).toEqual([null, "9:29 AM", "disk"]);
+    expect([cached!.state, cached!.time, cached!.spoken]).toEqual([
+      null,
+      "9:29 AM",
+      "disk, 9:29 AM",
+    ]);
   });
 
   it("does not tell this read-only reader to approve work on Home or in a task row", () => {
@@ -327,7 +506,6 @@ describe("the iPhone app's screens", () => {
     const row = homeModel(state({ bots: [otto], tasksByBot: { otto: [waiting] } }), {}, NOW)
       .rows[0]!;
     expect(`${row.preview} ${row.spoken}`).not.toMatch(/for you|approve a command|needs you/i);
-    expect(row.waiting).toBe(false);
     expect(taskRows([waiting], {}, NOW)[0]!.spoken).not.toMatch(/needs you/i);
   });
 
@@ -471,7 +649,12 @@ describe("the iPhone chat's rows", () => {
       kind: "running",
       id: "running",
       text: "The gateway reports a run for Otto.",
+      name: "Otto",
       tone: "live",
+      state: "working",
+      badge: null,
+      shimmer: true,
+      callId: null,
     });
     const done = chatRows(
       task("agent:otto:disk", at, { status: "done" }),
@@ -485,22 +668,33 @@ describe("the iPhone chat's rows", () => {
 
   it("never says a cached task is working while the connection is lost or closed, and says which", () => {
     const cached = task("agent:otto:disk", at, { status: "running" });
+    // Blocked, as the desktop's line is while the connection is lost, and still.
+    const lastSeen = {
+      name: "Otto",
+      state: "blocked",
+      badge: "blocked",
+      shimmer: false,
+      callId: null,
+    };
     expect(
       runningWords(cached, transcript([]), "Otto", { connected: false, closed: false }),
     ).toEqual({
       text: "Reconnecting. Last seen working",
       tone: "lost",
+      ...lastSeen,
     });
     expect(
       runningWords(cached, transcript([]), "Otto", { connected: false, closed: true }),
     ).toEqual({
       text: "Disconnected. Last seen working",
       tone: "off",
+      ...lastSeen,
     });
     // A task opened while offline has no transcript: the gateway's row says what was last seen.
     expect(runningWords(cached, undefined, "Otto", { connected: false, closed: true })).toEqual({
       text: "Disconnected. Last seen working",
       tone: "off",
+      ...lastSeen,
     });
     // With a run loaded, the status line's words, closed or dropped.
     const live = {
@@ -525,12 +719,22 @@ describe("the iPhone chat's rows", () => {
       LIVE,
     );
     expect(rows.slice(-2)).toEqual([
-      { kind: "bot", id: "live:run-1", text: "Half a reply" },
-      { kind: "running", id: "running", text: "Writing", tone: "live" },
+      { kind: "bot", id: "live:run-1", text: "Half a reply", streaming: true },
+      {
+        kind: "running",
+        id: "running",
+        text: "Writing",
+        name: "Otto",
+        tone: "live",
+        state: "thinking",
+        badge: null,
+        shimmer: true,
+        callId: null,
+      },
     ]);
   });
 
-  it("keeps cut live text and its shortening note when history is unavailable offline", () => {
+  it("keeps cut live text and its cut mark when history is unavailable offline", () => {
     const run = {
       ...newRun("run-1", { state: "running", origin: "local", bound: true }, 1),
       text: "Part of a reply",
@@ -543,14 +747,13 @@ describe("the iPhone chat's rows", () => {
       NOW,
       { connected: false, closed: false },
     );
-    expect(rows.slice(0, 2)).toEqual([
-      { kind: "bot", id: "live:run-1", text: "Part of a reply" },
-      {
-        kind: "note",
-        id: "shortened:live:run-1",
-        text: "Shortened here. Some of this message is missing from this view.",
-      },
-    ]);
+    expect(rows[0]).toEqual({
+      kind: "bot",
+      id: "live:run-1",
+      text: "Part of a reply",
+      cut: "local",
+    });
+    expect(rows.some((row) => row.kind === "note")).toBe(false);
   });
 
   it("says a message is shortened when the engine cut it or the gateway truncated it, and that earlier messages are not loaded", () => {
@@ -559,7 +762,12 @@ describe("the iPhone chat's rows", () => {
       role: "assistant",
       timestamp: at,
       model: null,
-      blocks: [{ kind: "text", text: `${"word ".repeat(500)}Last sentence.` }],
+      blocks: [
+        {
+          kind: "text",
+          text: `${"word ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 5) + 1)}Last sentence.`,
+        },
+      ],
     };
     const bounded = enforceState({
       ...initialState,
@@ -571,10 +779,8 @@ describe("the iPhone chat's rows", () => {
       id: "earlier",
       text: "Only part of this task's history is loaded here, so earlier messages may be missing.",
     });
-    const shortened = rows.find((row) => row.kind === "note" && row.id === "shortened:a2");
-    expect(shortened?.kind === "note" ? shortened.text : undefined).toBe(
-      "Shortened here. Some of this message is missing from this view.",
-    );
+    expect(rows.find((row) => row.kind === "bot")).toMatchObject({ cut: "local" });
+    expect(rows.filter((row) => row.kind === "note")).toHaveLength(1);
     const truncated = chatRows(
       task(KEY, at),
       transcript([{ ...items[0]!, truncated: true }]),
@@ -600,7 +806,10 @@ describe("the iPhone chat's rows", () => {
       timestamp: at,
       model: null,
       blocks: [
-        { kind: "text", text: `${"word ".repeat(500)}Missing tail of first block.` },
+        {
+          kind: "text",
+          text: `${"word ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 5) + 1)}Missing tail of first block.`,
+        },
         { kind: "text", text: "Final block is whole." },
       ],
     };
@@ -609,11 +818,10 @@ describe("the iPhone chat's rows", () => {
       transcripts: { [KEY]: transcript([mixed]) },
     }).transcripts[KEY]!;
     const rows = chatRows(task(KEY, at, { status: "done" }), bounded, "Otto", NOW, LIVE);
-    expect(rows.some((row) => row.kind === "bot" && row.text === "Final block is whole.")).toBe(
-      true,
-    );
-    expect(rows.find((row) => row.kind === "note")?.text).toBe(
-      "Shortened here. Some of this message is missing from this view.",
-    );
+    expect(rows.filter((row) => row.kind === "bot").map((row) => row.cut)).toEqual([
+      "local",
+      undefined,
+    ]);
+    expect(rows.some((row) => row.kind === "note")).toBe(false);
   });
 });

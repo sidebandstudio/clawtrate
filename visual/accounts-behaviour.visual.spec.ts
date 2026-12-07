@@ -6,10 +6,12 @@ import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index
 import { expect, test, type Page } from "@playwright/test";
 import {
   contextFor,
+  hold,
   moveTarget,
   NOW,
   openFixture,
   OTTO_DISK,
+  release,
   sentStamp,
   settle,
   SIZES,
@@ -22,6 +24,15 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 test.use(contextFor(WIDE, "light"));
 
 const newBot = (page: Page) => page.getByTestId("new-bot");
+
+/** Claude's tile: a key, or a setup token, alone, it waits behind Show more after the plans'. */
+const claudeTile = async (page: Page) => {
+  const grid = newBot(page).getByRole("list", { name: "Providers" });
+  await expect(grid).toBeVisible();
+  const more = newBot(page).getByRole("button", { name: "Show more" });
+  if (await more.isVisible()) await more.click();
+  return grid.getByRole("button", { name: /^Claude\b/ });
+};
 const sent = (page: Page) =>
   page.evaluate(() =>
     (
@@ -59,7 +70,11 @@ test("F-034: the one + menu offers New task and New bot with ⌘N; New bot opens
   await expect(plus).toHaveCount(1);
   await plus.click();
   const menu = page.getByRole("menu", { name: "New" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["New task for Otto⌥T", "New bot⌘N"]);
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "New task for Otto⌥T",
+    "New bot⌘N",
+    "Import a bot…",
+  ]);
   await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: /^New bot/ })).toBeFocused();
@@ -91,6 +106,10 @@ test("F-034 F-035: the picker's groups are radio groups of one tab stop; arrows 
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  // The job comes next after the name; the picture after it.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("textbox", { name: "What is it for?" })).toBeFocused();
+  await page.keyboard.type("Keeps my notes in order.");
   await page.keyboard.press("Tab");
   // A fresh dialog starts on a Clawling.
   await expect(page.getByRole("radio", { name: "Clawlings" })).toBeFocused();
@@ -139,6 +158,7 @@ test("F-472: the Account step: subscriptions first, the gateway's choice last; C
 }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const group = page.getByRole("radiogroup", { name: "Accounts" });
   await expect(group.locator(".b-group")).toHaveText(["Subscriptions", "API keys"]);
@@ -172,6 +192,7 @@ test("F-472: focus a person moves into the Account step at once stays there when
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await holdFrames(page);
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const radios = page.getByRole("radiogroup", { name: "Accounts" }).getByRole("radio");
   await radios.first().focus();
@@ -188,6 +209,7 @@ test("F-472: with focus left alone, the Account step's heading takes it as the s
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await holdFrames(page);
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await releaseFrames(page);
   await expect(page.getByRole("heading", { name: "Account", level: 2 })).toBeFocused();
@@ -198,6 +220,7 @@ test("F-472: when the gateway's default model names an account, that account is 
 }) => {
   await openFixture(page, `${ADMIN}&defacct=1`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await expect(page.getByRole("radio", { name: /^OpenAI · Work/ })).toHaveAttribute(
     "aria-checked",
@@ -214,6 +237,7 @@ test("F-472: Create writes the bot on the account chosen, with its model and eff
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^xAI · Personal/ }).click();
   await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: grok-4.7");
@@ -283,6 +307,7 @@ test("F-472: an approval released before the request turns pending stays approve
   await openFixture(page, `scene=main&${OTTO_DISK}&access=write&admin=grant`, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const bar = page.getByTestId("admin-bar");
   // Timers stop here, so the pending step cannot fire before the release, however slow the page.
@@ -320,6 +345,7 @@ test("F-472: below admin the rows show but cannot be chosen, and the access bar 
   await openFixture(page, `scene=main&${OTTO_DISK}&access=write&admin=grant`, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const work = page.getByRole("radio", { name: /^OpenAI openai:work/ });
   await expect(work).toHaveAttribute("aria-disabled", "true");
@@ -358,12 +384,12 @@ test("F-474: a sign-in's stages: the code with its link; Back cancels; the API k
 }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
-  // One tile per provider; OpenRouter's says its sign-in is billed per token.
-  await expect(newBot(page).getByRole("button", { name: /^OpenRouter/ })).toContainText(
-    "Billed per token",
-  );
+  // One tile per provider; OpenRouter's sign-in, not a plan's, waits behind Show more.
+  await expect(newBot(page).getByRole("button", { name: /^OpenRouter/ })).toHaveCount(0);
+  await expect(newBot(page).getByRole("button", { name: "Show more" })).toBeVisible();
   const disclosure = newBot(page).locator("details.b-disclosure");
   await expect(disclosure).not.toHaveAttribute("open", "");
   await expect(page.getByTestId("api-key")).toBeHidden();
@@ -382,36 +408,89 @@ test("F-474: a sign-in's stages: the code with its link; Back cancels; the API k
   );
 });
 
+test("F-474: a gateway that offers Google's AI Ultra plan sign-in shows Google among the plans; one that doesn't shows no Google", async ({
+  page,
+}) => {
+  for (const ultra of [true, false]) {
+    await openFixture(page, `${ADMIN}${ultra ? "&ultra=1" : ""}`, "light");
+    await page.keyboard.press("ControlOrMeta+n");
+    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("button", { name: "Connect another account" }).click();
+    const grid = newBot(page).getByRole("list", { name: "Providers" });
+    await expect(grid.getByRole("button", { name: /^xAI\b/ })).toBeVisible();
+    // In the app's list's order, before Show more: Google comes second, after OpenAI.
+    const names = await grid.getByRole("button").allTextContents();
+    // A provider the app has no mark for shows its initial before its name.
+    if (ultra) expect(names.findIndex((each) => each.includes("Google"))).toBe(1);
+    else expect(names.some((each) => each.includes("Google"))).toBe(false);
+    await newBot(page).getByRole("button", { name: "Show more" }).click();
+    if (!ultra) await expect(grid.getByRole("button", { name: /Google/ })).toHaveCount(0);
+  }
+});
+
+test("F-474: on a plan's ways, a sign-in the list doesn't hold waits behind Show more, and starts what it started before", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&passkey=1`, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  await newBot(page)
+    .getByRole("button", { name: /^OpenAI\b/ })
+    .click();
+  const ways = newBot(page).getByRole("list", { name: "Ways to sign in to OpenAI" });
+  await expect(ways.locator("[data-method]")).toHaveCount(3);
+  await expect(ways.locator('[data-method="openai/openai-passkey"]')).toHaveCount(0);
+  await newBot(page).getByRole("button", { name: "Show more" }).click();
+  const passkey = ways.locator('[data-method="openai/openai-passkey"]');
+  await expect(passkey).toBeFocused();
+  await passkey.click();
+  expect((await sent(page)).find((each) => each.type === "startSignIn")).toMatchObject({
+    methodId: "openai/openai-passkey",
+  });
+});
+
 test("F-474: Connect an account is a grid of providers, each named, reached by keyboard in reading order", async ({
   page,
 }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
   const grid = newBot(page).getByRole("list", { name: "Providers" });
-  // The four most used first, each named by its provider; one the gateway has an account of says so.
-  await expect(grid.getByRole("button")).toHaveText([
+  // The plans' tiles first, in the app's list's order, each named by its provider; one the gateway
+  // has an account of says so, and nothing else.
+  const plans = [
     /^OpenAI\s*Connected$/,
     /^GitHub Copilot\s*Connected$/,
     /^xAI\s*Connected$/,
-    /^OpenRouter\s*Billed per token$/,
-  ]);
+    /^MiniMax$/,
+    /^OpenCode Go$/,
+  ];
+  await expect(grid.getByRole("button")).toHaveText(plans);
   await grid.getByRole("button", { name: /^OpenAI\b/ }).focus();
-  for (const next of [/^GitHub Copilot/, /^xAI\b/, /^OpenRouter/]) {
+  for (const next of [/^GitHub Copilot/, /^xAI\b/, /^MiniMax/, /^OpenCode Go/]) {
     await page.keyboard.press("Tab");
     await expect(newBot(page).getByRole("button", { name: next })).toBeFocused();
   }
   await page.keyboard.press("Tab");
   await expect(newBot(page).getByRole("button", { name: "Show more" })).toBeFocused();
-  // Show more goes once pressed; focus moves to the first tile it showed, and on to the next.
+  // Show more goes once pressed; focus moves to the first tile it showed. Behind it, a key alone
+  // and a sign-in that isn't a plan's, in the app's order.
   await page.keyboard.press("Enter");
   await expect(newBot(page).getByRole("button", { name: "Show more" })).toHaveCount(0);
-  await expect(grid.getByRole("button", { name: /^MiniMax/ })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(grid.getByRole("button", { name: /^OpenCode Go/ })).toBeFocused();
+  await expect(grid.getByRole("button")).toHaveText([
+    ...plans,
+    /^Claude\s*Connected$/,
+    /^OpenRouter\s*Billed per token$/,
+  ]);
+  await expect(grid.getByRole("button", { name: /^Claude/ })).toBeFocused();
   // A provider with several methods shows them in the same dialog, the usual one first; nothing
   // starts until one is chosen.
+  await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "MiniMax", level: 2 })).toBeVisible();
@@ -429,11 +508,107 @@ test("F-474: Connect an account is a grid of providers, each named, reached by k
   });
 });
 
+test("F-474: a plan a team or organisation may pay past its allowance for says so on its own sign-in screen, in one grey line; another plan's doesn't", async ({
+  page,
+}) => {
+  const TEAM_BILLED =
+    "If your plan belongs to a team or organisation, usage past its allowance may be billed to them.";
+  await openFixture(page, ADMIN, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  const grid = newBot(page).getByRole("list", { name: "Providers" });
+  const line = newBot(page).getByTestId("team-billed");
+  const back = () => newBot(page).getByRole("button", { name: "Back to sign-in methods" }).click();
+  // GitHub Copilot's two ways, each on its own sign-in screen; Back goes to its ways.
+  await grid.getByRole("button", { name: /^GitHub Copilot/ }).click();
+  for (const way of ["github-copilot/github-copilot", "github-copilot/github-copilot-enterprise"]) {
+    await newBot(page).locator(`[data-method="${way}"]`).click();
+    await expect(line).toHaveText(TEAM_BILLED);
+    await expect(line).toHaveClass(/\bb-hint\b/);
+    await back();
+  }
+  // Its ways screen, before a way is chosen, has none.
+  await expect(line).toHaveCount(0);
+  await newBot(page).getByRole("button", { name: "Back to providers" }).click();
+  // OpenCode Go's one way, which its tile starts at once.
+  await grid.getByRole("button", { name: /^OpenCode Go/ }).click();
+  await expect(line).toHaveText(TEAM_BILLED);
+  await back();
+  // Another plan's sign-in screen has no such line.
+  await grid.getByRole("button", { name: /^OpenAI/ }).click();
+  await newBot(page).locator('[data-method="openai/openai"]').click();
+  await expect(newBot(page).getByRole("heading", { level: 2 })).toContainText("Sign in");
+  await expect(line).toHaveCount(0);
+});
+
+test("F-474 #932: the shipped Claude tile offers only the key and saves no setup command history", async ({
+  page,
+}) => {
+  // The shipped tile takes a key even on a gateway that supports setup.
+  await openFixture(page, `${ADMIN}&version=2026.11.10`, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  const claude = await claudeTile(page);
+  await expect(claude).toHaveText(/^Claude\s*Connected$/);
+  const dormant = await page.evaluate(async () => {
+    const host = (window as unknown as { clawtrateFixture: ClawtrateBridge }).clawtrateFixture;
+    const value = "made-up-plan-input-for-the-disabled-path";
+    let refusal = "";
+    try {
+      await host.send({ type: "startSignIn", methodId: "anthropic/setup-token", botId: null });
+    } catch (error) {
+      refusal = error instanceof Error ? error.message : String(error);
+    }
+    await host.send({ type: "answerSignIn", value, setupToken: true });
+    await host.send({ type: "cancelSignIn", signInId: "made-up-session", setupToken: true });
+    return { refusal, signIn: (await host.getState()).accounts.signIn };
+  });
+  expect(dormant).toEqual({
+    refusal: "Connecting a Claude plan isn't available in this version.",
+    signIn: null,
+  });
+  expect(
+    (await sent(page)).filter(
+      (command) =>
+        command.type === "answerSignIn" ||
+        command.type === "cancelSignIn" ||
+        command.type === "startSignIn",
+    ),
+  ).toEqual([]);
+  await expect(claude.locator('[data-logo="claude"] svg')).toBeVisible();
+  // The key's provider list, folded, starts on another provider: the tile chooses Anthropic.
+  await expect(newBot(page).locator("details.b-disclosure select")).toHaveValue("openai");
+  await claude.press("Enter");
+  await expect(newBot(page).getByRole("button", { name: /^Paste a setup token/ })).toHaveCount(0);
+  await expect(newBot(page).locator("details.b-disclosure")).toHaveAttribute("open", "");
+  await expect(newBot(page).getByRole("combobox", { name: "Provider" })).toHaveValue("anthropic");
+  await expect(page.getByTestId("api-key")).toBeFocused();
+  // Nothing starts until the key is saved.
+  expect((await sent(page)).filter((each) => each.type === "startSignIn")).toEqual([]);
+  await page.getByTestId("api-key").fill("made-up-key-for-a-check");
+  await newBot(page).getByRole("button", { name: "Save key" }).click();
+  await expect
+    .poll(async () =>
+      (await sent(page))
+        .filter((each) => each.type === "saveApiKey")
+        .map((each) => (each as { provider: string }).provider),
+    )
+    .toEqual(["anthropic"]);
+  expect(JSON.stringify(await sent(page)).includes("made-up-key-for-a-check")).toBe(false);
+  // Sent once, then the key's field is gone with it.
+  await expect(page.getByTestId("api-key")).toHaveCount(0);
+});
+
 test("F-474: a sign-in chosen among a provider's methods and started again still goes back to them", async ({
   page,
 }) => {
   await openFixture(page, `${ADMIN}&signin=failed`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
   await newBot(page)
@@ -452,6 +627,7 @@ test("F-474: a provider the app doesn't know shows under the gateway's name, and
 }) => {
   await openFixture(page, `${ADMIN}&plugin=1`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
   await newBot(page).getByRole("button", { name: "Show more" }).click();
@@ -474,6 +650,7 @@ test("F-474: a provider the app doesn't know shows under the gateway's name, and
 test("F-474: a pasted code is a password field, cleared as it is sent", async ({ page }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
   await newBot(page)
@@ -487,8 +664,9 @@ test("F-474: a pasted code is a password field, cleared as it is sent", async ({
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeVisible();
   expect(await page.content()).not.toContain("made-up-code-0001");
-  // The label step: another OpenAI account exists, so a label is required.
-  await expect(page.getByRole("textbox", { name: "Label" })).toBeFocused();
+  // The label step, under the finished row, which takes focus: another OpenAI account exists, so
+  // a label is required.
+  await expect(page.getByTestId("connect-done").locator(".b-connect-head")).toBeFocused();
   await expect(page.getByRole("button", { name: "Done" })).toBeDisabled();
   await page.getByRole("textbox", { name: "Label" }).fill("Studio");
   await page.getByRole("button", { name: "Done" }).click();
@@ -499,7 +677,13 @@ test("F-474: a pasted code is a password field, cleared as it is sent", async ({
   );
 });
 
-test("F-490: the Account page: the lock command, Check now, and Back to the row that opened it", async ({
+/** The Account page's one row for the lock, and its own page (the product desk's design). */
+async function openLock(page: Page) {
+  await page.getByRole("button", { name: /^Only this account: / }).click();
+  await expect(page.getByRole("heading", { name: "Only this account", level: 3 })).toBeFocused();
+}
+
+test("F-490: the Account page: its card's one grey line and the lock's row; the lock's page: the lock command, Check now, and Back to the rows that opened them", async ({
   page,
 }) => {
   await openFixture(
@@ -510,8 +694,27 @@ test("F-490: the Account page: the lock command, Check now, and Back to the row 
   const row = page.getByRole("button", { name: /^Account: OpenAI · Work, Bound\. Open\.$/ });
   await row.click();
   await expect(page.getByRole("heading", { name: "Account", level: 3 })).toBeFocused();
-  await expect(page.getByTestId("bound-note")).toContainText(
-    "Bound. Otto runs on OpenAI · Work. If that account fails, the gateway may use another OpenAI account, such as OpenAI · Home, for that run.",
+  // The card's one grey line; no "Bound." notice, and nothing of the lock on this page but its row.
+  await expect(page.getByTestId("account-line")).toHaveText(
+    "If this account fails, the gateway may use another OpenAI account for that run.",
+  );
+  await expect(page.getByTestId("bound-note")).toHaveCount(0);
+  await expect(page.getByTestId("command")).toHaveCount(0);
+  const lockRow = page.getByRole("button", { name: "Only this account: Not locked. Open." });
+  await expect(lockRow).toBeVisible();
+  await openLock(page);
+  // In the desk's order: the state and when it was checked, with Check now; what a lock does; the
+  // command; what a lock doesn't cover, folded.
+  const order = await page
+    .getByTestId("bot-settings")
+    .evaluate((root) =>
+      ["evidence", "lock-does", "command"].map((id) =>
+        Math.round(root.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect().top),
+      ),
+    );
+  expect([...order].sort((a, b) => a - b)).toEqual(order);
+  await expect(page.getByTestId("lock-does")).toHaveText(
+    "A lock keeps Otto on OpenAI · Work alone: if it fails, the run fails and says why.",
   );
   await expect(page.getByTestId("command")).toHaveText(
     "openclaw models auth order set --provider openai --agent otto openai:work",
@@ -521,6 +724,8 @@ test("F-490: the Account page: the lock command, Check now, and Back to the row 
   await expect(page.getByText("Checking the gateway for the lock, again in 4s")).toBeVisible();
   await page.getByRole("button", { name: "Check now" }).click();
   expect((await sent(page)).filter((each) => each.type === "checkLock").length).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Back to account" }).click();
+  await expect(lockRow).toBeFocused();
   await page.getByRole("button", { name: "Back to settings" }).click();
   await expect(row).toBeFocused();
 });
@@ -534,29 +739,28 @@ test("F-490: on OpenClaw 2026.11.10 the lock, the unlock and the clear are the g
     "light",
   );
   await page.getByRole("button", { name: /^Account: OpenAI · Work, Bound\. Open\.$/ }).click();
-  await expect(
-    page.getByText(
-      "This version of OpenClaw changes a bot's account order only while the gateway is stopped. Stopping it gives work under way up to about five minutes to finish, then stops what is left. Until it starts again, none of your bots runs and Clawtrate can't reach the gateway.",
-    ),
-  ).toBeVisible();
+  await openLock(page);
   const steps = page.getByTestId("stopped-steps");
-  await expect(steps.getByRole("listitem")).toHaveText([
-    /^Stop the gateway, and wait until it has stopped; this can take a few minutes:openclaw gateway stop$/,
-    /^Then run:openclaw models auth order set --provider openai --agent otto openai:work$/,
-    /^Start the gateway again, even if the command above failed:openclaw gateway start$/,
-  ]);
-  // The steps act on the gateway's service; one run by hand is stopped and started where it runs.
-  // That is said before the first step, which does nothing to such a gateway.
+  await expect(steps.getByRole("listitem")).toHaveText(
+    [
+      /^Stop the gateway, and wait until it has stopped; this can take a few minutes:\s*openclaw gateway stop$/,
+      /^Then run:\s*openclaw models auth order set --provider openai --agent otto openai:work$/,
+      /^Start the gateway again, even if the command above failed:\s*openclaw gateway start$/,
+    ],
+    { useInnerText: true },
+  );
+  // Why the gateway must stop, and a gateway run by hand (stopped and started where it runs), sit
+  // behind the first step's "i" (rule 20): the page keeps one grey sentence before its steps.
+  const why =
+    "This version of OpenClaw changes a bot's account order only while the gateway is stopped. Stopping it gives work under way up to about five minutes to finish, then stops what is left. Until it starts again, none of your bots runs and Clawtrate can't reach the gateway.";
+  await expect(page.getByText(why, { exact: false })).toBeHidden();
+  await steps.getByRole("button", { name: "About stopping the gateway" }).click();
+  await expect(page.getByText(why, { exact: false })).toBeVisible();
   const hint = page.getByTestId("unmanaged-hint");
   await expect(hint).toHaveText(
     "These steps stop and start the gateway's service. If you run the gateway yourself, with openclaw gateway run, stop it and start it again where it runs instead.",
   );
-  expect(
-    await hint.evaluate(
-      (node, list) => !!(node.compareDocumentPosition(list!) & Node.DOCUMENT_POSITION_FOLLOWING),
-      await steps.elementHandle(),
-    ),
-  ).toBe(true);
+  await expect(hint).toBeVisible();
   await expect(
     page.getByText("Clawtrate reads the lock from the gateway when it is back."),
   ).toBeVisible();
@@ -574,6 +778,7 @@ test("F-490: on OpenClaw 2026.11.10 the lock, the unlock and the clear are the g
     "light",
   );
   await page.getByRole("button", { name: /^Account: / }).click();
+  await openLock(page);
   const unlock = page.locator("details.b-disclosure", { hasText: "Unlock" });
   await unlock.locator("summary").click();
   await expect(unlock.getByTestId("command")).toHaveText([
@@ -614,6 +819,7 @@ test("F-490: on OpenClaw 2026.11.10 the lock, the unlock and the clear are the g
     "light",
   );
   await page.getByRole("button", { name: /^Account: / }).click();
+  await openLock(page);
   await expect(page.getByTestId("stopped-steps")).toHaveCount(0);
   await expect(page.getByTestId("command")).toHaveText(
     "openclaw models auth order set --provider openai --agent otto openai:work",
@@ -631,14 +837,21 @@ test("F-490: what a lock doesn't cover is folded; the read that failed keeps the
   await page
     .getByRole("button", { name: /^Account: OpenAI · Work, Locked, as of 5:28 PM\. Open\.$/ })
     .click();
-  await expect(page.getByTestId("locked-note")).toContainText("Locked, as of 5:28 PM.");
+  // The read failed: the lock's row says it couldn't check, as a warning, never plain "Locked".
+  await expect(page.getByTestId("lock-word")).toHaveText("Couldn't check");
+  await expect(page.getByTestId("lock-word")).toHaveAttribute("data-tone", "warn");
+  await openLock(page);
+  await expect(page.getByTestId("locked-note")).toHaveText("Locked, as of 5:28 PM");
   await expect(page.getByTestId("evidence-failed")).toContainText(
     "Couldn't read the gateway's order for Otto. Last confirmed locked at 5:28 PM.",
   );
+  // The rest is folded, what this cannot see included.
   const ways = page.locator("details.b-disclosure", { hasText: "What a lock doesn't cover" });
   await expect(ways).not.toHaveAttribute("open", "");
+  await expect(page.getByTestId("lock-cannot-see")).toBeHidden();
   await ways.locator("summary").click();
-  await expect(ways.locator("li")).toHaveCount(8);
+  await expect(ways.locator("li")).toHaveCount(11);
+  await expect(page.getByTestId("lock-cannot-see")).toBeVisible();
 });
 
 test("F-473: changing a locked bot's account: the note before saving, then the lock out of date with both commands", async ({
@@ -661,13 +874,19 @@ test("F-473: changing a locked bot's account: the note before saving, then the l
     ),
   ).toBeVisible();
   await save.click();
+  await expect(page.getByRole("heading", { name: "Account", level: 3 })).toBeFocused();
+  await expect(
+    page.getByRole("button", { name: "Only this account: Out of date. Open." }),
+  ).toBeVisible();
+  await openLock(page);
   await expect(page.getByTestId("stale-note")).toContainText(
     "The lock is out of date. Otto runs on OpenAI · Home first, but the gateway's order for Otto still lists only OpenAI · Work",
   );
   await expect(page.getByTestId("command").first()).toHaveText(
     "openclaw models auth order set --provider openai --agent otto openai:home",
   );
-  await expect(page.getByRole("heading", { name: "Account", level: 3 })).toBeFocused();
+  // Unlock stays, to clear the old order (it was on this page before the lock had its own).
+  await expect(page.getByRole("button", { name: "Unlock…" })).toBeVisible();
 });
 
 test("F-478: changing to another provider's account asks for one of its models before saving, and the effort follows it", async ({
@@ -743,11 +962,11 @@ test("F-476: below admin there are no labels: accounts are told apart by their i
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
-  await expect(settings.getByRole("button", { name: /^OpenAI openai:work, / })).toBeVisible();
-  await expect(settings.getByRole("button", { name: /^OpenAI openai:home, / })).toBeVisible();
+  await expect(settings.getByRole("button", { name: /^OpenAI · work, / })).toBeVisible();
+  await expect(settings.getByRole("button", { name: /^OpenAI · home, / })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Connect an account" })).toHaveCount(0);
   await expect(settings.getByTestId("admin-bar")).toContainText("Read-only.");
-  await settings.getByRole("button", { name: /^OpenAI openai:work, / }).click();
+  await settings.getByRole("button", { name: /^OpenAI · work, / }).click();
   await expect(settings.getByRole("button", { name: "Disconnect…" })).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Edit label" })).toHaveCount(0);
   // Escape closes Settings, and ⌘, opens it again on the section last shown.
@@ -769,8 +988,9 @@ test("F-490: a read-only connection shows a bot's settings with every value, and
   await page
     .getByRole("button", { name: /^Account: OpenAI openai:work, Locked\. Open\.$/ })
     .click();
-  await expect(page.getByTestId("locked-note")).toBeVisible();
   await expect(page.getByRole("button", { name: "Change account" })).toHaveCount(0);
+  await openLock(page);
+  await expect(page.getByTestId("locked-note")).toBeVisible();
   await expect(page.getByTestId("admin-bar")).toContainText(
     "Changing Otto's settings needs admin access.",
   );
@@ -995,6 +1215,27 @@ test("#450: disconnecting the account a failed sign-in left sends the stamp Conn
   );
 });
 
+test("#932: Name it after an unsure ending says the account was found, not that it connected", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&signin=unsure`, "light");
+  await connectFromNewBot(page);
+  await newBot(page)
+    .getByRole("button", { name: /^xAI\b/ })
+    .click();
+  await expect(
+    newBot(page).getByRole("heading", { name: "Couldn't confirm the connection" }),
+  ).toBeVisible();
+  await page.getByTestId("reread").getByRole("button", { name: "Name it" }).click();
+  await expect(newBot(page).getByRole("heading", { name: "xAI account found" })).toBeVisible();
+  await expect(newBot(page)).toContainText(
+    "The gateway lists it, but Clawtrate couldn't confirm the sign-in.",
+  );
+  await expect(newBot(page).getByRole("heading", { name: /^Connected to/ })).toHaveCount(0);
+  await expect(newBot(page).getByText("Your gateway keeps the sign-in.")).toHaveCount(0);
+  await expect(newBot(page).getByRole("textbox", { name: "Label" })).toBeVisible();
+});
+
 test("#450: a Disconnect confirmation is refused when another gateway names itself on the same target", async ({
   page,
 }) => {
@@ -1103,7 +1344,8 @@ test("F-490: an order from the gateway's settings is named as that, never as a l
 }) => {
   await openFixture(page, `${SETTINGS_TAB}&lock=configured`, "light");
   await page.getByRole("button", { name: /^Account: OpenAI · Work, Bound\. Open\.$/ }).click();
-  await expect(page.getByTestId("bound-note")).toBeVisible();
+  await expect(page.getByTestId("account-line")).toBeVisible();
+  await openLock(page);
   await expect(page.getByTestId("locked-note")).toHaveCount(0);
   await expect(page.getByTestId("evidence")).toContainText(
     "The gateway's settings order OpenAI's accounts as OpenAI · Work. That order is the gateway's, not Otto's own, so it is not a lock.",
@@ -1120,7 +1362,11 @@ test("F-490: an answer that account status is unavailable is stated as that, wit
   await page
     .getByRole("button", { name: /^Account: OpenAI · Work, Locked, as of 5:28 PM\. Open\.$/ })
     .click();
-  await expect(page.getByTestId("locked-note")).toContainText("Locked, as of 5:28 PM.");
+  // Status unavailable: the lock's row says it couldn't check, as a warning.
+  await expect(page.getByTestId("lock-word")).toHaveText("Couldn't check");
+  await expect(page.getByTestId("lock-word")).toHaveAttribute("data-tone", "warn");
+  await openLock(page);
+  await expect(page.getByTestId("locked-note")).toHaveText("Locked, as of 5:28 PM");
   await expect(page.getByTestId("evidence-unavailable")).toContainText(
     "The gateway says its account status is unavailable (PREPARED_MODEL_AUTH_UNAVAILABLE), so Clawtrate can't read Otto's order now. Last confirmed locked at 5:28 PM.",
   );
@@ -1132,6 +1378,7 @@ test("F-490: evidence ages: an open page that goes offline, or reconnects, says 
 }) => {
   await openFixture(page, `${SETTINGS_TAB}&lock=locked`, "light");
   await page.getByRole("button", { name: /^Account: / }).click();
+  await openLock(page);
   await expect(page.getByTestId("evidence")).toContainText("Checked with the gateway at 5:40 PM.");
   await page.clock.setFixedTime(new Date("2026-11-16T17:47:00-05:00"));
   await change(
@@ -1141,7 +1388,7 @@ test("F-490: evidence ages: an open page that goes offline, or reconnects, says 
   await expect(page.getByTestId("evidence")).toHaveText(
     "Last checked at 5:40 PM. Clawtrate checks again when it reconnects.",
   );
-  await expect(page.getByTestId("locked-note")).toContainText("Locked, as of 5:40 PM.");
+  await expect(page.getByTestId("locked-note")).toHaveText("Locked, as of 5:40 PM");
   // Connected again: the page does not keep evidence from before this connection; it reads the order again.
   await change(
     page,
@@ -1172,6 +1419,7 @@ test("F-472: Create and Save take only a choice the list shows now: a failed rea
 }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Home/ }).click();
   await expect(page.getByTestId("create")).toBeEnabled();
@@ -1230,6 +1478,7 @@ const releaseCatalog = (page: Page) =>
 async function newBotOnWork(page: Page, query: string) {
   await openFixture(page, query, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
 }
@@ -2035,6 +2284,7 @@ test("F-534: when the gateway reports a newer OpenClaw, New bot and Settings say
 }) => {
   await openFixture(page, `${ADMIN}&openclaw=behind`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
   const note = page.getByTestId("openclaw-update");
@@ -2063,6 +2313,7 @@ test("F-534: when the gateway reports a newer OpenClaw, New bot and Settings say
 /** New bot, connecting an account, on the sign-in methods. */
 async function connectFromNewBot(page: Page) {
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
 }
@@ -2080,6 +2331,49 @@ test("F-474: a sign-in whose read afterwards failed says so, and Check again rea
   await page.getByRole("button", { name: "Check again" }).click();
   await expect(page.getByRole("heading", { name: "Connected to xAI" })).toBeVisible();
   expect((await sent(page)).some((each) => each.type === "recheckSignIn")).toBe(true);
+});
+
+test("F-474 #932: the fixture's Check again answers only the sign-in it was pressed for", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await openFixture(page, `${ADMIN}&signin=unverified`, "light");
+  await connectFromNewBot(page);
+  await newBot(page)
+    .getByRole("button", { name: /^xAI\b/ })
+    .click();
+  await expect(page.getByRole("heading", { name: "Signed in, not confirmed" })).toBeVisible();
+  // The clock stands still from here: the answer comes only when the test lets time pass.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+  await page.getByRole("button", { name: "Check again" }).click();
+  // Before its answer, another sign-in takes its place.
+  const stage = () =>
+    page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      let now: string | null = null;
+      clawtrateFixture.setState((state) => {
+        now = state.accounts.signIn?.stage ?? null;
+        return state;
+      });
+      return now;
+    });
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        signIn: state.accounts.signIn && { ...state.accounts.signIn, id: "made-up-replacement" },
+      },
+    }));
+  });
+  expect(await stage()).toBe("checking");
+  await page.clock.runFor(1_000);
+  expect(await stage()).toBe("checking");
 });
 
 test("F-474: a cancel the gateway did not confirm stays on screen and says so; Back does not let it go", async ({
@@ -2132,6 +2426,7 @@ test("F-034: a bot written whose first task did not land is said to exist, unfin
   await openFixture(page, `${ADMIN}&create=partial`, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Home/ }).click();
   await page.getByTestId("create").click();
@@ -2157,6 +2452,7 @@ test("F-520: a bot whose first-run questions were not turned off is not offered 
   await openFixture(page, `${ADMIN}&create=partial-identity`, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Home/ }).click();
   await page.getByTestId("create").click();
@@ -2179,6 +2475,7 @@ test("F-476: on admin two unlabelled accounts of one provider read differently, 
 }) => {
   await openFixture(page, `${ADMIN}&labels=none`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const group = page.getByRole("radiogroup", { name: "Accounts" });
   const work = group.getByRole("radio", { name: /^OpenAI openai:work, / });
@@ -2189,13 +2486,16 @@ test("F-476: on admin two unlabelled accounts of one provider read differently, 
   const titles = await group.locator(".b-choice-title").allInnerTexts();
   expect(new Set(titles).size).toBe(titles.length);
   await page.keyboard.press("Escape");
-  // Settings → Accounts: the rows read differently too, and each offers a label.
+  // Settings › Accounts: the rows read differently too, by the plain end of the id, and an
+  // account's page offers a label.
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
-  const rows = await settings.locator(".b-choice-title").allInnerTexts();
+  const rows = await settings.locator(".settings-account-rows .b-choice-text").allInnerTexts();
   expect(new Set(rows).size).toBe(rows.length);
-  await settings.getByRole("button", { name: "Add a label to OpenAI openai:home" }).click();
+  expect(rows.join(" ")).not.toContain("openai:");
+  await settings.locator('[data-account="openai:home"]').click();
+  await settings.getByRole("button", { name: "Add a label" }).click();
   const field = settings.getByRole("textbox", { name: "Label" });
   await expect(field).toBeFocused();
   await field.fill("Home");
@@ -2208,6 +2508,7 @@ test("F-476: two accounts that share a label, whatever its case, are told apart 
 }) => {
   await openFixture(page, `${ADMIN}&labels=same`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const group = page.getByRole("radiogroup", { name: "Accounts" });
   await expect(group.getByRole("radio", { name: /^OpenAI · Work openai:work, / })).toBeVisible();
@@ -2226,6 +2527,16 @@ test("F-474: a key the gateway refused is tried again where a key is typed, for 
   await page.getByTestId("api-key").fill("made-up-key-for-a-check");
   await newBot(page).getByRole("button", { name: "Save key" }).click();
   await expect(newBot(page).getByRole("heading", { name: "Couldn't connect" })).toBeVisible();
+  await expect(newBot(page).getByText("xAI refused the key.")).toBeVisible();
+  const failedSignInId = await page.evaluate(
+    async () =>
+      (
+        await (
+          window as unknown as { clawtrateFixture: ClawtrateBridge }
+        ).clawtrateFixture.getState()
+      ).accounts.signIn?.id,
+  );
+  expect(failedSignInId).toBeTruthy();
   await newBot(page).getByRole("button", { name: "Try again" }).click();
   // Back where a key is typed: the disclosure open, xAI chosen, the field empty and focused.
   await expect(newBot(page).locator("details.b-disclosure")).toHaveAttribute("open", "");
@@ -2233,6 +2544,326 @@ test("F-474: a key the gateway refused is tried again where a key is typed, for 
   await expect(page.getByTestId("api-key")).toBeFocused();
   await expect(page.getByTestId("api-key")).toHaveValue("");
   expect((await sent(page)).filter((each) => each.type === "startSignIn")).toEqual([]);
+  // The key form lets go of the sign-in it replaces, by that sign-in's own id, and of no other.
+  const dismissed = (await sent(page)).filter((each) => each.type === "dismissSignIn");
+  expect(dismissed.at(-1)).toMatchObject({ signInId: failedSignInId });
+});
+
+test("#932: a key typed for one provider is never sent as another's: the field empties when the provider changes", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&plan=0`, "light");
+  await connectFromNewBot(page);
+  await newBot(page).getByText("Use an API key instead").click();
+  const field = page.getByTestId("api-key");
+  const provider = newBot(page).getByRole("combobox", { name: "Provider" });
+  await expect(provider).toHaveValue("openai");
+  // By the form's own provider list.
+  await field.fill("made-up-key-for-a-check");
+  await provider.selectOption("xai");
+  await expect(field).toHaveValue("");
+  // By the Claude tile, which chooses Anthropic.
+  await provider.selectOption("openai");
+  await field.fill("made-up-key-for-a-check");
+  await (await claudeTile(page)).click();
+  await expect(provider).toHaveValue("anthropic");
+  await expect(field).toHaveValue("");
+  await newBot(page).getByRole("button", { name: "Save key" }).click();
+  await expect(newBot(page).getByText("Enter a key.")).toBeVisible();
+  const sentNow = await sent(page);
+  expect(sentNow.filter((each) => each.type === "saveApiKey")).toEqual([]);
+  // The tile opens the key form without letting go of any sign-in.
+  expect(sentNow.filter((each) => each.type === "dismissSignIn")).toEqual([]);
+});
+
+test("#932: a key typed for one provider is never sent as another's, through Claude's ways and Back", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&plan=1`, "light");
+  await connectFromNewBot(page);
+  await newBot(page).getByText("Use an API key instead").click();
+  const provider = newBot(page).getByRole("combobox", { name: "Provider" });
+  await expect(provider).toHaveValue("openai");
+  await page.getByTestId("api-key").fill("made-up-key-for-a-check");
+  const claude = await claudeTile(page);
+  // Claude's ways, then Back: the key's field is empty again, still for OpenAI.
+  await claude.click();
+  await newBot(page).getByRole("button", { name: "Back to providers" }).click();
+  await expect(provider).toHaveValue("openai");
+  await expect(page.getByTestId("api-key")).toHaveValue("");
+  // Claude's ways, then its key: Anthropic, and the field empty.
+  await page.getByTestId("api-key").fill("made-up-key-for-a-check");
+  await claude.click();
+  await newBot(page)
+    .getByRole("button", { name: /^API key/ })
+    .click();
+  await expect(provider).toHaveValue("anthropic");
+  await expect(page.getByTestId("api-key")).toHaveValue("");
+  await newBot(page).getByRole("button", { name: "Save key" }).click();
+  await expect(newBot(page).getByText("Enter a key.")).toBeVisible();
+  expect((await sent(page)).filter((each) => each.type === "saveApiKey")).toEqual([]);
+});
+
+test("#932: Claude's plan by a setup token: its ways, the plain step, a refusal, the model line and Put back", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&plan=1`, "light");
+  await connectFromNewBot(page);
+  await (await claudeTile(page)).click();
+  await expect(page.getByRole("heading", { name: "Claude", level: 2 })).toBeVisible();
+  // The plan first, then the key.
+  const ways = newBot(page).getByRole("list", { name: "Ways to sign in to Claude" });
+  await expect(ways.getByRole("button")).toHaveText([
+    /^Paste a setup token\s*Your Claude plan, with a token from Claude Code/,
+    /^API key\s*Billed per token/,
+  ]);
+  await ways.getByRole("button", { name: /^Paste a setup token/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Connect your Claude plan", level: 2 }),
+  ).toBeVisible();
+  await expect(
+    newBot(page).getByText(
+      "In a terminal on a computer where Claude Code is signed in, run claude setup-token. Paste what it prints here.",
+    ),
+  ).toBeVisible();
+  await expect(
+    newBot(page).getByText(
+      "It goes to this gateway, to connect your Claude plan. Clawtrate doesn't keep it.",
+    ),
+  ).toBeVisible();
+  const field = page.getByTestId("paste");
+  await expect(field).toHaveAttribute("type", "password");
+  expect((await sent(page)).find((each) => each.type === "startSignIn")).toMatchObject({
+    methodId: "anthropic/setup-token",
+  });
+  // Something that isn't a token: refused in Clawtrate's own words, on the same step.
+  await field.fill("not-a-token");
+  await newBot(page).getByRole("button", { name: "Continue" }).click();
+  await expect(
+    newBot(page).getByText("That isn't a setup token. Paste the whole line it printed."),
+  ).toBeVisible();
+  await expect(field).toHaveValue("");
+  // A token of the made-up kind the fixture takes: connected, and what changed on the bot said.
+  await field.fill("made-up-setup-token-for-a-check");
+  await newBot(page).getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { name: "Connected to Anthropic" })).toBeVisible();
+  const line = page.getByTestId("model-change");
+  await expect(line).toContainText(/now uses claude-sonnet-5-5\./);
+  await line.getByRole("button", { name: /^Put back / }).click();
+  await expect(line).toContainText(/ again\.\s*$/);
+  expect((await sent(page)).find((each) => each.type === "putBackModel")).toMatchObject({
+    after: "anthropic/claude-sonnet-5-5@anthropic:setup-fixture",
+  });
+  // The token was sent once and is nowhere on the page.
+  const answers = (await sent(page)).filter((each) => each.type === "answerSignIn");
+  expect(answers).toHaveLength(2);
+  expect(await page.content()).not.toContain("made-up-setup-token-for-a-check");
+});
+
+test("#932: the plan's setup sign-in is ended by Cancel, and its key way opens Anthropic's key", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&plan=1`, "light");
+  await connectFromNewBot(page);
+  const claude = await claudeTile(page);
+  await claude.click();
+  await newBot(page)
+    .getByRole("button", { name: /^Paste a setup token/ })
+    .click();
+  await expect(page.getByTestId("paste")).toBeVisible();
+  await newBot(page).getByRole("button", { name: "Cancel" }).click();
+  await expect
+    .poll(async () => (await sent(page)).some((each) => each.type === "cancelSignIn"))
+    .toBe(true);
+  // The key, second: Anthropic's key fields, empty.
+  await newBot(page).getByRole("button", { name: "Back to sign-in methods" }).click();
+  await newBot(page)
+    .getByRole("button", { name: /^API key/ })
+    .click();
+  await expect(newBot(page).getByRole("combobox", { name: "Provider" })).toHaveValue("anthropic");
+  await expect(page.getByTestId("api-key")).toHaveValue("");
+});
+
+test("#932: closing Connect on the plan's step ends the setup sign-in", async ({ page }) => {
+  await openFixture(page, `${ADMIN}&plan=1`, "light");
+  await connectFromNewBot(page);
+  await (await claudeTile(page)).click();
+  await newBot(page)
+    .getByRole("button", { name: /^Paste a setup token/ })
+    .click();
+  await expect(page.getByTestId("paste")).toBeVisible();
+  expect((await sent(page)).filter((each) => each.type === "cancelSignIn")).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(newBot(page)).toBeHidden();
+  await expect
+    .poll(async () => (await sent(page)).some((each) => each.type === "cancelSignIn"))
+    .toBe(true);
+});
+
+test("#932: without admin access, the plan's way says it needs full control and the key way stays", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&plan=1`, "light");
+  await connectFromNewBot(page);
+  // The Connect entry points require admin. Lose that grant while the dialog is open.
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      }
+    ).clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        canAdmin: false,
+        scopes: state.connection.scopes.filter((scope) => scope !== "operator.admin"),
+      },
+    }));
+  });
+  await expect(newBot(page).getByTestId("admin-bar")).toBeVisible();
+  await (await claudeTile(page)).click();
+  const ways = newBot(page).getByRole("list", { name: "Ways to sign in to Claude" });
+  await expect(ways.getByRole("button", { name: /^Paste a setup token/ })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await expect(ways.getByRole("button", { name: /^Paste a setup token/ })).toContainText(
+    "Your Claude plan · needs full control",
+  );
+  await expect(ways.getByRole("button", { name: /^API key/ })).toBeVisible();
+});
+
+test("F-474 #932: cancelling fixture setup before token entry keeps it cancelled", async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await openFixture(page, `${ADMIN}&plan=1`, "light");
+  await connectFromNewBot(page);
+  await (await claudeTile(page)).click();
+  await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+  await newBot(page)
+    .getByRole("button", { name: /^Paste a setup token/ })
+    .click();
+  await newBot(page).getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.clock.runFor(500);
+  await expect(newBot(page).getByRole("heading", { name: "Sign-in cancelled" })).toBeVisible();
+  await expect(page.getByTestId("paste")).toHaveCount(0);
+});
+
+test("F-474 #932: cancelling while the fixture checks a setup token prevents its completion", async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await openFixture(page, `${ADMIN}&plan=1`, "light");
+  await connectFromNewBot(page);
+  await (await claudeTile(page)).click();
+  await newBot(page)
+    .getByRole("button", { name: /^Paste a setup token/ })
+    .click();
+  await page.getByTestId("paste").fill("made-up-setup-token-for-a-check");
+  await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+  await newBot(page)
+    .getByRole("button", { name: "Continue" })
+    .evaluate((button) => (button as HTMLButtonElement).click());
+  await newBot(page)
+    .getByRole("button", { name: "Cancel", exact: true })
+    .evaluate((button) => (button as HTMLButtonElement).click());
+  await page.clock.runFor(500);
+  await expect(newBot(page).getByRole("heading", { name: "Sign-in cancelled" })).toBeVisible();
+  const state = await page.evaluate(() =>
+    (window as unknown as { clawtrateFixture: ClawtrateBridge }).clawtrateFixture.getState(),
+  );
+  expect(state.accounts.accounts.some((account) => account.id === "anthropic:setup-fixture")).toBe(
+    false,
+  );
+});
+
+test("F-474 #932: a setup token answer that arrives after Cancel is ignored", async ({ page }) => {
+  await page.clock.install({ time: NOW });
+  await openFixture(page, `${ADMIN}&plan=1`, "light");
+  await connectFromNewBot(page);
+  await (await claudeTile(page)).click();
+  await newBot(page)
+    .getByRole("button", { name: /^Paste a setup token/ })
+    .click();
+  await expect(page.getByTestId("paste")).toBeVisible();
+  await newBot(page).getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(newBot(page).getByRole("heading", { name: "Sign-in cancelled" })).toBeVisible();
+  // The answer sent before Cancel reaches the fixture only now.
+  await page.evaluate(() =>
+    (window as unknown as { clawtrateFixture: ClawtrateBridge }).clawtrateFixture.send({
+      type: "answerSignIn",
+      value: "made-up-setup-token-for-a-check",
+      setupToken: true,
+    }),
+  );
+  await page.clock.runFor(1_000);
+  const state = await page.evaluate(() =>
+    (window as unknown as { clawtrateFixture: ClawtrateBridge }).clawtrateFixture.getState(),
+  );
+  expect(state.accounts.signIn).toMatchObject({ stage: "cancelled" });
+  expect(state.accounts.accounts.some((account) => account.id === "anthropic:setup-fixture")).toBe(
+    false,
+  );
+  await expect(newBot(page).getByRole("heading", { name: "Sign-in cancelled" })).toBeVisible();
+});
+
+test("F-474 #932: closing Connect while dismissal waits prevents the setup from starting", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&plan=1`, "light");
+  await connectFromNewBot(page);
+  await (await claudeTile(page)).click();
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      clawtrateFixture: ClawtrateBridge;
+      releaseDismiss?: () => void;
+    };
+    const send = w.clawtrateFixture.send;
+    w.clawtrateFixture.send = async (command) => {
+      if (command.type === "dismissSignIn")
+        await new Promise<void>((resolve) => {
+          w.releaseDismiss = resolve;
+        });
+      await send(command);
+    };
+  });
+  await newBot(page)
+    .getByRole("button", { name: /^Paste a setup token/ })
+    .click();
+  await page.waitForFunction(
+    () =>
+      typeof (window as unknown as { releaseDismiss?: () => void }).releaseDismiss === "function",
+  );
+  await page.keyboard.press("Escape");
+  await expect(newBot(page)).toBeHidden();
+  await page.evaluate(() => (window as unknown as { releaseDismiss: () => void }).releaseDismiss());
+  await settle(page);
+  expect((await sent(page)).filter((each) => each.type === "startSignIn")).toEqual([]);
+});
+
+test("F-474 #932: each setup has its own Put back after another setup in the same dialog", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&plan=1`, "light");
+  await connectFromNewBot(page);
+  const openPlan = async () => {
+    await (await claudeTile(page)).click();
+    await newBot(page)
+      .getByRole("button", { name: /^Paste a setup token/ })
+      .click();
+    await page.getByTestId("paste").fill("made-up-setup-token-for-a-check");
+    await newBot(page).getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByRole("heading", { name: "Connected to Anthropic" })).toBeVisible();
+  };
+  await openPlan();
+  const change = page.getByTestId("model-change");
+  await change.getByRole("button", { name: /^Put back/ }).click();
+  await expect(change).toContainText(/again\./);
+  await newBot(page).getByRole("button", { name: "Back to sign-in methods" }).click();
+  await openPlan();
+  await expect(change).toContainText(/now uses claude-sonnet-5-5/);
+  await expect(change.getByRole("button", { name: /^Put back/ })).toBeVisible();
 });
 
 test.describe("phone, a key", () => {
@@ -2397,22 +3028,23 @@ for (const size of [WIDE, PHONE]) {
       await openFixture(page, ADMIN, "light");
       await labelsOf(page, "My  plan", "my plan");
       await page.keyboard.press("ControlOrMeta+n");
+      await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
       await page.getByRole("button", { name: "Next" }).click();
       expect(await idsShown(page)).toEqual([
         { text: "openai:work", inside: true },
         { text: "openai:home", inside: true },
       ]);
-      // Settings → Accounts reads them the same way.
+      // Settings → Accounts tells them apart by the plain end of each id, never the id.
       await page.keyboard.press("Escape");
       await page.keyboard.press("ControlOrMeta+,");
       const settings = page.getByRole("dialog", { name: "Settings" });
       if (await settings.getByRole("button", { name: "Accounts", exact: true }).isVisible())
         await settings.getByRole("button", { name: "Accounts", exact: true }).click();
       await expect(
-        settings.getByRole("button", { name: /^OpenAI · My plan openai:home, / }),
+        settings.getByRole("button", { name: /^OpenAI · My plan · home, / }),
       ).toBeVisible();
       await expect(
-        settings.getByRole("button", { name: /^OpenAI · my plan openai:work, / }),
+        settings.getByRole("button", { name: /^OpenAI · my plan · work, / }),
       ).toBeVisible();
     });
 
@@ -2422,6 +3054,7 @@ for (const size of [WIDE, PHONE]) {
       await openFixture(page, ADMIN, "light");
       await labelsOf(page, "W".repeat(32), "W".repeat(32));
       await page.keyboard.press("ControlOrMeta+n");
+      await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
       await page.getByRole("button", { name: "Next" }).click();
       expect(await idsShown(page)).toEqual([
         { text: "openai:work", inside: true },
@@ -2441,6 +3074,7 @@ test("F-592: Unlock is a button with admin: one confirmation, Escape keeps every
 }) => {
   await openFixture(page, LOCKED("&version=2026.11.10"), "light");
   await page.getByRole("button", { name: /^Account: / }).click();
+  await openLock(page);
   // No terminal, and no stopped gateway: the steps are gone from this page.
   await expect(page.getByTestId("stopped-steps")).toHaveCount(0);
   await expect(page.locator("details.b-disclosure", { hasText: "Unlock" })).toHaveCount(0);
@@ -2470,7 +3104,9 @@ test("F-592: Unlock is a button with admin: one confirmation, Escape keeps every
     /^Unlocked\. The gateway no longer keeps an order for Otto that names only OpenAI · Work, so Otto follows its other orders\. Checked with the gateway at \d{1,2}:\d{2} [AP]M\.$/,
   );
   await expect(outcome.getByRole("status")).toBeFocused();
-  await expect(page.getByTestId("bound-note")).toBeVisible();
+  await expect(page.getByTestId("lock-does")).toHaveText(
+    "A lock keeps Otto on OpenAI · Work alone: if it fails, the run fails and says why.",
+  );
   await expect(page.getByText("The lock is gone")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Unlock…" })).toHaveCount(0);
 });
@@ -2497,6 +3133,7 @@ test("F-592: the press carries the stamp of the page it was confirmed on", async
     return read;
   });
   await page.getByRole("button", { name: /^Account: / }).click();
+  await openLock(page);
   await page.getByRole("button", { name: "Unlock…" }).click();
   // On OpenClaw 2026.10.6 locking again takes only the command.
   await expect(page.getByRole("alertdialog")).toContainText(
@@ -2539,6 +3176,7 @@ for (const [end, words, word] of [
   }) => {
     await openFixture(page, LOCKED(`&clear=${end}`), "light");
     await page.getByRole("button", { name: /^Account: / }).click();
+    await openLock(page);
     await page.getByRole("button", { name: "Unlock…" }).click();
     await page.getByRole("button", { name: "Unlock", exact: true }).click();
     const outcome = page.getByTestId("clear-outcome");
@@ -2550,6 +3188,7 @@ for (const [end, words, word] of [
 test("F-592: while the press is under way the page says so and Unlock waits", async ({ page }) => {
   await openFixture(page, LOCKED("&clear=hold"), "light");
   await page.getByRole("button", { name: /^Account: / }).click();
+  await openLock(page);
   await page.getByRole("button", { name: "Unlock…" }).click();
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
   await expect(page.getByText("Unlocking Otto…")).toBeVisible();
@@ -2603,7 +3242,7 @@ test("F-592: Change account names the button, with admin, where it named the com
   );
   await page.getByRole("radio", { name: /^OpenAI · Home/ }).click();
   await expect(page.getByTestId("locked-change-note")).toContainText(
-    "Account then shows the lock command, and Unlock.",
+    "Only this account then shows the lock command, and Unlock.",
   );
 });
 
@@ -2815,4 +3454,352 @@ test("F-474: a label saved after its Connect has gone leaves the next Connect on
   await page.getByRole("button", { name: /^Connect an account/ }).click();
   await expect(page.getByRole("textbox", { name: "Label" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^xAI\b/ })).toBeVisible();
+});
+
+// Connecting, in one card. The code's field: a paste that is recognisably a whole answer sends it
+// once, with the waiting face drawn at once; anything else stays as text until Enter or Continue.
+// No code already sent for the sign-in goes again; one the bridge refused before it went may. The
+// cursor is in the field when the step shows, and comes back to it from the browser.
+const CODE_A = "made-up-code-0001-fixture";
+const CODE_B = "made-up-code-0002-fixture";
+const CALLBACK = "http://localhost:1455/auth/callback?code=ac-made-up-0003&state=fixture";
+
+/** New bot, connecting `provider` by `method` (when the tile has several), from `query`. */
+async function flowStep(page: Page, provider: string, method: string | null, query = ADMIN) {
+  await openFixture(page, query, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  const tile = newBot(page).getByRole("button", { name: new RegExp(`^${provider}\\b`) });
+  const more = newBot(page).getByRole("button", { name: "Show more" });
+  if (!(await tile.isVisible()) && (await more.isVisible())) await more.click();
+  await tile.click();
+  if (method) await newBot(page).getByRole("button", { name: method }).click();
+}
+async function pasteStep(page: Page, query = ADMIN) {
+  await flowStep(page, "OpenAI", "Sign in with a browser", query);
+  const field = page.getByTestId("paste");
+  await expect(field).toBeVisible();
+  return field;
+}
+/**
+ * A paste of `text` into the field, as the system's paste delivers it; whether the card's waiting
+ * face is in the page before the browser draws its next frame (React commits a paste's update in
+ * the microtask after it). A paste the page doesn't take is left to the browser, which inserts it.
+ */
+const systemPaste = (page: Page, text: string) =>
+  page.getByTestId("paste").evaluate(async (input: HTMLInputElement, text) => {
+    let painted = false;
+    requestAnimationFrame(() => (painted = true));
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    const event = new ClipboardEvent("paste", {
+      clipboardData: data,
+      bubbles: true,
+      cancelable: true,
+    });
+    if (input.dispatchEvent(event)) input.setRangeText(text, 0, input.value.length, "end");
+    await new Promise<void>((done) => queueMicrotask(done));
+    return !painted && document.querySelector(".b-connect-wait") !== null;
+  }, text);
+const answers = async (page: Page) =>
+  (await sent(page)).filter((each) => each.type === "answerSignIn");
+
+test("the connect card: a whole pasted code goes once, with the waiting face before the next frame", async ({
+  page,
+}) => {
+  const field = await pasteStep(page);
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAttribute("placeholder", "Paste the code");
+  await expect(page.getByTestId("connect-card")).toContainText("Code from the OpenAI page");
+  await hold(page);
+  expect(await systemPaste(page, CODE_A)).toBe(true);
+  expect(await answers(page)).toHaveLength(1);
+  // While it is out, no field takes another, and Enter or Continue sends nothing more.
+  await expect(page.locator('[data-testid="paste"]:not([disabled])')).toHaveCount(0);
+  await expect(newBot(page).locator("button:not([disabled])", { hasText: "Continue" })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Enter");
+  expect(await answers(page)).toHaveLength(1);
+  await release(page);
+  await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeAttached();
+  expect(await answers(page)).toHaveLength(1);
+  expect(await page.content()).not.toContain(CODE_A);
+});
+
+test("the connect card: a callback address goes at once; words, paths and addresses without a code wait for Enter", async ({
+  page,
+}) => {
+  const field = await pasteStep(page);
+  for (const near of ["/", "hello", "https://example.invalid/", "made-up-code", "two words"]) {
+    await field.fill("");
+    expect(await systemPaste(page, near)).toBe(false);
+    // Left to the browser: the text is in the field, and nothing went.
+    await expect(field).toHaveValue(near);
+    expect(await answers(page)).toHaveLength(0);
+  }
+  await field.fill("");
+  expect(await systemPaste(page, CALLBACK)).toBe(true);
+  await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeAttached();
+  expect(await answers(page)).toHaveLength(1);
+});
+
+test("the connect card: the system's own paste of a word stays text; of a whole code, sends it once", async ({
+  page,
+}) => {
+  const field = await pasteStep(page);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText("hello"));
+  await field.focus();
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(field).toHaveValue("hello");
+  expect(await answers(page)).toHaveLength(0);
+  await field.fill("");
+  await page.evaluate((code) => navigator.clipboard.writeText(code), CODE_A);
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeAttached();
+  expect(await answers(page)).toHaveLength(1);
+});
+
+test("the connect card: a typed code goes by Enter, once", async ({ page }) => {
+  const field = await pasteStep(page);
+  await field.fill("made-up-0004");
+  expect(await answers(page)).toHaveLength(0);
+  await field.press("Enter");
+  await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeAttached();
+  expect(await answers(page)).toHaveLength(1);
+});
+
+test("the connect card: asked again after a refusal, A, A, B, A sends A then B, once each", async ({
+  page,
+}) => {
+  await pasteStep(page, `${ADMIN}&signin=reask`);
+  const field = page.locator('[data-testid="paste"]:not([disabled])');
+  const card = page.getByTestId("connect-card");
+  await expect(field).toBeVisible();
+  await systemPaste(page, CODE_A);
+  await expect(field).toBeVisible();
+  expect(await answers(page)).toHaveLength(1);
+  // The same code again, by paste, by Enter, by Continue: nothing goes, and the card says why.
+  await systemPaste(page, CODE_A);
+  await expect(card.getByRole("alert")).toHaveText("That code was sent already.");
+  await field.fill(` ${CODE_A} `);
+  await field.press("Enter");
+  await field.fill(CODE_A);
+  await newBot(page).getByRole("button", { name: "Continue" }).click();
+  expect(await answers(page)).toHaveLength(1);
+  await field.fill("");
+  await systemPaste(page, CODE_B);
+  await expect(field).toBeVisible();
+  expect(await answers(page)).toHaveLength(2);
+  await systemPaste(page, CODE_A);
+  expect(await answers(page)).toHaveLength(2);
+});
+
+test("the connect card: a code the bridge refuses before it goes leaves the field free, says why, and a corrected one goes", async ({
+  page,
+}) => {
+  const field = await pasteStep(page);
+  const long = `${"a1".repeat(4096)}b`;
+  await systemPaste(page, long);
+  await expect(page.getByTestId("connect-card").getByRole("alert")).toHaveText(
+    "That can't be sent.",
+  );
+  await expect(field).toBeEnabled();
+  await expect(newBot(page).getByRole("button", { name: "Continue" })).toBeEnabled();
+  await systemPaste(page, CODE_A);
+  await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeAttached();
+});
+
+test("the connect card: Use an API key while the sign-in is starting starts nothing behind the key form", async ({
+  page,
+}) => {
+  // Claude's tile also takes a key; its browser sign-in shows the card with the key row. The
+  // gateway's replies are held from before the tile is pressed, which starts the sign-in.
+  await openFixture(page, `${ADMIN}&claudepaste=1`, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  const before = (await sent(page)).filter((each) => each.type === "startSignIn").length;
+  const tile = await claudeTile(page);
+  await hold(page);
+  await tile.click();
+  const way = newBot(page).getByRole("button", { name: "Claude in the browser" });
+  if (await way.isVisible()) await way.click();
+  await expect(page.getByText("Asking the gateway to start the sign-in…")).toBeVisible();
+  await page.getByTestId("connect-card").getByRole("button", { name: "Use an API key" }).click();
+  await release(page);
+  await expect(page.getByTestId("api-key")).toBeFocused();
+  // Give a late start every chance to go. A start already sent when the key was chosen was
+  // waited for and cancelled before the key form opened; none is left going behind it.
+  await settle(page);
+  const after = (await sent(page)).map((each) => each.type as string);
+  const starts = after.flatMap((type, at) => (type === "startSignIn" ? [at] : [])).slice(before);
+  for (const at of starts) expect(after.slice(at + 1)).toContain("cancelSignIn");
+  expect(starts.length).toBeLessThanOrEqual(1);
+});
+
+test("the connect card: the cursor comes back to the code's field from the browser, and never takes focus from another control", async ({
+  page,
+}) => {
+  const field = await pasteStep(page);
+  await expect(field).toBeFocused();
+  const card = page.getByTestId("connect-card");
+  const leaveAndReturn = () =>
+    page.evaluate(() => {
+      window.dispatchEvent(new Event("blur"));
+      window.dispatchEvent(new Event("focus"));
+    });
+  // Not to the browser yet: a control the person moved to keeps focus.
+  const copy = card.getByRole("button", { name: "Copy the sign-in link" });
+  await copy.focus();
+  await leaveAndReturn();
+  await expect(copy).toBeFocused();
+  // To the browser and back: the cursor is in the field.
+  const popup = page.waitForEvent("popup");
+  await card.getByTestId("open-page").click();
+  await (await popup).close();
+  await card.getByTestId("open-page").focus();
+  await leaveAndReturn();
+  await expect(field).toBeFocused();
+  // After that, another control the person chose keeps focus.
+  const cancel = card.getByRole("button", { name: "Cancel" });
+  await cancel.focus();
+  await leaveAndReturn();
+  await expect(cancel).toBeFocused();
+});
+
+test("the connect card: Copy link writes the sign-in link, Open browser opens it, and Cancel cancels once", async ({
+  page,
+}) => {
+  await pasteStep(page);
+  const card = page.getByTestId("connect-card");
+  const open = card.getByTestId("open-page");
+  await expect(open).toHaveText("Open browser");
+  await expect(open).toHaveAttribute("target", "_blank");
+  const href = await open.getAttribute("href");
+  // What the page writes to the clipboard, spied on: the link, and nothing else.
+  await page.evaluate(() => {
+    const written: string[] = [];
+    (window as unknown as { written: string[] }).written = written;
+    navigator.clipboard.writeText = async (text: string) => {
+      written.push(text);
+    };
+  });
+  await card.getByRole("button", { name: "Copy the sign-in link" }).click();
+  expect(await page.evaluate(() => (window as unknown as { written: string[] }).written)).toEqual([
+    href,
+  ]);
+  const before = (await sent(page)).filter((each) => each.type === "cancelSignIn").length;
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("heading", { name: "Sign-in cancelled" })).toBeVisible();
+  expect((await sent(page)).filter((each) => each.type === "cancelSignIn")).toHaveLength(
+    before + 1,
+  );
+});
+
+test("the connect card: a code shown with no page address keeps its first step, without the button", async ({
+  page,
+}) => {
+  await flowStep(page, "xAI", null, `${ADMIN}&signinurl=none`);
+  const card = page.getByTestId("connect-card");
+  await expect(card.locator(".b-code")).toBeVisible();
+  await expect(card.locator("li").first()).toContainText("Open xAI's sign-in page");
+  await expect(card.getByTestId("open-page")).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Copy the sign-in link" })).toHaveCount(0);
+  await expect(card.locator("li").nth(1)).toContainText("Enter this code there and approve");
+});
+
+test("the connect card: the finished row names the provider, with the account's label and never its id", async ({
+  page,
+}) => {
+  // A second OpenAI account, unlabelled: the provider alone; the Label field tells them apart.
+  await pasteStep(page);
+  await systemPaste(page, CODE_A);
+  const done = page.getByTestId("connect-done");
+  await expect(done.locator(".b-connect-title")).toHaveText("OpenAI");
+  await expect(done).not.toContainText("openai:second");
+  await expect(
+    done.getByRole("heading", { name: "Connected to OpenAI", exact: true }),
+  ).toBeAttached();
+  await expect(page.getByRole("textbox", { name: "Label" })).toBeVisible();
+  // Labelled by the gateway: the provider and the label.
+  await pasteStep(page, `${ADMIN}&newlabel=Studio`);
+  await systemPaste(page, CODE_A);
+  await expect(done.locator(".b-connect-title")).toHaveText("OpenAI · Studio");
+  await expect(
+    done.getByRole("heading", { name: "Connected to OpenAI · Studio", exact: true }),
+  ).toBeAttached();
+  // The first account of a provider Clawtrate has no name for: the gateway's name for it.
+  await flowStep(page, "Nimbus Cloud", "Nimbus in the browser", `${ADMIN}&plugin=1`);
+  await systemPaste(page, CODE_A);
+  await expect(done.locator(".b-connect-title")).toHaveText("Nimbus Cloud");
+});
+
+test("the connect card: the sheet's title names the provider for every kind of sign-in, the plan's excepted", async ({
+  page,
+}) => {
+  const title = () => newBot(page).getByRole("heading", { level: 2 });
+  for (const [provider, method, name, query] of [
+    ["OpenAI", "Sign in with a browser", "OpenAI", ADMIN],
+    ["OpenAI", "Sign in with ChatGPT", "OpenAI", ADMIN],
+    ["OpenAI", "Use a device code", "OpenAI", ADMIN],
+    ["xAI", null, "xAI", ADMIN],
+    ["GitHub Copilot", "GitHub Enterprise", "GitHub Copilot", ADMIN],
+    // A provider Clawtrate has no name for: the gateway's name for it, never the method's label.
+    ["Nimbus Cloud", "Nimbus in the browser", "Nimbus Cloud", `${ADMIN}&plugin=1`],
+  ] as const) {
+    await flowStep(page, provider, method, query);
+    await expect(page.getByTestId("connect-card")).toBeVisible();
+    await expect(title()).toHaveText(`Sign in to ${name}`);
+  }
+});
+
+// The code the gateway shows on the provider card: at the left of its block, the copy button at the
+// block's right end, and the copy button copies the code alone.
+test("the connect card: the shown code sits at the left, and its copy button copies the code alone", async ({
+  page,
+}) => {
+  await openFixture(page, ADMIN, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  await newBot(page)
+    .getByRole("button", { name: /^xAI\b/ })
+    .click();
+  const block = page.locator(".b-code");
+  const code = block.locator("code");
+  const copy = block.getByRole("button", { name: "Copy code" });
+  const [blockBox, codeBox, copyBox] = [
+    (await block.boundingBox())!,
+    (await code.boundingBox())!,
+    (await copy.boundingBox())!,
+  ];
+  expect(codeBox.x - blockBox.x).toBeLessThanOrEqual(20);
+  expect(blockBox.x + blockBox.width - (copyBox.x + copyBox.width)).toBeLessThanOrEqual(12);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await copy.click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await code.innerText());
+});
+
+// The provider card's finished row draws at once, as before T3 Code's card shared it: the short
+// fade on a change of state is T3 Code's alone.
+test("the connect card: a provider's finished row shows its state at once, with no fade", async ({
+  page,
+}) => {
+  await openFixture(page, ADMIN, "light");
+  await connectFromNewBot(page);
+  await newBot(page).getByText("Use an API key instead").click();
+  await newBot(page).getByRole("combobox", { name: "Provider" }).selectOption("openai");
+  await page.getByTestId("api-key").fill("made-up-key-for-a-check");
+  await newBot(page).getByRole("button", { name: "Save key" }).click();
+  await expect(newBot(page).getByRole("heading", { name: "Key saved" })).toBeVisible();
+  const words = newBot(page).locator(".b-connect-head .settings-card-state > span:last-child");
+  await expect(words).toHaveText("Key saved");
+  expect(await words.evaluate((each) => getComputedStyle(each).animationName)).toBe("none");
 });
