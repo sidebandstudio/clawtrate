@@ -7,9 +7,9 @@ import { arch, homedir, hostname, release, type } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
-import { ClaudeAdapter, CodexAdapter, type AgentAdapter } from "@clawtrate/agents";
-import engine from "../package.json" with { type: "json" };
+import type { AgentAdapter } from "@clawtrate/agents";
 import type { ImportFrom } from "./import/work.ts";
+import { ownEnvironment, realAgents } from "./real.ts";
 import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
 
@@ -122,12 +122,6 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
   return { engine, closed };
 }
 
-/** The environment as the agents' programs get it: this process's own, its values set. */
-export const ownEnvironment = (env: NodeJS.ProcessEnv): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
-  );
-
 const SYSTEM_NAMES: Readonly<Record<string, string>> = { Darwin: "macOS", Windows_NT: "Windows" };
 
 /** This computer: its host name, operating system with its version, and processor architecture. */
@@ -152,14 +146,9 @@ async function main(): Promise<void> {
     void started.running?.then(({ engine }) => engine.close()).then(() => process.exit(0), fail);
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
-  // The only place the agents' real programs can be reached from.
-  const agents = new Map<string, AgentAdapter>([
-    ["codex", new CodexAdapter({ version: engine.version })],
-    ["claude", new ClaudeAdapter()],
-  ]);
   const running = (started.running = runEngine({
     argv: process.argv.slice(2),
-    agents,
+    agents: realAgents(),
     env: ownEnvironment(process.env),
     // The only place the person's own home folder is named.
     importFrom: { home: homedir(), env: { ...process.env } },

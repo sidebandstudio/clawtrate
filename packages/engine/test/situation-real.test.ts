@@ -1,21 +1,15 @@
 // Asks a real agent where it is. Skipped unless CLAWTRATE_REAL_AGENTS names an agent kind, `codex`
 // or `claude`: then that agent's own program runs, signed in as it already is on this computer.
 import { join } from "node:path";
-import { ClaudeAdapter, CodexAdapter, type AgentAdapter } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import engine from "../package.json" with { type: "json" };
-import { ownEnvironment, thisComputer } from "../src/bin.ts";
-import { startEngine } from "../src/index.ts";
+import { thisComputer } from "../src/bin.ts";
+import { ownEnvironment, realAgents, startEngine } from "../src/index.ts";
 import { owner, SECRET, type Frame } from "./socket.ts";
 
-const ADAPTERS: Record<string, () => AgentAdapter> = {
-  codex: () => new CodexAdapter({ version: engine.version }),
-  claude: () => new ClaudeAdapter(),
-};
 const KIND = process.env.CLAWTRATE_REAL_AGENTS ?? "";
 
-describe.skipIf(!(KIND in ADAPTERS))(`a real ${KIND} bot asked where it is`, () => {
+describe.skipIf(!["codex", "claude"].includes(KIND))(`a real ${KIND} bot asked where it is`, () => {
   it(
     "names itself, Clawtrate, its folder, today's date and the computer, then the other bot",
     {
@@ -27,7 +21,7 @@ describe.skipIf(!(KIND in ADAPTERS))(`a real ${KIND} bot asked where it is`, () 
       const started = await startEngine({
         home,
         ownerSecret: SECRET,
-        agents: new Map([[KIND, ADAPTERS[KIND]!()]]),
+        agents: new Map([[KIND, realAgents().get(KIND)!]]),
         env: ownEnvironment(process.env),
         computer,
       });
