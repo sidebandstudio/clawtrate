@@ -58,9 +58,12 @@ describe("chat on the engine", () => {
           id: "a",
           kind: "approval",
           prompt: "Water it?",
+          // Codex's older set: its Deny is `denied`, and nothing here may send `decline`.
           options: [
-            { id: "accept", label: "Allow" },
-            { id: "decline", label: "Decline" },
+            { id: "approved", label: "Allow" },
+            { id: "approved_for_session", label: "Allow for this session" },
+            { id: "denied", label: "Decline" },
+            { id: "abort", label: "Decline and stop" },
           ],
         },
         { type: "say", pieces: ["Watered."] },
@@ -89,12 +92,12 @@ describe("chat on the engine", () => {
 
     const approval = await until(me.client, (state) => state.transcripts[key]?.approvals[0]);
     expect(approval.plugin?.title).toBe("Water it?");
-    expect(approval.allowedDecisions).toEqual(["allow-once", "deny"]);
+    expect(approval.allowedDecisions).toEqual(["allow-once", "allow-always", "deny"]);
     await me.apply({
       type: "resolveApproval",
       key,
       approvalId: approval.id,
-      decision: "allow-once",
+      decision: "deny",
       expiresInDays: null,
     });
 
@@ -103,7 +106,7 @@ describe("chat on the engine", () => {
       return transcript?.runs[0]?.state === "completed" && transcript;
     });
     expect(done.questions[0]?.answers).toEqual({ answer: ["North"] });
-    expect(done.approvals[0]?.status).toBe("allowed");
+    expect([done.approvals[0]?.status, done.approvals[0]?.decision]).toEqual(["denied", "deny"]);
     expect(reply(done, "Watered.")).toHaveLength(1);
 
     await me.apply({ type: "sendMessage", key, text: "Again", mode: "auto", attachmentIds: [] });

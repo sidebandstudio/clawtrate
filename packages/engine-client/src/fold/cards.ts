@@ -8,8 +8,6 @@ import type {
 } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
 
-/** The option id the agents take as declining a request (the engine's own). */
-export const DECLINE = "decline";
 /** A question card's one question: what its answer is sent under. */
 export const ANSWER = "answer";
 
@@ -50,7 +48,8 @@ export function questionCard(request: AgentRequest): QuestionCard {
         })),
         optionsOmitted: 0,
         multiSelect: false,
-        allowsOther: true,
+        // An approval drawn as a question is answered by its options alone.
+        allowsOther: request.kind === "question",
       },
     ],
     createdAt: request.createdAt,
@@ -65,32 +64,67 @@ export function questionCard(request: AgentRequest): QuestionCard {
   };
 }
 
-/** The options that allow, in the agent's order: the first allows once, the second always. */
-const allows = (request: AgentRequest) =>
-  request.options.filter((option) => option.id !== DECLINE).slice(0, 2);
+/**
+ * What each approval option the agents give means on the screen, by the option's id: Codex's
+ * (`accept`, `acceptForSession`, `decline`) and its older ones (`approved`, `approved_for_session`,
+ * `denied`), Claude Code's (`allow_once`, `always_allow`, `decline`). The engine's options carry an
+ * id and a label only, so the id is what tells.
+ */
+const DECISIONS: Readonly<Record<string, ApprovalDecision>> = {
+  accept: "allow-once",
+  approved: "allow-once",
+  allow_once: "allow-once",
+  acceptForSession: "allow-always",
+  approved_for_session: "allow-always",
+  always_allow: "allow-always",
+  decline: "deny",
+  denied: "deny",
+};
+/** "Decline and stop" (Codex's `cancel` and `abort`): it denies, and is never sent for a Deny. */
+const STOPS = new Set(["cancel", "abort"]);
+const ORDER: readonly ApprovalDecision[] = ["allow-once", "allow-always", "deny"];
 
-/** The agent's option for a decision, or undefined when the request offers none. */
+const decisionOf = (optionId: string): ApprovalDecision | undefined =>
+  Object.hasOwn(DECISIONS, optionId) ? DECISIONS[optionId] : undefined;
+
+/**
+ * Whether a request is drawn as an approval card: an approval whose every option is one the table
+ * knows and one of which denies. Any other is drawn as a question with the agent's own labels.
+ */
+export function drawnAs(request: AgentRequest): AgentRequest["kind"] {
+  const known = request.options.every(
+    (option) => decisionOf(option.id) !== undefined || STOPS.has(option.id),
+  );
+  const denies = request.options.some((option) => decisionOf(option.id) === "deny");
+  return request.kind === "approval" && known && denies ? "approval" : "question";
+}
+
+/** The request's own option for a decision, or undefined when it offers none. */
 export function optionFor(request: AgentRequest, decision: ApprovalDecision): string | undefined {
-  if (decision === "deny") return DECLINE;
-  return allows(request)[decision === "allow-once" ? 0 : 1]?.id;
+  return request.options.find((option) => decisionOf(option.id) === decision)?.id;
+}
+
+/** The decision the option chosen made, a "Decline and stop" being a Deny. */
+function chosen(request: AgentRequest): ApprovalDecision | null {
+  const optionId = (request.answer as { optionId?: unknown } | null)?.optionId;
+  if (typeof optionId !== "string") return null;
+  return STOPS.has(optionId) ? "deny" : (decisionOf(optionId) ?? null);
 }
 
 function approvalStatus(request: AgentRequest): ApprovalStatus {
   if (request.status === "open") return "pending";
   if (request.status === "skipped") return "denied";
-  if (request.status !== "answered") return "closed";
-  return (request.answer as { optionId?: unknown } | null)?.optionId === DECLINE
-    ? "denied"
-    : "allowed";
+  const decision = request.status === "answered" ? chosen(request) : null;
+  if (decision === null) return "closed";
+  return decision === "deny" ? "denied" : "allowed";
 }
 
 export function approvalCard(request: AgentRequest, botId: string | null): ApprovalCard {
-  const decisions: ApprovalDecision[] = ["allow-once", "allow-always"];
   return {
     id: cardId(request),
     kind: "plugin",
     status: approvalStatus(request),
-    decision: null,
+    decision: request.status === "answered" ? chosen(request) : null,
     reason: null,
     sessionKey: request.taskId,
     agentId: botId,
@@ -106,7 +140,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     inferred: false,
     outcomeUnknown: false,
     applicationStatus: null,
-    allowedDecisions: [...decisions.slice(0, allows(request).length), "deny"],
+    allowedDecisions: ORDER.filter((decision) => optionFor(request, decision) !== undefined),
     unavailableDecisions: [],
     parentSessionKey: null,
     relation: null,

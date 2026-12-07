@@ -8,7 +8,7 @@ import type {
   Step,
 } from "@clawtrate/core";
 import type { AgentRequest, Turn, WorkItem } from "@clawtrate/engine/wire";
-import { cardId } from "./cards.ts";
+import { cardId, drawnAs } from "./cards.ts";
 
 const ENDED: Record<string, RunState> = {
   finished: "completed",
@@ -60,7 +60,7 @@ export function stepOf(item: WorkItem): Step {
 const CLOSED: Record<string, CardCloseReason> = { answered: "answered", skipped: "dismissed" };
 
 function card(request: AgentRequest): PendingCard {
-  return { id: cardId(request), kind: request.kind, since: request.createdAt };
+  return { id: cardId(request), kind: drawnAs(request), since: request.createdAt };
 }
 
 function closedCard(request: AgentRequest, turn: Turn): ClosedCard {

@@ -2,7 +2,7 @@
 import type { QuestionAnswer } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { ANSWER, cardId, optionFor } from "../fold/cards.ts";
+import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
 import type { Handlers } from "../session.ts";
 
 /** The words a screen already shows for a file this host cannot send. */
@@ -13,7 +13,7 @@ export const NO_SUCH_DECISION = "This approval doesn't offer that choice.";
 /** The open task's request a card was drawn from. */
 function requestOf(client: EngineClient, key: string, id: string, kind: AgentRequest["kind"]) {
   const request = client.record(key)?.requests.find((each) => cardId(each) === id);
-  if (request?.kind !== kind) throw new Error(NOT_OPEN_QUESTION);
+  if (request === undefined || drawnAs(request) !== kind) throw new Error(NOT_OPEN_QUESTION);
   return request;
 }
 

@@ -6,7 +6,7 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import type { Message, Turn } from "@clawtrate/engine/wire";
-import { approvalCard, questionCard } from "./cards.ts";
+import { approvalCard, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
 import { runOf } from "./runs.ts";
 
@@ -96,7 +96,7 @@ export function transcriptOf(key: string, record: TaskRecord, loadedAt: number |
   );
   const active = runs.find((run) => run.text !== "" && !run.textComplete);
   const botId = record.task?.botId ?? null;
-  const requests = (kind: string) => record.requests.filter((request) => request.kind === kind);
+  const requests = (kind: string) => record.requests.filter((request) => drawnAs(request) === kind);
   return {
     ...emptyActivity,
     runs,

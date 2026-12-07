@@ -1,7 +1,8 @@
 // Each fold alone: the engine's frames in, the state's part out.
 import { initialState } from "@clawtrate/core";
-import type { ServerFrame, StoredEvent } from "@clawtrate/engine/wire";
+import type { AgentRequest, ServerFrame, StoredEvent } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
+import { approvalCard, drawnAs, optionFor } from "../src/fold/cards.ts";
 import { refusal, welcomed } from "../src/fold/connection.ts";
 import { applyEvents, applyLive, fromSnapshot, type TaskRecord } from "../src/fold/record.ts";
 import { foldShell } from "../src/fold/shell.ts";
@@ -187,6 +188,77 @@ describe("the transcript", () => {
       questions: [{ question: "Which?", options: [{ index: 0, label: "A", value: "a" }] }],
     });
     expect(transcript.items.map((item) => [item.role, item.id])).toEqual([["user", "m1"]]);
+  });
+});
+
+describe("approvals", () => {
+  const ask = (
+    options: { id: string; label: string }[],
+    extra: Partial<AgentRequest> = {},
+  ): AgentRequest => ({
+    id: "a",
+    turnId: "u",
+    taskId: "t1",
+    kind: "approval",
+    prompt: "Run ls?",
+    options,
+    status: "open",
+    answer: null,
+    createdAt: 1,
+    ...extra,
+  });
+  const o = (...ids: string[]) => ids.map((id) => ({ id, label: id }));
+
+  it("offers only the decisions an agent's own options have, and sends that option", () => {
+    const codex = ask(o("accept", "acceptForSession", "decline", "cancel"));
+    expect(approvalCard(codex, null).allowedDecisions).toEqual([
+      "allow-once",
+      "allow-always",
+      "deny",
+    ]);
+    expect(optionFor(codex, "allow-always")).toBe("acceptForSession");
+    const older = ask(o("approved", "approved_for_session", "denied", "abort"));
+    expect(optionFor(older, "deny")).toBe("denied");
+    const elicitation = ask(o("accept", "decline", "cancel"));
+    expect(approvalCard(elicitation, null).allowedDecisions).toEqual(["allow-once", "deny"]);
+    expect(optionFor(elicitation, "allow-always")).toBeUndefined();
+    expect(approvalCard(ask(o("allow_once", "decline")), null).allowedDecisions).toEqual([
+      "allow-once",
+      "deny",
+    ]);
+  });
+
+  it("shows allowed or denied from the option chosen", () => {
+    const answered = (optionId: string) =>
+      approvalCard(
+        ask(o("accept", "decline", "cancel"), { status: "answered", answer: { optionId } }),
+        null,
+      );
+    expect([answered("accept").status, answered("accept").decision]).toEqual([
+      "allowed",
+      "allow-once",
+    ]);
+    expect(answered("cancel").status).toBe("denied");
+    expect(answered("decline").status).toBe("denied");
+  });
+
+  it("draws an option set it does not know as a question with the agent's labels", () => {
+    for (const options of [
+      [
+        { id: "yes", label: "Yes" },
+        { id: "no", label: "No" },
+      ],
+      [{ id: "ok", label: "OK" }],
+    ]) {
+      const request = ask(options);
+      expect(drawnAs(request)).toBe("question");
+      const record: TaskRecord = { ...empty, requests: [request] };
+      const transcript = transcriptOf("t1", record, 1);
+      expect(transcript.approvals).toEqual([]);
+      expect(transcript.questions[0]?.questions[0]?.options.map((option) => option.label)).toEqual(
+        options.map((option) => option.label),
+      );
+    }
   });
 });
 
