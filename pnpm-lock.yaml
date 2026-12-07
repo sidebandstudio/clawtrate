@@ -230,6 +230,9 @@ importers:
       '@clawtrate/agents':
         specifier: workspace:*
         version: link:../agents
+      '@clawtrate/import':
+        specifier: workspace:*
+        version: link:../import
       ws:
         specifier: 8.23.0
         version: 8.23.0

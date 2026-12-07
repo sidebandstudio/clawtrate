@@ -408,21 +408,22 @@ export function readBotFile(root: string, id: string, name: string): BotFile {
 }
 
 /**
- * Writes one of the bot's own files. `hash` is what the caller's read returned: when the file
- * changed since, the write is refused, so two editors never silently overwrite each other.
- * Returns the new hash.
+ * Writes one of the bot's own files, from text or as bytes. `hash` is what the caller's read
+ * returned: when the file changed since, the write is refused, so two editors never silently
+ * overwrite each other. Returns the new hash.
  */
 export function writeBotFile(
   root: string,
   id: string,
   name: string,
-  text: string,
+  text: string | Uint8Array,
   hash: string | null,
 ): string {
   return guard(label(id), () => {
     const { folder } = openBot(root, id);
     const parts = ownFile(name);
-    if (new TextEncoder().encode(text).byteLength > BOT_FILE_MAX_BYTES) {
+    const size = typeof text === "string" ? Buffer.byteLength(text) : text.byteLength;
+    if (size > BOT_FILE_MAX_BYTES) {
       throw new BotError("too-large", "the file is too large");
     }
     const unchanged = () => {
@@ -436,6 +437,26 @@ export function writeBotFile(
     // check and the rename; closing that needs a lock the agent would also have to honour.
     writeFile(folders, parts.at(-1) as string, text, unchanged);
     return hashText(text);
+  });
+}
+
+/**
+ * Adds a file under the bot's `skills/` folder, making the folders on the way. Every part is a
+ * plain name. A file already there is left as it is: returns false then.
+ */
+export function addSkillFile(root: string, id: string, parts: string[], bytes: Uint8Array): boolean {
+  return guard(label(id), () => {
+    const { folder } = openBot(root, id);
+    const plain = parts.every((part) => SEGMENT.test(part) && !isDeviceName(part));
+    if (parts.length < 3 || parts[0] !== "skills" || !plain) {
+      throw new BotError("invalid", "not a file of a skill");
+    }
+    const folders = walk(folder, parts.slice(0, -1), true) as Folder[];
+    if (entryAt(join(folders.at(-1)?.path ?? folder, parts.at(-1) as string)) !== undefined) {
+      return false;
+    }
+    writeFile(folders, parts.at(-1) as string, bytes);
+    return true;
   });
 }
 

@@ -5,6 +5,7 @@ import { enqueueEffect } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction } from "./schema.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
+import { shellImport } from "./import/record.ts";
 import { listTasks, PROJECTORS, stateView } from "./state.ts";
 import type {
   Command,
@@ -17,6 +18,7 @@ import type {
   Receipt,
   Shell,
   Snapshot,
+  StateView,
   StoredEvent,
 } from "./types.ts";
 import { createWorker, type Worker, type WorkerOptions } from "./worker.ts";
@@ -92,9 +94,15 @@ export class EngineRecord {
         sequence: log.headSequence(this.#db),
         tasks: listTasks(this.#db),
         bots: listBotRows(this.#db).map(toShellBot),
+        ...shellImport(this.#db),
       }),
       "DEFERRED",
     );
+  }
+
+  /** Reads the state as a decider sees it, in one read. */
+  view<T>(read: (state: StateView) => T): T {
+    return transaction(this.#db, () => read(stateView(this.#db)), "DEFERRED");
   }
 
   follow(cursor: FollowCursor): FollowResult {

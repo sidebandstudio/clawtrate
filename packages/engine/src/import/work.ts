@@ -1,0 +1,559 @@
+// Bringing bots over from another product's home on this computer: the homes found, what one
+// holds, and the effect that copies the chosen bots in. Only what the import package's readers
+// return is read, and nothing is ever written into the other product's home.
+import { createHash, randomUUID } from "node:crypto";
+import { lstatSync, readdirSync, constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { basename, join } from "node:path";
+import {
+  findHermesHomes,
+  findOpenClawHomes,
+  readHermesHome,
+  readOpenClawHome,
+  summarize,
+  type OpenClawBot,
+  type OpenClawChat,
+  type OpenClawHome,
+  type OpenClawMessage,
+} from "@clawtrate/import";
+import { checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
+import { BotError, codeOf, hashText } from "../bots/files.ts";
+import { addSkillFile, BOT_FILE_MAX_BYTES, readBotFile, writeBotFile } from "../bots/index.ts";
+import type { BotRow } from "../bots/record.ts";
+import type { DirectRequest } from "../bots/work.ts";
+import type { EngineRecord } from "../record.ts";
+import type { CommitResult, Payload } from "../types.ts";
+import { REPORT_ID_PREFIX, type EffectHandler, type EffectReport } from "../worker.ts";
+import {
+  newEntries,
+  type ChatEntry,
+  type Counts,
+  type ImportedBot,
+  type ImportProgress,
+  type Product,
+} from "./record.ts";
+
+/** Where the engine looks for other products' homes: the home folder and environment it started with. */
+export interface ImportFrom {
+  home: string;
+  env: Readonly<Record<string, string | undefined>>;
+}
+
+/** Bots in one page of a home's preview. */
+export const PREVIEW_PAGE = 50;
+/** A page of a chat is written in one commit once it holds this many messages... */
+export const CHAT_BATCH_MESSAGES = 200;
+/** ...or this many bytes of text. */
+export const CHAT_BATCH_BYTES = 1024 * 1024;
+/** A skill folder larger than this, all its files together, is left behind. */
+export const SKILL_MAX_BYTES = 8 * 1024 * 1024;
+/** A tool call's result is cut to this many characters. */
+export const RESULT_MAX_CHARS = 2000;
+/** A work item's title and a task's title are cut to this many characters. */
+const TITLE_MAX_CHARS = 80;
+/** The running import's counts are written at most this often. */
+export const PROGRESS_EVERY_MS = 1000;
+const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** A file named like a store of secrets: never copied out of a skill. */
+const SECRET_FILE =
+  /^(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|auth\.json|credentials(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(\..*)?|.*\.(pem|key|p12|pfx)|.*token.*\.json)$/i;
+
+interface FoundHome {
+  id: string;
+  product: Product;
+  dir: string;
+  /** The Hermes profile `HERMES_HOME` names. */
+  profile?: string;
+}
+
+const hash = (text: string): string => createHash("sha256").update(text).digest("hex");
+
+function findHomes(from: ImportFrom): FoundHome[] {
+  const env = { ...from.env };
+  const idOf = (product: Product, dir: string) => `${product}-${hash(dir).slice(0, 16)}`;
+  return [
+    ...findOpenClawHomes({ home: from.home, env }).map(({ dir }) => ({
+      id: idOf("openclaw", dir),
+      product: "openclaw" as const,
+      dir,
+    })),
+    ...findHermesHomes({ home: from.home, env, platform: process.platform }).map(
+      ({ dir, profile }) => ({
+        id: idOf("hermes", dir),
+        product: "hermes" as const,
+        dir,
+        ...(profile === undefined ? {} : { profile }),
+      }),
+    ),
+  ];
+}
+
+function readHome(found: FoundHome, from: ImportFrom): OpenClawHome {
+  if (found.product === "openclaw") return readOpenClawHome(found.dir, { home: from.home });
+  return readHermesHome(found.dir, found.profile === undefined ? {} : { activeProfile: found.profile });
+}
+
+const botSource = (product: Product, home: OpenClawHome, bot: OpenClawBot): string =>
+  `${product}:${home.id}:${bot.id}`;
+const chatSource = (bot: string, chat: OpenClawChat): string => `${bot}:${chat.key}`;
+const messageSource = (message: OpenClawMessage): string =>
+  `${message.source.session ?? ""}:${message.source.seq ?? ""}`;
+
+/** The name a skill gets under the bot's `skills/`, or undefined when it has none that fits. */
+const skillName = (skill: OpenClawBot["skills"][number]): string | undefined =>
+  [skill.name, basename(skill.dir)].find((name) => SEGMENT.test(name));
+
+const add = (counts: Counts, code: string, by = 1): void => {
+  if (by !== 0) counts[code] = (counts[code] ?? 0) + by;
+};
+
+const cut = (text: string, max: number): string =>
+  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+
+/** The reads of the homes on this computer. Without `importFrom`, importing is not set up. */
+export function importReaders(options: {
+  record: EngineRecord;
+  importFrom?: ImportFrom;
+}): Record<string, DirectRequest> {
+  const { record, importFrom } = options;
+  const notSetUp = { value: { setUp: false } };
+  const lookup = (payload: Payload) =>
+    importFrom === undefined
+      ? undefined
+      : findHomes(importFrom).find((found) => found.id === payload.home);
+  return {
+    "import.homes"() {
+      if (importFrom === undefined) return notSetUp;
+      const homes = findHomes(importFrom).map((found) => {
+        let readable = true;
+        try {
+          readHome(found, importFrom);
+        } catch {
+          readable = false;
+        }
+        return { id: found.id, product: found.product, name: basename(found.dir), readable };
+      });
+      return { value: { setUp: true, homes } };
+    },
+
+    "import.preview"(payload) {
+      if (importFrom === undefined) return notSetUp;
+      const found = lookup(payload);
+      if (found === undefined) return { refused: "No such home." };
+      const after = payload.after ?? 0;
+      if (!Number.isSafeInteger(after) || (after as number) < 0) return { refused: "Bad page." };
+      let home: OpenClawHome;
+      try {
+        home = readHome(found, importFrom);
+      } catch {
+        return { refused: "That home cannot be read." };
+      }
+      const counts = summarize(home).each;
+      const start = after as number;
+      const page = home.bots.slice(start, start + PREVIEW_PAGE);
+      const bots = page.map((bot) => {
+        const source = botSource(found.product, home, bot);
+        const { files, skills, schedules, chats, left } = counts.find(
+          (each) => each.id === bot.id,
+        ) as (typeof counts)[number];
+        const picture = bot.picture === undefined ? "none" : bot.picture.kind === "file" ? "file" : "address";
+        const since = record.view((state) => {
+          const botId = state.botOfSource(source);
+          if (botId === undefined) return undefined;
+          const copied = state.importedFiles(botId);
+          return {
+            files: bot.files.filter((file) => copied[file.name] !== file.sha256).length,
+            skills: bot.skills.filter((skill) => copied[`skills/${skillName(skill)}`] === undefined)
+              .length,
+            chats: bot.chats.filter(
+              (chat) => state.taskOfSource(chatSource(source, chat)) === undefined,
+            ).length,
+          };
+        });
+        return {
+          source,
+          name: bot.name,
+          picture,
+          files,
+          skills,
+          schedules,
+          chats,
+          left,
+          before: since !== undefined,
+          ...(since === undefined ? {} : { new: since }),
+        };
+      });
+      const next = start + PREVIEW_PAGE < home.bots.length ? start + PREVIEW_PAGE : null;
+      return { value: { product: found.product, name: basename(found.dir), bots, next } };
+    },
+
+    "import.result"(payload) {
+      const { importId } = payload;
+      const row = typeof importId === "string" ? record.view((state) => state.importRow(importId)) : undefined;
+      if (row === undefined) return { refused: "No such import." };
+      const { id, product, status, failure, startedAt, endedAt, progress, bots } = row;
+      return { value: { id, product, status, failure, startedAt, endedAt, progress, bots } };
+    },
+  };
+}
+
+/** At start, before the worker: an import a process that ended left running is marked stopped. */
+export function checkImports(options: { record: EngineRecord; at?: number }): void {
+  const { record, at = Date.now() } = options;
+  record.commit({ id: `imports-check:${randomUUID()}`, kind: "import.check", payload: {}, at });
+}
+
+type Read = Uint8Array | "missing" | "too-large" | "unreadable";
+
+/** A plain file's bytes, read through a stream and never past `max`; a link is never followed. */
+async function readSource(path: string, max: number): Promise<Read> {
+  try {
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!(await handle.stat()).isFile()) return "unreadable";
+      const parts: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of handle.createReadStream({ autoClose: false })) {
+        size += (chunk as Buffer).length;
+        if (size > max) return "too-large";
+        parts.push(chunk as Buffer);
+      }
+      return Buffer.concat(parts);
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    return codeOf(error) === "ENOENT" ? "missing" : "unreadable";
+  }
+}
+
+/** A skill folder's plain files, by their parts under the folder; what is not copied is counted. */
+function skillFiles(dir: string, left: Counts): { parts: string[]; path: string; size: number }[] {
+  const files: { parts: string[]; path: string; size: number }[] = [];
+  const visit = (parts: string[]) => {
+    for (const entry of readdirSync(join(dir, ...parts), { withFileTypes: true })) {
+      const path = join(dir, ...parts, entry.name);
+      if (SECRET_FILE.test(entry.name)) add(left, "skillSecretFiles");
+      else if (entry.isSymbolicLink()) add(left, "skillLinks");
+      else if (!SEGMENT.test(entry.name)) add(left, "skillOtherFiles");
+      else if (entry.isDirectory()) visit([...parts, entry.name]);
+      else if (entry.isFile()) {
+        files.push({ parts: [...parts, entry.name], path, size: lstatSync(path).size });
+      } else add(left, "skillOtherFiles");
+    }
+  };
+  visit([]);
+  return files;
+}
+
+/** A reader's message as what it brings to a task; pictures and files in it are counted as left. */
+function entriesOf(message: OpenClawMessage, left: Counts): ChatEntry[] {
+  for (const part of message.skipped) {
+    if (part.what === "picture") add(left, "messagePictures", part.count);
+    if (part.what === "file") add(left, "messageFiles", part.count);
+  }
+  const source = messageSource(message);
+  const { at } = message;
+  if (message.role === "toolResult") {
+    const result = message.toolResult;
+    return [
+      {
+        type: "result",
+        id: result?.toolCallId || source,
+        title: cut(result?.toolName || "Tool", TITLE_MAX_CHARS),
+        text: cut(message.text, RESULT_MAX_CHARS),
+        failed: result?.isError === true,
+        at,
+      },
+    ];
+  }
+  const entries: ChatEntry[] = [];
+  if (message.text.trim() !== "") {
+    const role = message.role === "user" ? "person" : "bot";
+    entries.push({ type: "message", source, role, text: message.text, at });
+  }
+  message.toolCalls.forEach((call, index) => {
+    const title = cut(call.name || "Tool", TITLE_MAX_CHARS);
+    entries.push({ type: "call", id: call.id || `${source}#${index}`, title, at });
+  });
+  return entries;
+}
+
+/** Thrown at a safe point once a stop has been asked for. */
+class Stopped extends Error {}
+
+/** The worker's handler for `import.run`. */
+export function importEffectHandlers(options: {
+  record: EngineRecord;
+  botsRoot: string;
+  importFrom?: ImportFrom;
+  now?: () => number;
+}): Record<string, EffectHandler> {
+  const { record, botsRoot, importFrom, now = Date.now } = options;
+
+  return {
+    async "import.run"(effect): Promise<EffectReport> {
+      const { importId, home: homeId, agent } = effect.payload as {
+        importId: string;
+        home: string;
+        agent: string;
+      };
+      const chosen = new Set(effect.payload.bots as string[]);
+      const progress: ImportProgress = {
+        bots: { done: 0, total: 0 },
+        chats: { done: 0, total: 0 },
+        messages: { done: 0 },
+      };
+      const results: ImportedBot[] = [];
+      let commits = 0;
+      let reported = now();
+
+      const commit = (kind: string, key: string, payload: Payload): CommitResult =>
+        record.commit({
+          id: `${REPORT_ID_PREFIX}import:${importId}:${key}`,
+          kind,
+          payload,
+          at: now(),
+        });
+      const counted = () => ({ importId, progress, bots: results });
+      const report = (): void => {
+        if (now() - reported < PROGRESS_EVERY_MS) return;
+        reported = now();
+        commit("import.progress", `progress:${++commits}`, counted());
+      };
+      const checkStop = (): void => {
+        if (record.view((state) => state.importRow(importId)?.stopRequested)) throw new Stopped();
+      };
+      const end = (status: string, failure?: string): EffectReport => ({
+        kind: "import.end",
+        payload: { ...counted(), status, ...(failure === undefined ? {} : { failure }) },
+      });
+
+      /** Resolves with the bot's row once its create has settled. */
+      const settled = (botId: string) =>
+        new Promise<BotRow | undefined>((resolve) => {
+          const look = () => {
+            const row = record.view((state) => state.bot(botId));
+            if (row?.status === "creating") return false;
+            resolve(row);
+            return true;
+          };
+          const stop = record.subscribe(() => {
+            if (look()) stop();
+          });
+          if (look()) stop();
+        });
+
+      const pictureOf = async (bot: OpenClawBot, left: Counts): Promise<Payload | null> => {
+        if (bot.picture === undefined) return null;
+        if (bot.picture.kind !== "file") return add(left, "pictureAddress"), null;
+        const read = await readSource(bot.picture.path, PICTURE_MAX_BYTES);
+        if (typeof read === "string") return add(left, `picture-${read}`), null;
+        try {
+          checkPicture({ bytes: read });
+        } catch {
+          return add(left, "pictureNotImage"), null;
+        }
+        return { bytes: Buffer.from(read).toString("base64") };
+      };
+
+      /** The bot's files, under this project's names: new ones copied, untouched ones updated. */
+      const copyFiles = async (bot: OpenClawBot, botId: string, result: ImportedBot) => {
+        const { came, left } = result;
+        const copied = record.view((state) => state.importedFiles(botId));
+        const hashes: Record<string, string> = {};
+        for (const file of bot.files) {
+          if (file.size > BOT_FILE_MAX_BYTES) {
+            add(left, "filesTooLarge");
+            continue;
+          }
+          let here: { text: string; hash: string | null };
+          try {
+            here = readBotFile(botsRoot, botId, file.name);
+          } catch (error) {
+            add(left, error instanceof BotError && error.code === "invalid" ? "fileNames" : "filesKept");
+            continue;
+          }
+          const before = copied[file.name];
+          if (here.hash === file.sha256) {
+            if (before !== file.sha256) hashes[file.name] = file.sha256;
+            continue;
+          }
+          // Untouched: the empty file a new bot starts with, or the file as it was copied.
+          const untouched = before === undefined ? here.text === "" : here.hash === before;
+          if (!untouched) {
+            add(left, "filesKept");
+            continue;
+          }
+          const read = await readSource(file.path, BOT_FILE_MAX_BYTES);
+          if (read === "too-large") add(left, "filesTooLarge");
+          if (read === "missing" || read === "unreadable") add(left, "filesVanished");
+          if (typeof read === "string") continue;
+          try {
+            writeBotFile(botsRoot, botId, file.name, read, here.hash);
+          } catch (error) {
+            add(left, error instanceof BotError && error.code === "changed" ? "filesKept" : "filesUnwritten");
+            continue;
+          }
+          hashes[file.name] = hashText(read);
+          add(came, before === undefined ? "files" : "filesUpdated");
+        }
+        if (Object.keys(hashes).length > 0) {
+          commit("import.files", `files:${botId}:${hash(JSON.stringify(hashes))}`, {
+            botId,
+            files: hashes,
+          });
+        }
+      };
+
+      /** Each skill not brought over before, copied whole: plain files only. */
+      const copySkills = async (bot: OpenClawBot, botId: string, result: ImportedBot) => {
+        const { came, left } = result;
+        const copied = record.view((state) => state.importedFiles(botId));
+        const added: Record<string, string> = {};
+        for (const skill of bot.skills) {
+          const name = skillName(skill);
+          if (name === undefined) {
+            add(left, "skillNames");
+            continue;
+          }
+          if (copied[`skills/${name}`] !== undefined) continue;
+          let files: ReturnType<typeof skillFiles>;
+          try {
+            files = skillFiles(skill.dir, left);
+          } catch {
+            add(left, "skillsUnreadable");
+            continue;
+          }
+          if (files.reduce((total, file) => total + file.size, 0) > SKILL_MAX_BYTES) {
+            add(left, "skillsTooLarge");
+            continue;
+          }
+          for (const file of files) {
+            const read = await readSource(file.path, SKILL_MAX_BYTES);
+            if (typeof read === "string") add(left, "skillFilesVanished");
+            else addSkillFile(botsRoot, botId, ["skills", name, ...file.parts], read);
+          }
+          added[`skills/${name}`] = "skill";
+          add(came, "skills");
+        }
+        if (Object.keys(added).length > 0) {
+          commit("import.files", `skills:${botId}:${hash(JSON.stringify(added))}`, {
+            botId,
+            files: added,
+          });
+        }
+      };
+
+      /** One chat as a finished task: its messages written a page at a time, as the reader gives them. */
+      const copyChat = async (chat: OpenClawChat, source: string, botId: string, result: ImportedBot) => {
+        const { came, left } = result;
+        const task = commit("import.task", `task:${hash(source)}`, {
+          botId,
+          source,
+          title: cut(chat.title?.trim() ?? "", TITLE_MAX_CHARS),
+          createdAt: chat.startedAt ?? chat.updatedAt ?? now(),
+        });
+        const taskId = task.receipt.made[0];
+        if (taskId === undefined) return add(left, "chatsFailed");
+        if (task.events.length > 0) add(came, "chats");
+        let page: ChatEntry[] = [];
+        let first = "";
+        let bytes = 0;
+        const flush = () => {
+          const entries = page;
+          page = [];
+          bytes = 0;
+          // A page the task already has is not written again.
+          if (record.view((state) => newEntries(state, taskId, entries)).length === 0) return;
+          const written = commit("import.messages", hash(`${source}\n${first}`), { taskId, entries });
+          const payload = written.events[0]?.payload ?? {};
+          const messages = (payload.messages as unknown[] | undefined)?.length ?? 0;
+          add(came, "messages", messages);
+          add(came, "workItems", (payload.items as unknown[] | undefined)?.length ?? 0);
+          progress.messages.done += messages;
+          report();
+          checkStop();
+        };
+        const messages = chat.messages()[Symbol.asyncIterator]();
+        for (;;) {
+          let next: IteratorResult<OpenClawMessage>;
+          try {
+            next = await messages.next();
+          } catch {
+            add(left, "chatsCutShort");
+            break;
+          }
+          if (next.done) break;
+          const entries = entriesOf(next.value, left);
+          if (entries.length === 0) continue;
+          if (page.length === 0) first = messageSource(next.value);
+          page.push(...entries);
+          bytes += entries.reduce((total, entry) => total + ("text" in entry ? entry.text.length : 0), 0);
+          if (page.length >= CHAT_BATCH_MESSAGES || bytes >= CHAT_BATCH_BYTES) flush();
+        }
+        flush();
+      };
+
+      const copyBot = async (bot: OpenClawBot, source: string, result: ImportedBot) => {
+        let botId = record.view((state) => state.botOfSource(source));
+        if (botId === undefined) {
+          const made = commit("import.bot", `bot:${hash(source)}`, {
+            source,
+            name: cut(bot.name.trim(), TITLE_MAX_CHARS) || bot.id,
+            agent,
+            picture: await pictureOf(bot, result.left),
+          });
+          botId = made.receipt.made[0];
+          if (botId === undefined) return add(result.left, "botsRefused");
+        }
+        const row = await settled(botId);
+        if (row?.status !== "ready") return add(result.left, `bots-${row?.status ?? "missing"}`);
+        result.botId = botId;
+        await copyFiles(bot, botId, result);
+        await copySkills(bot, botId, result);
+        for (const chat of bot.chats) {
+          checkStop();
+          await copyChat(chat, chatSource(source, chat), botId, result);
+          progress.chats.done += 1;
+          report();
+        }
+      };
+
+      const found = importFrom === undefined ? undefined : findHomes(importFrom).find((each) => each.id === homeId);
+      if (importFrom === undefined || found === undefined) return end("failed", "homeNotFound");
+      let home: OpenClawHome;
+      try {
+        home = readHome(found, importFrom);
+      } catch {
+        return end("failed", "homeUnreadable");
+      }
+      const bots = home.bots.filter((bot) => chosen.has(botSource(found.product, home, bot)));
+      progress.bots.total = bots.length;
+      progress.chats.total = bots.reduce((total, bot) => total + bot.chats.length, 0);
+      try {
+        for (const bot of bots) {
+          checkStop();
+          const source = botSource(found.product, home, bot);
+          const result: ImportedBot = { source, botId: null, came: {}, left: {} };
+          results.push(result);
+          try {
+            await copyBot(bot, source, result);
+          } finally {
+            // What the reader left behind, counted once its chats have been read.
+            const counts = summarize(home).each.find((each) => each.id === bot.id);
+            for (const [reason, count] of Object.entries(counts?.left ?? {})) add(result.left, reason, count);
+            // Schedules wait for check-ins.
+            add(result.left, "schedulesWaiting", counts?.schedules ?? 0);
+          }
+          progress.bots.done += 1;
+          report();
+        }
+      } catch (error) {
+        if (error instanceof Stopped) return end("stopped");
+        return end("failed", "interrupted");
+      }
+      return end("done");
+    },
+  };
+}

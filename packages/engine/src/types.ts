@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { BotView, ShellBot } from "./bots/record.ts";
+import type { ImportView, ShellImport } from "./import/record.ts";
 
 export type Payload = Record<string, unknown>;
 
@@ -138,7 +139,7 @@ export interface AgentRequest {
 }
 
 /** What a decider may read. */
-export interface StateView extends BotView {
+export interface StateView extends BotView, ImportView {
   task(id: string): Task | undefined;
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
@@ -184,6 +185,8 @@ export interface Shell {
   sequence: number;
   tasks: Task[];
   bots: ShellBot[];
+  /** The running import's counts, while one runs. */
+  import?: ShellImport;
 }
 
 export interface FollowCursor {

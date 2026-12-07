@@ -19,6 +19,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.remove": "manage",
   "bot.restore": "manage",
   "bot.purge": "manage",
+  "import.start": "manage",
+  "import.stop": "manage",
 };
 
 /** The scope each read kind needs. A kind not here is refused, as for commands. */
@@ -26,6 +28,10 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.files": "read",
   "bot.file": "read",
   "bot.picture": "read",
+  // They read another product's folder on this computer.
+  "import.homes": "manage",
+  "import.preview": "manage",
+  "import.result": "manage",
 };
 
 /**
