@@ -389,6 +389,16 @@ describe("the access line's states", () => {
 
   it("says a failure in fixed words, not the gateway's, and the approve command only while waiting", () => {
     expect(accessWords(at("error"))?.rest).toBe(" This device can still read.");
+    expect(accessWords(at("error", { status: "error", paired: false }))).toEqual({
+      lead: "The request didn't go through.",
+      rest: " Pair this device again.",
+      action: null,
+    });
+    expect(accessWords(at("error", { status: "error", paired: true }))).toEqual({
+      lead: "The request didn't go through.",
+      rest: " The connection stopped.",
+      action: null,
+    });
     expect(shownCommand(at("pending"), (text) => text)).toBe(
       "openclaw devices approve up-1234567890",
     );
@@ -531,6 +541,55 @@ describe("admin on request", () => {
       error: ADMIN_NEEDS_WRITE,
     });
     expect(phoneAccess(client.state.connection, "admin")).toBe("failed");
+  });
+
+  it("an admin request waiting when the connection stops on AUTH_DEVICE_TOKEN_MISMATCH stops saying Waiting for the gateway's owner", async () => {
+    const { gateway } = pairingGateway({ approved: true });
+    let activeToken = ISSUED;
+    const baseReply = gateway.connectReply!;
+    gateway.connectReply = (params, url) => {
+      const { auth } = params as ConnectParams;
+      if (auth?.deviceToken && auth.deviceToken !== activeToken) {
+        return {
+          ok: false,
+          error: {
+            code: "UNAUTHORIZED",
+            message: "unauthorized: device token mismatch (rotate/reissue device token)",
+            details: { code: "AUTH_DEVICE_TOKEN_MISMATCH", recommendedNextStep: "re_pair" },
+          },
+        };
+      }
+      return baseReply(params, url);
+    };
+    const { client, session } = phone(gateway);
+    onTestFinished(() => client.stop());
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
+    gateway.handlers["device.scopes.waitUpgrade"] = () => new Promise(() => {});
+
+    await client.start();
+    await client.connect({ url: PROTECTED, token: SHARED });
+    await until(
+      () => client.state.connection.status === "connected" && client.state.connection.canWrite,
+    );
+
+    await session.apply({ type: "requestAccess", tier: "admin" });
+    await until(() => client.state.connection.upgrade.status === "pending");
+    expect(accessWords(client.state.connection, undefined, "admin")?.lead).toBe(
+      "Waiting for the gateway's owner.",
+    );
+
+    activeToken = ROTATED;
+    gateway.dropAll();
+    await until(() => client.state.connection.error?.code === "AUTH_DEVICE_TOKEN_MISMATCH");
+
+    expect(phoneAccess(client.state.connection, "admin")).toBe("failed");
+    expect(accessWords(client.state.connection, undefined, "admin")).toEqual({
+      lead: "The request didn't go through.",
+      rest: " Pair this device again.",
+      action: null,
+    });
+    expect(shownCommand(client.state.connection, (text) => text, "admin")).toBeNull();
   });
 
   it("F-034: at an unencrypted address a phone that writes asks for no admin, and the bar says why", async () => {
