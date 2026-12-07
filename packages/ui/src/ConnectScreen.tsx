@@ -8,6 +8,10 @@ import type {
   SetupState,
 } from "@clawtrate/core";
 import {
+  CLIENT_CONNECT_CODES,
+  connectRefusalLine,
+  gatewayWords,
+  GENERIC_CONNECT_REFUSAL,
   LOCAL_ROUTE_ONLY,
   plainRemoteGatewayUrl,
   protectedGatewayUrl,
@@ -235,6 +239,94 @@ export function failureTitle(code: string | null | undefined): string {
   }
 }
 
+export type ConnectErrorView = {
+  title: string;
+  /** Clawtrate's visible text; never the gateway's own words for a refusal. */
+  line: string;
+  code: string | null;
+  /** Scrubbed gateway words placed behind the info button, when a refusal carried any. */
+  gateway: { message: string | null; hint: string | null } | null;
+};
+
+/**
+ * How Connect shows a `ConnectionError`: client-authored errors keep Clawtrate's own message and
+ * hint; any gateway refusal gets a fixed Clawtrate sentence (`connectRefusalLine`) with the
+ * gateway's own scrubbed words behind the info button (#1738).
+ */
+export function connectErrorView(
+  error: ConnectionError,
+  secrets: readonly string[] = [],
+): ConnectErrorView {
+  const title = failureTitle(error.code);
+  if (CLIENT_CONNECT_CODES.has(error.code)) {
+    return {
+      title,
+      line: [error.message, error.hint].filter(Boolean).join(" "),
+      code: error.code,
+      gateway: null,
+    };
+  }
+  const line = connectRefusalLine(error.code);
+  const rawMessage = gatewayWords(error.message, secrets);
+  const rawHint = gatewayWords(error.hint, secrets);
+  const message =
+    rawMessage !== null && rawMessage !== line && rawMessage !== GENERIC_CONNECT_REFUSAL
+      ? rawMessage
+      : null;
+  const hint = rawHint !== null && rawHint !== line && rawHint !== message ? rawHint : null;
+  return {
+    title,
+    line,
+    code: error.code,
+    gateway: message || hint ? { message, hint } : null,
+  };
+}
+
+function ConnectErrorBlock({
+  id,
+  error,
+  showCode,
+  onTryAgain,
+  onThisComputer,
+}: {
+  id: string;
+  error: ConnectErrorView;
+  showCode: boolean;
+  onTryAgain: () => void;
+  onThisComputer?: (() => void) | undefined;
+}) {
+  return (
+    <>
+      <div className="form-error" role="alert">
+        <strong>{error.title}</strong>
+        {error.line}
+        {error.gateway && (
+          <>
+            {" "}
+            <InfoTip id={id} about="the gateway's message" describes={false} />
+          </>
+        )}
+        {showCode && error.code && <span className="form-error-code">{error.code}</span>}
+        <button type="button" className="button" data-size="sm" onClick={onTryAgain}>
+          Try again
+        </button>
+        <GetHelpButton />
+        {onThisComputer && error.code !== null && LOCAL_CODES.has(error.code) && (
+          <button type="button" className="button" data-size="sm" onClick={onThisComputer}>
+            Use This computer
+          </button>
+        )}
+      </div>
+      {error.gateway && (
+        <InfoCard id={id} block>
+          {error.gateway.message && <p>What the gateway said: “{error.gateway.message}”</p>}
+          {error.gateway.hint && <p>The gateway&apos;s hint: “{error.gateway.hint}”</p>}
+        </InfoCard>
+      )}
+    </>
+  );
+}
+
 /** What a requested scope lets this device do, in plain words: the six a first pairing asks for. */
 const SCOPE_WORDS: Record<string, string> = {
   "operator.read": "Read bots, tasks and conversations",
@@ -416,15 +508,10 @@ export function ConnectForm({
       gatewayError = null;
     }
   }
-  const error = submitError
-    ? { ...submitError, hint: null, code: null }
+  const error: ConnectErrorView | null = submitError
+    ? { title: submitError.title, line: submitError.message, code: null, gateway: null }
     : gatewayError
-      ? {
-          title: failureTitle(gatewayError.code),
-          message: gatewayError.message,
-          hint: gatewayError.hint,
-          code: gatewayError.code,
-        }
+      ? connectErrorView(gatewayError, token ? [token] : [])
       : null;
   // Try again repeats what failed: the saved gateway's connection, or this form. A form edited
   // since then is submitted as it is now, so a new token is the one sent.
@@ -473,21 +560,13 @@ export function ConnectForm({
           />
         </label>
         {error && (
-          <div className="form-error" role="alert">
-            <strong>{error.title}</strong>
-            {error.message}
-            {error.hint && ` ${error.hint}`}
-            {error.code && <span className="form-error-code">{error.code}</span>}
-            <button type="button" className="button" data-size="sm" onClick={tryAgain}>
-              Try again
-            </button>
-            <GetHelpButton />
-            {onThisComputer && error.code !== null && LOCAL_CODES.has(error.code) && (
-              <button type="button" className="button" data-size="sm" onClick={onThisComputer}>
-                Use This computer
-              </button>
-            )}
-          </div>
+          <ConnectErrorBlock
+            id="connect-error-words"
+            error={error}
+            showCode
+            onTryAgain={tryAgain}
+            onThisComputer={onThisComputer}
+          />
         )}
         {/* Always there, so a screen reader announces the warning when it appears. */}
         <div aria-live="polite">
@@ -570,20 +649,12 @@ function SetupPanel({
       </h2>
       <SetupSteps connection={connection} loadingBots={loadingBots} />
       {error && !loadingBots && (
-        <div className="form-error" role="alert">
-          <strong>{failureTitle(error.code)}</strong>
-          {error.message}
-          {error.hint && ` ${error.hint}`}
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            onClick={() => void send({ type: "retry" })}
-          >
-            Try again
-          </button>
-          <GetHelpButton />
-        </div>
+        <ConnectErrorBlock
+          id="setup-error-words"
+          error={connectErrorView(error)}
+          showCode={false}
+          onTryAgain={() => void send({ type: "retry" })}
+        />
       )}
       {gatewayUrl && (
         <div className="actions">

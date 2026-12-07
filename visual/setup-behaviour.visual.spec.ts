@@ -634,9 +634,11 @@ test("F-602: Advanced keeps a failed submission's address, error, and only that 
     }));
   });
   await expect(address).toHaveValue(submitted);
-  await expect(page.getByRole("alert")).toContainText(
+  await expect(page.getByRole("alert")).toContainText("The gateway refused this connection.");
+  await expect(page.getByRole("alert")).not.toContainText(
     "The submitted gateway refused the connection.",
   );
+  await expect(page.getByTestId("connect-error-words-i")).toBeVisible();
   await expect(token).toHaveValue("another-fixture-token");
   await address.fill(local);
   await expect(token).toHaveValue("");
@@ -685,7 +687,7 @@ test("F-602: Try again sends a token typed after a failure, and retries an uncha
   await page.getByRole("button", { name: "Connect a gateway" }).click();
   await expect(address).toHaveCount(0);
   await fail();
-  await expect(page.getByRole("alert")).toContainText("The gateway refused this token.");
+  await expect(page.getByRole("alert")).toContainText("The gateway refused this connection.");
   await expect(token).toHaveValue("first-fixture-token");
 
   // Unchanged since it failed: the same connection again.

@@ -46,6 +46,104 @@ export const NAMED_CONNECT_CODES: ReadonlySet<string> = new Set(
   Object.values(ConnectErrorDetailCodes),
 );
 
+/** Fixed sentence for any gateway refusal whose code Clawtrate doesn't name on Connect. */
+export const GENERIC_CONNECT_REFUSAL = "The gateway refused this connection.";
+
+const TAILSCALE_IDENTITY_REFUSAL = "The gateway couldn't verify this device's Tailscale identity.";
+const PROXY_SIGN_IN_REFUSAL = "The gateway asked for a verified sign-in through its proxy.";
+const DEVICE_AUTH_REFUSAL = "The gateway couldn't verify this device's identity. Try again.";
+const VERSION_MISMATCH_REFUSAL = "This build of Clawtrate doesn't match what the gateway expects.";
+
+/**
+ * Fixed sentences shown on Connect for each refusal code Clawtrate knows (`ConnectErrorDetailCodes`
+ * and `STOPPED`, #1738). State first, then what to do; the gateway's own scrubbed words sit behind
+ * the info button.
+ */
+export const CONNECT_REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  [ConnectErrorDetailCodes.AUTH_REQUIRED]:
+    "The gateway asked for credentials. Enter the gateway token and try again.",
+  [ConnectErrorDetailCodes.AUTH_UNAUTHORIZED]: "The gateway refused this device's credentials.",
+  [ConnectErrorDetailCodes.AUTH_TOKEN_MISSING]:
+    "The gateway asked for a token. Enter the gateway token and try again.",
+  [ConnectErrorDetailCodes.AUTH_TOKEN_MISMATCH]:
+    "The gateway refused the token. Check the gateway token and try again.",
+  [ConnectErrorDetailCodes.AUTH_TOKEN_NOT_CONFIGURED]: "The gateway has no token configured.",
+  [ConnectErrorDetailCodes.AUTH_PASSWORD_MISSING]: "The gateway asked for a password.",
+  [ConnectErrorDetailCodes.AUTH_PASSWORD_MISMATCH]: "The gateway refused the password.",
+  [ConnectErrorDetailCodes.AUTH_PASSWORD_NOT_CONFIGURED]: "The gateway has no password configured.",
+  [ConnectErrorDetailCodes.AUTH_BOOTSTRAP_TOKEN_INVALID]: "The one-time code didn't work.",
+  [ConnectErrorDetailCodes.AUTH_DEVICE_TOKEN_MISMATCH]:
+    "The gateway refused this device's saved pairing. Enter the gateway token to pair again.",
+  [ConnectErrorDetailCodes.AUTH_SCOPE_MISMATCH]:
+    "The gateway refused the access this device asked for.",
+  [ConnectErrorDetailCodes.AUTH_RATE_LIMITED]:
+    "The gateway asked this device to wait after too many attempts. Try again in a moment.",
+  [ConnectErrorDetailCodes.AUTH_TAILSCALE_IDENTITY_MISSING]: TAILSCALE_IDENTITY_REFUSAL,
+  [ConnectErrorDetailCodes.AUTH_TAILSCALE_PROXY_MISSING]: TAILSCALE_IDENTITY_REFUSAL,
+  [ConnectErrorDetailCodes.AUTH_TAILSCALE_WHOIS_FAILED]: TAILSCALE_IDENTITY_REFUSAL,
+  [ConnectErrorDetailCodes.AUTH_TAILSCALE_IDENTITY_MISMATCH]: TAILSCALE_IDENTITY_REFUSAL,
+  [ConnectErrorDetailCodes.AUTH_IDENTITY_HEADER_REQUIRED]: PROXY_SIGN_IN_REFUSAL,
+  [ConnectErrorDetailCodes.AUTH_VERIFIED_USER_REQUIRED]: PROXY_SIGN_IN_REFUSAL,
+  [ConnectErrorDetailCodes.AUTHENTICATED_PROFILE_UNAVAILABLE]: PROXY_SIGN_IN_REFUSAL,
+  [ConnectErrorDetailCodes.OPERATOR_ACCESS_DENIED]:
+    "The gateway refused operator access for this device.",
+  [ConnectErrorDetailCodes.CONTROL_UI_BUILD_MISMATCH]: VERSION_MISMATCH_REFUSAL,
+  [ConnectErrorDetailCodes.CONTROL_UI_ORIGIN_NOT_ALLOWED]:
+    "The gateway doesn't allow connections from this origin.",
+  [ConnectErrorDetailCodes.PROTOCOL_MISMATCH]:
+    "This gateway speaks another version of the protocol.",
+  [ConnectErrorDetailCodes.CONTROL_UI_DEVICE_IDENTITY_REQUIRED]:
+    "The gateway asked for this device's identity.",
+  [ConnectErrorDetailCodes.DEVICE_IDENTITY_REQUIRED]:
+    "The gateway asked for this device's identity.",
+  [ConnectErrorDetailCodes.DEVICE_AUTH_INVALID]: DEVICE_AUTH_REFUSAL,
+  [ConnectErrorDetailCodes.DEVICE_AUTH_DEVICE_ID_MISMATCH]: DEVICE_AUTH_REFUSAL,
+  [ConnectErrorDetailCodes.DEVICE_AUTH_SIGNATURE_EXPIRED]:
+    "This device's sign-in proof expired. Check this computer's clock and try again.",
+  [ConnectErrorDetailCodes.DEVICE_AUTH_NONCE_REQUIRED]: DEVICE_AUTH_REFUSAL,
+  [ConnectErrorDetailCodes.DEVICE_AUTH_NONCE_MISMATCH]: DEVICE_AUTH_REFUSAL,
+  [ConnectErrorDetailCodes.DEVICE_AUTH_SIGNATURE_INVALID]: DEVICE_AUTH_REFUSAL,
+  [ConnectErrorDetailCodes.DEVICE_AUTH_PUBLIC_KEY_INVALID]: DEVICE_AUTH_REFUSAL,
+  [ConnectErrorDetailCodes.PAIRING_REQUIRED]:
+    "This device needs approval on the gateway before it can connect.",
+  [ConnectErrorDetailCodes.PAIRING_REJECTED]: "The gateway rejected this device's pairing.",
+  [ConnectErrorDetailCodes.PAIRING_EXPIRED]:
+    "This device's pairing request expired. Try again to send a new request.",
+  [ConnectErrorDetailCodes.CLIENT_VERSION_MISMATCH]: VERSION_MISMATCH_REFUSAL,
+  STOPPED: "The connection stopped.",
+};
+
+/**
+ * Error codes whose `message` and `hint` were written by Clawtrate itself rather than the gateway.
+ * Any other code on Connect is treated as a gateway refusal: Connect renders `connectRefusalLine`
+ * and puts the gateway's scrubbed words behind its info button.
+ */
+export const CLIENT_CONNECT_CODES: ReadonlySet<string> = new Set([
+  "UNREACHABLE",
+  "ECONNREFUSED",
+  "PAIRING_ENDED",
+  "PROTOCOL_MISMATCH",
+  "RECONNECT_FAILED",
+  "GATEWAY_NOT_ALLOWED",
+  "LOCAL_UNVERIFIED",
+  "LOCAL_ROUTE_ONLY",
+  "ROUTE_IDENTITY_CHANGED",
+  "HOST_UNREACHABLE",
+  "SETUP_GRANT_REFUSED",
+  "SETUP_ENDPOINT_CHANGED",
+  "SETUP_PAIRING_GONE",
+  "SETUP_PAIRING_APPEARED",
+  "SETUP_PAIRING_UNSAVED",
+  "SETUP_CONNECT_REFUSED",
+]);
+
+/** Fixed Clawtrate sentence for a gateway refusal code, or the generic refusal for any other. */
+export function connectRefusalLine(code: string | null | undefined): string {
+  if (typeof code === "string" && Object.hasOwn(CONNECT_REFUSAL_WORDS, code))
+    return CONNECT_REFUSAL_WORDS[code]!;
+  return GENERIC_CONNECT_REFUSAL;
+}
+
 /** The error for a pairing request that is no longer pending. A code of the client's own. */
 export const PAIRING_ENDED = {
   code: "PAIRING_ENDED",
