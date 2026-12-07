@@ -1,0 +1,316 @@
+import type {
+  AgentRequest,
+  Command,
+  Decider,
+  Decision,
+  NewEffect,
+  NewEvent,
+  StateView,
+} from "../types.ts";
+
+/** The option id the agents take as declining a request. */
+export const DECLINE = "decline";
+export const RESTARTED_LINE = "Stopped because the engine restarted";
+
+type Answer = { optionId: string } | { text: string };
+type Decided = { events: NewEvent[]; effects: NewEffect[] };
+
+const NOTHING: Decision = { events: [], effects: [] };
+
+const text = (command: Command, key: string): string | undefined => {
+  const value = command.payload[key];
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+};
+
+const nextOrdinal = (state: StateView, taskId: string): number =>
+  (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1;
+
+/** A turn for the message, waiting in its task's lane. */
+function queueTurn(taskId: string, messageId: string, newId: () => string): Decided {
+  const turnId = newId();
+  return {
+    events: [{ kind: "turn.queued", taskId, payload: { turnId, messageId } }],
+    // A turn runs inside the agent process, so it cannot outlive it.
+    effects: [{ kind: "turn.start", taskId, payload: { turnId, messageId }, diesWithAgent: true }],
+  };
+}
+
+/** A person's message to the task, and the turn it starts, in one event. */
+function sendToTask(state: StateView, taskId: string, body: string, newId: () => string): Decided {
+  const messageId = newId();
+  const ordinal = nextOrdinal(state, taskId);
+  const { effects, events } = queueTurn(taskId, messageId, newId);
+  const startsTurn = events[0]?.payload.turnId;
+  const sent = { messageId, role: "person", text: body, ordinal, startsTurn };
+  return { events: [{ kind: "message.sent", taskId, payload: sent }], effects };
+}
+
+/** The answer to a question whose turn has ended, sent as a new message: questions never expire. */
+function answerAsMessage(
+  state: StateView,
+  request: AgentRequest,
+  answer: Answer,
+  newId: () => string,
+): Decided {
+  const said =
+    "text" in answer
+      ? answer.text
+      : (request.options.find((option) => option.id === answer.optionId)?.label ?? answer.optionId);
+  return sendToTask(state, request.taskId, `Answer to "${request.prompt}": ${said}`, newId);
+}
+
+/**
+ * A request answered once its turn is gone. A question's answer is the person's own message, so it
+ * is sent to the task and starts a turn, even after a restart. An approval was for that turn's
+ * action alone: it is closed with its answer kept, and nothing is sent.
+ */
+function afterTurnEnded(
+  state: StateView,
+  request: AgentRequest,
+  answer: Answer,
+  newId: () => string,
+): Decided {
+  if (request.kind === "question") return answerAsMessage(state, request, answer, newId);
+  const payload = { turnId: request.turnId, requestId: request.id };
+  return { events: [{ kind: "request.closed", taskId: request.taskId, payload }], effects: [] };
+}
+
+const requestOf = (state: StateView, command: Command): AgentRequest | undefined => {
+  const turnId = text(command, "turnId");
+  const requestId = text(command, "requestId");
+  return turnId === undefined || requestId === undefined
+    ? undefined
+    : state.request(turnId, requestId);
+};
+
+function answerOf(command: Command, request: AgentRequest): Answer | undefined {
+  const given = command.payload.answer;
+  if (typeof given !== "object" || given === null) return undefined;
+  const { optionId, text: said } = given as Record<string, unknown>;
+  if (typeof optionId === "string" && request.options.some((option) => option.id === optionId)) {
+    return { optionId };
+  }
+  return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;
+}
+
+// The effects below have no task, so they never wait behind the running turn, and do not die with
+// the agent: run after a restart, they find no turn and fall back (a message gets its own turn, an
+// answer is sent as a message).
+
+/** Gives the answer to the turn that is waiting for it. */
+const respond = (request: AgentRequest, answer: Answer): NewEffect => ({
+  kind: "request.respond",
+  payload: { taskId: request.taskId, turnId: request.turnId, requestId: request.id, answer },
+});
+
+/** What a person sends while a turn runs. Each is in the scope table. */
+const PERSON: Record<string, Decider> = {
+  "message.send"(state, command, newId) {
+    const taskId = text(command, "taskId");
+    const body = text(command, "text");
+    if (taskId === undefined || state.task(taskId) === undefined) {
+      return { refused: "That task does not exist." };
+    }
+    if (body === undefined) return { refused: "A message needs text." };
+    const running = state.runningTurn(taskId);
+    if (running === undefined || !running.canSteer || running.stopRequested) {
+      return sendToTask(state, taskId, body, newId);
+    }
+    const messageId = newId();
+    const ordinal = nextOrdinal(state, taskId);
+    const turnId = running.id;
+    return {
+      events: [
+        {
+          kind: "message.sent",
+          taskId,
+          payload: { messageId, role: "person", text: body, ordinal, status: "steered", turnId },
+        },
+      ],
+      effects: [{ kind: "turn.steer", payload: { taskId, turnId, messageId, text: body } }],
+    };
+  },
+
+  "turn.stop"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    if (turn === undefined) return { refused: "That turn does not exist." };
+    const { id: turnId, taskId } = turn;
+    // A turn that has not started is removed with its message, as a cancel does: the agent never
+    // had it, so it is not part of the conversation.
+    if (turn.status === "queued") {
+      const payload = { turnId, messageId: turn.messageId };
+      return { events: [{ kind: "turn.cancelled", taskId, payload }], effects: [] };
+    }
+    if (turn.status !== "running" || turn.stopRequested) return NOTHING;
+    return {
+      events: [{ kind: "turn.stopping", taskId, payload: { turnId } }],
+      effects: [{ kind: "turn.interrupt", payload: { taskId, turnId } }],
+    };
+  },
+
+  "queued.cancel"(state, command) {
+    const turn = state.turnOfMessage(text(command, "messageId") ?? "");
+    if (turn?.status !== "queued") return { refused: "That message is not waiting." };
+    const payload = { turnId: turn.id, messageId: turn.messageId };
+    return { events: [{ kind: "turn.cancelled", taskId: turn.taskId, payload }], effects: [] };
+  },
+
+  "request.answer"(state, command, newId) {
+    const request = requestOf(state, command);
+    if (request === undefined) return { refused: "That question does not exist." };
+    if (request.status !== "open") return { refused: "That question is no longer open." };
+    const answer = answerOf(command, request);
+    if (answer === undefined) return { refused: "That is not an answer to the question." };
+    const answered: NewEvent = {
+      kind: "request.answered",
+      taskId: request.taskId,
+      payload: { turnId: request.turnId, requestId: request.id, answer },
+    };
+    if (state.turn(request.turnId)?.status === "running") {
+      return { events: [answered], effects: [respond(request, answer)] };
+    }
+    const after = afterTurnEnded(state, request, answer, newId);
+    return { events: [answered, ...after.events], effects: after.effects };
+  },
+
+  "request.skip"(state, command) {
+    const request = requestOf(state, command);
+    if (request === undefined) return { refused: "That question does not exist." };
+    if (request.status !== "open") return { refused: "That question is no longer open." };
+    const skipped: NewEvent = {
+      kind: "request.skipped",
+      taskId: request.taskId,
+      payload: { turnId: request.turnId, requestId: request.id },
+    };
+    const running = state.turn(request.turnId)?.status === "running";
+    return {
+      events: [skipped],
+      effects: running ? [respond(request, { optionId: DECLINE })] : [],
+    };
+  },
+};
+
+/** What the turn runner reports. These kinds are never in the scope table: no client sends them. */
+const RUNNER: Record<string, Decider> = {
+  "turn.begin"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    if (turn?.status !== "queued") return NOTHING;
+    const payload = { turnId: turn.id, canSteer: command.payload.canSteer === true };
+    return { events: [{ kind: "turn.began", taskId: turn.taskId, payload }], effects: [] };
+  },
+
+  "turn.end"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    if (turn === undefined || (turn.status !== "queued" && turn.status !== "running")) {
+      return NOTHING;
+    }
+    const { status, failureKind, failureMessage, resetsAt } = command.payload;
+    if (status !== "finished" && status !== "stopped" && status !== "failed") {
+      return { refused: "A turn ends finished, stopped or failed." };
+    }
+    const failure = status === "failed" ? { failureKind, failureMessage, resetsAt } : {};
+    return {
+      events: [
+        {
+          kind: "turn.ended",
+          taskId: turn.taskId,
+          payload: { turnId: turn.id, status, ...failure },
+        },
+      ],
+      effects: [],
+    };
+  },
+
+  "turn.message"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    const messageId = text(command, "messageId");
+    if (turn?.status !== "running" || messageId === undefined) return NOTHING;
+    const known = state.message(messageId);
+    // A whole message is final.
+    if (known?.status === "whole") return NOTHING;
+    const payload = {
+      messageId,
+      turnId: turn.id,
+      text: String(command.payload.text ?? ""),
+      status: command.payload.whole === true ? "whole" : "streaming",
+      ordinal: known?.ordinal ?? nextOrdinal(state, turn.taskId),
+    };
+    return { events: [{ kind: "bot.message", taskId: turn.taskId, payload }], effects: [] };
+  },
+
+  "turn.item"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    if (turn?.status !== "running") return NOTHING;
+    const { itemId, kind, status, title, detail } = command.payload;
+    const payload = { turnId: turn.id, itemId, kind, status, title, detail: detail ?? null };
+    return { events: [{ kind: "item.changed", taskId: turn.taskId, payload }], effects: [] };
+  },
+
+  "turn.request"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    if (turn?.status !== "running") return NOTHING;
+    const { requestId, kind, prompt, options, status } = command.payload;
+    const payload = { turnId: turn.id, requestId, kind, prompt, options, status };
+    return { events: [{ kind: "request.changed", taskId: turn.taskId, payload }], effects: [] };
+  },
+
+  "turn.session"(state, command) {
+    const taskId = text(command, "taskId");
+    const agentSessionId = text(command, "agentSessionId");
+    if (taskId === undefined || agentSessionId === undefined || !state.task(taskId)) return NOTHING;
+    return {
+      events: [{ kind: "agent.session", taskId, payload: { agentSessionId } }],
+      effects: [],
+    };
+  },
+
+  "turn.line"(state, command, newId) {
+    const taskId = text(command, "taskId");
+    const line = text(command, "text");
+    if (taskId === undefined || line === undefined || !state.task(taskId)) return NOTHING;
+    const payload = {
+      messageId: newId(),
+      role: "system",
+      text: line,
+      status: "whole",
+      ordinal: nextOrdinal(state, taskId),
+    };
+    return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
+  },
+
+  /** A message that was to steer a turn that ended first gets a turn of its own. */
+  "message.requeue"(state, command, newId) {
+    const message = state.message(text(command, "messageId") ?? "");
+    if (message?.status !== "steered") return NOTHING;
+    return queueTurn(message.taskId, message.id, newId);
+  },
+
+  /** An answer the turn was no longer there to take. */
+  "request.forward"(state, command, newId) {
+    const request = requestOf(state, command);
+    const answer = request?.answer as Answer | null | undefined;
+    if (request?.status !== "answered" || answer == null) return NOTHING;
+    return afterTurnEnded(state, request, answer, newId);
+  },
+
+  /** At start: what the last process left running is stopped, with a line in its task. */
+  "turns.recover"(state, _command, newId) {
+    const events: NewEvent[] = [];
+    const ordinals = new Map<string, number>();
+    for (const turn of state.unfinishedTurns()) {
+      const { id: turnId, taskId } = turn;
+      events.push({
+        kind: "turn.ended",
+        taskId,
+        payload: { turnId, status: "stopped", failureKind: "engine-restarted" },
+      });
+      const ordinal = ordinals.get(taskId) ?? nextOrdinal(state, taskId);
+      ordinals.set(taskId, ordinal + 1);
+      const line = { role: "system", text: RESTARTED_LINE, status: "whole", ordinal };
+      events.push({ kind: "message.sent", taskId, payload: { messageId: newId(), ...line } });
+    }
+    return { events, effects: [] };
+  },
+};
+
+export const TURN_DECIDERS: Record<string, Decider> = { ...PERSON, ...RUNNER };
