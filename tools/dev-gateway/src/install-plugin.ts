@@ -140,7 +140,8 @@ export function operatorContext(
   return {
     // Bound to one connection: sent on the connection that is up, never waited for or sent
     // again on the next (the engine's epoch is the session's hello count).
-    request: (method, params) => session.requestOnce(method, params, 120_000),
+    request: (method, params, options) =>
+      session.requestOnce(method, params, options?.timeoutMs ?? 120_000),
     admin: () => session.isUp && session.grantedScopes.includes("operator.admin"),
     serverVersion: () => session.serverVersion,
     route: () => "same-computer",
