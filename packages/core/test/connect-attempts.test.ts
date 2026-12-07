@@ -349,6 +349,42 @@ describe("F-688: what the client keeps and Get help shows", () => {
       client.stop();
     }
   });
+
+  it("F-688: setup keeps no attempt until its pairing is confirmed", async () => {
+    const storage = memoryStorage();
+    const gateway = grantingGateway();
+    const client = new ClawtrateClient(testHost(gateway, storage), FAST);
+    const setup = () =>
+      client.connectWithSetupCode({
+        url: URL_A,
+        bootstrapToken: "fake-setup-code",
+        expiresAtMs: Date.now() + 60_000,
+      });
+    try {
+      await client.start();
+      gateway.refuseConnections = true;
+      await setup();
+      await until(() => client.state.connection.status === "error");
+      await client.checkHelp();
+      expect(storage.data.has("connect-attempts")).toBe(false);
+
+      gateway.refuseConnections = false;
+      await setup();
+      await until(() => client.state.discovery.status === "ready");
+      expect(storage.data.has("connect-attempts")).toBe(false);
+
+      gateway.refuseConnections = true;
+      gateway.dropAll();
+      await until(() => storage.data.has("connect-attempts"));
+      expect(JSON.parse(storage.data.get("connect-attempts")!).attempts[0]).toMatchObject({
+        stage: "socket",
+        kind: "unknown",
+      });
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-688: a socket the host says was refused makes Help say nothing is listening, with its causes apart", async () => {
     const storage = memoryStorage();
     const gateway = grantingGateway();
