@@ -58,6 +58,9 @@ Source: https://github.com/pingdotgg/t3code, commit 18d1c4db and thread title lo
 | `packages/agents/test/recordings/simple/claude_transcript.ndjson`                        | `apps/server/src/orchestration-v2/testkit/fixtures/simple/claude_transcript.ndjson (commit c1c461d0)`                                                                                                   |
 | `packages/agents/test/recordings/tool_call_read_only_on_request/codex_transcript.ndjson` | `apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)` |
 | `packages/agents/test/recordings/turn_interrupt/codex_transcript.ndjson`                 | `apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                 |
+| `packages/agents/test/recordings/plan_questions/codex_transcript.ndjson`                 | `apps/server/src/orchestration-v2/testkit/fixtures/plan_questions/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                 |
+| `packages/agents/test/recordings/provider_thread_resume/codex_transcript.ndjson`         | `apps/server/src/orchestration-v2/testkit/fixtures/provider_thread_resume/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`         |
+| `packages/agents/test/recordings/message_steering/codex_transcript.ndjson`               | `apps/server/src/orchestration-v2/testkit/fixtures/message_steering/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`               |
 
 ```text
 MIT License
@@ -122,6 +125,18 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+### OpenAI Codex app-server protocol types
+
+Source: https://github.com/openai/codex, tag rust-v0.171.0. Licence: Apache-2.0.
+
+| File in this repository              | Ported from                                                                                                                 |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `packages/agents/src/codex/protocol` | `codex-rs/app-server-protocol/schema/typescript (tag rust-v0.171.0, the files the Codex adapter uses and what they import)` |
+
+```text
+packages/agents/src/codex/protocol holds TypeScript types that Codex generates for its app-server protocol, copied unchanged from codex-rs/app-server-protocol/schema/typescript at tag rust-v0.171.0, with a first line naming the tag. Codex's LICENSE (Apache License 2.0) and NOTICE are copied beside them. They are types only: nothing of them is in a built app.
 ```
 
 ### Cacophony test vectors

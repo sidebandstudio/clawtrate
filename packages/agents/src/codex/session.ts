@@ -216,7 +216,10 @@ export class CodexSession implements AgentSession {
     for (const event of effect.events ?? []) this.#emit(event);
     if (effect.started && turn.stopWanted) {
       turn.stopWanted = false;
-      this.#interrupt(turn).catch(() => {});
+      // After the frames that arrived with the start signal.
+      void Promise.resolve()
+        .then(() => this.#interrupt(turn))
+        .catch(() => {});
     }
     if (effect.ended) {
       const { status, error } = effect.ended;
