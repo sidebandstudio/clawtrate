@@ -202,6 +202,12 @@ importers:
         specifier: 8.23.0
         version: 8.23.0
 
+  packages/agents:
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+
   packages/core:
     dependencies:
       '@openclaw/gateway-client':
