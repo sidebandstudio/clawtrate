@@ -101,7 +101,7 @@ describe("the engine's server", () => {
 
     peer.send({ t: "follow", stream: "shell" });
     expect(await peer.next()).toMatchObject({ t: "shell", sequence: 4, tasks: [{ id: taskId }] });
-    const other = taskIdOf(createTask(record, "create-2")); // 5
+    const other = taskIdOf(createTask(record, "create-2", 3000)); // 5
     const shell = await peer.next();
     expect(shell).toMatchObject({ t: "shell", sequence: 5 });
     expect((shell.tasks as { id: string }[]).map((task) => task.id)).toEqual([other, taskId]);

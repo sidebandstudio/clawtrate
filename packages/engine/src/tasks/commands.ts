@@ -42,14 +42,15 @@ const flag = (command: Command, key: string): boolean | undefined => {
   return typeof value === "boolean" ? value : undefined;
 };
 
-/** Stops what the task has running or queued, as `turn.stop` does each turn. */
+/** Stops what the task has running or queued. */
 function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effects: NewEffect[] } {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
   for (const turn of state.activeTurns(taskId)) {
     const turnId = turn.id;
+    // A turn not started ends here, its message kept; its start then finds it ended.
     if (turn.status === "queued") {
-      events.push({ kind: "turn.cancelled", taskId, payload: { turnId, messageId: turn.messageId } });
+      events.push({ kind: "turn.ended", taskId, payload: { turnId, status: "stopped" } });
       continue;
     }
     if (!turn.stopRequested) events.push({ kind: "turn.stopping", taskId, payload: { turnId } });
