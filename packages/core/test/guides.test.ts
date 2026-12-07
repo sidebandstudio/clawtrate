@@ -146,7 +146,7 @@ function fakeFiles(
 describe("the section", () => {
   it("is the two guides between Clawtrate's markers, says changes inside it are replaced, and is bounded", () => {
     const lines = GUIDES_SECTION.split("\n");
-    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v8 sha256=[a-f0-9]{64} -->$/);
+    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v10 sha256=[a-f0-9]{64} -->$/);
     expect(lines[1]).toBe(GUIDES_NOTICE);
     expect(GUIDES_NOTICE).toBe(
       "<!-- Added by Clawtrate, which keeps it current. Changes inside this section are replaced, so edit outside it. -->",
@@ -158,10 +158,11 @@ describe("the section", () => {
     expect(GUIDES_SECTION.split(VOICE_GUIDE)).toHaveLength(2);
     expect(GUIDES_SECTION.split(WHERE_GUIDE)).toHaveLength(2);
     // It is in every run's prompt: bounded.
-    expect(GUIDES_SIZE).toBe(5_690);
+    expect(GUIDES_SIZE).toBe(6_647);
     // Version 5's paragraph on making a bot took it past 4,100 (#1444), version 6's on drafts
-    // past 4,900, version 7's on a linked task past 5,000, and version 8's on asking past 5,600.
-    expect(GUIDES_SIZE).toBeLessThanOrEqual(5_700);
+    // past 4,900, version 7's on a linked task past 5,000, version 8's on asking past 5,600,
+    // version 9's on pictures past 6,200, and version 10's on a bot's name past 6,600.
+    expect(GUIDES_SIZE).toBeLessThanOrEqual(6_700);
   });
 
   it("is added at the top, and every other byte of the file stays as it was", () => {
@@ -293,7 +294,7 @@ describe("the section", () => {
         `^<!-- clawtrate:guides begin v${GUIDES_VERSION} sha256=${GUIDES_PINNED_SHA256}[a-f0-9]{48} -->$`,
       ),
     );
-    expect(GUIDES_VERSION).toBe(8);
+    expect(GUIDES_VERSION).toBe(10);
   });
 });
 
@@ -1508,7 +1509,7 @@ describe("the guides in the client", () => {
 // so it is brought up to date by itself under the same rules as any write.
 describe("the sections earlier builds wrote", () => {
   it("each is pinned, of a lower version, and reads as Clawtrate's own, unedited and older", () => {
-    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     for (const { version, pin, section } of PUBLISHED_SECTIONS) {
       expect(section.split("\n")[0]).toMatch(
         new RegExp(`^<!-- clawtrate:guides begin v${version} sha256=${pin}[a-f0-9]{48} -->$`),
@@ -1582,7 +1583,35 @@ describe("the sections earlier builds wrote", () => {
     expect(WHERE_GUIDE).toContain(`${paragraph}Only a message your person sent`);
     expect(paragraph.trim().length).toBeLessThanOrEqual(540);
     const inner = (section: string) => section.split("\n").slice(1).join("\n");
-    expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v7));
+    const v8 = PUBLISHED_SECTIONS.find((each) => each.version === 8)!.section;
+    expect(inner(v8).replace(paragraph, "")).toBe(inner(v7));
+  });
+
+  it("version 9 adds only the paragraph on pictures, beside Drafts: make one as a PNG, and send it with a bare MEDIA: line", () => {
+    const v8 = PUBLISHED_SECTIONS.find((each) => each.version === 8)!.section;
+    const paragraph =
+      "**Pictures.** When your person asks for a picture, an image, a diagram or a chart, make one and send it. Don't answer with text instead. For anything with exact words or numbers, like a table, a timeline or a map of how things connect, draw it with code as a PNG so every word comes out right. Use image generation only for pictures that need no exact words. To send a picture you drew, save it in your folder and make the last line of your reply MEDIA: followed by its path, such as MEDIA:./table.png, with nothing else on that line and no formatting around it. If you can't make one, say why in one line.\n\n";
+    const v9 = PUBLISHED_SECTIONS.find((each) => each.version === 9)!.section;
+    expect(v9).toContain(
+      `End draft\`, with blank lines between. Keep your own words outside the block.\n\n${paragraph}**Asking your person.**`,
+    );
+    // OpenClaw reads the line only when it is bare: no backtick, bold or quote around it, so a bot
+    // copying the guide can't wrap it (the desk's ruling).
+    expect(paragraph).toContain(" MEDIA:./table.png, ");
+    expect(paragraph).not.toMatch(/[`*"]MEDIA:|MEDIA:[^ ,]*[`*"]/);
+    const inner = (section: string) => section.split("\n").slice(1).join("\n");
+    expect(inner(v9).replace(paragraph, "")).toBe(inner(v8));
+  });
+
+  it("F-552: version 10 adds only the paragraph on a bot's name, beside making a bot", () => {
+    const v9 = PUBLISHED_SECTIONS.find((each) => each.version === 9)!.section;
+    const paragraph =
+      "**Your name.** When your person gives you a new name, change only the `- Name:` line of your `IDENTITY.md`. Clawtrate renames you after your turn and shows your person an Undo; there is nothing for them to confirm. If your name doesn't change, say so in one line. Don't change the gateway's settings for it, and don't search the computer for why.\n\n";
+    expect(WHERE_GUIDE).toContain(
+      `Don't make a bot any other way.\n\n${paragraph}**Linked tasks.**`,
+    );
+    const inner = (section: string) => section.split("\n").slice(1).join("\n");
+    expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v9));
   });
 
   it("an unedited one is brought up to date, and nothing else in the file changes", async () => {

@@ -33,6 +33,7 @@ import {
   type HelpState,
 } from "./diagnostics.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import { MAX_CONNECT_ATTEMPTS, type ConnectAttempt } from "./connect-errors.ts";
 import { MAX_OPEN_QUESTIONS, type OpenQuestion } from "./open-questions.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import {
@@ -997,6 +998,7 @@ const bot = flagged<Bot>()({
   model: NAME,
   isDefault: FLAG,
   ownerless: FLAG,
+  createdAt: NUMBER,
 });
 const nameLine = object<NameLine>()({
   botId: ID,
@@ -1900,6 +1902,7 @@ export const HELP: Bound = object<HelpState>()({
       source: text(MAX_HELP_LINE_CHARS),
       words: text(MAX_HELP_WORDS_CHARS),
       fix: ENUM,
+      causes: text(MAX_HELP_LINE_CHARS),
     }),
   ),
   repair: ENUM,
@@ -1908,7 +1911,12 @@ export const HELP: Bound = object<HelpState>()({
     botId: ID,
     run: object<NonNullable<HelpSubject["run"]>>()({ key: ID, runId: ID }),
     routine: ID,
+    desktop: ENUM,
   }),
+  attempts: list(
+    MAX_CONNECT_ATTEMPTS,
+    object<ConnectAttempt>()({ at: NUMBER, stage: ENUM, kind: ENUM, code: NAME, close: NUMBER }),
+  ),
 });
 
 /**

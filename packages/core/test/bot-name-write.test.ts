@@ -4,7 +4,13 @@
 // marker and emphasis aside, the last with a value that isn't a placeholder).
 
 import { describe, expect, it } from "vitest";
-import { fileName, fileRead, withName } from "../src/bot-name-write.ts";
+import {
+  fileName,
+  fileRead,
+  withName,
+  writeName,
+  type NameWriteContext,
+} from "../src/bot-name-write.ts";
 import { sha256Hex, utf8Bytes } from "../src/bytes.ts";
 
 const PICTURE = `data:image/png;base64,${"A".repeat(64)}`;
@@ -102,4 +108,32 @@ describe("#1646: the file as the gateway answered it", () => {
     });
     expect(fileRead({})).toEqual({ kind: "unreadable" });
   });
+});
+
+describe("an entry that isn't a map is no entry", () => {
+  for (const [kind, value] of [
+    ["a list", ["kept", { identity: { name: "Otto" } }]],
+    ["a string", "inherit"],
+  ] as const)
+    it(`refuses a rename of a bot whose entry is ${kind}, and sends no config.patch`, async () => {
+      const sent: string[] = [];
+      const ctx: NameWriteContext = {
+        request: async (method) => {
+          sent.push(method);
+          if (method === "config.get")
+            return { hash: "h1", config: { agents: { entries: { otto: value } } } };
+          throw new Error(`unexpected ${method}`);
+        },
+        mayWrite: () => true,
+        certainRefusal: () => true,
+        expectedWorkspace: () => false,
+        takeRead: () => () => {},
+        filed: async () => {},
+      };
+      expect(await writeName(ctx, "otto", "Ottoline", () => false, false)).toEqual({
+        kind: "refused",
+        reason: "no-entry",
+      });
+      expect(sent).toEqual(["config.get"]);
+    });
 });

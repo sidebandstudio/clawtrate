@@ -19,6 +19,8 @@ import {
   costValue,
   deviceTimeZone,
   figureLine,
+  limitNoteWords,
+  limitWords,
   meterTone,
   moreTasks,
   reachedLine,
@@ -316,5 +318,35 @@ describe("counts on screen", () => {
       "Otto has used 82% of its daily budget: 2,050,000 of 2,500,000 tokens.",
     );
     expect(barText({ id: "otto", name: "Otto", tokens: 41_200 })).toBe("41,200 tokens");
+  });
+});
+
+describe("a provider's limit, in the app's words", () => {
+  const at = "as of 3:48 PM";
+  it("F-236: the note above the composer says its weekly, Opus or plain limit, never the gateway's label", () => {
+    expect(limitNoteWords("OpenAI", { label: "168h", usedPercent: 92 }, at, "Dec 9")).toBe(
+      "OpenAI reports 92% of its weekly limit used, as of 3:48 PM. It doesn't say which of your OpenAI accounts.",
+    );
+    expect(limitNoteWords("OpenAI", { label: "168h", usedPercent: 100 }, at, "Dec 9")).toBe(
+      "OpenAI reports its weekly limit reached, as of 3:48 PM. It resets Dec 9.",
+    );
+    expect(limitNoteWords("Claude", { label: "Opus", usedPercent: 91 }, at, null)).toBe(
+      "Claude reports 91% of its Opus limit used, as of 3:48 PM. It doesn't say which of your Claude accounts.",
+    );
+    expect(limitNoteWords("OpenAI", { label: "Limit", usedPercent: 92 }, at, null)).toBe(
+      "OpenAI reports 92% of its limit used, as of 3:48 PM. It doesn't say which of your OpenAI accounts.",
+    );
+  });
+
+  it("F-235: the Usage page's heading and spoken line name the window in the app's words", () => {
+    const week = limitWords("OpenAI", { label: "168h", usedPercent: 92, resetAt: null }, null);
+    expect(week.heading).toBe("OpenAI · Weekly");
+    expect(
+      limitWords("Claude", { label: "5h", usedPercent: 40, resetAt: null }, null).heading,
+    ).toBe("Claude · 5-hour");
+    expect(
+      limitWords("Claude", { label: "Opus", usedPercent: 40, resetAt: null }, null).heading,
+    ).toBe("Claude · Opus");
+    expect(week.spoken).toBe("OpenAI's weekly limit: 92% used");
   });
 });

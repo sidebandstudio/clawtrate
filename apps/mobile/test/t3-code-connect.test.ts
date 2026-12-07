@@ -11,6 +11,7 @@ import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, vi } from "vitest";
 import { T3CodeConnect } from "../src/components/T3CodeConnect.tsx";
+import { Dot, type DotTone } from "../src/components/ui.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 
 vi.mock("react-native", async () => {
@@ -46,7 +47,11 @@ const saved: T3CodeView = {
   linkSignIn: true,
 };
 
-async function renderConnect(next: Partial<T3CodeState>, outcome: T3StartAnswer) {
+async function renderConnect(
+  next: Partial<T3CodeState>,
+  outcome: T3StartAnswer,
+  first: Partial<T3CodeState> = {},
+) {
   const connection = {
     ...initialState.connection,
     status: "connected" as const,
@@ -56,7 +61,7 @@ async function renderConnect(next: Partial<T3CodeState>, outcome: T3StartAnswer)
     connectedAt: 1,
     canAdmin: true,
   };
-  let state: T3CodeState = { ...initialT3Code, view: saved };
+  let state: T3CodeState = { ...initialT3Code, view: saved, ...first };
   const send = vi.fn(async (command: BridgeCommand) => {
     if (command.type === "connectT3Code") {
       state = { ...state, ...next };
@@ -84,6 +89,9 @@ async function renderConnect(next: Partial<T3CodeState>, outcome: T3StartAnswer)
     renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
   return {
     nodes,
+    dot: () =>
+      renderer.root.find((node) => node.type === Dot && node.props.testID === "t3-code-state-dot")
+        .props.tone as DotTone,
     send,
     press: async (id = "t3-code-connect") => {
       await act(async () => nodes(id)[0]!.props.onPress({ nativeEvent: {} }));
@@ -112,6 +120,36 @@ it("F-655: the first press offers the gateway's host and opens approval at the a
     callbackOrigin: null,
   });
   expect(phone.nodes("t3-code-address")).toHaveLength(0);
+  phone.close();
+});
+
+it("F-655: a read that fails after T3 Code connected turns the row's dot off beside Couldn't read", async () => {
+  const view = { ...saved, signedInAt: 0 };
+  for (const [readFailed, words, tone] of [
+    [null, "Connected", "connected"],
+    ["The gateway didn't answer.", "Couldn't read", "off"],
+  ] as const) {
+    const phone = await renderConnect(
+      {},
+      { status: "link", link: found, url: found },
+      { view, readFailed },
+    );
+    expect(phone.nodes("t3-code-state").map((node) => node.props.children)).toEqual([words]);
+    expect(phone.dot()).toBe(tone);
+    phone.close();
+  }
+});
+
+it("F-655: a read that fails after the row said Update needed says Couldn't read instead", async () => {
+  const phone = await renderConnect(
+    {},
+    { status: "link", link: found, url: found },
+    { view: { ...saved, linkSignIn: false }, readFailed: "The gateway didn't answer." },
+  );
+  expect(phone.nodes("t3-code-state").map((node) => node.props.children)).toEqual([
+    "Couldn't read",
+  ]);
+  expect(phone.dot()).toBe("off");
   phone.close();
 });
 

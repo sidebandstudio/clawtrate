@@ -88,6 +88,7 @@ export const gatewayOwnsUnread = (connection: ConnectionState) =>
   connection.status === "connected" && connection.canWrite;
 
 export const ACCESS_WORDS = {
+  adminNeeded: "Admin access needed",
   request: "Request access",
   again: "Request again",
   tryAgain: "Try again",
@@ -180,7 +181,7 @@ function wordsFor(
             action: canWrite(connection) && encrypted ? "Request admin access" : null,
           };
         return {
-          lead: canWrite(connection) ? "Admin access needed." : "Read-only.",
+          lead: canWrite(connection) ? `${ACCESS_WORDS.adminNeeded}.` : "Read-only.",
           rest: encrypted
             ? " Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask."
             : ` Creating a bot changes the gateway's settings, which needs admin access. ${ADMIN_NEEDS_PROTECTED}`,

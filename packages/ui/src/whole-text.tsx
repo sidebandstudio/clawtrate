@@ -19,6 +19,7 @@ import { useBridge } from "./bridge.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { CUT_WORDS, wholeOf, type CutRef } from "./message-words.ts";
 import { QuotedText } from "./SentQuotes.tsx";
+import { ChevronIcon } from "./icons.tsx";
 
 // A message's cut mark lives in `message-words.ts`, beside the message a Copy takes.
 export { CUT_WORDS, cutOf, wholeMessageText, type CutRef } from "./message-words.ts";
@@ -370,7 +371,8 @@ export function CutNotice({
       {!read && (
         <button
           type="button"
-          className="link-button"
+          className="unfold"
+          aria-expanded={false}
           data-testid="show-all"
           disabled={reading}
           aria-busy={reading || undefined}
@@ -383,6 +385,7 @@ export function CutNotice({
           }}
         >
           {CUT_WORDS.showAll}
+          <ChevronIcon className="unfold-chevron" />
         </button>
       )}
     </p>

@@ -7,6 +7,7 @@ import { labelKey, type AccountsState, type Bot, type GatewayAccount } from "@cl
 import { useRef, type KeyboardEvent } from "react";
 import { CheckIcon, ChevronIcon } from "../icons.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
+import { StateDot } from "./parts.tsx";
 import { KNOWN_PROVIDERS } from "./provider-tiles.ts";
 import {
   accountGroups,
@@ -240,10 +241,7 @@ export function AccountRow({
             </span>
             <span className="b-choice-sub">{part ? `${part} · ${line.users}` : line.users}</span>
           </span>
-          <span className="settings-card-state">
-            <span className="settings-card-dot" data-tone={state.tone ?? "ok"} aria-hidden="true" />
-            {state.word}
-          </span>
+          <StateDot tone={state.tone ?? "ok"} word={state.word} />
         </span>
         <ChevronIcon />
       </button>

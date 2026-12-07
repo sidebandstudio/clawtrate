@@ -27,6 +27,9 @@
 //   saved=1                   a sign-in that ended uncleanly left an account behind
 //   kept=1                    the gateway has no main bot with a shared store
 //   create=failed|slow|checking|partial|account-model   how New bot's Create goes
+//   create=failed-once   the first Create is refused as create=failed is, and the next makes it
+//   create=account-unchecked-once   the first Create's account check doesn't finish, as
+//                    create=account-unchecked; the next passes and makes the bot
 //   create=pending   the gateway refuses the bot: one of the same id is still being removed
 //                    (#1648); Finish removing ends it, and Create then makes the bot
 //   finish=release|release-failed   New bot's Finish answers, or is refused, on releaseFinish()
@@ -107,6 +110,7 @@ import {
   type MissingStep,
   type SignInState,
   signInBilling,
+  PICTURE_REFUSED,
 } from "@clawtrate/core";
 
 export type AccountParams = {
@@ -138,7 +142,10 @@ export type AccountParams = {
    * Open and Undo), `written` (made, and written to since), or `refused` (from a routine's run).
    */
   newbot: string | null;
-  /** `refused`: New bot's first message is refused, so the conversation says it wasn't sent. */
+  /**
+   * `refused`: New bot's first message is refused, so the conversation says it wasn't sent.
+   * `waits`: it is never answered, as one held behind a question is, so an offer's ask waits.
+   */
   firstmsg: string | null;
   /** Claude Code on the gateway's Mac and the host's moves onto it (#1657, `claude-code.ts`). */
   claude: string | null;
@@ -166,9 +173,13 @@ export type AccountParams = {
   keyread: boolean;
   /**
    * How Edit picture's save ends: never answered, refused, answered with a list that differs, or
-   * answered when the page calls `releasePictureSave()`.
+   * answered when the page calls `releasePictureSave()`; or refused, as the desktop app's host
+   * refuses it across its IPC, for a picture changed since (`changed`), a bot the settings don't
+   * name (`nobot`) or settings changed since (`config`). Saved through the settings by default:
+   * this gateway has no bots plugin.
    */
-  picturesave: "hold" | "refused" | "unconfirmed" | "release" | null;
+  picturesave:
+    "hold" | "refused" | "unconfirmed" | "release" | "changed" | "nobot" | "config" | null;
   /**
    * How a name or label typed where a bot is shown is answered (bots.md section 25): never, refused
    * by the gateway, or changed elsewhere first (the bot is then called "Juniper Two", or labelled
@@ -257,12 +268,9 @@ export function accountParams(params: URLSearchParams): AccountParams {
     plan: params.has("plan") ? params.get("plan") === "1" : SETUP_TOKEN_SIGN_IN_ENABLED,
     keyread: params.get("keyread") === "fail",
     picturesave:
-      params.get("picturesave") === "hold" ||
-      params.get("picturesave") === "refused" ||
-      params.get("picturesave") === "unconfirmed" ||
-      params.get("picturesave") === "release"
-        ? (params.get("picturesave") as "hold" | "refused" | "unconfirmed" | "release")
-        : null,
+      (["hold", "refused", "unconfirmed", "release", "changed", "nobot", "config"] as const).find(
+        (each) => params.get("picturesave") === each,
+      ) ?? null,
     instructions:
       (["changed", "unknown", "unknownlanded", "refused", "hold", "long"] as const).find(
         (each) => each === params.get("instructions"),
@@ -1420,6 +1428,8 @@ let signIns = 0;
  */
 /** New bot's `create=pending`: whether Finish removing has ended the earlier bot's removal. */
 let pendingFinished = false;
+/** New bot's `create=failed-once` and `create=account-unchecked-once`: whether a Create has been refused yet. */
+let refusedOnce = false;
 
 export function accountCommand(
   command: BridgeCommand,
@@ -1960,7 +1970,9 @@ export function accountCommand(
       }
       const check =
         (command.account?.endsWith(":second") || command.account?.endsWith(":unusable")) &&
-        (params.create === "account-unusable" || params.create === "account-unchecked")
+        (params.create === "account-unusable" ||
+          params.create === "account-unchecked" ||
+          (params.create === "account-unchecked-once" && !refusedOnce))
           ? params.create === "account-unusable"
             ? "unusable"
             : "unchecked"
@@ -2032,8 +2044,10 @@ export function accountCommand(
             check ||
             params.create === "failed" ||
             params.create === "release-failed" ||
-            params.create === "uncertain"
+            params.create === "uncertain" ||
+            (params.create === "failed-once" && !refusedOnce)
           ) {
+            refusedOnce = true;
             put((a) =>
               a.creation
                 ? {
@@ -2293,6 +2307,16 @@ export function accountCommand(
       if (params.picturesave === "refused")
         return Promise.reject(new Error("agents.update: INVALID_REQUEST (a gateway's own words)"));
       if (params.picturesave === "unconfirmed") return Promise.resolve({ confirmed: false });
+      // As the desktop app's renderer gets a refusal: Electron's words, then the host's error.
+      const across = (words: string) =>
+        Promise.reject(
+          new Error(
+            `Error invoking remote method 'clawtrate:command': PictureSaveRefused: ${words}`,
+          ),
+        );
+      if (params.picturesave === "changed") return across(PICTURE_REFUSED["picture-changed"]);
+      if (params.picturesave === "nobot") return across(PICTURE_REFUSED.bot);
+      if (params.picturesave === "config") return across(PICTURE_REFUSED["config-changed"]);
       const save = () => {
         const state = get();
         set({
@@ -2310,6 +2334,11 @@ export function accountCommand(
         });
       return Promise.resolve(save());
     }
+    case "readBotPicture":
+      // This gateway has no bots plugin: Edit picture opens on its settings.
+      if (!sameStamp(command.stamp, gatewayStamp(get().connection)))
+        return Promise.reject(new Error("This bot was read on another gateway."));
+      return Promise.resolve({ read: "fixture-settings-1" });
     case "readBotInstructions":
     case "writeBotInstruction": {
       if (!sameStamp(command.stamp, gatewayStamp(get().connection)))

@@ -333,7 +333,7 @@ Create the record, with the mode and step 1.
 
 Record the step.
 
-**Step 3. Stage.** Install, Add again and Update only. Before each try, the host checks its tarball again (3.6), and the path it gives is the one sent. Call `plugins.install {source: "npm-pack", archivePath: <the host's checked path>, enable: false}`.
+**Step 3. Stage.** Install, Add again and Update only. Before each try, the host checks its tarball again (3.6), and the path it gives is the one sent. Call `plugins.install {source: "npm-pack", archivePath: <the host's checked path>, enable: false}`, and wait up to 10 minutes for its answer, as OpenClaw's own CLI waits for a plugin change (`<1006>/dist/plugins-lifecycle-client-Cqx90P24.mjs:29`). The stage runs npm twice, which the gateway bounds at 2 and 5 minutes for an install and not at all for an update, and a client's timeout doesn't stop it: a shorter wait reports a stage still under way as lost (#1923).
 
 - **Update** adds `mode: "update"`.
 - **The route by address** uses `{source: "npm", spec: "<packageName>@<version>", pin: true, expectedPluginId, expectedIntegrity}` in place of the archive (section 5).

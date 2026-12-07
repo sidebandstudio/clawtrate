@@ -140,7 +140,7 @@ export function PictureViewer({
               borderRadius: 999,
               borderWidth: 1,
               borderColor: c.border,
-              backgroundColor: pressed ? c["bg-selected"] : c.bg,
+              backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
             })}
           >
             <CloseIcon color={c.text} />

@@ -882,3 +882,29 @@ it("F-252: Active rejects a moved routine and an outdated capped bot read", asyn
     expect.objectContaining({ type: "setRoutineEnabled", id: active.id }),
   );
 });
+
+it("F-252: a long routine name wraps whole at its own size, while the Routines title fits one line", async () => {
+  const name =
+    "Every weekday at 9, read the support inbox and draft replies for anything marked urgent";
+  expect(name.length).toBeLessThanOrEqual(MAX_NAME_CHARS);
+  const state = fixture();
+  state.routines.routines = [{ ...active, name }];
+  send.mockResolvedValue(EMPTY);
+  const title = () =>
+    view!.root.find(
+      (node) => node.type === nativeType("Text") && node.props.testID === "routines-title",
+    );
+  const size = () =>
+    [title().props.style].flat(2).reduce((at, style) => style?.fontSize ?? at, undefined);
+
+  await render(state);
+  expect(title().props.children).toBe(name);
+  expect(title().props.numberOfLines).toBeUndefined();
+  expect(title().props.adjustsFontSizeToFit).toBeUndefined();
+  expect(size()).toBe(TOUCH.bodyText);
+
+  await render(state, null);
+  expect(title().props.children).toBe("Routines");
+  expect(title().props.numberOfLines).toBe(1);
+  expect(title().props.adjustsFontSizeToFit).toBe(true);
+});
