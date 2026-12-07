@@ -215,7 +215,11 @@ test.describe("the reading view's rules", () => {
   test("F-307: a long file scrolls under the bar, which stays; its end reads clear of the composer, 32 px from each side", async ({
     page,
   }) => {
-    await openFixture(page, `scene=artifact-outline&${OTTO_DISK}&panel=closed&access=write`, "dark");
+    await openFixture(
+      page,
+      `scene=artifact-outline&${OTTO_DISK}&panel=closed&access=write`,
+      "dark",
+    );
     const row = page
       .getByTestId("bot-file")
       .filter({ has: page.getByText("plant-index.md", { exact: true }) })
