@@ -317,6 +317,8 @@ describe("the shell and the connection", () => {
         id: "ada",
         name: "Ada",
         createdAt: 1,
+        checkIns: 0,
+        nextCheckInAt: null,
         picture: null,
         agent: "codex",
         model: null,

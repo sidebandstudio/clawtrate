@@ -56,6 +56,8 @@ export interface Message {
   status: string;
   /** A bot's reply's turn, or the running turn a person's message steered. */
   turnId: string | null;
+  /** The check-in that sent it, or whose missed run it tells of. */
+  checkInId: string | null;
   createdAt: number;
   ordinal: number;
 }
@@ -148,6 +150,12 @@ export interface ShellBot {
   failure: BotFailure | null;
 }
 
+/** What the shell carries beside a bot: how many check-ins it has on, and when the next one is. */
+export interface BotCheckIns {
+  checkIns: number;
+  nextCheckInAt: number | null;
+}
+
 /** A task as the list shows it. */
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
@@ -164,7 +172,8 @@ export interface Shell {
   /** The last event sequence this state reflects. */
   sequence: number;
   tasks: ShellTask[];
-  bots: ShellBot[];
+  /** Each with how many check-ins it has on and when the next one is. */
+  bots: (ShellBot & BotCheckIns)[];
 }
 
 /** A reply while it streams: its whole text so far. It is not stored; the whole message follows. */

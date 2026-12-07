@@ -86,6 +86,7 @@ export const PROJECT: Record<string, Projector> = {
       text: text(payload, "text"),
       status: typeof payload.status === "string" ? payload.status : "sent",
       turnId: typeof payload.turnId === "string" ? payload.turnId : null,
+      checkInId: typeof payload.checkInId === "string" ? payload.checkInId : null,
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
     };
@@ -158,6 +159,7 @@ export const PROJECT: Record<string, Projector> = {
       text: text(payload, "text"),
       status: text(payload, "status"),
       turnId: text(payload, "turnId"),
+      checkInId: known?.checkInId ?? null,
       createdAt: known?.createdAt ?? event.occurredAt,
       ordinal: known?.ordinal ?? Number(payload.ordinal),
     };

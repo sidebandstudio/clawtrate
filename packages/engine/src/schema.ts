@@ -147,6 +147,44 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       UPDATE tasks SET title_source = 'person' WHERE title <> '';
     `,
   },
+  {
+    version: 6,
+    sql: `
+      CREATE TABLE check_ins (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL,
+        schedule_json TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ('new-task', 'one-task')),
+        task_id TEXT,
+        enabled INTEGER NOT NULL,
+        paused_reason TEXT CHECK (paused_reason IN ('person', 'imported', 'bot-removed')),
+        next_run_at INTEGER,
+        last_run_at INTEGER,
+        last_status TEXT
+          CHECK (last_status IN ('sent', 'skipped-missed', 'skipped-busy', 'failed')),
+        last_error TEXT,
+        made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),
+        source_id TEXT UNIQUE,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
+      CREATE TABLE check_in_runs (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL REFERENCES check_ins (id),
+        slot INTEGER NOT NULL,
+        fired_at INTEGER NOT NULL,
+        task_id TEXT,
+        turn_id TEXT,
+        status TEXT NOT NULL
+          CHECK (status IN ('sent', 'skipped-missed', 'skipped-busy', 'failed')),
+        reason TEXT
+      );
+      CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
+      ALTER TABLE messages ADD COLUMN check_in_id TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

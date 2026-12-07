@@ -3,6 +3,7 @@
 // not happened: a new bot is `creating` until its folder is made, and a change to `bot.json` is
 // counted in `pending` until it is written.
 import type { DatabaseSync } from "node:sqlite";
+import { botChanged } from "../checkins/state.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import type {
   Command,
@@ -405,6 +406,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.settled"(db, event) {
     const { payload } = event;
     const id = String(payload.botId);
+    const was = db.prepare("SELECT status FROM bots WHERE id = ?").get(id)?.status;
     if (payload.bot !== undefined) {
       const bot = botOf(event);
       db.prepare(
@@ -434,10 +436,15 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       typeof payload.entry === "string" ? payload.entry : null,
       id,
     );
+    // Its check-ins stop while it is removed and start again, from now, when it is back.
+    const is = payload.status;
+    if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
+    if (is === "ready" && was === "removed") botChanged(db, id, "restored", event.occurredAt);
   },
   /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */
   "bot.purged"(db, event) {
     const id = String(event.payload.botId);
+    botChanged(db, id, "purged", event.occurredAt);
     cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
     for (const table of ["requests", "items", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);

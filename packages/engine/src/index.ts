@@ -79,6 +79,7 @@ export {
   createBotResolver,
   type DirectRequest,
 } from "./bots/work.ts";
+export * from "./checkins/index.ts";
 export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
 export { HomeInUseError } from "./home.ts";
 export { ENGINE_RULES } from "./rules.ts";

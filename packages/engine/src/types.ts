@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { BotView } from "./bots/record.ts";
+import type { CheckInView } from "./checkins/state.ts";
 import type {
   AgentRequest,
   Message,
@@ -74,7 +75,7 @@ export interface Receipt {
 }
 
 /** What a decider may read. */
-export interface StateView extends BotView {
+export interface StateView extends BotView, CheckInView {
   task(id: string): Task | undefined;
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
