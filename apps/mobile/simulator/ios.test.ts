@@ -4776,8 +4776,16 @@ describe("the iOS app", () => {
         // Routines is in the list's header, above the tasks.
         scrollTo({ id: "bot-routines" }, "UP", LARGEST_TEXT_SCROLL_MS),
         tap({ id: "bot-routines" }),
-        // The scheduler's note can fill the screen at this size: the row is below it.
-        scrollTo(routineRow, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        waitFor({ id: "routines-title" }),
+        // The row is below the scheduler's note. The header, with the long name, reaches past the
+        // middle of the screen, where a scroll would start, so the swipes start under it.
+        {
+          repeat: {
+            times: 12,
+            while: { notVisible: routineRow },
+            commands: [{ swipe: { start: "50%,90%", end: "50%,62%", duration: 450 } }, still],
+          },
+        },
       ]);
       const routines = await layout();
       const routineBox = routines.get(`routine-${routine.id}`)?.[0];
