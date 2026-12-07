@@ -526,6 +526,13 @@ export function ArtifactReader({
     });
   }, [wide, content, paged, page, taskKey, openedOn.gatewayId, bridge, file, onWide, composerSlot]);
   useEffect(() => () => setReadingAsk(null), []);
+  // The view's file has focus when it shows with none (its opener has gone, and a step to the next
+  // file is a new reader), so its keys, Escape among them, work at once.
+  useEffect(() => {
+    if (!wide) return;
+    const at = document.activeElement;
+    if (!at || at === document.body) bodyRef.current?.focus({ preventScroll: true });
+  }, [wide, content]);
   // Closing the view returns to the pane, with focus on what opened it.
   const wasWide = useRef(wide);
   useEffect(() => {

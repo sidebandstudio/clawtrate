@@ -131,10 +131,9 @@ test.describe("the reading view's rules", () => {
       page,
     }) => {
       await reading(page);
-      if (how === "Escape") {
-        await page.locator(".pdf-scroll").focus();
-        await page.keyboard.press("Escape");
-      } else await bar(page).getByRole("button", { name: "Close" }).click();
+      // Escape works at once: the file has focus when the view opens.
+      if (how === "Escape") await page.keyboard.press("Escape");
+      else await bar(page).getByRole("button", { name: "Close" }).click();
       await expect(bar(page)).toHaveCount(0);
       await expect(page.getByTestId("artifact-wide")).toBeFocused();
     });

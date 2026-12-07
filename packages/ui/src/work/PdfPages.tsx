@@ -397,8 +397,9 @@ export function PdfPageList({
   }, []);
 
   // At the end of a scroll that moves, the last page is the one being read: the lines it would take
-  // to count for it can't scroll up any further.
-  const seen = view.end ? shown - 1 : pageAt(layout, view.top, view.height);
+  // to count for it can't scroll up any further. At the top, the first page is: short pages that
+  // all fit would otherwise count for one further down.
+  const seen = view.end ? shown - 1 : view.top <= 0 ? 0 : pageAt(layout, view.top, view.height);
   const current = asked ?? seen;
   useEffect(() => onPage?.(current), [current, onPage]);
   const near =
