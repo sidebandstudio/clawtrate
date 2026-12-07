@@ -361,6 +361,7 @@ export function NotFoundNote({
         )}
       </div>
       <InfoCard id={tipId}>
+        {unfinished?.cause?.kind === "network" && <>{W.setUpNetworkCheck} </>}
         {unfinished?.cause && <>{unfinished.retry ? W.setUpRetryHint : W.setUpNoRetryHint} </>}
         {W.planLimits}
       </InfoCard>

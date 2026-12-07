@@ -170,6 +170,11 @@ for (const size of [WIDE, PHONE])
       const status = plan(page).getByTestId("claude-plan-status");
       await expect(status).toContainText(W.setUpUnfinished);
       await expect(status).toContainText(W.setUpCause({ kind: "network" }));
+      // One grey sentence on the card (rule 20): what to check is behind its "i".
+      await expect(
+        status.locator(".b-hint", { hasText: W.setUpCause({ kind: "network" }) }),
+      ).not.toContainText(W.setUpNetworkCheck);
+      await expect(status.locator(".info-tip-card")).toContainText(W.setUpNetworkCheck);
       await expect(status.getByRole("button", { name: W.tryAgain })).toHaveCount(0);
       await expect(status.getByRole("button", { name: W.checkAgain })).not.toHaveAttribute(
         "data-variant",

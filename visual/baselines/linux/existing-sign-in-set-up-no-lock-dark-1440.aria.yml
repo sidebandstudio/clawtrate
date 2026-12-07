@@ -18,7 +18,7 @@
     - status:
       - paragraph: Claude Code didn't finish installing.
       - paragraph:
-        - text: The installer couldn't be downloaded. Check this Mac's internet connection.
+        - text: The installer couldn't be downloaded.
         - button "About Claude Code didn't finish installing."
     - button "Check again"
     - link "Claude Code's setup page":
