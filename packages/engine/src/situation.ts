@@ -215,7 +215,7 @@ export function usableTimeZone(zone: string | undefined): string {
 export interface Situation {
   /** The session's start text, the bot's own text first, and what it tells. */
   start(task: Task, messages: readonly Message[], bot: BotSetup): { text: string; told: Told };
-  /** The note ahead of a turn's message, and what the session knows once it has it. */
+  /** The note ahead of a turn's message, from the task as it is now, and what the session knows once it has it. */
   note(task: Task, told: Told | undefined): { context: string; told: Told };
 }
 
@@ -274,7 +274,8 @@ export function createSituation(options: {
       };
     },
     note(task, last) {
-      const current = told(task);
+      // The task as it is now: its title may have changed while the session opened.
+      const current = told(record.snapshot(task.id, 1).task ?? task);
       const context = buildTurnNote({
         now: clock.now(),
         timeZone: zone,

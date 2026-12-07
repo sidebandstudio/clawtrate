@@ -293,6 +293,25 @@ function refusing(turns: number, refused: number) {
   return { agent, adapter, given };
 }
 
+/** The scripted agent, but each session opens only once `release` is called. */
+function slowToOpen(turns: number) {
+  const { agent, given } = scripted(turns);
+  let reached!: () => void;
+  let release!: () => void;
+  const opening = new Promise<void>((resolve) => (reached = resolve));
+  const open = new Promise<void>((resolve) => (release = resolve));
+  const adapter: AgentAdapter = {
+    kind: agent.kind,
+    capabilities: () => agent.capabilities(),
+    async openSession(input) {
+      reached();
+      await open;
+      return agent.openSession(input);
+    },
+  };
+  return { agent, adapter, given, opening, release };
+}
+
 /**
  * The Codex adapter over a stand-in for Codex's program that answers each request as Codex does
  * and refuses the `refused`th `turn/start`. Each turn's text is kept, the note ahead of it included.
@@ -346,7 +365,7 @@ function codexRefusing(refused: number) {
 
 async function engineWith(
   turns: number,
-  setup: ReturnType<typeof refusing> = scripted(turns),
+  setup: Pick<ReturnType<typeof refusing>, "agent" | "adapter" | "given"> = scripted(turns),
   timeZone = TOKYO,
 ) {
   const { agent, adapter, given } = setup;
@@ -515,6 +534,26 @@ describe("a bot through the engine", () => {
       ["Your name is now Bea."],
     ]);
     expect(e.given[2]?.text.endsWith(`${NOTE_CLOSE}\n\nThree`)).toBe(true);
+  });
+
+  it("tells the first turn a title changed while its session was opening", async () => {
+    const slow = slowToOpen(1);
+    const e = await engineWith(1, slow);
+    const botId = await e.bot("Ada", "Keeps the books.");
+    const { made } = await e.command("task.create", { botId, title: "Books" });
+    const taskId = (made as string[])[0] as string;
+    await followTask(e, taskId);
+    await e.command("message.send", { taskId, text: "Hi" });
+    await slow.opening;
+    await e.command("task.rename", { taskId, title: "Quarter books" });
+    slow.release();
+    await e.until(
+      (frame) =>
+        frame.t === "task.events" &&
+        (frame.events as Frame[]).some((event) => event.kind === "turn.ended"),
+    );
+    expect(e.agent.opened[0]?.instructions).toContain('This task is "Books"');
+    expect(inside(e.given[0]?.context).slice(1)).toEqual(['This task is now "Quarter books".']);
   });
 
   it("uses UTC when the computer does not know the time zone, and the turn still runs", async () => {
