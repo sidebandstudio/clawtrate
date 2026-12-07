@@ -52,7 +52,9 @@ export const laneOf = (effect: Effect): string => effect.taskId ?? `effect:${eff
  */
 export function laneHeads(db: DatabaseSync): Effect[] {
   const heads = new Map<string, Effect>();
-  for (const row of db.prepare("SELECT * FROM effects WHERE status = 'pending' ORDER BY rowid").all()) {
+  for (const row of db
+    .prepare("SELECT * FROM effects WHERE status = 'pending' ORDER BY rowid")
+    .all()) {
     const effect = toEffect(row);
     const lane = laneOf(effect);
     if (!heads.has(lane)) heads.set(lane, effect);

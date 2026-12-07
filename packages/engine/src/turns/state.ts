@@ -102,7 +102,9 @@ export function refreshTask(db: DatabaseSync, event: StoredEvent): void {
   const turnWith = (status: TurnStatus) =>
     db.prepare("SELECT id FROM turns WHERE task_id = ? AND status = ? LIMIT 1").get(taskId, status);
   const open = db
-    .prepare("SELECT kind, turn_id FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
+    .prepare(
+      "SELECT kind, turn_id FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid",
+    )
     .all(taskId);
   const running = turnWith("running");
   const asking = open.find((request) => request.turn_id === running?.id) ?? open[0];

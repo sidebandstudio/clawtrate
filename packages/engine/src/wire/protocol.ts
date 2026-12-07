@@ -12,7 +12,15 @@
 // is malformed.
 
 import type { LivePiece } from "../turns/live.ts";
-import type { AgentRequest, Message, Payload, StoredEvent, Task, Turn, WorkItem } from "../types.ts";
+import type {
+  AgentRequest,
+  Message,
+  Payload,
+  StoredEvent,
+  Task,
+  Turn,
+  WorkItem,
+} from "../types.ts";
 
 export const ENGINE_PROTOCOL = 1;
 /** A client frame over this many bytes is refused as malformed. */

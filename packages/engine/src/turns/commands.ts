@@ -77,11 +77,14 @@ function answerOf(command: Command, request: AgentRequest): Answer | undefined {
   return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;
 }
 
+// The effects below have no task, so they never wait behind the running turn, and do not die with
+// the agent: run after a restart, they find no turn and fall back (a message gets its own turn, an
+// answer is sent as a message).
+
 /** Gives the answer to the turn that is waiting for it. */
 const respond = (request: AgentRequest, answer: Answer): NewEffect => ({
   kind: "request.respond",
   payload: { taskId: request.taskId, turnId: request.turnId, requestId: request.id, answer },
-  diesWithAgent: true,
 });
 
 /** What a person sends while a turn runs. Each is in the scope table. */
@@ -108,13 +111,7 @@ const PERSON: Record<string, Decider> = {
           payload: { messageId, role: "person", text: body, ordinal, status: "steered", turnId },
         },
       ],
-      effects: [
-        {
-          kind: "turn.steer",
-          payload: { taskId, turnId, messageId, text: body },
-          diesWithAgent: true,
-        },
-      ],
+      effects: [{ kind: "turn.steer", payload: { taskId, turnId, messageId, text: body } }],
     };
   },
 
@@ -131,7 +128,7 @@ const PERSON: Record<string, Decider> = {
     if (turn.status !== "running" || turn.stopRequested) return NOTHING;
     return {
       events: [{ kind: "turn.stopping", taskId, payload: { turnId } }],
-      effects: [{ kind: "turn.interrupt", payload: { taskId, turnId }, diesWithAgent: true }],
+      effects: [{ kind: "turn.interrupt", payload: { taskId, turnId } }],
     };
   },
 
@@ -198,7 +195,11 @@ const RUNNER: Record<string, Decider> = {
     const failure = status === "failed" ? { failureKind, failureMessage, resetsAt } : {};
     return {
       events: [
-        { kind: "turn.ended", taskId: turn.taskId, payload: { turnId: turn.id, status, ...failure } },
+        {
+          kind: "turn.ended",
+          taskId: turn.taskId,
+          payload: { turnId: turn.id, status, ...failure },
+        },
       ],
       effects: [],
     };
@@ -239,7 +240,10 @@ const RUNNER: Record<string, Decider> = {
     const taskId = text(command, "taskId");
     const agentSessionId = text(command, "agentSessionId");
     if (taskId === undefined || agentSessionId === undefined || !state.task(taskId)) return NOTHING;
-    return { events: [{ kind: "agent.session", taskId, payload: { agentSessionId } }], effects: [] };
+    return {
+      events: [{ kind: "agent.session", taskId, payload: { agentSessionId } }],
+      effects: [],
+    };
   },
 
   "turn.line"(state, command, newId) {

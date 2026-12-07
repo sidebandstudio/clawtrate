@@ -267,7 +267,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const adapter = agents.get(bot.agent);
     if (adapter === undefined) {
-      return finish(turn, "failed", { kind: "other", message: `No agent "${bot.agent}" is set up.` });
+      return finish(turn, "failed", {
+        kind: "other",
+        message: `No agent "${bot.agent}" is set up.`,
+      });
     }
     const begun = report(turn, "turn.begin", { canSteer: adapter.capabilities().canSteer });
     if (!begun?.events.length) return;

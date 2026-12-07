@@ -1,0 +1,407 @@
+import { randomUUID } from "node:crypto";
+import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished } from "vitest";
+import {
+  createTurnRunner,
+  Live,
+  RESTARTED_LINE,
+  STREAM_WRITE_MS,
+  type BotSetup,
+  type EngineRecord,
+  type StoredEvent,
+} from "../src/index.ts";
+import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { manualClock, owner, serve } from "./socket.ts";
+
+const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
+const YES_NO = [
+  { id: "yes", label: "Yes" },
+  { id: "no", label: "No" },
+];
+
+/** A record with a turn runner and its worker. `handled` resolves when an effect of a kind has run. */
+function engine(agent: AgentAdapter, path = recordPath()) {
+  // Ids that stay unique when a record is opened again.
+  const record = testRecord(path, { newId: randomUUID });
+  const live = new Live();
+  const clock = manualClock();
+  // Past every command's time, so what they queue is due.
+  clock.advance(10_000);
+  const runner = createTurnRunner({
+    record,
+    agents: new Map([["scripted", agent]]),
+    resolveBot: async () => BOT,
+    live,
+    clock,
+  });
+  const done = new Map<string, () => void>();
+  const handlers = Object.fromEntries(
+    Object.entries(runner.handlers).map(([kind, handle]) => [
+      kind,
+      async (effect: Parameters<typeof handle>[0]) => {
+        const report = await handle(effect);
+        done.get(kind)?.();
+        return report;
+      },
+    ]),
+  );
+  const worker = record.startWorker({ handlers, now: clock.now });
+  onTestFinished(() => runner.close());
+  const handled = (kind: string) => new Promise<void>((resolve) => done.set(kind, resolve));
+  return { record, live, clock, worker, handled };
+}
+
+/** Resolves with the first committed event that matches. */
+const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
+  new Promise<StoredEvent>((resolve) => {
+    const stop = record.subscribe((event) => {
+      if (!match(event)) return;
+      stop();
+      resolve(event);
+    });
+  });
+
+const asked = (record: EngineRecord, taskId: string) =>
+  until(record, (event) => event.kind === "request.changed" && event.taskId === taskId);
+
+let commands = 0;
+const command = (record: EngineRecord, kind: string, payload: Record<string, unknown>) =>
+  record.commit({ id: `person-${++commands}`, kind, payload, at: 5000 });
+
+const send = (record: EngineRecord, taskId: string, text = "Hello") =>
+  command(record, "message.send", { taskId, text });
+
+const answer = (record: EngineRecord, turnId: string, requestId: string, optionId = "yes") =>
+  command(record, "request.answer", { turnId, requestId, answer: { optionId } });
+
+/** The id of the turn a sent message started. */
+const turnOf = (result: ReturnType<typeof send>) => String(result.events[0]?.payload.startsTurn);
+
+describe("turns", () => {
+  it("answers a message once, whole, with its pieces live in order and a bounded log", async () => {
+    const pieces = Array.from({ length: 500 }, (_, index) => `word${index} `);
+    const { record, live, clock, worker } = engine(
+      new ScriptedAgent({ turns: [[{ type: "say", pieces }]] }),
+    );
+    const taskId = taskIdOf(createTask(record));
+    const heard: string[] = [];
+    // Each piece arrives 100 ms after the one before.
+    live.follow(taskId, (piece) => (heard.push(piece.text), clock.advance(100)));
+    const statuses: string[] = [];
+    record.subscribe(() => {
+      const status = record.snapshot(taskId).task?.status ?? "";
+      if (statuses.at(-1) !== status) statuses.push(status);
+    });
+    const sent = send(record, taskId);
+    expect(record.snapshot(taskId).turns.map((turn) => turn.status)).toEqual(["queued"]);
+    await worker.drain();
+
+    const { turns, messages } = record.snapshot(taskId);
+    expect(statuses).toEqual(["queued", "running", "done"]);
+    expect(turns).toMatchObject([{ id: turnOf(sent), status: "finished" }]);
+    expect(messages.map(({ role, status }) => [role, status])).toEqual([
+      ["person", "sent"],
+      ["bot", "whole"],
+    ]);
+    expect(messages[1]?.text).toBe(pieces.join(""));
+    // Every piece but the last, as text so far, in order; the last is the stored message.
+    expect(heard).toHaveLength(pieces.length - 1);
+    expect(heard.every((text, index) => text === pieces.slice(0, index + 1).join(""))).toBe(true);
+    // Written when whole, and at most once each two seconds before that.
+    const writes = record
+      .eventsAfter(0, { taskId })
+      .filter((event) => event.kind === "bot.message");
+    expect(writes.length).toBeLessThanOrEqual(2 + (pieces.length * 100) / STREAM_WRITE_MS);
+    expect(record.eventsAfter(0, { taskId }).length).toBeLessThan(40);
+  });
+
+  it("runs two tasks' turns at once and a task's own turns one after the other", async () => {
+    const asks = [{ type: "ask", id: "q1", kind: "approval", prompt: "Go?", options: YES_NO }];
+    const agent = new ScriptedAgent({
+      turns: [
+        [...asks, { type: "say", pieces: ["First"] }],
+        [{ type: "say", pieces: ["Second"] }],
+      ] as never,
+    });
+    const { record, worker } = engine(agent);
+    const one = taskIdOf(createTask(record, "create-1"));
+    const two = taskIdOf(createTask(record, "create-2"));
+
+    const oneAsked = asked(record, one);
+    const first = turnOf(send(record, one));
+    const second = turnOf(send(record, one));
+    await oneAsked;
+    // The other task's turn runs while this one waits.
+    const twoAsked = asked(record, two);
+    const other = turnOf(send(record, two));
+    await twoAsked;
+    expect(record.snapshot(one).turns.map((turn) => turn.status)).toEqual(["running", "queued"]);
+    expect(record.snapshot(two).task?.status).toBe("waiting");
+
+    answer(record, first, "q1");
+    answer(record, other, "q1");
+    await worker.drain();
+    const order = record
+      .eventsAfter(0, { taskId: one })
+      .filter((event) => event.kind === "turn.began" || event.kind === "turn.ended")
+      .map((event) => `${event.kind} ${String(event.payload.turnId)}`);
+    expect(order).toEqual([
+      `turn.began ${first}`,
+      `turn.ended ${first}`,
+      `turn.began ${second}`,
+      `turn.ended ${second}`,
+    ]);
+    expect(record.snapshot(one).messages.map((message) => message.text)).toEqual([
+      "Hello",
+      "Hello",
+      "First",
+      "Second",
+    ]);
+  });
+
+  it("shows a work item and waits on a question; an answer or a skip carries the turn on", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "work", id: "w1", kind: "command", title: "Run the tests" },
+          { type: "ask", id: "q1", kind: "question", prompt: "Which branch?", options: YES_NO },
+          { type: "work", id: "w1", kind: "command", title: "Run the tests", status: "completed" },
+          { type: "say", pieces: ["Done"] },
+        ],
+        [
+          { type: "ask", id: "q2", kind: "question", prompt: "Anything else?" },
+          { type: "say", pieces: ["Skipped"] },
+        ],
+      ],
+    });
+    const { record, worker } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+
+    let waiting = asked(record, taskId);
+    const first = turnOf(send(record, taskId));
+    await waiting;
+    let shown = record.snapshot(taskId);
+    expect(shown.task).toMatchObject({ status: "waiting", waitingFor: "question" });
+    expect(shown.items).toMatchObject([{ id: "w1", status: "running", title: "Run the tests" }]);
+    expect(shown.requests).toMatchObject([{ id: "q1", status: "open", options: YES_NO }]);
+    answer(record, first, "q1", "no");
+    await worker.drain();
+    shown = record.snapshot(taskId);
+    expect(shown.items).toMatchObject([{ id: "w1", status: "completed" }]);
+    expect(shown.requests).toMatchObject([{ status: "answered", answer: { optionId: "no" } }]);
+    expect(shown.messages.at(-1)).toMatchObject({ role: "bot", text: "Done" });
+
+    waiting = asked(record, taskId);
+    const second = turnOf(send(record, taskId));
+    await waiting;
+    command(record, "request.skip", { turnId: second, requestId: "q2" });
+    await worker.drain();
+    shown = record.snapshot(taskId);
+    expect(shown.requests.at(-1)).toMatchObject({ id: "q2", status: "skipped" });
+    expect(shown.messages.at(-1)).toMatchObject({ role: "bot", text: "Skipped" });
+    expect(shown.turns.map((turn) => turn.status)).toEqual(["finished", "finished"]);
+    expect(shown.task?.status).toBe("done");
+  });
+
+  it("stops a turn in the middle, closes what it left open, and a second stop does nothing", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "work", id: "w1", kind: "command", title: "Deploy" },
+          { type: "ask", id: "a1", kind: "approval", prompt: "Deploy now?", options: YES_NO },
+        ],
+      ],
+    });
+    const { record, worker } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    const waiting = asked(record, taskId);
+    const turnId = turnOf(send(record, taskId));
+    await waiting;
+
+    command(record, "turn.stop", { turnId });
+    await worker.drain();
+    const shown = record.snapshot(taskId);
+    expect(shown.turns).toMatchObject([{ status: "stopped", failureKind: null }]);
+    expect(shown.items).toMatchObject([{ status: "interrupted" }]);
+    expect(shown.requests).toMatchObject([{ status: "closed" }]);
+    expect(shown.task?.status).toBe("stopped");
+
+    const before = shown.sequence;
+    const again = command(record, "turn.stop", { turnId });
+    expect(again.receipt.status).toBe("accepted");
+    expect(again.events).toEqual([]);
+    await worker.drain();
+    expect(record.snapshot(taskId).sequence).toBe(before);
+  });
+
+  it("steers a running turn when the agent can, else queues the message, which can be cancelled", async () => {
+    const script = [
+      [
+        { type: "ask", id: "q1", kind: "approval", prompt: "Go?", options: YES_NO },
+        { type: "say", pieces: ["Gone"] },
+      ],
+    ] as const;
+    const steering = new ScriptedAgent({ turns: script, capabilities: { canSteer: true } });
+    const steer = engine(steering);
+    let taskId = taskIdOf(createTask(steer.record));
+    let waiting = asked(steer.record, taskId);
+    const running = turnOf(send(steer.record, taskId));
+    await waiting;
+    const steered = steer.handled("turn.steer");
+    send(steer.record, taskId, "Use the staging server");
+    await steered;
+    expect(steering.steered).toEqual(["Use the staging server"]);
+    expect(steer.record.snapshot(taskId).messages.at(-1)).toMatchObject({
+      status: "steered",
+      turnId: running,
+    });
+    answer(steer.record, running, "q1");
+    await steer.worker.drain();
+    expect(steer.record.snapshot(taskId).turns).toMatchObject([{ status: "finished" }]);
+
+    const queue = engine(new ScriptedAgent({ turns: script }));
+    taskId = taskIdOf(createTask(queue.record));
+    waiting = asked(queue.record, taskId);
+    const first = turnOf(send(queue.record, taskId));
+    await waiting;
+    const later = send(queue.record, taskId, "And then this");
+    const messageId = String(later.events[0]?.payload.messageId);
+    expect(queue.record.snapshot(taskId).turns.map((turn) => turn.status)).toEqual([
+      "running",
+      "queued",
+    ]);
+    expect(command(queue.record, "queued.cancel", { messageId }).events).toHaveLength(1);
+    answer(queue.record, first, "q1");
+    await queue.worker.drain();
+    const shown = queue.record.snapshot(taskId);
+    expect(shown.turns).toMatchObject([{ id: first, status: "finished" }]);
+    expect(shown.messages.map((message) => message.text)).toEqual(["Hello", "Gone"]);
+  });
+
+  it("keeps a usage limit with its reset time, and fails once a turn whose agent will not open", async () => {
+    const resetsAt = "2026-12-07T18:00:00.000Z";
+    const limited = engine(
+      new ScriptedAgent({
+        turns: [
+          [
+            { type: "say", pieces: ["Work"] },
+            {
+              type: "end",
+              outcome: "failed",
+              failure: { kind: "usage_limit", resetsAt, message: "Limit reached" },
+            },
+          ],
+        ],
+      }),
+    );
+    let taskId = taskIdOf(createTask(limited.record));
+    send(limited.record, taskId);
+    await limited.worker.drain();
+    expect(limited.record.snapshot(taskId).turns).toMatchObject([
+      {
+        status: "failed",
+        failureKind: "usage-limit",
+        failureMessage: "Limit reached",
+        resetsAt: Date.parse(resetsAt),
+      },
+    ]);
+    expect(limited.record.snapshot(taskId).task?.status).toBe("failed");
+
+    const broken = new ScriptedAgent({ turns: [] });
+    let opens = 0;
+    broken.openSession = async () => {
+      opens += 1;
+      throw new Error("The agent is not installed.");
+    };
+    const failing = engine(broken);
+    taskId = taskIdOf(createTask(failing.record));
+    send(failing.record, taskId);
+    await failing.worker.drain();
+    expect(opens).toBe(1);
+    expect(failing.record.snapshot(taskId).turns).toMatchObject([
+      { status: "failed", failureKind: "other", failureMessage: "The agent is not installed." },
+    ]);
+  });
+
+  it("after a restart, stops the turn with a line, keeps its question open and resumes the conversation", async () => {
+    const path = recordPath();
+    const capabilities = { canResumeAfterRestart: true };
+    const before = engine(
+      new ScriptedAgent({
+        capabilities,
+        sessionId: "conversation-1",
+        turns: [
+          [
+            { type: "work", id: "w1", kind: "search", title: "Look around" },
+            { type: "ask", id: "q1", kind: "question", prompt: "Which one?", options: YES_NO },
+          ],
+        ],
+      }),
+      path,
+    );
+    const taskId = taskIdOf(createTask(before.record));
+    const waiting = asked(before.record, taskId);
+    const turnId = turnOf(send(before.record, taskId));
+    await waiting;
+    before.record.close();
+
+    const agent = new ScriptedAgent({
+      capabilities,
+      turns: [[{ type: "say", pieces: ["Thanks"] }]],
+    });
+    const after = engine(agent, path);
+    let shown = after.record.snapshot(taskId);
+    expect(shown.turns).toMatchObject([
+      { id: turnId, status: "stopped", failureKind: "engine-restarted" },
+    ]);
+    expect(shown.messages.at(-1)).toMatchObject({ role: "system", text: RESTARTED_LINE });
+    expect(shown.items).toMatchObject([{ status: "interrupted" }]);
+    expect(shown.requests).toMatchObject([{ id: "q1", status: "open" }]);
+    expect(shown.task).toMatchObject({ status: "waiting", agentSessionId: "conversation-1" });
+
+    answer(after.record, turnId, "q1");
+    await after.worker.drain();
+    shown = after.record.snapshot(taskId);
+    expect(shown.requests).toMatchObject([{ status: "answered" }]);
+    expect(shown.messages.slice(-2)).toMatchObject([
+      { role: "person", text: 'Answer to "Which one?": Yes' },
+      { role: "bot", text: "Thanks" },
+    ]);
+    expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
+    expect(agent.opened.map((input) => input.resumeSessionId)).toEqual(["conversation-1"]);
+  });
+
+  it("sends a streaming reply to the task's sockets and refuses the runner's own commands", async () => {
+    const { record, live, worker } = engine(
+      new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Hel", "lo"] }]] }),
+    );
+    const taskId = taskIdOf(createTask(record));
+    const peer = await owner((await serve(record, { live })).port);
+    peer.send({ t: "follow", stream: "task", taskId });
+    expect(await peer.next()).toMatchObject({ t: "task.snapshot", turns: [], requests: [] });
+
+    peer.send({ t: "command", id: "end-1", kind: "turn.end", payload: { status: "finished" } });
+    expect(await peer.next()).toEqual({
+      t: "result",
+      id: "end-1",
+      ok: false,
+      reason: "unknown command",
+    });
+
+    send(record, taskId);
+    await worker.drain();
+    const frames = [];
+    for (let frame = await peer.next(); ; frame = await peer.next()) {
+      frames.push(frame);
+      const events = (frame.events ?? []) as StoredEvent[];
+      if (events.some((event) => event.kind === "turn.ended")) break;
+    }
+    const lives = frames.filter((frame) => frame.t === "task.live");
+    expect(lives).toMatchObject([{ taskId, text: "Hel" }]);
+    const stored = frames.flatMap((frame) => (frame.events ?? []) as StoredEvent[]);
+    expect(stored.filter((event) => event.kind === "bot.message").at(-1)?.payload).toMatchObject({
+      text: "Hello",
+      status: "whole",
+    });
+  });
+});
