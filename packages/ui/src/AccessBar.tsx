@@ -96,7 +96,12 @@ export function AccessBar({
         tone = "danger";
         body = (
           <>
-            <b>Couldn't send the request.</b> {upgrade.error}
+            <b>
+              {connection.status === "error"
+                ? "The request didn't go through."
+                : "Couldn't send the request."}
+            </b>{" "}
+            {upgrade.error}
           </>
         );
         action = (

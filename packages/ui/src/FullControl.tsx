@@ -132,7 +132,11 @@ function fullRequestNote(connection: ConnectionState): string | null {
     case "expired":
       return "The request expired before it was decided. This device keeps its current access. You can ask again from Settings, Gateway, Details.";
     case "error":
-      return `Couldn't ask for full control. ${upgrade.error ?? ""}`.trim();
+      return `${
+        connection.status === "error"
+          ? "The request didn't go through."
+          : "Couldn't ask for full control."
+      } ${upgrade.error ?? ""}`.trim();
     default:
       return null;
   }

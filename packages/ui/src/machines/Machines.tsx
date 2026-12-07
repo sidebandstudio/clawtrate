@@ -100,7 +100,12 @@ export function DeviceBar({ connection, info }: { connection: ConnectionState; i
         </>
       ) : (
         <>
-          <b>Couldn't send the request.</b> {upgrade.error}
+          <b>
+            {connection.status === "error"
+              ? "The request didn't go through."
+              : "Couldn't send the request."}
+          </b>{" "}
+          {upgrade.error}
         </>
       );
     action = (
