@@ -9,7 +9,9 @@ import type { OpenClawChat, OpenClawMessage, Skipped, SourceId } from "./types.t
 const PAGE = 200;
 
 const record = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value : undefined;
@@ -52,7 +54,11 @@ export function readChats(
     for (const window of windows) {
       const cold = Number(coldIn.get(window)?.n ?? 0);
       if (cold > 0) {
-        skipped.push({ what: `${cold} messages`, where: `${path} (${key})`, why: "kept in a cold archive" });
+        skipped.push({
+          what: `${cold} messages`,
+          where: `${path} (${key})`,
+          why: "kept in a cold archive",
+        });
       }
     }
     let entry: Record<string, unknown> = {};
@@ -61,8 +67,14 @@ export function readChats(
     } catch {
       // The promoted columns still name and date the chat.
     }
-    const title = text(entry.label) ?? text(node.label) ?? text(entry.displayName) ?? text(node.display_name) ?? text(entry.subject);
-    const startedAt = time(node.session_started_at) ?? time(node.created_at) ?? time(entry.createdAt);
+    const title =
+      text(entry.label) ??
+      text(node.label) ??
+      text(entry.displayName) ??
+      text(node.display_name) ??
+      text(entry.subject);
+    const startedAt =
+      time(node.session_started_at) ?? time(node.created_at) ?? time(entry.createdAt);
     const updatedAt = time(node.updated_at) ?? time(entry.updatedAt);
     const chat: OpenClawChat = {
       source: { ...owner, session: key },
@@ -108,7 +120,11 @@ function* readMessages(
                 : String(row.event_json);
             event = record(JSON.parse(json));
           } catch {
-            skipped.push({ what: "message", where: `${path} (${session} #${seq})`, why: WHY.unreadable });
+            skipped.push({
+              what: "message",
+              where: `${path} (${session} #${seq})`,
+              why: WHY.unreadable,
+            });
             continue;
           }
           const message = toMessage(event, source, Number(row.created_at));
@@ -123,7 +139,11 @@ function* readMessages(
 }
 
 /** A transcript event as a message, or undefined for an event that is not one (a header, a compaction). */
-export function toMessage(event: Record<string, unknown>, source: SourceId, rowTime: number): OpenClawMessage | undefined {
+export function toMessage(
+  event: Record<string, unknown>,
+  source: SourceId,
+  rowTime: number,
+): OpenClawMessage | undefined {
   if (event.type !== "message") return undefined;
   const message = record(event.message);
   const role = message.role;
@@ -136,12 +156,20 @@ export function toMessage(event: Record<string, unknown>, source: SourceId, rowT
     if (counted) counted.count += 1;
     else out.skipped.push({ what, count: 1 });
   };
-  const blocks = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
+  const blocks =
+    typeof message.content === "string"
+      ? [{ type: "text", text: message.content }]
+      : message.content;
   for (const block of Array.isArray(blocks) ? blocks.map(record) : []) {
     if (block.type === "text" && typeof block.text === "string") texts.push(block.text);
     else if (block.type === "toolCall") {
-      out.toolCalls.push({ id: String(block.id), name: String(block.name), arguments: block.arguments ?? {} });
-    } else if (block.type === "toolResult" && typeof block.content === "string") texts.push(block.content);
+      out.toolCalls.push({
+        id: String(block.id),
+        name: String(block.name),
+        arguments: block.arguments ?? {},
+      });
+    } else if (block.type === "toolResult" && typeof block.content === "string")
+      texts.push(block.content);
     else if (block.type === "image" || block.type === "input_image") leave("picture");
     else if (block.type === "thinking") leave("thinking");
     else leave(typeof block.type === "string" ? block.type : "part");

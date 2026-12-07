@@ -17,9 +17,7 @@ export type OpenClawHomeCandidate = {
 };
 
 export type OpenClawPicture =
-  | { kind: "file"; path: string }
-  | { kind: "url"; url: string }
-  | { kind: "data"; uri: string };
+  { kind: "file"; path: string } | { kind: "url"; url: string } | { kind: "data"; uri: string };
 
 /** A workspace file: its path, size and SHA-256, never its contents. */
 export type OpenClawFile = { name: string; path: string; size: number; sha256: string };

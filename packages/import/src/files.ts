@@ -22,7 +22,8 @@ export type Found = { path: string; stat: Stats } | { why: string };
 /** The entry `rel` names inside `root`, or why it can't be read. */
 export function findInside(root: string, rel: string): Found {
   const clean = normalize(rel);
-  if (isAbsolute(clean) || clean === ".." || clean.startsWith(`..${sep}`)) return { why: WHY.outside };
+  if (isAbsolute(clean) || clean === ".." || clean.startsWith(`..${sep}`))
+    return { why: WHY.outside };
   let path = root;
   let stat: Stats | undefined;
   for (const part of clean.split(sep).filter((each) => each && each !== ".")) {
@@ -48,7 +49,12 @@ export const isFile = (found: Found): found is { path: string; stat: Stats } =>
 /** A file's facts: path, size and hash, never its contents. */
 export function fileFacts(name: string, path: string): OpenClawFile {
   const bytes = readFileSync(path);
-  return { name, path, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+  return {
+    name,
+    path,
+    size: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
 }
 
 /** Reads a small text file at `rel` inside `root`, or undefined when it isn't a plain file. */
@@ -59,6 +65,11 @@ export function readText(root: string, rel: string, maxBytes: number): string | 
 }
 
 /** Records `found` as skipped when it exists but can't be read; a missing entry is not reported. */
-export function skipUnlessMissing(skipped: Skipped[], what: string, where: string, found: Found): void {
+export function skipUnlessMissing(
+  skipped: Skipped[],
+  what: string,
+  where: string,
+  found: Found,
+): void {
   if ("why" in found && found.why !== WHY.missing) skipped.push({ what, where, why: found.why });
 }

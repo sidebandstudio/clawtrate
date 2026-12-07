@@ -22,7 +22,9 @@ export type HomeConfig = {
 };
 
 const record = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -40,7 +42,8 @@ function pick<K extends string>(from: unknown, keys: readonly K[]): { [key in K]
 /** Reads `<dir>/openclaw.json`; a home without one has no entries. Undefined when it can't be read. */
 export function readConfig(dir: string, skipped: Skipped[]): HomeConfig | undefined {
   const found = findInside(dir, "openclaw.json");
-  if ("why" in found && found.why === WHY.missing) return { entries: new Map(), explicitOwnership: false };
+  if ("why" in found && found.why === WHY.missing)
+    return { entries: new Map(), explicitOwnership: false };
   let raw: unknown;
   try {
     if (!isFile(found)) throw new Error(found.why);

@@ -15,8 +15,12 @@ const PLACEHOLDERS = new Set([
 ]);
 
 function normalizeValue(value: string): string {
-  let normalized = value.trim().replace(/^[*_`\s]+|[*_`\s]+$/g, "").trim();
-  if (normalized.startsWith("(") && normalized.endsWith(")")) normalized = normalized.slice(1, -1).trim();
+  let normalized = value
+    .trim()
+    .replace(/^[*_`\s]+|[*_`\s]+$/g, "")
+    .trim();
+  if (normalized.startsWith("(") && normalized.endsWith(")"))
+    normalized = normalized.slice(1, -1).trim();
   return normalized.replace(/[–—]/g, "-").replace(/\s+/g, " ").toLowerCase();
 }
 
@@ -27,7 +31,10 @@ function parseLine(line: string): { label: string; value: string } | undefined {
     .replace(/^([*_`]+)([A-Za-z]+):\1/u, "$2:");
   const colon = cleaned.indexOf(":");
   if (colon === -1) return undefined;
-  return { label: cleaned.slice(0, colon).replace(/[*_`]/g, "").trim().toLowerCase(), value: cleaned.slice(colon + 1) };
+  return {
+    label: cleaned.slice(0, colon).replace(/[*_`]/g, "").trim().toLowerCase(),
+    value: cleaned.slice(colon + 1),
+  };
 }
 
 function stripDecoration(value: string): string {

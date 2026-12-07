@@ -16,6 +16,8 @@ Source: https://github.com/openclaw/openclaw, versions 2026.10.6 and 2026.11.13.
 | `packages/core/test/task-actions.test.ts`                          | `dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)`                                            |
 | `apps/desktop/test/fixtures/install-cli-6ea542f/install_node.sh`   | `scripts/install-cli.sh (install_node, v2026.11.13)`                                                                     |
 | `apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh` | `scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)`                                                                   |
+| `packages/import/src/identity.ts`                                  | `src/agents/identity-file.ts (IDENTITY.md line parsing, commit 82cdef4)`                                                 |
+| `packages/import/test/openclaw-tables.ts`                          | `src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)`           |
 
 ```text
 MIT License

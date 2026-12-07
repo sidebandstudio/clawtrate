@@ -29,7 +29,11 @@ export function openDatabase(
     skipUnlessMissing(skipped, "database", where, found);
     return undefined;
   }
-  if (["-wal", "-journal"].some((suffix) => (statSync(found.path + suffix, { throwIfNoEntry: false })?.size ?? 0) > 0)) {
+  if (
+    ["-wal", "-journal"].some(
+      (suffix) => (statSync(found.path + suffix, { throwIfNoEntry: false })?.size ?? 0) > 0,
+    )
+  ) {
     skipped.push({ what: "database", where, why: WHY.inUse });
     return undefined;
   }
@@ -63,12 +67,16 @@ function schemaVersion(db: DatabaseSync, kind: DatabaseKind): number {
       .map((row) => String(row.name)),
   );
   if (tables.has("schema_meta")) {
-    const row = db.prepare("SELECT schema_version FROM schema_meta WHERE meta_key = 'primary'").get();
+    const row = db
+      .prepare("SELECT schema_version FROM schema_meta WHERE meta_key = 'primary'")
+      .get();
     versions.push(Number(row?.schema_version ?? 0));
   }
   if (kind === "state" && tables.has("config_machine_state")) {
     const row = db
-      .prepare("SELECT value_json FROM config_machine_state WHERE state_key = 'state.schema.contentVersion'")
+      .prepare(
+        "SELECT value_json FROM config_machine_state WHERE state_key = 'state.schema.contentVersion'",
+      )
       .get();
     versions.push(Number(row?.value_json ?? 0));
   }

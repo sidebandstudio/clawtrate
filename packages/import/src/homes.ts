@@ -23,7 +23,8 @@ export function findOpenClawHomes({
     if (statSync(dir, { throwIfNoEntry: false })?.isDirectory()) found.push({ dir, from });
   };
   const stateDir = env.OPENCLAW_STATE_DIR?.trim();
-  if (stateDir) add(isAbsolute(stateDir) ? resolve(stateDir) : resolve(home, stateDir), "state-dir");
+  if (stateDir)
+    add(isAbsolute(stateDir) ? resolve(stateDir) : resolve(home, stateDir), "state-dir");
   for (const name of readdirSync(home).sort()) {
     const named = NAMED.exec(name);
     if (named) add(join(home, name), named[1] === undefined ? "default" : "profile");

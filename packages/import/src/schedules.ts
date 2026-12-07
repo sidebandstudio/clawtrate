@@ -5,7 +5,9 @@ import { WHY } from "./files.ts";
 import type { OpenClawSchedule, OpenClawScheduleWhen, Skipped } from "./types.ts";
 
 const record = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value : undefined;
@@ -20,12 +22,19 @@ function when(schedule: unknown): OpenClawScheduleWhen | string {
   const anchor = count(anchorMs);
   const zone = text(tz);
   if (kind === "at" && text(at)) return { kind, at: at as string };
-  if (kind === "every" && every) return { kind, everyMs: every, ...(anchor === undefined ? {} : { anchorMs: anchor }) };
-  if (kind === "cron" && text(expr)) return { kind, expr: (expr as string).trim(), ...(zone ? { tz: zone } : {}) };
-  return `a ${typeof kind === "string" ? kind : "malformed"} schedule`;
+  if (kind === "every" && every)
+    return { kind, everyMs: every, ...(anchor === undefined ? {} : { anchorMs: anchor }) };
+  if (kind === "cron" && text(expr))
+    return { kind, expr: (expr as string).trim(), ...(zone ? { tz: zone } : {}) };
+  return `schedule kind ${typeof kind === "string" ? kind : "unknown"}`;
 }
 
-export function readSchedules(db: DatabaseSync, home: string, where: string, skipped: Skipped[]): OpenClawSchedule[] {
+export function readSchedules(
+  db: DatabaseSync,
+  home: string,
+  where: string,
+  skipped: Skipped[],
+): OpenClawSchedule[] {
   const schedules: OpenClawSchedule[] = [];
   let rows: Record<string, unknown>[];
   try {
@@ -58,8 +67,8 @@ export function readSchedules(db: DatabaseSync, home: string, where: string, ski
       continue;
     }
     if (payload.kind !== "agentTurn" || definition.pluginCommand !== undefined || !message) {
-      const kind = typeof payload.kind === "string" ? payload.kind : "malformed";
-      skipped.push({ what: "schedule", where: at, why: `a ${kind} job` });
+      const kind = typeof payload.kind === "string" ? payload.kind : "unknown";
+      skipped.push({ what: "schedule", where: at, why: `job kind ${kind}` });
       continue;
     }
     const agentId = text(row.owner_agent_id) ?? text(row.agent_id) ?? text(definition.agentId);

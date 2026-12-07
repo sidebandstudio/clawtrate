@@ -19,7 +19,11 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
     for (const entry of entries(folder.path)) {
       const dir = join(folder.path, entry.name);
       if (!entry.isDirectory()) {
-        skipped.push({ what: "skill", where: dir, why: entry.isSymbolicLink() ? WHY.link : WHY.notTaken });
+        skipped.push({
+          what: "skill",
+          where: dir,
+          why: entry.isSymbolicLink() ? WHY.link : WHY.notTaken,
+        });
         continue;
       }
       const body = readText(dir, "SKILL.md", MAX_SKILL_BYTES);

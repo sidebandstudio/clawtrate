@@ -38,24 +38,53 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
       state.close();
     }
   }
-  return { dir, id, ...(config?.version === undefined ? {} : { version: config.version }), bots, schedules, skipped };
+  return {
+    dir,
+    id,
+    ...(config?.version === undefined ? {} : { version: config.version }),
+    bots,
+    schedules,
+    skipped,
+  };
 }
 
-function readBots(dir: string, home: string, config: HomeConfig, options: ReadOptions, skipped: Skipped[]): OpenClawBot[] {
-  const entries: [string, AgentEntry | undefined][] = config.entries.size ? [...config.entries] : [["main", undefined]];
+function readBots(
+  dir: string,
+  home: string,
+  config: HomeConfig,
+  options: ReadOptions,
+  skipped: Skipped[],
+): OpenClawBot[] {
+  const entries: [string, AgentEntry | undefined][] = config.entries.size
+    ? [...config.entries]
+    : [["main", undefined]];
   const marked = config.explicitOwnership ? [] : entries.filter(([, entry]) => entry?.isDefault);
-  const defaultId = marked.length === 1 ? marked[0]?.[0] : entries.length === 1 ? entries[0]?.[0] : undefined;
+  const defaultId =
+    marked.length === 1 ? marked[0]?.[0] : entries.length === 1 ? entries[0]?.[0] : undefined;
   const bots: OpenClawBot[] = [];
   for (const [id, entry] of entries) {
     if (!AGENT_ID.test(id)) {
-      skipped.push({ what: "bot", where: join(dir, "openclaw.json"), why: "an agent id that is not a folder name" });
+      skipped.push({
+        what: "bot",
+        where: join(dir, "openclaw.json"),
+        why: "an agent id that is not a folder name",
+      });
       continue;
     }
     const workspace = workspaceOf(dir, id, entry, config, id === defaultId, options);
-    const agentDir = entry?.agentDir ? userPath(entry.agentDir, options) : join(dir, "agents", id, "agent");
-    if (typeof workspace !== "string" || !statSync(workspace, { throwIfNoEntry: false })?.isDirectory()) {
+    const agentDir = entry?.agentDir
+      ? userPath(entry.agentDir, options)
+      : join(dir, "agents", id, "agent");
+    if (
+      typeof workspace !== "string" ||
+      !statSync(workspace, { throwIfNoEntry: false })?.isDirectory()
+    ) {
       const why = typeof workspace === "string" ? WHY.missing : workspace.why;
-      skipped.push({ what: "bot workspace", where: typeof workspace === "string" ? workspace : id, why });
+      skipped.push({
+        what: "bot workspace",
+        where: typeof workspace === "string" ? workspace : id,
+        why,
+      });
       continue;
     }
     bots.push(readBot(dir, home, id, entry, workspace, agentDir, skipped));
@@ -78,18 +107,22 @@ function readBot(
   const emoji = configured.emoji ?? file.emoji;
   const theme = configured.theme ?? file.theme;
   const picture = readPicture(configured.avatar ?? file.avatar, workspace, skipped);
-  if (typeof agentDir !== "string") skipped.push({ what: "agent folder", where: id, why: agentDir.why });
+  if (typeof agentDir !== "string")
+    skipped.push({ what: "agent folder", where: id, why: agentDir.why });
   const skills = readSkills(
     [
       { from: "workspace", root: workspace, rel: "skills" },
       { from: "project", root: workspace, rel: ".agents/skills" },
-      ...(typeof agentDir === "string" ? [{ from: "agent" as const, root: agentDir, rel: "skills" }] : []),
+      ...(typeof agentDir === "string"
+        ? [{ from: "agent" as const, root: agentDir, rel: "skills" }]
+        : []),
       { from: "home", root: dir, rel: "skills" },
     ],
     skipped,
   );
   const legacy = findInside(dir, `agents/${id}/sessions`);
-  if ("stat" in legacy) skipped.push({ what: "older chat files", where: legacy.path, why: WHY.notTaken });
+  if ("stat" in legacy)
+    skipped.push({ what: "older chat files", where: legacy.path, why: WHY.notTaken });
   else skipUnlessMissing(skipped, "older chat files", join(dir, "agents", id, "sessions"), legacy);
   const owner = { home, agent: id };
   const rel = `agents/${id}/agent/openclaw-agent.sqlite`;
@@ -127,7 +160,8 @@ function workspaceOf(
   options: ReadOptions,
 ): string | { why: string } {
   if (entry?.workspace) return userPath(entry.workspace, options);
-  const shared = config.defaultWorkspace === undefined ? undefined : userPath(config.defaultWorkspace, options);
+  const shared =
+    config.defaultWorkspace === undefined ? undefined : userPath(config.defaultWorkspace, options);
   if (typeof shared === "object") return shared;
   if (isDefault) return shared ?? join(dir, "workspace");
   return shared === undefined ? join(dir, `workspace-${id}`) : join(shared, id);
@@ -136,7 +170,9 @@ function workspaceOf(
 /** A folder named in the settings: absolute, or under `~` when the caller gave the home folder. */
 function userPath(path: string, options: ReadOptions): string | { why: string } {
   if (path === "~" || path.startsWith("~/")) {
-    return options.home === undefined ? { why: "a folder under the home folder" } : join(options.home, path.slice(1));
+    return options.home === undefined
+      ? { why: "a folder under the home folder" }
+      : join(options.home, path.slice(1));
   }
   return isAbsolute(path) ? path : { why: "a relative folder" };
 }

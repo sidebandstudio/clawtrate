@@ -39,6 +39,16 @@
           "repoPath": "apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh",
           "upstream": "scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)",
           "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/identity.ts",
+          "upstream": "src/agents/identity-file.ts (IDENTITY.md line parsing, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/test/openclaw-tables.ts",
+          "upstream": "src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)",
+          "shipsIn": []
         }
       ]
     },
