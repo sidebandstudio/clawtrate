@@ -118,7 +118,7 @@
         },
         {
           "repoPath": "packages/agents/test/recordings/simple/claude_transcript.ndjson",
-          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/claude_transcript.ndjson (commit c1c461d0)",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)",
           "shipsIn": []
         },
         {
@@ -144,6 +144,41 @@
         {
           "repoPath": "packages/agents/test/recordings/message_steering/codex_transcript.ndjson",
           "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/command_output_streaming/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/command_output_streaming/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/tool_call_denied_write/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_denied_write/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/turn_interrupt_mid_tool/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/multi_turn_restart/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/multi_turn_restart/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/message_steering/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/usage_limit/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/usage_limit/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the name of the proxy it was recorded through replaced by a placeholder, in two places)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/claude_result_is_error/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_result_is_error/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the id of the run it was transcribed from replaced by a placeholder)",
           "shipsIn": []
         }
       ]

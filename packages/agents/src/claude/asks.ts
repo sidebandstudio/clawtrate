@@ -1,0 +1,189 @@
+// Claude Code's permission callback: a question to the person (the AskUserQuestion tool) becomes a
+// question request, answered as that tool's result; in the asking mode any other tool call becomes
+// an approval request. Every request can be declined. Outside the asking mode tools just run.
+
+import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
+import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
+import { ASK_TOOL } from "./events.ts";
+
+type ToolOptions = Parameters<CanUseTool>[2];
+
+export const DECLINE = "decline";
+const DECLINE_OPTION: RequestOption = { id: DECLINE, label: "Decline" };
+const ALLOW_ONCE: RequestOption = { id: "allow_once", label: "Allow" };
+const ALWAYS_ALLOW: RequestOption = { id: "always_allow", label: "Always allow" };
+
+interface Waiting {
+  readonly event: RequestEvent;
+  readonly freeText: boolean;
+  readonly settle: (answer: RequestAnswer | null) => void;
+}
+
+interface Question {
+  readonly question: string;
+  readonly labels: readonly string[];
+}
+
+export class Asks {
+  readonly #emit: (event: AgentEvent) => void;
+  readonly #asking: boolean;
+  readonly #waiting = new Map<string, Waiting>();
+
+  constructor(emit: (event: AgentEvent) => void, asking: boolean) {
+    this.#emit = emit;
+    this.#asking = asking;
+  }
+
+  /** Answers Claude Code's permission callback for a tool call of the turn `turnId`. */
+  async decide(
+    turnId: string | null,
+    toolName: string,
+    input: Record<string, unknown>,
+    options: ToolOptions,
+  ): Promise<PermissionResult> {
+    const toolUseID = options.toolUseID;
+    if (turnId === null) return { behavior: "deny", message: "No turn is running.", toolUseID };
+    if (toolName === ASK_TOOL) {
+      const questions = readQuestions(input);
+      const single = questions.length === 1;
+      const answers = await Promise.all(
+        questions.map((question, index) => {
+          const id = single ? toolUseID : `${toolUseID}/${index + 1}`;
+          const choices = question.labels.map((label, at) => ({ id: String(at + 1), label }));
+          const event = request(turnId, id, "question", question.question, [
+            ...choices,
+            DECLINE_OPTION,
+          ]);
+          return this.#wait(event, true, options.signal);
+        }),
+      );
+      if (answers.length === 0 || answers.some((answer) => answer === null || declined(answer))) {
+        return { behavior: "deny", message: "User declined to answer.", toolUseID };
+      }
+      const given = questions.map((question, index) => {
+        const answer = answers[index]!;
+        const label = "text" in answer ? answer.text : question.labels[Number(answer.optionId) - 1];
+        return [question.question, label ?? ""];
+      });
+      const updatedInput = { questions: input.questions, answers: Object.fromEntries(given) };
+      return { behavior: "allow", updatedInput, toolUseID };
+    }
+    if (!this.#asking) return { behavior: "allow", updatedInput: input, toolUseID };
+    const always = (options.suggestions?.length ?? 0) > 0 && !options.suppressAlwaysAllowRule;
+    const choices = always
+      ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
+      : [ALLOW_ONCE, DECLINE_OPTION];
+    const event = request(
+      turnId,
+      toolUseID,
+      "approval",
+      approvalPrompt(toolName, input, options),
+      choices,
+    );
+    const answer = await this.#wait(event, false, options.signal);
+    const choice = answer && "optionId" in answer ? answer.optionId : DECLINE;
+    if (choice === ALLOW_ONCE.id) {
+      return {
+        behavior: "allow",
+        updatedInput: input,
+        toolUseID,
+        decisionClassification: "user_temporary",
+      };
+    }
+    if (choice === ALWAYS_ALLOW.id) {
+      return {
+        behavior: "allow",
+        updatedInput: input,
+        updatedPermissions: options.suggestions ?? [],
+        toolUseID,
+        decisionClassification: "user_permanent",
+      };
+    }
+    return {
+      behavior: "deny",
+      message: "User declined tool execution.",
+      toolUseID,
+      decisionClassification: "user_reject",
+    };
+  }
+
+  /** Emits the answered request; Claude Code gets its result once every part is answered. */
+  answer(requestId: string, answer: RequestAnswer): void {
+    const waiting = this.#waiting.get(requestId);
+    if (!waiting) throw new Error(`no open request ${requestId}`);
+    const fits =
+      "optionId" in answer
+        ? waiting.event.options.some((option) => option.id === answer.optionId)
+        : waiting.freeText;
+    if (!fits) throw new Error(`request ${requestId} does not take that answer`);
+    this.#waiting.delete(requestId);
+    this.#emit({ ...waiting.event, status: "answered" });
+    waiting.settle(answer);
+  }
+
+  /** Declines what a turn left waiting. Its events are settled with the turn's other open work. */
+  forget(turnId: string): void {
+    for (const [id, waiting] of this.#waiting) {
+      if (waiting.event.turnId !== turnId) continue;
+      this.#waiting.delete(id);
+      waiting.settle(null);
+    }
+  }
+
+  #wait(
+    event: RequestEvent,
+    freeText: boolean,
+    signal: AbortSignal,
+  ): Promise<RequestAnswer | null> {
+    return new Promise((resolve) => {
+      const withdrawn = () => {
+        if (!this.#waiting.delete(event.id)) return;
+        this.#emit({ ...event, status: "dismissed" });
+        resolve(null);
+      };
+      this.#waiting.set(event.id, { event, freeText, settle: resolve });
+      signal.addEventListener("abort", withdrawn, { once: true });
+      this.#emit(event);
+      if (signal.aborted) withdrawn();
+    });
+  }
+}
+
+const declined = (answer: RequestAnswer) => "optionId" in answer && answer.optionId === DECLINE;
+
+function request(
+  turnId: string,
+  id: string,
+  kind: "question" | "approval",
+  prompt: string,
+  options: readonly RequestOption[],
+): RequestEvent {
+  return { type: "request", turnId, id, kind, prompt, options, status: "open" };
+}
+
+function readQuestions(input: Record<string, unknown>): Question[] {
+  const questions = Array.isArray(input.questions) ? input.questions : [];
+  return questions.flatMap((entry: unknown) => {
+    const question = typeof entry === "object" && entry ? Reflect.get(entry, "question") : null;
+    if (typeof question !== "string") return [];
+    const options: unknown = Reflect.get(entry as object, "options");
+    const labels = (Array.isArray(options) ? options : [])
+      .map((option: unknown) =>
+        typeof option === "object" && option ? Reflect.get(option, "label") : null,
+      )
+      .filter((label): label is string => typeof label === "string");
+    return [{ question, labels }];
+  });
+}
+
+/** The command itself when there is one: the person approves what runs, not a summary of it. */
+function approvalPrompt(
+  toolName: string,
+  input: Record<string, unknown>,
+  options: ToolOptions,
+): string {
+  if (typeof input.command === "string" && input.command.trim() !== "") return input.command;
+  if (options.title) return options.title;
+  const named = [options.displayName, options.description].filter(Boolean).join(": ");
+  return named || toolName;
+}

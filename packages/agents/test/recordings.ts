@@ -18,6 +18,21 @@ export const RECORDINGS = [
   "late_item/codex_transcript.ndjson",
   "resume_gone/codex_transcript.ndjson",
   "secrets_in_output/codex_transcript.ndjson",
+  "command_output_streaming/claude_transcript.ndjson",
+  "tool_call_denied_write/claude_transcript.ndjson",
+  "turn_interrupt_mid_tool/claude_transcript.ndjson",
+  "multi_turn_restart/claude_transcript.ndjson",
+  "message_steering/claude_transcript.ndjson",
+  "usage_limit/claude_transcript.ndjson",
+  "claude_result_is_error/claude_transcript.ndjson",
+  // Hand-made in this adapter's frames, not recorded traffic: no recording has these cases.
+  "ask_user_question/claude_transcript.ndjson",
+  "steer_folded/claude_transcript.ndjson",
+  "stop_with_queued_steer/claude_transcript.ndjson",
+  "resume_missing_result/claude_transcript.ndjson",
+  "resume_missing_stderr/claude_transcript.ndjson",
+  "tool_server/claude_transcript.ndjson",
+  "secret_echo/claude_transcript.ndjson",
 ];
 
 export function readRecording(name: string): string {
