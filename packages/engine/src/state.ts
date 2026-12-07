@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { IMPORT_PROJECTORS, importView } from "./import/record.ts";
+import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { queueTurn, refreshTask, TURN_PROJECTORS, turnView } from "./turns/state.ts";
 import type { Message, Projector, StateView, StoredEvent } from "./types.ts";
@@ -14,6 +15,7 @@ export const toMessage = (row: Row): Message => ({
   text: String(row.text),
   status: String(row.status),
   turnId: row.turn_id === null ? null : String(row.turn_id),
+  checkInId: row.check_in_id == null ? null : String(row.check_in_id),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
 });
@@ -38,6 +40,7 @@ export function stateView(db: DatabaseSync): StateView {
     ...turnView(db),
     ...botView(db),
     ...importView(db),
+    ...checkInView(db),
   };
 }
 
@@ -81,8 +84,9 @@ export const PROJECTORS: Record<string, Projector> = {
   },
   "message.sent"(db, event) {
     db.prepare(
-      `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal,
+         check_in_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -92,9 +96,12 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof event.payload.turnId === "string" ? event.payload.turnId : null,
       event.occurredAt,
       Number(event.payload.ordinal),
+      typeof event.payload.checkInId === "string" ? event.payload.checkInId : null,
     );
     touchTask(db, event);
-    if (event.payload.role === "person") markRead(db, event);
+    // A check-in's message is sent by itself, not by a person reading the task.
+    const byPerson = event.payload.role === "person" && event.payload.checkInId === undefined;
+    if (byPerson) markRead(db, event);
     const { startsTurn } = event.payload;
     if (typeof startsTurn !== "string") return;
     queueTurn(db, event, startsTurn, text(event, "messageId"));
@@ -113,4 +120,5 @@ export const PROJECTORS: Record<string, Projector> = {
   ...TASK_PROJECTORS,
   ...BOT_PROJECTORS,
   ...IMPORT_PROJECTORS,
+  ...CHECKIN_PROJECTORS,
 };

@@ -150,6 +150,44 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: 6,
     sql: `
+      CREATE TABLE check_ins (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL,
+        schedule_json TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ('new-task', 'one-task')),
+        task_id TEXT,
+        enabled INTEGER NOT NULL,
+        paused_reason TEXT CHECK (paused_reason IN ('person', 'imported', 'bot-removed')),
+        next_run_at INTEGER,
+        last_run_at INTEGER,
+        last_status TEXT
+          CHECK (last_status IN ('sent', 'skipped-missed', 'skipped-busy', 'failed')),
+        last_error TEXT,
+        made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),
+        source_id TEXT UNIQUE,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
+      CREATE TABLE check_in_runs (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL REFERENCES check_ins (id),
+        slot INTEGER NOT NULL,
+        fired_at INTEGER NOT NULL,
+        task_id TEXT,
+        turn_id TEXT,
+        status TEXT NOT NULL
+          CHECK (status IN ('sent', 'skipped-missed', 'skipped-busy', 'failed')),
+        reason TEXT
+      );
+      CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
+      ALTER TABLE messages ADD COLUMN check_in_id TEXT;
+    `,
+  },
+  {
+    version: 7,
+    sql: `
       CREATE TABLE imports (
         id TEXT PRIMARY KEY,
         home TEXT NOT NULL,
@@ -227,10 +265,19 @@ function storedVersion(db: DatabaseSync): number {
   return Number(readMeta(db, "schema_version") ?? 0);
 }
 
-/** Opens or creates the database at `path` and brings its schema up to date. */
-export function openDatabase(path: string): DatabaseSync {
-  const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout: 5000 });
+/**
+ * Opens or creates the database at `path` and brings its schema up to date. `exclusive` keeps it
+ * locked for as long as it is open: no other connection, in this process or another, can open it
+ * meanwhile, and the system lets the lock go when the process ends, however it ends.
+ */
+export function openDatabase(path: string, options: { exclusive?: boolean } = {}): DatabaseSync {
+  const { exclusive = false } = options;
+  // Held, a lock is never let go of, so there is nothing to wait for.
+  const timeout = exclusive ? 0 : 5000;
+  const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout });
   try {
+    // Before the first read: from it on, the locks taken are kept. The write below takes them all.
+    if (exclusive) db.exec("PRAGMA locking_mode = EXCLUSIVE");
     // Checked before anything is written, so a newer database is left exactly as it was.
     const found = storedVersion(db);
     if (found > SCHEMA_VERSION) throw new RecordTooNewError(path, found);

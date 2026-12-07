@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { BotView, ShellBot } from "./bots/record.ts";
 import type { ImportView, ShellImport } from "./import/record.ts";
+import type { BotCheckIns, CheckInView } from "./checkins/state.ts";
 
 export type Payload = Record<string, unknown>;
 
@@ -94,6 +95,8 @@ export interface Message {
   status: string;
   /** A bot's reply's turn, or the running turn a person's message steered. */
   turnId: string | null;
+  /** The check-in that sent it, or whose missed run it tells of. */
+  checkInId: string | null;
   createdAt: number;
   ordinal: number;
 }
@@ -145,7 +148,7 @@ export interface AgentRequest {
 }
 
 /** What a decider may read. */
-export interface StateView extends BotView, ImportView {
+export interface StateView extends BotView, CheckInView, ImportView {
   task(id: string): Task | undefined;
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
@@ -207,7 +210,8 @@ export interface Shell {
   /** The last event sequence this state reflects. */
   sequence: number;
   tasks: ShellTask[];
-  bots: ShellBot[];
+  /** Each with how many check-ins it has on and when the next one is. */
+  bots: (ShellBot & BotCheckIns)[];
   /** The running import's counts, while one runs. */
   import?: ShellImport;
 }

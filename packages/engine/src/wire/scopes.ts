@@ -27,6 +27,12 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.purge": "manage",
   "import.start": "manage",
   "import.stop": "manage",
+  "checkin.create": "manage",
+  "checkin.update": "manage",
+  "checkin.enable": "manage",
+  "checkin.disable": "manage",
+  "checkin.remove": "manage",
+  "checkin.run": "operate",
 };
 
 /** The scope each read kind needs. A kind not here is refused, as for commands. */
@@ -41,6 +47,9 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "import.homes": "manage",
   "import.preview": "manage",
   "import.result": "manage",
+  "checkins.list": "read",
+  "checkin.get": "read",
+  "checkin.runs": "read",
 };
 
 /**

@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "clawtrate-engine": "./src/bin.ts"
+  },
   "exports": {
     ".": "./src/index.ts"
   },
@@ -12,6 +15,7 @@
   "dependencies": {
     "@clawtrate/agents": "workspace:*",
     "@clawtrate/import": "workspace:*",
+    "croner": "10.0.1",
     "ws": "8.23.0"
   },
   "devDependencies": {

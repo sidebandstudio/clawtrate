@@ -6,6 +6,7 @@ import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction } from "./schema.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
 import { shellImport } from "./import/record.ts";
+import { withCheckIns } from "./checkins/state.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks } from "./tasks/state.ts";
@@ -98,7 +99,7 @@ export class EngineRecord {
       () => ({
         sequence: log.headSequence(this.#db),
         tasks: shellTasks(this.#db),
-        bots: listBotRows(this.#db).map(toShellBot),
+        bots: withCheckIns(this.#db, listBotRows(this.#db).map(toShellBot)),
         ...shellImport(this.#db),
       }),
       "DEFERRED",
