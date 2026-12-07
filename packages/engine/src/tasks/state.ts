@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
 import type { Payload, Projector, Reader, ShellTask, StoredEvent, Task } from "../types.ts";
 import { cutAtWord } from "./commands.ts";
@@ -93,13 +94,16 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
   "task.restored"(db, event) {
     setTask(db, event, { archived_at: null, unread: 0 });
   },
-  /** The task and all of it: its rows, its queued work, and its events before this one. */
+  /**
+   * The task and all of it: its rows, its events before this one, and its work not done, with or
+   * without a task column, cancelled with what it carried cleared.
+   */
   "task.deleted"(db, event) {
-    const { taskId } = event;
+    const taskId = String(event.taskId);
     for (const table of ["items", "requests", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }
-    db.prepare("DELETE FROM effects WHERE task_id = ? AND status = 'pending'").run(taskId);
+    cancelTaskEffects(db, "?", taskId, event.occurredAt, "The task was deleted.");
     db.prepare("DELETE FROM events WHERE task_id = ? AND sequence < ?").run(taskId, event.sequence);
     const deleted = db.prepare("DELETE FROM tasks WHERE id = ?").run(taskId);
     if (deleted.changes !== 1) throw new Error(`${event.kind} names no task`);

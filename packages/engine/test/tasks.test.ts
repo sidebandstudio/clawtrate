@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { ScriptedAgent } from "@clawtrate/agents";
+import { ScriptedAgent, type AgentAdapter, type AgentSession } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   createTurnRunner,
@@ -262,6 +262,101 @@ describe("archiving and deleting", () => {
       session: 0,
     });
     expect(record.shell().tasks.map((task) => task.id)).toEqual([kept]);
+  });
+
+  it("leaves no work, text, session or follower of a deleted task behind", async () => {
+    const path = recordPath();
+    const record = testRecord(path, { newId: () => `id-${++commands}` });
+    const clock = manualClock();
+    clock.advance(10_000);
+    const agent = new ScriptedAgent({
+      capabilities: { canSteer: true },
+      turns: [[{ type: "ask", id: "q1", kind: "question", prompt: "Which one?" }]],
+    });
+    const sessions: AgentSession[] = [];
+    const watched: AgentAdapter = {
+      kind: agent.kind,
+      capabilities: () => agent.capabilities(),
+      async openSession(input) {
+        const session = await agent.openSession(input);
+        vi.spyOn(session, "respond");
+        vi.spyOn(session, "close");
+        sessions.push(session);
+        return session;
+      },
+    };
+    const live = new Live();
+    const runner = createTurnRunner({
+      record,
+      agents: new Map([["scripted", watched]]),
+      resolveBot: async () => ({ folder: "/bots/ada", agent: "scripted", instructions: "" }),
+      live,
+      clock,
+    });
+    onTestFinished(() => runner.close());
+    const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
+    const taskId = newTask(record);
+    const asked = new Promise<string>((resolve) => {
+      const stop = record.subscribe((event: StoredEvent) => {
+        if (event.kind !== "request.changed" || event.taskId !== taskId) return;
+        stop();
+        resolve(String(event.payload.turnId));
+      });
+    });
+    say(record, taskId, "Do it");
+    const turnId = await asked;
+    const peer = await owner((await serve(record, { live })).port);
+    peer.send({ t: "follow", stream: "task", taskId });
+    expect(await peer.next()).toMatchObject({ t: "task.snapshot", taskId });
+
+    // An answer and a steer wait as effects with no task column; the delete comes before they run.
+    say(record, taskId, "secret steer");
+    const answer = { text: "secret answer" };
+    run(record, "request.answer", { turnId, requestId: "q1", answer });
+    const deleted = run(record, "task.delete", { taskId });
+    expect(deleted.receipt.status).toBe("accepted");
+    const [session] = sessions;
+    expect(session?.close).toHaveBeenCalled();
+    const db = new DatabaseSync(path, { readOnly: true });
+    onTestFinished(() => db.close());
+    // Cancelled in the delete's own commit, what they carried cleared.
+    const cancelled = db
+      .prepare("SELECT kind, status, payload_json FROM effects WHERE last_error = ? ORDER BY kind")
+      .all("The task was deleted.");
+    expect(cancelled.map((row) => [row.kind, row.status, row.payload_json])).toEqual([
+      ["request.respond", "cancelled", "{}"],
+      ["turn.start", "cancelled", "{}"],
+      ["turn.steer", "cancelled", "{}"],
+    ]);
+    await worker.drain();
+
+    expect(session?.respond).not.toHaveBeenCalled();
+    expect(agent.steered).toEqual([]);
+    const left = db
+      .prepare(
+        `SELECT kind, status FROM effects WHERE payload_json LIKE '%secret%'
+           OR (status IN ('pending', 'running') AND (task_id = ? OR payload_json LIKE ?))`,
+      )
+      .all(taskId, `%${taskId}%`);
+    expect(left).toEqual([]);
+    // What the agent reports late about the task writes nothing.
+    const late = db
+      .prepare(
+        `SELECT kind FROM receipts WHERE rowid >
+           (SELECT rowid FROM receipts WHERE command_id = ?)`,
+      )
+      .all(deleted.receipt.commandId);
+    expect(late).toEqual([]);
+
+    const kinds: string[] = [];
+    while (!kinds.includes("task.deleted")) {
+      const frame = await peer.next();
+      kinds.push(...(frame.events as StoredEvent[]).map((event) => event.kind));
+    }
+    expect(kinds).toEqual(["message.sent", "request.answered", "turn.stopping", "task.deleted"]);
+    live.publish({ taskId, turnId, messageId: "m", text: "late" });
+    peer.send({ t: "ping" });
+    expect(await peer.next()).toEqual({ t: "pong" });
   });
 });
 

@@ -465,6 +465,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.tasks.set(event.taskId, event.sequence);
       text ??= JSON.stringify({ t: "task.events", taskId: event.taskId, events: [event] });
       sendText(connection, text);
+      // Nothing of a deleted task is sent after its deletion.
+      if (event.kind === "task.deleted") unfollowTask(connection, event.taskId);
     }
   });
 
