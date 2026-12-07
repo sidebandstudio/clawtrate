@@ -80,6 +80,10 @@ const FAILURE_KINDS: Record<TurnFailure["kind"], FailureKind> = {
   other: "other",
 };
 
+/** An ISO 8601 time that names its zone, in milliseconds; NaN for one that does not. */
+const zonedTime = (text: string | undefined): number =>
+  text !== undefined && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text) ? Date.parse(text) : NaN;
+
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** A task's open agent session, kept for its later turns. */
@@ -211,7 +215,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
-    const resetsAt = failure?.kind === "usage_limit" ? Date.parse(failure.resetsAt ?? "") : NaN;
+    // A time without its zone would be read in this computer's: it is taken as none.
+    const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage: failure.message ?? null,

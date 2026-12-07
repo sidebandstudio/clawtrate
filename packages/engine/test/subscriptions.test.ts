@@ -583,6 +583,27 @@ describe("limits", () => {
     expect([limitsOf(a), limitsOf(b), limitsOf("codex")]).toEqual([10, 90, undefined]);
   });
 
+  it("takes a reset time only with its zone, rather than guess the computer's", async () => {
+    const limited = (resetsAt: string): ScriptStep => ({
+      type: "end",
+      outcome: "failed",
+      failure: { kind: "usage_limit", resetsAt },
+    });
+    const e = engine({
+      default: [[limited("2026-12-07T20:00:00")], [limited("2026-12-07T21:00:00+01:00")]],
+    });
+    const taskId = await e.bot("Ada");
+    const outOfDefault = () =>
+      e.record.shell(0).subscriptions.find((each) => each.id === "codex")?.out;
+    await e.turn(taskId);
+    expect(e.record.snapshot(taskId).turns.at(-1)?.resetsAt).toBeNull();
+    expect(outOfDefault()).toEqual({ until: null });
+    await e.turn(taskId);
+    const until = Date.parse("2026-12-07T20:00:00Z");
+    expect(e.record.snapshot(taskId).turns.at(-1)?.resetsAt).toBe(until);
+    expect(outOfDefault()).toEqual({ until });
+  });
+
   it("marks only the subscription a turn hit a usage limit on, until it resets or answers", async () => {
     const resetsAt = "2026-12-07T20:00:00.000Z";
     const until = Date.parse(resetsAt);
