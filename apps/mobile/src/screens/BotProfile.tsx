@@ -27,7 +27,8 @@ import { NameValueRow } from "../components/NameValueRow.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, PageTitle, Txt } from "../components/ui.tsx";
+import { useFoldedVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { sameRoutineGateway } from "../navigation.ts";
 import {
   profileConnection,
@@ -38,6 +39,7 @@ import {
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Usage } from "./Usage.tsx";
+import { barBack } from "../presentation/vertical-bar.ts";
 
 type Readers = ReturnType<typeof createProfileReader>;
 type Detail =
@@ -52,23 +54,35 @@ function Header({
   back,
   onBack,
   active = true,
+  inRail = false,
 }: {
   title: string;
   back: string;
   onBack: () => void;
   active?: boolean;
+  inRail?: boolean;
 }) {
   return (
-    <ClockRow style={{ flexDirection: "row", alignItems: "center", padding: gap, gap }}>
-      <BackButton label={back} onPress={onBack} />
+    <ClockRow style={{ flexDirection: "row", alignItems: "center", padding: S["space-4"], gap }}>
+      {!inRail && <BackButton label={back} onPress={onBack} />}
       <View style={{ flex: 1 }}>
-        <Title text={title} active={active} />
+        <Title text={title} active={active} fit />
       </View>
     </ClockRow>
   );
 }
 
-function Title({ text, active, lines }: { text: string; active: boolean; lines?: number }) {
+function Title({
+  text,
+  active,
+  fit = false,
+  lines,
+}: {
+  text: string;
+  active: boolean;
+  fit?: boolean;
+  lines?: number;
+}) {
   const heading = useRef<ComponentRef<typeof View>>(null);
   useEffect(() => {
     if (active && heading.current)
@@ -76,9 +90,13 @@ function Title({ text, active, lines }: { text: string; active: boolean; lines?:
   }, [active, text]);
   return (
     <View ref={heading} accessible accessibilityRole="header" accessibilityLabel={text}>
-      <Txt size={TOUCH.bodyText} weight="strong" numberOfLines={lines}>
-        {text}
-      </Txt>
+      {fit ? (
+        <PageTitle size={TOUCH.bodyText}>{text}</PageTitle>
+      ) : (
+        <Txt size={TOUCH.bodyText} weight="strong" numberOfLines={lines}>
+          {text}
+        </Txt>
+      )}
     </View>
   );
 }
@@ -220,6 +238,7 @@ export function BotProfile({
   const runtime = useRuntime();
   const { client, send } = runtime;
   const { c } = useTheme();
+  const foldedBar = useFoldedVerticalBar(visible);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [reveal, setReveal] = useState<BackReveal | null>(null);
   const [pull, setPull] = useState(false);
@@ -383,8 +402,10 @@ export function BotProfile({
         ? clean(detail.path)
         : detail?.name;
   const content = { padding: S["space-4"], paddingBottom: S["space-8"], gap: S["space-4"] };
+  const backTo = backLabel ?? `Back to ${name}'s tasks`;
   return (
     <View style={{ flex: 1 }}>
+      {foldedBar && <VerticalBar actions={[barBack(detail ? "Back to profile" : backTo, close)]} />}
       <BackLayer shown={detail === null} reveal={detail ? reveal : null}>
         <SwipeBack
           page="profile"
@@ -394,15 +415,16 @@ export function BotProfile({
           onPreview={onPreview}
         >
           <ScreenFrame
-            rail={rail}
+            rail={rail || foldedBar}
             pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="bot-profile"
           >
             <Header
               title="Profile"
-              back={backLabel ?? `Back to ${name}'s tasks`}
+              back={backTo}
               onBack={onBack}
+              inRail={foldedBar}
               active={visible && detail === null}
             />
             <ScrollView
@@ -629,7 +651,7 @@ export function BotProfile({
       {detail && detailTitle && (
         <SwipeBack page={detail.kind} left={left} onBack={close} onPreview={setReveal}>
           <ScreenFrame
-            rail={rail}
+            rail={rail || foldedBar}
             pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="profile-detail"
@@ -637,10 +659,12 @@ export function BotProfile({
             {(sideIndicators) => (
               <>
                 <ScreenScrollHeader bodyID="profile-detail-body">
-                  <ClockRow style={{ padding: gap, alignItems: "flex-start" }}>
-                    <BackButton label="Back to profile" onPress={close} />
-                  </ClockRow>
-                  {sideIndicators && (
+                  {!foldedBar && (
+                    <ClockRow style={{ padding: gap, alignItems: "flex-start" }}>
+                      <BackButton label="Back to profile" onPress={close} />
+                    </ClockRow>
+                  )}
+                  {(sideIndicators || foldedBar) && (
                     <ClockRow
                       style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}
                     >
@@ -653,7 +677,7 @@ export function BotProfile({
                   key={detailTitle}
                   contentContainerStyle={content}
                 >
-                  {!sideIndicators && <Title text={detailTitle} active={visible} />}
+                  {!sideIndicators && !foldedBar && <Title text={detailTitle} active={visible} />}
                   {at === null ? (
                     <Txt color="text-muted">Not connected to the gateway.</Txt>
                   ) : (
@@ -743,15 +767,17 @@ export function ProfileUsage({
 }) {
   const runtime = useRuntime();
   const { c } = useTheme();
+  const foldedBar = useFoldedVerticalBar();
   const [period, setPeriod] = useState<UsagePeriod>("week");
   return (
     <SwipeBack page="profile-usage" left={left} onBack={onBack} onPreview={onPreview}>
       <ScreenFrame
-        rail={rail}
+        rail={rail || foldedBar}
         style={{ backgroundColor: c.bg, flex: 1 }}
         pane={left > 0 ? "detail" : undefined}
       >
-        <Header title="Usage" back="Back to profile" onBack={onBack} />
+        {foldedBar && <VerticalBar actions={[barBack("Back to profile", onBack)]} />}
+        <Header title="Usage" back="Back to profile" onBack={onBack} inRail={foldedBar} />
         <Usage
           state={state}
           now={now}

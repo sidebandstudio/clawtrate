@@ -4,7 +4,33 @@ import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { NameValueRow, StateValue } from "./NameValueRow.tsx";
+import { ClockRow } from "./ScreenFrame.tsx";
 import { Txt, type DotTone } from "./ui.tsx";
+
+export const settingsColumn = {
+  alignSelf: "center",
+  width: "100%",
+  maxWidth: 560,
+  paddingHorizontal: S["space-4"],
+} as const;
+
+export function SettingsHeader({ children }: { children: ReactNode }) {
+  return (
+    <ClockRow>
+      <View
+        style={{
+          ...settingsColumn,
+          flexDirection: "row",
+          alignItems: "center",
+          paddingVertical: S["space-4"],
+          gap: S["space-3"],
+        }}
+      >
+        {children}
+      </View>
+    </ClockRow>
+  );
+}
 
 export function SettingsGroup({ title, children }: { title?: string; children: ReactNode }) {
   const { c } = useTheme();
