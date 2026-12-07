@@ -69,7 +69,7 @@ import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
 import { ArrowUpIcon, CheckIcon, CloseIcon } from "./icons.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, RoundButton, Txt } from "./ui.tsx";
 
 /** Option rows and the own-answer field at touch size (section 13, Phone). */
 const OPTION_ROW = 52;
@@ -552,31 +552,23 @@ function Pending({
           accessibilityRole="header"
           size={S["text-lg"]}
           weight="strong"
-          style={{ flex: 1, paddingTop: S["space-2"] }}
+          style={{ flex: 1 }}
         >
           {late ? itemTitle(items[0]!) : pendingTitle(items, name)}
         </Txt>
         {!readOnly && (
-          <Pressable
+          <RoundButton
             testID="question-dismiss"
-            accessibilityRole="button"
-            accessibilityLabel={
+            label={
               skip ? `Skip ${name}'s question${several ? "s" : ""}` : dismissName(name, several)
             }
-            accessibilityState={{ disabled: busy }}
-            hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
+            disabled={busy}
+            small
+            fill="button-fill"
             onPress={() => dismiss()}
-            style={({ pressed }) => ({
-              width: TOUCH.roundButton,
-              height: TOUCH.roundButton,
-              borderRadius: TOUCH.roundButton / 2,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: pressed && !busy ? c["bg-selected"] : "transparent",
-            })}
           >
-            <CloseIcon color={c["text-muted"]} />
-          </Pressable>
+            <CloseIcon color={c["text-muted"]} size={14} />
+          </RoundButton>
         )}
       </View>
       {line !== null && (
