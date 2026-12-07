@@ -232,9 +232,11 @@ export function helpPrompt(facts: HelpPromptFacts): string {
   if (hint) evidence.push("The gateway's hint with that error:", `> ${hint}`);
 
   const subject = help.subject
-    ? help.subject.routine
-      ? "Get help was opened from one bot's failed routine run. The bot isn't named here."
-      : "Get help was opened from one bot's message the gateway couldn't run. The bot isn't named here."
+    ? help.subject.desktop
+      ? "Get help was opened from one bot's computer action the gateway refused. The bot isn't named here."
+      : help.subject.routine
+        ? "Get help was opened from one bot's failed routine run. The bot isn't named here."
+        : "Get help was opened from one bot's message the gateway couldn't run. The bot isn't named here."
     : "Get help was opened from a connection or setup screen, or from the gateway menu.";
 
   return [

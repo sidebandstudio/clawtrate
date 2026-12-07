@@ -248,7 +248,7 @@ export function HelpSheet({
       </header>
       <div className="b-body">
         <p className="help-lead">
-          {botId === null
+          {botId === null || help?.subject?.desktop
             ? "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
             : "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else."}
         </p>

@@ -2689,6 +2689,52 @@ button.b-open > .icon {
   min-height: 32px;
 }
 
+/* For every bot: one card of three rows, each setting's name at the left and its control at the
+   right; what a row holds below its control (the backups, a hint, its "i" card) takes the row's
+   width. */
+.b-models-every {
+  margin: 0;
+  padding: 0 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+}
+
+.b-models-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 56px;
+  padding: 10px 0;
+  font-size: var(--text-md);
+}
+
+.b-models-row ~ .b-models-row {
+  border-top: 1px solid var(--border);
+}
+
+.b-models-row-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text);
+}
+
+.b-models-row > .input {
+  flex: 0 1 320px;
+  width: auto;
+  min-width: 0;
+}
+
+.b-models-row > :is(.b-models-backups, .b-hint, .info-tip-card) {
+  flex-basis: 100%;
+}
+
+.b-models-row > .b-models-backups:empty {
+  display: none;
+}
+
 /* Each bot's model: a card of rows, the bot's name and its model on one line. */
 .b-models-bots {
   list-style: none;

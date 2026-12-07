@@ -36,15 +36,13 @@
     - button "ridge-photos.html, HTML, 18 KB. Open in the Work pane.": ridge-photos.html HTML · 18 KB
     - button "Save ridge-photos.html": Save
     - status
-    - paragraph:
-      - text: Couldn't open ridge-photos.html. The gateway answered 404 for this file.
-      - button "Try again"
+    - text: Loading ridge-photos.html…
     - paragraph:
       - button "Open ridge-photos.html in the Work pane": Open in the pane
     - button "map-tiles.html, HTML, 8 B. Open in the Work pane.": map-tiles.html HTML · 8 B
     - button "Save map-tiles.html": Save
     - status
-    - paragraph: There's no preview for this kind of file.
+    - text: Loading map-tiles.html…
     - paragraph:
       - button "Open map-tiles.html in the Work pane": Open in the pane
     - toolbar "Message actions":

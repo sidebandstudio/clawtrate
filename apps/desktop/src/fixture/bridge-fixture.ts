@@ -1896,39 +1896,42 @@ export function createFixtureBridge(
         const routine = subject?.routine
           ? state.routines.routines.find((each) => each.id === subject.routine)
           : undefined;
-        const bot: BotFacts | undefined = subject
-          ? {
-              botId: subject.botId,
-              accounts: state.accounts,
-              attempt:
-                subject.run && run
+        const bot: BotFacts | undefined =
+          subject && !subject.desktop
+            ? {
+                botId: subject.botId,
+                accounts: state.accounts,
+                attempt:
+                  subject.run && run
+                    ? {
+                        state:
+                          run.state === "completed" ||
+                          run.state === "failed" ||
+                          run.state === "stopped"
+                            ? run.state
+                            : "running",
+                        beforeReply: run.error?.beforeReply === true,
+                        cause:
+                          run.state === "failed"
+                            ? (notRunCause(run.error?.message)?.kind ?? null)
+                            : null,
+                        reason: run.error?.reason ?? null,
+                        timedOut: Boolean(run.ending?.timeoutPhase),
+                        words: run.state === "failed" ? (run.error?.message ?? null) : null,
+                      }
+                    : null,
+                ...(subject.routine
                   ? {
-                      state:
-                        run.state === "completed" ||
-                        run.state === "failed" ||
-                        run.state === "stopped"
-                          ? run.state
-                          : "running",
-                      beforeReply: run.error?.beforeReply === true,
-                      cause:
-                        run.state === "failed"
-                          ? (notRunCause(run.error?.message)?.kind ?? null)
-                          : null,
-                      reason: run.error?.reason ?? null,
-                      timedOut: Boolean(run.ending?.timeoutPhase),
-                      words: run.state === "failed" ? (run.error?.message ?? null) : null,
+                      routine: routine
+                        ? { status: routine.lastStatus, error: routine.lastError }
+                        : null,
                     }
-                  : null,
-              ...(subject.routine
-                ? {
-                    routine: routine
-                      ? { status: routine.lastStatus, error: routine.lastError }
-                      : null,
-                  }
-                : {}),
-            }
-          : undefined;
+                  : {}),
+              }
+            : undefined;
         const attempts = name === "help-attempts" ? helpAttempts(now) : [];
+        // Opened from a refused attempt at a screen (#1780): a made-up gateway with no machine
+        // that offers screen control and no desktop of its own.
         const input = {
           connection: state.connection,
           origin,
@@ -1936,6 +1939,14 @@ export function createFixtureBridge(
           setup,
           lastConnectFailure: attempts[0]?.kind ?? null,
           ...(bot ? { bot } : {}),
+          ...(subject?.desktop
+            ? {
+                desktop: {
+                  nodes: { connected: 0, away: 0 },
+                  own: { configured: false, available: false, error: null },
+                },
+              }
+            : {}),
         };
         set({
           ...state,

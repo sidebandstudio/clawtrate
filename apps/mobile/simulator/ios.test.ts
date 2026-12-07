@@ -3924,6 +3924,78 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-235: on iPhone, Settings names each provider limit in the app's words, not the gateway's label", async () => {
+    // The development gateway reports no limits (F-131): a relay of the check's own answers
+    // usage.status with two providers and passes every other request to the gateway.
+    const now = Date.now();
+    const hours = (n: number) => now + n * 3_600_000;
+    const limits = {
+      updatedAt: now,
+      providers: [
+        {
+          provider: "openai",
+          displayName: "OpenAI",
+          windows: [{ label: "168h", usedPercent: 42, resetAt: hours(76) }],
+        },
+        {
+          provider: "anthropic",
+          displayName: "Claude",
+          windows: [
+            { label: "5h", usedPercent: 63, resetAt: hours(3) },
+            { label: "Week", usedPercent: 86, resetAt: hours(100) },
+            { label: "Opus", usedPercent: 18, resetAt: hours(100) },
+          ],
+        },
+      ],
+    };
+    let asked = 0;
+    const front = await relay(env.gateway, {
+      fromPhone: (frame) => {
+        if (frame.type !== "req" || frame.method !== "usage.status" || !frame.id) return null;
+        asked += 1;
+        return { type: "res", id: frame.id, ok: true, payload: limits };
+      },
+    });
+    // Each row reads as one element, its name in a sentence: "Claude's 5-hour limit: 63% used, …".
+    const row = (provider: string, name: string, percent: number) =>
+      `${provider}'s ${lit(name)} limit: ${percent}% used, as of .*, resets [A-Z][a-z]{2} \\d{1,2}\\.`;
+    const rows = [
+      row("OpenAI", "weekly", 42),
+      row("Claude", "5-hour", 63),
+      row("Claude", "weekly", 86),
+      row("Claude", "Opus", 18),
+    ];
+    try {
+      launch({ fresh: true, devGateway: front.url });
+      await steps("usage-limits-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      devGateway("approve");
+      await steps("usage-limits-open", [
+        waitFor({ id: "home" }, 120_000),
+        tap({ id: "settings-button" }),
+        waitFor({ id: "usage-open" }, 20_000),
+        tap({ id: "usage-open" }),
+        // A hosted runner's first usage.cost can take about a minute, and the limits show with it.
+        waitFor(rows[0]!, 180_000),
+        ...rows.slice(1).map((each) => see(each)),
+        notSee({ id: "usage-limits-none" }),
+        still,
+      ]);
+      expect(asked).toBeGreaterThan(0);
+      // No window is named by the gateway's label alone, as a heading ("Claude · 5h") or in
+      // its sentence ("Claude's 5h limit").
+      const raw = /(?:OpenAI|Claude)(?: · |'s )(?:168h|5h|Week)\b/i;
+      expect((await screenText()).match(raw)?.[0] ?? null).toBeNull();
+      await shoot("usage-limit-words");
+    } finally {
+      await front.close();
+    }
+  });
+
   it("F-664: iPhone Settings puts connection facts behind the gateway row", async () => {
     const summary = {
       id: "gateway-details-open",
