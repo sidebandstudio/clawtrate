@@ -498,7 +498,7 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   },
   // Each bot's settings as its Edit picture opened on them, on a gateway without the bots plugin:
   // the gateway and the bot, the settings' hash, the entry's key and its picture's digest.
-  "accounts.pictureReads": { max: MAX_BOTS, each: 3 * ID + 2 * SHORT, row: "bookkeeping" },
+  "accounts.pictureReads": { max: MAX_ACCOUNTS, each: 3 * ID + 2 * SHORT, row: "bookkeeping" },
   // The bots there before the first Create of the bot being made, while its answer is in doubt.
   "accounts.before": { max: MAX_BOTS, each: ID, row: "bookkeeping" },
   // What the person typed into the one sign-in under way, in the forms it may come back in, while

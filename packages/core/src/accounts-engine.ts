@@ -159,7 +159,6 @@ import { readFastMode } from "./fast-mode.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import type { ReadAgainOptions } from "./read-again.ts";
 import { sameStamp, type GatewayStamp, type ReadStamp } from "./types.ts";
-import { MAX_BOTS } from "./state-bounds.ts";
 
 /** What the engine needs from the client. */
 /** Why the accounts read shows no answer: its connection ended before it finished. */
@@ -3662,7 +3661,7 @@ export class AccountsEngine {
     return this.boundTo(binding, async (ctx) => {
       const read = pictureRead(await ctx.request("config.get", {}), botId);
       if (read === null) return { read: null };
-      this.remember(this.pictureReads, slot, read, MAX_BOTS);
+      this.remember(this.pictureReads, slot, read, MAX_ACCOUNTS);
       return { read: read.hash };
     });
   }

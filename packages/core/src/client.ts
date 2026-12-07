@@ -1,7 +1,6 @@
 // The gateway connection and the state it projects. Built on the official
 // browser-safe protocol client, with transport, storage and signing injected.
 
-import { PICTURE_METHOD } from "./bot-picture.ts";
 import { readJob, writeJob } from "./bot-job.ts";
 import {
   CLAUDE_PROVIDER,
@@ -683,6 +682,7 @@ import {
   type TranscriptItem,
   type Transcript,
 } from "./types.ts";
+import { PICTURE_METHOD } from "./bot-picture.ts";
 
 /** Why forgetting a gateway was refused: another viewer chose a different one meanwhile. */
 export const GATEWAY_CHANGED_MESSAGE = "The selected gateway changed. Choose again.";
