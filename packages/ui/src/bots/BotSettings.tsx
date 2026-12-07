@@ -1349,16 +1349,23 @@ export function BotSettings({
         </p>
       );
     /** The lock's state in words, on the Account page's row and as the lock page's first row. */
+    // A read that failed, or a gateway that says status is unavailable, comes first: the row then
+    // says it couldn't check, as a warning, never "Locked" on a read it couldn't make.
     const lockState =
-      word === "locked"
-        ? { tone: undefined, icon: <LockIcon />, words: "Locked" }
-        : word === "stale"
-          ? { tone: "warn", icon: <WarnIcon />, words: "Out of date" }
-          : e.status === "failed" || e.status === "unavailable"
-            ? { tone: undefined, icon: null, words: "Couldn't check" }
+      e.status === "failed" || e.status === "unavailable"
+        ? { tone: "warn", icon: <WarnIcon />, words: "Couldn't check" }
+        : word === "locked"
+          ? { tone: undefined, icon: <LockIcon />, words: "Locked" }
+          : word === "stale"
+            ? { tone: "warn", icon: <WarnIcon />, words: "Out of date" }
             : e.status === "unread" || (e.status === "reading" && e.checkedAt === null)
               ? { tone: undefined, icon: null, words: "Checking…" }
               : { tone: undefined, icon: null, words: "Not locked" };
+    /** The lock page's own state words: its claim as the gateway last confirmed it. */
+    const pageState =
+      word === "locked"
+        ? { tone: undefined, icon: <LockIcon />, words: lockText(lock!) }
+        : lockState;
     // The lock page's first card (rule 12): the state, when it was checked as its grey line, and
     // Check now at its right.
     const evidenceRow = (
@@ -1367,11 +1374,11 @@ export function BotSettings({
           <div className="b-row-main">
             <span
               className="b-state"
-              data-tone={lockState.tone}
+              data-tone={pageState.tone}
               data-testid={word === "locked" ? "locked-note" : "lock-state-words"}
             >
-              {lockState.icon}
-              {word === "locked" ? lockText(lock!) : lockState.words}
+              {pageState.icon}
+              {pageState.words}
             </span>
             {line}
           </div>

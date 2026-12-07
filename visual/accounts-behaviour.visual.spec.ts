@@ -837,6 +837,9 @@ test("F-490: what a lock doesn't cover is folded; the read that failed keeps the
   await page
     .getByRole("button", { name: /^Account: OpenAI · Work, Locked, as of 5:28 PM\. Open\.$/ })
     .click();
+  // The read failed: the lock's row says it couldn't check, as a warning, never plain "Locked".
+  await expect(page.getByTestId("lock-word")).toHaveText("Couldn't check");
+  await expect(page.getByTestId("lock-word")).toHaveAttribute("data-tone", "warn");
   await openLock(page);
   await expect(page.getByTestId("locked-note")).toHaveText("Locked, as of 5:28 PM");
   await expect(page.getByTestId("evidence-failed")).toContainText(
@@ -1359,6 +1362,9 @@ test("F-490: an answer that account status is unavailable is stated as that, wit
   await page
     .getByRole("button", { name: /^Account: OpenAI · Work, Locked, as of 5:28 PM\. Open\.$/ })
     .click();
+  // Status unavailable: the lock's row says it couldn't check, as a warning.
+  await expect(page.getByTestId("lock-word")).toHaveText("Couldn't check");
+  await expect(page.getByTestId("lock-word")).toHaveAttribute("data-tone", "warn");
   await openLock(page);
   await expect(page.getByTestId("locked-note")).toHaveText("Locked, as of 5:28 PM");
   await expect(page.getByTestId("evidence-unavailable")).toContainText(

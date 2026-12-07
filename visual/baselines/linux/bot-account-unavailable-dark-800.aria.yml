@@ -128,7 +128,7 @@
     - definition: Subscription
     - term: State
     - definition: Connected
-    - 'button "Only this account: Locked. Open."': Only this account Locked
+    - 'button "Only this account: Couldn''t check. Open."': Only this account Couldn't check
     - button "Change account"
   - status
 - status
