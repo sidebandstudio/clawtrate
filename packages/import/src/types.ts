@@ -112,7 +112,7 @@ export type OpenClawMessage = {
 
 export type OpenClawChat = {
   source: SourceId;
-  /** The bot's database, or a transcript file an older OpenClaw wrote. */
+  /** The bot's database (Hermes's `state.db`), or a transcript file an older OpenClaw wrote. */
   from: "database" | "file";
   key: string;
   title?: string;
@@ -161,8 +161,10 @@ export type OpenClawHome = {
   /** The bot that runs a schedule naming none, when OpenClaw has one. */
   defaultBot?: string;
   skipped: Skipped[];
-  summary: OpenClawSummary;
 };
+
+/** An OpenClaw home as `readOpenClawHome` returns it, with its counts for a screen. */
+export type OpenClawHomeRead = OpenClawHome & { summary: OpenClawSummary };
 
 export type HermesHomeCandidate = {
   dir: string;

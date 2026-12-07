@@ -109,6 +109,7 @@ function listChats(db: DatabaseSync, path: string, profile: string, owner: Owner
     const parentKey = text(row.parent_session_id);
     const chat: OpenClawChat = {
       source: { ...owner, session: key },
+      from: "database",
       key,
       ...(title === undefined ? {} : { title }),
       ...(startedAt === undefined ? {} : { startedAt }),
@@ -160,7 +161,7 @@ function shownRows(reading: Reading, indexed: boolean): string {
        WINDOW same AS (PARTITION BY ${identity.filter((name) => have.has(name)).join(", ")})`;
 }
 
-function* readMessages(reading: Reading): Generator<OpenClawMessage> {
+async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> {
   const { have } = reading;
   // Hermes orders by display slot only when every row it shows has one (timeline.py).
   let indexed = have.has("display_order") && have.has("display_identity");

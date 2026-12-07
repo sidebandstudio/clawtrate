@@ -16,6 +16,7 @@ import {
   makeStateDatabase,
   write,
 } from "./make-hermes-home.ts";
+import { all } from "../make-home.ts";
 
 /** Every entry under `dir` with its kind and, for a file, its bytes' hash; a link with its target. */
 function treeHash(dir: string): string[] {
@@ -39,7 +40,7 @@ const why = (home: OpenClawHome, where: string) =>
   home.skipped.filter((each) => each.where.endsWith(where)).map((each) => each.why);
 
 describe("reading a Hermes home", () => {
-  it("brings back every profile with its name, picture, files and skills, and marks the active one", () => {
+  it("brings back every profile with its name, picture, files and skills, and marks the active one", async () => {
     const made = makeHermesHome();
     const home = readHermesHome(made.dir);
     expect(home.bots.map(({ id, name, active }) => [id, name, active])).toEqual([
@@ -92,7 +93,7 @@ describe("reading a Hermes home", () => {
     ]);
   });
 
-  it("brings back the three kinds of schedule from both shapes of jobs.json, and skips a script job", () => {
+  it("brings back the three kinds of schedule from both shapes of jobs.json, and skips a script job", async () => {
     const made = makeHermesHome();
     const home = readHermesHome(made.dir);
     expect(
@@ -141,7 +142,7 @@ describe("reading a Hermes home", () => {
     expect(why(home, "jobs.json (Backup)")).toEqual(["job kind script"]);
   });
 
-  it("brings back plain and JSON-marked messages in order, a page at a time, as Hermes shows them", () => {
+  it("brings back plain and JSON-marked messages in order, a page at a time, as Hermes shows them", async () => {
     const made = makeHermesHome();
     const [plain, tools] = readHermesHome(made.dir).bots[0]?.chats ?? [];
     expect(plain).toMatchObject({
@@ -151,7 +152,7 @@ describe("reading a Hermes home", () => {
       endedAt: 1_764_500_900_000,
       origin: { source: "cli" },
     });
-    const lines = [...(plain?.messages() ?? [])];
+    const lines = await all(plain?.messages() ?? []);
     expect(lines.map((each) => each.text)).toEqual(
       Array.from({ length: 250 }, (_, n) => `line ${n}`),
     );
@@ -162,7 +163,7 @@ describe("reading a Hermes home", () => {
       origin: { source: "telegram", chatType: "dm" },
       archived: true,
     });
-    const messages = [...(tools?.messages() ?? [])];
+    const messages = await all(tools?.messages() ?? []);
     expect(
       messages.map(({ role, text, toolCalls, toolResult }) => ({
         role,
@@ -197,11 +198,11 @@ describe("reading a Hermes home", () => {
     ]);
   });
 
-  it("shows a compacted chat's tool result once, in display order, with its call kept in the tail", () => {
+  it("shows a compacted chat's tool result once, in display order, with its call kept in the tail", async () => {
     const made = makeHermesHome();
     const compacted = readHermesHome(made.dir).bots[0]?.chats[2];
     expect(compacted?.key).toBe("s-compact");
-    const messages = [...(compacted?.messages() ?? [])];
+    const messages = await all(compacted?.messages() ?? []);
     expect(messages.map(({ role, text, toolCalls }) => [role, text, toolCalls.length])).toEqual([
       ["user", "Sunny tomorrow?", 0],
       ["assistant", "Checking.", 1],
@@ -217,11 +218,13 @@ describe("reading a Hermes home", () => {
     ]);
   });
 
-  it("returns nothing from a decoy and leaves the home byte-for-byte unchanged", () => {
+  it("returns nothing from a decoy and leaves the home byte-for-byte unchanged", async () => {
     const made = makeHermesHome();
     const before = treeHash(made.root);
     const home = readHermesHome(made.dir);
-    const messages = home.bots.flatMap((bot) => bot.chats.flatMap((chat) => [...chat.messages()]));
+    const messages = (
+      await Promise.all(home.bots.flatMap((bot) => bot.chats.map((chat) => all(chat.messages()))))
+    ).flat();
     const everything = JSON.stringify({ home, messages, chats: home.bots.map((bot) => bot.chats) });
     expect(everything).not.toContain(DECOY);
     expect(treeHash(made.root)).toEqual(before);
@@ -239,7 +242,7 @@ describe("reading a Hermes home", () => {
     expect(why(home, ".hermes/logs")).toEqual(["a folder that is never read"]);
   });
 
-  it("skips a state.db written by a newer Hermes, and one where messages is a view", () => {
+  it("skips a state.db written by a newer Hermes, and one where messages is a view", async () => {
     const made = makeHermesHome();
     rmSync(join(made.dir, "state.db"));
     makeStateDatabase(join(made.dir, "state.db"), 36);
@@ -260,7 +263,7 @@ describe("reading a Hermes home", () => {
 });
 
 describe("finding Hermes homes", () => {
-  it("looks only where the caller's home and settings say", () => {
+  it("looks only where the caller's home and settings say", async () => {
     const home = tempDir("hermes-find-");
     mkdirSync(join(home, ".hermes"));
     write(join(home, "elsewhere/profiles/work/SOUL.md"), "# Work\n");
@@ -285,7 +288,7 @@ describe("finding Hermes homes", () => {
     ]);
   });
 
-  it("marks the profile HERMES_HOME names active, whatever active_profile says", () => {
+  it("marks the profile HERMES_HOME names active, whatever active_profile says", async () => {
     const made = makeHermesHome();
     const [candidate] = findHermesHomes({
       home: made.root,
@@ -298,7 +301,7 @@ describe("finding Hermes homes", () => {
 });
 
 describe("a one-off job that already ran", () => {
-  it("comes back finished and off, so it never runs again", () => {
+  it("comes back finished and off, so it never runs again", async () => {
     const dir = tempDir("hermes-jobs-");
     const once = (run_at: string) => ({ kind: "once", run_at });
     const job = (id: string, extra: object) => ({
@@ -344,7 +347,7 @@ describe("a file built to make the reader hang or throw", () => {
     return `${lines.join("\n")}\n${key}: [*a8, *a8, *a8, *a8, *a8, *a8, *a8, *a8, *a8]\n`;
   };
 
-  it("is skipped, quickly, and nothing it holds is thrown", () => {
+  it("is skipped, quickly, and nothing it holds is thrown", async () => {
     const dir = tempDir("hermes-hostile-");
     write(join(dir, "profile.yaml"), aliasBomb("previous_names"));
     write(join(dir, "config.yaml"), `skills:\n${aliasBomb("disabled").replace(/^/gm, "  ")}`);
@@ -357,7 +360,9 @@ describe("a file built to make the reader hang or throw", () => {
     db.close();
     const started = performance.now();
     const home = readHermesHome(dir);
-    const messages = home.bots.flatMap((bot) => bot.chats.flatMap((chat) => [...chat.messages()]));
+    const messages = (
+      await Promise.all(home.bots.flatMap((bot) => bot.chats.map((chat) => all(chat.messages()))))
+    ).flat();
     expect(performance.now() - started).toBeLessThan(500);
     expect(why(home, join(dir, "profile.yaml"))).toEqual(["could not be read"]);
     expect(why(home, join(dir, "config.yaml"))).toEqual(["could not be read"]);
@@ -377,7 +382,7 @@ describe("a file built to make the reader hang or throw", () => {
 });
 
 describe("what holds sign-ins in a profile", () => {
-  it("is reported as never opened, in any letter case, with the copies Hermes leaves beside it", () => {
+  it("is reported as never opened, in any letter case, with the copies Hermes leaves beside it", async () => {
     const dir = tempDir("hermes-stores-");
     const stores = [
       "AUTH.JSON",

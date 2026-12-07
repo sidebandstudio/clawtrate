@@ -11,7 +11,14 @@ import { parseIdentity } from "./identity.ts";
 import { builtRoot, checkRoot, homePolicy, type HomePolicy, type Root } from "./roots.ts";
 import { readSchedules } from "./schedules.ts";
 import { readSkills } from "./skills.ts";
-import type { LeftReason, OpenClawBot, OpenClawHome, OpenClawSummary, Skipped } from "./types.ts";
+import type {
+  LeftReason,
+  OpenClawBot,
+  OpenClawHome,
+  OpenClawHomeRead,
+  OpenClawSummary,
+  Skipped,
+} from "./types.ts";
 import { readPicture, readWorkspaceFiles } from "./workspace.ts";
 
 const MAX_IDENTITY_BYTES = 4 * 1024 * 1024;
@@ -35,7 +42,7 @@ type Context = {
  * Reads the OpenClaw home at `dir` without changing it: its bots, their files, skills and past
  * chats, and its schedules, with everything it left behind in `skipped`.
  */
-export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenClawHome {
+export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenClawHomeRead {
   const skipped: Skipped[] = [];
   const homeId = createHash("sha256").update(realpathSync(dir)).digest("hex").slice(0, 16);
   const context: Context = { dir, homeId, policy: homePolicy(dir), options, skipped };
@@ -74,7 +81,7 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
  * The counts a screen shows, from `home` as it now stands: call it again after reading messages
  * to count what was found then. A schedule naming no bot is the default bot's, as in OpenClaw.
  */
-export function summarize(home: Omit<OpenClawHome, "summary">): OpenClawSummary {
+export function summarize(home: OpenClawHome): OpenClawSummary {
   const { bots, schedules, skipped, defaultBot } = home;
   const ownerOf = (agent: string | undefined) => agent ?? defaultBot;
   const each = bots.map((bot) => {
