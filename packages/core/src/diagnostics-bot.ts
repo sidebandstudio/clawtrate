@@ -61,14 +61,18 @@ export type BotFacts = {
  * The reason the gateway's fixed sentences give for a failure, where the live end's typed reason
  * isn't held (history keeps only the words), as a scripted provider answering 401, 402 and 429
  * made OpenClaw 2026.10.6 and 2026.11.10 write them, live and in history; a summary of every model
- * failing ends with the reason in brackets. A timeout's words weren't measured: its typed reason
- * and the gateway's own time-limit ending say it.
+ * failing (`All models failed (N): provider/model: ... (reason)`) carries the reason in brackets
+ * at its end (optionally followed by an auth re-authentication hint). A timeout's words weren't
+ * measured: its typed reason and the gateway's own time-limit ending say it.
  */
 const WORDS: ReadonlyArray<[RegExp, FailureReason]> = [
-  [/\((?:auth|auth_permanent)\)\s*$/m, "auth"],
-  [/\(billing\)\s*$/m, "billing"],
-  [/\((?:rate_limit|overloaded)\)\s*$/m, "rate-limit"],
-  [/\(timeout\)\s*$/m, "timeout"],
+  [
+    /\bAll models failed \(\d+\): [^\r\n]* \((?:auth|auth_permanent)\)(?:\. (?:Re-authenticate with:|Authenticate in Gemini CLI directly,)[^\r\n]*)?\s*$/m,
+    "auth",
+  ],
+  [/\bAll models failed \(\d+\): [^\r\n]* \(billing\)\s*$/m, "billing"],
+  [/\bAll models failed \(\d+\): [^\r\n]* \((?:rate_limit|overloaded)\)\s*$/m, "rate-limit"],
+  [/\bAll models failed \(\d+\): [^\r\n]* \(timeout\)\s*$/m, "timeout"],
   [/\bCouldn['’]t sign in to the AI service\b/i, "auth"],
   [/\bhas auth issue\b/i, "auth"],
   [/\b(?:returned|reported) a billing (?:error|problem)\b/i, "billing"],
