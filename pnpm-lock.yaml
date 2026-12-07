@@ -230,6 +230,9 @@ importers:
       '@clawtrate/agents':
         specifier: workspace:*
         version: link:../agents
+      '@clawtrate/import':
+        specifier: workspace:*
+        version: link:../import
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(zod@4.6.7)

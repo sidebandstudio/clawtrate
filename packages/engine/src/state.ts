@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
+import { IMPORT_PROJECTORS, importView } from "./import/record.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
@@ -41,6 +42,7 @@ export function stateView(db: DatabaseSync): StateView {
     },
     ...turnView(db),
     ...botView(db),
+    ...importView(db),
     ...toolView(db),
     ...checkInView(db),
   };
@@ -122,6 +124,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ),
   ...TASK_PROJECTORS,
   ...BOT_PROJECTORS,
+  ...IMPORT_PROJECTORS,
   ...TOOL_PROJECTORS,
   ...CHECKIN_PROJECTORS,
 };

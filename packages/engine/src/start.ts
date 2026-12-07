@@ -8,6 +8,13 @@ import {
   createBotResolver,
 } from "./bots/work.ts";
 import { openHomeRecord, prepareHome } from "./home.ts";
+import {
+  checkImports,
+  IMPORT_UNAVAILABLE,
+  importEffectHandlers,
+  importReaders,
+  type ImportFrom,
+} from "./import/work.ts";
 import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
@@ -36,6 +43,8 @@ export interface StartEngineOptions {
   agents: ReadonlyMap<string, AgentAdapter>;
   /** The environment an agent's program is started with: nothing else reaches it. */
   env: Readonly<Record<string, string>>;
+  /** Where other products' homes are looked for; without it, importing is not available. */
+  importFrom?: ImportFrom;
   clock?: TurnClock;
 }
 
@@ -74,7 +83,7 @@ const isObject = (value: unknown): boolean =>
 
 /** Starts the engine in `options.home` and resolves once its socket is listening. */
 export async function startEngine(options: StartEngineOptions): Promise<Engine> {
-  const { home: folder, ownerSecret, agents, env, clock = SYSTEM_CLOCK } = options;
+  const { home: folder, ownerSecret, agents, env, importFrom, clock = SYSTEM_CLOCK } = options;
   if (typeof folder !== "string" || folder === "") throw new Error("The engine needs a home.");
   checkOwnerSecret(ownerSecret);
   if (!(agents instanceof Map)) throw new Error("The engine needs its agents.");
@@ -111,7 +120,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   try {
     const { recordPath, botsRoot } = prepareHome(folder);
-    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), {});
+    record = new EngineHomeRecord(
+      openHomeRecord(folder, recordPath),
+      importFrom === undefined ? { deciders: IMPORT_UNAVAILABLE.deciders } : {},
+    );
     const live = new Live();
     // The agents' tools, on the socket's listener; handed-over files are kept in the home.
     tools = createToolEndpoint({ record, botsRoot, home: folder, clock });
@@ -122,7 +134,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.port === undefined ? {} : { port: options.port }),
       ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
-      readers: { ...botReaders({ record, botsRoot }), ...tools.readers() },
+      readers: {
+        ...botReaders({ record, botsRoot }),
+        ...tools.readers(),
+        ...(importFrom === undefined
+          ? IMPORT_UNAVAILABLE.readers
+          : importReaders({ record, importFrom })),
+      },
       callers: botCallers({ record, botsRoot }),
       clock,
       live,
@@ -130,11 +148,19 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
+    // An import left running by a process that ended has stopped, whether or not this one imports.
+    checkImports({ record, at: clock.now() });
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const resolveBot = createBotResolver({ record, botsRoot, rules });
     runner = createTurnRunner({ record, agents, resolveBot, live, clock, env: { ...env }, tools });
     worker = record.startWorker({
-      handlers: { ...runner.handlers, ...botEffectHandlers(botsRoot) },
+      handlers: {
+        ...runner.handlers,
+        ...botEffectHandlers(botsRoot),
+        ...(importFrom === undefined
+          ? {}
+          : importEffectHandlers({ record, botsRoot, importFrom, now: clock.now })),
+      },
       now: clock.now,
       wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
     });

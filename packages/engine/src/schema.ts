@@ -186,6 +186,35 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     `,
   },
   {
+    version: 7,
+    sql: `
+      CREATE TABLE imports (
+        id TEXT PRIMARY KEY,
+        home TEXT NOT NULL,
+        product TEXT NOT NULL CHECK (product IN ('openclaw', 'hermes')),
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        status TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed', 'stopped')),
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        failure TEXT,
+        counts_json TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE TABLE imported_files (
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        PRIMARY KEY (bot_id, name)
+      );
+      ALTER TABLE bots ADD COLUMN source TEXT;
+      CREATE UNIQUE INDEX bots_by_source ON bots (source) WHERE source IS NOT NULL;
+      ALTER TABLE tasks ADD COLUMN imported INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN source TEXT;
+      CREATE UNIQUE INDEX tasks_by_source ON tasks (source) WHERE source IS NOT NULL;
+      ALTER TABLE messages ADD COLUMN source TEXT;
+      CREATE UNIQUE INDEX messages_by_source ON messages (task_id, source) WHERE source IS NOT NULL;
+    `,
+  },
+  {
     version: 8,
     sql: `
       ALTER TABLE bots ADD COLUMN name_by TEXT;
