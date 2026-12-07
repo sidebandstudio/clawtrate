@@ -314,7 +314,12 @@
       "files": [
         {
           "repoPath": "packages/import/src/hermes/home.ts",
-          "upstream": "hermes_cli/profiles.py, hermes_cli/home_data_layout.py (the export allow-list and the sign-in files never copied, commit 8f4d72f)",
+          "upstream": "hermes_cli/profiles.py (the export allow-list, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/secrets.ts",
+          "upstream": "hermes_cli/profiles.py, hermes_cli/home_data_layout.py, hermes_cli/profiles_export_scrub.py, agent/file_safety.py (the credential stores and their copies, commit 8f4d72f)",
           "shipsIn": []
         },
         {
@@ -334,7 +339,7 @@
         },
         {
           "repoPath": "packages/import/src/hermes/chats.ts",
-          "upstream": "persistence/sqlite/conversation/_store/messages.py, timeline.py (content decoding and the rows shown, commit 8f4d72f)",
+          "upstream": "persistence/sqlite/conversation/_store/messages.py, timeline.py, compaction_display.py (content decoding, the rows shown and their order, commit 8f4d72f)",
           "shipsIn": []
         },
         {

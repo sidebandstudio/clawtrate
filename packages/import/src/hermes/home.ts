@@ -29,6 +29,7 @@ import { readHermesChats } from "./chats.ts";
 import { readHermesSchedules } from "./schedules.ts";
 import { readProfileMeta, readSkillSettings } from "./settings.ts";
 import { readHermesSkills } from "./skills.ts";
+import { holdsSecrets } from "./secrets.ts";
 import { HERMES_WHY } from "./why.ts";
 
 const DEFAULT = "default";
@@ -59,42 +60,6 @@ const TAKEN = new Set([
   "config.yaml",
 ]);
 const HOME_ONLY = new Set(["profiles", "active_profile"]);
-/** Sign-ins, keys and tokens (hermes_cli/profiles.py and home_data_layout.py): never opened. */
-const SECRETS = new Set([
-  ".env",
-  ".op.env",
-  ".envrc",
-  "auth.json",
-  "auth",
-  ".anthropic_oauth.json",
-  "google_token.json",
-  "google_client_secret.json",
-  "google_oauth_pending.json",
-  "slack_tokens.json",
-  "honcho.json",
-  "mem0.json",
-  "webhook_subscriptions.json",
-  "teams_pipeline_store.json",
-  ".copilot_jwt.json",
-  "npmrc",
-  "mcp-tokens",
-  "vault",
-  "pairing",
-  "platforms",
-  "whatsapp",
-  "matrix",
-  "backend_migration",
-  "browser-profile",
-  "browser_auth",
-  "browser-profiles",
-  "browser_profiles",
-  "bot-desktop",
-  "webapp",
-  "chrome-debug",
-  "weixin",
-  "proxy",
-  "home",
-]);
 
 export type HermesReadOptions = {
   /** The profile `HERMES_HOME` names (a candidate's `profile`): active whatever `active_profile` says. */
@@ -161,8 +126,7 @@ function sweep(dir: string, isHome: boolean, skipped: Skipped[]): void {
     const path = join(dir, entry.name);
     const what = entry.isDirectory() ? "folder" : "file";
     if (TAKEN.has(entry.name) || (isHome && HOME_ONLY.has(entry.name))) continue;
-    if (SECRETS.has(entry.name) || entry.name.startsWith("auth.json."))
-      skipped.push({ what, where: path, why: HERMES_WHY.secret });
+    if (holdsSecrets(entry.name)) skipped.push({ what, where: path, why: HERMES_WHY.secret });
     else if (entry.name === "logs") skipped.push({ what, where: path, why: WHY.neverRead });
     else if (entry.isSymbolicLink()) skipped.push({ what: "file", where: path, why: WHY.link });
     else skipped.push({ what, where: path, why: WHY.notTaken });

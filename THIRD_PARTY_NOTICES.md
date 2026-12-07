@@ -199,14 +199,15 @@ packages/relay-protocol/test/vectors/cacophony-ik.json holds the Noise_IK_25519_
 
 Source: https://github.com/NousResearch/hermes-agent, commit 8f4d72f. Licence: MIT.
 
-| File in this repository                        | Ported from                                                                                                                         |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/import/src/hermes/home.ts`           | `hermes_cli/profiles.py, hermes_cli/home_data_layout.py (the export allow-list and the sign-in files never copied, commit 8f4d72f)` |
-| `packages/import/src/hermes/settings.ts`       | `hermes_cli/profiles.py, agent/skill_utils.py (profile.yaml names, skills.disabled and external_dirs, commit 8f4d72f)`              |
-| `packages/import/src/hermes/skills.ts`         | `agent/skill_utils.py (EXCLUDED_SKILL_DIRS, commit 8f4d72f)`                                                                        |
-| `packages/import/src/hermes/schedules.ts`      | `cron/jobs.py (jobs.json shapes, schedule kinds, when a job is on, commit 8f4d72f)`                                                 |
-| `packages/import/src/hermes/chats.ts`          | `persistence/sqlite/conversation/_store/messages.py, timeline.py (content decoding and the rows shown, commit 8f4d72f)`             |
-| `packages/import/test/hermes/hermes-tables.ts` | `persistence/sqlite/_schema_ddl.py (table definitions, commit 8f4d72f)`                                                             |
+| File in this repository                        | Ported from                                                                                                                                                                  |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/import/src/hermes/home.ts`           | `hermes_cli/profiles.py (the export allow-list, commit 8f4d72f)`                                                                                                             |
+| `packages/import/src/hermes/secrets.ts`        | `hermes_cli/profiles.py, hermes_cli/home_data_layout.py, hermes_cli/profiles_export_scrub.py, agent/file_safety.py (the credential stores and their copies, commit 8f4d72f)` |
+| `packages/import/src/hermes/settings.ts`       | `hermes_cli/profiles.py, agent/skill_utils.py (profile.yaml names, skills.disabled and external_dirs, commit 8f4d72f)`                                                       |
+| `packages/import/src/hermes/skills.ts`         | `agent/skill_utils.py (EXCLUDED_SKILL_DIRS, commit 8f4d72f)`                                                                                                                 |
+| `packages/import/src/hermes/schedules.ts`      | `cron/jobs.py (jobs.json shapes, schedule kinds, when a job is on, commit 8f4d72f)`                                                                                          |
+| `packages/import/src/hermes/chats.ts`          | `persistence/sqlite/conversation/_store/messages.py, timeline.py, compaction_display.py (content decoding, the rows shown and their order, commit 8f4d72f)`                  |
+| `packages/import/test/hermes/hermes-tables.ts` | `persistence/sqlite/_schema_ddl.py (table definitions, commit 8f4d72f)`                                                                                                      |
 
 ```text
 MIT License

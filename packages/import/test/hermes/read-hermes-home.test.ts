@@ -375,3 +375,27 @@ describe("a file built to make the reader hang or throw", () => {
     expect(messages[0]?.toolCalls).toEqual([{ id: "", name: "", arguments: {} }]);
   });
 });
+
+describe("what holds sign-ins in a profile", () => {
+  it("is reported as never opened, in any letter case, with the copies Hermes leaves beside it", () => {
+    const dir = tempDir("hermes-stores-");
+    const stores = [
+      "AUTH.JSON",
+      ".Env.bak-1",
+      "config.yaml.bak-20261201t101010z",
+      "gateway-connections.json",
+      "gateway-connection-tokens.json.corrupt-1",
+      "bws_cache.json",
+      "feishu_comment_pairing.json",
+      "google_chat_user_tokens",
+    ];
+    for (const name of stores) write(join(dir, name), "placeholder\n");
+    for (const name of [".ssh", "state-snapshots", "Platforms", "backups"])
+      write(join(dir, name, "placeholder"), "placeholder\n");
+    write(join(dir, "config.yaml.bak-my-note"), "placeholder\n");
+    const home = readHermesHome(dir);
+    for (const name of [...stores, ".ssh", "state-snapshots", "Platforms", "backups"])
+      expect(why(home, `/${name}`)).toEqual(["holds sign-ins or keys; never opened"]);
+    expect(why(home, "/config.yaml.bak-my-note")).toEqual(["not brought over"]);
+  });
+});
