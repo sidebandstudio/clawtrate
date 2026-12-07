@@ -13,6 +13,7 @@ import type {
 import type { EngineRecord } from "../record.ts";
 import type { CommitResult, FailureKind, Payload, Task } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
+import { fromBotText } from "../tools/record.ts";
 import type { Live } from "./live.ts";
 
 /** A task's agent session is closed after this long without a turn. */
@@ -383,10 +384,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     try {
       turn.session = await sessionFor(task, bot, adapter);
       if (turn.stopRequested) return finish(turn, "stopped");
-      // A message another bot's agent sent says whose it is.
-      const from =
-        message.fromBot && record.shell().bots.find((each) => each.id === message.fromBot);
-      const text = from ? `A message from the bot ${from.name}:\n\n${message.text}` : message.text;
+      // A message another bot's agent sent says whose it is, even once that bot is gone.
+      const from = record.shell().bots.find((each) => each.id === message.fromBot);
+      const text = message.fromBot ? fromBotText(from?.name, message.text) : message.text;
       await turn.session.session.startTurn({ turnId: turn.id, text, files: [] });
     } catch (error) {
       if (!(error instanceof EngineClosingError)) {

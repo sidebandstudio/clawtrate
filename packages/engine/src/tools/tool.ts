@@ -29,8 +29,32 @@ export interface ToolContext {
     requestId: string,
     open: () => boolean,
   ): Promise<RequestAnswer | undefined>;
-  /** The tasks this token's turn has started so far, counted by `start_task`. */
+  /**
+   * A place among the calls waiting on another task's turn, and what gives it back; undefined
+   * when `MAX_WAITING_CALLS` already wait.
+   */
+  holdWait(): (() => void) | undefined;
+  /** The tasks this token's turn has started so far, with `start_task` and `message_bot`. */
   startedThisTurn(turnId: string): { count: number };
+}
+
+/** One turn starts at most this many tasks, with `start_task` and `message_bot` together. */
+export const MAX_TASKS_PER_TURN = 5;
+
+/**
+ * Starts a task with `task.start` as the token's bot, counted against the running turn's limit;
+ * the commit's events, or a refusal the agent reads.
+ */
+export function startCounted(context: ToolContext, payload: Payload): CommitResult["events"] {
+  const started = context.startedThisTurn(runningTurn(context));
+  if (started.count >= MAX_TASKS_PER_TURN) {
+    return refuse(`This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`);
+  }
+  const { botId, taskId } = context;
+  const result = context.commit("task.start", { ...payload, startedBy: { botId, taskId } });
+  if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+  started.count += 1;
+  return result.events;
 }
 
 /** A refusal the agent reads, as the tool's error. */

@@ -36,11 +36,14 @@ const entryOf = (payload: Payload): string | null =>
 function report(work: BotWork, run: (payload: Payload) => Payload): EffectHandler {
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
+    const { requestId } = effect.payload;
+    const asked = typeof requestId === "string" ? { requestId } : {};
     try {
-      return { kind: "bot.settle", payload: { botId, work, ok: true, ...run(effect.payload) } };
+      const done = run(effect.payload);
+      return { kind: "bot.settle", payload: { botId, work, ok: true, ...asked, ...done } };
     } catch (error) {
       const failure = error instanceof BotError ? error.code : "unavailable";
-      return { kind: "bot.settle", payload: { botId, work, ok: false, failure } };
+      return { kind: "bot.settle", payload: { botId, work, ok: false, failure, ...asked } };
     }
   };
 }

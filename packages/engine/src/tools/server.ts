@@ -16,8 +16,9 @@ import { BotError } from "../bots/files.ts";
 import { sentence } from "../bots/record.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import { askQuestion } from "./ask-question.ts";
+import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { createFileStore, taskFileReader } from "./files.ts";
-import { messageBot } from "./message-bot.ts";
+import { MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
 import { sendFile } from "./send-file.ts";
 import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
@@ -30,8 +31,6 @@ export const MCP_PATH = "/mcp";
 export const MAX_TOOL_REQUEST_BYTES = 256 * 1024;
 /** One agent session has at most this many requests in flight; past it they are answered 429. */
 export const MAX_CALLS_IN_FLIGHT = 4;
-/** A tool's result is cut to this many characters. */
-export const MAX_TOOL_RESULT_CHARS = 64 * 1024;
 
 export const TOOLS: readonly Tool[] = [
   renameBot,
@@ -95,6 +94,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const grants = new Map<string, Grant>();
   /** Tool calls waiting on a person's answer, by turn and request. */
   const waiters = new Map<string, Waiter>();
+  /** Calls waiting on another task's turn, across the engine. */
+  let waitingOnTasks = 0;
   let url: string | undefined;
   let closed = false;
   let lastError: unknown;
@@ -179,6 +180,15 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           throw error;
         }
       }),
+    holdWait() {
+      if (waitingOnTasks >= MAX_WAITING_CALLS) return undefined;
+      waitingOnTasks += 1;
+      let held = true;
+      return () => {
+        if (held) waitingOnTasks -= 1;
+        held = false;
+      };
+    },
     startedThisTurn(turnId) {
       if (grant.started?.turnId !== turnId) grant.started = { turnId, count: 0 };
       return grant.started;
@@ -223,8 +233,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const server = new McpServer({ name: "clawtrate", version: engine.version });
     const context = contextFor(grant, call.signal);
     for (const tool of TOOLS) register(server, tool, context);
+    // Plain JSON: no tool sends anything before its result, so no call needs a stream.
     const transport = new StreamableHTTPServerTransport({
       maxRequestBodySize: MAX_TOOL_REQUEST_BYTES,
+      enableJsonResponse: true,
     });
     response.once("close", () => {
       call.abort();

@@ -427,7 +427,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (tools === undefined || pathOf(request) !== MCP_PATH) {
       return void response.writeHead(404).end();
     }
-    if (!hostAllowed(request) || named(request, "origin") > 0) {
+    const toolHost = named(request, "host") === 1 && request.headers.host?.toLowerCase() === local;
+    if (!(hostAllowed(request) || toolHost) || named(request, "origin") > 0) {
       return void response.writeHead(403, { Connection: "close" }).end();
     }
     tools.handle(request, response);
@@ -456,11 +457,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   if (address === null || typeof address === "string") throw new Error("The server has no port.");
   const loopback = ["127.0.0.1", "localhost", "[::1]"].map((name) => `${name}:${address.port}`);
   const hosts = (options.allowedHosts ?? loopback).map((host) => host.toLowerCase());
-  // An agent reaches the tools on the loopback name of the address listened on.
-  const local = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
-  tools?.listening(
-    `http://${local.includes(":") ? `[${local}]` : local}:${address.port}${MCP_PATH}`,
-  );
+  // An agent reaches the tools on the loopback name of the address listened on, and `/mcp` answers
+  // to that name and port as well as to the allowed hosts.
+  const name = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  const local = `${name.includes(":") ? `[${name}]` : name}:${address.port}`.toLowerCase();
+  tools?.listening(`http://${local}${MCP_PATH}`);
 
   /** A bot's whole message or an open request, in a task no socket follows, leaves it unread. */
   const markUnread = (event: StoredEvent): void => {

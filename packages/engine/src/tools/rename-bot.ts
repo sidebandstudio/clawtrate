@@ -14,9 +14,7 @@ export const renameBot = defineTool({
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     const id = result.receipt.commandId;
     const settled = await context.nextEvent(
-      (event) =>
-        event.kind === "bot.settled" &&
-        (event.payload.rename as { id?: unknown } | undefined)?.id === id,
+      (event) => event.kind === "bot.settled" && event.payload.requestId === id,
     );
     if (settled === undefined) return "Your name is being changed.";
     if (typeof settled.payload.failure === "string") return refuse("Your name could not be saved.");

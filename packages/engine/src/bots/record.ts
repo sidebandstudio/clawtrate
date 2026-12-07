@@ -282,7 +282,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const name = checkName(command.payload.name);
       return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.change",
-        payload: { botId: row.id, change: { name }, rename: renameOf(command) },
+        payload: {
+          botId: row.id,
+          change: { name },
+          rename: renameOf(command),
+          requestId: command.id,
+        },
       }));
     }),
 
@@ -324,7 +329,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const { stored } = storedPicture(command.payload.picture);
       return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.picture",
-        payload: { botId: row.id, picture: stored },
+        payload: { botId: row.id, picture: stored, requestId: command.id },
       }));
     }),
 
@@ -362,7 +367,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
   "bot.settle"(state, command, newId) {
-    const { botId, work, ok, bot, entry, failure, rename } = command.payload as {
+    const { botId, work, ok, bot, entry, failure, rename, requestId } = command.payload as {
       botId: string;
       work: BotWork;
       ok: boolean;
@@ -370,6 +375,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       entry?: string | null;
       failure?: BotFailure;
       rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string };
+      requestId?: string;
     };
     const row = state.bot(botId);
     if (row === undefined) return NOTHING;
@@ -384,6 +390,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       return { events: [{ kind: "bot.purged", payload: { botId } }], effects: [] };
     }
     const patch: Payload = { botId, done: 1, failure: failed };
+    // The command the work was for, so what waits on it knows its own report.
+    if (typeof requestId === "string") patch.requestId = requestId;
     if (ok && bot !== undefined) patch.bot = bot;
     if (ok && work === "remove") Object.assign(patch, { status: "removed", entry: entry ?? null });
     if (ok && work === "restore") Object.assign(patch, { status: "ready", entry: null });

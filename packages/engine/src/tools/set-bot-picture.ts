@@ -33,8 +33,9 @@ export const setBotPicture = defineTool({
     const { botId } = context;
     const result = context.commit("bot.picture", { botId, picture });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    const id = result.receipt.commandId;
     const settled = await context.nextEvent(
-      (event) => event.kind === "bot.settled" && event.payload.botId === botId,
+      (event) => event.kind === "bot.settled" && event.payload.requestId === id,
     );
     if (settled === undefined) return "Your picture is being changed.";
     if (typeof settled.payload.failure === "string")
