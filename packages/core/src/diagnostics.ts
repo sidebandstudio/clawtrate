@@ -10,7 +10,7 @@
 
 import { botChecks, type BotFacts, type HelpSubject } from "./diagnostics-bot.ts";
 import { INSTALL_OPENCLAW_VERSIONS, TESTED_OPENCLAW_VERSION, type SetupState } from "./setup.ts";
-import type { ConnectionState } from "./types.ts";
+import type { ConnectionState, Transcript, TranscriptItem } from "./types.ts";
 
 /**
  * The checks, in the order they are shown. The two `local-` ones only where the host looks here;
@@ -169,6 +169,50 @@ export function scrubHeld(
       end = to;
     } else end = Math.max(end, to);
   return out + text.slice(Math.max(end, 0));
+}
+
+/** What a credential this device holds shows as in a message, on every screen. */
+export const HELD_MARK = "•••";
+
+/** `item` with each of `held` shown as `HELD_MARK` in its text (`scrubHeld`). */
+export function itemWithoutHeld(item: TranscriptItem, held: readonly string[]): TranscriptItem {
+  let changed = false;
+  const blocks = item.blocks.map((block) => {
+    if (block.kind !== "text") return block;
+    const text = scrubHeld(block.text, held, HELD_MARK);
+    if (text === block.text) return block;
+    changed = true;
+    return { ...block, text };
+  });
+  return changed ? { ...item, blocks } : item;
+}
+
+/**
+ * `transcript` with each of `held` shown as `HELD_MARK` in its messages and its runs' replies,
+ * so a bot that repeats a token this device holds never shows it, nor does Copy (#1955). Items
+ * and runs `before` holds are so already and stay as they are, so a streamed word scrubs one run.
+ */
+export function withoutHeld(
+  transcript: Transcript,
+  held: readonly string[],
+  before?: Transcript,
+): Transcript {
+  if (transcript === before || held.length === 0) return transcript;
+  const kept = new Set<unknown>([...(before?.items ?? []), ...(before?.runs ?? [])]);
+  const items = transcript.items.map((item) => (kept.has(item) ? item : itemWithoutHeld(item, held)));
+  const runs = transcript.runs.map((run) => {
+    const text = kept.has(run) ? run.text : scrubHeld(run.text, held, HELD_MARK);
+    return text === run.text ? run : { ...run, text };
+  });
+  const live = transcript.live && {
+    ...transcript.live,
+    text: scrubHeld(transcript.live.text, held, HELD_MARK),
+  };
+  const same =
+    items.every((item, n) => item === transcript.items[n]) &&
+    runs.every((run, n) => run === transcript.runs[n]) &&
+    live?.text === transcript.live?.text;
+  return same ? transcript : { ...transcript, items, runs, live };
 }
 
 /**

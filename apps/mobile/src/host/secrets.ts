@@ -6,9 +6,9 @@
 // it, a quote, backslash or control character escaped, and also as the gateway's own
 // redaction shortens it around "…" (`scrubHeld`).
 
-import { scrubHeld, type KeyValueStore } from "@clawtrate/core";
+import { HELD_MARK, scrubHeld, type KeyValueStore } from "@clawtrate/core";
 
-export const REDACTED = "•••";
+export const REDACTED = HELD_MARK;
 
 /**
  * The shortest piece of a credential that an excerpt's edge is taken to have cut: shorter, it

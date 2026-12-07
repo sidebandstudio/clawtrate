@@ -645,7 +645,9 @@ import {
   HELP_RECONNECT_MS,
   helpChecks,
   repairOutcome,
+  itemWithoutHeld,
   scrubHeld,
+  withoutHeld,
   type HelpOrigin,
   type HelpRead,
   type HelpRepair,
@@ -1892,12 +1894,26 @@ export class ClawtrateClient {
   readonly store: Store<ClawtrateState> = createStore(initialState, (next) =>
     withAlarm(
       enforceState(
-        this.withGatewayName(
-          next.setup === this.setupSlice ? next : withSetup(next, this.setupSlice),
+        this.withHeldHidden(
+          this.withGatewayName(
+            next.setup === this.setupSlice ? next : withSetup(next, this.setupSlice),
+          ),
         ),
       ),
     ),
   );
+  /**
+   * Every open task's messages with the credentials this client holds hidden (`withoutHeld`),
+   * before the bounds can cut a text through one. The state written last is hidden already.
+   */
+  private withHeldHidden(next: ClawtrateState): ClawtrateState {
+    let transcripts: ClawtrateState["transcripts"] | null = null;
+    for (const [key, transcript] of Object.entries(next.transcripts)) {
+      const shown = withoutHeld(transcript, this.secrets(), this.store.get().transcripts[key]);
+      if (shown !== transcript) (transcripts ??= { ...next.transcripts })[key] = shown;
+    }
+    return transcripts ? { ...next, transcripts } : next;
+  }
   /** The names given to gateways on this device, from the host's storage (`gateway-names.ts`). */
   private gatewayNames: GatewayNames = [];
   /** The current address's name, on every state written, so no reset of the connection loses it. */
@@ -9706,7 +9722,7 @@ export class ClawtrateClient {
     }
     if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED);
     if (!sameOpening()) throw new Error(WHOLE_READ_TASK_CHANGED);
-    return findHistoryItem(
+    const found = findHistoryItem(
       mapHistory(history?.messages, {
         startedAt: startedTaskSince(history),
         gatewayEvents: this.writesEvents(),
@@ -9718,6 +9734,7 @@ export class ClawtrateClient {
       this.historyReads.get(key)?.joined === true,
       textRows(this.state.transcripts[key]?.items.find((item) => item.id === itemId)),
     );
+    return found && itemWithoutHeld(found, this.secrets());
   }
 
   /**
