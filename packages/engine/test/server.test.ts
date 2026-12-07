@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import type { WebSocket } from "ws";
 import {
   ENGINE_PROTOCOL,
   FOLLOW_MAX_EVENTS,
+  MAX_BUFFERED_BYTES,
   MAX_CLIENT_FRAME_BYTES,
   MAX_HELLO_BYTES,
 } from "../src/index.ts";
@@ -39,13 +41,13 @@ describe("the engine's server", () => {
 
     const peer = await owner(port);
     const title = "x".repeat(MAX_HELLO_BYTES * 4);
-    peer.send({ t: "command", id: "c-1", kind: "task.create", payload: { botId: "b", title } });
+    peer.send({ t: "command", id: "c-1", kind: "task.create", payload: { botId: "bot-1", title } });
     expect(await peer.next()).toMatchObject({ t: "result", id: "c-1", ok: true });
     peer.send({
       t: "command",
       id: "c-2",
       kind: "task.create",
-      payload: { botId: "b", title: "x".repeat(MAX_CLIENT_FRAME_BYTES) },
+      payload: { botId: "bot-1", title: "x".repeat(MAX_CLIENT_FRAME_BYTES) },
     });
     expect(await peer.next()).toEqual({ t: "refused", reason: "malformed" });
     expect(await peer.closed).toBe(1008);
@@ -136,7 +138,16 @@ describe("the engine's server", () => {
   it("gives two followers every event once, in order, and closes only the one that falls behind", async () => {
     const record = testRecord();
     const taskId = taskIdOf(createTask(record)); // 1
-    const { port } = await serve(record);
+    // The server's sockets in the order it first sends on them, and how much the test says each
+    // has waiting.
+    const sockets: WebSocket[] = [];
+    const waiting = new Map<WebSocket, number>();
+    const { port } = await serve(record, {
+      bufferedAmount(socket) {
+        if (!sockets.includes(socket)) sockets.push(socket);
+        return waiting.get(socket) ?? 0;
+      },
+    });
     const fast = await owner(port);
     const slow = await owner(port);
     for (const peer of [fast, slow]) {
@@ -146,31 +157,20 @@ describe("the engine's server", () => {
     for (const id of ["a", "b", "c"]) sendMessage(record, taskId, id);
     for (const peer of [fast, slow]) {
       for (const sequence of [2, 3, 4]) expect(sequences(await peer.next())).toEqual([sequence]);
-      peer.send({ t: "ping" });
-      expect(await peer.next()).toEqual({ t: "pong" });
     }
 
-    // The slow one stops reading. Each big event reaches the fast one before the next is sent,
-    // while the slow one's unsent frames pile up past the limit (and past what the system buffers).
-    slow.socket.pause();
-    const big = 4 * 1024 * 1024;
-    const count = 12;
-    for (let n = 0; n < count; n++) {
-      record.commit({
-        id: `big-${n}`,
-        kind: "message.send",
-        payload: { taskId, text: "x".repeat(big) },
-        at: 3000,
-      });
-      expect(sequences(await fast.next())).toEqual([5 + n]);
-    }
+    // Just at the limit the slow one still gets the next event; past it, it is closed.
+    const slowSocket = sockets[1] as WebSocket;
+    waiting.set(slowSocket, MAX_BUFFERED_BYTES);
+    sendMessage(record, taskId, "d"); // 5
+    expect(sequences(await slow.next())).toEqual([5]);
+    waiting.set(slowSocket, MAX_BUFFERED_BYTES + 1024 * 1024);
+    sendMessage(record, taskId, "e"); // 6
+    expect(await slow.closed).toBe(1006);
+    expect(sequences(await fast.next())).toEqual([5]);
+    expect(sequences(await fast.next())).toEqual([6]);
     fast.send({ t: "ping" });
     expect(await fast.next()).toEqual({ t: "pong" });
-
-    const before = slow.texts.length;
-    slow.socket.resume();
-    await slow.closed;
-    expect(slow.texts.length - before).toBeLessThan(count);
   });
 
   it("closes every socket when it closes and leaves the record usable", async () => {

@@ -4,6 +4,7 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction } from "./schema.ts";
+import { listBotRows, toShellBot } from "./bots/record.ts";
 import { listTasks, PROJECTORS, stateView } from "./state.ts";
 import type {
   Command,
@@ -87,7 +88,11 @@ export class EngineRecord {
   shell(): Shell {
     return transaction(
       this.#db,
-      () => ({ sequence: log.headSequence(this.#db), tasks: listTasks(this.#db) }),
+      () => ({
+        sequence: log.headSequence(this.#db),
+        tasks: listTasks(this.#db),
+        bots: listBotRows(this.#db).map(toShellBot),
+      }),
       "DEFERRED",
     );
   }
@@ -174,6 +179,7 @@ export class EngineRecord {
         queued: false,
       };
     }
+    made.push(...(decision.made ?? []));
     const events = decision.events.map((event) => this.#append(command, event));
     for (const effect of decision.effects) {
       enqueueEffect(db, this.#newId(), command.id, effect, command.at);

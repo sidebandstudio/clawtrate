@@ -118,6 +118,25 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       UPDATE tasks SET status = 'idle' WHERE status = 'open';
     `,
   },
+  {
+    version: 4,
+    sql: `
+      CREATE TABLE bots (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        picture_json TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        model TEXT,
+        effort TEXT,
+        permissions TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('creating', 'ready', 'failed', 'removed')),
+        failure TEXT,
+        removed_entry TEXT,
+        pending INTEGER NOT NULL DEFAULT 0
+      );
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

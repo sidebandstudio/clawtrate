@@ -78,6 +78,7 @@ export function claim(db: DatabaseSync, effectId: string, now: number): Effect |
   return row === undefined ? undefined : toEffect(row);
 }
 
+/** A settled effect keeps its kind and outcome; its payload is cleared in the same write. */
 export function settle(
   db: DatabaseSync,
   effectId: string,
@@ -86,7 +87,8 @@ export function settle(
   error: string | null = null,
 ): void {
   db.prepare(
-    `UPDATE effects SET status = ?, completed_at = ?, updated_at = ?, last_error = ?
+    `UPDATE effects SET status = ?, completed_at = ?, updated_at = ?, last_error = ?,
+       payload_json = '{}'
      WHERE effect_id = ? AND status = 'running'`,
   ).run(status, now, now, error, effectId);
 }
@@ -108,12 +110,13 @@ export function retryOrFail(db: DatabaseSync, effect: Effect, now: number, error
 export function recoverRunning(db: DatabaseSync, now: number): void {
   db.prepare(
     `UPDATE effects SET status = 'cancelled', completed_at = ?, updated_at = ?,
-       last_error = 'The agent process ended before it finished.'
+       last_error = 'The agent process ended before it finished.', payload_json = '{}'
      WHERE status = 'running' AND dies_with_agent = 1`,
   ).run(now, now);
   db.prepare(
     `UPDATE effects SET status = 'failed', completed_at = ?, updated_at = ?,
-       last_error = COALESCE(last_error, 'The process ended during each of its attempts.')
+       last_error = COALESCE(last_error, 'The process ended during each of its attempts.'),
+       payload_json = '{}'
      WHERE status = 'running' AND attempt_count >= ?`,
   ).run(now, now, MAX_ATTEMPTS);
   db.prepare(

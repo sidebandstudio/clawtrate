@@ -12,6 +12,28 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "queued.cancel": "operate",
   "request.answer": "operate",
   "request.skip": "operate",
+  "bot.create": "manage",
+  "bot.rename": "manage",
+  "bot.update": "manage",
+  "bot.picture": "manage",
+  "bot.remove": "manage",
+  "bot.restore": "manage",
+  "bot.purge": "manage",
+};
+
+/** The scope each read kind needs. A kind not here is refused, as for commands. */
+export const READ_SCOPES: Readonly<Record<string, Scope>> = {
+  "bot.files": "read",
+  "bot.file": "read",
+  "bot.picture": "read",
+};
+
+/**
+ * The scope each call kind needs: a request answered at once that changes something outside the
+ * record. A kind not here is refused, as for commands.
+ */
+export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
+  "bot.file.write": "manage",
 };
 
 /** What following a stream needs. */
@@ -21,6 +43,14 @@ const OWNER_SCOPES: readonly Scope[] = ["read", "operate", "manage"];
 
 export function commandScope(kind: string): Scope | undefined {
   return Object.hasOwn(COMMAND_SCOPES, kind) ? COMMAND_SCOPES[kind] : undefined;
+}
+
+export function readScope(kind: string): Scope | undefined {
+  return Object.hasOwn(READ_SCOPES, kind) ? READ_SCOPES[kind] : undefined;
+}
+
+export function callScope(kind: string): Scope | undefined {
+  return Object.hasOwn(CALL_SCOPES, kind) ? CALL_SCOPES[kind] : undefined;
 }
 
 const digest = (text: string): Buffer => createHash("sha256").update(text).digest();

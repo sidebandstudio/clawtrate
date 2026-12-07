@@ -17,15 +17,14 @@ export type * from "./types.ts";
 export {
   startEngineServer,
   CLOSE_GRACE_MS,
-  FAILED_HELLO_WINDOW_MS,
   HELLO_DEADLINE_MS,
-  LOCKOUT_MS,
+  MAX_ANSWER_BYTES,
   MAX_BUFFERED_BYTES,
-  MAX_FAILED_HELLOS,
   MAX_HELLO_BYTES,
   MAX_LIVE_BUFFERED_BYTES,
   MAX_PENDING_SOCKETS,
   MIN_SECRET_CHARS,
+  MIN_SECRET_DISTINCT_CHARS,
   type EngineServer,
   type EngineServerOptions,
   type ServerClock,
@@ -41,7 +40,7 @@ export {
   type ServerFrame,
   type StreamName,
 } from "./wire/protocol.ts";
-export { COMMAND_SCOPES, FOLLOW_SCOPE } from "./wire/scopes.ts";
+export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
 export {
   createTurnRunner,
   FRESH_CONVERSATION_LINE,
@@ -55,3 +54,18 @@ export {
 export { DECLINE, RESTARTED_LINE } from "./turns/commands.ts";
 export { Live, type LiveListener, type LivePiece } from "./turns/live.ts";
 export * from "./bots/index.ts";
+export {
+  JOB_MAX_BYTES,
+  type BotFailure,
+  type BotRow,
+  type BotStatus,
+  type ShellBot,
+} from "./bots/record.ts";
+export {
+  botCallers,
+  botEffectHandlers,
+  botReaders,
+  checkBots,
+  createBotResolver,
+  type DirectRequest,
+} from "./bots/work.ts";

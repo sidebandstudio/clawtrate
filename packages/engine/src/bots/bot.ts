@@ -7,6 +7,8 @@ const NAME_MAX_CHARS = 80;
 const TEXT_MAX_CHARS = 100;
 /** The largest picture file a bot can be given. */
 export const PICTURE_MAX_BYTES = 2 * 1024 * 1024;
+/** The longest base64 of a picture file. */
+export const PICTURE_MAX_BASE64 = Math.ceil(PICTURE_MAX_BYTES / 3) * 4;
 
 export const AGENTS = ["codex", "claude"] as const;
 export type BotAgent = (typeof AGENTS)[number];
