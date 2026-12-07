@@ -176,3 +176,60 @@ describe("what the earlier version refused", () => {
     expect(treeHash(dir)).toEqual(before);
   });
 });
+
+describe("a lookalike under a name the reader queries", () => {
+  const tables = [
+    "transcript_events",
+    "session_transcript_cold_archives",
+    "session_transcript_cold_archive_chunks",
+  ];
+  const capitalised = (name: string) =>
+    name.replace(/(^|_)([a-z])/g, (_, gap: string, letter: string) => gap + letter.toUpperCase());
+
+  /** A home with an archived chat, whose table `name` is replaced by `lookalike`. */
+  async function readWith(name: string, lookalike: string, n: number) {
+    // Two chunks, so the chunks table holds rows too.
+    const dir = base();
+    const db = agentDatabase(join(dir, DB));
+    const rows = [1, 2, 3].map((seq) => ({
+      seq,
+      cold: seq < 3,
+      event: message(`m${seq}`, "user", `line ${seq}`),
+    }));
+    writeChat(db, "agent:main:main", { sessionId: "s-1" }, [{ id: "s-1", rows }]);
+    writeArchive(db, join(dir, DB), "s-1", rows, { chunkSize: 1 });
+    db.prepare("INSERT INTO auth_profile_store VALUES ('default', ?, 1)").run(F(n));
+    db.exec(`DROP TABLE ${name}; ${lookalike}`);
+    db.close();
+    const home = readOpenClawHome(dir);
+    return { home, text: await everything(home) };
+  }
+
+  it.each(tables)("is refused when it is a view under a capitalised name: %s", async (name) => {
+    const { home, text } = await readWith(
+      name,
+      `CREATE VIEW ${capitalised(name)} AS SELECT store_json AS session_id, store_json AS seq,
+         store_json AS event_json, store_json AS archive_name FROM auth_profile_store;`,
+      21,
+    );
+    expect(text).not.toContain(F(21));
+    expect(home.bots[0]?.chats).toEqual([]);
+    expect(home.skipped).toContainEqual(
+      expect.objectContaining({ what: "database", why: "a view or trigger where a table belongs" }),
+    );
+  });
+
+  it.each(tables)("is refused when it is a virtual table under its own name: %s", async (name) => {
+    const { home, text } = await readWith(
+      name,
+      `CREATE VIRTUAL TABLE ${name} USING fts5(session_id, seq, event_json, archive_name);
+       INSERT INTO ${name} SELECT 's-1', 1, store_json, store_json FROM auth_profile_store;`,
+      22,
+    );
+    expect(text).not.toContain(F(22));
+    expect(home.bots[0]?.chats).toEqual([]);
+    expect(home.skipped).toContainEqual(
+      expect.objectContaining({ what: "database", why: "a view or trigger where a table belongs" }),
+    );
+  });
+});
