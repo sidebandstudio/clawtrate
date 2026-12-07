@@ -362,7 +362,7 @@ describe("bots in the record", () => {
     try {
       db.prepare(
         `INSERT INTO turns (id, task_id, message_id, status, created_at) VALUES ('t-9', ?, 'm', 'queued', 1)`,
-      ).run(taskId);
+      ).run(taskId as string);
     } finally {
       db.close();
     }
