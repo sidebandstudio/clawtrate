@@ -49,9 +49,11 @@ import {
   GatewayProtocolClient,
   GatewayProtocolRequestError,
   GatewayProtocolRequestTimeoutError,
+  isGatewayProtocolResponseError,
   PROTOCOL_VERSION,
   shouldPauseGatewayReconnect,
   type EventFrame,
+  type GatewayProtocolCloseContext,
   type GatewayBrowserDeviceAuthPlan,
   type GatewayBrowserDeviceTokenStore,
   type HelloOk,
@@ -71,7 +73,6 @@ import { goesUnmarked, markerRefusal } from "./send-marker.ts";
 import { askedToSendAgain, stoppedBeforeItRan } from "./resend-answers.ts";
 import { chatSendParams, sendRefusal } from "./send-size.ts";
 import { GatewayScopeUpgrade } from "@openclaw/gateway-client/scope-upgrade";
-import { ConnectErrorDetailCodes } from "@openclaw/gateway-protocol/connect-error-details";
 import {
   AccountsEngine,
   AdminNeededError,
@@ -80,7 +81,15 @@ import {
   type CreatedBot,
   isCertainRefusal,
 } from "./accounts-engine.ts";
-import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY, type RunStepFacts } from "./bot-names.ts";
+import {
+  BotNames,
+  CLAIM_DELAY_MS,
+  MAX_NAME_CARDS,
+  NAME_RECORD_KEY,
+  nestedCalls,
+  type NestedCall,
+  type RunStepFacts,
+} from "./bot-names.ts";
 import {
   judgedRun,
   judgeNewBot,
@@ -320,10 +329,15 @@ import {
   type RoutineSearch,
 } from "./search.ts";
 import {
+  connectHistory,
+  failedAttempt,
+  NAMED_CONNECT_CODES,
   PAIRING_ENDED,
   pairingEnded,
   protocolMessage,
   protocolMismatch,
+  type ConnectAttempt,
+  type ConnectFailureKind,
 } from "./connect-errors.ts";
 import {
   activeRun,
@@ -653,7 +667,13 @@ import {
   type HelpRepair,
   type HelpState,
 } from "./diagnostics.ts";
-import type { AttemptFacts, BotFacts, HelpSubject } from "./diagnostics-bot.ts";
+import {
+  readDesktopFacts,
+  type AttemptFacts,
+  type BotFacts,
+  type DesktopFacts,
+  type HelpSubject,
+} from "./diagnostics-bot.ts";
 import {
   isLoopbackOnlyRefusal,
   phoneCodeOf,
@@ -808,6 +828,8 @@ const CHANNEL_CHATS_KEY = "show-channel-chats";
 const OTHER_TOOLS_KEY = "show-other-tool-sessions";
 /** Where the host keeps "Show the gateway's own bot"; absent is off. */
 const GATEWAY_BOT_KEY = "show-gateway-bot";
+/** Where the host keeps the recent failed attempts to connect, for Get help (`withAttempt`). */
+const ATTEMPTS_KEY = "connect-attempts";
 /** Tasks the client follows at once: open in some viewer, kept for their unsent work, or being created. */
 export const MAX_TRACKED_TASKS = TRACKED_TASKS;
 /** Tasks this client names at once, or waits to name (`taskNames`); past it, the oldest goes. */
@@ -1600,8 +1622,6 @@ export const SETUP_PAIRING_APPEARED = "SETUP_PAIRING_APPEARED";
 export const SETUP_PAIRING_UNSAVED = "SETUP_PAIRING_UNSAVED";
 /** An ordinary connection's refusal whose code the pinned protocol doesn't name. A code of the client's own. */
 export const CONNECT_REFUSED = "CONNECT_REFUSED";
-/** The refusal codes an ordinary connection publishes as they are: the pinned protocol's named ones. */
-const NAMED_CONNECT_CODES: ReadonlySet<string> = new Set(Object.values(ConnectErrorDetailCodes));
 /** Any refusal of a setup connection but the few the setup screens name. A code of the client's own. */
 export const SETUP_CONNECT_REFUSED = "SETUP_CONNECT_REFUSED";
 /** The gateway codes a setup connection publishes as they are; any other is `SETUP_CONNECT_REFUSED`. */
@@ -2123,13 +2143,15 @@ export class ClawtrateClient {
   /**
    * Each preference's reads and writes, one at a time and in the order they were asked: a
    * storage write doesn't promise to finish before a later one, so two quick changes could keep
-   * and show the older. Each rename starts from the names the one before it left.
+   * and show the older. Each rename starts from the names the one before it left, and each kept
+   * connection attempt from the attempts the one before it left.
    */
   private readonly preferenceWork: Record<
-    "channelChats" | "gatewayBot" | "gatewayNames" | "otherTools" | "turnLimit",
+    "channelChats" | "connectAttempts" | "gatewayBot" | "gatewayNames" | "otherTools" | "turnLimit",
     Promise<unknown>
   > = {
     channelChats: Promise.resolve(),
+    connectAttempts: Promise.resolve(),
     gatewayBot: Promise.resolve(),
     gatewayNames: Promise.resolve(),
     otherTools: Promise.resolve(),
@@ -2150,6 +2172,11 @@ export class ClawtrateClient {
    */
   private selfId: string | null = null;
   private rows = new Map<string, RawRecord>();
+  /**
+   * Each task's calls Code Mode cells made, from its last read of history (`nestedCalls`): what the
+   * rename reads of a run, and nothing else. At most `MAX_NAME_CARDS` tasks, the newest read.
+   */
+  private nestedCalls = new Map<string, NestedCall[]>();
   /** Which tasks wait for the person, across every bot (`waiting.ts`), for the rail. */
   private readonly waiting = new WaitingIndex();
   /** What history said of a marked failure of a task this client does not follow (#680). */
@@ -2291,6 +2318,7 @@ export class ClawtrateClient {
   private readonly startReads = new Set<{ release: (outcome: { failed: false }) => void }>();
   /** The current attempt reached hello. */
   private attemptGreeted = false;
+  private lastConnectFailure: ConnectFailureKind | null = null;
   /** Set by the protocol client's gap callback; the reconnect it forces reloads with this reason. */
   private pendingResync: CaughtUp["reason"] | null = null;
   /** The next hello follows a reconnect this client made on purpose, so it is not a resync. */
@@ -3781,6 +3809,7 @@ export class ClawtrateClient {
       repair: null,
       checkedAt: shown?.checkedAt ?? null,
       subject: about,
+      attempts: shown?.attempts ?? [],
     });
     if (repairing) await repairing;
     if (epoch !== this.helpEpoch || !this.state.help) return;
@@ -3794,9 +3823,9 @@ export class ClawtrateClient {
       this.state.connection.status === "connected"
     )
       await this.refreshAccounts().catch(() => {});
-    const read = await this.helpRead();
+    const { read, desktop, attempts } = await this.helpReads();
     if (epoch !== this.helpEpoch || !this.state.help) return;
-    this.showHelpChecks(origin, read, null);
+    this.showHelpChecks(origin, read, null, desktop, attempts);
   }
 
   /** What the client holds of the bot Help was opened about: its accounts, run and routine. */
@@ -3858,9 +3887,9 @@ export class ClawtrateClient {
     const origin = shown.origin;
     const epoch = (this.helpEpoch += 1);
     if (this.settings?.suspended) {
-      const read = await this.helpRead();
+      const { read, desktop, attempts } = await this.helpReads();
       if (epoch === this.helpEpoch && this.state.help)
-        this.showHelpChecks(origin, read, "disconnected");
+        this.showHelpChecks(origin, read, "disconnected", desktop, attempts);
       return;
     }
     this.setHelp({ ...shown, status: "repairing", repair: null });
@@ -3872,7 +3901,11 @@ export class ClawtrateClient {
           // Open, but not answering: the same route, opened again.
           this.quietReconnect = true;
           this.reopen();
-        } else await this.retryNow();
+        } else {
+          // Stamped with Help's target: a Disconnect or Connect queued ahead of it moves the
+          // target, so this retry clears no suspension and opens nothing (#1738).
+          await this.retryNow({ target: origin.target, gatewayId: null });
+        }
         await this.helpGreeting(before, origin.target);
       }
     } catch {
@@ -3880,19 +3913,78 @@ export class ClawtrateClient {
     } finally {
       this.helpReconnect = false;
     }
-    const read: HelpRead =
-      this.state.connection.target === origin.target ? await this.helpRead() : { kind: "not-sent" };
+    const { read, desktop, attempts } =
+      this.state.connection.target === origin.target
+        ? await this.helpReads()
+        : {
+            read: { kind: "not-sent" } as const,
+            desktop: null,
+            attempts: await this.connectAttempts(),
+          };
     if (epoch !== this.helpEpoch || !this.state.help) return;
     this.showHelpChecks(
       origin,
       read,
-      repairOutcome({
-        connection: this.state.connection,
-        origin,
-        read,
-        setup: this.state.setup,
-      }),
+      this.settings?.suspended
+        ? "disconnected"
+        : repairOutcome({
+            connection: this.state.connection,
+            origin,
+            read,
+            setup: this.state.setup,
+          }),
+      desktop,
+      attempts,
     );
+  }
+
+  /**
+   * Keep a failed attempt to connect for Get help (#1756), in the host's own storage so it
+   * outlasts a restart, under a digest of the gateway's address: what the socket and the gateway
+   * reported, classified (`failedAttempt`), with no address, credential or gateway words.
+   */
+  private keepAttempt(
+    url: string,
+    context: GatewayProtocolCloseContext,
+    failure: string | null | undefined,
+  ): void {
+    const error = context.connectFailure?.error;
+    const details = asRecord((error as GatewayProtocolRequestError | undefined)?.details);
+    const attempt = failedAttempt(
+      {
+        socketOpened: context.socketOpened,
+        connectRequestSent: context.connectRequestSent,
+        code: context.code,
+        reason: context.reason,
+        // Only the gateway's own answer is a refusal: a request that timed out or failed here isn't.
+        refusal: isGatewayProtocolResponseError(error)
+          ? { code: details?.code ?? (error as GatewayProtocolRequestError).gatewayCode }
+          : null,
+        failure,
+      },
+      this.now(),
+    );
+    this.lastConnectFailure = attempt.kind;
+    this.inOrder("connectAttempts", async () => {
+      const kept = await this.host.storage.get(ATTEMPTS_KEY);
+      const { update } = connectHistory(kept, digest(url), this.now(), attempt);
+      if (update !== null) await this.host.storage.set(ATTEMPTS_KEY, update);
+    }).catch(() => this.log("warn", "Could not keep a failed connection attempt for Get help."));
+  }
+
+  /** The failed attempts kept for the gateway this device is pointed at, newest first. */
+  private connectAttempts(): Promise<ConnectAttempt[]> {
+    const url = this.settings?.url;
+    if (!url) return Promise.resolve([]);
+    return this.inOrder("connectAttempts", async () => {
+      const raw = await this.host.storage.get(ATTEMPTS_KEY);
+      const { attempts, update } = connectHistory(raw, digest(url), this.now());
+      if (update !== null)
+        await this.host.storage
+          .set(ATTEMPTS_KEY, update)
+          .catch(() => this.log("warn", "Could not clean up connection history for Get help."));
+      return attempts;
+    }).catch(() => []);
   }
 
   /** Close Get help: what it held goes, and a check still on its way changes nothing. */
@@ -3901,8 +3993,17 @@ export class ClawtrateClient {
     this.setHelp(null);
   }
 
-  /** Each check from what is known now and the read just made, published with `repair`. */
-  private showHelpChecks(origin: HelpOrigin, read: HelpRead, repair: HelpRepair | null): void {
+  /**
+   * Each check from what is known now and the reads just made, published with `repair`. `desktop`
+   * is what they found about screen control, null where Help isn't about a refusal of it.
+   */
+  private showHelpChecks(
+    origin: HelpOrigin,
+    read: HelpRead,
+    repair: HelpRepair | null,
+    desktop: DesktopFacts | null,
+    attempts: ConnectAttempt[],
+  ): void {
     const subject = this.state.help?.subject ?? null;
     this.setHelp({
       status: "ready",
@@ -3913,16 +4014,58 @@ export class ClawtrateClient {
         read,
         setup: this.state.setup,
         secrets: this.secrets(),
-        ...(subject ? { bot: this.botFacts(subject) } : {}),
+        lastConnectFailure: this.lastConnectFailure,
+        ...(subject?.desktop
+          ? {
+              desktop: {
+                ...(desktop ?? { nodes: null, own: null }),
+                ...(subject.desktop === "node" ? { fromNode: true } : {}),
+              },
+            }
+          : subject
+            ? { bot: this.botFacts(subject) }
+            : {}),
       }),
       repair,
       checkedAt: this.now(),
       subject,
+      attempts,
     });
   }
 
   private setHelp(help: HelpState | null): void {
     this.store.update((state) => ({ ...state, help }));
+  }
+
+  /**
+   * Help's reads: the gateway's identity, and, where Help is about a refused attempt at a
+   * computer's screen, the gateway's machines and its own desktop (`operator.read`), each answered
+   * within `HELP_READ_MS` or not known.
+   */
+  private async helpReads() {
+    const connected = this.state.connection.status === "connected" && this.protocol?.connected;
+    const within = (method: string, params: unknown) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      return Promise.race([
+        this.request(method, params),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("no answer")), HELP_READ_MS);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    };
+    const desktop =
+      this.state.help?.subject?.desktop && connected
+        ? Promise.allSettled([
+            within("node.list", {}),
+            within("computer.status", { probe: false }),
+          ]).then(([nodes, status]) => readDesktopFacts(nodes, status))
+        : null;
+    const [read, facts, attempts] = await Promise.all([
+      this.helpRead(),
+      desktop,
+      this.connectAttempts(),
+    ]);
+    return { read, desktop: facts, attempts };
   }
 
   /**
@@ -10934,6 +11077,32 @@ export class ClawtrateClient {
     return loadCheckIns(this.checkInsContext(), botId);
   }
 
+  /** A check-ins read the gateway's events asked for, while one is out: one more after it. */
+  private checkInsReread: Promise<unknown> | null = null;
+  private checkInsRereadAgain = false;
+
+  /**
+   * Check-ins read already on this connection are read again when the scheduler says a job ran
+   * or changed (`cron`) and when the gateway's settings change: an attempt that finished moves the
+   * next one, and another client can change a cadence. One read at a time, never a first read.
+   */
+  private rereadCheckIns(): void {
+    if (!this.state.checkIns?.stamp) return;
+    if (this.checkInsReread) {
+      this.checkInsRereadAgain = true;
+      return;
+    }
+    this.checkInsReread = this.refreshCheckIns()
+      .catch(() => null)
+      .finally(() => {
+        this.checkInsReread = null;
+        if (this.checkInsRereadAgain) {
+          this.checkInsRereadAgain = false;
+          this.rereadCheckIns();
+        }
+      });
+  }
+
   /** Save one bot's check-ins; the outcome is `checkIns.save` with this `saveId`. */
   async saveCheckIn(
     saveId: string,
@@ -11247,10 +11416,17 @@ export class ClawtrateClient {
   private runFactsOf(
     sessionKey: string,
     runId: string,
-  ): { steps: RunStepFacts[] | null; steered: boolean; owner: boolean } {
+  ): {
+    steps: RunStepFacts[] | null;
+    steered: boolean;
+    owner: boolean;
+    workspaceRoot: string | null;
+    nested: NestedCall[];
+  } {
     const transcript = this.state.transcripts[sessionKey];
     const run = transcript?.runs.find((each) => each.id === runId);
-    if (!transcript || !run) return { steps: null, steered: false, owner: false };
+    if (!transcript || !run)
+      return { steps: null, steered: false, owner: false, workspaceRoot: null, nested: [] };
     const anchor = run.anchorItemId
       ? transcript.items.findIndex((item) => item.id === run.anchorItemId)
       : -1;
@@ -11273,10 +11449,13 @@ export class ClawtrateClient {
               toolName: step.toolName,
               args: step.argsText?.text ?? null,
               ok: step.status === "done",
+              id: step.toolCallId,
             }))
           : null,
       steered,
       owner,
+      workspaceRoot: transcript.workspaceRoot ?? null,
+      nested: (this.nestedCalls.get(sessionKey) ?? []).filter((each) => each.run === runId),
     };
   }
 
@@ -13674,6 +13853,8 @@ export class ClawtrateClient {
       openRead: Promise<boolean> | null;
     };
     let current: SocketReads | null = null;
+    /** What the host said of why the socket that closed last didn't open (`WebSocketLike.failure`). */
+    let failure: string | null | undefined;
     /** `refusals` as the plan last read the saved token. */
     let refusalsAtRead = 0;
     /** `rotations` as the plan first read the saved token. */
@@ -13818,6 +13999,7 @@ export class ClawtrateClient {
           if (current === mine && this.writes.owners.get(key) === owner)
             this.writes.owners.delete(key);
           endReads(mine);
+          failure = socket.failure;
           handlers.close(event.code, event.reason);
         };
         socket.onerror = () => handlers.error(new Error("WebSocket error"));
@@ -14321,6 +14503,7 @@ export class ClawtrateClient {
         this.hellos += 1;
         this.endConnection();
         this.attemptGreeted = true;
+        this.lastConnectFailure = null;
         if (hello.protocol !== PROTOCOL_VERSION) {
           // Outside this client's range: nothing else is asked of this gateway.
           const protocol = { gateway: hello.protocol, client: PROTOCOL_VERSION };
@@ -14370,8 +14553,11 @@ export class ClawtrateClient {
           ...(delayMs !== undefined ? { reconnectDelayMs: delayMs } : {}),
         };
       },
-      onClose: () => {
+      onClose: (context) => {
         if (generation !== this.generation) return;
+        // A setup connection keeps nothing on this device until its pairing is confirmed.
+        if (!context.helloReceived && !this.isSetup(settings.url))
+          this.keepAttempt(settings.url, context, failure);
         this.epoch += 1;
         this.endConnection();
         this.discoveryRead = null;
@@ -14552,6 +14738,7 @@ export class ClawtrateClient {
 
   private close(options?: { keepPendingAnswer: boolean }): void {
     this.generation += 1;
+    this.lastConnectFailure = null;
     this.endConnection();
     if (this.reopenTimer !== null) clearTimeout(this.reopenTimer);
     this.reopenTimer = null;
@@ -16220,6 +16407,10 @@ export class ClawtrateClient {
         this.state.transcripts[key]?.queueAliases ?? {},
       );
       const rawInFlightId = typeof inFlight?.runId === "string" ? inFlight.runId : null;
+      this.nestedCalls.delete(key);
+      this.nestedCalls.set(key, nestedCalls(messages));
+      if (this.nestedCalls.size > MAX_NAME_CARDS)
+        this.nestedCalls.delete(this.nestedCalls.keys().next().value!);
       const ctx = this.context(key);
       // History is built aside; only the steps the merge takes from it bring their raw payloads.
       const scratch = new RawTable();
@@ -16638,6 +16829,7 @@ export class ClawtrateClient {
         if (this.discoveryRead) this.discoveryRead.botsChanged = true;
         else void this.refreshBotsOnChange(generation);
         this.t3.configChanged();
+        this.rereadCheckIns();
         return;
       case "plugins.changed":
         // Tool-server tools come from the gateway's bundle-mcp plugin: read each task's map again.
@@ -16682,6 +16874,7 @@ export class ClawtrateClient {
       }
       case "cron":
         this.routines.onEvent(event.payload);
+        this.rereadCheckIns();
         return;
       case "session.reaction": {
         // Someone, here or elsewhere, added or removed a reaction: the message's reactions now.

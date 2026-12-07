@@ -97,6 +97,43 @@ it("F-034: New bot's relay reports replies and pending calls on their own socket
   }
 });
 
+it("F-043: a frame the front holds reaches the gateway once let go, after the frames behind it", async () => {
+  const gateway = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(gateway, "listening");
+  let release = () => {};
+  const front = await serveFront(
+    createServer(),
+    "127.0.0.1",
+    (gateway.address() as { port: number }).port,
+    undefined,
+    undefined,
+    undefined,
+    (frame) =>
+      frame.method === "config.patch"
+        ? new Promise((resolve) => (release = () => resolve(null)))
+        : null,
+  );
+  try {
+    const upstream = once(gateway, "connection");
+    const phone = new WebSocket(`ws://127.0.0.1:${front.port}`);
+    await once(phone, "open");
+    const [socket] = (await upstream) as [WebSocket];
+    const methods: string[] = [];
+    socket.on("message", (data) =>
+      methods.push((JSON.parse(String(data)) as { method: string }).method),
+    );
+    for (const method of ["config.get", "config.patch", "config.get"])
+      phone.send(JSON.stringify({ type: "req", id: method, method }));
+    await expect.poll(() => methods).toEqual(["config.get", "config.get"]);
+    release();
+    await expect.poll(() => methods).toEqual(["config.get", "config.get", "config.patch"]);
+    phone.close();
+  } finally {
+    await front.close();
+    await new Promise<void>((resolve) => gateway.close(() => resolve()));
+  }
+});
+
 const SOURCE = "media://inbound/shot---0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0.png";
 const TICKET = ["v1", "c2NvcGU", "c2lnbmF0dXJl"].join(".");
 const ROUTE = "/__openclaw__/assistant-media";

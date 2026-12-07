@@ -1856,7 +1856,7 @@ test.describe("access", () => {
     await expect(announcer(page)).toHaveText("You can now send, stop and answer");
   });
 
-  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for, with Request access", async ({
+  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for; Request access is the strip's", async ({
     page,
   }) => {
     await open(page, "read-wait");
@@ -1871,7 +1871,12 @@ test.describe("access", () => {
       return note.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING;
     });
     expect(order).toBeTruthy();
-    await note.getByRole("button", { name: "Request access" }).click();
+    // The note asks for nothing itself: the read-only strip under the chat carries Request access.
+    await expect(note.getByRole("button")).toHaveCount(0);
+    await page
+      .getByRole("region", { name: "Access" })
+      .getByRole("button", { name: "Request access" })
+      .click();
     await expect(page.getByRole("region", { name: "Access" })).toContainText(
       "Waiting for the gateway's owner.",
     );

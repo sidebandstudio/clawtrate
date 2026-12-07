@@ -169,20 +169,23 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
   it("are off unless a run started by hand asks: pull requests and schedules never set them", () => {
     expect(inputs.shots).toMatchObject({ type: "boolean", default: false });
     expect(inputs.check).toMatchObject({ type: "string", default: "" });
+    expect(inputs.duo).toMatchObject({ type: "boolean", default: false });
     // github.event.inputs holds a boolean as the string "false", which an expression reads as true.
     expect(TEXT).not.toContain("github.event.inputs");
-    // Every place either input acts. A pull request's or a schedule's run has no inputs, so each
+    // Every place an input acts. A pull request's or a schedule's run has no inputs, so each
     // reads as off there: a skipped step, an empty value, the event's default jobs, no upload.
     const acting = TEXT.split("\n")
       .map((line) => line.trim().replace(/^- /, ""))
       .filter((line) => !line.startsWith("#"))
-      .filter((line) => /\binputs\.(?:shots|check)\b|\boutputs\.(?:check|pattern)\b/.test(line));
+      .filter((line) =>
+        /\binputs\.(?:shots|check|duo)\b|\boutputs\.(?:check|pattern)\b/.test(line),
+      );
     expect(acting).toEqual([
       "check: ${{ steps.check.outputs.check }}",
       "if: inputs.check",
       "CHECK: ${{ inputs.check }}",
       `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}`,
-      "if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622')",
+      "if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
       "if: needs.resolve.outputs.check",
       "CHECK: ${{ needs.resolve.outputs.check }}",
       "ONE_CHECK: ${{ steps.one.outputs.pattern }}",
@@ -242,7 +245,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(steps[one - 2]!.run).toBe("pnpm install --frozen-lockfile");
     expect(steps[one - 1]).toEqual({
       name: "Select iPhone Duo on iOS 27.1",
-      if: "matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622')",
+      if: "matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
       run: [
         'echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo" >> "$GITHUB_ENV"',
         'echo "CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1" >> "$GITHUB_ENV"',

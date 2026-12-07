@@ -256,11 +256,12 @@ export function CodeBlock({
         <p className="code-more">
           <button
             type="button"
-            className="link-button"
+            className="unfold"
             aria-expanded={all}
             onClick={() => setAll((open) => !open)}
           >
             {moreWords(all, lines)}
+            <ChevronIcon className="unfold-chevron" />
           </button>
         </p>
       )}
@@ -457,13 +458,13 @@ export function CardFoot({
         <span className="spacer" />
         <button
           type="button"
-          className="link-button"
-          data-tone="muted"
+          className="unfold"
           aria-expanded={disclosure.open}
           aria-controls={disclosure.id}
           onClick={disclosure.toggle}
         >
           {RAW_WORDS.raw}
+          <ChevronIcon className="unfold-chevron" />
         </button>
       </div>
       {disclosure.open && (

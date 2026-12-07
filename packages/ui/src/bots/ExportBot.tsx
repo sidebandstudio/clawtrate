@@ -13,7 +13,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
-import { CloseIcon } from "../icons.tsx";
+import { CloseIcon, ChevronIcon } from "../icons.tsx";
 import { newestOnly } from "./delete-words.ts";
 import { Dialog } from "./Dialog.tsx";
 import {
@@ -289,11 +289,12 @@ export function ExportBot({
                 <>
                   <button
                     type="button"
-                    className="link-button"
+                    className="unfold"
                     aria-expanded={jobShown}
                     onClick={() => setJobShown((was) => !was)}
                   >
                     {jobShown ? HIDE : SHOW}
+                    <ChevronIcon className="unfold-chevron" />
                   </button>
                   {jobShown && <span className="b-export-job">{read.job}</span>}
                 </>

@@ -425,7 +425,7 @@ export function ConnectPhoneBody({
                 : "Make a new code"}
             </button>
           )}
-        <button type="button" className="button" data-variant="quiet" onClick={onClose}>
+        <button type="button" className="button" data-size="sm" onClick={onClose}>
           {screen.kind === "made" ? "Done" : "Close"}
         </button>
       </div>

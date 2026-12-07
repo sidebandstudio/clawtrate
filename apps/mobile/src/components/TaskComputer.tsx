@@ -45,7 +45,8 @@ import { Access } from "./Access.tsx";
 import type { DesktopKeys } from "./DesktopPicture.tsx";
 import { KeyboardIcon } from "./icons.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
-import { Button, Txt } from "./ui.tsx";
+import { StateValue } from "./NameValueRow.tsx";
+import { Button, Txt, type DotTone } from "./ui.tsx";
 
 const DesktopPicture = lazy(() => import("./DesktopPicture.tsx"));
 const ease = () => Easing.out(Easing.cubic);
@@ -65,7 +66,7 @@ const words: Record<DesktopPane["status"], string> = {
   "same-computer": "",
 };
 
-function StateWord({ word, reduce }: { word: string; reduce: boolean }) {
+function StateWord({ word, reduce, tone }: { word: string; reduce: boolean; tone?: DotTone }) {
   const [opacity] = useState(() => new Animated.Value(reduce ? 1 : 0));
   useEffect(() => {
     if (reduce) {
@@ -83,9 +84,17 @@ function StateWord({ word, reduce }: { word: string; reduce: boolean }) {
   }, [opacity, reduce]);
   return (
     <Animated.View style={{ opacity }}>
-      <Txt size={S["text-sm"]} color="text-muted" testID="phone-computer-state">
-        {word}
-      </Txt>
+      {tone ? (
+        <StateValue
+          state={{ label: word, tone }}
+          valueProps={{ testID: "phone-computer-state" }}
+          gap={S["space-1"]}
+        />
+      ) : (
+        <Txt size={S["text-sm"]} color="text-muted" testID="phone-computer-state">
+          {word}
+        </Txt>
+      )}
     </Animated.View>
   );
 }
@@ -520,7 +529,14 @@ export function TaskComputer({
       >
         <View style={{ flex: 1 }}>
           <Txt weight="medium">{name}</Txt>
-          {!!word && <StateWord key={word} word={word} reduce={reduce} />}
+          {!!word && (
+            <StateWord
+              key={word}
+              word={word}
+              reduce={reduce}
+              {...(word === words.live && { tone: "connected" })}
+            />
+          )}
           {setupLine && (
             <Txt size={S["text-sm"]} color="text-muted" testID="phone-computer-line">
               {setupLine}
@@ -589,7 +605,7 @@ export function TaskComputer({
                   {name}
                 </Txt>
                 <View style={!stack && styles.signInState}>
-                  <StateWord key={word} word={word} reduce={reduce} />
+                  <StateWord key={word} word={word} reduce={reduce} tone="connecting" />
                 </View>
               </View>
               <SignIn

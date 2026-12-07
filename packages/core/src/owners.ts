@@ -106,6 +106,9 @@ import {
   MAX_LEGACY_DECLINES,
   MAX_LEGACY_KEY_CHARS,
   MAX_NAME_CARDS,
+  MAX_NESTED_ARGS_CHARS,
+  MAX_NESTED_CALLS,
+  MAX_RECORD_DECLINED,
   MAX_NAME_ERROR_CHARS,
   MAX_SENT_RUNS,
   MAX_SENT_TEXT_CHARS,
@@ -174,6 +177,8 @@ const VERDICT_KEY = 64;
 const DIGEST = 32;
 const runWithoutSteps = worstCase(RUN, new Map([["steps", 0]]));
 const ROW = ID + WORST_ROW_CHARS;
+/** One call a Code Mode cell made (`NestedCall`): four ids, a flag, and a write's arguments as JSON writes them. */
+const NESTED_CALL = 4 * 6 * ID + 6 * MAX_NESTED_ARGS_CHARS + 128;
 
 /**
  * The client's own collections, by property path. `*` stands for the values
@@ -591,6 +596,27 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // change key, and the claim's tag.
   "botNames.heldUndos": { max: MAX_NAME_CARDS, each: 3 * ID, row: "bookkeeping" },
   "botNames.skipped": { max: MAX_BOTS, each: ID, row: "bookkeeping" },
+  // Names a line offered from a bot's identity file, by gateway, bot and name: once each here.
+  "botNames.offered": {
+    max: MAX_NAME_CARDS,
+    each: 2 * ID + MAX_NAME_CHARS + 2,
+    row: "bookkeeping",
+  },
+  // The record's declined edits as last read, bounded as the record is.
+  "botNames.declines": {
+    max: MAX_RECORD_DECLINED,
+    each: 2 * ID + MAX_NAME_CHARS + 2 * N,
+    row: "bookkeeping",
+    opaque: "`parseNameRecord`",
+  },
+  // Each task's calls Code Mode cells made, from its last read of history, for the rename alone:
+  // the newest `MAX_NAME_CARDS` tasks, each its newest `MAX_NESTED_CALLS` calls.
+  nestedCalls: {
+    max: MAX_NAME_CARDS,
+    each: ID + MAX_NESTED_CALLS * (NESTED_CALL + 1),
+    row: "bookkeeping",
+  },
+  "nestedCalls.*": { max: MAX_NESTED_CALLS, each: NESTED_CALL, row: null, opaque: "`nestedCalls`" },
   "botNames.checkedRuns": {
     max: MAX_CHECKED_RUNS,
     each: MAX_CHECKED_RUN_CHARS,

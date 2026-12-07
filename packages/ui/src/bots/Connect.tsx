@@ -1027,7 +1027,6 @@ export function useConnect({
                 <button
                   type="button"
                   className="button"
-                  data-variant="quiet"
                   data-size="sm"
                   disabled={putStatus === "saving"}
                   onClick={() => void putModelBack(change)}
@@ -1143,7 +1142,7 @@ export function useConnect({
     <button
       type="button"
       className="button"
-      data-variant="quiet"
+      data-size="sm"
       disabled={current.saving || current.cancelling}
       onClick={() => void bridge.send({ type: "cancelSignIn" }).catch(() => {})}
     >

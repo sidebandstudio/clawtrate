@@ -17,7 +17,7 @@ import {
 import { initialSetupState, type SetupLook, type SetupState } from "../src/setup.ts";
 import { initialState, type ConnectionState } from "../src/types.ts";
 import { accountsClient } from "./accounts-fake.ts";
-import { openTask } from "./client-harness.ts";
+import { ONCE, openTask, URL_A, URL_B } from "./client-harness.ts";
 import { deferred, sleep, until } from "./fake-gateway.ts";
 
 afterEach(() => {
@@ -126,7 +126,7 @@ describe("F-653: each check's sentence", () => {
     expect(line({ connection: connection({ ...down, restart: "late" }) }, "restart").line).toBe(
       "OpenClaw hasn't come back yet.",
     );
-    for (const code of ["PAIRING_REQUIRED", "AUTH_DEVICE_TOKEN_MISMATCH", "PAIRING_REJECTED"])
+    for (const code of ["PAIRING_REQUIRED", "AUTH_DEVICE_TOKEN_MISMATCH"])
       expect(
         line(
           {
@@ -505,6 +505,72 @@ describe("F-653: through the client", () => {
     expect(saved().suspended).toBe(true);
     expect(gateway.sockets.length).toBe(sockets);
     expect(client.state.connection.status).toBe("disconnected");
+    client.stop();
+  });
+
+  it("#1738: a repair that starts while Disconnect's saved-settings read is in flight keeps Disconnect saved and opens no socket", async () => {
+    const { client, gateway, storage } = await openTask({ client: ONCE });
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await until(() => client.state.connection.status === "reconnecting");
+    await client.checkHelp();
+    gateway.refuseConnections = false;
+    const readEntered = deferred<void>();
+    const releaseRead = deferred<void>();
+    const originalGet = storage.get;
+    storage.get = async (key) => {
+      if (key === "connection") {
+        storage.get = originalGet;
+        readEntered.resolve();
+        await releaseRead.promise;
+      }
+      return originalGet(key);
+    };
+    const suspending = client.suspend();
+    await readEntered.promise;
+    const repairing = client.repairHelp();
+    await until(() => client.state.help?.status === "repairing");
+    const sockets = gateway.sockets.length;
+    releaseRead.resolve();
+    await Promise.all([suspending, repairing]);
+    const saved = JSON.parse(storage.data.get("connection")!) as { suspended?: boolean };
+    expect(saved.suspended).toBe(true);
+    expect(gateway.sockets.length).toBe(sockets);
+    expect(client.state.connection.status).toBe("disconnected");
+    expect(client.state.help).toMatchObject({ status: "ready", repair: "disconnected" });
+    client.stop();
+  });
+
+  it("#1738: a repair that starts while Connect to another gateway is saving opens no second socket", async () => {
+    const { client, gateway, storage } = await openTask({ client: ONCE });
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await until(() => client.state.connection.status === "reconnecting");
+    await client.checkHelp();
+    gateway.refuseConnections = false;
+    const writeEntered = deferred<void>();
+    const releaseWrite = deferred<void>();
+    const originalSet = storage.set;
+    storage.set = async (key, value) => {
+      if (key === "connection") {
+        storage.set = originalSet;
+        writeEntered.resolve();
+        await releaseWrite.promise;
+      }
+      return originalSet(key, value);
+    };
+    const socketsA = gateway.sockets.filter((each) => each.url === URL_A).length;
+    const connecting = client.connect({ url: URL_B });
+    await writeEntered.promise;
+    const repairing = client.repairHelp();
+    await until(() => client.state.help?.status === "repairing");
+    releaseWrite.resolve();
+    await Promise.all([connecting, repairing]);
+    await until(() => client.state.connection.status === "connected");
+    expect(client.state.connection.gatewayUrl).toBe(URL_B);
+    expect(gateway.sockets.filter((each) => each.url === URL_B)).toHaveLength(1);
+    expect(gateway.sockets.filter((each) => each.url === URL_A)).toHaveLength(socketsA);
+    expect(client.state.help ?? null).toBeNull();
     client.stop();
   });
 

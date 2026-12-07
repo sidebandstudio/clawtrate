@@ -43,6 +43,7 @@ import { utf8Length } from "../src/encoding.ts";
 import { ADMIN_SCOPES } from "../src/scopes.ts";
 import type { Bot, GatewayStamp, NameLine, NameRecordChange } from "../src/types.ts";
 import { agentEvent, grantingGateway, openTask, URL_A } from "./client-harness.ts";
+import { codeModeRun } from "./code-mode-history.ts";
 import { deferred, guidesOff, memoryStorage, sleep, tokenKey, until } from "./fake-gateway.ts";
 
 const NOW = 1_795_000_000_000;
@@ -479,6 +480,8 @@ function device(
     start?: string | null;
     /** The gateway takes `expectedWorkspace` (OpenClaw 2026.11.10 and later). */
     expectedWorkspace?: boolean;
+    /** The bot's folder as the task has it from the gateway (default: not known). */
+    workspaceRoot?: string | null;
   } = {},
 ) {
   let lines: NameLine[] = [];
@@ -525,6 +528,7 @@ function device(
           : options.steps,
       steered: options.steered ?? false,
       owner: options.owner ?? true,
+      workspaceRoot: options.workspaceRoot ?? null,
     }),
     missingScope: () => false,
     certainRefusal: (error) => error instanceof Error && error.message === "refused",
@@ -1164,7 +1168,8 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     const quiet = device(gw, { steps: [] });
     await quiet.engine.afterRun("pip", KEY, "run-2");
     expect(gw.state.updates).toEqual(["Juniper", "Pip"]);
-    expect(quiet.lines()).toEqual([]);
+    // The undone name isn't offered: the device shows the record's Undo, as any device does.
+    expect(quiet.lines().map((each) => each.status)).toEqual(["undone"]);
     // The person asks again: a fresh edit, applied, with its line.
     gw.state.file = "- **Name:** Juniper\n";
     me.engine.sent(KEY, "run-3", "Juniper after all, please");
@@ -1203,7 +1208,8 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     const n = device(none, { steps: [] });
     n.engine.sent(KEY, "run-1", "call yourself Juniper");
     await n.engine.afterRun("pip", KEY, "run-1");
-    expect(n.lines()).toEqual([]);
+    // Nothing renamed: the one line offers the name the file gives (never silent).
+    expect(n.lines().map((each) => each.status)).toEqual(["found"]);
     expect(none.state.updates).toEqual([]);
 
     const steered = gateway();
@@ -1217,7 +1223,7 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     const v = device(unstarted, { start: null });
     v.engine.sent(KEY, "run-1", "call yourself Juniper");
     await v.engine.afterRun("pip", KEY, "run-1");
-    expect(v.lines()).toEqual([]);
+    expect(v.lines().map((each) => each.status)).toEqual(["found"]);
     expect(unstarted.state.updates).toEqual([]);
 
     // History unread at the run's end: who sent the run isn't known, so nothing is done.
@@ -1225,7 +1231,7 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     const u = device(unread, { history: false });
     u.engine.sent(KEY, "run-1", "call yourself Juniper");
     await u.engine.afterRun("pip", KEY, "run-1");
-    expect(u.lines()).toEqual([]);
+    expect(u.lines().map((each) => each.status)).toEqual(["found"]);
     expect(unread.state.updates).toEqual([]);
 
     const files = gateway();
@@ -2184,7 +2190,8 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     me.engine.sent(KEY, "run-1", "call yourself Juniper");
     await me.engine.afterRun("pip", KEY, "run-1");
     expect(gw.state.updates).toEqual([]);
-    expect(me.lines()).toEqual([]);
+    // Nothing renamed: the one line offers the name the file gives (never silent).
+    expect(me.lines().map((each) => each.status)).toEqual(["found"]);
   });
 
   it("F-552: what a write puts on the Name line, by tool", () => {
@@ -2619,19 +2626,26 @@ describe("F-552: through the client", () => {
       sent.push({ message, key: idempotencyKey, at: Date.now() });
       return { runId: idempotencyKey, status: "started" };
     };
+    /** Rows of the runs, after the person's messages: what the gateway stored of each run. */
+    const later: unknown[] = [];
     gw.handlers["chat.history"] = () => ({
-      messages: sent.map((each, n) => ({
-        role: "user",
-        content: each.message,
-        timestamp: each.at,
-        __openclaw: {
-          id: `u-${n}`,
-          seq: n + 1,
-          idempotencyKey: each.key,
-          ...((options.owner ?? true) ? { senderIsOwner: true } : {}),
-        },
-      })),
+      messages: [
+        ...sent.map((each, n) => ({
+          role: "user",
+          content: each.message,
+          timestamp: each.at,
+          __openclaw: {
+            id: `u-${n}`,
+            seq: n + 1,
+            idempotencyKey: each.key,
+            ...((options.owner ?? true) ? { senderIsOwner: true } : {}),
+          },
+        })),
+        ...later,
+      ],
     });
+    // The bot's folder, as the gateway lists its files (`workspaceRoot`).
+    gw.handlers["agents.files.list"] = () => ({ workspace: "/w/new-bot", files: [] });
     const bots = { name: "New bot" };
     // With a failing identity read, a record kept from before: what Recent changes would list.
     let stored: unknown = options.identityFails
@@ -2756,7 +2770,7 @@ describe("F-552: through the client", () => {
       await until(() => checks.some((each) => each.runId === id), 10_000);
       for (let n = 0; n < checks.length; n += 1) await checks[n]!.done;
     };
-    return { client, gw, files, bots, edit, begin, sent, checked };
+    return { client, gw, files, bots, edit, begin, sent, checked, later };
   }
 
   it("F-552: a name the bot writes in a run this device sent is the person's ask, applied with its file left as the bot wrote it, and Undo puts back the name it names in the Name line alone", async () => {
@@ -2794,6 +2808,105 @@ describe("F-552: through the client", () => {
     }
   });
 
+  it("F-552: a Code Mode cell's edit of the bot's IDENTITY.md by its absolute path, kept only in history, is the person's rename", async () => {
+    const { client, gw, files, begin, later, checked } = await namingClient();
+    try {
+      await until(
+        () => client.state.transcripts["agent:new-bot:main"]?.workspaceRoot === "/w/new-bot",
+      );
+      const id = client.sendMessage("agent:new-bot:main", "call yourself Johnny");
+      await until(() => gw.calls("chat.send").length === 1);
+      await begin(id);
+      // Live, the stream shows the cell; the call its code made is kept only as history's row.
+      gw.emit(
+        "agent",
+        agentEvent(
+          id,
+          2,
+          "tool",
+          { phase: "start", name: "exec", toolCallId: "cell-1", args: { code: "await edit()" } },
+          "agent:new-bot:main",
+        ),
+      );
+      files.content = "- **Name:** Johnny\n";
+      const edit = {
+        id: "cell-1:edit",
+        name: "edit",
+        args: {
+          path: "/w/new-bot/IDENTITY.md",
+          edits: [{ oldText: "- **Name:** New bot", newText: "- **Name:** Johnny" }],
+        },
+      };
+      const rows = codeModeRun(id, "call yourself Johnny", [{ cell: "cell-1", calls: [edit] }]);
+      // The person's message is the client's own row; the run's rows follow it.
+      later.push(...rows.slice(1).map((row) => ({ ...(row as object), timestamp: Date.now() })));
+      gw.emit(
+        "agent",
+        agentEvent(
+          id,
+          3,
+          "tool",
+          {
+            phase: "result",
+            name: "exec",
+            toolCallId: "cell-1",
+            isError: false,
+            result: { content: [] },
+          },
+          "agent:new-bot:main",
+        ),
+      );
+      gw.emit("agent", agentEvent(id, 4, "lifecycle", { phase: "end" }, "agent:new-bot:main"));
+      await checked(id);
+      await until(() => client.state.botNames?.[0]?.status === "renamed");
+      expect(client.state.botNames![0]).toMatchObject({
+        from: "New bot",
+        to: "Johnny",
+        whose: "person",
+      });
+      // The conversation draws what it drew before: the cell (Code Mode's calls are the rename's).
+      const steps = client.state.transcripts["agent:new-bot:main"]!.runs.find(
+        (r) => r.id === id,
+      )!.steps;
+      expect(steps.map((step) => step.toolCallId)).toEqual(["cell-1"]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-552: a Code Mode cell's edit whose result is an error renames nothing", async () => {
+    const { client, gw, files, begin, later, checked } = await namingClient();
+    try {
+      await until(
+        () => client.state.transcripts["agent:new-bot:main"]?.workspaceRoot === "/w/new-bot",
+      );
+      const id = client.sendMessage("agent:new-bot:main", "call yourself Johnny");
+      await until(() => gw.calls("chat.send").length === 1);
+      await begin(id);
+      files.content = "- **Name:** Johnny\n";
+      const edit = {
+        id: "cell-1:edit",
+        name: "edit",
+        isError: true,
+        args: {
+          path: "/w/new-bot/IDENTITY.md",
+          edits: [{ oldText: "- **Name:** New bot", newText: "- **Name:** Johnny" }],
+        },
+      };
+      const rows = codeModeRun(id, "call yourself Johnny", [{ cell: "cell-1", calls: [edit] }]);
+      later.push(...rows.slice(1).map((row) => ({ ...(row as object), timestamp: Date.now() })));
+      gw.emit("agent", agentEvent(id, 2, "lifecycle", { phase: "end" }, "agent:new-bot:main"));
+      await checked(id);
+      await sleep(50);
+      // Nothing renamed: the one line offers the name the file gives (never silent).
+      await until(() => client.state.botNames?.[0]?.status === "found");
+      expect(client.state.botNames!.map((each) => each.status)).toEqual(["found"]);
+      expect(gw.calls("agents.update")).toEqual([]);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-552: a run whose message the gateway didn't store as the owner's renames nothing", async () => {
     const { client, gw, edit, begin, checked } = await namingClient({ owner: false });
     try {
@@ -2804,7 +2917,9 @@ describe("F-552: through the client", () => {
       gw.emit("agent", agentEvent(id, 4, "lifecycle", { phase: "end" }, "agent:new-bot:main"));
       await checked(id);
       expect(gw.calls("agents.update")).toEqual([]);
-      expect(client.state.botNames ?? []).toEqual([]);
+      // Nothing renamed: the one line offers the name the file gives (never silent).
+      await until(() => client.state.botNames?.[0]?.status === "found");
+      expect(client.state.botNames!.map((each) => each.status)).toEqual(["found"]);
     } finally {
       client.stop();
     }
@@ -2832,7 +2947,9 @@ describe("F-552: through the client", () => {
       gw.emit("agent", agentEvent(id, 4, "lifecycle", { phase: "end" }, "agent:new-bot:main"));
       await checked(id);
       expect(gw.calls("agents.update")).toEqual([]);
-      expect(client.state.botNames ?? []).toEqual([]);
+      // Nothing renamed: the one line offers the name the file gives (never silent).
+      await until(() => client.state.botNames?.[0]?.status === "found");
+      expect(client.state.botNames!.map((each) => each.status)).toEqual(["found"]);
     } finally {
       client.stop();
     }
@@ -3021,7 +3138,9 @@ describe("F-552: through the client", () => {
       await checked(id);
       await sleep(300);
       expect(gw.calls("agents.update")).toEqual([]);
-      expect(client.state.botNames ?? []).toEqual([]);
+      // Nothing renamed: the one line offers the name the file gives (never silent).
+      await until(() => client.state.botNames?.[0]?.status === "found");
+      expect(client.state.botNames!.map((each) => each.status)).toEqual(["found"]);
     } finally {
       client.stop();
     }
@@ -3053,7 +3172,9 @@ describe("F-552: through the client", () => {
       gw.emit("agent", agentEvent(id, 4, "lifecycle", { phase: "end" }, key));
       await checked(id);
       expect(gw.calls("agents.update")).toEqual([]);
-      expect(client.state.botNames ?? []).toEqual([]);
+      // Nothing renamed: the one line offers the name the file gives (never silent).
+      await until(() => client.state.botNames?.[0]?.status === "found");
+      expect(client.state.botNames!.map((each) => each.status)).toEqual(["found"]);
     } finally {
       client.stop();
     }
@@ -3099,7 +3220,9 @@ describe("F-552: through the client", () => {
       await until(() => !client["loads"].has(key));
       expect(tries).toBe(1);
       expect(gw.calls("agents.update")).toEqual([]);
-      expect(client.state.botNames ?? []).toEqual([]);
+      // Nothing renamed: the one line offers the name the file gives (never silent).
+      await until(() => client.state.botNames?.[0]?.status === "found");
+      expect(client.state.botNames!.map((each) => each.status)).toEqual(["found"]);
     } finally {
       stop();
       client.stop();
@@ -3585,5 +3708,277 @@ describe("#1646: a rename and its Undo keep the bot's own IDENTITY.md", () => {
     gw.state.between = () => (gw.state.file = authored("Vale").replace("tidy", "neat"));
     await device(gw).engine.rename("pip", "Maple", "Pip", STAMP);
     expect(gw.state.file).toBe(authored("Maple"));
+  });
+});
+
+describe("F-552: a bot's own edit of its IDENTITY.md, from every runtime", () => {
+  const ROOT = "/w/pip";
+  const DIFF = "@@ -1,2 +1,2 @@\n-- **Name:** Pip\n+- **Name:** Juniper\n - **Creature:** owl\n";
+  /** A patch as some runtimes send it: a list of changes, each with its path and diff. */
+  const changes = (...list: Array<{ path: string; diff?: string }>): RunStepFacts => ({
+    toolName: "apply_patch",
+    args: JSON.stringify({
+      changes: list.map(({ path, diff }) => ({
+        path,
+        kind: "update",
+        stat: { added: 1, removed: 1 },
+        diff: diff ?? DIFF,
+      })),
+    }),
+    ok: true,
+  });
+  const run = async (steps: RunStepFacts[], workspaceRoot: string | null = ROOT) => {
+    const gw = gateway();
+    const me = device(gw, { steps, workspaceRoot });
+    await me.engine.afterRun("pip", KEY, "run-1");
+    return { gw, me };
+  };
+  const renamed = async (steps: RunStepFacts[], workspaceRoot: string | null = ROOT) => {
+    const { gw, me } = await run(steps, workspaceRoot);
+    return gw.state.updates.length === 1 && me.line()?.status === "renamed";
+  };
+
+  it("F-552: a list of changes whose path is the bot's IDENTITY.md under its folder renames it, as the bot's own doing", async () => {
+    const { gw, me } = await run([changes({ path: `${ROOT}/IDENTITY.md` })]);
+    expect(gw.state.updates).toEqual(["Juniper"]);
+    expect(me.line()).toMatchObject({
+      from: "Pip",
+      to: "Juniper",
+      whose: "bot",
+      status: "renamed",
+    });
+  });
+
+  it("F-552: a list of changes with the bare IDENTITY.md renames it, with or without the folder known", async () => {
+    expect(await renamed([changes({ path: "IDENTITY.md" })])).toBe(true);
+    expect(await renamed([changes({ path: "IDENTITY.md" })], null)).toBe(true);
+  });
+
+  it("F-552: a change that moves IDENTITY.md elsewhere is not the bot's own write; an update with no move is", async () => {
+    const moved = (kind: unknown): RunStepFacts => ({
+      toolName: "apply_patch",
+      args: JSON.stringify({
+        changes: [{ path: `${ROOT}/IDENTITY.md`, kind, diff: DIFF }],
+      }),
+      ok: true,
+    });
+    expect(await renamed([moved({ type: "update", move_path: `${ROOT}/OLD.md` })])).toBe(false);
+    expect(await renamed([moved({ type: "update", movePath: `${ROOT}/OLD.md` })])).toBe(false);
+    expect(await renamed([moved({ type: "update", move_path: null })])).toBe(true);
+    // In a patch's text too.
+    const text = `*** Begin Patch\n*** Update File: IDENTITY.md\n*** Move to: OLD.md\n@@\n-- **Name:** Pip\n+- **Name:** Juniper\n*** End Patch`;
+    expect(
+      await renamed([{ toolName: "apply_patch", args: JSON.stringify({ input: text }), ok: true }]),
+    ).toBe(false);
+  });
+
+  it("F-552: an absolute path is the bot's own file only as exactly its folder and /IDENTITY.md", async () => {
+    for (const path of [
+      // Another bot's folder.
+      "/w/otto/IDENTITY.md",
+      // A path that only ends with the bot's folder and file.
+      `/srv${ROOT}/IDENTITY.md`,
+      `${ROOT}/notes/IDENTITY.md`,
+      // Never resolved: a way round, a doubled or trailing slash, another case.
+      `${ROOT}/notes/../IDENTITY.md`,
+      `${ROOT}/./IDENTITY.md`,
+      `${ROOT}//IDENTITY.md`,
+      `${ROOT}/IDENTITY.md/`,
+      `${ROOT}/identity.md`,
+      `/W/pip/IDENTITY.md`,
+    ])
+      expect(await renamed([changes({ path })]), path).toBe(false);
+  });
+
+  it("F-552: with the bot's folder not known, an absolute path is not its own file", async () => {
+    expect(await renamed([changes({ path: `${ROOT}/IDENTITY.md` })], null)).toBe(false);
+    const edit = {
+      ...EDIT_OWN,
+      args: JSON.stringify({ ...JSON.parse(EDIT_OWN.args!), path: `${ROOT}/IDENTITY.md` }),
+    };
+    expect(await renamed([edit], null)).toBe(false);
+  });
+
+  it("F-552: a list of changes that also changes another file is not the bot's rename", async () => {
+    const two: RunStepFacts = {
+      toolName: "apply_patch",
+      args: JSON.stringify({
+        changes: [
+          { path: `${ROOT}/IDENTITY.md`, kind: "update", diff: DIFF },
+          { path: `${ROOT}/notes.md`, kind: "update", diff: "@@\n-a\n+b\n" },
+        ],
+      }),
+      ok: true,
+    };
+    expect(await renamed([two])).toBe(false);
+    // Nor an empty list, nor a change without a path.
+    expect(await renamed([changes()])).toBe(false);
+    expect(
+      await renamed([
+        { toolName: "apply_patch", args: '{"changes":[{"diff":"+- Name: Juniper"}]}', ok: true },
+      ]),
+    ).toBe(false);
+  });
+
+  it("F-552: a change whose diff leaves the Name line as it was names nothing", async () => {
+    const other =
+      "@@ -1,2 +1,2 @@\n - **Name:** Juniper\n-- **Creature:** owl\n+- **Creature:** fox\n";
+    expect(await renamed([changes({ path: `${ROOT}/IDENTITY.md`, diff: other })])).toBe(false);
+    const kept =
+      "@@\n-- **Name:** Juniper\n-- Creature: owl\n+- **Name:** Juniper\n+- Creature: fox\n";
+    expect(await renamed([changes({ path: `${ROOT}/IDENTITY.md`, diff: kept })])).toBe(false);
+    expect(nameWritten([changes({ path: `${ROOT}/IDENTITY.md` })], "Juniper", ROOT)).toBe(true);
+    expect(nameWritten([changes({ path: `${ROOT}/IDENTITY.md` })], "Juniper")).toBe(false);
+  });
+
+  it("F-552: edit and write with the absolute path of the bot's IDENTITY.md rename it", async () => {
+    const edit: RunStepFacts = {
+      toolName: "edit",
+      args: JSON.stringify({
+        path: `${ROOT}/IDENTITY.md`,
+        oldText: "- **Name:** Pip",
+        newText: "- **Name:** Juniper",
+      }),
+      ok: true,
+    };
+    const write: RunStepFacts = {
+      toolName: "write",
+      args: JSON.stringify({ file_path: `${ROOT}/IDENTITY.md`, content: "- **Name:** Juniper\n" }),
+      ok: true,
+    };
+    expect(await renamed([edit])).toBe(true);
+    expect(await renamed([write])).toBe(true);
+    // Under another bot's folder, neither.
+    const elsewhere = (each: RunStepFacts) => ({
+      ...each,
+      args: each.args!.replace(ROOT, "/w/otto"),
+    });
+    expect(await renamed([elsewhere(edit)])).toBe(false);
+    expect(await renamed([elsewhere(write)])).toBe(false);
+  });
+
+  it("F-552: the person's own ask in a list of changes is still the person's", async () => {
+    const gw = gateway();
+    const me = device(gw, {
+      steps: [changes({ path: `${ROOT}/IDENTITY.md` })],
+      workspaceRoot: ROOT,
+    });
+    me.engine.sent(KEY, "run-1", "call yourself Juniper");
+    await me.engine.afterRun("pip", KEY, "run-1");
+    expect(me.line()).toMatchObject({ whose: "person", status: "renamed" });
+    expect(
+      judgeRename(
+        {
+          sentHere: true,
+          text: "call yourself Juniper",
+          attachments: false,
+          steered: false,
+          steps: [changes({ path: `${ROOT}/IDENTITY.md` })],
+          workspaceRoot: ROOT,
+        },
+        "Juniper",
+      ),
+    ).toEqual({ whose: "person", source: null });
+  });
+});
+
+describe("F-552: an identity file that names the bot otherwise is never silent", () => {
+  /** Pip's run ended with Juniper in its file and no write of it seen: the steps show none. */
+  const quiet = (options: Parameters<typeof device>[1] = {}) => {
+    const gw = gateway();
+    const me = device(gw, { steps: [], ...options });
+    return { gw, me };
+  };
+  const found = { botId: "pip", from: "Pip", to: "Juniper", status: "found", whose: "file" };
+
+  it("F-552: the line offers the name once, and nothing is renamed by itself", async () => {
+    const { gw, me } = quiet();
+    await me.engine.afterRun("pip", KEY, "run-1");
+    expect(me.line()).toMatchObject(found);
+    expect(gw.state.updates).toEqual([]);
+    // Another run with the same name: the same line, still once.
+    await me.engine.afterRun("pip", KEY, "run-2");
+    expect(me.lines()).toHaveLength(1);
+    // Closed, it doesn't come back for that name.
+    me.engine.dismiss("pip", me.line()!.run, STAMP);
+    await me.engine.afterRun("pip", KEY, "run-3");
+    expect(me.lines()).toEqual([]);
+    // A run whose history this device couldn't read, nor its start: the same.
+    const other = quiet({ history: false });
+    await other.me.engine.afterRun("pip", KEY, "run-1");
+    expect(other.me.line()).toMatchObject(found);
+    const unstarted = quiet({ start: null });
+    await unstarted.me.engine.afterRun("pip", KEY, "run-1");
+    expect(unstarted.me.line()).toMatchObject(found);
+  });
+
+  it("F-552: pressed, it is a rename by hand: one write, then Renamed to with Undo", async () => {
+    const { gw, me } = quiet();
+    await me.engine.afterRun("pip", KEY, "run-1");
+    const line = me.line()!;
+    await me.engine.rename("pip", line.to, line.from, line.stamp);
+    expect(me.line()).toMatchObject({
+      from: "Pip",
+      to: "Juniper",
+      status: "renamed",
+      whose: "person",
+    });
+    expect(undoable(me, gw)).toBe(true);
+    // The file already names it: the settings are the one write.
+    expect(gw.state.updates).toEqual(["Juniper"]);
+    expect(gw.state.fileSets).toEqual([]);
+    // It closed with the press: the next run doesn't offer it again.
+    await me.engine.afterRun("pip", KEY, "run-2");
+    expect(me.line()?.status).toBe("renamed");
+  });
+
+  it("F-552: pressed while another bot has the name, it says the hand rename's refusal", async () => {
+    const { gw, me } = quiet();
+    await me.engine.afterRun("pip", KEY, "run-1");
+    gw.state.bots = gw.state.bots.map((b) => (b.id === "otto" ? { ...b, name: "Juniper" } : b));
+    const line = me.line()!;
+    await expect(me.engine.rename("pip", line.to, line.from, line.stamp)).rejects.toThrow(
+      "Another bot is called Juniper.",
+    );
+    expect(gw.state.updates).toEqual([]);
+  });
+
+  it("F-552: it closes when the bot is renamed some other way, and when the file's name goes back", async () => {
+    const renamed = quiet();
+    await renamed.me.engine.afterRun("pip", KEY, "run-1");
+    renamed.gw.state.bots = renamed.gw.state.bots.map((b) =>
+      b.id === "pip" ? { ...b, name: "Maple" } : b,
+    );
+    renamed.me.engine.onBots(renamed.gw.state.bots);
+    expect(renamed.me.lines()).toEqual([]);
+    const back = quiet();
+    await back.me.engine.afterRun("pip", KEY, "run-1");
+    expect(back.me.line()).toMatchObject(found);
+    back.gw.state.file = "- **Name:** Pip\n";
+    await back.me.engine.afterRun("pip", KEY, "run-2");
+    expect(back.me.lines()).toEqual([]);
+  });
+
+  it("F-552: never for the gateway's default bot, nor for a name the person undid or declined", async () => {
+    const main = quiet();
+    main.gw.state.bots = main.gw.state.bots.map((b) =>
+      b.id === "pip" ? { ...b, isDefault: true } : b,
+    );
+    await main.me.engine.afterRun("pip", KEY, "run-1");
+    expect(main.me.lines()).toEqual([]);
+    const undone = quiet();
+    undone.gw.state.record = record({
+      changes: [change({ at: NOW - 5_000, done: NOW - 5_000, undone: NOW - 2_000 })],
+    });
+    await undone.me.engine.loadRecord();
+    await undone.me.engine.afterRun("pip", KEY, "run-1");
+    expect(undone.me.lines().filter((each) => each.status === "found")).toEqual([]);
+    const declined = quiet();
+    declined.gw.state.record = record({
+      declined: [{ bot: "pip", name: "Juniper", file: FILE_TAG, at: NOW - 1_000 }],
+    });
+    await declined.me.engine.loadRecord();
+    await declined.me.engine.afterRun("pip", KEY, "run-1");
+    expect(declined.me.lines()).toEqual([]);
   });
 });
