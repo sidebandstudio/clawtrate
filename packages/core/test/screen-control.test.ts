@@ -126,7 +126,12 @@ describe("F-690: the Computer tab", () => {
       screenControlRefused(
         runOf(
           refused,
-          step("tool:d", 5_000, { status: "ok" }, JSON.stringify({ status: "ok", message: REFUSED })),
+          step(
+            "tool:d",
+            5_000,
+            { status: "ok" },
+            JSON.stringify({ status: "ok", message: REFUSED }),
+          ),
         ),
       ),
     ).toBe(false);
