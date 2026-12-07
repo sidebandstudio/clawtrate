@@ -75,3 +75,26 @@ it("a centered wrapping name centers its lines", async () => {
   const row = root.find((node) => String(node.type) === "View" && node.props.testID === "n");
   expect(row.props.style[1]).toEqual({ justifyContent: "center" });
 });
+
+it("a name read right to left, or written without spaces, stays one text", async () => {
+  for (const name of ["مساعد المنزل الذكي", "毎朝のバックアップと証明書の確認", "Otto 東京"]) {
+    const root = await draw({ children: name, testID: "n" });
+    const texts = root.findAllByType(Txt);
+    expect(texts).toHaveLength(1);
+    expect(texts[0]!.props).toMatchObject({ children: name, testID: "n" });
+    expect(texts[0]!.props.numberOfLines).toBeUndefined();
+    await act(async () => rendered?.unmount());
+    rendered = undefined;
+  }
+});
+
+it("a wrapping name breaks at a new line or a tab too, and draws every word", async () => {
+  const root = await draw({ children: "Disk full\non the\tbox", testID: "n" });
+  expect(root.findAllByType(Txt).map((word) => word.props.children)).toEqual([
+    "Disk",
+    "full",
+    "on",
+    "the",
+    "box",
+  ]);
+});

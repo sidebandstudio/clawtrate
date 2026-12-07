@@ -1838,12 +1838,7 @@ describe("a task's files on iPhone", () => {
     await reader.release(240);
     expect(one(drawn, "task-folder")).toBeDefined();
     await (await drag()).release(240);
-    // The folder's name heads it, read whole: each word is its own text.
-    expect(
-      one(drawn, "task-folder").findAll(
-        (node) => isHost(node) && node.props.accessibilityLabel === "Otto's workspace",
-      ),
-    ).not.toHaveLength(0);
+    expect(textOf(one(drawn, "task-folder"))).toContain("Otto's workspace");
     await (await drag()).release(240);
     expect(details(drawn)).toBeDefined();
     await (await drag()).release(240);

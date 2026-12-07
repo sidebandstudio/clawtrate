@@ -42,7 +42,7 @@ import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { TaskComputer } from "../components/TaskComputer.tsx";
-import { Button, Name, Txt } from "../components/ui.tsx";
+import { Button, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
@@ -166,9 +166,9 @@ function LevelTitle({ text, active }: { text: string; active: boolean }) {
   }, [active]);
   return (
     <View ref={heading} accessible accessibilityRole="header" accessibilityLabel={text}>
-      <Name size={S["text-lg"]} weight="strong">
+      <Txt size={S["text-lg"]} weight="strong">
         {text}
-      </Name>
+      </Txt>
     </View>
   );
 }
@@ -218,7 +218,7 @@ function FileRow({
         <Icon color={c["text-muted"]} />
       </View>
       <View style={{ flex: 1 }}>
-        <Name weight={time ? "strong" : "medium"}>{name}</Name>
+        <Txt weight={time ? "strong" : "medium"}>{name}</Txt>
         {metadata !== "" && (
           <Txt color="text-muted">
             {detail}

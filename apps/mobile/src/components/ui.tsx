@@ -320,7 +320,15 @@ export function UnreadDot() {
 const SPACE_EM = 0.245;
 
 /**
- * A name a person or a bot gave: a bot's, a task's, a routine's, a gateway's or a file's. Given
+ * Letters read right to left (Hebrew, Arabic and their neighbours), or written without spaces
+ * between words (Thai, Lao, Myanmar, Khmer, Japanese, Chinese). A name holding any stays one
+ * text: iOS orders and breaks those lines itself, and its words can't be laid out one by one.
+ */
+const WHOLE_TEXT =
+  /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
+
+/**
+ * A name a person or a bot gave: a bot's, a task's, a routine's or a gateway's. Given
  * `numberOfLines`, it is plain text that ends in "…". Otherwise it wraps only at a space, and a
  * word longer than its line ends in "…": iOS would break that word by character, whatever the
  * line break mode, so each word is its own line of text in a wrapping row. It never shrinks.
@@ -338,8 +346,10 @@ export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
     ...text
   } = props;
   const { fontScale } = useWindowDimensions();
-  const words = children.split(" ").filter(Boolean);
-  if (numberOfLines !== undefined || words.length === 0) return <Txt {...props} />;
+  const words = children.split(/\s+/).filter(Boolean);
+  if (numberOfLines !== undefined || words.length === 0 || WHOLE_TEXT.test(children)) {
+    return <Txt {...props} />;
+  }
   const scale = Math.min(fontScale, maxFontSizeMultiplier || fontScale);
   const space = (text.size ?? S["text-base"]) * scale * SPACE_EM;
   const centered = !Array.isArray(style) && (style as TextStyle | null)?.textAlign === "center";
