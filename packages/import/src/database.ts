@@ -11,7 +11,7 @@
 //   file, as every reader does. Each connection reads one page of rows and is closed.
 // - A `-wal` with no `-shm`, or a `-journal` with content: OpenClaw stopped mid-write. Reading it
 //   would mean SQLite repairing it, so it is skipped.
-import { statSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { WHY, findInside, isFile } from "./files.ts";
@@ -39,7 +39,11 @@ export type DatabaseKind = keyof typeof KNOWN_SCHEMA;
 
 export type Opened = { db: DatabaseSync; path: string } | { why: string };
 
-const size = (path: string) => statSync(path, { throwIfNoEntry: false })?.size;
+/** The size of a file beside the database; NaN when it is a link, which is never followed. */
+const size = (path: string) => {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  return stat?.isSymbolicLink() ? NaN : stat?.size;
+};
 
 /** Opens `rel` inside `root` for one short read, or says why it can't. */
 export function openDatabase(root: string, rel: string, kind: DatabaseKind): Opened {
@@ -47,7 +51,9 @@ export function openDatabase(root: string, rel: string, kind: DatabaseKind): Ope
   if (!isFile(found)) return { why: "why" in found ? found.why : WHY.notFile };
   const wal = size(`${found.path}-wal`);
   const shm = size(`${found.path}-shm`);
-  if ((size(`${found.path}-journal`) ?? 0) > 0) return { why: WHY.notClosed };
+  const journal = size(`${found.path}-journal`);
+  if ([wal, shm, journal].some(Number.isNaN)) return { why: WHY.unreadable };
+  if ((journal ?? 0) > 0) return { why: WHY.notClosed };
   // An empty `-wal` holds no rows, so it reads like none at all.
   const live = wal !== undefined && shm !== undefined;
   if (!live && (wal ?? 0) > 0) return { why: WHY.notClosed };
@@ -95,38 +101,46 @@ export function withDatabase<T>(
   }
 }
 
-/** True when each of `names` that exists is a table, and, unless `triggers`, no trigger is on any of them. */
+/**
+ * True when each of `names` that exists is one ordinary table (not a view, a virtual table or a
+ * second object of the same name), and, unless `triggers`, no trigger is on any of them. SQLite
+ * resolves a name ignoring the case of its letters, so every comparison here does too.
+ */
 function onlyTables(db: DatabaseSync, names: readonly string[], triggers: boolean): boolean {
   const marks = names.map(() => "?").join(", ");
   const rows = db
     .prepare(
-      `SELECT type, name, tbl_name FROM sqlite_master WHERE name IN (${marks}) OR tbl_name IN (${marks})`,
+      `SELECT type, lower(name) AS name, sql FROM sqlite_master
+        WHERE lower(name) IN (${marks}) OR lower(tbl_name) IN (${marks})`,
     )
     .all(...names, ...names);
-  return rows.every((row) =>
-    names.includes(String(row.name))
-      ? row.type === "table"
-      : (triggers || row.type !== "trigger") && row.type !== "view",
-  );
+  return rows.every((row) => {
+    if (!names.includes(String(row.name)))
+      return (triggers || row.type !== "trigger") && row.type !== "view";
+    const same = rows.filter((other) => other.name === row.name).length;
+    return same === 1 && row.type === "table" && /^CREATE\s+TABLE\s/i.test(String(row.sql));
+  });
 }
 
 /** The writer's schema: the greatest of the header, the ownership row and, for shared state, its content version. */
 function schemaVersion(db: DatabaseSync, kind: DatabaseKind): number {
   const versions = [Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0)];
+  // Only this kind's own names, checked by onlyTables, are queried.
   const has = (name: string) =>
-    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
-    undefined;
+    (NAMES[kind] as readonly string[]).includes(name) &&
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND lower(name) = ?").get(name) !==
+      undefined;
   if (has("schema_meta")) {
     const row = db
       .prepare("SELECT schema_version FROM schema_meta WHERE meta_key = 'primary'")
       .get();
     versions.push(Number(row?.schema_version ?? 0));
   }
-  if (kind === "hermes" && has("schema_version")) {
+  if (has("schema_version")) {
     const row = db.prepare("SELECT max(version) AS version FROM schema_version").get();
     versions.push(Number(row?.version ?? 0));
   }
-  if (kind === "state" && has("config_machine_state")) {
+  if (has("config_machine_state")) {
     const row = db
       .prepare(
         "SELECT value_json FROM config_machine_state WHERE state_key = 'state.schema.contentVersion'",
