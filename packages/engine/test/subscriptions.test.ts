@@ -1,0 +1,497 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type AgentLimits,
+  type OpenSessionInput,
+  type ScriptStep,
+} from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  botEffectHandlers,
+  COMMAND_SCOPES,
+  createBotResolver,
+  createTurnRunner,
+  FRESH_CONVERSATION_LINE,
+  Live,
+  SCHEMA_VERSION,
+  SESSION_IDLE_MS,
+  subscriptionDeciders,
+  type EngineRecord,
+  type Payload,
+  type Shell,
+} from "../src/index.ts";
+import { recordPath, testRecord } from "./helpers.ts";
+import { manualClock, owner, serve } from "./socket.ts";
+
+let ids = 0;
+const commit = (record: EngineRecord, kind: string, payload: Payload, at = 5000) =>
+  record.commit({ id: `c-${++ids}`, kind, payload, at });
+const refusal = (result: ReturnType<typeof commit>) => result.receipt.error;
+const madeId = (result: ReturnType<typeof commit>) => result.receipt.made[0] as string;
+const subscriptionsOf = (record: EngineRecord, at?: number) =>
+  record.shell(at).subscriptions.map(({ id, agent, name, home, isDefault }) => ({
+    id,
+    agent,
+    name,
+    ...(home === undefined ? {} : { home }),
+    isDefault,
+  }));
+const DEFAULTS = [
+  { id: "codex", agent: "codex", name: "Default", isDefault: true },
+  { id: "claude", agent: "claude", name: "Default", isDefault: true },
+];
+
+describe("subscriptions in the record", () => {
+  const setUp = () => {
+    const engineHome = tempDir("engine-home-");
+    const record = testRecord(recordPath(), {
+      deciders: subscriptionDeciders({ engineHome }),
+    });
+    return { record, engineHome };
+  };
+  const add = (record: EngineRecord, payload: Payload) =>
+    commit(record, "subscription.add", { agent: "codex", name: "Work", ...payload });
+
+  it("lists the defaults first, always, and refuses to change them", () => {
+    const { record } = setUp();
+    expect(subscriptionsOf(record)).toEqual(DEFAULTS);
+    const home = tempDir("codex-work-");
+    const work = madeId(add(record, { home }));
+    expect(subscriptionsOf(record)).toEqual([
+      ...DEFAULTS,
+      { id: work, agent: "codex", name: "Work", home, isDefault: false },
+    ]);
+    const changed = "The default subscription cannot be changed.";
+    expect(
+      refusal(commit(record, "subscription.rename", { subscriptionId: "codex", name: "Mine" })),
+    ).toBe(changed);
+    expect(refusal(commit(record, "subscription.remove", { subscriptionId: "claude" }))).toBe(
+      changed,
+    );
+    expect(subscriptionsOf(record).slice(0, 2)).toEqual(DEFAULTS);
+  });
+
+  it("adds one only with a free name and an existing folder of its own", () => {
+    const { record, engineHome } = setUp();
+    const home = tempDir("codex-work-");
+    const file = join(home, "notes.txt");
+    writeFileSync(file, "");
+    const refused = (payload: Payload) => refusal(add(record, payload));
+    expect(refused({ agent: "kiro", home })).toBe("The agent is one of codex, claude.");
+    expect(refused({ name: " ", home })).toMatch(/^A subscription's name is one line/);
+    expect(refused({ name: "x".repeat(61), home })).toMatch(/^A subscription's name/);
+    expect(refused({ name: "default", home })).toBe(
+      "Another subscription of that agent has that name.",
+    );
+    expect(refused({ home: "codex-work" })).toBe("The home is the full path of a folder.");
+    expect(refused({ home: join(home, "missing") })).toBe("That folder does not exist.");
+    expect(refused({ home: file })).toBe("That is not a folder.");
+    expect(refused({ home: engineHome })).toBe("The home cannot be in the app's own folder.");
+    mkdirSync(join(engineHome, "inside"));
+    expect(refused({ home: join(engineHome, "inside") })).toBe(
+      "The home cannot be in the app's own folder.",
+    );
+    expect(subscriptionsOf(record)).toEqual(DEFAULTS);
+
+    expect(refused({ home: `${home}/` })).toBeNull();
+    expect(refused({ name: "WORK", home: tempDir("codex-other-") })).toBe(
+      "Another subscription of that agent has that name.",
+    );
+    expect(refused({ name: "Other", home })).toBe(
+      "Another subscription of that agent has that home.",
+    );
+    // Another agent may use the same name and folder.
+    expect(refused({ agent: "claude", home })).toBeNull();
+    expect(subscriptionsOf(record).map((each) => [each.agent, each.name, each.home])).toEqual([
+      ["codex", "Default", undefined],
+      ["claude", "Default", undefined],
+      ["codex", "Work", home],
+      ["claude", "Work", home],
+    ]);
+  });
+
+  it("renames one to a free name", () => {
+    const { record } = setUp();
+    const work = madeId(add(record, { home: tempDir("codex-work-") }));
+    madeId(add(record, { name: "Home", home: tempDir("codex-home-") }));
+    const rename = (name: string) =>
+      refusal(commit(record, "subscription.rename", { subscriptionId: work, name }));
+    expect(rename("home")).toBe("Another subscription of that agent has that name.");
+    expect(rename("")).toMatch(/^A subscription's name/);
+    expect(rename("WORK")).toBeNull();
+    expect(record.shell().subscriptions.find((each) => each.id === work)?.name).toBe("WORK");
+    expect(
+      refusal(commit(record, "subscription.rename", { subscriptionId: "nope", name: "A" })),
+    ).toBe("That subscription does not exist.");
+  });
+
+  it("refuses to remove one a bot runs on until that bot is deleted for good", async () => {
+    const { record } = setUp();
+    const root = tempDir("bots-");
+    const worker = record.startWorker({ handlers: botEffectHandlers(root) });
+    const work = madeId(add(record, { home: tempDir("codex-work-") }));
+    const create = (subscription: unknown, agent = "codex") =>
+      commit(record, "bot.create", { name: "Ada", job: "Helps.", agent, subscription });
+    expect(refusal(create("nope"))).toBe("That subscription does not exist.");
+    expect(refusal(create(work, "claude"))).toBe("That subscription is another agent's.");
+    const ada = madeId(create(work));
+    await worker.drain();
+    expect(record.shell().bots.find((bot) => bot.id === ada)?.subscription).toBe(work);
+
+    const remove = () => refusal(commit(record, "subscription.remove", { subscriptionId: work }));
+    expect(remove()).toBe("These bots run on it: Ada. Move them first.");
+    commit(record, "bot.remove", { botId: ada });
+    await worker.drain();
+    expect(record.shell().bots.find((bot) => bot.id === ada)?.status).toBe("removed");
+    expect(remove()).toBe("These bots run on it: Ada. Move them first.");
+    commit(record, "bot.purge", { botId: ada });
+    await worker.drain();
+    expect(remove()).toBeNull();
+    expect(subscriptionsOf(record)).toEqual(DEFAULTS);
+  });
+
+  it("moves a bot to the new agent's default when its agent changes without one named", async () => {
+    const { record } = setUp();
+    const root = tempDir("bots-");
+    const worker = record.startWorker({ handlers: botEffectHandlers(root) });
+    const work = madeId(add(record, { home: tempDir("codex-work-") }));
+    const claudeWork = madeId(add(record, { agent: "claude", home: tempDir("claude-work-") }));
+    const ada = madeId(
+      commit(record, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" }),
+    );
+    await worker.drain();
+    const subscriptionOf = () => record.shell().bots.find((bot) => bot.id === ada)?.subscription;
+    expect(subscriptionOf()).toBe("codex");
+    expect(refusal(commit(record, "bot.update", { botId: ada, subscription: claudeWork }))).toBe(
+      "That subscription is another agent's.",
+    );
+    expect(refusal(commit(record, "bot.update", { botId: ada, subscription: work }))).toBeNull();
+    expect(subscriptionOf()).toBe(work);
+    // Naming its own agent again changes nothing.
+    commit(record, "bot.update", { botId: ada, agent: "codex", model: "m" });
+    await worker.drain();
+    expect(subscriptionOf()).toBe(work);
+    commit(record, "bot.update", { botId: ada, agent: "claude" });
+    await worker.drain();
+    expect(record.shell().bots.find((bot) => bot.id === ada)).toMatchObject({
+      agent: "claude",
+      subscription: "claude",
+    });
+    commit(record, "bot.update", { botId: ada, agent: "codex", subscription: work });
+    await worker.drain();
+    expect(subscriptionOf()).toBe(work);
+  });
+
+  it("takes the person's commands with manage only, and the runner's from no client", async () => {
+    for (const kind of ["subscription.add", "subscription.rename", "subscription.remove"]) {
+      expect(COMMAND_SCOPES[kind]).toBe("manage");
+    }
+    const { record } = setUp();
+    const server = await serve(record);
+    const peer = await owner(server.port);
+    const home = tempDir("codex-work-");
+    for (const kind of ["subscription.limits", "subscription.out", "subscription.back"]) {
+      peer.send({ t: "command", id: `x-${kind}`, kind, payload: { subscriptionId: "codex" } });
+      expect(await peer.next()).toMatchObject({ ok: false, reason: "unknown command" });
+    }
+    peer.send({
+      t: "command",
+      id: "add-1",
+      kind: "subscription.add",
+      payload: { agent: "codex", name: "Work", home },
+    });
+    expect(await peer.next()).toMatchObject({ ok: true });
+    peer.send({ t: "follow", stream: "shell" });
+    const shell = (await peer.next()) as unknown as Shell;
+    expect(shell.subscriptions.map((each) => each.name)).toEqual(["Default", "Default", "Work"]);
+    expect(shell.subscriptions[2]).toMatchObject({ home, limits: null, out: null });
+  });
+});
+
+/** The scripts a session gets, by the home it was opened with ("default" for none). */
+type Scripts = Record<string, (readonly ScriptStep[])[]>;
+
+/** A Codex stand-in: each session plays its home's scripts and reports a session id of its own. */
+function agentByHome(scripts: Scripts) {
+  const opened: OpenSessionInput[] = [];
+  let sessions = 0;
+  const adapter: AgentAdapter = {
+    kind: "codex",
+    capabilities: () => ({
+      canSteer: false,
+      canResumeAfterRestart: true,
+      permissionModes: [],
+      hasSpeedOption: false,
+    }),
+    openSession(input) {
+      opened.push(input);
+      const turns = scripts[input.home ?? "default"] ?? [];
+      return new ScriptedAgent({ turns, sessionId: `session-${++sessions}` }).openSession(input);
+    },
+  };
+  return { adapter, opened };
+}
+
+/**
+ * A record with bots in folders, a turn runner on `scripts`, and their one worker. A test adds a
+ * subscription's scripts once it has made its home.
+ */
+function engine(scripts: Scripts = {}) {
+  const record = testRecord(recordPath(), { newId: randomUUID });
+  const root = tempDir("bots-");
+  const clock = manualClock();
+  clock.advance(10_000);
+  const { adapter, opened } = agentByHome(scripts);
+  const runner = createTurnRunner({
+    record,
+    agents: new Map([["codex", adapter]]),
+    resolveBot: createBotResolver({ record, botsRoot: root, rules: "" }),
+    live: new Live(),
+    clock,
+    env: { ENGINE_TEST: "yes" },
+  });
+  onTestFinished(() => runner.close());
+  const worker = record.startWorker({
+    handlers: { ...runner.handlers, ...botEffectHandlers(root) },
+    now: clock.now,
+  });
+  const subscription = (name: string) => {
+    const home = tempDir(`codex-${name.toLowerCase()}-`);
+    return { id: madeId(commit(record, "subscription.add", { agent: "codex", name, home })), home };
+  };
+  const bot = async (name: string, subscription?: string) => {
+    const made = commit(record, "bot.create", {
+      name,
+      job: "Helps.",
+      agent: "codex",
+      subscription,
+    });
+    await worker.drain();
+    const botId = madeId(made);
+    return madeId(commit(record, "task.create", { botId, title: name }));
+  };
+  const send = (taskId: string) => commit(record, "message.send", { taskId, text: "Hello" });
+  const turn = async (taskId: string) => {
+    send(taskId);
+    await worker.drain();
+  };
+  const lines = (taskId: string) =>
+    record.snapshot(taskId).messages.filter((message) => message.role === "system");
+  return { record, clock, worker, opened, scripts, subscription, bot, send, turn, lines };
+}
+
+const SAY: ScriptStep = { type: "say", pieces: ["Hi."] };
+const limits = (usedPercent: number, plan?: string): AgentLimits => ({
+  windows: [
+    { id: "primary", usedPercent, resetsAt: "2026-12-07T20:00:00.000Z", windowMinutes: 300 },
+  ],
+  ...(plan === undefined ? {} : { plan }),
+});
+
+describe("a bot behind a subscription", () => {
+  it("starts its agent with that subscription's home, and one on the default with none", async () => {
+    const e = engine({ default: [[SAY]] });
+    const work = e.subscription("Work");
+    e.scripts[work.home] = [[SAY]];
+    const onWork = await e.bot("Ada", work.id);
+    const onDefault = await e.bot("Bob");
+    await e.turn(onDefault);
+    expect(e.opened).toHaveLength(1);
+    expect(e.opened[0]).not.toHaveProperty("home");
+    expect(e.opened[0]?.env).toEqual({ ENGINE_TEST: "yes" });
+    await e.turn(onWork);
+    expect(e.opened[1]).toMatchObject({ home: work.home, env: { ENGINE_TEST: "yes" } });
+  });
+
+  it("starts a fresh conversation, with its line, when moved to another one and back", async () => {
+    const steps = [[SAY]];
+    const e = engine({ default: steps });
+    const work = e.subscription("Work");
+    e.scripts[work.home] = steps;
+    const taskId = await e.bot("Ada");
+    const botId = e.record.snapshot(taskId).task!.botId;
+    const closeIdle = () => e.clock.advance(SESSION_IDLE_MS);
+
+    await e.turn(taskId);
+    closeIdle();
+    await e.turn(taskId);
+    // Same subscription: the conversation is carried on.
+    expect(e.opened.map((input) => input.resumeSessionId)).toEqual([undefined, "session-1"]);
+    expect(e.lines(taskId)).toEqual([]);
+
+    commit(e.record, "bot.update", { botId, subscription: work.id });
+    closeIdle();
+    await e.turn(taskId);
+    expect(e.opened[2]).not.toHaveProperty("resumeSessionId");
+    expect(e.opened[2]?.home).toBe(work.home);
+    expect(e.record.snapshot(taskId).task).toMatchObject({
+      agentSessionId: "session-3",
+      agentSubscription: work.id,
+    });
+    expect(e.lines(taskId).map((line) => line.text)).toEqual([FRESH_CONVERSATION_LINE]);
+
+    commit(e.record, "bot.update", { botId, subscription: null });
+    await e.turn(taskId);
+    // Back on the default: nothing from before is resumed there either.
+    expect(e.opened[3]).not.toHaveProperty("resumeSessionId");
+    expect(e.opened[3]).not.toHaveProperty("home");
+    expect(e.lines(taskId).map((line) => line.text)).toEqual([
+      FRESH_CONVERSATION_LINE,
+      FRESH_CONVERSATION_LINE,
+    ]);
+  });
+});
+
+describe("limits", () => {
+  const seen = (record: EngineRecord) =>
+    record.eventsAfter(0).filter((event) => event.kind === "subscription.limits.seen");
+
+  it("keeps the latest a session reports, once, and shows none for one never run", async () => {
+    const e = engine({
+      // Each session plays these from the first.
+      default: [
+        [
+          { type: "limits", limits: limits(10, "plus") },
+          { type: "limits", limits: limits(10, "plus") },
+          SAY,
+        ],
+        [{ type: "limits", limits: limits(25, "plus") }, SAY],
+      ],
+    });
+    const work = e.subscription("Work");
+    const taskId = await e.bot("Ada");
+    await e.turn(taskId);
+    expect(seen(e.record)).toHaveLength(1);
+    e.clock.advance(SESSION_IDLE_MS);
+    // A new session reporting the same limits commits nothing new.
+    await e.turn(taskId);
+    expect(seen(e.record)).toHaveLength(1);
+    await e.turn(taskId);
+    expect(seen(e.record)).toHaveLength(2);
+    const shown = e.record.shell().subscriptions;
+    expect(shown.find((each) => each.id === "codex")?.limits).toEqual({
+      ...limits(25, "plus"),
+      seenAt: e.clock.now(),
+    });
+    expect(shown.find((each) => each.id === work.id)?.limits).toBeNull();
+    // The record keeps them only when they differ from what it has.
+    const again = commit(e.record, "subscription.limits", {
+      subscriptionId: "codex",
+      limits: limits(25, "plus"),
+    });
+    expect(again.events).toEqual([]);
+  });
+
+  it("lands each on its own subscription when two of one agent run at once", async () => {
+    const asking: ScriptStep = { type: "ask", id: "q", kind: "question", prompt: "Go on?" };
+    const one = { type: "limits", limits: limits(10) } as const;
+    const two = { type: "limits", limits: limits(90) } as const;
+    const homes = { a: tempDir("codex-a-"), b: tempDir("codex-b-") };
+    const e = engine({ [homes.a]: [[one, asking]], [homes.b]: [[two, asking]] });
+    const a = madeId(
+      commit(e.record, "subscription.add", { agent: "codex", name: "A", home: homes.a }),
+    );
+    const b = madeId(
+      commit(e.record, "subscription.add", { agent: "codex", name: "B", home: homes.b }),
+    );
+    const onA = await e.bot("Ada", a);
+    const onB = await e.bot("Bob", b);
+    const bothAsked = new Promise<void>((resolve) => {
+      let asked = 0;
+      e.record.subscribe((event) => {
+        if (event.kind === "request.changed" && ++asked === 2) resolve();
+      });
+    });
+    e.send(onA);
+    e.send(onB);
+    void e.worker.drain();
+    await bothAsked;
+    const limitsOf = (id: string) =>
+      e.record.shell().subscriptions.find((each) => each.id === id)?.limits?.windows[0]
+        ?.usedPercent;
+    expect([limitsOf(a), limitsOf(b), limitsOf("codex")]).toEqual([10, 90, undefined]);
+  });
+
+  it("marks only the subscription a turn hit a usage limit on, until it resets or answers", async () => {
+    const resetsAt = "2026-12-07T20:00:00.000Z";
+    const until = Date.parse(resetsAt);
+    const limited: ScriptStep = {
+      type: "end",
+      outcome: "failed",
+      failure: { kind: "usage_limit", resetsAt },
+    };
+    const homes = { work: tempDir("codex-work-") };
+    const e = engine({
+      default: [[SAY]],
+      [homes.work]: [
+        [limited],
+        [SAY],
+        [{ type: "end", outcome: "failed", failure: { kind: "usage_limit" } }],
+      ],
+    });
+    const work = madeId(
+      commit(e.record, "subscription.add", { agent: "codex", name: "Work", home: homes.work }),
+    );
+    const onWork = await e.bot("Ada", work);
+    const onDefault = await e.bot("Bob");
+    const outOf = (id: string, at = until - 1) =>
+      e.record.shell(at).subscriptions.find((each) => each.id === id)?.out;
+
+    await e.turn(onWork);
+    expect(outOf(work)).toEqual({ until });
+    expect(outOf("codex")).toBeNull();
+    // Shown no longer once the time has passed.
+    expect(outOf(work, until)).toBeNull();
+    // A bot on another subscription goes on.
+    await e.turn(onDefault);
+    expect(e.record.snapshot(onDefault).turns.at(-1)?.status).toBe("finished");
+    expect(outOf(work)).toEqual({ until });
+    // A later turn on it that is answered clears the mark.
+    await e.turn(onWork);
+    expect(outOf(work)).toBeNull();
+    // With no reset time it stays until a turn on it is answered.
+    await e.turn(onWork);
+    expect(outOf(work, until + 1)).toEqual({ until: null });
+  });
+});
+
+describe("migration 9", () => {
+  it("puts every bot behind its agent's default and changes nothing else about it", () => {
+    const path = recordPath();
+    testRecord(path).close();
+    const db = new DatabaseSync(path);
+    db.exec(`
+      INSERT INTO bots (id, name, picture_json, agent, model, effort, permissions, created_at, status)
+        VALUES ('ada', 'Ada', '"picture.png"', 'claude', 'opus', 'high', 'ask', 5, 'removed');
+      INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence,
+          agent_session_id)
+        VALUES ('t1', 'ada', 'Plan', 'idle', 1, 1, 0, 'conversation-1');
+      ALTER TABLE bots DROP COLUMN subscription;
+      ALTER TABLE tasks DROP COLUMN agent_subscription;
+      DROP TABLE subscriptions;
+      DROP TABLE subscription_state;
+      UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';
+    `);
+    const before = db.prepare("SELECT * FROM bots ORDER BY id").all();
+    db.close();
+
+    const record = testRecord(path);
+    const after = new DatabaseSync(path);
+    onTestFinished(() => after.close());
+    const rows = after.prepare("SELECT * FROM bots ORDER BY id").all();
+    expect(rows).toEqual(before.map((row) => ({ ...row, subscription: String(row.agent) })));
+    expect(record.shell().bots.map((bot) => [bot.id, bot.subscription])).toEqual([
+      ["bot-1", "codex"],
+      ["ada", "claude"],
+    ]);
+    expect(record.snapshot("t1").task).toMatchObject({
+      agentSessionId: "conversation-1",
+      agentSubscription: "claude",
+    });
+  });
+});

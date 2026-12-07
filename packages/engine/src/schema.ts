@@ -185,6 +185,30 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE messages ADD COLUMN check_in_id TEXT;
     `,
   },
+  {
+    version: 9,
+    sql: `
+      CREATE TABLE subscriptions (
+        id TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        name TEXT NOT NULL,
+        home TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE subscription_state (
+        subscription_id TEXT PRIMARY KEY,
+        limits_json TEXT,
+        limits_seen_at INTEGER,
+        out_at INTEGER,
+        out_until INTEGER
+      );
+      ALTER TABLE bots ADD COLUMN subscription TEXT;
+      UPDATE bots SET subscription = agent;
+      ALTER TABLE tasks ADD COLUMN agent_subscription TEXT;
+      UPDATE tasks SET agent_subscription = (SELECT agent FROM bots WHERE bots.id = tasks.bot_id)
+        WHERE agent_session_id IS NOT NULL;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

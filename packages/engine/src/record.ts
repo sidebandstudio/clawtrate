@@ -6,6 +6,7 @@ import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction } from "./schema.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
 import { withCheckIns } from "./checkins/state.ts";
+import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks } from "./tasks/state.ts";
@@ -91,13 +92,15 @@ export class EngineRecord {
     return transaction(this.#db, () => log.snapshot(this.#db, taskId, limit), "DEFERRED");
   }
 
-  shell(): Shell {
+  /** `at`, the time now, leaves out a usage limit whose reset has passed. */
+  shell(at = Date.now()): Shell {
     return transaction(
       this.#db,
       () => ({
         sequence: log.headSequence(this.#db),
         tasks: shellTasks(this.#db),
         bots: withCheckIns(this.#db, listBotRows(this.#db).map(toShellBot)),
+        subscriptions: shellSubscriptions(this.#db, at),
       }),
       "DEFERRED",
     );

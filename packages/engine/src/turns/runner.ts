@@ -31,6 +31,10 @@ export interface BotSetup {
   readonly folder: string;
   /** The agent kind, a key of `agents`. */
   readonly agent: string;
+  /** The subscription it runs on; the agent's default when not given. */
+  readonly subscription?: string;
+  /** That subscription's home, which the agent's program is started with; none for a default. */
+  readonly home?: string;
   readonly model?: string;
   readonly effort?: string;
   readonly permissions?: PermissionMode;
@@ -82,6 +86,10 @@ interface Held {
   readonly session: AgentSession;
   /** The bot's setup it was opened with; a change opens a new one. */
   readonly key: string;
+  /** The subscription it was opened under, which what it reports is about. */
+  readonly subscription: string;
+  /** Opened fresh because its task's conversation was made under another subscription. */
+  moved: boolean;
   sessionId: string | null;
   closeIdle?: (() => void) | undefined;
 }
@@ -95,6 +103,8 @@ interface Running {
   session?: Held;
   /** The agent said it started: from then on it can be stopped or steered. */
   started: boolean;
+  /** The agent has answered: its subscription is in use. */
+  answered: boolean;
   readonly whenStarted: Promise<void>;
   readonly markStarted: () => void;
   stopRequested: boolean;
@@ -119,6 +129,7 @@ function newRunning(id: string, taskId: string): Running {
     taskId,
     count: 0,
     started: false,
+    answered: false,
     whenStarted,
     markStarted,
     stopRequested: false,
@@ -149,6 +160,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   let closing = false;
   /** Tasks deleted while this process runs: nothing more is reported of them. */
   const deleted = new Set<string>();
+  /** The limits last committed for each subscription, so the same ones are not sent again. */
+  const seenLimits = new Map<string, string>();
 
   /**
    * Internal commands carry the worker's report prefix, which no client may send. One about a
@@ -207,6 +220,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     };
     // Its open items and requests are settled in the same commit.
     report(turn, "turn.end", { status, ...failed });
+    if (status === "finished") markAnswered(turn);
+    // A usage limit is the subscription's: a bot on another one goes on.
+    if (failure?.kind === "usage_limit" && turn.session !== undefined) {
+      commitAs(turn.taskId, `${turn.id}:out`, "subscription.out", {
+        subscriptionId: turn.session.subscription,
+        until: failed?.resetsAt ?? null,
+      });
+    }
     if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
     const held = turn.session;
     if (held !== undefined && sessions.get(turn.taskId) === held) {
@@ -214,6 +235,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     turn.markStarted(); // What waits for a start that will not come goes on.
     turn.markEnded();
+  };
+
+  /** Once a turn has an answer, a usage limit its subscription was marked with is over. */
+  const markAnswered = (turn: Running): void => {
+    if (turn.answered || turn.session === undefined) return;
+    turn.answered = true;
+    commitAs(turn.taskId, `${turn.id}:back`, "subscription.back", {
+      subscriptionId: turn.session.subscription,
+    });
   };
 
   const interrupt = (turn: Running): void => {
@@ -244,8 +274,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const id = event.agentSessionId;
     if (id === undefined || id === held.sessionId) return;
     held.sessionId = id;
-    commitAs(taskId, `session:${taskId}:${id}`, "turn.session", { taskId, agentSessionId: id });
-    if (event.conversationGone) {
+    commitAs(taskId, `session:${taskId}:${held.subscription}:${id}`, "turn.session", {
+      taskId,
+      agentSessionId: id,
+      subscriptionId: held.subscription,
+    });
+    if (event.conversationGone || held.moved) {
+      held.moved = false;
       commitAs(taskId, `fresh:${taskId}:${id}`, "turn.line", {
         taskId,
         text: FRESH_CONVERSATION_LINE,
@@ -255,6 +290,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   const onEvent = (taskId: string, held: Held, event: AgentEvent): void => {
     if (event.type === "session") return onSession(taskId, held, event);
+    if (event.type === "limits") {
+      const { subscription } = held;
+      if (seenLimits.get(subscription) === JSON.stringify(event.limits)) return;
+      seenLimits.set(subscription, JSON.stringify(event.limits));
+      commitAs(taskId, `limits:${randomUUID()}`, "subscription.limits", {
+        subscriptionId: subscription,
+        limits: event.limits,
+      });
+      return;
+    }
     const turn = active.get(taskId);
     // Work that outlives its turn is not the next turn's.
     if (turn === undefined || turn.session !== held || event.turnId !== turn.id) return;
@@ -266,8 +311,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         if (turn.stopRequested) interrupt(turn);
         return;
       case "message":
+        markAnswered(turn);
         return onMessage(turn, event);
       case "work_item": {
+        markAnswered(turn);
         const { id: itemId, kind, status, title, detail } = event;
         report(turn, "turn.item", { itemId, kind, status, title, detail: detail ?? null });
         return;
@@ -294,11 +341,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     if (kept !== undefined) await closeSession(task.id, kept);
     if (closing) throw new EngineClosingError();
-    const resume = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
+    const subscription = bot.subscription ?? bot.agent;
+    const earlier = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
+    // A conversation made under one home cannot be carried on under another.
+    const moved = earlier !== null && task.agentSubscription !== subscription;
+    const resume = moved ? null : earlier;
     const opened = adapter.openSession({
       cwd: bot.folder,
       instructions: bot.instructions,
       env,
+      ...(bot.home === undefined ? {} : { home: bot.home }),
       ...(resume ? { resumeSessionId: resume } : {}),
       ...(bot.model === undefined ? {} : { model: bot.model }),
       ...(bot.effort === undefined ? {} : { effort: bot.effort }),
@@ -310,7 +362,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const settled = opened.then(
       (session) => {
         if (closing || deleted.has(task.id)) return session.close().catch(() => {});
-        const kept: Held = { session, key, sessionId: task.agentSessionId };
+        const sessionId = moved ? null : task.agentSessionId;
+        const kept: Held = { session, key, subscription, moved, sessionId };
         held = kept;
         sessions.set(task.id, kept);
         session.subscribe((event) => onEvent(task.id, kept, event));

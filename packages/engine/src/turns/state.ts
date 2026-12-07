@@ -218,8 +218,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     db.prepare("DELETE FROM messages WHERE id = ?").run(value(event, "messageId"));
   },
   "agent.session"(db, event) {
-    db.prepare("UPDATE tasks SET agent_session_id = ? WHERE id = ?").run(
+    const { subscription } = event.payload;
+    db.prepare("UPDATE tasks SET agent_session_id = ?, agent_subscription = ? WHERE id = ?").run(
       value(event, "agentSessionId"),
+      typeof subscription === "string" ? subscription : null,
       event.taskId,
     );
   },

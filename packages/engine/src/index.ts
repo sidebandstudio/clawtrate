@@ -80,6 +80,16 @@ export {
   type DirectRequest,
 } from "./bots/work.ts";
 export * from "./checkins/index.ts";
+export {
+  DEFAULT_SUBSCRIPTION_NAME,
+  SUBSCRIPTION_NAME_MAX_CHARS,
+  subscriptionDeciders,
+  type LimitWindow,
+  type ShellSubscription,
+  type Subscription,
+  type SubscriptionLimits,
+  type SubscriptionOptions,
+} from "./subscriptions/record.ts";
 export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
 export { HomeInUseError } from "./home.ts";
 export { ENGINE_RULES } from "./rules.ts";

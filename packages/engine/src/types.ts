@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { BotView, ShellBot } from "./bots/record.ts";
 import type { BotCheckIns, CheckInView } from "./checkins/state.ts";
+import type { ShellSubscription, SubscriptionView } from "./subscriptions/record.ts";
 
 export type Payload = Record<string, unknown>;
 
@@ -73,6 +74,8 @@ export interface Task {
   waitingFor: string | null;
   /** The agent's own id of the conversation, so the next turn resumes it. */
   agentSessionId: string | null;
+  /** The subscription that conversation was made under: it resumes only under that one. */
+  agentSubscription: string | null;
   /** Where the title came from: first-message, person or agent; null until it has one. */
   titleSource: string | null;
   pinned: boolean;
@@ -147,7 +150,7 @@ export interface AgentRequest {
 }
 
 /** What a decider may read. */
-export interface StateView extends BotView, CheckInView {
+export interface StateView extends BotView, CheckInView, SubscriptionView {
   task(id: string): Task | undefined;
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
@@ -211,6 +214,8 @@ export interface Shell {
   tasks: ShellTask[];
   /** Each with how many check-ins it has on and when the next one is. */
   bots: (ShellBot & BotCheckIns)[];
+  /** Every subscription, the defaults first, with the limits each last reported. */
+  subscriptions: ShellSubscription[];
 }
 
 export interface FollowCursor {

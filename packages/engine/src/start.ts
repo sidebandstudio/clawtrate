@@ -11,6 +11,7 @@ import { openHomeRecord, prepareHome } from "./home.ts";
 import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
+import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { Live } from "./turns/live.ts";
 import {
   createTurnRunner,
@@ -106,7 +107,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   try {
     const { recordPath, botsRoot } = prepareHome(folder);
-    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), {});
+    // A subscription's home is never the engine's own folder or inside it.
+    const deciders = subscriptionDeciders({ engineHome: folder });
+    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), { deciders });
     const live = new Live();
     server = await startEngineServer({
       record,
