@@ -160,6 +160,16 @@ export interface BotCheckIns {
   nextCheckInAt: number | null;
 }
 
+/** How far an import has come. */
+export interface ImportProgress {
+  bots: { done: number; total: number };
+  chats: { done: number; total: number };
+  /** The number of messages in a chat is not known until it has been read through. */
+  messages: { done: number };
+}
+
+/** What the shell carries of the running import. */
+export type ShellImport = ImportProgress & { id: string; product: "openclaw" | "hermes" };
 /** One window of a limit, as the agent's program gave it. */
 export interface LimitWindow {
   /** Stable for the window, such as the five-hour or the weekly one. */
@@ -213,6 +223,8 @@ export interface Shell {
   tasks: ShellTask[];
   /** Each with how many check-ins it has on and when the next one is. */
   bots: (ShellBot & BotCheckIns)[];
+  /** The running import's counts, while one runs. */
+  import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */
   subscriptions: ShellSubscription[];
 }

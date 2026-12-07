@@ -21,7 +21,8 @@ export function readWorkspaceFiles(
   for (const entry of entries(workspace)) {
     const path = join(workspace, entry.name);
     if (entry.isSymbolicLink()) skipped.push(linked(path));
-    else if (ROOT_FILES.has(entry.name) && entry.isFile()) files.push(fileFacts(entry.name, path));
+    else if (ROOT_FILES.has(entry.name) && entry.isFile())
+      take(fileFacts(entry.name, path), path, files, skipped);
     else if (entry.name === "memory" && entry.isDirectory())
       readMemory(workspace, "memory", files, skipped);
     else if (entry.name === ".agents" && entry.isDirectory()) {
@@ -42,19 +43,34 @@ export function readWorkspaceFiles(
       what: `${left.length} ${left.length === 1 ? "file" : "files"}`,
       where: workspace,
       why,
-      ...(why === WHY.link ? { left: "linkedFiles" as const, count: left.length } : {}),
+      ...(LINKED.has(why) ? { left: "linkedFiles" as const, count: left.length } : {}),
     });
   }
   return files;
 }
 
-const linked = (path: string): Skipped => ({
+/** A link of either kind: a symbolic one, or a file with more than one name. */
+const LINKED = new Set<string>([WHY.link, WHY.hardLink]);
+
+const linked = (path: string, why: string = WHY.link): Skipped => ({
   what: "file",
   where: path,
-  why: WHY.link,
+  why,
   left: "linkedFiles",
   count: 1,
 });
+
+/** A file read for its facts, or counted as left behind with why. */
+function take(
+  facts: OpenClawFile | { why: string },
+  path: string,
+  files: OpenClawFile[],
+  skipped: Skipped[],
+): void {
+  if (!("why" in facts)) files.push(facts);
+  else if (LINKED.has(facts.why)) skipped.push(linked(path, facts.why));
+  else skipped.push({ what: "file", where: path, why: facts.why });
+}
 
 /** Markdown under `memory/`, all of it but the dreaming notes in `memory/.dreams/`. */
 function readMemory(
@@ -72,7 +88,7 @@ function readMemory(
         skipped.push({ what: "folder", where: path, why: WHY.notTaken });
       else readMemory(workspace, name, files, skipped);
     } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md"))
-      files.push(fileFacts(name, path));
+      take(fileFacts(name, path), path, files, skipped);
     else skipped.push({ what: "file", where: path, why: WHY.notMarkdown });
   }
 }
