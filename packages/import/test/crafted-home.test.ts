@@ -5,7 +5,15 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { readOpenClawHome, type OpenClawHome } from "../src/index.ts";
 import { DatabaseSync } from "node:sqlite";
-import { DECOY, agentDatabase, makeStateDatabase, message, write, writeChat } from "./make-home.ts";
+import {
+  agentDatabase,
+  all,
+  DECOY,
+  makeStateDatabase,
+  message,
+  write,
+  writeChat,
+} from "./make-home.ts";
 
 /** A folder holding what a reader must not bring back: a name line, a skill and a memory file. */
 function decoyFolder(path: string): void {
@@ -24,8 +32,10 @@ function home(entries: object): string {
   return dir;
 }
 
-const nothingFrom = (result: OpenClawHome) => {
-  const messages = result.bots.flatMap((bot) => bot.chats.flatMap((chat) => [...chat.messages()]));
+const nothingFrom = async (result: OpenClawHome) => {
+  const messages = await Promise.all(
+    result.bots.flatMap((bot) => bot.chats.map((chat) => all(chat.messages()))),
+  );
   expect(JSON.stringify([result, messages])).not.toContain(DECOY);
 };
 
@@ -37,7 +47,7 @@ describe("a workspace or agent folder the settings point at", () => {
     ["state", "state"],
     ["the agents folder", "agents"],
     ["the home itself", "."],
-  ])("is refused when it is %s", (_, rel) => {
+  ])("is refused when it is %s", async (_, rel) => {
     const dir = tempDir("oc-crafted-");
     const target = join(dir, rel);
     write(
@@ -51,10 +61,10 @@ describe("a workspace or agent folder the settings point at", () => {
     expect(result.skipped).toContainEqual(
       expect.objectContaining({ what: "bot workspace", why: "a folder that is never read" }),
     );
-    nothingFrom(result);
+    await nothingFrom(result);
   });
 
-  it("counts, never names, what it leaves in a workspace outside the home", () => {
+  it("counts, never names, what it leaves in a workspace outside the home", async () => {
     const outside = tempDir("oc-elsewhere-");
     write(join(outside, "SOUL.md"), "# Soul\n");
     write(join(outside, `${DECOY}.txt`), "x");
@@ -66,12 +76,12 @@ describe("a workspace or agent folder the settings point at", () => {
       where: outside,
       why: "not brought over",
     });
-    nothingFrom(result);
+    await nothingFrom(result);
   });
 });
 
 describe("a folder the reader finds by its own name", () => {
-  it("is not followed when it is a link out of the home", () => {
+  it("is not followed when it is a link out of the home", async () => {
     const dir = home({ main: {} });
     const outside = tempDir("oc-outside-");
     decoyFolder(outside);
@@ -84,10 +94,10 @@ describe("a folder the reader finds by its own name", () => {
       where: join(dir, "workspace"),
       why: "a link",
     });
-    nothingFrom(result);
+    await nothingFrom(result);
   });
 
-  it("is not followed for the agent folder's skills", () => {
+  it("is not followed for the agent folder's skills", async () => {
     const dir = home({ main: {} });
     write(join(dir, "workspace/SOUL.md"), "# Soul\n");
     const outside = tempDir("oc-outside-");
@@ -96,12 +106,12 @@ describe("a folder the reader finds by its own name", () => {
     symlinkSync(outside, join(dir, "agents/main/agent"));
     const result = readOpenClawHome(dir);
     expect(result.bots[0]?.skills).toEqual([]);
-    nothingFrom(result);
+    await nothingFrom(result);
   });
 });
 
 describe("a name the reader queries", () => {
-  it("is refused when it is a view over a sign-in table", () => {
+  it("is refused when it is a view over a sign-in table", async () => {
     const dir = home({ main: {} });
     write(join(dir, "workspace/SOUL.md"), "# Soul\n");
     const path = join(dir, "agents/main/agent/openclaw-agent.sqlite");
@@ -122,11 +132,14 @@ describe("a name the reader queries", () => {
       what: "database",
       where: path,
       why: "a view or trigger where a table belongs",
+      left: "unreadableStores",
+      count: 1,
+      bot: "main",
     });
-    nothingFrom(result);
+    await nothingFrom(result);
   });
 
-  it("is refused when a trigger is on it", () => {
+  it("is refused when a trigger is on it", async () => {
     const dir = home({ main: {} });
     const path = join(dir, "state/openclaw.sqlite");
     makeStateDatabase(path);

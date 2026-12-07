@@ -1,15 +1,15 @@
 // One transcript event as a message: its text, tool calls and result, and the parts left behind.
 import type { OpenClawMessage, SourceId } from "./types.ts";
 
-const record = (value: unknown): Record<string, unknown> =>
+export const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
 
-const text = (value: unknown): string | undefined =>
+export const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value : undefined;
 
-const time = (value: unknown): number | undefined =>
+export const time = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
 
 /** A transcript event as a message, or undefined for an event that is not one (a header, a compaction). */
