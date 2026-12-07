@@ -34,6 +34,7 @@ export {
   decodeClientFrame,
   ENGINE_PROTOCOL,
   MalformedFrameError,
+  MAX_ANSWER_BYTES,
   MAX_CLIENT_FRAME_BYTES,
   type ClientFrame,
   type RefusedReason,
@@ -41,7 +42,7 @@ export {
   type ServerFrame,
   type StreamName,
 } from "./wire/protocol.ts";
-export { COMMAND_SCOPES, FOLLOW_SCOPE } from "./wire/scopes.ts";
+export { COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
 export {
   createTurnRunner,
   FRESH_CONVERSATION_LINE,
@@ -55,3 +56,4 @@ export {
 export { DECLINE, RESTARTED_LINE } from "./turns/commands.ts";
 export { Live, type LiveListener, type LivePiece } from "./turns/live.ts";
 export * from "./bots/index.ts";
+export * from "./checkins/index.ts";

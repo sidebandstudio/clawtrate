@@ -12,6 +12,18 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "queued.cancel": "operate",
   "request.answer": "operate",
   "request.skip": "operate",
+  "checkin.create": "manage",
+  "checkin.update": "manage",
+  "checkin.enable": "manage",
+  "checkin.disable": "manage",
+  "checkin.remove": "manage",
+  "checkin.run": "operate",
+};
+
+/** The scope each read kind needs. A kind not here is refused. */
+export const READ_SCOPES: Readonly<Record<string, Scope>> = {
+  "checkins.list": "read",
+  "checkin.runs": "read",
 };
 
 /** What following a stream needs. */
@@ -21,6 +33,10 @@ const OWNER_SCOPES: readonly Scope[] = ["read", "operate", "manage"];
 
 export function commandScope(kind: string): Scope | undefined {
   return Object.hasOwn(COMMAND_SCOPES, kind) ? COMMAND_SCOPES[kind] : undefined;
+}
+
+export function readScope(kind: string): Scope | undefined {
+  return Object.hasOwn(READ_SCOPES, kind) ? READ_SCOPES[kind] : undefined;
 }
 
 const digest = (text: string): Buffer => createHash("sha256").update(text).digest();

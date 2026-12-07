@@ -9,13 +9,14 @@ import type { FollowResult } from "./types.ts";
 import {
   decodeClientFrame,
   ENGINE_PROTOCOL,
+  MAX_ANSWER_BYTES,
   MAX_CLIENT_FRAME_BYTES,
   type ClientFrame,
   type RefusedReason,
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
-import { commandScope, credentialScopes, FOLLOW_SCOPE } from "./wire/scopes.ts";
+import { commandScope, credentialScopes, FOLLOW_SCOPE, readScope } from "./wire/scopes.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
 /**
@@ -211,6 +212,25 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  const read = (scopes: readonly Scope[], frame: ClientFrame & { t: "read" }): string => {
+    const { id, kind, payload } = frame;
+    const refused = (reason: string) => JSON.stringify({ t: "answer", id, ok: false, reason });
+    const needs = readScope(kind);
+    if (needs === undefined) return refused("unknown read");
+    if (!scopes.includes(needs)) return refused("not allowed");
+    let text: string;
+    try {
+      const answer = record.read(kind, payload);
+      if (answer === undefined) return refused("unknown read");
+      if ("refused" in answer) return refused(answer.refused);
+      text = JSON.stringify({ t: "answer", id, ok: true, value: answer.value });
+    } catch (error) {
+      lastError = error;
+      return refused("failed");
+    }
+    return Buffer.byteLength(text) > MAX_ANSWER_BYTES ? refused("too large") : text;
+  };
+
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
@@ -283,6 +303,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return refuse(connection, "malformed");
       case "command":
         return send(connection, command(scopes, frame));
+      case "read":
+        return sendText(connection, read(scopes, frame));
       case "follow":
         if (!scopes.includes(FOLLOW_SCOPE)) return refuse(connection, "credential");
         return follow(connection, frame);

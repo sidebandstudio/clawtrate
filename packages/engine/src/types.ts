@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { BotCheckIns, CheckInView } from "./checkins/state.ts";
 
 export type Payload = Record<string, unknown>;
 
@@ -86,6 +87,8 @@ export interface Message {
   status: string;
   /** A bot's reply's turn, or the running turn a person's message steered. */
   turnId: string | null;
+  /** The check-in that sent it, or whose missed run it tells of. */
+  checkInId: string | null;
   createdAt: number;
   ordinal: number;
 }
@@ -137,7 +140,7 @@ export interface AgentRequest {
 }
 
 /** What a decider may read. */
-export interface StateView {
+export interface StateView extends CheckInView {
   task(id: string): Task | undefined;
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
@@ -180,6 +183,8 @@ export interface Shell {
   /** The last event sequence this state reflects. */
   sequence: number;
   tasks: Task[];
+  /** For each bot with a check-in on: how many, and when the next is. */
+  checkIns: BotCheckIns[];
 }
 
 export interface FollowCursor {
@@ -187,6 +192,12 @@ export interface FollowCursor {
   /** The last sequence the follower has. */
   after: number;
 }
+
+/** Answers one read kind from the state rows. */
+export type Reader = (
+  db: DatabaseSync,
+  payload: Payload,
+) => { value: unknown } | { refused: string };
 
 export type FollowResult =
   { mode: "events"; events: StoredEvent[] } | { mode: "snapshot"; snapshot: Snapshot };

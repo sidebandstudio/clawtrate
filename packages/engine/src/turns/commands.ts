@@ -35,13 +35,19 @@ function queueTurn(taskId: string, messageId: string, newId: () => string): Deci
   };
 }
 
-/** A person's message to the task, and the turn it starts, in one event. */
-function sendToTask(state: StateView, taskId: string, body: string, newId: () => string): Decided {
+/** A person's message to the task, and the turn it starts, in one event; `from` marks who sent it. */
+export function sendToTask(
+  state: StateView,
+  taskId: string,
+  body: string,
+  newId: () => string,
+  from: { checkInId?: string } = {},
+): Decided {
   const messageId = newId();
   const ordinal = nextOrdinal(state, taskId);
   const { effects, events } = queueTurn(taskId, messageId, newId);
   const startsTurn = events[0]?.payload.turnId;
-  const sent = { messageId, role: "person", text: body, ordinal, startsTurn };
+  const sent = { messageId, role: "person", text: body, ordinal, startsTurn, ...from };
   return { events: [{ kind: "message.sent", taskId, payload: sent }], effects };
 }
 

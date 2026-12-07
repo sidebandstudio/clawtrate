@@ -1,3 +1,4 @@
+import { checkInDeciders } from "./checkins/commands.ts";
 import { TURN_DECIDERS } from "./turns/commands.ts";
 import type { Command, Decider } from "./types.ts";
 
@@ -17,4 +18,5 @@ export const DECIDERS: Record<string, Decider> = {
   },
 
   ...TURN_DECIDERS,
+  ...checkInDeciders(),
 };

@@ -3,6 +3,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { DECIDERS } from "./commands.ts";
 import { enqueueEffect } from "./effects.ts";
 import * as log from "./log.ts";
+import { botCheckIns } from "./checkins/state.ts";
+import { READERS } from "./reads.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction } from "./schema.ts";
 import { listTasks, PROJECTORS, stateView } from "./state.ts";
 import type {
@@ -12,7 +14,9 @@ import type {
   FollowCursor,
   FollowResult,
   NewEvent,
+  Payload,
   Projector,
+  Reader,
   Receipt,
   Shell,
   Snapshot,
@@ -87,9 +91,20 @@ export class EngineRecord {
   shell(): Shell {
     return transaction(
       this.#db,
-      () => ({ sequence: log.headSequence(this.#db), tasks: listTasks(this.#db) }),
+      () => ({
+        sequence: log.headSequence(this.#db),
+        tasks: listTasks(this.#db),
+        checkIns: botCheckIns(this.#db),
+      }),
       "DEFERRED",
     );
+  }
+
+  /** Answers a read kind; undefined when there is no such kind. */
+  read(kind: string, payload: Payload): ReturnType<Reader> | undefined {
+    const reader = Object.hasOwn(READERS, kind) ? READERS[kind] : undefined;
+    if (reader === undefined) return undefined;
+    return transaction(this.#db, () => reader(this.#db, payload), "DEFERRED");
   }
 
   follow(cursor: FollowCursor): FollowResult {
