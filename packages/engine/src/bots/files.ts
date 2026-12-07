@@ -40,9 +40,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import type { BotErrorCode } from "../wire/frames.ts";
 
-export type BotErrorCode =
-  "invalid" | "not-found" | "exists" | "changed" | "too-large" | "unavailable";
+export type { BotErrorCode };
 
 export class BotError extends Error {
   readonly code: BotErrorCode;

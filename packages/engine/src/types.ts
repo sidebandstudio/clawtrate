@@ -1,7 +1,27 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { BotView, ShellBot } from "./bots/record.ts";
+import type { BotView } from "./bots/record.ts";
+import type {
+  AgentRequest,
+  Message,
+  Payload,
+  StoredEvent,
+  Task,
+  Turn,
+  WorkItem,
+} from "./wire/frames.ts";
 
-export type Payload = Record<string, unknown>;
+export type {
+  AgentRequest,
+  FailureKind,
+  Message,
+  Payload,
+  Shell,
+  StoredEvent,
+  Task,
+  Turn,
+  TurnStatus,
+  WorkItem,
+} from "./wire/frames.ts";
 
 /** Something someone asked for. The caller gives the id and the time; the same id is decided once. */
 export interface Command {
@@ -15,16 +35,6 @@ export interface Command {
 export interface NewEvent {
   kind: string;
   taskId?: string;
-  payload: Payload;
-}
-
-export interface StoredEvent {
-  sequence: number;
-  eventId: string;
-  commandId: string;
-  taskId: string | null;
-  kind: string;
-  occurredAt: number;
   payload: Payload;
 }
 
@@ -60,81 +70,6 @@ export interface Receipt {
   error: string | null;
   /** The ids the command's decider made, in order (a new task's id, a message's); empty when refused. */
   made: string[];
-}
-
-export interface Task {
-  id: string;
-  botId: string;
-  title: string;
-  /** As a person sees it: idle, queued, running, waiting, done, failed or stopped. */
-  status: string;
-  /** While waiting: what for, a question or an approval. */
-  waitingFor: string | null;
-  /** The agent's own id of the conversation, so the next turn resumes it. */
-  agentSessionId: string | null;
-  createdAt: number;
-  updatedAt: number;
-  lastSequence: number;
-}
-
-export interface Message {
-  id: string;
-  taskId: string;
-  /** person, bot or system. */
-  role: string;
-  text: string;
-  /** A person's: sent, or steered (given to the running turn). A bot's: streaming or whole. */
-  status: string;
-  /** A bot's reply's turn, or the running turn a person's message steered. */
-  turnId: string | null;
-  createdAt: number;
-  ordinal: number;
-}
-
-export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
-export type FailureKind =
-  "usage-limit" | "not-signed-in" | "process-ended" | "engine-restarted" | "other";
-
-export interface Turn {
-  id: string;
-  taskId: string;
-  /** The message that started it. */
-  messageId: string;
-  status: TurnStatus;
-  canSteer: boolean;
-  stopRequested: boolean;
-  createdAt: number;
-  startedAt: number | null;
-  endedAt: number | null;
-  failureKind: FailureKind | null;
-  failureMessage: string | null;
-  /** When a usage limit resets, in milliseconds since the epoch. */
-  resetsAt: number | null;
-}
-
-export interface WorkItem {
-  id: string;
-  turnId: string;
-  taskId: string;
-  kind: string;
-  /** running, completed, failed, or interrupted when its turn ended first. */
-  status: string;
-  title: string;
-  detail: unknown;
-  ordinal: number;
-}
-
-export interface AgentRequest {
-  id: string;
-  turnId: string;
-  taskId: string;
-  kind: "question" | "approval";
-  prompt: string;
-  options: { id: string; label: string }[];
-  /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
-  status: string;
-  answer: unknown;
-  createdAt: number;
 }
 
 /** What a decider may read. */
@@ -176,14 +111,6 @@ export interface Snapshot {
   turns: Turn[];
   items: WorkItem[];
   requests: AgentRequest[];
-}
-
-/** The small state a client keeps whole: the tasks, newest first, without their messages, and the bots. */
-export interface Shell {
-  /** The last event sequence this state reflects. */
-  sequence: number;
-  tasks: Task[];
-  bots: ShellBot[];
 }
 
 export interface FollowCursor {
