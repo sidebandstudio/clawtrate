@@ -276,6 +276,20 @@ export function changeFor(action: ArrangementAction, botId: string): SidebarChan
     : { op: "hide", botId, hidden: action === "hide" };
 }
 
+/**
+ * Whether an open Home sheet should close as the connection moves from `seen` to `next`, and the
+ * stamp to remember after. Reconnecting to the same target clears `gatewayId` until identity is
+ * read again, so `null` keeps both the sheet and the last known id.
+ */
+export function homeSheetGateway(
+  seen: GatewayStamp,
+  next: GatewayStamp,
+): { close: boolean; seen: GatewayStamp } {
+  if (next.target !== seen.target) return { close: true, seen: next };
+  if (next.gatewayId === null || next.gatewayId === seen.gatewayId) return { close: false, seen };
+  return { close: seen.gatewayId !== null, seen: next };
+}
+
 /** The Hidden bots toggle's words: Show hidden bots while every bot is hidden and it is closed. */
 export function hiddenToggleWords(everyBotHidden: boolean, open: boolean): string {
   return everyBotHidden && !open ? W.showHidden : W.hiddenBots;
