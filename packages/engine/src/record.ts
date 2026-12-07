@@ -112,7 +112,7 @@ export class EngineRecord {
   }
 
   close(): void {
-    this.#db.close();
+    if (this.#db.isOpen) this.#db.close();
   }
 
   #commit(command: Command, alsoInside: () => void): CommitResult {

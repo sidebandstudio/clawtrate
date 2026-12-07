@@ -43,11 +43,6 @@ export function enqueueEffect(
   );
 }
 
-export function readEffect(db: DatabaseSync, effectId: string): Effect | undefined {
-  const row = db.prepare("SELECT * FROM effects WHERE effect_id = ?").get(effectId);
-  return row === undefined ? undefined : toEffect(row);
-}
-
 /** The first pending effect in the order it was queued. Later ones wait behind it, even while it waits to retry. */
 export function nextPending(db: DatabaseSync): Effect | undefined {
   const row = db

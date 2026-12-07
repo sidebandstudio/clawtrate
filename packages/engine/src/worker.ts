@@ -1,5 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
-import { claim, hasUnsettled, nextPending, recoverRunning, retryOrFail, settle } from "./effects.ts";
+import {
+  claim,
+  hasUnsettled,
+  nextPending,
+  recoverRunning,
+  retryOrFail,
+  settle,
+} from "./effects.ts";
 import { transaction } from "./schema.ts";
 import type { Command, Effect, Payload } from "./types.ts";
 
@@ -48,7 +55,9 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   const run = async (effect: Effect): Promise<void> => {
     const handler = options.handlers[effect.kind];
     if (handler === undefined) {
-      transaction(db, () => settle(db, effect.effectId, "failed", now(), `No handler for ${effect.kind}`));
+      transaction(db, () =>
+        settle(db, effect.effectId, "failed", now(), `No handler for ${effect.kind}`),
+      );
       return;
     }
     try {
