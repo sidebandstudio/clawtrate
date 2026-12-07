@@ -1,0 +1,42 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "New bot. Show details.": New bot
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "New bot" [level=1]
+    - text: Today 5:35 PM
+    - paragraph: can i name u
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Yes. What would you like to call me?
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Johnny
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Johnny it is.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - status
+  - region "New bot's name":
+    - status: New bot's identity file now names it Johnny.
+    - button "Rename to Johnny"
+    - button "Close"
+  - region "What New bot is for":
+    - paragraph: New bot has no job yet.
+    - button "Set what it's for"
+    - button "Close"
+  - button "Attach files"
+  - textbox "Message New bot"
+  - button "Send" [disabled]
+  - status
+- status

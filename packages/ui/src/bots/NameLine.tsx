@@ -73,6 +73,12 @@ function words(line: Line) {
       );
     case "undoing":
       return <>Putting back {from}…</>;
+    case "found":
+      return (
+        <>
+          {from}'s identity file now names it {to}.
+        </>
+      );
     case "undone":
       return <>{undoneText(line)}</>;
     case "failed":
@@ -140,6 +146,28 @@ export function NameLine({ bot, onAnnounce }: { bot: Bot; onAnnounce: (text: str
   if (!line) return null;
   const changes = state.botNameRecord?.changes ?? [];
   const change = changes.find((each) => each.run === line.run);
+  // The file names the bot otherwise: Rename is a rename by hand with that name.
+  const renamable = canRename && line.status === "found";
+  const rename = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await bridge.invoke({
+        type: "renameBot",
+        botId: bot.id,
+        name: line.to,
+        seen: line.from,
+        stamp: line.stamp,
+      });
+    } catch (error) {
+      // The hand rename's own refusal, in its words.
+      const text = error instanceof Error ? error.message : String(error);
+      setProblem({ run: line.run, text });
+      onAnnounce(text);
+    } finally {
+      setBusy(false);
+    }
+  };
   const undoable =
     canRename &&
     line.status === "renamed" &&
@@ -182,12 +210,28 @@ export function NameLine({ bot, onAnnounce }: { bot: Bot; onAnnounce: (text: str
           {/* Shown, and already announced: a screen reader hears it once. */}
           {problem?.run === line.run && line.status === "renamed" ? (
             <span aria-hidden="true">. Undo didn't go through: {problem.text}</span>
+          ) : problem?.run === line.run && line.status === "found" ? (
+            <span aria-hidden="true"> {problem.text}</span>
           ) : (
             // What the engine says about this change: that its rename isn't saved, say.
             line.status === "renamed" && line.error && <span>. {line.error}</span>
           )}
         </p>
         <div className="name-line-actions">
+          {renamable && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              disabled={busy}
+              onClick={() => void rename()}
+            >
+              {/* One run of text: the button lays out its children apart. */}
+              <span>
+                Rename to <bdi>{line.to}</bdi>
+              </span>
+            </button>
+          )}
           {undoable && (
             <button
               type="button"

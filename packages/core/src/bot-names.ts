@@ -211,7 +211,87 @@ export function namesInText(text: string, name: string, cut = false): boolean {
 }
 
 /** One step of a run, as the engine has it: the tool, the text of its arguments, and whether it succeeded. */
-export type RunStepFacts = { toolName: string | null; args: string | null; ok: boolean };
+export type RunStepFacts = {
+  toolName: string | null;
+  args: string | null;
+  ok: boolean;
+  /** The gateway's call id, when known: a Code Mode cell's calls are found by it. */
+  id?: string | null;
+};
+
+/**
+ * The `customType` of the row the gateway keeps in history for a call Code Mode's `exec` cell made
+ * from its code (OpenClaw 2026.12.2): `chat.history` gives its content as that call's `toolCall`
+ * part and its `toolResult` part, each naming the cell (`parentToolCallId`).
+ */
+export const NESTED_TOOL_ROW = "openclaw.nested-tool.v1";
+
+/** A call a Code Mode cell made, as the rename reads it: its run, its cell, its own id, the step. */
+export type NestedCall = { run: string; cell: string; id: string; step: RunStepFacts };
+
+/** The most cells' calls kept for one task: the newest. */
+export const MAX_NESTED_CALLS = 32;
+/** The longest arguments of a cell's write kept: an edit of the Name line, or a short file. */
+export const MAX_NESTED_ARGS_CHARS = 4_096;
+/** The longest id or tool name of a cell's call read: an id's bound (`MAX_ID_CHARS`). */
+const MAX_NESTED_ID_CHARS = 1_024;
+
+/**
+ * The calls Code Mode cells made, from a page of history's rows, for the rename alone: each with
+ * its tool, whether its own result succeeded (a call with no result didn't), and the text of its
+ * arguments for a write of a file (another tool's aren't needed, only that it ran), at most
+ * `MAX_NESTED_CALLS`, the newest kept. Arguments longer than `MAX_NESTED_ARGS_CHARS` are not kept,
+ * so that call names nothing; a row whose ids or tool are longer than an id is not read.
+ */
+export function nestedCalls(messages: unknown): NestedCall[] {
+  const out: NestedCall[] = [];
+  for (const entry of Array.isArray(messages) ? messages : []) {
+    const row = asRecord(entry);
+    if (row?.role !== "custom" || row.customType !== NESTED_TOOL_ROW) continue;
+    const run = asRecord(row.__openclaw)?.runId ?? row.runId;
+    const [call, result] = Array.isArray(row.content) ? row.content.map(asRecord) : [];
+    const cell = call?.parentToolCallId;
+    if (call?.type !== "toolCall" || typeof run !== "string" || typeof cell !== "string") continue;
+    if (typeof call.id !== "string" || typeof call.name !== "string") continue;
+    if ([run, cell, call.id, call.name].some((each) => each.length > MAX_NESTED_ID_CHARS)) continue;
+    const text = NAME_WRITES.has(call.name) ? JSON.stringify(call.arguments ?? null) : null;
+    out.push({
+      run,
+      cell,
+      id: call.id,
+      step: {
+        toolName: call.name,
+        args: text !== null && text.length <= MAX_NESTED_ARGS_CHARS ? text : null,
+        ok:
+          result?.type === "toolResult" &&
+          result.toolCallId === call.id &&
+          result.isError === false,
+        id: call.id,
+      },
+    });
+  }
+  return out.slice(-MAX_NESTED_CALLS);
+}
+
+/**
+ * A run's steps as the rename reads them: each Code Mode cell whose calls history kept is replaced
+ * by those calls, in its place, each read as the same call at the top level would be (a read of
+ * outside content counts, before a nested or a top-level write alike). A cell whose calls aren't
+ * kept stays, still a tool read. A live step of one of those calls is dropped, so none counts
+ * twice.
+ */
+export function withNestedCalls(
+  steps: RunStepFacts[] | null,
+  nested: readonly NestedCall[],
+): RunStepFacts[] | null {
+  if (steps === null || nested.length === 0) return steps;
+  const made = new Set(nested.map((each) => each.id));
+  return steps.flatMap((step) => {
+    if (step.id && made.has(step.id)) return [];
+    const calls = step.id ? nested.filter((each) => each.cell === step.id) : [];
+    return calls.length > 0 ? calls.map((each) => each.step) : [step];
+  });
+}
 
 /** What this device knows of the run that wrote a name, to judge whose ask it was. */
 export type RunFacts = {
@@ -227,6 +307,13 @@ export type RunFacts = {
   steered: boolean;
   /** The run's steps, or null when they aren't all held here. */
   steps: RunStepFacts[] | null;
+  /** The calls the run's Code Mode cells made, as history kept them (`nestedCalls`). */
+  nested?: NestedCall[];
+  /**
+   * The bot's folder as the gateway gives it (`Transcript.workspaceRoot`), or null when not known:
+   * a step's absolute path names the bot's own file only under it.
+   */
+  workspaceRoot?: string | null;
 };
 
 /**
@@ -250,7 +337,7 @@ export function judgeRename(
       step.ok &&
       step.toolName !== null &&
       NAME_WRITES.has(step.toolName) &&
-      ownIdentityFile(step.toolName, step.args),
+      ownIdentityFile(step.toolName, step.args, facts.workspaceRoot ?? null),
   );
   if (write === -1) return { whose: "file", source: null };
   const { asked, source } = judgeAsk(facts, write);
@@ -293,12 +380,29 @@ export function judgeAsk(facts: RunFacts, write: number): { asked: boolean; sour
  * exactly that file at the top of its folder, or, for a patch, every file it names is that one.
  * Text that merely mentions the file, or `notes/IDENTITY.md`, isn't it.
  */
-function ownIdentityFile(tool: string, args: string | null): boolean {
-  return ownFile(tool, args, "IDENTITY.md");
+function ownIdentityFile(tool: string, args: string | null, root: string | null): boolean {
+  return ownFile(tool, args, "IDENTITY.md", root);
 }
 
-/** Whether a step acts on the file `name` at the top of the bot's folder and nothing else. */
-export function ownFile(tool: string, args: string | null, name: string): boolean {
+/** A patch's changes as some runtimes send them: `{ changes: [{ path, kind, diff }] }`, or null. */
+function patchChanges(
+  parsed: Record<string, unknown> | null,
+): Array<Record<string, unknown> | null> | null {
+  return Array.isArray(parsed?.changes) ? parsed.changes.map(asRecord) : null;
+}
+
+/**
+ * Whether a step acts on the file `name` at the top of the bot's folder and nothing else. A path
+ * names it when it is `name` itself, or, with the bot's folder `root` known, exactly `root/name`:
+ * compared as written, never resolved, so `root/x/../name` or another folder's `name` isn't it.
+ * A patch acts on it when every file it names, in its text or its list of changes, is that one.
+ */
+export function ownFile(
+  tool: string,
+  args: string | null,
+  name: string,
+  root: string | null = null,
+): boolean {
   let parsed: Record<string, unknown> | null;
   try {
     parsed = asRecord(JSON.parse(args ?? "null"));
@@ -306,13 +410,15 @@ export function ownFile(tool: string, args: string | null, name: string): boolea
     return false;
   }
   const isOwn = (path: unknown) =>
-    typeof path === "string" && path.trim().replace(/^\.\//, "") === name;
+    typeof path === "string" &&
+    (path.trim().replace(/^\.\//, "") === name || (root !== null && path === `${root}/${name}`));
   if (tool === "apply_patch") {
-    const files = [
+    const files: unknown[] = [
       ...String(parsed?.input ?? parsed?.patch ?? "").matchAll(
         /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm,
       ),
     ].map((match) => match[1]);
+    for (const change of patchChanges(parsed) ?? []) files.push(change?.path);
     return files.length > 0 && files.every(isOwn);
   }
   return isOwn(parsed?.path ?? parsed?.file_path);
@@ -327,12 +433,16 @@ export function ownFile(tool: string, args: string | null, name: string): boolea
  * line's text replaced by text without one) leaves the run no name. A name someone else put in
  * the file meanwhile, or an earlier name of the same run another writer put back, isn't the run's.
  */
-export function nameWritten(steps: readonly RunStepFacts[] | null, name: string): boolean {
+export function nameWritten(
+  steps: readonly RunStepFacts[] | null,
+  name: string,
+  root: string | null = null,
+): boolean {
   // Each write's name on the line, made plain: undefined when it left the line as it was, null
   // when an edit's text before is missing and what it changed can't be told.
   const set = (steps ?? []).map((step): string | null | undefined => {
     if (!step.ok || step.toolName === null || !NAME_WRITES.has(step.toolName)) return undefined;
-    if (!ownIdentityFile(step.toolName, step.args)) return undefined;
+    if (!ownIdentityFile(step.toolName, step.args, root)) return undefined;
     let parsed: Record<string, unknown> | null;
     try {
       parsed = asRecord(JSON.parse(step.args ?? "null"));
@@ -356,7 +466,14 @@ export function nameWritten(steps: readonly RunStepFacts[] | null, name: string)
       step.toolName === "write"
         ? [{ before: undefined, after: parsed?.content }]
         : step.toolName === "apply_patch"
-          ? [{ before: lines(patch, "-"), after: lines(patch, "+") }]
+          ? [
+              ...(patch ? [{ before: lines(patch, "-"), after: lines(patch, "+") }] : []),
+              // Each listed change's diff, as a patch's text: its `-` lines before, `+` after.
+              ...(patchChanges(parsed) ?? []).map((change) => {
+                const diff = typeof change?.diff === "string" ? change.diff : "";
+                return { before: lines(diff, "-"), after: lines(diff, "+") };
+              }),
+            ]
           : [
               pair(parsed),
               ...(Array.isArray(parsed?.edits)
@@ -641,7 +758,15 @@ export type BotNamesContext = {
   runFacts: (
     sessionKey: string,
     runId: string,
-  ) => { steps: RunStepFacts[] | null; steered: boolean; owner: boolean };
+  ) => {
+    steps: RunStepFacts[] | null;
+    steered: boolean;
+    owner: boolean;
+    /** The bot's folder as the task has it from the gateway, when known. */
+    workspaceRoot?: string | null;
+    /** The calls the run's Code Mode cells made, from the task's last read of history. */
+    nested?: NestedCall[];
+  };
   /** Read a task's history now, so what it holds covers a run that just ended. Whether it did. */
   readHistory: (sessionKey: string) => Promise<boolean>;
   /** Whether an error is the gateway refusing for a missing scope (and note it). */
@@ -849,6 +974,13 @@ export class BotNames {
   >();
   /** The record as last published: the same object the state holds. */
   private published: { stamp: GatewayStamp; changes: NameRecordChange[] } | null = null;
+  /** The record's declined edits as last read, with `published`. */
+  private declines: NameDecline[] = [];
+  /**
+   * Names a bot's identity file was found to give it that a line offered (`found`), by gateway,
+   * bot and name (`MAX_NAME_CARDS`): each is offered once on this device.
+   */
+  private readonly offered = new Set<string>();
   /**
    * The name in a run's IDENTITY.md as the run found it (`MAX_CHECKED_RUNS`), by run id: read when
    * the run started, kept only when the answer came before any write of the file in that run.
@@ -910,6 +1042,8 @@ export class BotNames {
       attachments: mine && sent!.attachments,
       steered: (mine && sent!.steered) || run.steered,
       steps: run.steps,
+      nested: run.nested ?? [],
+      workspaceRoot: run.workspaceRoot ?? null,
     };
   }
 
@@ -1016,18 +1150,27 @@ export class BotNames {
       if (!now || name === null) return;
       // A name the bot already has, longer than a line's, is not a new one cut short. Another
       // device may have applied it: the line follows the record.
-      if (name === now.name || name === plainName(now.name)) return this.reconcile();
+      if (name === now.name || name === plainName(now.name)) {
+        // The file's name went back: the line that offered another closes.
+        if (this.lines.get(botId)?.line.status === "found") this.drop(botId);
+        return this.reconcile();
+      }
+      // The file names the bot otherwise, and this run's own write of it isn't seen: one line
+      // offers the rename by hand, never silence.
+      const offer = () => this.offer(botId, now.name, name, stamp, epoch);
       // Only a name change this run made: the file as the run found it named the bot otherwise.
       // An edit by another run or writer, or a run whose start wasn't read here, changes nothing.
       const start = runId === undefined ? undefined : this.starts.get(runId);
-      if (!start || start.botId !== botId || start.name === name) return this.reconcile();
+      if (!start || start.botId !== botId || start.name === name) return await offer();
       const facts = runId === undefined ? null : await this.factsOf(sessionKey, runId);
       if (stale()) return;
-      if (!facts) return this.reconcile();
-      const judged = judgeRename(facts, name);
+      if (!facts) return await offer();
+      // Read as the rename reads a run: a Code Mode cell's calls in the cell's place.
+      const read = { ...facts, steps: withNestedCalls(facts.steps, facts.nested ?? []) };
+      const judged = judgeRename(read, name);
       // The run's own write must have put this name on the `Name:` line: a write of another line
       // while someone else changed the name isn't this run's rename.
-      if (!nameWritten(facts.steps, name)) return this.reconcile();
+      if (!nameWritten(read.steps, name, facts.workspaceRoot ?? null)) return await offer();
       // A name the person answered "Not now" to with an earlier build stays declined, unless the
       // person asks for it now in their own words.
       if (judged.whose !== "person" && (await this.legacyDeclined(stamp, botId, name))) {
@@ -1786,6 +1929,55 @@ export class BotNames {
   }
 
   /**
+   * After a run, the bot's identity file names it `name` but nothing shows the run wrote it: one
+   * line, "‹from›'s identity file now names it ‹name›.", with Rename to ‹name› (a rename by hand).
+   * Once per name on this device; never for a name the person undid or declined (an Undo's
+   * decline in the record, or an earlier build's Not now), nor over a change under way. It closes
+   * when pressed, when the bot is renamed otherwise, or when the file's name goes back.
+   */
+  private async offer(
+    botId: string,
+    from: string,
+    name: string,
+    stamp: GatewayStamp,
+    epoch: number,
+  ): Promise<void> {
+    const key = `${stamp.gatewayId}\n${botId}\n${name}`;
+    // What the person undid or declined is in the record: read it first if it isn't here.
+    if (!this.published || !sameStamp(this.published.stamp, stamp)) await this.loadRecord();
+    const undone = (this.published?.changes ?? []).some(
+      (each) => each.bot === botId && each.to === name && each.undone !== undefined,
+    );
+    const declined = this.declines.some((each) => each.bot === botId && each.name === name);
+    if (this.offered.has(key) || undone || declined) return this.reconcile();
+    if (await this.legacyDeclined(stamp, botId, name)) return this.reconcile();
+    const shown = this.lines.get(botId)?.line;
+    if (
+      epoch !== this.epoch ||
+      !sameStamp(this.ctx.stamp(), stamp) ||
+      ["renaming", "undoing"].includes(shown?.status ?? "") ||
+      this.ctx.bots().find((each) => each.id === botId)?.name !== from
+    )
+      return;
+    this.offered.add(key);
+    if (this.offered.size > MAX_NAME_CARDS)
+      this.offered.delete(this.offered.values().next().value!);
+    this.setLine({
+      botId,
+      from,
+      to: name,
+      stamp,
+      run: runTag(`found\n${botId}\n${name}`),
+      whose: "file",
+      source: null,
+      status: "found",
+      reason: null,
+      after: null,
+      error: null,
+    });
+  }
+
+  /**
    * Put a line away on this device, only while it is the line of the change `run` names, read on
    * the gateway and target `stamp` names: a newer line that replaced it meanwhile, or the same
    * change's line restored after the target changed, stays. Nothing is sent.
@@ -1842,6 +2034,13 @@ export class BotNames {
    * for a change still under way here, or set here after it, stays; one closed here stays closed.
    */
   private reconcile(): void {
+    // A line offering a name closes once the bot is renamed some other way, record read or not.
+    for (const { line } of [...this.lines.values()])
+      if (
+        line.status === "found" &&
+        this.ctx.bots().find((bot) => bot.id === line.botId)?.name !== line.from
+      )
+        this.drop(line.botId);
     const record = this.published;
     if (!record || !sameStamp(record.stamp, this.ctx.stamp())) return;
     const bots = this.ctx.bots();
@@ -1969,6 +2168,7 @@ export class BotNames {
   /** Publish the record's changes for the bots' settings, and let the lines follow it. */
   private show(stamp: GatewayStamp, record: NameRecord): void {
     this.published = { stamp, changes: record.changes };
+    this.declines = record.declined;
     this.ctx.publishRecord(this.published);
     this.reconcile();
   }
