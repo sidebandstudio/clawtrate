@@ -68,7 +68,7 @@ export class ClaudeSession implements AgentSession {
   #prompts = new AsyncQueue<SDKUserMessage>();
   #translator: Translator;
   #limit: SDKRateLimitInfo | undefined;
-  /** Each window Claude Code has told of, by its id, as last told. */
+  /** Each window Claude Code has told of, by its id, as last reported. */
   readonly #windows = new Map<string, LimitWindow>();
   #turn: Turn | null = null;
   /** Uuids of messages sent by turns that have ended: what answers them is dropped. */
@@ -219,14 +219,14 @@ export class ClaudeSession implements AgentSession {
     }
   }
 
-  /** Reports the windows when one is new or a value in it changed. */
+  /** Reports the one window the event tells of, when it is new or a value in it changed. */
   #learnLimits(info: SDKRateLimitInfo) {
     const window = limitWindow(info);
     if (window === undefined) return;
     const known = this.#windows.get(window.id);
     if (known !== undefined && JSON.stringify(known) === JSON.stringify(window)) return;
     this.#windows.set(window.id, window);
-    this.#emit({ type: "limits", limits: { windows: [...this.#windows.values()] } });
+    this.#emit({ type: "limits", limits: { windows: [window] } });
   }
 
   /** The turn a stamp's uuids belong to; a stamp naming none of the running turn's is not its. */

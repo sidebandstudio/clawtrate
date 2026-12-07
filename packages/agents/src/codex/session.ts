@@ -176,7 +176,8 @@ export class CodexSession implements AgentSession {
     if (!effect) return;
     if (effect.limits) {
       this.#limits = mergeLimits(this.#limits, effect.limits);
-      const limits = codexLimits(this.#limits);
+      // What this update said, and nothing it left out: the engine keeps the rest.
+      const limits = codexLimits(effect.limits);
       const shown = JSON.stringify(limits);
       if (shown !== this.#shownLimits) {
         this.#shownLimits = shown;

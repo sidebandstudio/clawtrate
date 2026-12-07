@@ -7,7 +7,7 @@ import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { AGENTS, type BotAgent } from "../bots/bot.ts";
 import type { Command, Decider, Decision, Payload, Projector } from "../types.ts";
-import type { ShellSubscription, SubscriptionLimits } from "../wire/frames.ts";
+import type { LimitWindow, ShellSubscription, SubscriptionLimits } from "../wire/frames.ts";
 
 export const DEFAULT_SUBSCRIPTION_NAME = "Default";
 /** Why a turn on a subscription could not start: its home is no longer the folder it was. */
@@ -200,6 +200,37 @@ function realOrGiven(path: string): string {
   }
 }
 
+type StoredLimits = Omit<SubscriptionLimits, "seenAt">;
+
+const finite = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+/** A window as reported, with only the fields a window has, in one order; undefined if it is none. */
+function windowOf(value: unknown): LimitWindow | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { id, usedPercent, resetsAt, windowMinutes } = value as Payload;
+  if (typeof id !== "string" || id === "") return undefined;
+  return {
+    id,
+    ...(finite(usedPercent) ? { usedPercent } : {}),
+    ...(typeof resetsAt === "string" ? { resetsAt } : {}),
+    ...(finite(windowMinutes) ? { windowMinutes } : {}),
+  };
+}
+
+/**
+ * The stored limits with a report folded in: a window reported replaces the stored one of its id,
+ * one not reported stays, and the plan stays unless reported. Windows are kept in order of id.
+ */
+function mergeLimits(stored: StoredLimits | null, reported: Payload): StoredLimits {
+  const windows = new Map((stored?.windows ?? []).map((each) => [each.id, each]));
+  const listed = Array.isArray(reported.windows) ? reported.windows : [];
+  for (const each of listed.map(windowOf)) if (each !== undefined) windows.set(each.id, each);
+  const plan = typeof reported.plan === "string" ? reported.plan : stored?.plan;
+  const sorted = [...windows.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { windows: sorted, ...(plan === undefined ? {} : { plan }) };
+}
+
 export interface SubscriptionOptions {
   /** The engine's own home: no subscription's home may be it or inside it. */
   engineHome?: string;
@@ -258,14 +289,20 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         return { events: [{ kind: "subscription.removed", payload }], effects: [] };
       }),
 
-    /** What the turn runner reports: the limits a session on it said, kept when they changed. */
+    /**
+     * What the turn runner reports: the limits a session on it said, merged into those stored;
+     * nothing when the merge changes nothing.
+     */
     "subscription.limits"(state, command) {
-      const { subscriptionId, limits } = command.payload;
+      const { subscriptionId, limits: reported } = command.payload;
       if (typeof subscriptionId !== "string" || state.subscription(subscriptionId) === undefined) {
         return NOTHING;
       }
-      if (state.subscriptionState(subscriptionId)?.limits === JSON.stringify(limits))
-        return NOTHING;
+      if (typeof reported !== "object" || reported === null) return NOTHING;
+      const stored = state.subscriptionState(subscriptionId)?.limits ?? null;
+      const before = stored === null ? null : (JSON.parse(stored) as StoredLimits);
+      const limits = mergeLimits(before, reported as Payload);
+      if (stored === JSON.stringify(limits)) return NOTHING;
       const payload = { subscriptionId, limits };
       return { events: [{ kind: "subscription.limits.seen", payload }], effects: [] };
     },

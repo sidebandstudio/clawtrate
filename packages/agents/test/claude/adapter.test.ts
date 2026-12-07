@@ -271,7 +271,7 @@ describe("the Claude Code adapter, against recordings", () => {
     };
     expect(of(watched.events, "limits")).toEqual([
       { type: "limits", limits: { windows: [fiveHour] } },
-      { type: "limits", limits: { windows: [fiveHour, weekly] } },
+      { type: "limits", limits: { windows: [weekly] } },
     ]);
   });
 

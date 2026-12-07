@@ -14,6 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   ScriptedAgent,
   type AgentAdapter,
+  type AgentEvent,
   type AgentLimits,
   type OpenSessionInput,
   type ScriptStep,
@@ -308,12 +309,14 @@ function agentByHome(scripts: Scripts) {
  * A record with bots in folders, a turn runner on `scripts`, and their one worker. A test adds a
  * subscription's scripts once it has made its home.
  */
-function engine(scripts: Scripts = {}) {
+function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
   const record = testRecord(recordPath(), { newId: randomUUID });
   const root = tempDir("bots-");
   const clock = manualClock();
   clock.advance(10_000);
-  const { adapter, opened } = agentByHome(scripts);
+  const byHome = agentByHome(scripts);
+  const adapter = agent ?? byHome.adapter;
+  const { opened } = byHome;
   const runner = createTurnRunner({
     record,
     agents: new Map([["codex", adapter]]),
@@ -434,6 +437,85 @@ describe("a bot behind a subscription", () => {
 describe("limits", () => {
   const seen = (record: EngineRecord) =>
     record.eventsAfter(0).filter((event) => event.kind === "subscription.limits.seen");
+
+  const window = (id: string, usedPercent: number) => ({ id, usedPercent });
+  const storedOf = (record: EngineRecord, id = "codex") => {
+    const found = record.shell().subscriptions.find((each) => each.id === id)?.limits;
+    if (!found) return found;
+    const { seenAt: _seenAt, ...limits } = found;
+    return limits;
+  };
+
+  it("merges what each session reports by window, keeping what it did not repeat", async () => {
+    const fiveHour = window("five_hour", 10);
+    const weekly = window("seven_day", 40);
+    // Each session plays these from the first: the second reports only the five-hour window.
+    const e = engine({
+      default: [[{ type: "limits", limits: { windows: [fiveHour, weekly] } }, SAY]],
+    });
+    const first = await e.bot("Ada");
+    const second = await e.bot("Bob");
+    await e.turn(first);
+    e.scripts.default = [[{ type: "limits", limits: { windows: [window("five_hour", 20)] } }, SAY]];
+    await e.turn(second);
+    expect(storedOf(e.record)).toEqual({ windows: [window("five_hour", 20), weekly] });
+    expect(seen(e.record)).toHaveLength(2);
+  });
+
+  it("commits nothing for the same windows in another order, and keeps a plan not repeated", () => {
+    const record = testRecord(recordPath());
+    const report = (limits: AgentLimits) =>
+      commit(record, "subscription.limits", { subscriptionId: "codex", limits }).events.length;
+    const primary = { ...window("primary", 10), windowMinutes: 300 };
+    const secondary = { ...window("secondary", 40), windowMinutes: 10080 };
+    expect(report({ windows: [secondary, primary], plan: "plus" })).toBe(1);
+    expect(report({ windows: [primary, secondary], plan: "plus" })).toBe(0);
+    expect(report({ windows: [secondary, primary] })).toBe(0);
+    // A sparse update: one window, no plan.
+    expect(report({ windows: [{ ...primary, usedPercent: 30 }] })).toBe(1);
+    expect(storedOf(record)).toEqual({
+      windows: [{ ...primary, usedPercent: 30 }, secondary],
+      plan: "plus",
+    });
+  });
+
+  it("commits limits a deleted task's session reported from another task's", async () => {
+    const sameLimits: AgentLimits = { windows: [window("primary", 10)] };
+    const listeners: ((event: AgentEvent) => void)[] = [];
+    let opened = 0;
+    const adapter: AgentAdapter = {
+      kind: "codex",
+      capabilities: () => ({
+        canSteer: false,
+        canResumeAfterRestart: false,
+        permissionModes: [],
+        hasSpeedOption: false,
+      }),
+      async openSession(input) {
+        const turns = opened++ === 0 ? [[SAY]] : [[{ type: "limits", limits: sameLimits }, SAY]];
+        const session = await new ScriptedAgent({ turns } as never).openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => (listeners.push(listener), session.subscribe(listener)),
+          startTurn: (turn) => session.startTurn(turn),
+          steerTurn: (steer) => session.steerTurn(steer),
+          interruptTurn: () => session.interruptTurn(),
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      },
+    };
+    const e = engine({}, adapter);
+    const gone = await e.bot("Ada");
+    const other = await e.bot("Bob");
+    await e.turn(gone);
+    commit(e.record, "task.delete", { taskId: gone });
+    // What the deleted task's session says after is about no task, and is dropped.
+    listeners[0]!({ type: "limits", limits: sameLimits });
+    expect(seen(e.record)).toHaveLength(0);
+    await e.turn(other);
+    expect(seen(e.record)).toHaveLength(1);
+  });
 
   it("keeps the latest a session reports, once, and shows none for one never run", async () => {
     const e = engine({

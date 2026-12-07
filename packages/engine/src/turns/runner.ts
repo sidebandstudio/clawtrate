@@ -161,8 +161,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   let closing = false;
   /** Tasks deleted while this process runs: nothing more is reported of them. */
   const deleted = new Set<string>();
-  /** The limits last committed for each subscription, so the same ones are not sent again. */
-  const seenLimits = new Map<string, string>();
 
   /**
    * Internal commands carry the worker's report prefix, which no client may send. One about a
@@ -292,11 +290,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const onEvent = (taskId: string, held: Held, event: AgentEvent): void => {
     if (event.type === "session") return onSession(taskId, held, event);
     if (event.type === "limits") {
-      const { subscription } = held;
-      if (seenLimits.get(subscription) === JSON.stringify(event.limits)) return;
-      seenLimits.set(subscription, JSON.stringify(event.limits));
+      // The record merges it into what it has, and keeps nothing when nothing changed.
       commitAs(taskId, `limits:${randomUUID()}`, "subscription.limits", {
-        subscriptionId: subscription,
+        subscriptionId: held.subscription,
         limits: event.limits,
       });
       return;
