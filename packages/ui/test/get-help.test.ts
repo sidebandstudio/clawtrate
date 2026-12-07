@@ -87,7 +87,7 @@ describe("F-688: how the last attempt failed, and the recent attempts", () => {
         origin: ORIGIN,
         read: { kind: "not-sent" },
         setup: undefined,
-        attempts,
+        lastConnectFailure: "not-listening",
       }),
       attempts,
     };

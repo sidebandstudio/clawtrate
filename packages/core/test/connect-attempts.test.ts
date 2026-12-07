@@ -156,26 +156,18 @@ describe("F-688: the connection check", () => {
     status: "reconnecting" as const,
     gatewayUrl: URL_A,
     target: 1,
-    connectedAt: NOW - 60_000,
   };
-  const checkWith = (attempts: ConnectAttempt[]) =>
+  const checkWith = (lastConnectFailure: ConnectAttempt["kind"] | null) =>
     connectionCheck({
       connection: down,
       origin: { gatewayId: null, target: 1 },
       read: { kind: "not-sent" },
       setup: undefined,
-      attempts,
+      lastConnectFailure,
     });
-  const at = (at: number, kind: ConnectAttempt["kind"]): ConnectAttempt => ({
-    at,
-    stage: "asked",
-    kind,
-    code: null,
-    close: 1000,
-  });
 
   it("F-688: says the last attempt's kind first, its reason apart from what could explain it, and nothing it wasn't told", () => {
-    const approval = checkWith([at(NOW, "approval")]);
+    const approval = checkWith("approval");
     expect(approval).toMatchObject({
       outcome: "problem",
       line: "Your gateway answered, and wants this device approved.",
@@ -183,14 +175,10 @@ describe("F-688: the connection check", () => {
     });
     expect(approval.reason).toMatch(/Clawtrate keeps trying by itself\.$/);
     // Not reported: the line it always had, and no causes.
-    const unknown = checkWith([at(NOW, "unknown"), at(NOW - 1, "not-listening")]);
+    const unknown = checkWith("unknown");
     expect(unknown.line).toBe("This device can't reach your gateway.");
     expect(unknown.causes).toBeUndefined();
-    // An attempt from before the last greeting says nothing about the connection as it is now.
-    expect(checkWith([at(NOW - 120_000, "not-listening")]).line).toBe(
-      "This device can't reach your gateway.",
-    );
-    expect(checkWith([]).line).toBe("This device can't reach your gateway.");
+    expect(checkWith(null).line).toBe("This device can't reach your gateway.");
   });
 });
 
@@ -219,14 +207,30 @@ describe("F-688: what the client keeps and Get help shows", () => {
     ]);
 
     // The app opens again: Help reads what was kept.
-    const again = new ClawtrateClient(testHost(grantingGateway(), storage), ONCE);
+    const pending = testHost(grantingGateway(), storage);
+    pending.createWebSocket = () => ({
+      readyState: 0,
+      onopen: null,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+      send: () => {},
+      close: () => {},
+    });
+    const again = new ClawtrateClient(pending, ONCE);
     await again.start();
     await again.checkHelp();
-    await until(() => again.state.help?.status === "ready");
-    expect(again.state.help!.attempts).toEqual([
-      expect.objectContaining({ kind: "credentials", code: "AUTH_TOKEN_MISMATCH" }),
-    ]);
-    again.stop();
+    try {
+      expect(again.state.connection).toMatchObject({ status: "connecting", connectedAt: null });
+      expect(again.state.help!.attempts).toEqual([
+        expect.objectContaining({ kind: "credentials", code: "AUTH_TOKEN_MISMATCH" }),
+      ]);
+      expect(again.state.help!.checks.find((each) => each.id === "connection")?.line).toBe(
+        "This device can't reach your gateway.",
+      );
+    } finally {
+      again.stop();
+    }
   });
 
   it("F-688: a socket the host says was refused makes Help say nothing is listening, with its causes apart", async () => {

@@ -1934,7 +1934,7 @@ export function createFixtureBridge(
           origin,
           read,
           setup,
-          attempts,
+          lastConnectFailure: attempts[0]?.kind ?? null,
           ...(bot ? { bot } : {}),
         };
         set({

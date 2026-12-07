@@ -286,8 +286,8 @@ export type HelpInput = {
   secrets?: readonly string[];
   /** The bot Help was opened about, with its failure; absent from the menu. */
   bot?: BotFacts;
-  /** The failed attempts to connect kept for this gateway, newest first. */
-  attempts?: readonly ConnectAttempt[];
+  /** The last failed attempt on this connection, since it opened or last got a greeting. */
+  lastConnectFailure?: ConnectFailureKind | null;
 };
 
 const check = (
@@ -405,12 +405,8 @@ export function connectionCheck(input: HelpInput): HelpCheck {
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
   const keeps = retrying ? " Clawtrate keeps trying by itself." : "";
   const source = "This device's attempts to connect to the gateway it was given.";
-  // Only an attempt since the last greeting speaks for the connection as it is now.
-  const last = input.attempts?.[0];
-  const failed =
-    last && last.kind !== "unknown" && last.at >= (connection.connectedAt ?? 0)
-      ? FAILED[last.kind]
-      : undefined;
+  const last = input.lastConnectFailure;
+  const failed = last && last !== "unknown" ? FAILED[last] : undefined;
   if (failed)
     return {
       ...check("connection", "problem", failed.line, failed.reason + keeps, source, words),

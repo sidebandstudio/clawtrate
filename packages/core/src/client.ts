@@ -330,6 +330,7 @@ import {
   protocolMismatch,
   withAttempt,
   type ConnectAttempt,
+  type ConnectFailureKind,
 } from "./connect-errors.ts";
 import {
   activeRun,
@@ -2275,6 +2276,7 @@ export class ClawtrateClient {
   private readonly startReads = new Set<{ release: (outcome: { failed: false }) => void }>();
   /** The current attempt reached hello. */
   private attemptGreeted = false;
+  private lastConnectFailure: ConnectFailureKind | null = null;
   /** Set by the protocol client's gap callback; the reconnect it forces reloads with this reason. */
   private pendingResync: CaughtUp["reason"] | null = null;
   /** The next hello follows a reconnect this client made on purpose, so it is not a resync. */
@@ -3908,6 +3910,7 @@ export class ClawtrateClient {
       },
       this.now(),
     );
+    this.lastConnectFailure = attempt.kind;
     this.inOrder("connectAttempts", async () => {
       const kept = await this.host.storage.get(ATTEMPTS_KEY);
       await this.host.storage.set(
@@ -3952,7 +3955,7 @@ export class ClawtrateClient {
         read,
         setup: this.state.setup,
         secrets: this.secrets(),
-        attempts,
+        lastConnectFailure: this.lastConnectFailure,
         ...(subject ? { bot: this.botFacts(subject) } : {}),
       }),
       repair,
@@ -14364,6 +14367,7 @@ export class ClawtrateClient {
         this.hellos += 1;
         this.endConnection();
         this.attemptGreeted = true;
+        this.lastConnectFailure = null;
         if (hello.protocol !== PROTOCOL_VERSION) {
           // Outside this client's range: nothing else is asked of this gateway.
           const protocol = { gateway: hello.protocol, client: PROTOCOL_VERSION };
@@ -14598,6 +14602,7 @@ export class ClawtrateClient {
 
   private close(options?: { keepPendingAnswer: boolean }): void {
     this.generation += 1;
+    this.lastConnectFailure = null;
     this.endConnection();
     if (this.reopenTimer !== null) clearTimeout(this.reopenTimer);
     this.reopenTimer = null;
