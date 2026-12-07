@@ -690,13 +690,7 @@ export function DeviceRequestBody({
             {refused && !result ? "I didn't start this" : "Deny it"}
           </button>
         )}
-        <button
-          type="button"
-          className="button"
-          data-variant="quiet"
-          ref={closeRef}
-          onClick={onClose}
-        >
+        <button type="button" className="button" data-size="sm" ref={closeRef} onClick={onClose}>
           {result ? "Close" : "Not now"}
         </button>
       </div>

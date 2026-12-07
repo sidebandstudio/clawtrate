@@ -147,6 +147,42 @@ textarea {
   background: color-mix(in srgb, var(--bg-bubble) 76%, var(--text));
 }
 
+/* Words that unfold more in place (standard, rule 8): muted words with a small chevron that
+   turns, as "2 actions" and "Show full request" are. Never a button's fill. */
+.unfold {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.unfold:hover {
+  color: var(--text);
+}
+
+.unfold:disabled {
+  cursor: default;
+}
+
+.unfold .unfold-chevron {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--text-faint);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.unfold[aria-expanded="true"] .unfold-chevron {
+  transform: rotate(90deg);
+}
+
 /* The primary action is neutral and high contrast, never the accent. */
 .button[data-variant="primary"] {
   background: var(--bg-inverse);
