@@ -99,7 +99,7 @@ const KINDS: readonly ConnectFailureKind[] = [
   "refused",
   "unknown",
 ];
-const APPROVAL = /^(?:PAIRING_(?:REQUIRED|EXPIRED|REJECTED)|DEVICE_IDENTITY_REQUIRED)$/;
+const APPROVAL = /^(?:PAIRING_(?:REQUIRED|EXPIRED)|DEVICE_IDENTITY_REQUIRED)$/;
 const CREDENTIALS =
   /^(?:AUTH_(?:(?:DEVICE_)?TOKEN|PASSWORD|BOOTSTRAP_TOKEN)_(?:MISMATCH|MISSING|INVALID)|AUTH_(?:UNAUTHORIZED|REQUIRED)|DEVICE_AUTH_[A-Z_]+)$/;
 const SYSTEM_CONNECT_CODES = new Map<string, ConnectFailureKind>([
@@ -200,11 +200,12 @@ function attemptOf(value: unknown): ConnectAttempt | null {
     !KINDS.includes(record!.kind as ConnectFailureKind)
   )
     return null;
+  const code = connectAttemptCode(record!.code);
   return {
     at,
     stage: record!.stage as ConnectStage,
-    kind: record!.kind as ConnectFailureKind,
-    code: connectAttemptCode(record!.code),
+    kind: code === "PAIRING_REJECTED" ? "refused" : (record!.kind as ConnectFailureKind),
+    code,
     close: closeCode(record!.close),
   };
 }

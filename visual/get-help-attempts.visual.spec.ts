@@ -27,6 +27,9 @@ for (const size of SHOWN) {
       const attempts = panel.getByTestId("help-attempts");
       await attempts.getByText("Recent attempts to connect").click();
       await expect(attempts).toContainText("Opening the connection · ECONNREFUSED · close 1006");
+      await expect(
+        attempts.getByRole("listitem").filter({ hasText: "PAIRING_REJECTED" }),
+      ).toContainText("Refused by the gateway");
       await expect(attempts).toContainText("Asked to connect · AUTH_DEVICE_TOKEN_MISMATCH");
       await attempts.scrollIntoViewIfNeeded();
       await settle(page);

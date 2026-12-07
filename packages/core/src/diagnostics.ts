@@ -113,7 +113,6 @@ export const MAX_HELP_LINE_CHARS = 512;
 const APPROVAL_CODES = new Set([
   "PAIRING_REQUIRED",
   "PAIRING_EXPIRED",
-  "PAIRING_REJECTED",
   "AUTH_DEVICE_TOKEN_MISMATCH",
   "AUTH_TOKEN_MISMATCH",
   "AUTH_TOKEN_MISSING",
@@ -444,6 +443,15 @@ export function restartCheck(input: HelpInput): HelpCheck {
       "OpenClaw hasn't come back yet.",
       "The gateway said it was restarting, and it hasn't greeted this device since.",
       source,
+    );
+  if (code === "PAIRING_REJECTED")
+    return check(
+      "restart",
+      "problem",
+      "The gateway rejected this device's pairing.",
+      "The gateway returned PAIRING_REJECTED when this device asked to connect.",
+      source,
+      words,
     );
   if (connection.status === "pairing" || (code !== null && APPROVAL_CODES.has(code)))
     return check(

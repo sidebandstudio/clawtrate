@@ -13,7 +13,7 @@ import {
   withAttempt,
   type ConnectAttempt,
 } from "../src/connect-errors.ts";
-import { connectionCheck } from "../src/diagnostics.ts";
+import { connectionCheck, restartCheck } from "../src/diagnostics.ts";
 import { initialState } from "../src/types.ts";
 import { FAST, grantingGateway, ONCE, URL_A } from "./client-harness.ts";
 import { memoryStorage, testHost, until } from "./fake-gateway.ts";
@@ -103,6 +103,26 @@ describe("F-688: how a failed attempt is classified", () => {
     });
     expect(asked(FORGED)).toMatchObject({ kind: "refused", code: null });
   });
+
+  it("F-688: a rejected pairing is a refusal, including in saved history", () => {
+    const attempt = failedAttempt(
+      {
+        socketOpened: true,
+        connectRequestSent: true,
+        code: 1000,
+        reason: "connect rejected",
+        refusal: { code: "PAIRING_REJECTED" },
+        failure: null,
+      },
+      NOW,
+    );
+    expect(attempt).toMatchObject({ kind: "refused", code: "PAIRING_REJECTED" });
+    const legacy = JSON.stringify({
+      gateway: "gw-1",
+      attempts: [{ ...attempt, kind: "approval" }],
+    });
+    expect(keptAttempts(legacy, "gw-1", NOW)).toEqual([attempt]);
+  });
 });
 
 describe("F-688: the attempts kept", () => {
@@ -184,6 +204,20 @@ describe("F-688: the connection check", () => {
     expect(unknown.line).toBe("This device can't reach your gateway.");
     expect(unknown.causes).toBeUndefined();
     expect(checkWith(null).line).toBe("This device can't reach your gateway.");
+  });
+
+  it("F-688: the restart check says the gateway rejected the pairing", () => {
+    expect(
+      restartCheck({
+        connection: {
+          ...down,
+          error: { code: "PAIRING_REJECTED", message: "Pairing rejected", hint: null },
+        },
+        origin: { gatewayId: null, target: 1 },
+        read: { kind: "not-sent" },
+        setup: undefined,
+      }),
+    ).toMatchObject({ outcome: "problem", line: "The gateway rejected this device's pairing." });
   });
 });
 

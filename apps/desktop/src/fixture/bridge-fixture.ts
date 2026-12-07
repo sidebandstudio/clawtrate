@@ -397,16 +397,16 @@ const UNREACHABLE = {
 
 /**
  * The failed attempts the client keeps (`keptAttempts`), as `help-attempts` (F-688) has them: a
- * forward that stopped today, after a slow answer yesterday and a refused token three days ago.
+ * forward that stopped today, after a rejected pairing, a timeout and a refused token.
  */
 const helpAttempts = (now: number): ConnectAttempt[] => [
   { at: now - 60_000, stage: "socket", kind: "not-listening", code: "ECONNREFUSED", close: 1006 },
   {
     at: now - 3 * 60_000,
-    stage: "socket",
-    kind: "not-listening",
-    code: "ECONNREFUSED",
-    close: 1006,
+    stage: "asked",
+    kind: "refused",
+    code: "PAIRING_REJECTED",
+    close: 1000,
   },
   { at: now - 26 * 3_600_000, stage: "open", kind: "no-answer", code: null, close: 1008 },
   {
