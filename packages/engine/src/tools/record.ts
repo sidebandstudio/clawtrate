@@ -1,9 +1,12 @@
 // What only the engine's tools commit and read. None of these kinds is in the scope table, so no
 // client can send one; the tool endpoint commits them for the bot its token stands for.
 import type { DatabaseSync } from "node:sqlite";
+import { CHECKIN_DECIDERS, clockTime, lineZone } from "../checkins/commands.ts";
+import { nextRun, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import type { CheckIn } from "../checkins/state.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import { sendToTask } from "../turns/commands.ts";
-import type { Decider, NewEvent, Projector, Reader, StateView } from "../types.ts";
+import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
 
 /**
  * A task a tool started is one deeper than the task that started it, whichever bot each is of; a
@@ -12,6 +15,37 @@ import type { Decider, NewEvent, Projector, Reader, StateView } from "../types.t
 export const MAX_TASK_CHAIN = 3;
 /** The files handed over in one task add up to at most this many bytes. */
 export const MAX_TASK_FILE_BYTES = 256 * 1024 * 1024;
+
+/** A bot holds at most this many check-ins it scheduled itself. */
+export const MAX_BOT_CHECKINS = 10;
+/** The shortest time between two runs of a check-in a bot schedules. */
+export const BOT_MIN_EVERY_MS = 10 * 60_000;
+/** A cron schedule's gaps are checked over this many of its next runs. */
+const CRON_RUNS_CHECKED = 10;
+
+/** The shortest gap between the schedule's next runs after `at`, or undefined for one run or none. */
+function shortestGap(schedule: Schedule, at: number): number | undefined {
+  if (schedule.kind === "once") return undefined;
+  if (schedule.kind === "every") return schedule.ms;
+  let gap: number | undefined;
+  let last = nextRun(schedule, at);
+  for (let runs = 1; runs < CRON_RUNS_CHECKED && last !== null; runs++) {
+    const next = nextRun(schedule, last);
+    if (next === null) break;
+    gap = Math.min(gap ?? Infinity, next - last);
+    last = next;
+  }
+  return gap;
+}
+
+/** How a line says when a check-in runs. */
+function howOften(schedule: Schedule): string {
+  if (schedule.kind === "once") return "once";
+  if (schedule.kind === "cron") return `on the cron schedule ${schedule.expression}`;
+  const minutes = schedule.ms / 60_000;
+  if (minutes % 60 !== 0) return `every ${minutes} minutes`;
+  return minutes === 60 ? "every hour" : `every ${minutes / 60} hours`;
+}
 
 const words = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
@@ -93,6 +127,70 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       },
     ];
     return { events, effects: sent.effects };
+  },
+
+  /**
+   * A check-in the bot schedules for itself from a task of its own: made by the bot, on, going to
+   * that task unless it asks for a new task each run, with a line in the task saying when it runs.
+   * An `every` counts from now. Held to the bot's own limits: how many, and how often.
+   */
+  "checkin.schedule"(state, command, newId) {
+    const { botId, taskId, text, target } = command.payload;
+    const task = typeof taskId === "string" ? state.task(taskId) : undefined;
+    const bot = typeof botId === "string" ? state.bot(botId) : undefined;
+    if (task === undefined || bot === undefined || task.botId !== bot.id) {
+      return { refused: "That task is not yours." };
+    }
+    if (state.botMadeCheckIns(bot.id) >= MAX_BOT_CHECKINS) {
+      return {
+        refused:
+          `You already have ${MAX_BOT_CHECKINS} check-ins you scheduled, the most a bot may. ` +
+          "The person can remove one.",
+      };
+    }
+    const given = { ...(command.payload.schedule as Payload) };
+    if (given.kind === "every") given.anchor = command.at;
+    if (given.kind === "cron" && typeof given.timeZone === "string") {
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: given.timeZone });
+      } catch {
+        return { refused: `The time zone ${given.timeZone} is not known.` };
+      }
+    }
+    const schedule = parseSchedule(given);
+    if ("refused" in schedule) return schedule;
+    const gap = shortestGap(schedule, command.at);
+    if (gap !== undefined && gap < BOT_MIN_EVERY_MS) {
+      return {
+        refused: `A check-in you schedule runs at most every ${BOT_MIN_EVERY_MS / 60_000} minutes.`,
+      };
+    }
+    const body = words(text) ?? "";
+    const name = words(command.payload.name) ?? titleFrom(body);
+    const create = CHECKIN_DECIDERS["checkin.create"] as Decider;
+    const payload = { botId: bot.id, name, text: body, schedule, target, madeBy: "bot" };
+    const created = create(state, { ...command, payload }, newId);
+    if ("refused" in created) return created;
+    const checkIn = created.events[0]?.payload.checkIn as CheckIn;
+    const events = [...created.events];
+    // Its runs go to this task.
+    if (checkIn.target === "one-task") {
+      events.push({
+        kind: "checkin.changed",
+        payload: { checkInId: checkIn.id, fields: { taskId: task.id } },
+      });
+    }
+    const first = clockTime(Number(checkIn.nextRunAt), lineZone(schedule));
+    const line =
+      `${bot.name} scheduled the check-in "${name}", ${howOften(schedule)}` +
+      `${checkIn.target === "new-task" ? ", each run in a new task" : ""}. Its first run is ${first}.`;
+    const ordinal = (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1;
+    events.push({
+      kind: "message.sent",
+      taskId: task.id,
+      payload: { messageId: newId(), role: "system", text: line, status: "whole", ordinal },
+    });
+    return { events, effects: [] };
   },
 
   /** A file the endpoint has stored, handed over in the task as a bot's message. */

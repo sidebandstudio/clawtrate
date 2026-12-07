@@ -93,6 +93,8 @@ export interface CheckInView {
   lastRunWithTask(checkInId: string): CheckInRun | undefined;
   /** Whether the check-in has a run for that slot. */
   ranAt(checkInId: string, slot: number): boolean;
+  /** How many check-ins the bot has that it made itself. */
+  botMadeCheckIns(botId: string): number;
 }
 
 export function checkInView(db: DatabaseSync): CheckInView {
@@ -116,6 +118,12 @@ export function checkInView(db: DatabaseSync): CheckInView {
       db
         .prepare("SELECT 1 FROM check_in_runs WHERE check_in_id = ? AND slot = ?")
         .get(checkInId, slot) !== undefined,
+    botMadeCheckIns: (botId) =>
+      Number(
+        db
+          .prepare("SELECT COUNT(*) AS made FROM check_ins WHERE bot_id = ? AND made_by = 'bot'")
+          .get(botId)?.made ?? 0,
+      ),
   };
 }
 

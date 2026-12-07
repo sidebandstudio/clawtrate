@@ -21,11 +21,13 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  BOT_MIN_EVERY_MS,
   botEffectHandlers,
   createBotResolver,
   createToolEndpoint,
   createTurnRunner,
   Live,
+  MAX_BOT_CHECKINS,
   MAX_TASK_CHAIN,
   MAX_TASKS_PER_TURN,
   MAX_TOOL_RESULT_CHARS,
@@ -435,6 +437,117 @@ describe("tools for agents", () => {
       text: "That is not a task of yours or one you started.",
       error: true,
     });
+  });
+
+  it("schedules check-ins of its own bot, on, each kind with its line in the task", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working("ada");
+    const { call } = await e.client(token);
+    const scheduled = async (args: Frame) => {
+      const answer = await call("schedule_check_in", args);
+      expect(answer.error, answer.text).toBe(false);
+      const [, id, first] = /^Scheduled the check-in (\S+)\. Its first run is at (.+)\.$/.exec(
+        answer.text,
+      ) ?? ["", "", ""];
+      return { checkIn: e.record.view((state) => state.checkIn(id)), first };
+    };
+    const made = { botId: "ada", enabled: true, pausedReason: null, madeBy: "bot" };
+
+    // The clock is at 10 seconds; another bot named in the arguments is not whose it is.
+    const once = await scheduled({
+      text: "Look at the build.",
+      at: "1970-01-01T02:00:10+01:00",
+      botId: "bo",
+    });
+    expect(once.checkIn).toMatchObject({
+      ...made,
+      name: "Look at the build.",
+      schedule: { kind: "once", at: 3_610_000 },
+      target: "one-task",
+      taskId,
+      nextRunAt: 3_610_000,
+    });
+    expect(once.first).toBe("1970-01-01T01:00:10.000Z");
+    const every = await scheduled({
+      text: "Check the inbox.",
+      name: "Inbox",
+      every_minutes: 30,
+      new_task_each_time: true,
+    });
+    expect(every.checkIn).toMatchObject({
+      ...made,
+      name: "Inbox",
+      schedule: { kind: "every", ms: 1_800_000, anchor: 10_000 },
+      target: "new-task",
+      taskId: null,
+      nextRunAt: 1_810_000,
+    });
+    // 1 January 1970 was a Thursday: 08:00 in Berlin is 07:00 UTC.
+    const cron = await scheduled({
+      text: "Morning brief.",
+      name: "Brief",
+      cron: "0 8 * * 1-5",
+      time_zone: "Europe/Berlin",
+    });
+    expect(cron.checkIn).toMatchObject({
+      ...made,
+      schedule: { kind: "cron", expression: "0 8 * * 1-5", timeZone: "Europe/Berlin" },
+      taskId,
+      nextRunAt: 25_200_000,
+    });
+    expect(
+      e.record
+        .snapshot(taskId)
+        .messages.filter((message) => message.role === "system")
+        .map((message) => message.text),
+    ).toEqual([
+      'Ada scheduled the check-in "Look at the build.", once. Its first run is 1970-01-01 01:00 (UTC).',
+      'Ada scheduled the check-in "Inbox", every 30 minutes, each run in a new task. Its first run is 1970-01-01 00:30 (UTC).',
+      'Ada scheduled the check-in "Brief", on the cron schedule 0 8 * * 1-5. Its first run is 1970-01-01 08:00 (Europe/Berlin).',
+    ]);
+    expect(e.record.view((state) => state.botMadeCheckIns("bo"))).toBe(0);
+  });
+
+  it("refuses a check-in past the bot's limits or with a schedule it cannot read, saying why", async () => {
+    const e = await engine();
+    const { token } = await e.working("ada");
+    const { call } = await e.client(token);
+    const refused = async (args: Frame) => {
+      const answer = await call("schedule_check_in", { text: "Ping.", ...args });
+      expect(answer.error).toBe(true);
+      return answer.text;
+    };
+    const tooOften = `A check-in you schedule runs at most every ${BOT_MIN_EVERY_MS / 60_000} minutes.`;
+    expect(await refused({ every_minutes: 5 })).toBe(tooOften);
+    expect(await refused({ cron: "*/5 * * * *", time_zone: "UTC" })).toBe(tooOften);
+    expect(await refused({ cron: "every day", time_zone: "UTC" })).toBe(
+      "That cron schedule cannot be read.",
+    );
+    expect(await refused({ cron: "0 8 * * *", time_zone: "Mars/Olympus" })).toBe(
+      "The time zone Mars/Olympus is not known.",
+    );
+    expect(await refused({ cron: "0 8 * * *" })).toBe("A cron schedule needs its time_zone.");
+    expect(await refused({ at: "2026-12-24T09:00:00" })).toMatch(/^at needs a time/);
+    expect(await refused({ at: "1970-01-01T00:00:00Z" })).toBe("That time has passed.");
+    expect(await refused({ every_minutes: 30, cron: "0 8 * * *" })).toBe(
+      "Give exactly one of at, every_minutes or cron.",
+    );
+
+    // A person's check-in is not counted against the bot's own.
+    e.commit("checkin.create", {
+      botId: "ada",
+      name: "Daily",
+      text: "Plan.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    for (let i = 0; i < MAX_BOT_CHECKINS; i++) {
+      expect(
+        (await call("schedule_check_in", { text: `Ping ${i}.`, every_minutes: 60 })).error,
+      ).toBe(false);
+    }
+    expect(await refused({ every_minutes: 60 })).toBe(
+      `You already have ${MAX_BOT_CHECKINS} check-ins you scheduled, the most a bot may. The person can remove one.`,
+    );
   });
 
   it("hands over a file of its own folder only, read back whole, and gone with its task", async () => {

@@ -1,0 +1,72 @@
+import { z } from "zod";
+import type { CheckIn } from "../checkins/state.ts";
+import { BOT_MIN_EVERY_MS, MAX_BOT_CHECKINS } from "./record.ts";
+import { defineTool, refuse } from "./tool.ts";
+
+/** A time with its offset from UTC, or `Z`: never one read in this computer's own zone. */
+const ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i;
+
+export const scheduleCheckIn = defineTool({
+  name: "schedule_check_in",
+  description:
+    "Schedules a check-in for yourself: a message you are sent at set times, each run starting a " +
+    "turn. Give exactly one of at (once), every_minutes (every so often, the first run that long " +
+    "from now) or cron (with time_zone). Its runs come to this task unless new_task_each_time is " +
+    "true. This task shows a line saying what was scheduled. Returns the check-in's id and its " +
+    `first run. You can hold at most ${MAX_BOT_CHECKINS} check-ins you scheduled, and none runs ` +
+    `more often than every ${BOT_MIN_EVERY_MS / 60_000} minutes. Only the person changes or ` +
+    "removes a check-in.",
+  input: {
+    text: z.string().min(1).max(20_000).describe("What you are sent at each run."),
+    at: z
+      .string()
+      .optional()
+      .describe("Once: the time, in ISO 8601 with its offset, such as 2026-12-24T09:00:00+01:00."),
+    every_minutes: z
+      .number()
+      .int()
+      .optional()
+      .describe("Every so often: the minutes between runs."),
+    cron: z
+      .string()
+      .optional()
+      .describe("On a cron expression of five fields, such as 0 8 * * 1-5 for weekdays at 08:00."),
+    time_zone: z
+      .string()
+      .optional()
+      .describe("With cron: the IANA time zone it keeps, such as Europe/Berlin."),
+    name: z.string().max(80).optional().describe("A short name; made from the text when left out."),
+    new_task_each_time: z.boolean().optional().describe("Whether each run starts a new task."),
+  },
+  run(input, context) {
+    const given = [input.at, input.every_minutes, input.cron].filter((each) => each !== undefined);
+    if (given.length !== 1) return refuse("Give exactly one of at, every_minutes or cron.");
+    let schedule;
+    if (input.at !== undefined) {
+      const at = Date.parse(input.at);
+      if (!ZONED.test(input.at) || Number.isNaN(at)) {
+        return refuse("at needs a time in ISO 8601 with its offset, such as 2026-12-24T09:00Z.");
+      }
+      schedule = { kind: "once", at };
+    } else if (input.every_minutes !== undefined) {
+      schedule = { kind: "every", ms: input.every_minutes * 60_000 };
+    } else {
+      if (input.time_zone === undefined) return refuse("A cron schedule needs its time_zone.");
+      schedule = { kind: "cron", expression: input.cron, timeZone: input.time_zone };
+    }
+    const { botId, taskId } = context;
+    const result = context.commit("checkin.schedule", {
+      botId,
+      taskId,
+      text: input.text,
+      schedule,
+      target: input.new_task_each_time === true ? "new-task" : "one-task",
+      ...(input.name === undefined ? {} : { name: input.name }),
+    });
+    if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    const made = result.events.find((event) => event.kind === "checkin.created");
+    const checkIn = made?.payload.checkIn as CheckIn;
+    const first = new Date(Number(checkIn.nextRunAt)).toISOString();
+    return `Scheduled the check-in ${checkIn.id}. Its first run is at ${first}.`;
+  },
+});

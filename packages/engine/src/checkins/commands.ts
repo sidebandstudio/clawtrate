@@ -33,9 +33,12 @@ const changed = (checkIn: CheckIn, fields: Payload): NewEvent => ({
   payload: { checkInId: checkIn.id, fields },
 });
 
-/** The line a run of missed runs leaves in the check-in's task. */
-export function missedLine(checkIn: CheckIn, slot: number): string {
-  const timeZone = checkIn.schedule.kind === "cron" ? checkIn.schedule.timeZone : "UTC";
+/** The time zone a check-in's lines give its times in. */
+export const lineZone = (schedule: Schedule): string =>
+  schedule.kind === "cron" ? schedule.timeZone : "UTC";
+
+/** `at` as a line gives it: `2026-12-24 09:00 (UTC)`. */
+export function clockTime(at: number, timeZone: string): string {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-GB", {
       timeZone,
@@ -46,11 +49,16 @@ export function missedLine(checkIn: CheckIn, slot: number): string {
       minute: "2-digit",
       hourCycle: "h23",
     })
-      .formatToParts(new Date(slot))
+      .formatToParts(new Date(at))
       .map((part) => [part.type, part.value]),
   );
-  const when = `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
-  return `The check-in "${checkIn.name}" was missed at ${when} (${timeZone}).`;
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} (${timeZone})`;
+}
+
+/** The line a run of missed runs leaves in the check-in's task. */
+export function missedLine(checkIn: CheckIn, slot: number): string {
+  const when = clockTime(slot, lineZone(checkIn.schedule));
+  return `The check-in "${checkIn.name}" was missed at ${when}.`;
 }
 
 /**
