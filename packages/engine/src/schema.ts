@@ -1,0 +1,138 @@
+import { DatabaseSync } from "node:sqlite";
+
+/** Numbered in order; a migration never changes once released. */
+const MIGRATIONS: { version: number; sql: string }[] = [
+  {
+    version: 1,
+    sql: `
+      CREATE TABLE receipts (
+        command_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        accepted_at INTEGER NOT NULL,
+        result_sequence INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('accepted', 'refused')),
+        error TEXT
+      );
+      CREATE TABLE events (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL UNIQUE,
+        command_id TEXT NOT NULL REFERENCES receipts (command_id),
+        task_id TEXT,
+        kind TEXT NOT NULL,
+        occurred_at INTEGER NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE INDEX events_by_command ON events (command_id);
+      CREATE INDEX events_by_task ON events (task_id, sequence);
+      CREATE TABLE effects (
+        effect_id TEXT PRIMARY KEY,
+        command_id TEXT NOT NULL REFERENCES receipts (command_id),
+        task_id TEXT,
+        kind TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('pending', 'running', 'succeeded', 'failed', 'cancelled')),
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        available_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        completed_at INTEGER,
+        last_error TEXT,
+        dies_with_agent INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX effects_unsettled ON effects (status) WHERE status IN ('pending', 'running');
+      CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        last_sequence INTEGER NOT NULL
+      );
+      CREATE TABLE messages (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        role TEXT NOT NULL,
+        text TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        ordinal INTEGER NOT NULL,
+        UNIQUE (task_id, ordinal)
+      );
+    `,
+  },
+];
+
+export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
+
+export class RecordTooNewError extends Error {
+  readonly found: number;
+  constructor(path: string, found: number) {
+    super(
+      `${path} was written by a newer version (schema ${found}); this version reads schema ${SCHEMA_VERSION} at most. Update to open it.`,
+    );
+    this.name = "RecordTooNewError";
+    this.found = found;
+  }
+}
+
+/** Runs `fn` in one transaction, a write one unless told; anything it throws rolls the whole of it back. */
+export function transaction<T>(
+  db: DatabaseSync,
+  fn: () => T,
+  mode: "IMMEDIATE" | "DEFERRED" = "IMMEDIATE",
+): T {
+  db.exec(`BEGIN ${mode}`);
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function readMeta(db: DatabaseSync, key: string): string | undefined {
+  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
+  return row === undefined ? undefined : String(row.value);
+}
+
+export function writeMeta(db: DatabaseSync, key: string, value: string | number): void {
+  db.prepare(
+    "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+  ).run(key, String(value));
+}
+
+function storedVersion(db: DatabaseSync): number {
+  const hasMeta = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'");
+  if (hasMeta.get() === undefined) return 0;
+  return Number(readMeta(db, "schema_version") ?? 0);
+}
+
+/** Opens or creates the database at `path` and brings its schema up to date. */
+export function openDatabase(path: string): DatabaseSync {
+  const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout: 5000 });
+  try {
+    // Checked before anything is written, so a newer database is left exactly as it was.
+    const found = storedVersion(db);
+    if (found > SCHEMA_VERSION) throw new RecordTooNewError(path, found);
+    db.exec("PRAGMA journal_mode = WAL");
+    transaction(db, () => {
+      db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+      // Read again inside the write lock: another process may have migrated meanwhile.
+      const current = storedVersion(db);
+      if (current > SCHEMA_VERSION) throw new RecordTooNewError(path, current);
+      for (const migration of MIGRATIONS) {
+        if (migration.version <= current) continue;
+        db.exec(migration.sql);
+        writeMeta(db, "schema_version", migration.version);
+      }
+    });
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
