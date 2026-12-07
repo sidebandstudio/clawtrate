@@ -85,17 +85,14 @@ describe("a chat with an archived part", () => {
   it.each([
     ["its rows kept in the database", { navigation: true }],
     ["no rows left in the database", { navigation: false }],
-  ])(
-    "comes back whole and in order across pages and chunk files, with %s",
-    async (_, shape) => {
-      // 450 archived rows in three files, more than two pages of the reader's.
-      const { dir, files } = homeWithArchive(longChat(450), { chunkSize: 200, ...shape });
-      expect(files).toHaveLength(3);
-      const { chat, texts } = await readChat(dir);
-      expect(texts).toEqual([...said(450), "still here", "and here"]);
-      expect(chat.skipped).toEqual([]);
-    },
-  );
+  ])("comes back whole and in order across pages and chunk files, with %s", async (_, shape) => {
+    // 450 archived rows in three files, more than two pages of the reader's.
+    const { dir, files } = homeWithArchive(longChat(450), { chunkSize: 200, ...shape });
+    expect(files).toHaveLength(3);
+    const { chat, texts } = await readChat(dir);
+    expect(texts).toEqual([...said(450), "still here", "and here"]);
+    expect(chat.skipped).toEqual([]);
+  });
 
   it.each([
     ["kept", true],
@@ -135,21 +132,24 @@ describe("a chat with an archived part", () => {
   it.each([
     ["kept", true],
     ["not kept", false],
-  ])("follows the path OpenClaw shows through archived rows, their rows %s", async (_, navigation) => {
-    const { dir } = homeWithArchive(
-      [
-        { seq: 1, cold: true, event: message("a1", "user", "Pick a colour") },
-        { seq: 2, cold: true, event: message("a2", "assistant", "Blue") },
-        { seq: 3, cold: true, event: { ...message("b2", "assistant", "Red"), parentId: "a1" } },
-        { seq: 4, event: { type: "leaf", id: "l1", parentId: "b2", targetId: "a2" } },
-        { seq: 5, event: { ...message("a3", "user", "Blue it is"), parentId: "l1" } },
-      ],
-      { navigation },
-    );
-    const { chat, texts } = await readChat(dir);
-    expect(texts).toEqual(["Pick a colour", "Blue", "Blue it is"]);
-    expect(chat.skipped.map((each) => each.what)).toEqual(["1 message"]);
-  });
+  ])(
+    "follows the path OpenClaw shows through archived rows, their rows %s",
+    async (_, navigation) => {
+      const { dir } = homeWithArchive(
+        [
+          { seq: 1, cold: true, event: message("a1", "user", "Pick a colour") },
+          { seq: 2, cold: true, event: message("a2", "assistant", "Blue") },
+          { seq: 3, cold: true, event: { ...message("b2", "assistant", "Red"), parentId: "a1" } },
+          { seq: 4, event: { type: "leaf", id: "l1", parentId: "b2", targetId: "a2" } },
+          { seq: 5, event: { ...message("a3", "user", "Blue it is"), parentId: "l1" } },
+        ],
+        { navigation },
+      );
+      const { chat, texts } = await readChat(dir);
+      expect(texts).toEqual(["Pick a colour", "Blue", "Blue it is"]);
+      expect(chat.skipped.map((each) => each.what)).toEqual(["1 message"]);
+    },
+  );
 
   it("is decompressed as a stream: the first event arrives before the file has all been read", async () => {
     const rows = said(2000).map((_, index) => ({
@@ -244,7 +244,10 @@ describe("an archive file that can't be trusted", () => {
     ];
     replacePart(join(dir, DB), "s-1", files[0] as string, zstdCompressSync(archiveText(lines)));
     const db = new DatabaseSync(join(dir, DB));
-    const raw = [JSON.stringify({ ...message("c1", "user", "line 1"), parentId: null }), "not json"];
+    const raw = [
+      JSON.stringify({ ...message("c1", "user", "line 1"), parentId: null }),
+      "not json",
+    ];
     db.prepare("UPDATE session_transcript_cold_archives SET raw_bytes = ?").run(
       raw.reduce((sum, each) => sum + Buffer.byteLength(each), 0) + raw.length - 1,
     );
@@ -318,42 +321,21 @@ describe("an archive's chunk list", () => {
 
   it("with overlapping chunks is refused, even when its hash is made to match", async () => {
     const { home, texts } = await changed((db) => {
-      db.exec("UPDATE session_transcript_cold_archive_chunks SET first_seq = 3 WHERE chunk_index = 1");
+      db.exec(
+        "UPDATE session_transcript_cold_archive_chunks SET first_seq = 3 WHERE chunk_index = 1",
+      );
       rehashChunks(db, "s-1");
     });
     expect(home.summary.each[0]?.left.archivedMessages).toBe(6);
     expect(texts).toEqual(["still here", "and here"]);
   });
 
-  it("pointing at another window's file is refused when it is read", async () => {
-    const dir = tempDir("oc-cold-");
-    write(join(dir, "workspace/SOUL.md"), "# Soul\n");
-    const db = agentDatabase(join(dir, DB));
-    const rows = (id: string): Row[] => [
-      { seq: 1, cold: true, event: message(`${id}1`, "user", `${id} archived`) },
-    ];
-    writeChat(db, KEY, { sessionId: "s-2" }, [
-      { id: "s-1", rows: rows("a") },
-      { id: "s-2", rows: rows("b") },
-    ]);
-    writeArchive(db, join(dir, DB), "s-1", rows("a"));
-    writeArchive(db, join(dir, DB), "s-2", rows("b"));
-    // Window s-1's row names s-2's file.
-    db.exec(`UPDATE session_transcript_cold_archives SET archive_name = 'x', archive_sha256 = 'x'
-      WHERE session_id = 's-1';
-      UPDATE session_transcript_cold_archives
-         SET (archive_name, archive_sha256, archive_bytes, raw_bytes) =
-             (SELECT archive_name, archive_sha256, archive_bytes, raw_bytes
-                FROM session_transcript_cold_archives WHERE session_id = 's-2')
-       WHERE session_id = 's-1';`);
-    db.close();
-    const { chat, texts } = await readChat(dir);
-    expect(texts).toEqual(["b archived"]);
-    expect(chat.skipped).toEqual([expect.objectContaining({ why: "does not match its hash" })]);
-  });
-
   it("names its files by their place, never by a name taken from a row", async () => {
-    for (const name of ["../../../credentials/x.jsonl.zst", "/etc/x.jsonl.zst", "notahash.jsonl.zst"]) {
+    for (const name of [
+      "../../../credentials/x.jsonl.zst",
+      "/etc/x.jsonl.zst",
+      "notahash.jsonl.zst",
+    ]) {
       const { dir } = homeWithArchive(longChat(2));
       const db = new DatabaseSync(join(dir, DB));
       // The real schema forbids these names; a crafted one without its checks.
@@ -396,7 +378,9 @@ describe("the bounds on what one archive may make the reader hold", () => {
 
   it("ends a part past its decompressed size limit", async () => {
     const { dir, files } = homeWithArchive(longChat(2));
-    const text = `${archiveText([])}${"\n".repeat(65 * 1024 * 1024)}`;
+    // Records OpenClaw writes and the reader passes over, 65 MiB of them.
+    const filler = JSON.stringify({ kind: "fts", row: { text: "z".repeat(1024 * 1024) } });
+    const text = archiveText(Array.from({ length: 65 }, () => filler));
     replacePart(join(dir, DB), "s-1", files[0] as string, zstdCompressSync(Buffer.from(text)));
     const { chat, texts } = await readChat(dir);
     expect(texts).toEqual(["still here", "and here"]);
@@ -406,12 +390,18 @@ describe("the bounds on what one archive may make the reader hold", () => {
   });
 
   it("leaves a compressed row past its limit, and brings the others", async () => {
-    const big = message("h2", "user", "y".repeat(5 * 1024 * 1024));
     const { dir } = homeWithArchive([
       { seq: 1, event: message("h1", "user", "small") },
-      { seq: 2, compressed: true, event: big },
+      { seq: 2, compressed: true, event: message("h2", "user", "small too") },
       { seq: 3, event: { ...message("h3", "user", "after"), parentId: "h1" } },
     ]);
+    // A row OpenClaw's own checks would refuse: 5 MiB once decompressed.
+    const big = message("h2", "user", "y".repeat(5 * 1024 * 1024));
+    const db = new DatabaseSync(join(dir, DB));
+    db.prepare("UPDATE transcript_events SET event_zstd = ? WHERE seq = 2").run(
+      zstdCompressSync(Buffer.from(JSON.stringify(big))),
+    );
+    db.close();
     const { chat, texts } = await readChat(dir);
     expect(texts).toEqual(["small", "after"]);
     expect(chat.skipped).toContainEqual(

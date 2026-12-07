@@ -11,13 +11,7 @@ import { parseIdentity } from "./identity.ts";
 import { builtRoot, checkRoot, homePolicy, type HomePolicy, type Root } from "./roots.ts";
 import { readSchedules } from "./schedules.ts";
 import { readSkills } from "./skills.ts";
-import type {
-  LeftReason,
-  OpenClawBot,
-  OpenClawHome,
-  OpenClawSummary,
-  Skipped,
-} from "./types.ts";
+import type { LeftReason, OpenClawBot, OpenClawHome, OpenClawSummary, Skipped } from "./types.ts";
 import { readPicture, readWorkspaceFiles } from "./workspace.ts";
 
 const MAX_IDENTITY_BYTES = 4 * 1024 * 1024;

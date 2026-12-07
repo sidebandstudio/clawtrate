@@ -298,8 +298,7 @@ export async function* archiveEvents(
   let rawBytes = -1;
   let last: number | undefined;
   try {
-    for await (const line of lines(bounded(unzip))) {
-      if (!line.trim()) continue;
+    for await (const [, line] of lines(bounded(unzip))) {
       let record: Record<string, unknown>;
       try {
         record = JSON.parse(line) as Record<string, unknown>;

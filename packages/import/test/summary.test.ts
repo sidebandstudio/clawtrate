@@ -1,8 +1,18 @@
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { readOpenClawHome } from "../src/index.ts";
-import { all, makeAgentDatabase, makeHome, message, treeHash, write } from "./make-home.ts";
+import {
+  all,
+  makeAgentDatabase,
+  makeHome,
+  makeStateDatabase,
+  message,
+  treeHash,
+  write,
+} from "./make-home.ts";
 
 describe("the summary", () => {
   it("counts what the result holds and what stayed behind, by bot and reason", async () => {
@@ -59,6 +69,7 @@ describe("the summary", () => {
           },
         },
       ],
+      noBot: { schedules: 0, scheduleKinds: 0 },
     });
     // The same numbers as the result itself.
     for (const [index, bot] of home.bots.entries()) {
@@ -77,5 +88,39 @@ describe("the summary", () => {
     expect(home.skipped.filter((each) => each.what === "bot")).toHaveLength(1);
     for (const chat of home.bots.flatMap((bot) => bot.chats)) await all(chat.messages());
     expect(treeHash(made.root)).toEqual(before);
+  });
+
+  it("has a line for schedules of no bot in the result, so its numbers add up", () => {
+    // Two bots and no default: a schedule naming none has no bot to run it.
+    const dir = tempDir("oc-nobot-");
+    write(
+      join(dir, "openclaw.json"),
+      JSON.stringify({ agents: { entries: { main: {}, research: {} } } }),
+    );
+    write(join(dir, "workspace-main/SOUL.md"), "# Soul\n");
+    write(join(dir, "workspace-research/SOUL.md"), "# Soul\n");
+    makeStateDatabase(join(dir, "state/openclaw.sqlite"));
+    const db = new DatabaseSync(join(dir, "state/openclaw.sqlite"));
+    const job = db.prepare(
+      `INSERT INTO cron_jobs (store_key, job_id, owner_agent_id, name, enabled, payload_kind, job_json, updated_at)
+       VALUES ('default', ?, ?, ?, 1, 'agentTurn', ?, 1)`,
+    );
+    const every = { kind: "every", everyMs: 60_000 };
+    for (const [id, owner, payload] of [
+      ["j-ghost", "ghost", { kind: "agentTurn", message: "For a removed bot" }],
+      ["j-none", null, { kind: "agentTurn", message: "For no bot" }],
+      ["j-ghost-kind", "ghost", { kind: "systemEvent", text: "nudge" }],
+      ["j-none-kind", null, { kind: "command", argv: ["x"] }],
+    ] as const)
+      job.run(id, owner, id, JSON.stringify({ schedule: every, payload }));
+    db.close();
+    const home = readOpenClawHome(dir);
+    const { summary } = home;
+    expect(summary.noBot).toEqual({ schedules: 2, scheduleKinds: 2 });
+    const sum = (field: (each: (typeof summary.each)[number]) => number) =>
+      summary.each.reduce((total, each) => total + field(each), 0);
+    expect(sum((each) => each.schedules) + summary.noBot.schedules).toBe(home.schedules.length);
+    const kinds = home.skipped.filter((each) => each.left === "scheduleKinds").length;
+    expect(sum((each) => each.left.scheduleKinds) + summary.noBot.scheduleKinds).toBe(kinds);
   });
 });

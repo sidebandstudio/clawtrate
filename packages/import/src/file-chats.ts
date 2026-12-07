@@ -215,11 +215,7 @@ async function* events(
   if ("why" in opened) throw new Refused(opened.why);
   const source = createReadStream("", { fd: opened.fd, start: 0 });
   try {
-    let line = 0;
-    for await (const each of lines(source)) {
-      line += 1;
-      if (each.trim()) yield [line, parseEvent(each)];
-    }
+    for await (const [line, each] of lines(source)) yield [line, parseEvent(each)];
   } finally {
     source.destroy();
   }

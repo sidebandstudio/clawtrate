@@ -50,13 +50,14 @@ export function readStart(fd: number, max: number): Buffer {
 }
 
 /**
- * The lines of `source` as its bytes arrive. Each chunk is scanned once; a line longer than
- * `MAX_LINE_CHARS` ends the source.
+ * The lines of `source` that are not blank, each with its number from 1, as its bytes arrive.
+ * Each chunk is scanned once; a line longer than `MAX_LINE_CHARS` ends the source.
  */
-export async function* lines(source: AsyncIterable<Buffer>): AsyncGenerator<string> {
+export async function* lines(source: AsyncIterable<Buffer>): AsyncGenerator<[number, string]> {
   const decoder = new StringDecoder("utf8");
   const pending: string[] = [];
   let pendingLength = 0;
+  let number = 0;
   const line = (tail: string) => {
     const whole = pending.length > 0 ? pending.join("") + tail : tail;
     pending.length = 0;
@@ -74,13 +75,15 @@ export async function* lines(source: AsyncIterable<Buffer>): AsyncGenerator<stri
     const piece = decoder.write(chunk);
     let start = 0;
     for (let end = piece.indexOf("\n"); end >= 0; end = piece.indexOf("\n", start)) {
-      yield line(piece.slice(start, end));
+      number += 1;
+      const each = line(piece.slice(start, end));
+      if (each.trim()) yield [number, each];
       start = end + 1;
     }
     keep(piece.slice(start));
   }
   const last = line(decoder.end());
-  if (last) yield last;
+  if (last.trim()) yield [number + 1, last];
 }
 
 /** Items of a source of `[position, item]` in rising positions, kept only for the positions asked for. */

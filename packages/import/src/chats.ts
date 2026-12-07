@@ -247,8 +247,8 @@ type Reading = {
 
 /** One read on a fresh connection, or undefined after saying in `skipped` why it can't be read. */
 function query<T>(reading: Reading, read: (db: DatabaseSync) => T): T | undefined {
-  const result = withDatabase(reading.root, reading.rel, "agent", read);
-  if (typeof result !== "object" || result === null || !("why" in result)) return result as T;
+  const result = withDatabase(reading.root, reading.rel, "agent", (db) => ({ value: read(db) }));
+  if ("value" in result) return result.value;
   reading.skipped.push({
     what: "messages",
     where: `${reading.root}/${reading.rel} (${reading.key})`,
@@ -305,9 +305,8 @@ type Navigation = {
   /** Its body is in the archive. */
   archived: boolean[];
   after: number;
-  /** Parts that failed, by index: why, and how many of their events were never seen. */
+  /** Parts that failed, by index, and why. */
   failures: Map<number, string>;
-  unseen: Map<number, number>;
 };
 
 /** Failed when the home was read: reported then. */
@@ -328,17 +327,12 @@ async function* archived(
       pass.failures.set(part.index, KNOWN);
       continue;
     }
-    let seen = 0;
     try {
       const opened = open(part);
       if ("why" in opened) throw new Refused(opened.why);
-      for await (const entry of archiveEvents(opened.source, archive, part)) {
-        seen += 1;
-        yield entry;
-      }
+      yield* archiveEvents(opened.source, archive, part);
     } catch (error) {
       pass.failures.set(part.index, whyOf(error));
-      pass.unseen.set(part.index, Math.max(0, part.events - seen));
     }
   }
 }
@@ -359,7 +353,6 @@ async function navigate(
     archived: [],
     after: Number.MIN_SAFE_INTEGER,
     failures: new Map(),
-    unseen: new Map(),
   };
   const add = (seq: number, decoded: Decoded, inArchive: boolean) => {
     if (budget.left <= 0) {
@@ -500,7 +493,12 @@ async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> 
     }
     for (const part of archive?.parts ?? []) {
       const why = bodies?.failures.get(part.index);
-      const count = (lost.get(part.index) ?? 0) + (pass.unseen.get(part.index) ?? 0);
+      // A part that failed before its end: its events never seen and with no row of their own.
+      const known = seqs.filter(
+        (seq, index) => pass.archived[index] && seq >= part.firstSeq && seq <= part.lastSeq,
+      ).length;
+      const unseen = pass.failures.has(part.index) ? Math.max(0, part.events - known) : 0;
+      const count = (lost.get(part.index) ?? 0) + unseen;
       if (why === KNOWN || count === 0) continue;
       reading.skipped.push({
         what: messages(count),

@@ -291,6 +291,7 @@ export function writeArchive(
   { chunkSize = Infinity, navigation = true }: { chunkSize?: number; navigation?: boolean } = {},
 ): string[] {
   const cold = linked(rows).filter((row) => row.cold);
+  if (cold.length === 0) return [];
   const chunks: (typeof cold)[] = [];
   for (let start = 0; start < cold.length; start += chunkSize)
     chunks.push(cold.slice(start, start + chunkSize));
@@ -404,7 +405,12 @@ export function rehashChunks(db: DatabaseSync, session: string): void {
  * Puts `bytes` in place of archive file `file` of window `session`, under the name, hash and size
  * they have, with its archive's rows changed to match, as if OpenClaw had written them.
  */
-export function replacePart(path: string, session: string, file: string, bytes: Uint8Array): string {
+export function replacePart(
+  path: string,
+  session: string,
+  file: string,
+  bytes: Uint8Array,
+): string {
   const old = basename(file);
   const hash = sha256(bytes);
   const name = `${hash}.jsonl.zst`;
