@@ -647,7 +647,7 @@ describe("limits", () => {
   });
 });
 
-describe("migration 9", () => {
+describe("migration 10", () => {
   it("puts every bot behind its agent's default and changes nothing else about it", () => {
     const path = recordPath();
     testRecord(path).close();

@@ -215,7 +215,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     `,
   },
   {
-    version: 9,
+    version: 10,
     sql: `
       CREATE TABLE subscriptions (
         id TEXT PRIMARY KEY,
