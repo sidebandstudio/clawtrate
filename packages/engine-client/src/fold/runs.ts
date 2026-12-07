@@ -132,7 +132,9 @@ export function runOf(
       turn.status === "failed"
         ? { message: turn.failureMessage ?? "", kind: turn.failureKind }
         : null,
-    stopRequestedAt: null,
+    // A Stop is a person's, through the engine, which keeps that one was asked but not when. No
+    // screen shows the time, only whether it stands.
+    stopRequestedAt: turn.stopRequested ? (turn.endedAt ?? turn.startedAt ?? turn.createdAt) : null,
     finishedBeforeStop: false,
     stopError: null,
     lastSeq: null,

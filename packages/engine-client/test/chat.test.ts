@@ -1,6 +1,7 @@
 // Bots, tasks and chat through the session, against a real engine in this process.
 import type { ClawtrateState, Transcript } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { endingOf } from "../../ui/src/live.ts";
 import { ONE_ANSWER } from "../src/commands/tasks.ts";
 import { bot, engine, peer, until } from "./engine.ts";
 
@@ -126,7 +127,13 @@ describe("chat on the engine", () => {
         state.transcripts[key]?.runs[1]?.state === "waiting" && state.transcripts[key]!.runs[1]!,
     );
     await me.apply({ type: "stopRun", key, runId: asking.id });
-    await until(me.client, (state) => state.transcripts[key]?.runs[1]?.state === "stopped");
+    const stopped = await until(
+      me.client,
+      (state) =>
+        state.transcripts[key]?.runs[1]?.state === "stopped" && state.transcripts[key]!.runs[1]!,
+    );
+    // The screen reads it as the person's own Stop, not one made somewhere else.
+    expect(endingOf(stopped)).toMatchObject({ kind: "stopped", elsewhere: false });
   });
 
   it("keeps the bots and another task's transcript the same objects when a message arrives", async () => {
