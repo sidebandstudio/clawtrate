@@ -49,6 +49,15 @@ async function echo(
   return received;
 }
 
+/** A recording of the given entries, scenario "s". */
+const parse = (entries: Recording["entries"]): Recording => ({
+  provider: "p",
+  protocol: "p",
+  version: "1",
+  scenario: "s",
+  entries,
+});
+
 /** Lets every pending delivery run. */
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -143,5 +152,82 @@ describe("the replay player", () => {
     wakeClock();
     await settled();
     expect(timed).toEqual([{ n: 1 }]);
+  });
+
+  it("fails an adapter that sends ahead of frames it has not received", () => {
+    const recording = loadRecording(SIMPLE);
+    const player = playRecording(recording);
+    const sendAll = () => {
+      for (const entry of recording.entries) {
+        if (entry.type === "expect_outbound") player.transport.send(entry.frame);
+      }
+    };
+    expect(sendAll).toThrow(/sent .* while simple line 3 \(initialize\) is still undelivered/);
+    expect(() => player.finish()).toThrow(ReplayError);
+  });
+
+  it("fails at the end while a frame or the exit is undelivered", async () => {
+    const recording = parse([
+      { type: "expect_outbound", frame: { id: 1 } },
+      { type: "emit_inbound", label: "reply", frame: { id: 1, result: {} } },
+    ]);
+    const player = playRecording(recording);
+    player.transport.send({ id: 1 });
+    await settled();
+    expect(() => player.finish()).toThrow("s line 3 (reply) was never delivered");
+
+    const exiting = playRecording(parse([{ type: "runtime_exit", status: "error" }]));
+    await settled();
+    expect(() => exiting.finish()).toThrow("s line 2 was never delivered");
+  });
+
+  it("delivers the exit to an exit listener alone", async () => {
+    const player = playRecording(parse([{ type: "runtime_exit", status: "success" }]));
+    const exits: ProgramExit[] = [];
+    player.transport.onExit((exit) => exits.push(exit));
+    await settled();
+    expect(exits).toEqual([{ status: "success" }]);
+    player.finish();
+  });
+
+  it("refuses a hold it could never reach", () => {
+    const recording = loadRecording(SIMPLE);
+    expect(() => playRecording(recording, { holdAt: ["no-such-label"] })).toThrow(
+      'cannot hold at "no-such-label" #1',
+    );
+    // "initialized" is only on a frame the adapter sends.
+    expect(() => playRecording(recording, { holdAt: ["initialized"] })).toThrow(
+      'cannot hold at "initialized" #1',
+    );
+    expect(() =>
+      playRecording(recording, { holdAt: [{ label: "config/read", occurrence: 3 }] }),
+    ).toThrow('cannot hold at "config/read" #3');
+  });
+
+  it("holds at a later occurrence of a repeated label", async () => {
+    const recording = loadRecording(SIMPLE);
+    const at = recording.entries.findLastIndex(
+      (entry) => entry.type === "emit_inbound" && entry.label === "config/read",
+    );
+    const player = playRecording(recording, { holdAt: [{ label: "config/read", occurrence: 2 }] });
+    const received: unknown[] = [];
+    player.transport.onFrame((frame) => received.push(frame));
+    const done = echo(recording, player.transport);
+    await player.reached("config/read", 2);
+    await settled();
+    const before = recording.entries.slice(0, at).filter((e) => e.type === "emit_inbound");
+    expect(received).toHaveLength(before.length);
+    player.release("config/read", 2);
+    await done;
+    player.finish();
+  });
+
+  it("passes a hold released before the player gets there", async () => {
+    const recording = loadRecording(SIMPLE);
+    const player = playRecording(recording, { holdAt: ["thread/started"] });
+    player.release("thread/started");
+    await echo(recording, player.transport);
+    await player.reached("thread/started");
+    player.finish();
   });
 });

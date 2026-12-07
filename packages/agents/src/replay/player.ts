@@ -11,18 +11,28 @@ export interface ReplayOptions {
    * changes from run to run (ids the adapter makes, times). Returns a new value.
    */
   readonly normalize?: (frame: unknown) => unknown;
-  /** Labels the player stops at, before delivering that inbound frame, until released. */
-  readonly holdAt?: readonly string[];
+  /**
+   * Where the player stops, before delivering that inbound frame, until released. A label alone
+   * means its first inbound frame; a hold the recording cannot reach is refused.
+   */
+  readonly holdAt?: readonly HoldPoint[];
   /** With a clock, an entry's `afterMs` waits on it; without one, `afterMs` is ignored. */
   readonly clock?: Clock;
 }
 
+/** An inbound frame's label, and which of the inbound frames with that label: 1 (the default) is the first. */
+export type HoldPoint = string | { readonly label: string; readonly occurrence?: number };
+
 export interface ReplayPlayer {
   readonly transport: AgentTransport;
-  /** Resolves once the player is stopped at this held label. */
-  reached(label: string): Promise<void>;
-  release(label: string): void;
-  /** Throws the first failure, or names the first entry the adapter never reached. */
+  /** Resolves once the player gets to this hold, held or already released. */
+  reached(label: string, occurrence?: number): Promise<void>;
+  /** Lets the player past this hold; safe before it gets there. */
+  release(label: string, occurrence?: number): void;
+  /**
+   * Throws the first failure, or names the first frame or exit not yet delivered, or the first
+   * entry the adapter never reached.
+   */
   finish(): void;
 }
 
@@ -39,17 +49,36 @@ interface Hold {
   readonly release: Deferred;
 }
 
-type Delivery = { readonly frame: unknown } | { readonly exit: ProgramExit };
+type Delivery =
+  | { readonly at: number; readonly frame: unknown }
+  | { readonly at: number; readonly exit: ProgramExit };
 
 export function playRecording(recording: Recording, options: ReplayOptions = {}): ReplayPlayer {
   const { entries } = recording;
   const normalize = options.normalize ?? ((frame: unknown) => frame);
-  const holds = new Map<string, Hold>(
-    (options.holdAt ?? []).map((label) => [
-      label,
-      { released: false, reached: deferred(), release: deferred() },
-    ]),
-  );
+  const holdKey = (label: string, occurrence = 1) => `"${label}" #${occurrence}`;
+  const holdIndex = new Map<string, number>();
+  const seen = new Map<string, number>();
+  entries.forEach((entry, index) => {
+    if (entry.type !== "emit_inbound" || entry.label === undefined) return;
+    const occurrence = (seen.get(entry.label) ?? 0) + 1;
+    seen.set(entry.label, occurrence);
+    holdIndex.set(holdKey(entry.label, occurrence), index);
+  });
+  const holds = new Map<number, Hold>();
+  const holdsByKey = new Map<string, Hold>();
+  for (const point of options.holdAt ?? []) {
+    const { label, occurrence = 1 } = typeof point === "string" ? { label: point } : point;
+    const key = holdKey(label, occurrence);
+    const index = holdIndex.get(key);
+    if (index === undefined || holdsByKey.has(key)) {
+      const why = index === undefined ? "the recording has no such inbound frame" : "held twice";
+      throw new ReplayError(`cannot hold at "${label}" #${occurrence}: ${why}`);
+    }
+    const hold = { released: false, reached: deferred(), release: deferred() };
+    holds.set(index, hold);
+    holdsByKey.set(key, hold);
+  }
   const frameListeners = new Set<(frame: unknown) => void>();
   const exitListeners = new Set<(exit: ProgramExit) => void>();
   const queue: Delivery[] = [];
@@ -70,12 +99,19 @@ export function playRecording(recording: Recording, options: ReplayOptions = {})
     throw failure;
   }
 
+  // A frame waits for a frame listener and an exit for an exit listener, in the recording's order.
+  const deliverable = () => {
+    const next = queue[0];
+    if (next === undefined || failure) return false;
+    return ("frame" in next ? frameListeners.size : exitListeners.size) > 0;
+  };
+
   const flush = () => {
-    if (flushing || frameListeners.size === 0 || queue.length === 0) return;
+    if (flushing || !deliverable()) return;
     flushing = true;
     void Promise.resolve().then(() => {
       flushing = false;
-      while (frameListeners.size > 0 && queue.length > 0) {
+      while (deliverable()) {
         const next = queue.shift()!;
         if ("frame" in next) for (const listener of [...frameListeners]) listener(next.frame);
         else for (const listener of [...exitListeners]) listener(next.exit);
@@ -98,13 +134,14 @@ export function playRecording(recording: Recording, options: ReplayOptions = {})
       if (entry.type === "expect_outbound") break;
       if (entry.type === "runtime_exit") {
         const { status } = entry;
-        queue.push({ exit: "error" in entry ? { status, error: entry.error } : { status } });
+        const exit = "error" in entry ? { status, error: entry.error } : { status };
+        queue.push({ at: cursor, exit });
         cursor += 1;
         continue;
       }
-      const hold = entry.label === undefined ? undefined : holds.get(entry.label);
+      const hold = holds.get(cursor);
+      hold?.reached.resolve();
       if (hold && !hold.released) {
-        hold.reached.resolve();
         resumeAfter(hold.release.promise);
         break;
       }
@@ -113,7 +150,7 @@ export function playRecording(recording: Recording, options: ReplayOptions = {})
         resumeAfter(options.clock.sleep(entry.afterMs));
         break;
       }
-      queue.push({ frame: entry.frame });
+      queue.push({ at: cursor, frame: entry.frame });
       cursor += 1;
     }
     flush();
@@ -129,6 +166,8 @@ export function playRecording(recording: Recording, options: ReplayOptions = {})
           `sent ${show(frame)} at ${where(cursor)}, where the recording does not expect a frame`,
         );
       }
+      const ahead = queue[0];
+      if (ahead) fail(`sent ${show(frame)} while ${where(ahead.at)} is still undelivered`);
       const expected = show(normalize(entry.frame));
       const actual = show(normalize(frame));
       if (expected !== actual) {
@@ -144,27 +183,33 @@ export function playRecording(recording: Recording, options: ReplayOptions = {})
     },
     onExit(listener) {
       exitListeners.add(listener);
+      flush();
       return () => exitListeners.delete(listener);
     },
   };
+
+  function held(label: string, occurrence?: number): Hold {
+    const hold = holdsByKey.get(holdKey(label, occurrence));
+    if (!hold) throw new ReplayError(`${holdKey(label, occurrence)} is not held`);
+    return hold;
+  }
 
   drain();
 
   return {
     transport,
-    reached(label) {
-      const hold = holds.get(label);
-      if (!hold) throw new ReplayError(`"${label}" is not a held label`);
-      return hold.reached.promise;
+    reached(label, occurrence) {
+      return held(label, occurrence).reached.promise;
     },
-    release(label) {
-      const hold = holds.get(label);
-      if (!hold) throw new ReplayError(`"${label}" is not a held label`);
+    release(label, occurrence) {
+      const hold = held(label, occurrence);
       hold.released = true;
       hold.release.resolve();
     },
     finish() {
       if (failure) throw failure;
+      const undelivered = queue[0];
+      if (undelivered) throw new ReplayError(`${where(undelivered.at)} was never delivered`);
       const entry = entries[cursor];
       if (entry === undefined) return;
       if (entry.type === "expect_outbound") {

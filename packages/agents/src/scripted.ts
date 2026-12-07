@@ -89,6 +89,7 @@ class ScriptedSession implements AgentSession {
   #state: SessionEvent = { type: "session", status: "ready" };
   #turn: Turn | null = null;
   #turnsStarted = 0;
+  #closing = false;
 
   constructor(options: ScriptedAgentOptions) {
     this.#options = options;
@@ -101,7 +102,7 @@ class ScriptedSession implements AgentSession {
   }
 
   async startTurn(input: TurnInput): Promise<void> {
-    if (this.#state.status === "closed") throw new Error("the session is closed");
+    if (this.#closing) throw new Error("the session is closed");
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
     const script = this.#options.turns[this.#turnsStarted];
     if (!script) throw new Error(`no script for turn ${this.#turnsStarted + 1}`);
@@ -120,10 +121,7 @@ class ScriptedSession implements AgentSession {
   }
 
   async interruptTurn(): Promise<void> {
-    const turn = this.#turn;
-    if (!turn) return;
-    this.#end(turn, { type: "end", outcome: "stopped" });
-    turn.wake?.();
+    this.#stop();
   }
 
   async respond(input: { readonly requestId: string }): Promise<void> {
@@ -133,17 +131,34 @@ class ScriptedSession implements AgentSession {
       throw new Error(`no open request ${input.requestId}`);
     }
     turn.asking = null;
-    this.#emit({ ...asking, status: "answered" });
+    this.#emitFor(turn, { ...asking, status: "answered" });
     turn.wake?.();
   }
 
   async close(): Promise<void> {
-    if (this.#state.status === "closed") return;
-    await this.interruptTurn();
+    if (this.#closing) return;
+    this.#closing = true;
+    this.#stop();
     this.#emit({ type: "session", status: "closed" });
   }
 
+  #stop() {
+    const turn = this.#turn;
+    if (!turn) return;
+    this.#end(turn, { type: "end", outcome: "stopped" });
+    turn.wake?.();
+  }
+
   async #run(turn: Turn, script: readonly ScriptStep[]): Promise<void> {
+    try {
+      await this.#play(turn, script);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.#end(turn, { type: "end", outcome: "failed", failure: { kind: "other", message } });
+    }
+  }
+
+  async #play(turn: Turn, script: readonly ScriptStep[]): Promise<void> {
     for (const step of script) {
       if (this.#turn !== turn) return;
       if (step.type === "end") return this.#end(turn, step);
@@ -152,7 +167,7 @@ class ScriptedSession implements AgentSession {
         const { id, kind, title, detail } = step;
         const status = step.status ?? "running";
         const shown = { type: "work_item", turnId: turn.id, id, kind, status, title } as const;
-        this.#emit(detail === undefined ? shown : { ...shown, detail });
+        this.#emitFor(turn, detail === undefined ? shown : { ...shown, detail });
       } else if (step.type === "ask") {
         const { id, kind, prompt, options = [] } = step;
         turn.asking = {
@@ -164,8 +179,10 @@ class ScriptedSession implements AgentSession {
           options,
           status: "open",
         };
-        this.#emit(turn.asking);
-        await new Promise<void>((resolve) => (turn.wake = resolve));
+        // The resume handle is set first: a listener may answer while the request is emitted.
+        const answered = new Promise<void>((resolve) => (turn.wake = resolve));
+        this.#emitFor(turn, turn.asking);
+        await answered;
         turn.wake = null;
       } else {
         await this.#options.clock!.sleep(step.ms);
@@ -179,11 +196,12 @@ class ScriptedSession implements AgentSession {
     const id = step.id ?? `${turn.id}:message:${turn.messages}`;
     const pieces = step.pieces.length > 0 ? step.pieces : [""];
     let text = "";
-    pieces.forEach((piece, index) => {
+    for (const [index, piece] of pieces.entries()) {
+      if (this.#turn !== turn) return;
       text += piece;
       const streaming = index < pieces.length - 1;
-      this.#emit({ type: "message", turnId: turn.id, id, text, streaming });
-    });
+      this.#emitFor(turn, { type: "message", turnId: turn.id, id, text, streaming });
+    }
   }
 
   #end(turn: Turn, ending: Ending) {
@@ -197,7 +215,14 @@ class ScriptedSession implements AgentSession {
     );
   }
 
+  /** A turn's event, dropped once that turn has ended. */
+  #emitFor(turn: Turn, event: AgentEvent) {
+    if (this.#turn === turn) this.#emit(event);
+  }
+
+  /** Nothing follows the session's closed event. */
   #emit(event: AgentEvent) {
+    if (this.#state.status === "closed") return;
     this.#open.track(event);
     if (event.type === "session") this.#state = event;
     for (const listener of [...this.#listeners]) listener(event);
