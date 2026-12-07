@@ -130,10 +130,49 @@ function planted(marker: string): HelpPromptFacts {
         run: { key: `agent:${MARKERS.botId}:main`, runId: MARKERS.runId },
         routine: MARKERS.routine,
       },
-      checks: help.checks.map((each) => ({ ...each, line: `${each.line} ${text}`, words: text })),
+      checks: help.checks.map((each) => ({
+        ...each,
+        line: `${each.line} ${text}`,
+        words: text,
+        causes: text,
+      })),
+      attempts: [{ at: 1, stage: "socket", kind: "not-listening", code: text, close: 1006 }],
     },
   };
 }
+
+describe("F-688: the recent failed attempts in the AI prompt", () => {
+  it("F-688: lists each attempt, newest first, with its time, kind, stage and codes, and nothing when none is kept", () => {
+    const help: HelpState = {
+      ...helpFor(down, initialSetupState),
+      attempts: [
+        {
+          at: Date.UTC(2026, 11, 5, 11, 59),
+          stage: "socket",
+          kind: "not-listening",
+          code: "ECONNREFUSED",
+          close: 1006,
+        },
+        {
+          at: Date.UTC(2026, 11, 4, 9, 0),
+          stage: "asked",
+          kind: "approval",
+          code: "PAIRING_REQUIRED",
+          close: 1000,
+        },
+      ],
+    };
+    const prompt = helpPrompt(facts({ help }));
+    expect(prompt).toContain(
+      [
+        "## Recent failed attempts to connect, newest first",
+        "- 2026-12-05T11:59:00.000Z: Nothing listening at the address (Opening the connection · ECONNREFUSED · close 1006)",
+        "- 2026-12-04T09:00:00.000Z: Waiting for approval (Asked to connect · PAIRING_REQUIRED · close 1000)",
+      ].join("\n"),
+    );
+    expect(helpPrompt(facts())).not.toContain("Recent failed attempts");
+  });
+});
 
 describe("F-677: the AI troubleshooting prompt", () => {
   it("F-677: says the versions, the connection as far as known, the stage, the code, each check in the panel's words, the repair and public links", () => {

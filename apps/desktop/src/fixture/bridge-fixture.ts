@@ -842,9 +842,17 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
       return { initial: withConnection(base, { status: "disconnected" }), steps: [] };
     case "offline-unreachable":
     case "offline-down":
-    case "help-attempts":
       return {
         initial: withConnection(reconnecting(base), { error: UNREACHABLE }),
+        steps: [],
+      };
+    case "help-attempts":
+      // Greeted ten minutes ago, before the attempts that failed since (`helpAttempts`).
+      return {
+        initial: withConnection(reconnecting(base), {
+          error: UNREACHABLE,
+          connectedAt: now - 10 * 60_000,
+        }),
         steps: [],
       };
     case "help-refused":

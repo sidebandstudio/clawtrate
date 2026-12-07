@@ -62,6 +62,60 @@ function render(element: ReturnType<typeof createElement>, help: HelpState | nul
   return renderToStaticMarkup(createElement(BridgeProvider, { bridge, children: element }));
 }
 
+describe("F-688: how the last attempt failed, and the recent attempts", () => {
+  it("F-688: the kind is the line, its causes are said apart behind the information button, and the attempts with their codes are one step away", () => {
+    const attempts = [
+      {
+        at: 3,
+        stage: "socket" as const,
+        kind: "not-listening" as const,
+        code: "ECONNREFUSED",
+        close: 1006,
+      },
+      {
+        at: 2,
+        stage: "asked" as const,
+        kind: "credentials" as const,
+        code: "AUTH_TOKEN_MISMATCH",
+        close: 1000,
+      },
+    ];
+    const help: HelpState = {
+      ...helpFor(down, false),
+      checks: helpChecks({
+        connection: down,
+        origin: ORIGIN,
+        read: { kind: "not-sent" },
+        setup: undefined,
+        attempts,
+      }),
+      attempts,
+    };
+    const html = render(createElement(HelpSheet, { onClose: () => {} }), help);
+    expect(html).toContain("Nothing is listening at your gateway&#x27;s address.");
+    const card =
+      /<div class="info-tip-card" id="help-connection-why" role="note" hidden="">(.*?)<\/div>/.exec(
+        html,
+      );
+    expect(card?.[1]).toContain("<p>This device&#x27;s last attempt to connect was refused");
+    expect(card?.[1]).toContain(
+      "Possible causes, not confirmed: OpenClaw may not be running there",
+    );
+    // The codes are inside the closed disclosure, never on a check's line.
+    const list = /<details class="b-disclosure help-attempts"[^>]*>(.*?)<\/details>/.exec(
+      html,
+    )?.[1];
+    expect(list).toContain("Recent attempts to connect");
+    expect(list).toContain("Nothing listening at the address");
+    expect(list).toContain("Opening the connection · ECONNREFUSED · close 1006");
+    expect(list).toContain("Asked to connect · AUTH_TOKEN_MISMATCH · close 1000");
+    expect(html.split("ECONNREFUSED ·").length).toBe(2);
+    // No attempts kept: no disclosure.
+    const none = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(down, false));
+    expect(none).not.toContain("help-attempts");
+  });
+});
+
 describe("F-653: the Get help panel", () => {
   it("F-653: each check is one line, and its reason, its source and the gateway's words are behind its information button only", () => {
     const html = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(down, false));

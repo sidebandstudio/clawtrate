@@ -262,14 +262,16 @@ export function helpPrompt(facts: HelpPromptFacts): string {
     ...(checks.length ? checks : ["- None ran."]),
     help.checkedAt ? `Checked at ${new Date(help.checkedAt).toISOString()}.` : "",
     "",
-    "## Recent failed attempts to connect, newest first",
     ...(help.attempts.length
-      ? help.attempts.map(
-          (each) =>
-            `- ${Number.isFinite(each.at) ? new Date(each.at).toISOString() : NOT_KNOWN}: ${ATTEMPT_WORDS[each.kind] ?? ATTEMPT_WORDS.unknown} (${attemptDetails(each)})`,
-        )
-      : ["- None kept for this gateway."]),
-    "",
+      ? [
+          "## Recent failed attempts to connect, newest first",
+          ...help.attempts.map(
+            (each) =>
+              `- ${Number.isFinite(each.at) ? new Date(each.at).toISOString() : NOT_KNOWN}: ${ATTEMPT_WORDS[each.kind] ?? ATTEMPT_WORDS.unknown} (${attemptDetails(each)})`,
+          ),
+          "",
+        ]
+      : []),
     "## Repair tried",
     help.repair
       ? `Get help's repair (reconnect on the address already chosen, then read again) ended: ${REPAIR_WORDS[help.repair]}`

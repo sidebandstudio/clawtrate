@@ -41,6 +41,11 @@ export function pairingEnded(previous: string | null, requestId: string): boolea
   return previous !== null && previous !== "" && requestId !== "" && previous !== requestId;
 }
 
+/** The refusal codes an ordinary connection publishes as they are: the pinned protocol's named ones. */
+export const NAMED_CONNECT_CODES: ReadonlySet<string> = new Set(
+  Object.values(ConnectErrorDetailCodes),
+);
+
 /** The error for a pairing request that is no longer pending. A code of the client's own. */
 export const PAIRING_ENDED = {
   code: "PAIRING_ENDED",
@@ -95,7 +100,6 @@ const KINDS: readonly ConnectFailureKind[] = [
   "unknown",
 ];
 const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
-const NAMED_CODES: ReadonlySet<string> = new Set(Object.values(ConnectErrorDetailCodes));
 const APPROVAL = /^(?:PAIRING_(?:REQUIRED|EXPIRED|REJECTED)|DEVICE_IDENTITY_REQUIRED)$/;
 const CREDENTIALS =
   /^(?:AUTH_(?:(?:DEVICE_)?TOKEN|PASSWORD|BOOTSTRAP_TOKEN)_(?:MISMATCH|MISSING|INVALID)|AUTH_(?:UNAUTHORIZED|REQUIRED)|DEVICE_AUTH_[A-Z_]+)$/;
@@ -135,7 +139,7 @@ export function failedAttempt(
   const close = closeCode(report.code);
   if (report.refusal) {
     const raw = report.refusal.code;
-    const code = typeof raw === "string" && NAMED_CODES.has(raw) ? raw : null;
+    const code = typeof raw === "string" && NAMED_CONNECT_CODES.has(raw) ? raw : null;
     const kind =
       code && APPROVAL.test(code)
         ? "approval"

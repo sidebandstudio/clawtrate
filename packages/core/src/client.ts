@@ -73,7 +73,6 @@ import { goesUnmarked, markerRefusal } from "./send-marker.ts";
 import { askedToSendAgain, stoppedBeforeItRan } from "./resend-answers.ts";
 import { chatSendParams, sendRefusal } from "./send-size.ts";
 import { GatewayScopeUpgrade } from "@openclaw/gateway-client/scope-upgrade";
-import { ConnectErrorDetailCodes } from "@openclaw/gateway-protocol/connect-error-details";
 import {
   AccountsEngine,
   AdminNeededError,
@@ -324,6 +323,7 @@ import {
 import {
   failedAttempt,
   keptAttempts,
+  NAMED_CONNECT_CODES,
   PAIRING_ENDED,
   pairingEnded,
   protocolMessage,
@@ -1602,8 +1602,6 @@ export const SETUP_PAIRING_APPEARED = "SETUP_PAIRING_APPEARED";
 export const SETUP_PAIRING_UNSAVED = "SETUP_PAIRING_UNSAVED";
 /** An ordinary connection's refusal whose code the pinned protocol doesn't name. A code of the client's own. */
 export const CONNECT_REFUSED = "CONNECT_REFUSED";
-/** The refusal codes an ordinary connection publishes as they are: the pinned protocol's named ones. */
-const NAMED_CONNECT_CODES: ReadonlySet<string> = new Set(Object.values(ConnectErrorDetailCodes));
 /** Any refusal of a setup connection but the few the setup screens name. A code of the client's own. */
 export const SETUP_CONNECT_REFUSED = "SETUP_CONNECT_REFUSED";
 /** The gateway codes a setup connection publishes as they are; any other is `SETUP_CONNECT_REFUSED`. */
@@ -14325,7 +14323,9 @@ export class ClawtrateClient {
       },
       onClose: (context) => {
         if (generation !== this.generation) return;
-        if (!context.helloReceived) this.keepAttempt(settings.url, context, failure);
+        // A setup connection keeps nothing on this device until its pairing is confirmed.
+        if (!context.helloReceived && !this.isSetup(settings.url))
+          this.keepAttempt(settings.url, context, failure);
         this.epoch += 1;
         this.endConnection();
         this.discoveryRead = null;

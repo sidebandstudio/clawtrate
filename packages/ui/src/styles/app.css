@@ -4516,7 +4516,6 @@ button.settings-card-open:hover {
 .help-attempt-details {
   grid-column: 1 / -1;
   color: var(--text-muted);
-  font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }
 
