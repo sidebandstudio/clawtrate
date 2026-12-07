@@ -4,7 +4,7 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction } from "./schema.ts";
-import { listBotRows } from "./bots/record.ts";
+import { listBotRows, toShellBot } from "./bots/record.ts";
 import { listTasks, PROJECTORS, stateView } from "./state.ts";
 import type {
   Command,
@@ -91,7 +91,7 @@ export class EngineRecord {
       () => ({
         sequence: log.headSequence(this.#db),
         tasks: listTasks(this.#db),
-        bots: listBotRows(this.#db),
+        bots: listBotRows(this.#db).map(toShellBot),
       }),
       "DEFERRED",
     );

@@ -1,17 +1,37 @@
 // The engine's wire: JSON text frames, each an object with a string `t`.
 //
-//   client -> server  hello (first, once), command, read, follow, unfollow, ping
+//   client -> server  hello (first, once), command, read, call, follow, unfollow, ping
 //   server -> client  welcome or refused (then the socket closes), result, answer, shell,
-//                     task.events, task.snapshot, pong
+//                     task.events, task.snapshot, task.live, pong
+//
+// `task.live` carries a reply's text so far while it streams, to sockets following its task; it is
+// never stored and a piece may be dropped. A client drops what it holds from `task.live` for a
+// message when the stored message arrives whole (by `task.events` or `task.snapshot`).
 //
 // The decoder takes only what a client may send: a missing field, an extra field or a wrong type
 // is malformed.
 
-import type { Message, Payload, Shell, StoredEvent, Task } from "../types.ts";
+import { PICTURE_MAX_BASE64 } from "../bots/bot.ts";
+import type { LivePiece } from "../turns/live.ts";
+import type {
+  AgentRequest,
+  Message,
+  Payload,
+  Shell,
+  StoredEvent,
+  Task,
+  Turn,
+  WorkItem,
+} from "../types.ts";
 
 export const ENGINE_PROTOCOL = 1;
-/** A client frame over this many bytes is refused as malformed. */
-export const MAX_CLIENT_FRAME_BYTES = 1024 * 1024;
+/** What a frame holds besides the largest value it carries. */
+const FRAME_ROOM_BYTES = 64 * 1024;
+/**
+ * After `hello`, a client frame over this many bytes is refused as malformed. The largest command
+ * is a bot's picture: its base64 and the rest of the frame.
+ */
+export const MAX_CLIENT_FRAME_BYTES = PICTURE_MAX_BASE64 + FRAME_ROOM_BYTES;
 const MAX_NAME_CHARS = 256;
 
 export type Scope = "read" | "operate" | "manage";
@@ -21,8 +41,10 @@ export type StreamName = { stream: "shell" } | { stream: "task"; taskId: string 
 export type ClientFrame =
   | { t: "hello"; protocol: number; credential: string }
   | { t: "command"; id: string; kind: string; payload: Payload }
-  /** Answered by `answer`; it never changes the record. */
+  /** Answered by `answer`; it never changes anything. */
   | { t: "read"; id: string; kind: string; payload: Payload }
+  /** Answered by `answer`, at once; it changes something outside the record. */
+  | { t: "call"; id: string; kind: string; payload: Payload }
   /** `after` is a sequence the client already holds, of a task stream; the shell is sent whole. */
   | { t: "follow"; stream: "shell" }
   | { t: "follow"; stream: "task"; taskId: string; after?: number }
@@ -47,7 +69,17 @@ export type ServerFrame =
   | { t: "answer"; id: string; ok: false; reason: string }
   | ({ t: "shell" } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
-  | { t: "task.snapshot"; taskId: string; sequence: number; task: Task | null; messages: Message[] }
+  | {
+      t: "task.snapshot";
+      taskId: string;
+      sequence: number;
+      task: Task | null;
+      messages: Message[];
+      turns: Turn[];
+      items: WorkItem[];
+      requests: AgentRequest[];
+    }
+  | ({ t: "task.live" } & LivePiece)
   | { t: "pong" };
 
 export class MalformedFrameError extends Error {
@@ -72,6 +104,7 @@ export function decodeClientFrame(text: string): ClientFrame {
       return { t: "hello", protocol: frame.protocol, credential: string(frame.credential) };
     case "command":
     case "read":
+    case "call":
       exactKeys(frame, ["t", "id", "kind", "payload"]);
       if (!isObject(frame.payload)) return bad("A payload is an object.");
       return { t: frame.t, id: name(frame.id), kind: name(frame.kind), payload: frame.payload };

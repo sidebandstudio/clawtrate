@@ -164,7 +164,12 @@ function claimFolder(root: string, base: string): string {
   }
 }
 
-/** Takes exactly the folder `id` by making it empty. */
+/** Whether `path` is an empty real folder: what a claim leaves when the engine stops before the rename. */
+function isEmptyFolder(path: string): boolean {
+  return entryAt(path)?.isDirectory() === true && readdirSync(path).length === 0;
+}
+
+/** Takes exactly the folder `id` by making it empty, or by taking over an empty one a claim left. */
 function claimExact(root: string, id: string): string {
   if (!BOT_FOLDER.test(id) || isDeviceName(id)) throw new BotError("invalid", "not a bot's id");
   const taken = () => new BotError("exists", "another folder has the bot's name");
@@ -173,8 +178,40 @@ function claimExact(root: string, id: string): string {
     mkdirSync(join(root, id));
     return id;
   } catch (error) {
-    throw codeOf(error) === "EEXIST" ? taken() : error;
+    if (codeOf(error) !== "EEXIST") throw error;
+    if (isEmptyFolder(join(root, id))) return id;
+    throw taken();
   }
+}
+
+/**
+ * Clears what a create of `id` that did not finish left: an empty claimed folder. Anything else
+ * at that name is not the engine's and stays.
+ */
+export function clearUnfinishedCreate(root: string, id: string): void {
+  guard(label(id), () => {
+    if (!BOT_FOLDER.test(id) || isDeviceName(id)) throw new BotError("invalid", "not a bot's id");
+    if (isEmptyFolder(join(root, id))) rmdirSync(join(root, id));
+  });
+}
+
+/** Moves a bot to the folder `to`, which must be free, and gives it that id. */
+export function moveBot(root: string, from: string, to: string): Bot {
+  return guard(label(from), () => {
+    const { folder, bot } = openBot(root, from);
+    claimExact(root, to);
+    try {
+      // Replaces the empty folder the claim made.
+      renameSync(folder, join(root, to));
+    } catch (error) {
+      rmdirSync(join(root, to));
+      throw error;
+    }
+    const moved = { ...bot, id: to };
+    writeFile(walk(join(root, to), [], false) as Folder[], "bot.json", botJson(moved));
+    flushFolder(root);
+    return repairBot(root, to);
+  });
 }
 
 /** Removes half-made bots a crash left behind more than an hour ago. */
@@ -242,25 +279,40 @@ export function createBot(root: string, input: NewBot): Bot {
   });
 }
 
-/** The bot's folder and `bot.json`, with the engine's files put back as the engine writes them. */
-function openBot(root: string, id: string): { folder: string; folders: Folder[]; bot: Bot } {
+/**
+ * The bot's folder and `bot.json`. It writes nothing unless `repair` is set; then the engine's own
+ * files are put back as the engine writes them.
+ */
+function openBot(
+  root: string,
+  id: string,
+  repair = false,
+): { folder: string; folders: Folder[]; bot: Bot } {
   if (!BOT_FOLDER.test(id) || isDeviceName(id)) throw new BotError("invalid", "not a bot's id");
   const folder = join(root, id);
   const folders = walk(folder, [], false) as Folder[];
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES);
   const bot = read === undefined ? undefined : parseBot(read.text, id);
   if (read === undefined || bot === undefined) throw new BotError("invalid", "not a bot");
-  if (read.text !== botJson(bot)) writeFile(folders, "bot.json", botJson(bot));
-  if (entryAt(join(folder, "CLAUDE.md")) === undefined) writeFile(folders, "CLAUDE.md", CLAUDE_MD);
+  if (repair && read.text !== botJson(bot)) writeFile(folders, "bot.json", botJson(bot));
+  if (repair && entryAt(join(folder, "CLAUDE.md")) === undefined) {
+    writeFile(folders, "CLAUDE.md", CLAUDE_MD);
+  }
   return { folder, folders, bot };
 }
 
+/** The bot's `bot.json`. It writes nothing. */
 export const readBot = (root: string, id: string): Bot =>
   guard(label(id), () => openBot(root, id).bot);
 
+/** As `readBot`, then writes the engine's own files again where they differ from the engine's. */
+export const repairBot = (root: string, id: string): Bot =>
+  guard(label(id), () => openBot(root, id, true).bot);
+
 /**
  * Every bot under the root, by folder name. Folders whose names begin with a dot are skipped; a
- * folder that is not a bot or cannot be read is listed in `notBots` and the rest still are.
+ * folder that is not a bot or cannot be read is listed in `notBots` and the rest still are. Each
+ * bot's own engine files are written again where they differ, as at start.
  */
 export function listBots(root: string): BotList {
   return guard("the bots folder", () => {
@@ -272,7 +324,7 @@ export function listBots(root: string): BotList {
     for (const entry of entries) {
       if (entry.name.startsWith(".") || !(entry.isDirectory() || entry.isSymbolicLink())) continue;
       try {
-        list.bots.push(readBot(root, entry.name));
+        list.bots.push(repairBot(root, entry.name));
       } catch (error) {
         const reason = error instanceof BotError ? error.code : "unavailable";
         list.notBots.push({ folder: entry.name, reason });
@@ -285,7 +337,7 @@ export function listBots(root: string): BotList {
 /** Renames the bot or changes its agent, model, effort or permissions: one write of `bot.json`. */
 export function updateBot(root: string, id: string, change: BotChange): Bot {
   return guard(label(id), () => {
-    const { folders, bot } = openBot(root, id);
+    const { folders, bot } = openBot(root, id, true);
     const next: Bot = {
       ...bot,
       name: change.name === undefined ? bot.name : checkName(change.name),
@@ -305,7 +357,7 @@ export function updateBot(root: string, id: string, change: BotChange): Bot {
 /** Gives the bot a picture file or a description, or none, and removes a picture file it replaced. */
 export function setPicture(root: string, id: string, input: PictureInput | null): Bot {
   return guard(label(id), () => {
-    const { folder, folders, bot } = openBot(root, id);
+    const { folder, folders, bot } = openBot(root, id, true);
     const picture = input === null ? undefined : checkPicture(input);
     const next: Bot = { ...bot, picture: picture?.picture ?? null };
     if (picture?.bytes !== undefined) writeFile(folders, next.picture as string, picture.bytes);
@@ -436,7 +488,14 @@ export function readBotPicture(
     const { folders, bot } = openBot(root, id);
     if (typeof bot.picture !== "string") return undefined;
     const read = readBytes(folders, bot.picture, PICTURE_MAX_BYTES);
-    return read === undefined ? undefined : { file: bot.picture, bytes: read.bytes };
+    if (read === undefined) return undefined;
+    // A file whose bytes are not the type its name claims is no picture.
+    try {
+      if (checkPicture({ bytes: read.bytes }).picture !== bot.picture) return undefined;
+    } catch {
+      return undefined;
+    }
+    return { file: bot.picture, bytes: read.bytes };
   });
 }
 
@@ -510,7 +569,7 @@ export function restoreBot(root: string, entry: string): Bot {
       throw new BotError("exists", "another folder has the bot's name");
     }
     renameSync(from, join(root, id));
-    return readBot(root, id);
+    return repairBot(root, id);
   });
 }
 

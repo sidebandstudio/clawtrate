@@ -319,4 +319,25 @@ describe("effects", () => {
     ]);
     await worker.stop();
   });
+
+  it("never loses a wake, whatever microtask a command lands in", async () => {
+    // Each instant from the worker's start, and from a handler's end, up to the round going idle.
+    for (let ticks = 0; ticks < 12; ticks++) {
+      const record = testRecord();
+      const taskId = withTask(record);
+      const ran: (() => void)[] = [];
+      const runs = [0, 1].map(() => new Promise<void>((resolve) => ran.push(resolve)));
+      let calls = 0;
+      const worker = record.startWorker({
+        handlers: { "turn.start": async () => void ran[calls++]?.() },
+      });
+      for (let tick = 0; tick < ticks; tick++) await Promise.resolve();
+      sendMessage(record, taskId, "send-1");
+      await runs[0];
+      for (let tick = 0; tick < ticks; tick++) await Promise.resolve();
+      sendMessage(record, taskId, "send-2");
+      await runs[1];
+      await worker.stop();
+    }
+  });
 });

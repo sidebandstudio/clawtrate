@@ -1,7 +1,7 @@
 // The list of bots in the record. A command changes a row in its transaction and queues the file
 // work; the work's report (`bot.settle`) settles the row. A row never shows a file change that has
-// not happened: a new bot is `creating` until its folder is made, and a change is counted in
-// `pending` until it is written.
+// not happened: a new bot is `creating` until its folder is made, and a change to `bot.json` is
+// counted in `pending` until it is written.
 import type { DatabaseSync } from "node:sqlite";
 import type {
   Command,
@@ -21,16 +21,23 @@ import {
   checkSetting,
   folderFor,
   PERMISSIONS,
-  PICTURE_MAX_BYTES,
+  PICTURE_MAX_BASE64,
   type Bot,
   type BotAgent,
   type BotPermissions,
   type BotPicture,
   type PictureInput,
 } from "./bot.ts";
-import { BotError, isDeviceName } from "./files.ts";
+import { BotError, isDeviceName, type BotErrorCode } from "./files.ts";
 
 export type BotStatus = "creating" | "ready" | "failed" | "removed";
+
+/**
+ * Why the last work on a bot's folder or `bot.json` failed: the file work's own code, `missing`
+ * when its folder was gone at start, or `interrupted` when the engine stopped before a create made
+ * the folder.
+ */
+export type BotFailure = BotErrorCode | "missing" | "interrupted";
 
 export interface BotRow {
   id: string;
@@ -42,13 +49,19 @@ export interface BotRow {
   permissions: BotPermissions;
   createdAt: number;
   status: BotStatus;
-  /** Why the last file work for this bot failed; null once one succeeds. */
-  failure: string | null;
+  /** Null once a piece of work succeeds. */
+  failure: BotFailure | null;
   /** The bot's entry in `.removed` while it is removed; null when it had no folder to move. */
   removedEntry: string | null;
-  /** Changes asked for whose file work has not settled yet. */
+  /** Changes to `bot.json` asked for whose file work has not settled yet. */
   pending: number;
 }
+
+/** What the shell carries of a bot. */
+export type ShellBot = Pick<
+  BotRow,
+  "id" | "name" | "picture" | "agent" | "model" | "effort" | "permissions" | "status" | "failure"
+>;
 
 export interface BotView {
   bot(id: string): BotRow | undefined;
@@ -71,7 +84,7 @@ const toBot = (row: Row): BotRow => ({
   permissions: String(row.permissions) as BotPermissions,
   createdAt: Number(row.created_at),
   status: String(row.status) as BotStatus,
-  failure: row.failure === null ? null : String(row.failure),
+  failure: row.failure === null ? null : (String(row.failure) as BotFailure),
   removedEntry: row.removed_entry === null ? null : String(row.removed_entry),
   pending: Number(row.pending),
 });
@@ -80,6 +93,11 @@ const toBot = (row: Row): BotRow => ({
 export function listBotRows(db: DatabaseSync): BotRow[] {
   return db.prepare("SELECT * FROM bots ORDER BY created_at, id").all().map(toBot);
 }
+
+export const toShellBot = (row: BotRow): ShellBot => {
+  const { id, name, picture, agent, model, effort, permissions, status, failure } = row;
+  return { id, name, picture, agent, model, effort, permissions, status, failure };
+};
 
 export function botView(db: DatabaseSync): BotView {
   return {
@@ -100,9 +118,8 @@ export function botView(db: DatabaseSync): BotView {
     botTurnRunning(id) {
       const row = db
         .prepare(
-          `SELECT 1 FROM effects JOIN tasks ON tasks.id = effects.task_id
-           WHERE effects.kind = 'turn.start' AND effects.status IN ('pending', 'running')
-             AND tasks.bot_id = ?`,
+          `SELECT 1 FROM turns JOIN tasks ON tasks.id = turns.task_id
+           WHERE turns.status IN ('queued', 'running') AND tasks.bot_id = ?`,
         )
         .get(id);
       return row !== undefined;
@@ -113,8 +130,8 @@ export function botView(db: DatabaseSync): BotView {
 /** The work a bot's effect does; its report names it. */
 export type BotWork = "create" | "change" | "remove" | "restore" | "purge";
 
-/** The largest picture, as base64, a command takes; checked before it is decoded or stored. */
-const PICTURE_MAX_BASE64 = Math.ceil(PICTURE_MAX_BYTES / 3) * 4;
+/** The longest job a new bot is given, in bytes: the first `SOUL.md`. */
+export const JOB_MAX_BYTES = 64 * 1024;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 const isObject = (value: unknown): value is Payload =>
@@ -128,12 +145,23 @@ export function pictureInput(value: unknown): PictureInput | null {
     if (typeof bytes !== "string" || !BASE64.test(bytes) || Object.keys(value).length !== 1) {
       throw new BotError("invalid", "a picture's bytes are base64");
     }
-    if (bytes.length > PICTURE_MAX_BASE64)
+    // Checked before the bytes are decoded or stored.
+    if (bytes.length > PICTURE_MAX_BASE64) {
       throw new BotError("too-large", "the picture is too large");
+    }
     return { bytes: new Uint8Array(Buffer.from(bytes, "base64")) };
   }
   if (isObject(value)) return { creature: value.creature, colour: value.colour } as PictureInput;
   throw new BotError("invalid", "a picture is bytes or a description");
+}
+
+/** A picture checked whole (size, and type from the bytes), as an effect stores it: nothing extra. */
+function storedPicture(value: unknown): { picture: BotPicture | null; stored: Payload | null } {
+  const input = pictureInput(value);
+  if (input === null) return { picture: null, stored: null };
+  const { picture } = checkPicture(input);
+  if ("bytes" in input) return { picture, stored: { bytes: (value as Payload).bytes } };
+  return { picture, stored: { creature: input.creature, colour: input.colour } };
 }
 
 /** A BotError's message as a sentence for a person. */
@@ -157,16 +185,15 @@ const botIdOf = (command: Command): string => {
   return botId;
 };
 
-/** The first id from the name that no row has, removed and failed bots included. */
-function freeId(taken: (id: string) => boolean, name: string): string {
-  const base = folderFor(name);
+/** The first id from `base` that `taken` does not hold. */
+function freeId(taken: (id: string) => boolean, base: string): string {
   for (let n = 1; ; n++) {
     const id = n === 1 ? base : `${base}-${n}`;
     if (!isDeviceName(id) && !taken(id)) return id;
   }
 }
 
-/** A change to a bot in the state given: one `bot.requested` and its effect. */
+/** A change to a bot in the state given: its effect, and for `bot.json` a `bot.requested`. */
 function request(
   row: BotRow | undefined,
   statuses: readonly BotStatus[],
@@ -184,14 +211,7 @@ function settled(payload: Payload): Decision {
   return { events: [{ kind: "bot.settled", payload }], effects: [] };
 }
 
-const botFields = (bot: Bot) => ({
-  name: bot.name,
-  picture: bot.picture,
-  agent: bot.agent,
-  model: bot.model,
-  effort: bot.effort,
-  permissions: bot.permissions,
-});
+const WORKING = "That bot is working on a task. Stop it first.";
 
 export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.create": (state, command) =>
@@ -199,18 +219,21 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const { payload } = command;
       const name = checkName(payload.name);
       if (typeof payload.job !== "string") throw new BotError("invalid", "a bot's job is text");
-      const picture = pictureInput(payload.picture);
+      if (Buffer.byteLength(payload.job) > JOB_MAX_BYTES) {
+        throw new BotError("too-large", "the job is too long");
+      }
+      const { picture, stored } = storedPicture(payload.picture);
       const bot: Bot = {
-        id: freeId((id) => state.bot(id) !== undefined, name),
+        id: freeId((id) => state.bot(id) !== undefined, folderFor(name)),
         name,
-        picture: picture === null ? null : checkPicture(picture).picture,
+        picture,
         agent: checkOneOf(AGENTS, payload.agent, "agent"),
         model: checkSetting(payload.model ?? null, "model"),
         effort: checkSetting(payload.effort ?? null, "effort"),
         permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "full", "permissions"),
         createdAt: command.at,
       };
-      const work = { ...bot, botId: bot.id, job: payload.job, picture: payload.picture ?? null };
+      const work = { ...bot, botId: bot.id, job: payload.job, picture: stored };
       return {
         events: [{ kind: "bot.reserved", payload: { bot } }],
         effects: [{ kind: "bot.create", payload: work }],
@@ -246,39 +269,20 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   "bot.picture": (state, command) =>
     decide(() => {
-      const { picture = null } = command.payload;
-      const input = pictureInput(picture);
-      if (input !== null) checkPicture(input);
+      const { stored } = storedPicture(command.payload.picture);
       return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.picture",
-        payload: { botId: row.id, picture },
-      }));
-    }),
-
-  "bot.file.write": (state, command) =>
-    decide(() => {
-      const { name, text, hash } = command.payload;
-      if (typeof name !== "string" || typeof text !== "string") {
-        throw new BotError("invalid", "a file is a name and its text");
-      }
-      if (hash !== null && typeof hash !== "string") {
-        throw new BotError("invalid", "the hash is the one the file was read with, or null");
-      }
-      return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
-        kind: "bot.file.write",
-        payload: { botId: row.id, name, text, hash },
+        payload: { botId: row.id, picture: stored },
       }));
     }),
 
   "bot.remove": (state, command) =>
     decide(() => {
       const botId = botIdOf(command);
-      if (state.botTurnRunning(botId)) {
-        return { refused: "That bot is working on a task. Stop it first." };
-      }
+      if (state.botTurnRunning(botId)) return { refused: WORKING };
       return request(state.bot(botId), ["ready", "failed"], (row) => ({
         kind: "bot.remove",
-        payload: { botId: row.id, at: command.at },
+        payload: { botId: row.id, at: command.at, failed: row.status === "failed" },
       }));
     }),
 
@@ -295,34 +299,38 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     }),
 
   "bot.purge": (state, command) =>
-    decide(() =>
-      request(state.bot(botIdOf(command)), ["removed"], ({ id, removedEntry }) => ({
+    decide(() => {
+      const botId = botIdOf(command);
+      if (state.botTurnRunning(botId)) return { refused: WORKING };
+      return request(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
         payload: { botId: id, entry: removedEntry },
-      })),
-    ),
+      }));
+    }),
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
   "bot.settle"(state, command) {
-    const { botId, work, ok, bot, entry, reason } = command.payload as {
+    const { botId, work, ok, bot, entry, failure } = command.payload as {
       botId: string;
       work: BotWork;
       ok: boolean;
       bot?: Bot;
       entry?: string | null;
-      reason?: string;
+      failure?: BotFailure;
     };
     const row = state.bot(botId);
     if (row === undefined) return NOTHING;
-    const failure = ok ? null : (reason ?? "The bot's files could not be changed.");
+    const failed = ok ? null : (failure ?? "unavailable");
     if (work === "create") {
       if (row.status !== "creating") return NOTHING;
-      return settled(ok ? { botId, status: "ready", bot } : { botId, status: "failed", failure });
+      return settled(
+        ok ? { botId, status: "ready", bot } : { botId, status: "failed", failure: failed },
+      );
     }
     if (work === "purge" && ok) {
       return { events: [{ kind: "bot.purged", payload: { botId } }], effects: [] };
     }
-    const patch: Payload = { botId, done: 1, failure };
+    const patch: Payload = { botId, done: 1, failure: failed };
     if (ok && bot !== undefined) patch.bot = bot;
     if (ok && work === "remove") Object.assign(patch, { status: "removed", entry: entry ?? null });
     if (ok && work === "restore") Object.assign(patch, { status: "ready", entry: null });
@@ -331,27 +339,37 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * At start, the bots root as found (`found`, the valid bots; `present`, every folder) against
-   * the rows. A row whose work is still queued is left to it. Nothing is deleted.
+   * the rows. A row whose work is still queued is left to it. A folder with the id of a removed
+   * bot is moved to a new id and adopted, so both can be had. Nothing is deleted.
    */
   "bot.check"(state, command) {
     const found = command.payload.found as Bot[];
     const present = new Set(command.payload.present as string[]);
     const unknown = new Map(found.map((bot) => [bot.id, bot]));
+    const reserved = new Set<string>();
     const events: NewEvent[] = [];
+    const effects: NewEffect[] = [];
     for (const row of state.bots()) {
       const bot = unknown.get(row.id);
       unknown.delete(row.id);
       if (state.botWorkWaiting(row.id)) continue;
+      if (row.status === "removed") {
+        if (bot === undefined) continue;
+        const taken = (id: string) =>
+          state.bot(id) !== undefined || present.has(id) || reserved.has(id);
+        const id = freeId(taken, row.id);
+        reserved.add(id);
+        events.push({ kind: "bot.reserved", payload: { bot: { ...bot, id } } });
+        effects.push({ kind: "bot.move", payload: { botId: id, from: row.id } });
+        continue;
+      }
       let patch: Payload = {};
       if ((row.status === "creating" || row.status === "failed") && bot !== undefined) {
         patch = { status: "ready", bot, failure: null };
       } else if (row.status === "creating") {
-        patch = {
-          status: "failed",
-          failure: "The engine stopped before the bot's folder was made.",
-        };
+        patch = { status: "failed", failure: "interrupted" };
       } else if (row.status === "ready" && !present.has(row.id)) {
-        patch = { status: "failed", failure: "The bot's folder is missing." };
+        patch = { status: "failed", failure: "missing" };
       }
       if (Object.keys(patch).length > 0 || row.pending > 0) {
         events.push({
@@ -361,7 +379,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
     }
     for (const bot of unknown.values()) events.push({ kind: "bot.adopted", payload: { bot } });
-    return { events, effects: [] };
+    return { events, effects };
   },
 };
 
@@ -384,6 +402,9 @@ const insertBot = (db: DatabaseSync, bot: Bot, status: BotStatus): void => {
 
 const botOf = (event: StoredEvent): Bot => event.payload.bot as Bot;
 
+/** The bot's tasks, for the statements that clear them. */
+const TASKS = "SELECT id FROM tasks WHERE bot_id = ?";
+
 export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.reserved": (db, event) => insertBot(db, botOf(event), "creating"),
   "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready"),
@@ -396,17 +417,17 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const { payload } = event;
     const id = String(payload.botId);
     if (payload.bot !== undefined) {
-      const fields = botFields(botOf(event));
+      const bot = botOf(event);
       db.prepare(
         `UPDATE bots SET name = ?, picture_json = ?, agent = ?, model = ?, effort = ?, permissions = ?
          WHERE id = ?`,
       ).run(
-        fields.name,
-        JSON.stringify(fields.picture),
-        fields.agent,
-        fields.model,
-        fields.effort,
-        fields.permissions,
+        bot.name,
+        JSON.stringify(bot.picture),
+        bot.agent,
+        bot.model,
+        bot.effort,
+        bot.permissions,
         id,
       );
     }
@@ -425,11 +446,18 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       id,
     );
   },
+  /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */
   "bot.purged"(db, event) {
     const id = String(event.payload.botId);
-    db.prepare("DELETE FROM messages WHERE task_id IN (SELECT id FROM tasks WHERE bot_id = ?)").run(
-      id,
-    );
+    db.prepare(
+      `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
+         updated_at = ?, last_error = 'The bot was deleted.'
+       WHERE status IN ('pending', 'running')
+         AND (task_id IN (${TASKS}) OR json_extract(payload_json, '$.taskId') IN (${TASKS}))`,
+    ).run(event.occurredAt, event.occurredAt, id, id);
+    for (const table of ["requests", "items", "turns", "messages"]) {
+      db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
+    }
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM bots WHERE id = ?").run(id);
   },

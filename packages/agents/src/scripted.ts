@@ -6,6 +6,7 @@ import type {
   AgentCapabilities,
   AgentEvent,
   AgentSession,
+  OpenSessionInput,
   RequestEvent,
   RequestOption,
   SessionEvent,
@@ -47,6 +48,10 @@ export interface ScriptedAgentOptions {
   readonly turns: readonly (readonly ScriptStep[])[];
   /** Needed only by a script that pauses. */
   readonly clock?: Clock;
+  /** What it says it can do. Steering a turn only keeps the text, in `steered`. */
+  readonly capabilities?: Partial<AgentCapabilities>;
+  /** The agent's session id it reports, unless it is asked to resume another. */
+  readonly sessionId?: string;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -58,6 +63,10 @@ const CAPABILITIES: AgentCapabilities = {
 
 export class ScriptedAgent implements AgentAdapter {
   readonly kind = "scripted";
+  /** What each session was opened with, in order. */
+  readonly opened: OpenSessionInput[] = [];
+  /** The text given to running turns, in order. */
+  readonly steered: string[] = [];
   readonly #options: ScriptedAgentOptions;
 
   constructor(options: ScriptedAgentOptions) {
@@ -65,11 +74,14 @@ export class ScriptedAgent implements AgentAdapter {
   }
 
   capabilities(): AgentCapabilities {
-    return CAPABILITIES;
+    return { ...CAPABILITIES, ...this.#options.capabilities };
   }
 
-  async openSession(): Promise<AgentSession> {
-    return new ScriptedSession(this.#options);
+  async openSession(input?: OpenSessionInput): Promise<AgentSession> {
+    if (input) this.opened.push(input);
+    const sessionId = input?.resumeSessionId ?? this.#options.sessionId;
+    const { canSteer } = this.capabilities();
+    return new ScriptedSession(this.#options, sessionId, canSteer ? this.steered : undefined);
   }
 }
 
@@ -84,15 +96,24 @@ type Ending = Extract<ScriptStep, { type: "end" }>;
 
 class ScriptedSession implements AgentSession {
   readonly #options: ScriptedAgentOptions;
+  /** Where steered text goes; none when it cannot steer. */
+  readonly #steered: string[] | undefined;
   readonly #listeners = new Set<(event: AgentEvent) => void>();
   readonly #open = new OpenWork();
-  #state: SessionEvent = { type: "session", status: "ready" };
+  #state: SessionEvent;
   #turn: Turn | null = null;
   #turnsStarted = 0;
   #closing = false;
 
-  constructor(options: ScriptedAgentOptions) {
+  constructor(
+    options: ScriptedAgentOptions,
+    sessionId: string | undefined,
+    steered: string[] | undefined,
+  ) {
     this.#options = options;
+    this.#steered = steered;
+    const id = sessionId ? { agentSessionId: sessionId } : {};
+    this.#state = { type: "session", status: "ready", ...id };
   }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
@@ -116,8 +137,10 @@ class ScriptedSession implements AgentSession {
     void this.#run(turn, script);
   }
 
-  async steerTurn(): Promise<void> {
-    throw new Error("the scripted agent cannot steer");
+  async steerTurn(input: { readonly text: string }): Promise<void> {
+    if (!this.#steered) throw new Error("the scripted agent cannot steer");
+    if (!this.#turn) throw new Error("no turn is running");
+    this.#steered.push(input.text);
   }
 
   async interruptTurn(): Promise<void> {

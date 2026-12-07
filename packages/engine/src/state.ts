@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
+import { queueTurn, refreshTask, TURN_PROJECTORS, turnView } from "./turns/state.ts";
 import type { Message, Projector, StateView, StoredEvent, Task } from "./types.ts";
 
 type Row = Record<string, unknown>;
@@ -9,6 +10,8 @@ const toTask = (row: Row): Task => ({
   botId: String(row.bot_id),
   title: String(row.title),
   status: String(row.status),
+  waitingFor: row.waiting_for === null ? null : String(row.waiting_for),
+  agentSessionId: row.agent_session_id === null ? null : String(row.agent_session_id),
   createdAt: Number(row.created_at),
   updatedAt: Number(row.updated_at),
   lastSequence: Number(row.last_sequence),
@@ -20,6 +23,7 @@ const toMessage = (row: Row): Message => ({
   role: String(row.role),
   text: String(row.text),
   status: String(row.status),
+  turnId: row.turn_id === null ? null : String(row.turn_id),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
 });
@@ -37,6 +41,11 @@ export function stateView(db: DatabaseSync): StateView {
         .all(taskId)
         .map(toMessage);
     },
+    message(id) {
+      const row = db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
+      return row === undefined ? undefined : toMessage(row);
+    },
+    ...turnView(db),
     ...botView(db),
   };
 }
@@ -64,7 +73,7 @@ export const PROJECTORS: Record<string, Projector> = {
   "task.created"(db, event) {
     db.prepare(
       `INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
-       VALUES (?, ?, ?, 'open', ?, ?, ?)`,
+       VALUES (?, ?, ?, 'idle', ?, ?, ?)`,
     ).run(
       event.taskId,
       text(event, "botId"),
@@ -76,17 +85,24 @@ export const PROJECTORS: Record<string, Projector> = {
   },
   "message.sent"(db, event) {
     db.prepare(
-      `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
-       VALUES (?, ?, ?, ?, 'sent', ?, ?)`,
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
       text(event, "role"),
       text(event, "text"),
+      typeof event.payload.status === "string" ? event.payload.status : "sent",
+      typeof event.payload.turnId === "string" ? event.payload.turnId : null,
       event.occurredAt,
       Number(event.payload.ordinal),
     );
     touchTask(db, event);
+    const { startsTurn } = event.payload;
+    if (typeof startsTurn !== "string") return;
+    queueTurn(db, event, startsTurn, text(event, "messageId"));
+    refreshTask(db, event);
   },
+  ...TURN_PROJECTORS,
   ...BOT_PROJECTORS,
 };

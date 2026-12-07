@@ -70,6 +70,57 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: 3,
     sql: `
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN
+          ('usage-limit', 'not-signed-in', 'process-ended', 'engine-restarted', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER
+      );
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+      CREATE TABLE items (
+        turn_id TEXT NOT NULL REFERENCES turns (id),
+        id TEXT NOT NULL,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed', 'interrupted')),
+        title TEXT NOT NULL,
+        detail_json TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        PRIMARY KEY (turn_id, id)
+      );
+      CREATE INDEX items_by_task ON items (task_id);
+      CREATE TABLE requests (
+        turn_id TEXT NOT NULL REFERENCES turns (id),
+        id TEXT NOT NULL,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        kind TEXT NOT NULL CHECK (kind IN ('question', 'approval')),
+        prompt TEXT NOT NULL,
+        options_json TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('open', 'answered', 'skipped', 'closed')),
+        answer_json TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (turn_id, id)
+      );
+      CREATE INDEX requests_by_task ON requests (task_id, status);
+      ALTER TABLE messages ADD COLUMN turn_id TEXT;
+      ALTER TABLE tasks ADD COLUMN waiting_for TEXT;
+      ALTER TABLE tasks ADD COLUMN agent_session_id TEXT;
+      UPDATE tasks SET status = 'idle' WHERE status = 'open';
+    `,
+  },
+  {
+    version: 4,
+    sql: `
       CREATE TABLE bots (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,

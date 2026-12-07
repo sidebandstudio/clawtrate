@@ -1,4 +1,5 @@
 import { BOT_DECIDERS } from "./bots/record.ts";
+import { TURN_DECIDERS } from "./turns/commands.ts";
 import type { Command, Decider } from "./types.ts";
 
 const text = (command: Command, key: string): string | undefined => {
@@ -17,26 +18,17 @@ export const DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "task.created", taskId, payload: { botId, title } }], effects: [] };
   },
 
+  ...TURN_DECIDERS,
+
+  /** A message reaches only a ready bot's task. */
   "message.send"(state, command, newId) {
     const taskId = text(command, "taskId");
-    const body = text(command, "text");
-    if (taskId === undefined || state.task(taskId) === undefined) {
-      return { refused: "That task does not exist." };
+    const task = taskId === undefined ? undefined : state.task(taskId);
+    if (task !== undefined && state.bot(task.botId)?.status !== "ready") {
+      return { refused: "That bot is not ready." };
     }
-    if (body === undefined) return { refused: "A message needs text." };
-    const messageId = newId();
-    const ordinal = (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1;
-    return {
-      events: [
-        {
-          kind: "message.sent",
-          taskId,
-          payload: { messageId, role: "person", text: body, ordinal },
-        },
-      ],
-      // A turn runs inside the agent process, so it cannot outlive it.
-      effects: [{ kind: "turn.start", taskId, payload: { messageId }, diesWithAgent: true }],
-    };
+    return (TURN_DECIDERS["message.send"] as Decider)(state, command, newId);
   },
+
   ...BOT_DECIDERS,
 };

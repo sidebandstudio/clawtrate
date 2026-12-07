@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { BotRow, BotView } from "./bots/record.ts";
+import type { BotView, ShellBot } from "./bots/record.ts";
 
 export type Payload = Record<string, unknown>;
 
@@ -66,7 +66,12 @@ export interface Task {
   id: string;
   botId: string;
   title: string;
+  /** As a person sees it: idle, queued, running, waiting, done, failed or stopped. */
   status: string;
+  /** While waiting: what for, a question or an approval. */
+  waitingFor: string | null;
+  /** The agent's own id of the conversation, so the next turn resumes it. */
+  agentSessionId: string | null;
   createdAt: number;
   updatedAt: number;
   lastSequence: number;
@@ -75,17 +80,75 @@ export interface Task {
 export interface Message {
   id: string;
   taskId: string;
+  /** person, bot or system. */
   role: string;
   text: string;
+  /** A person's: sent, or steered (given to the running turn). A bot's: streaming or whole. */
   status: string;
+  /** A bot's reply's turn, or the running turn a person's message steered. */
+  turnId: string | null;
   createdAt: number;
   ordinal: number;
+}
+
+export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
+export type FailureKind =
+  "usage-limit" | "not-signed-in" | "process-ended" | "engine-restarted" | "other";
+
+export interface Turn {
+  id: string;
+  taskId: string;
+  /** The message that started it. */
+  messageId: string;
+  status: TurnStatus;
+  canSteer: boolean;
+  stopRequested: boolean;
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  failureKind: FailureKind | null;
+  failureMessage: string | null;
+  /** When a usage limit resets, in milliseconds since the epoch. */
+  resetsAt: number | null;
+}
+
+export interface WorkItem {
+  id: string;
+  turnId: string;
+  taskId: string;
+  kind: string;
+  /** running, completed, failed, or interrupted when its turn ended first. */
+  status: string;
+  title: string;
+  detail: unknown;
+  ordinal: number;
+}
+
+export interface AgentRequest {
+  id: string;
+  turnId: string;
+  taskId: string;
+  kind: "question" | "approval";
+  prompt: string;
+  options: { id: string; label: string }[];
+  /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
+  status: string;
+  answer: unknown;
+  createdAt: number;
 }
 
 /** What a decider may read. */
 export interface StateView extends BotView {
   task(id: string): Task | undefined;
   messages(taskId: string): Message[];
+  message(id: string): Message | undefined;
+  turn(id: string): Turn | undefined;
+  /** The task's running turn, if it has one. */
+  runningTurn(taskId: string): Turn | undefined;
+  turnOfMessage(messageId: string): Turn | undefined;
+  request(turnId: string, id: string): AgentRequest | undefined;
+  /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
+  unfinishedTurns(): Turn[];
 }
 
 export type Decision =
@@ -110,6 +173,9 @@ export interface Snapshot {
   sequence: number;
   task: Task | undefined;
   messages: Message[];
+  turns: Turn[];
+  items: WorkItem[];
+  requests: AgentRequest[];
 }
 
 /** The small state a client keeps whole: the tasks, newest first, without their messages, and the bots. */
@@ -117,7 +183,7 @@ export interface Shell {
   /** The last event sequence this state reflects. */
   sequence: number;
   tasks: Task[];
-  bots: BotRow[];
+  bots: ShellBot[];
 }
 
 export interface FollowCursor {

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { readMeta, writeMeta } from "./schema.ts";
 import { stateView } from "./state.ts";
+import { itemsOf, requestsOf, turnsOf } from "./turns/state.ts";
 import type { FollowCursor, FollowResult, Snapshot, StoredEvent } from "./types.ts";
 
 /** A follower this far behind gets a snapshot instead of the events. */
@@ -50,7 +51,14 @@ export function eventsAfter(
 
 export function snapshot(db: DatabaseSync, taskId: string): Snapshot {
   const view = stateView(db);
-  return { sequence: headSequence(db), task: view.task(taskId), messages: view.messages(taskId) };
+  return {
+    sequence: headSequence(db),
+    task: view.task(taskId),
+    messages: view.messages(taskId),
+    turns: turnsOf(db, taskId),
+    items: itemsOf(db, taskId),
+    requests: requestsOf(db, taskId),
+  };
 }
 
 /** The events since the cursor when they are few and still kept, else a snapshot. */

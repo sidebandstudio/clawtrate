@@ -1,0 +1,185 @@
+// The SDK's messages within a turn, as events: text as it streams and when it is whole, and tool
+// uses with their results as work items. A message event's id is the model's message id and the
+// text block's place in it, which the streamed pieces and the whole message share.
+
+import type {
+  SDKMessage,
+  SDKRateLimitInfo,
+  SDKResultMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import type { AgentEvent, TurnFailure, WorkItemEvent, WorkItemKind } from "../adapter.ts";
+import type { Secrets } from "../codex/scrub.ts";
+
+/** The tool whose call is a question to the person; it is shown as a request, not a work item. */
+export const ASK_TOOL = "AskUserQuestion";
+
+export class Translator {
+  readonly #secrets: Secrets;
+  /** The model's message being streamed now. */
+  #streaming: string | null = null;
+  readonly #streamed = new Map<string, string>();
+  /** What has shown of each streaming text so far. */
+  readonly #shown = new Map<string, string>();
+  /** Content blocks of each model message seen whole so far. */
+  readonly #blocks = new Map<string, number>();
+  readonly #tools = new Map<string, WorkItemEvent>();
+  /** The error kind of the last failed request to the model, as Claude Code reported it. */
+  lastError: string | undefined;
+
+  constructor(secrets: Secrets) {
+    this.#secrets = secrets;
+  }
+
+  events(message: SDKMessage, turnId: string): AgentEvent[] {
+    if (message.type === "stream_event") {
+      if (message.parent_tool_use_id !== null) return [];
+      const event = message.event;
+      if (event.type === "message_start") this.#streaming = event.message.id;
+      if (event.type !== "content_block_delta" || event.delta.type !== "text_delta") return [];
+      if (this.#streaming === null) return [];
+      const id = `${this.#streaming}:${event.index}`;
+      const raw = (this.#streamed.get(id) ?? "") + event.delta.text;
+      this.#streamed.set(id, raw);
+      const text = this.#secrets.streamed(raw);
+      if (text === "" || text === this.#shown.get(id)) return [];
+      this.#shown.set(id, text);
+      return [{ type: "message", turnId, id, text, streaming: true }];
+    }
+    if (message.type === "assistant") {
+      if (message.error !== undefined) {
+        // Claude Code's own line about a failed request; the turn's ending reports it.
+        this.lastError = message.error;
+        return [];
+      }
+      const { id: messageId, content } = message.message;
+      const first = this.#blocks.get(messageId) ?? 0;
+      this.#blocks.set(messageId, first + content.length);
+      const events: AgentEvent[] = [];
+      content.forEach((block, offset) => {
+        const id = `${messageId}:${first + offset}`;
+        if (block.type === "text" && message.parent_tool_use_id === null) {
+          this.#streamed.delete(id);
+          this.#shown.delete(id);
+          events.push({ type: "message", turnId, id, text: block.text, streaming: false });
+        } else if (block.type === "thinking" || block.type === "redacted_thinking") {
+          const detail = block.type === "thinking" ? block.thinking.trim() : "";
+          const item = {
+            type: "work_item",
+            turnId,
+            id,
+            kind: "thinking",
+            title: "Thinking",
+          } as const;
+          events.push({ ...item, status: "completed", ...(detail ? { detail } : {}) });
+        } else if (block.type === "tool_use" && block.name !== ASK_TOOL) {
+          const item: WorkItemEvent = {
+            type: "work_item",
+            turnId,
+            id: block.id,
+            status: "running",
+            ...describeTool(block.name, block.input),
+          };
+          this.#tools.set(block.id, item);
+          events.push(item);
+        }
+      });
+      return events;
+    }
+    if (message.type === "user" && Array.isArray(message.message.content)) {
+      const events: AgentEvent[] = [];
+      for (const block of message.message.content) {
+        if (block.type !== "tool_result") continue;
+        const item = this.#tools.get(block.tool_use_id);
+        if (!item) continue;
+        this.#tools.delete(block.tool_use_id);
+        if (!block.is_error) events.push({ ...item, status: "completed" });
+        else events.push({ ...item, status: "failed", detail: resultText(block.content) });
+      }
+      return events;
+    }
+    return [];
+  }
+}
+
+function describeTool(
+  name: string,
+  input: unknown,
+): { kind: WorkItemKind; title: string; detail?: string } {
+  const field = (key: string) => {
+    const value = typeof input === "object" && input !== null ? Reflect.get(input, key) : null;
+    return typeof value === "string" && value !== "" ? value : undefined;
+  };
+  const titled = (kind: WorkItemKind, title: string | undefined) => ({
+    kind,
+    title: title ?? name,
+  });
+  switch (name) {
+    case "Bash":
+      return titled("command", field("command"));
+    case "Edit":
+    case "MultiEdit":
+    case "Write":
+      return titled("file_change", field("file_path"));
+    case "NotebookEdit":
+      return titled("file_change", field("notebook_path"));
+    case "Grep":
+    case "Glob":
+      return titled("search", field("pattern"));
+    case "WebSearch":
+      return titled("search", field("query"));
+    default: {
+      const detail = field("file_path") ?? field("url") ?? field("description");
+      return { kind: "tool_call", title: name, ...(detail ? { detail } : {}) };
+    }
+  }
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part: unknown) => (typeof part === "object" && part ? Reflect.get(part, "text") : null))
+    .filter((text): text is string => typeof text === "string")
+    .join("\n");
+}
+
+/** Why a turn's result failed it. */
+export function failureOf(
+  result: SDKResultMessage,
+  lastError: string | undefined,
+  limit: SDKRateLimitInfo | undefined,
+): TurnFailure {
+  const text = result.subtype === "success" ? result.result : result.errors.join("\n");
+  const message = text.trim() === "" ? {} : { message: text };
+  const status = result.subtype === "success" ? result.api_error_status : undefined;
+  if (status === 429 || lastError === "rate_limit" || limit?.status === "rejected") {
+    const resetsAt = limit?.resetsAt;
+    return {
+      kind: "usage_limit",
+      ...(resetsAt === undefined ? {} : { resetsAt: new Date(resetsAt * 1000).toISOString() }),
+      ...message,
+    };
+  }
+  if (status === 401 || lastError === "authentication_failed") {
+    return { kind: "not_signed_in", ...message };
+  }
+  return { kind: "other", ...message };
+}
+
+/**
+ * The client uuids a frame says it answers: the user messages a turn has consumed so far
+ * (`user_message_uuids`, else `user_message_uuid`), or the message a `command_lifecycle` frame
+ * says has started. Claude Code stamps a turn's first frame of each kind and its result; frames
+ * without a stamp belong to whatever the last stamp named. Older Claude Codes stamp nothing.
+ */
+export function stampOf(message: SDKMessage): string[] {
+  const frame = message as unknown as Record<string, unknown>;
+  if (frame.type === "command_lifecycle") {
+    const started = frame.state === "started" && typeof frame.command_uuid === "string";
+    return started ? [frame.command_uuid as string] : [];
+  }
+  if (frame.parent_tool_use_id) return [];
+  const listed = frame.user_message_uuids;
+  if (Array.isArray(listed)) return listed.filter((uuid) => typeof uuid === "string");
+  return typeof frame.user_message_uuid === "string" ? [frame.user_message_uuid] : [];
+}

@@ -4,6 +4,8 @@ export { EVENT_RETENTION_MS, FOLLOW_MAX_BYTES, FOLLOW_MAX_EVENTS } from "./log.t
 export { MAX_ATTEMPTS, RETRY_BASE_MS } from "./effects.ts";
 export {
   ERROR_RETRY_MS,
+  MAX_LANES,
+  MAX_TASKLESS_LANES,
   REPORT_ID_PREFIX,
   reportCommandId,
   type EffectHandler,
@@ -19,8 +21,10 @@ export {
   MAX_ANSWER_BYTES,
   MAX_BUFFERED_BYTES,
   MAX_HELLO_BYTES,
+  MAX_LIVE_BUFFERED_BYTES,
   MAX_PENDING_SOCKETS,
   MIN_SECRET_CHARS,
+  MIN_SECRET_DISTINCT_CHARS,
   type EngineServer,
   type EngineServerOptions,
   type ServerClock,
@@ -36,14 +40,32 @@ export {
   type ServerFrame,
   type StreamName,
 } from "./wire/protocol.ts";
-export { COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
-export * from "./bots/index.ts";
-export type { BotRow, BotStatus } from "./bots/record.ts";
+export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
 export {
+  createTurnRunner,
+  FRESH_CONVERSATION_LINE,
+  SESSION_IDLE_MS,
+  STREAM_WRITE_MS,
+  type BotSetup,
+  type TurnClock,
+  type TurnRunner,
+  type TurnRunnerOptions,
+} from "./turns/runner.ts";
+export { DECLINE, RESTARTED_LINE } from "./turns/commands.ts";
+export { Live, type LiveListener, type LivePiece } from "./turns/live.ts";
+export * from "./bots/index.ts";
+export {
+  JOB_MAX_BYTES,
+  type BotFailure,
+  type BotRow,
+  type BotStatus,
+  type ShellBot,
+} from "./bots/record.ts";
+export {
+  botCallers,
   botEffectHandlers,
   botReaders,
   checkBots,
   createBotResolver,
-  type BotSetup,
-  type Reader,
+  type DirectRequest,
 } from "./bots/work.ts";
