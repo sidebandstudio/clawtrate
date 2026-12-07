@@ -668,7 +668,7 @@ export function BotProfile({
                     <ClockRow
                       style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}
                     >
-                      <Title text={detailTitle} active={visible} fit={foldedBar} lines={3} />
+                      <Title text={detailTitle} active={visible} lines={3} />
                     </ClockRow>
                   )}
                 </ScreenScrollHeader>

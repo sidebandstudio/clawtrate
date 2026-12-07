@@ -42,7 +42,7 @@ import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { TaskComputer } from "../components/TaskComputer.tsx";
-import { Button, PageTitle, Txt } from "../components/ui.tsx";
+import { Button, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
@@ -166,7 +166,9 @@ function LevelTitle({ text, active }: { text: string; active: boolean }) {
   }, [active]);
   return (
     <View ref={heading} accessible accessibilityRole="header" accessibilityLabel={text}>
-      <PageTitle size={S["text-lg"]}>{text}</PageTitle>
+      <Txt size={S["text-lg"]} weight="strong">
+        {text}
+      </Txt>
     </View>
   );
 }

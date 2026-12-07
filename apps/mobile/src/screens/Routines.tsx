@@ -159,9 +159,21 @@ export function Routines({
           <BackButton label={id === null ? backToList : ROUTINES_BACK} onPress={onBack} />
         )}
         <View style={{ flex: 1 }}>
-          <PageTitle size={TOUCH.bodyText} weight="medium" testID="routines-title">
-            {id === null ? "Routines" : title}
-          </PageTitle>
+          {id === null ? (
+            <PageTitle size={TOUCH.bodyText} weight="medium" testID="routines-title">
+              Routines
+            </PageTitle>
+          ) : (
+            // A routine's name is the person's own words: it wraps at its size, never shrinks.
+            <Txt
+              accessibilityRole="header"
+              size={TOUCH.bodyText}
+              weight="medium"
+              testID="routines-title"
+            >
+              {title}
+            </Txt>
+          )}
           <Txt color="text-muted">{redact(bot.name)}</Txt>
         </View>
       </ClockRow>
