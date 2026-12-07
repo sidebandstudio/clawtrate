@@ -5,6 +5,7 @@
 import {
   MAX_BOT_JOB_CHARS,
   NEEDS_A_JOB,
+  UPGRADE_STOPPED,
   type ConnectionState,
   type HostInfo,
 } from "@clawtrate/core";
@@ -512,12 +513,7 @@ export function AdminBar({
     tone = "danger";
     body = (
       <>
-        <b>
-          {connection.status === "error"
-            ? "The request didn't go through."
-            : "Couldn't send the request."}
-        </b>{" "}
-        {upgrade.error}
+        <b>{upgrade.stopped ? UPGRADE_STOPPED : "Couldn't send the request."}</b> {upgrade.error}
       </>
     );
     action = (

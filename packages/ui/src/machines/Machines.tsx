@@ -9,6 +9,7 @@
 import {
   choiceOf,
   DEFAULTS_CHOICES,
+  UPGRADE_STOPPED,
   type ApprovalsFile,
   type Bot,
   type ConnectionState,
@@ -100,12 +101,7 @@ export function DeviceBar({ connection, info }: { connection: ConnectionState; i
         </>
       ) : (
         <>
-          <b>
-            {connection.status === "error"
-              ? "The request didn't go through."
-              : "Couldn't send the request."}
-          </b>{" "}
-          {upgrade.error}
+          <b>{upgrade.stopped ? UPGRADE_STOPPED : "Couldn't send the request."}</b> {upgrade.error}
         </>
       );
     action = (

@@ -200,6 +200,7 @@ describe("the admin and device bars of a full pairing", () => {
         approveCommand: null,
         approveNote: null,
         error: "Pair this device again.",
+        stopped: true,
       },
     });
     const rendered = [
@@ -226,7 +227,7 @@ describe("the admin and device bars of a full pairing", () => {
       ),
     );
     for (const html of rendered) {
-      expect(html).toContain("The request didn&#x27;t go through.");
+      expect(html).toContain("The connection stopped before an answer came.");
       expect(html).toContain("Pair this device again.");
       expect(html).not.toContain("Waiting for the gateway");
       expect(html).not.toContain("Couldn&#x27;t send the request.");

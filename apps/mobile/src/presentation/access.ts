@@ -11,6 +11,7 @@ import {
   protectedGatewayUrl,
   QUESTIONS_SCOPE,
   scopeSatisfied,
+  UPGRADE_STOPPED,
   WRITE_SCOPE,
   type ConnectionState,
 } from "@clawtrate/core";
@@ -222,27 +223,24 @@ function wordsFor(
         action: ACCESS_WORDS.again,
       };
     case "failed":
+      // Asking again waits for a connection; the stop's own notice offers that.
+      if (connection.upgrade.stopped)
+        return {
+          lead: UPGRADE_STOPPED,
+          rest: connection.upgrade.error ? ` ${connection.upgrade.error}` : "",
+          action: null,
+        };
       if (need === "admin")
         return {
-          lead:
-            connection.status === "error"
-              ? "The request didn't go through."
-              : "Couldn't send the request.",
+          lead: "Couldn't send the request.",
           rest: connection.upgrade.error ? ` ${connection.upgrade.error}` : "",
-          action: connection.status === "error" ? null : ACCESS_WORDS.tryAgain,
+          action: ACCESS_WORDS.tryAgain,
         };
       // Fixed words: the gateway's own can carry what this line must not show.
       return {
         lead: "The request didn't go through.",
-        rest:
-          connection.status === "error"
-            ? // Only the gateway's refusal of the token says so: a reopened connection is unpaired until its hello.
-              connection.error?.code === "AUTH_TOKEN_MISMATCH" ||
-              connection.error?.code === "AUTH_DEVICE_TOKEN_MISMATCH"
-              ? " Pair this device again."
-              : " The connection stopped."
-            : " This device can still read.",
-        action: connection.status === "error" ? null : ACCESS_WORDS.tryAgain,
+        rest: " This device can still read.",
+        action: ACCESS_WORDS.tryAgain,
       };
     case "granted-less":
       if (need === "admin")

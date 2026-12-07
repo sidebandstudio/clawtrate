@@ -19,6 +19,7 @@ import {
   type ClawtrateState,
   INTERACTIVE_SCOPES,
   READ_SCOPES,
+  UPGRADE_STOPPED,
   type ConnectionState,
   type ScopeUpgradeStatus,
   type Task,
@@ -389,19 +390,29 @@ describe("the access line's states", () => {
 
   it("says a failure in fixed words, not the gateway's, and the approve command only while waiting", () => {
     expect(accessWords(at("error"))?.rest).toBe(" This device can still read.");
-    const refused = { code: "AUTH_DEVICE_TOKEN_MISMATCH", message: "token mismatch", hint: null };
-    expect(accessWords(at("error", { status: "error", paired: false, error: refused }))).toEqual({
-      lead: "The request didn't go through.",
-      rest: " Pair this device again.",
+    // Ended by the connection's stop: fixed words, never the stop's reason. Admin's line is the
+    // same; its test below reaches it through a client.
+    const stopped = (error: string | null) => ({
+      ...at("error").upgrade,
+      requestId: null,
+      approveCommand: null,
+      error,
+      stopped: true,
+    });
+    expect(
+      accessWords(
+        at("error", {
+          status: "error",
+          paired: false,
+          upgrade: stopped("Pair this device again."),
+        }),
+      ),
+    ).toEqual({ lead: UPGRADE_STOPPED, rest: " Pair this device again.", action: null });
+    expect(accessWords(at("error", { status: "error", upgrade: stopped(null) }))).toEqual({
+      lead: UPGRADE_STOPPED,
+      rest: "",
       action: null,
     });
-    // A reopened connection is not paired until its hello, with the rotated token still saved.
-    for (const paired of [true, false])
-      expect(accessWords(at("error", { status: "error", paired }))).toEqual({
-        lead: "The request didn't go through.",
-        rest: " The connection stopped.",
-        action: null,
-      });
     expect(shownCommand(at("pending"), (text) => text)).toBe(
       "openclaw devices approve up-1234567890",
     );
@@ -588,7 +599,7 @@ describe("admin on request", () => {
 
     expect(phoneAccess(client.state.connection, "admin")).toBe("failed");
     expect(accessWords(client.state.connection, undefined, "admin")).toEqual({
-      lead: "The request didn't go through.",
+      lead: UPGRADE_STOPPED,
       rest: " Pair this device again.",
       action: null,
     });

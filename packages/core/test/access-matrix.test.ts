@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { ClawtrateClient } from "../src/client.ts";
+import { initialScopeUpgrade } from "../src/types.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES, READ_SCOPES } from "../src/scopes.ts";
 import { agentEvent, FAST, KEY, openTask, questionRecord, URL_A } from "./client-harness.ts";
 import {
@@ -224,7 +225,7 @@ describe("a capped grant, then an action needing what it left out", () => {
 });
 
 describe("an upgrade waiting when the connection stops for good", () => {
-  it("ends waiting when the socket drops after approval and the reconnect gets AUTH_DEVICE_TOKEN_MISMATCH", async () => {
+  it("ends a pending request when the socket drops and the reconnect gets AUTH_DEVICE_TOKEN_MISMATCH; the next connection starts without it", async () => {
     const gateway = gatewayWithWork();
     const wait = deferred<unknown>();
     let activeToken = "device-token";
@@ -261,8 +262,18 @@ describe("an upgrade waiting when the connection stops for good", () => {
         approveCommand: null,
         approveNote: null,
         error: "Pair this device again.",
+        stopped: true,
       },
     });
+
+    // Paired again on the same gateway: the stop's words go as the new connection starts.
+    gateway.connectReply = (params) => {
+      const { scopes } = params as ConnectParams;
+      return { ok: true, payload: helloOk(scopes, activeToken) };
+    };
+    await client.retryNow();
+    await until(() => client.state.connection.status === "connected");
+    expect(client.state.connection.upgrade).toEqual(initialScopeUpgrade);
     client.stop();
   });
 
@@ -302,8 +313,37 @@ describe("an upgrade waiting when the connection stops for good", () => {
       requestId: null,
       approveCommand: null,
       approveNote: null,
-      error: "socket blocked",
+      error: null,
+      stopped: true,
     });
+    // A Retry starts a new connection, and the stopped request goes with that stop.
+    failSockets = false;
+    await client.retryNow();
+    await until(() => client.state.connection.status === "connected");
+    expect(client.state.connection.upgrade).toEqual(initialScopeUpgrade);
+    client.stop();
+  });
+
+  it("keeps an approval it received when the reconnect that follows it is refused", async () => {
+    const gateway = gatewayWithWork();
+    const wait = deferred<unknown>();
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-3" });
+    gateway.handlers["device.scopes.waitUpgrade"] = () => wait.promise;
+    const { client } = await openTask({ gateway, held: READ_SCOPES });
+    await client.requestAccess();
+    await until(() => client.state.connection.upgrade.status === "pending");
+
+    // The grant arrives and its token is saved; the reconnect with it is then refused for good.
+    gateway.connectReply = () => revoked;
+    wait.resolve({
+      status: "approved",
+      requestId: "up-3",
+      deviceToken: "rotated",
+      scopes: [...INTERACTIVE_SCOPES],
+    });
+    await until(() => client.state.connection.status === "error");
+    expect(client.state.connection.upgrade).toMatchObject({ status: "approved", error: null });
+    expect(client.state.connection.upgrade.stopped).not.toBe(true);
     client.stop();
   });
 });

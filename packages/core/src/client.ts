@@ -5262,26 +5262,23 @@ export class ClawtrateClient {
     return this.loads.get(key)?.done ?? Promise.resolve();
   }
 
-  private upgradeInFlight(): boolean {
-    const { status } = this.state.connection.upgrade;
-    return (
-      status === "requesting" ||
-      status === "pending" ||
-      (status === "approved" && this.quietReconnect)
-    );
-  }
-
-  /** End an in-flight access upgrade when the connection stops for good. */
-  private stoppedUpgrade(reason: string): Partial<ConnectionState> {
-    if (!this.upgradeInFlight()) return {};
+  /**
+   * End a request still waiting when the connection stops for good: no answer can reach it now.
+   * An approval already received stays: its token is saved, and the next connection uses it.
+   */
+  private stoppedUpgrade(refused: boolean): Partial<ConnectionState> {
+    const { upgrade } = this.state.connection;
+    if (upgrade.status !== "requesting" && upgrade.status !== "pending") return {};
     return {
       upgrade: {
-        ...this.state.connection.upgrade,
+        ...upgrade,
         status: "error",
         requestId: null,
         approveCommand: null,
         approveNote: null,
-        error: reason,
+        // Fixed words, as on every screen: the stop's own reason is the connection's to show.
+        error: refused ? "Pair this device again." : null,
+        stopped: true,
       },
     };
   }
@@ -13652,6 +13649,8 @@ export class ClawtrateClient {
     keepPendingAnswer?: boolean;
     newTarget?: boolean;
   }): Promise<void> {
+    // A request the last stop ended goes with that stop (#2006): its words aren't this attempt's.
+    if (this.state.connection.upgrade.stopped) this.setConnection({ upgrade: initialScopeUpgrade });
     this.close({ keepPendingAnswer: options?.keepPendingAnswer === true });
     if (options?.newTarget) {
       // A subscriber told of the new target may stop the client: then this open ends here.
@@ -14625,22 +14624,21 @@ export class ClawtrateClient {
       },
       onReconnectStopped: (error) => {
         if (generation !== this.generation) return;
-        const message = gatewayWords(error.message, this.secrets()) ?? "The connection stopped.";
         this.rejectAccessWaiters(new Error(`The connection stopped: ${error.message}`));
         if (this.state.connection.status !== "error") {
           this.setConnection({
             status: "error",
             retryAt: null,
-            ...this.stoppedUpgrade(message),
+            ...this.stoppedUpgrade(false),
             error: {
               code: "STOPPED",
-              message,
+              message: gatewayWords(error.message, this.secrets()) ?? "The connection stopped.",
               hint: null,
             },
           });
         } else {
-          const stopped = this.stoppedUpgrade(message);
-          if (stopped.upgrade) this.setUpgrade(stopped.upgrade);
+          const stopped = this.stoppedUpgrade(false);
+          if (stopped.upgrade) this.setConnection(stopped);
         }
       },
       onConnectError: (error) => {
@@ -14959,13 +14957,12 @@ export class ClawtrateClient {
     const pause = setup || shouldPauseGatewayReconnect({ details: error.details });
     // Nothing retries after a pause, so no restart is waited for.
     if (pause) clearTimeout(this.restartTimer);
-    const upgradeReason = refused ? "Pair this device again." : "The connection stopped.";
     this.setConnection({
       status: pause ? "error" : this.everConnected ? "reconnecting" : "connecting",
       pairing: null,
       error: { code, message, hint },
       ...(refused ? { paired: false } : {}),
-      ...(pause ? { restart: null, ...this.stoppedUpgrade(upgradeReason) } : {}),
+      ...(pause ? { restart: null, ...this.stoppedUpgrade(refused) } : {}),
     });
     // The gateway stopped accepting this device: work waiting for access will not get it on this connection.
     if (pause) {
