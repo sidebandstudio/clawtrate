@@ -1,5 +1,7 @@
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
+  ERROR_RETRY_MS,
   MAX_ATTEMPTS,
   reportCommandId,
   type Decider,
@@ -27,6 +29,47 @@ const remember: Decider = (_state, command) => ({
 });
 
 const withTask = (record: EngineRecord) => taskIdOf(createTask(record));
+
+const raw = (path: string, sql: string) => {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(sql);
+  } finally {
+    db.close();
+  }
+};
+
+/** A trigger that makes the database refuse to set an effect's status to `status`. */
+const refuseStatus = (path: string, status: string) =>
+  raw(
+    path,
+    `CREATE TRIGGER refuse_${status} BEFORE UPDATE OF status ON effects
+     WHEN NEW.status = '${status}' BEGIN SELECT RAISE(ABORT, 'disk said no'); END;`,
+  );
+
+/** A `wait` the test lets go of: `asked` resolves with the delay asked for. */
+function heldWait() {
+  let asked!: (ms: number) => void;
+  let release!: () => void;
+  const askedFor = new Promise<number>((resolve) => (asked = resolve));
+  return {
+    askedFor,
+    release: () => release(),
+    wait: (ms: number) => {
+      asked(ms);
+      return new Promise<void>((resolve) => (release = resolve));
+    },
+  };
+}
+
+const effectRows = (path: string) => {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return db.prepare("SELECT kind, status, attempt_count, last_error FROM effects").all();
+  } finally {
+    db.close();
+  }
+};
 
 describe("effects", () => {
   it("run after their command commits and report back as a command, once", async () => {
@@ -125,6 +168,155 @@ describe("effects", () => {
     await worker.drain();
     expect(attempts).toEqual([1, 2, 3].slice(0, MAX_ATTEMPTS));
     expect(waits).toEqual([1000, 2000]);
+    await worker.stop();
+  });
+
+  it("marks failed, at a restart, an effect the process ended during each of its attempts", async () => {
+    const path = recordPath();
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      const record = testRecord(path, { deciders: { "note.remember": remember } });
+      let held!: () => void;
+      const holding = new Promise<void>((resolve) => (held = resolve));
+      record.startWorker({ handlers: { "note.save": () => (held(), new Promise(() => {})) } });
+      record.commit({ id: "note-1", kind: "note.remember", payload: {}, at: 3000 });
+      await holding;
+      record.close();
+    }
+    const ran: string[] = [];
+    const after = testRecord(path, { deciders: { "note.remember": remember } });
+    const worker = after.startWorker({
+      handlers: { "note.save": async () => void ran.push("note") },
+    });
+    await worker.drain();
+    expect(ran).toEqual([]);
+    expect(effectRows(path)).toMatchObject([{ status: "failed", attempt_count: MAX_ATTEMPTS }]);
+    await worker.stop();
+  });
+
+  it("keeps a database error from a closed record as the worker's last error", async () => {
+    const record = testRecord();
+    const taskId = withTask(record);
+    let claimed!: () => void;
+    let finish!: () => void;
+    const started = new Promise<void>((resolve) => (claimed = resolve));
+    const worker = record.startWorker({
+      handlers: {
+        "turn.start": () => {
+          claimed();
+          return new Promise((resolve) => (finish = () => resolve(undefined)));
+        },
+      },
+    });
+    sendMessage(record, taskId, "send-1");
+    await started;
+    record.close();
+    finish();
+    await worker.stop();
+    expect(String(worker.lastError)).toMatch(/not open/);
+  });
+
+  it("marks failed, and never runs again, an effect whose report is refused or throws", async () => {
+    const path = recordPath();
+    const record = testRecord(path, {
+      deciders: { "turn.refuse": () => ({ refused: "Not now." }) },
+    });
+    const taskId = withTask(record);
+    const reports = ["turn.unknown", "turn.refuse"];
+    let calls = 0;
+    const worker = record.startWorker({
+      handlers: {
+        "turn.start": async () => ({ kind: reports[calls++] ?? "", payload: { taskId } }),
+      },
+    });
+    sendMessage(record, taskId, "send-1");
+    sendMessage(record, taskId, "send-2");
+    await worker.drain();
+    expect(calls).toBe(2);
+    expect(effectRows(path)).toEqual([
+      expect.objectContaining({
+        status: "failed",
+        attempt_count: 1,
+        last_error: "The report failed: No decider for turn.unknown",
+      }),
+      expect.objectContaining({
+        status: "failed",
+        attempt_count: 1,
+        last_error: "The report was refused: Not now.",
+      }),
+    ]);
+    await worker.stop();
+  });
+
+  it("keeps the real error of an earlier attempt when it marks an effect failed at a restart", async () => {
+    const path = recordPath();
+    let clock = 3000;
+    const before = testRecord(path, { deciders: { "note.remember": remember } });
+    let third!: () => void;
+    const onThird = new Promise<void>((resolve) => (third = resolve));
+    before.startWorker({
+      now: () => clock,
+      wait: async (ms) => void (clock += ms),
+      handlers: {
+        "note.save": async (effect) => {
+          if (effect.attemptCount < MAX_ATTEMPTS) throw new Error("no answer");
+          third();
+          return new Promise(() => {});
+        },
+      },
+    });
+    before.commit({ id: "note-1", kind: "note.remember", payload: {}, at: 3000 });
+    await onThird;
+    before.close();
+
+    const after = testRecord(path, { deciders: { "note.remember": remember } });
+    const worker = after.startWorker({ handlers: {} });
+    await worker.drain();
+    expect(effectRows(path)).toMatchObject([{ status: "failed", last_error: "no answer" }]);
+    await worker.stop();
+  });
+
+  it("tries again after a database error, with nothing new queued", async () => {
+    const path = recordPath();
+    const record = testRecord(path, { deciders: { "note.remember": remember } });
+    record.commit({ id: "note-1", kind: "note.remember", payload: {}, at: 3000 });
+    refuseStatus(path, "running");
+    let ran!: () => void;
+    const hasRun = new Promise<void>((resolve) => (ran = resolve));
+    const held = heldWait();
+    const worker = record.startWorker({
+      wait: held.wait,
+      handlers: { "note.save": async () => void ran() },
+    });
+    expect(await held.askedFor).toBe(ERROR_RETRY_MS);
+    expect(String(worker.lastError)).toContain("disk said no");
+    raw(path, "DROP TRIGGER refuse_running");
+    held.release();
+    await hasRun;
+    await worker.stop();
+  });
+
+  it("writes a failed mark the database refused later, and never runs the handler again", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = withTask(record);
+    refuseStatus(path, "failed");
+    let calls = 0;
+    const held = heldWait();
+    const worker = record.startWorker({
+      wait: held.wait,
+      handlers: {
+        "turn.start": async () => (calls++, { kind: "turn.unknown", payload: { taskId } }),
+      },
+    });
+    sendMessage(record, taskId, "send-1");
+    expect(await held.askedFor).toBe(ERROR_RETRY_MS);
+    raw(path, "DROP TRIGGER refuse_failed");
+    held.release();
+    await worker.drain();
+    expect(calls).toBe(1);
+    expect(effectRows(path)).toMatchObject([
+      { status: "failed", last_error: "The report failed: No decider for turn.unknown" },
+    ]);
     await worker.stop();
   });
 });

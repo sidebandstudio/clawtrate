@@ -57,6 +57,8 @@ export interface Receipt {
   resultSequence: number;
   status: "accepted" | "refused";
   error: string | null;
+  /** The ids the command's decider made, in order (a new task's id, a message's); empty when refused. */
+  made: string[];
 }
 
 export interface Task {
@@ -105,6 +107,13 @@ export interface Snapshot {
   sequence: number;
   task: Task | undefined;
   messages: Message[];
+}
+
+/** The small state a client keeps whole: for now the tasks, newest first, without their messages. */
+export interface Shell {
+  /** The last event sequence this state reflects. */
+  sequence: number;
+  tasks: Task[];
 }
 
 export interface FollowCursor {
