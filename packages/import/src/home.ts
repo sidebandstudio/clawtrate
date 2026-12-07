@@ -15,7 +15,6 @@ import type {
   LeftReason,
   OpenClawBot,
   OpenClawHome,
-  OpenClawSchedule,
   OpenClawSummary,
   Skipped,
 } from "./types.ts";
@@ -65,26 +64,27 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
     skipped.push({ what: "database", where: join(dir, STATE_DB), why: read.why });
   }
   const schedules = "why" in read ? [] : read;
-  return {
+  const home = {
     dir,
     id: homeId,
     ...(config?.version === undefined ? {} : { version: config.version }),
     bots,
     schedules,
+    ...(defaultId === undefined ? {} : { defaultBot: defaultId }),
     skipped,
-    summary: summarize(bots, schedules, skipped, defaultId),
   };
+  return { ...home, summary: summarize(home) };
 }
 
-/** The counts a screen shows; a schedule with no bot of its own is the default bot's, as in OpenClaw. */
-function summarize(
-  bots: OpenClawBot[],
-  schedules: OpenClawSchedule[],
-  skipped: Skipped[],
-  defaultId: string | undefined,
-): OpenClawSummary {
+/**
+ * The counts a screen shows, from `home` as it now stands: call it again after reading messages
+ * to count what was found then. A schedule naming no bot is the default bot's, as in OpenClaw.
+ */
+export function summarize(home: Omit<OpenClawHome, "summary">): OpenClawSummary {
+  const { bots, schedules, skipped, defaultBot } = home;
+  const ownerOf = (agent: string | undefined) => agent ?? defaultBot;
   const each = bots.map((bot) => {
-    const owns = (agent: string | undefined) => (agent ?? defaultId) === bot.id;
+    const owns = (agent: string | undefined) => ownerOf(agent) === bot.id;
     const left: Record<LeftReason, number> = {
       archivedMessages: 0,
       unreadableChats: 0,
@@ -109,7 +109,18 @@ function summarize(
   const skippedBots = skipped.filter(
     (entry) => entry.what === "bot" || entry.what === "bot workspace",
   ).length;
-  return { bots: { found: bots.length, skipped: skippedBots }, each };
+  const found = new Set(bots.map((bot) => bot.id));
+  const noBot = (agent: string | undefined) => !found.has(ownerOf(agent) ?? "");
+  return {
+    bots: { found: bots.length, skipped: skippedBots },
+    each,
+    noBot: {
+      schedules: schedules.filter((schedule) => noBot(schedule.agentId)).length,
+      scheduleKinds: skipped
+        .filter((entry) => entry.left === "scheduleKinds" && noBot(entry.bot))
+        .reduce((total, entry) => total + (entry.count ?? 1), 0),
+    },
+  };
 }
 
 function readBots(
@@ -197,7 +208,7 @@ function readBot(
   const owner = { home: context.homeId, agent: id };
   const files = readWorkspaceFiles(workspace.path, skipped, workspace.outside);
   // Chat keys and window ids in the database: a file chat among them is not read twice.
-  const ids = new Set<string>();
+  const ids = { keys: new Set<string>(), windows: new Set<string>() };
   const chats = readChats(dir, agentDb(id), owner, skipped, ids);
   chats.push(...readFileChats(dir, owner, ids, skipped));
   context.skipped.push(...skipped.map((entry) => (entry.left ? { ...entry, bot: id } : entry)));

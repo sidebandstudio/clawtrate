@@ -19,6 +19,11 @@ export const WHY = {
   unreadable: "could not be read",
   failedCheck: "does not match its hash",
   inDatabase: "already in the database",
+  hardLink: "a file with more than one name",
+  tooLarge: "over the reader's size limit",
+  tooLong: "a line over the reader's length limit",
+  tooMany: "over the reader's limit of events in one chat",
+  badName: "a name OpenClaw does not allow",
 } as const;
 
 export type Found = { path: string; stat: Stats } | { why: string };

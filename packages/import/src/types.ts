@@ -31,10 +31,17 @@ export type OpenClawBotSummary = {
   left: Record<LeftReason, number>;
 };
 
-/** Counts for a screen, as found when the home was read; the words are the app's. */
+/**
+ * Counts for a screen; the words are the app's. `home.summary` is what is known before any
+ * chat's messages are read: what is found only while reading them (an archive whose bytes match
+ * its hash but do not decompress) is added to that chat's `skipped`, and `summarize(home)`
+ * counts it then.
+ */
 export type OpenClawSummary = {
   bots: { found: number; skipped: number };
   each: OpenClawBotSummary[];
+  /** Schedules of no bot in the result: for a removed bot, or with no default bot to run them. */
+  noBot: { schedules: number; scheduleKinds: number };
 };
 
 /** Where a found item came from, stable across reads of the same home. */
@@ -133,6 +140,8 @@ export type OpenClawHome = {
   version?: string;
   bots: OpenClawBot[];
   schedules: OpenClawSchedule[];
+  /** The bot that runs a schedule naming none, when OpenClaw has one. */
+  defaultBot?: string;
   skipped: Skipped[];
   summary: OpenClawSummary;
 };

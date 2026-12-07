@@ -8,10 +8,11 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { zstdCompressSync } from "node:zlib";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -278,30 +279,57 @@ const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
 
 /**
  * Writes the cold rows of `rows` (the list given to `writeEvents`) to the window's archive beside
- * the database at `path`, as OpenClaw does: one file, or one per chunk of `chunkSize` rows. Returns
- * each file's path.
+ * the database at `path`, as OpenClaw does: one file, or one per chunk of `chunkSize` rows, with
+ * the archive's and chunks' rows. Without `navigation`, the archived rows are then taken out of
+ * `transcript_events`, as in a home Doctor has not yet backfilled. Returns each file's path.
  */
 export function writeArchive(
   db: DatabaseSync,
   path: string,
   session: string,
   rows: Row[],
-  chunkSize = Infinity,
+  { chunkSize = Infinity, navigation = true }: { chunkSize?: number; navigation?: boolean } = {},
 ): string[] {
   const cold = linked(rows).filter((row) => row.cold);
   const chunks: (typeof cold)[] = [];
   for (let start = 0; start < cold.length; start += chunkSize)
     chunks.push(cold.slice(start, start + chunkSize));
   const dir = join(dirname(dirname(path)), "sessions", "cold");
+  const raw = (chunk: typeof cold) =>
+    chunk.reduce((sum, row) => sum + Buffer.byteLength(row.json), 0) + chunk.length - 1;
   const parts = chunks.map((chunk, index) => {
     const bytes = archiveBytes(session, chunk);
     const hash = sha256(bytes);
     write(join(dir, `${hash}.jsonl.zst`), bytes);
-    return { index, hash, bytes: bytes.length, chunk };
+    return {
+      index,
+      name: `${hash}.jsonl.zst`,
+      hash,
+      firstSeq: chunk[0]?.seq ?? 0,
+      lastSeq: chunk.at(-1)?.seq ?? 0,
+      events: chunk.length,
+      raw: raw(chunk),
+      bytes: bytes.length,
+    };
   });
-  const raw = (chunk: typeof cold) => chunk.reduce((sum, row) => sum + row.json.length + 1, -1);
-  const lastSeq = cold.at(-1)?.seq ?? 0;
-  const whole = parts.length === 1 ? parts[0]?.hash : sha256(Buffer.from(JSON.stringify(parts)));
+  // OpenClaw's hashSessionColdChunks, in its field order.
+  const manifest = sha256(
+    Buffer.from(
+      JSON.stringify(
+        parts.map((part) => [
+          part.index,
+          part.name,
+          part.hash,
+          part.firstSeq,
+          part.lastSeq,
+          part.events,
+          part.raw,
+          part.bytes,
+        ]),
+      ),
+    ),
+  );
+  const whole = parts.length === 1 ? (parts[0]?.hash ?? "") : manifest;
   db.prepare(
     `INSERT INTO session_transcript_cold_archives (session_id, generation, archive_name, archive_sha256,
        event_count, raw_bytes, archive_bytes, last_seq, archived_at, storage)
@@ -309,11 +337,11 @@ export function writeArchive(
   ).run(
     session,
     `${whole}.jsonl.zst`,
-    whole ?? "",
+    whole,
     cold.length,
-    raw(cold),
+    parts.reduce((sum, part) => sum + part.raw, parts.length - 1),
     parts.reduce((sum, part) => sum + part.bytes, 0),
-    lastSeq,
+    cold.at(-1)?.seq ?? 0,
   );
   if (parts.length > 1)
     for (const part of parts)
@@ -324,15 +352,83 @@ export function writeArchive(
       ).run(
         session,
         part.index,
-        `${part.hash}.jsonl.zst`,
+        part.name,
         part.hash,
-        part.chunk[0]?.seq ?? 0,
-        part.chunk.at(-1)?.seq ?? 0,
-        part.chunk.length,
-        raw(part.chunk),
+        part.firstSeq,
+        part.lastSeq,
+        part.events,
+        part.raw,
         part.bytes,
       );
-  return parts.map((part) => join(dir, `${part.hash}.jsonl.zst`));
+  if (!navigation)
+    db.prepare(
+      "DELETE FROM transcript_events WHERE session_id = ? AND event_json IS NULL AND event_zstd IS NULL",
+    ).run(session);
+  return parts.map((part) => join(dir, part.name));
+}
+
+/** Makes a chunked archive's row match its chunk rows again, by OpenClaw's hash of the list. */
+export function rehashChunks(db: DatabaseSync, session: string): void {
+  const rows = db
+    .prepare(
+      "SELECT * FROM session_transcript_cold_archive_chunks WHERE session_id = ? ORDER BY chunk_index",
+    )
+    .all(session);
+  const manifest = sha256(
+    Buffer.from(
+      JSON.stringify(
+        rows.map((row) => [
+          row.chunk_index,
+          row.archive_name,
+          row.archive_sha256,
+          row.first_seq,
+          row.last_seq,
+          row.event_count,
+          row.raw_bytes,
+          row.archive_bytes,
+        ]),
+      ),
+    ),
+  );
+  db.prepare(
+    "UPDATE session_transcript_cold_archives SET archive_name = ?, archive_sha256 = ?, archive_bytes = ? WHERE session_id = ?",
+  ).run(
+    `${manifest}.jsonl.zst`,
+    manifest,
+    rows.reduce((sum, row) => sum + Number(row.archive_bytes), 0),
+    session,
+  );
+}
+
+/**
+ * Puts `bytes` in place of archive file `file` of window `session`, under the name, hash and size
+ * they have, with its archive's rows changed to match, as if OpenClaw had written them.
+ */
+export function replacePart(path: string, session: string, file: string, bytes: Uint8Array): string {
+  const old = basename(file);
+  const hash = sha256(bytes);
+  const name = `${hash}.jsonl.zst`;
+  rmSync(file);
+  const replaced = join(dirname(file), name);
+  write(replaced, bytes);
+  const db = new DatabaseSync(path);
+  const chunks = db
+    .prepare(
+      "SELECT * FROM session_transcript_cold_archive_chunks WHERE session_id = ? ORDER BY chunk_index",
+    )
+    .all(session);
+  if (chunks.length === 0) {
+    db.prepare(
+      "UPDATE session_transcript_cold_archives SET archive_name = ?, archive_sha256 = ?, archive_bytes = ? WHERE session_id = ?",
+    ).run(name, hash, bytes.length, session);
+  } else {
+    db.prepare(
+      "UPDATE session_transcript_cold_archive_chunks SET archive_name = ?, archive_sha256 = ?, archive_bytes = ? WHERE archive_name = ?",
+    ).run(name, hash, bytes.length, old);
+    rehashChunks(db, session);
+  }
+  db.close();
+  return replaced;
 }
 
 /** A chat `key` whose windows are written in order; the last is the current one. */

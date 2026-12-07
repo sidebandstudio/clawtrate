@@ -1,13 +1,28 @@
 // Reading a file a line at a time, as its bytes arrive, through one descriptor that never follows
 // a link; and taking a few items from a source read forward, restarting it only when asked for
 // one behind where it is.
-import { closeSync, constants, fstatSync, openSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { WHY, findInside, isFile } from "./files.ts";
+import { MAX_LINE_CHARS } from "./limits.ts";
+
+/** Thrown by a source that can't be read, with the reason. */
+export class Refused extends Error {
+  readonly why: string;
+  constructor(why: string) {
+    super(why);
+    this.why = why;
+  }
+}
+
+export const whyOf = (error: unknown) => (error instanceof Refused ? error.why : WHY.unreadable);
 
 export type OpenFile = { fd: number; path: string; size: number };
 
-/** Opens the plain file `rel` inside `root` for reading, never through a link, or says why it can't. */
+/**
+ * Opens the plain file `rel` inside `root` for reading, never through a link and never a file
+ * with a second name elsewhere, or says why it can't.
+ */
 export function openInside(root: string, rel: string): OpenFile | { why: string } {
   const found = findInside(root, rel);
   if (!isFile(found)) return { why: "why" in found ? found.why : WHY.notFile };
@@ -20,28 +35,52 @@ export function openInside(root: string, rel: string): OpenFile | { why: string 
     return { why: code === "ENOENT" ? WHY.missing : code === "ELOOP" ? WHY.link : WHY.unreadable };
   }
   const stat = fstatSync(fd);
-  if (!stat.isFile()) {
+  const why = !stat.isFile() ? WHY.notFile : stat.nlink > 1 ? WHY.hardLink : undefined;
+  if (why) {
     closeSync(fd);
-    return { why: WHY.notFile };
+    return { why };
   }
   return { fd, path: found.path, size: stat.size };
 }
 
-/** The lines of `source` as its bytes arrive; never more than one line and one chunk held. */
+/** The first bytes of an open file, at most `max`. */
+export function readStart(fd: number, max: number): Buffer {
+  const block = Buffer.alloc(max);
+  return block.subarray(0, readSync(fd, block, 0, max, 0));
+}
+
+/**
+ * The lines of `source` as its bytes arrive. Each chunk is scanned once; a line longer than
+ * `MAX_LINE_CHARS` ends the source.
+ */
 export async function* lines(source: AsyncIterable<Buffer>): AsyncGenerator<string> {
   const decoder = new StringDecoder("utf8");
-  let rest = "";
+  const pending: string[] = [];
+  let pendingLength = 0;
+  const line = (tail: string) => {
+    const whole = pending.length > 0 ? pending.join("") + tail : tail;
+    pending.length = 0;
+    pendingLength = 0;
+    if (whole.length > MAX_LINE_CHARS) throw new Refused(WHY.tooLong);
+    return whole;
+  };
+  const keep = (rest: string) => {
+    if (!rest) return;
+    pending.push(rest);
+    pendingLength += rest.length;
+    if (pendingLength > MAX_LINE_CHARS) throw new Refused(WHY.tooLong);
+  };
   for await (const chunk of source) {
-    rest += decoder.write(chunk);
+    const piece = decoder.write(chunk);
     let start = 0;
-    for (let end = rest.indexOf("\n"); end >= 0; end = rest.indexOf("\n", start)) {
-      yield rest.slice(start, end);
+    for (let end = piece.indexOf("\n"); end >= 0; end = piece.indexOf("\n", start)) {
+      yield line(piece.slice(start, end));
       start = end + 1;
     }
-    rest = rest.slice(start);
+    keep(piece.slice(start));
   }
-  rest += decoder.end();
-  if (rest) yield rest;
+  const last = line(decoder.end());
+  if (last) yield last;
 }
 
 /** Items of a source of `[position, item]` in rising positions, kept only for the positions asked for. */
