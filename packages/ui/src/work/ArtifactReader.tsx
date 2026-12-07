@@ -41,6 +41,7 @@ import {
   MoreIcon,
 } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import type { Root as MarkdownRoot } from "mdast";
 import { Markdown } from "../Markdown.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
@@ -60,6 +61,7 @@ import {
 import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
+import { parseOffThread, readMarkdownPhase } from "./markdown-preview.ts";
 import { downloadBytes } from "./download.ts";
 import { useAskAboutThis } from "./ask-about-this.tsx";
 import { AskCells } from "./cells-quote.ts";
@@ -185,6 +187,8 @@ export type ArtifactPhase =
       xlsx?: Workbook;
       /** A presentation's deck, once read (F-652). */
       pptx?: Deck;
+      /** A Markdown file's Preview, parsed off the page's thread; null: it couldn't be (#1632). */
+      markdown?: MarkdownRoot | null;
       /** Why a file with no preview has none, when it isn't just its kind. */
       why?: string;
     };
@@ -203,7 +207,7 @@ const VIEWED_BODIES = new Set<ArtifactBody>(["markdown", "html", "table", "json"
 
 /** Whether the pane offers Preview and Source for this content. */
 export const hasViews = (content: Extract<ArtifactPhase, { status: "content" }>): boolean =>
-  VIEWED_BODIES.has(content.body) && !content.sourceOnly;
+  VIEWED_BODIES.has(content.body) && !content.sourceOnly && content.markdown !== null;
 
 /** The phase a read's bytes give: the body they make, and their text when it is shown. */
 export function contentPhase(
@@ -290,7 +294,12 @@ export async function readArtifact(
         ? readXlsxPhase(phase, readXlsxOffThread, current)
         : phase.status === "content" && phase.body === "pptx"
           ? readPptxPhase(phase, readPptxOffThread, current)
-          : phase;
+          : phase.status === "content" &&
+              phase.body === "markdown" &&
+              !phase.sourceOnly &&
+              phase.preview !== null
+            ? readMarkdownPhase(phase, parseOffThread, current)
+            : phase;
   } catch (error) {
     return { status: "failed", message: error instanceof Error ? error.message : String(error) };
   }
@@ -480,7 +489,7 @@ export function ArtifactReader({
     // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
     // it is ready; the press never waits for it. Not while a comparison shows in its place.
     const html =
-      content.body === "markdown" && view === "preview" && !comparing
+      content.body === "markdown" && hasViews(content) && view === "preview" && !comparing
         ? copyForm(content.text)
         : null;
     const result = await copyText(content.text, html);
@@ -1214,10 +1223,10 @@ export function ArtifactBodyView({
       return (
         <>
           {note}
-          {phase.sourceOnly ? (
+          {phase.sourceOnly || phase.markdown === null ? (
             <>
               <p className="reader-why artifact-cut" data-testid="artifact-source-only">
-                {ARTIFACT_WORDS.markdownNesting}
+                {phase.sourceOnly ? ARTIFACT_WORDS.markdownNesting : ARTIFACT_WORDS.markdownFailed}
               </p>
               <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
             </>
@@ -1225,7 +1234,7 @@ export function ArtifactBodyView({
             // Whatever the renderer throws ends here, with the source shown.
             <MarkdownBoundary source={<CodeView text={text ?? ""} wrap={wrap} lines={lines} />}>
               <div className="reader-preview">
-                <Markdown text={text ?? ""} />
+                <Markdown text={text ?? ""} tree={phase.markdown} />
               </div>
             </MarkdownBoundary>
           ) : (

@@ -32,6 +32,7 @@
     - text: Changing it needs write access
     - switch "Bot voice" [checked] [disabled]
     - button "Check-ins 1 bot": Check-ins Bots check in on a schedule. 1 bot
+    - button "Skills": Skills Your gateway skill library, and importing SKILL.md files.
   - status
 - navigation "Bots":
   - button "Routines"
