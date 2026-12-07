@@ -24,6 +24,43 @@ export function stepKey(event: {
   return event.key === "ArrowLeft" ? "previous" : event.key === "ArrowRight" ? "next" : null;
 }
 
+/**
+ * The title pill's menu: the file's facts under its title, Show in chat, and the previous and next
+ * file with their keys; those two left out with a single file.
+ */
+export function pillMenu({
+  title,
+  facts,
+  onShowInChat,
+  steps,
+}: {
+  title: string;
+  facts: ReadonlyArray<[string, string]>;
+  onShowInChat: () => void;
+  steps: { place: ReaderPlace; onStep: (step: Step) => void } | null;
+}): MenuEntry[] {
+  return [
+    // Its facts under its title, which names it already.
+    {
+      kind: "head",
+      title,
+      lines: facts
+        .filter(([label]) => label !== "Name")
+        .map(([label, value]) => `${label}: ${value}`),
+    },
+    { kind: "item", label: "Show in chat", onSelect: onShowInChat },
+    ...(steps
+      ? (["previous", "next"] as const).map((step): MenuEntry => ({
+          kind: "item",
+          label: step === "previous" ? "Previous file" : "Next file",
+          hint: STEP_KEYS[step],
+          disabled: (step === "previous" ? steps.place.previous : steps.place.next) === null,
+          onSelect: () => steps.onStep(step),
+        }))
+      : []),
+  ];
+}
+
 export function ReadingBar({
   creature,
   bot,
@@ -57,36 +94,21 @@ export function ReadingBar({
   const pill = useRef<HTMLButtonElement>(null);
   /** The pill, while its menu is open: where the menu hangs, and the trigger it leaves to. */
   const [menu, setMenu] = useState<HTMLElement | null>(null);
-  const entries: MenuEntry[] = [
-    // Its facts under its title, which names it already.
-    {
-      kind: "head",
-      title,
-      lines: facts
-        .filter(([label]) => label !== "Name")
-        .map(([label, value]) => `${label}: ${value}`),
+  const entries = pillMenu({
+    title,
+    facts,
+    onShowInChat: () => {
+      setMenu(null);
+      onShowInChat();
     },
-    {
-      kind: "item",
-      label: "Show in chat",
-      onSelect: () => {
+    steps: steps && {
+      place: steps.place,
+      onStep: (step) => {
         setMenu(null);
-        onShowInChat();
+        steps.onStep(step);
       },
     },
-    ...(steps
-      ? (["previous", "next"] as const).map((step): MenuEntry => ({
-          kind: "item",
-          label: step === "previous" ? "Previous file" : "Next file",
-          hint: STEP_KEYS[step],
-          disabled: (step === "previous" ? steps.place.previous : steps.place.next) === null,
-          onSelect: () => {
-            setMenu(null);
-            steps.onStep(step);
-          },
-        }))
-      : []),
-  ];
+  });
   const left = slot !== null || find !== null;
   return (
     <div className="reading-bar" data-testid="reading-bar">
