@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
@@ -6,11 +7,20 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 /** A path for a new record in a folder this test owns. */
 export const recordPath = (): string => join(tempDir("engine-"), "record.sqlite");
 
-/** A record with counting ids, closed when the test ends. */
+/** A record with counting ids and a ready bot `bot-1` (put in without an event), closed when the test ends. */
 export function testRecord(path = recordPath(), options: RecordOptions = {}): EngineRecord {
   let next = 0;
   const record = openRecord(path, { newId: () => `id-${++next}`, ...options });
   onTestFinished(() => record.close());
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(
+      `INSERT OR IGNORE INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+       VALUES ('bot-1', 'Bot', 'null', 'codex', 'full', 0, 'ready')`,
+    );
+  } finally {
+    db.close();
+  }
   return record;
 }
 

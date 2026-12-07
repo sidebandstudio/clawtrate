@@ -1,11 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { connect as connectTcp } from "node:net";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   CLOSE_GRACE_MS,
   ENGINE_PROTOCOL,
   HELLO_DEADLINE_MS,
-  LOCKOUT_MS,
   MAX_BUFFERED_BYTES,
-  MAX_FAILED_HELLOS,
   MAX_PENDING_SOCKETS,
   reportCommandId,
   startEngineServer,
@@ -22,8 +21,8 @@ import {
   type Peer,
 } from "./socket.ts";
 
-const UPGRADE_HEADERS = [
-  "Host: 127.0.0.1",
+const upgradeHeaders = (host: string) => [
+  `Host: ${host}`,
   "Upgrade: websocket",
   "Connection: Upgrade",
   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
@@ -36,9 +35,33 @@ const wrongHello = (peer: Peer) =>
 describe("the engine's server, against what a peer may send", () => {
   it("answers 400 to an upgrade whose address cannot be read, and still closes", async () => {
     const server = await serve(testRecord());
-    const answer = await rawRequest(server.port, `GET //[ HTTP/1.1\r\n${UPGRADE_HEADERS}\r\n\r\n`);
+    const headers = upgradeHeaders(`127.0.0.1:${server.port}`);
+    const answer = await rawRequest(server.port, `GET //[ HTTP/1.1\r\n${headers}\r\n\r\n`);
     expect(answer).toMatch(/^HTTP\/1\.1 400 /);
     await server.close();
+  });
+
+  it("answers only to the host names it was told, before anything else", async () => {
+    // The status line of the answer to an upgrade, then the socket is dropped.
+    const upgrade = (port: number, host: string, path = "/ws") =>
+      new Promise<string>((resolve, reject) => {
+        const request = `GET ${path} HTTP/1.1\r\n${upgradeHeaders(host)}\r\n\r\n`;
+        const socket = connectTcp(port, "127.0.0.1", () => socket.write(request));
+        onTestFinished(() => socket.destroy());
+        socket.once("data", (data) => resolve(String(data).split("\r\n")[0] ?? ""));
+        socket.on("error", reject);
+      });
+    const { port } = await serve(testRecord());
+    // A page on a name that resolves to this computer sends its own name, origin and host alike.
+    for (const host of ["rebound.example:" + port, "127.0.0.1", `127.0.0.1:${port + 1}`, ""]) {
+      expect(await upgrade(port, host, "/elsewhere")).toMatch(/^HTTP\/1\.1 403 /);
+    }
+    for (const host of [`127.0.0.1:${port}`, `LOCALHOST:${port}`, `[::1]:${port}`]) {
+      expect(await upgrade(port, host)).toMatch(/^HTTP\/1\.1 101 /);
+    }
+    const told = await serve(testRecord(), { allowedHosts: ["engine.example:443"] });
+    expect(await upgrade(told.port, "engine.example:443")).toMatch(/^HTTP\/1\.1 101 /);
+    expect(await upgrade(told.port, `127.0.0.1:${told.port}`)).toMatch(/^HTTP\/1\.1 403 /);
   });
 
   it("refuses to start on a host that is not named or with a short secret", async () => {
@@ -62,16 +85,13 @@ describe("the engine's server, against what a peer may send", () => {
     await connect(port, { origin: "app://clawtrate" });
   });
 
-  it("locks out an address after repeated wrong secrets, for a while", async () => {
-    const clock = manualClock();
-    const { port } = await serve(testRecord(), { clock });
-    for (let n = 0; n < MAX_FAILED_HELLOS; n++) {
+  it("lets the right secret in at once after any number of wrong ones from the same address", async () => {
+    const { port } = await serve(testRecord());
+    for (let n = 0; n < 20; n++) {
       const peer = await connect(port);
       wrongHello(peer);
       expect(await peer.next()).toEqual({ t: "refused", reason: "credential" });
     }
-    await expect(connect(port)).rejects.toThrow("429");
-    clock.advance(LOCKOUT_MS);
     await owner(port);
   });
 
@@ -106,7 +126,7 @@ describe("the engine's server, against what a peer may send", () => {
     const record = testRecord();
     const peer = await owner((await serve(record)).port);
     const id = reportCommandId("e-1");
-    peer.send({ t: "command", id, kind: "task.create", payload: { botId: "b" } });
+    peer.send({ t: "command", id, kind: "task.create", payload: { botId: "bot-1" } });
     expect(await peer.next()).toEqual({ t: "result", id, ok: false, reason: "reserved id" });
     expect(createTask(record, id).committed).toBe(true);
   });
