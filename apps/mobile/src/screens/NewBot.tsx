@@ -33,6 +33,7 @@ import {
 } from "../../../../packages/ui/src/bots/words.ts";
 import { Access } from "../components/Access.tsx";
 import { BotJobInput } from "../components/BotJobInput.tsx";
+import { useKeyboardHeight } from "../components/ComposerMenu.tsx";
 import { Creature } from "../components/Creature.tsx";
 import {
   capturePicture,
@@ -41,14 +42,17 @@ import {
   PICKER_VARIATION,
 } from "../components/CreaturePicker.tsx";
 import { BackIcon, CheckIcon, CloseIcon } from "../components/icons.tsx";
-import { Button, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import {
   accountPlan,
   drawBotPicture,
   newBotFoot,
   newBotSetup,
+  NO_ACCOUNTS_POINTER,
   PICTURE_FAILED,
+  READ_ACCOUNTS_AGAIN,
+  READING_ACCOUNTS,
   STARTER,
   type NewBotDraft,
   type useNewBotDraft,
@@ -99,6 +103,8 @@ function NewBot({
 }) {
   const { c, scheme } = useTheme();
   const { fontScale, width, height } = useWindowDimensions();
+  const wide = width > height;
+  const keyboard = useKeyboardHeight(wide);
   const largeText = stacked(fontScale);
   const { send, client, redact } = useRuntime();
   const { accounts, bots, connection } = state;
@@ -122,7 +128,19 @@ function NewBot({
   const [granted, setGranted] = useState(false);
   const hadAdmin = useRef(connection.canAdmin);
   const connectedAt = connection.connectedAt;
-  const refresh = () => void send({ type: "refreshAccounts" }).catch(() => {});
+  const refreshing = useRef(false);
+  const [readingAccounts, setReadingAccounts] = useState(false);
+  const refresh = () => {
+    if (refreshing.current) return;
+    refreshing.current = true;
+    setReadingAccounts(true);
+    void send({ type: "refreshAccounts" })
+      .catch(() => {})
+      .finally(() => {
+        refreshing.current = false;
+        if (active.current) setReadingAccounts(false);
+      });
+  };
   useEffect(() => {
     active.current = true;
     return () => {
@@ -340,9 +358,7 @@ function NewBot({
                 <BackIcon color={c.text} />
               </RoundButton>
             )}
-            <Txt accessibilityRole="header" weight="strong" size={22} style={{ flex: 1 }}>
-              {onAccount ? "Account" : "New bot"}
-            </Txt>
+            <PageTitle style={{ flex: 1 }}>{onAccount ? "Account" : "New bot"}</PageTitle>
             {!foot.busy && (
               <RoundButton label="Close" testID="new-bot-close" onPress={close}>
                 <CloseIcon color={c.text} />
@@ -354,13 +370,15 @@ function NewBot({
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
           >
-            <View style={{ alignItems: "center" }}>
-              {onAccount ? (
-                <PictureForCapture choice={picture} size={56} svg={svg} />
-              ) : (
-                <Creature choice={picture} variation={PICKER_VARIATION} size={104} />
-              )}
-            </View>
+            {(onAccount || !wide || keyboard === 0) && (
+              <View style={{ alignItems: "center" }}>
+                {onAccount ? (
+                  <PictureForCapture choice={picture} size={56} svg={svg} />
+                ) : (
+                  <Creature choice={picture} variation={PICKER_VARIATION} size={104} />
+                )}
+              </View>
+            )}
             {onAccount ? (
               <>
                 <Txt style={{ textAlign: "center" }}>
@@ -381,7 +399,21 @@ function NewBot({
                       Loading accounts…
                     </Txt>
                   ) : shared.length === 0 ? (
-                    <Txt color="text-muted">No accounts yet</Txt>
+                    <>
+                      <View style={{ gap: 4 }}>
+                        <Txt color="text-muted">No accounts yet</Txt>
+                        <Txt size={13} color="text-muted" testID="new-bot-no-accounts-pointer">
+                          {NO_ACCOUNTS_POINTER}
+                        </Txt>
+                      </View>
+                      <Button
+                        testID="new-bot-refresh-accounts"
+                        label={readingAccounts ? READING_ACCOUNTS : READ_ACCOUNTS_AGAIN}
+                        disabled={readingAccounts || foot.busy}
+                        busy={readingAccounts}
+                        onPress={refresh}
+                      />
+                    </>
                   ) : null}
                   {accountGroups(shared, false).map((group) => (
                     <View key={group.title} style={{ gap: 4 }}>
@@ -432,35 +464,33 @@ function NewBot({
                 )}
               </>
             ) : (
-              <>
-                <ClockRow clear={width > height}>
-                  <TextInput
-                    testID="new-bot-name"
-                    accessibilityLabel="Name"
-                    // At accessibility text sizes the keyboard can cover the picker's scroll area.
-                    autoFocus={draft.name.length === 0 && !largeText}
-                    placeholder="Name"
-                    placeholderTextColor={c["text-faint"]}
-                    keyboardAppearance={scheme}
-                    value={draft.name}
-                    onChangeText={(name) => setDraft({ name })}
-                    returnKeyType="next"
-                    submitBehavior="submit"
-                    onSubmitEditing={() =>
-                      hasJob ? changeStep("account") : jobField.current?.focus()
-                    }
-                    style={{
-                      minHeight: 52,
-                      borderRadius: 26,
-                      backgroundColor: c["bg-inset"],
-                      color: c.text,
-                      fontFamily: FONTS.medium,
-                      fontSize: 17,
-                      textAlign: "center",
-                      paddingHorizontal: 16,
-                    }}
-                  />
-                </ClockRow>
+              <ClockRow clear={wide} style={{ gap: 12 }}>
+                <TextInput
+                  testID="new-bot-name"
+                  accessibilityLabel="Name"
+                  // At accessibility text sizes the keyboard can cover the picker's scroll area.
+                  autoFocus={draft.name.length === 0 && !largeText}
+                  placeholder="Name"
+                  placeholderTextColor={c["text-faint"]}
+                  keyboardAppearance={scheme}
+                  value={draft.name}
+                  onChangeText={(name) => setDraft({ name })}
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() =>
+                    hasJob ? changeStep("account") : jobField.current?.focus()
+                  }
+                  style={{
+                    minHeight: 52,
+                    borderRadius: 26,
+                    backgroundColor: c["bg-inset"],
+                    color: c.text,
+                    fontFamily: FONTS.medium,
+                    fontSize: 17,
+                    textAlign: "center",
+                    paddingHorizontal: 16,
+                  }}
+                />
                 <View style={{ gap: 6 }}>
                   <Txt weight="medium" accessibilityElementsHidden>
                     {JOB_PROMPT}
@@ -479,18 +509,20 @@ function NewBot({
                   )}
                 </View>
                 <CreaturePicker choice={picture} onChoose={(picture) => setDraft({ picture })} />
-              </>
+              </ClockRow>
             )}
           </ScrollView>
           <View style={{ padding: 16, gap: 8 }}>
             {!onAccount ? (
-              <Button
-                label="Next"
-                testID="new-bot-next"
-                large
-                variant="primary"
-                onPress={() => changeStep("account")}
-              />
+              <ClockRow clear={wide}>
+                <Button
+                  label="Next"
+                  testID="new-bot-next"
+                  large
+                  variant="primary"
+                  onPress={() => changeStep("account")}
+                />
+              </ClockRow>
             ) : !same ? (
               <Txt color="text-muted">Reopen New bot to use this gateway. Your draft is kept.</Txt>
             ) : admin && granted ? (

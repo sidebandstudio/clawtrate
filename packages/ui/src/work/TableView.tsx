@@ -585,7 +585,7 @@ export function TableView({
             {shown.length === 0 && query !== "" && (
               <p className="table-none" data-testid="table-none">
                 {NO_ROWS}
-                <button type="button" className="link-button" onClick={clear}>
+                <button type="button" className="button" data-size="sm" onClick={clear}>
                   Clear filter
                 </button>
               </p>

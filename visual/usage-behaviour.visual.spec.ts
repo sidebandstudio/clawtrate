@@ -661,9 +661,11 @@ test("F-235: a gateway whose providers report no limits says so, with its time (
 }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=write&usage=nolimits`, "light");
   const settings = await settingsUsage(page);
-  await expect(settings.getByTestId("limits-none")).toHaveText(
-    "No limits reported, as of 5:38 PM.",
-  );
+  const none = settings.getByTestId("limits-none");
+  // Said whole, and drawn as a row: the state, and its time at the right.
+  await expect(none).toHaveAccessibleName("No limits reported, as of 5:38 PM.");
+  await expect(none.locator(".c-limit-which")).toHaveText("No limits reported");
+  await expect(none.locator(".c-limit-figures")).toHaveText("as of 5:38 PM");
 });
 
 test("F-236: near a provider's limit the note names no account, closes, and at the limit says when it resets (fixture)", async ({

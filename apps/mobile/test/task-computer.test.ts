@@ -24,7 +24,7 @@ vi.mock("../src/components/DesktopPicture.tsx", async () => {
   return { default: (props: object) => createElement("DesktopPicture", props) };
 });
 vi.mock("../src/components/Access.tsx", () => ({ Access: "Access" }));
-vi.mock("../src/components/ui.tsx", () => ({ Button: "Button", Txt: "Txt" }));
+vi.mock("../src/components/ui.tsx", () => ({ Button: "Button", Dot: "Dot", Txt: "Txt" }));
 vi.mock("../src/components/icons.tsx", () => ({ KeyboardIcon: "KeyboardIcon" }));
 vi.mock("../src/theme/index.ts", () => ({
   useTheme: () => ({ c: {}, scheme: "dark" }),

@@ -41,6 +41,7 @@ export const ACTION_SCENES = [
   "actions-outcomes",
   "actions-repeat",
   "actions-app",
+  "actions-no-desktop",
   "actions-earlier-page",
   "history-cut-in-run",
   "history-run-start",
@@ -167,8 +168,37 @@ const keptByHistory = (details: Rec): Rec | null => {
   return Object.keys(out).length ? out : null;
 };
 
+/**
+ * A `computer` call OpenClaw 2026.10.6 refused because its screen driver can't run (#1780): the
+ * error the tool threw, as its tool adapter returns it (`status`, `tool`, `error`), with the same
+ * JSON as the result's text.
+ */
+const NO_DESKTOP = {
+  status: "error",
+  tool: "computer",
+  error: "COMPUTER_DRIVER_UNAVAILABLE: the Gateway desktop provider is unavailable",
+};
+
 function scene(name: ActionScene): Turn[] {
   switch (name) {
+    case "actions-no-desktop":
+      return [
+        {
+          user: "Take a screenshot of the computer's screen and tell me what's open.",
+          parts: [
+            {
+              call: {
+                name: "computer",
+                args: { action: "screenshot" },
+                text: JSON.stringify(NO_DESKTOP, null, 2),
+                details: NO_DESKTOP,
+                took: 0.3,
+              },
+            },
+            { text: "I can't see the screen: this gateway has nothing set up to control it." },
+          ],
+        },
+      ];
     case "actions-short":
       return [
         {

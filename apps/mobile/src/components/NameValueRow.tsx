@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { View, type ViewStyle } from "react-native";
 import { S } from "../theme/index.ts";
 import { Dot, Txt, type DotTone } from "./ui.tsx";
@@ -41,6 +41,7 @@ export function NameValueRow({
   state,
   labelProps,
   valueProps,
+  valueAccessory,
   stateID,
   testID,
   style,
@@ -50,6 +51,7 @@ export function NameValueRow({
   state?: RowState | undefined;
   labelProps?: TextProps;
   valueProps?: TextProps;
+  valueAccessory?: ReactNode;
   stateID?: string;
   testID?: string;
   style?: ViewStyle;
@@ -78,7 +80,13 @@ export function NameValueRow({
       {state ? (
         <StateValue state={state} valueProps={valueProps} testID={stateID} style={trailingStyle} />
       ) : value ? (
-        <View style={trailingStyle}>
+        <View
+          style={
+            valueAccessory
+              ? { ...trailingStyle, flexDirection: "row", alignItems: "center", gap: S["space-1"] }
+              : trailingStyle
+          }
+        >
           <Txt
             size={S["text-sm"]}
             color="text-muted"
@@ -87,6 +95,7 @@ export function NameValueRow({
           >
             {value}
           </Txt>
+          {valueAccessory}
         </View>
       ) : null}
     </View>
