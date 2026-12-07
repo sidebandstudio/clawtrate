@@ -119,11 +119,17 @@ type Message = {
   active?: number;
   compacted?: number;
   display?: object;
+  /** The display slot, and the identity Hermes keeps beside it. */
+  slot?: number;
+  uid?: string;
 };
 
 const marked = (parts: unknown) => `\u0000json:${JSON.stringify(parts)}`;
 
-/** A `state.db` like Hermes writes, at `version`: two chats and a sign-in-like decoy table. */
+/**
+ * A `state.db` like Hermes writes, at `version`: a long chat, a chat with tools, one compacted with
+ * its tool call kept in the tail, and a sign-in-like decoy table.
+ */
 export function makeStateDatabase(path: string, version = 35): void {
   const db = hermesDatabase(path, version);
   const session = db.prepare(
@@ -131,6 +137,7 @@ export function makeStateDatabase(path: string, version = 35): void {
   );
   session.run("s-plain", "cli", null, T0, T0 + 900, "Long chat", 0);
   session.run("s-tools", "telegram", "dm", T0 + 1000, null, "Weather", 1);
+  session.run("s-compact", "cli", null, T0 + 2000, null, "Compacted", 0);
   const messages: Message[] = [];
   for (let n = 0; n < 250; n += 1)
     messages.push({
@@ -200,9 +207,37 @@ export function makeStateDatabase(path: string, version = 35): void {
       at: T0 + 1007,
     },
   );
+  // Compacted: the turn was archived (`compacted = 1`), a summary for the model and a copy of the
+  // tool result were written live after it. The first two rows were written out of slot order.
+  const archived = { session: "s-compact", active: 0, compacted: 1 };
+  const sunny = { role: "tool", content: "Sunny", at: T0 + 2003, toolCallId: "call-9", uid: "u-9" };
+  messages.push(
+    {
+      ...archived,
+      role: "assistant",
+      content: "Checking.",
+      at: T0 + 2002,
+      slot: 2,
+      toolCalls: [
+        { id: "call-9", type: "function", function: { name: "weather", arguments: "{}" } },
+      ],
+    },
+    { ...archived, role: "user", content: "Sunny tomorrow?", at: T0 + 2001, slot: 1 },
+    { ...archived, ...sunny, slot: 3 },
+    {
+      session: "s-compact",
+      role: "assistant",
+      content: "Summary of the turn",
+      at: T0 + 2004,
+      slot: 4,
+      display: { model_only: true },
+    },
+    { session: "s-compact", ...sunny, slot: 5 },
+    { session: "s-compact", role: "assistant", content: "Enjoy the sun.", at: T0 + 2005, slot: 6 },
+  );
   const insert = db.prepare(
-    `INSERT INTO messages (session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp, reasoning, active, compacted, display_metadata)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO messages (session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp, reasoning, active, compacted, display_metadata, display_order, display_identity, message_uid)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   for (const each of messages)
     insert.run(
@@ -217,6 +252,9 @@ export function makeStateDatabase(path: string, version = 35): void {
       each.active ?? 1,
       each.compacted ?? 0,
       each.display ? JSON.stringify(each.display) : null,
+      each.slot ?? null,
+      each.slot === undefined ? null : new Uint8Array([each.slot]),
+      each.uid ?? null,
     );
   db.exec(`CREATE TABLE oauth_tokens (provider TEXT, token TEXT);
            INSERT INTO oauth_tokens VALUES ('google', '${DECOY}');`);

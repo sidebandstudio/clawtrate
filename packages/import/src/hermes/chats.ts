@@ -1,9 +1,12 @@
 // Past chats from a profile's `state.db`: `sessions` for the chats, `messages` for what was said,
 // read a page at a time on a fresh connection each. A chat comes back the way Hermes shows it
-// (persistence/sqlite/conversation/_store/timeline.py): rows that are live (`active = 1`) or
-// summarized away by a compaction (`compacted = 1`), not the ones taken back by a rewind or edit
-// (both 0), and not the ones marked only for the model (`display_metadata.model_only`). Content is
-// plain text, or after the marker "\u0000json:" a JSON list or object of parts (_store/messages.py).
+// (persistence/sqlite/conversation/_store/timeline.py, compaction_display.py): rows that are live
+// (`active = 1`) or summarized away by a compaction (`compacted = 1`), not the ones taken back by a
+// rewind or edit (both 0), and not the ones marked only for the model (`display_metadata.model_only`).
+// Where every such row has a display slot (`display_order`), one row per slot, the live copy first,
+// in slot order, leaving out a later copy of a tool result whose archived original is shown; else one
+// row per run of identical rows, in the order they were written. Content is plain text, or after the
+// marker "\u0000json:" a JSON list or object of parts (_store/messages.py).
 import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { WHY } from "../files.ts";
@@ -39,17 +42,28 @@ const columnsOf = (db: DatabaseSync, table: string): Set<string> =>
 const select = (have: Set<string>, wanted: string[]) =>
   wanted.map((name) => (have.has(name) ? name : `NULL AS ${name}`)).join(", ");
 
-/** The rows Hermes shows, in the columns this schema has. */
-function shownSql(have: Set<string>): string {
-  const parts = ["role IN ('user', 'assistant', 'tool')"];
-  if (have.has("active") && have.has("compacted")) parts.push("(active = 1 OR compacted = 1)");
-  else if (have.has("active")) parts.push("active = 1");
-  if (have.has("display_metadata"))
-    parts.push(
-      "COALESCE(json_extract(CASE WHEN json_valid(display_metadata) THEN display_metadata END, '$.model_only'), 0) = 0",
-    );
+const modelOnly = (row: string) =>
+  `COALESCE(json_extract(CASE WHEN json_valid(${row}.display_metadata) THEN ${row}.display_metadata END, '$.model_only'), 0) = 0`;
+
+/** The rows of `row` (a table alias) Hermes shows, in the columns this schema has. */
+function shownSql(have: Set<string>, row: string): string {
+  const parts = [`${row}.role IN ('user', 'assistant', 'tool')`];
+  if (have.has("active") && have.has("compacted"))
+    parts.push(`(${row}.active = 1 OR ${row}.compacted = 1)`);
+  else if (have.has("active")) parts.push(`${row}.active = 1`);
+  if (have.has("display_metadata")) parts.push(modelOnly(row));
   return parts.join(" AND ");
 }
+
+/** Hermes's `not_a_later_tool_copy_sql`: a tool row whose archived original holds an earlier slot. */
+const laterToolCopy = (have: Set<string>) =>
+  have.has("message_uid") && have.has("compacted")
+    ? ` AND NOT (m.role = 'tool' AND m.message_uid IS NOT NULL AND EXISTS (
+          SELECT 1 FROM messages AS original WHERE original.session_id = m.session_id
+            AND original.timestamp = m.timestamp AND original.message_uid = m.message_uid
+            AND original.role = 'tool' AND original.active = 0 AND original.compacted = 1
+            AND original.display_order < m.display_order${have.has("display_metadata") ? ` AND ${modelOnly("original")}` : ""}))`
+    : "";
 
 /** The chats in the profile's `state.db`; their messages are read later, page by page. */
 export function readHermesChats(profile: string, owner: Owner, skipped: Skipped[]): OpenClawChat[] {
@@ -83,7 +97,7 @@ function listChats(db: DatabaseSync, path: string, profile: string, owner: Owner
     path,
     owner,
     columns: select(messageColumns, ["tool_call_id", "tool_calls", "tool_name"]),
-    shown: shownSql(messageColumns),
+    have: messageColumns,
   };
   return sessions.map((row) => {
     const key = String(row.id);
@@ -114,7 +128,7 @@ type Reading = {
   path: string;
   owner: Owner;
   columns: string;
-  shown: string;
+  have: Set<string>;
   key: string;
   skipped: Skipped[];
 };
@@ -131,29 +145,61 @@ function page(reading: Reading, sql: string, ...params: (string | number)[]): Ro
   return undefined;
 }
 
+/** The ids of the rows Hermes shows, one per display slot or per run of identical rows, with their order. */
+function shownRows(reading: Reading, indexed: boolean): string {
+  const { have } = reading;
+  const shown = shownSql(have, "m");
+  const preferred = `${have.has("active") ? "active DESC, " : ""}id DESC`;
+  if (indexed)
+    return `SELECT id, display_order AS sort_key,
+              ROW_NUMBER() OVER (PARTITION BY display_order ORDER BY ${preferred}) AS pick
+         FROM messages m WHERE m.session_id = ? AND ${shown}${laterToolCopy(have)}`;
+  const identity = ["role", "content", "timestamp", "tool_call_id", "tool_calls", "tool_name"];
+  return `SELECT id, MIN(id) OVER same AS sort_key, ROW_NUMBER() OVER (same ORDER BY ${preferred}) AS pick
+       FROM messages m WHERE m.session_id = ? AND ${shown}
+       WINDOW same AS (PARTITION BY ${identity.filter((name) => have.has(name)).join(", ")})`;
+}
+
 function* readMessages(reading: Reading): Generator<OpenClawMessage> {
+  const { have } = reading;
+  // Hermes orders by display slot only when every row it shows has one (timeline.py).
+  let indexed = have.has("display_order") && have.has("display_identity");
+  if (indexed) {
+    const unslotted = page(
+      reading,
+      `SELECT 1 FROM messages m WHERE m.session_id = ? AND ${shownSql(have, "m")}
+          AND (m.display_order IS NULL OR m.display_identity IS NULL) LIMIT 1`,
+      reading.key,
+    );
+    if (!unslotted) return;
+    indexed = unslotted.length === 0;
+  }
   let after = Number.MIN_SAFE_INTEGER;
+  let yielded = 0;
   for (;;) {
     const rows = page(
       reading,
-      `SELECT id, role, CAST(content AS BLOB) AS content, timestamp, ${reading.columns} FROM messages
-        WHERE session_id = ? AND id > ? AND ${reading.shown} ORDER BY id LIMIT ${PAGE}`,
+      `WITH ranked AS (${shownRows(reading, indexed)})
+       SELECT ranked.sort_key, m.id, m.role, CAST(m.content AS BLOB) AS content, m.timestamp, ${reading.columns}
+         FROM ranked JOIN messages m ON m.id = ranked.id
+        WHERE ranked.pick = 1 AND ranked.sort_key > ? ORDER BY ranked.sort_key LIMIT ${PAGE}`,
       reading.key,
       after,
     );
     if (!rows) return;
     for (const row of rows) {
-      after = Number(row.id);
-      yield toMessage(row, { ...reading.owner, session: reading.key, seq: after });
+      after = Number(row.sort_key);
+      yielded += 1;
+      yield toMessage(row, { ...reading.owner, session: reading.key, seq: Number(row.id) });
     }
     if (rows.length < PAGE) break;
   }
-  const hidden = page(
+  const total = page(
     reading,
-    `SELECT count(*) AS n FROM messages WHERE session_id = ? AND NOT (${reading.shown})`,
+    "SELECT count(*) AS n FROM messages WHERE session_id = ?",
     reading.key,
   );
-  const count = Number(hidden?.[0]?.n ?? 0);
+  const count = Number(total?.[0]?.n ?? 0) - yielded;
   if (count > 0)
     reading.skipped.push({
       what: `${count} ${count === 1 ? "message" : "messages"}`,

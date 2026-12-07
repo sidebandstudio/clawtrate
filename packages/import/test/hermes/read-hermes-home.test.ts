@@ -86,7 +86,7 @@ describe("reading a Hermes home", () => {
     expect(writer?.picture).toBeUndefined();
 
     expect(summarizeHermesHome(home).bots).toEqual([
-      { id: "default", files: 4, skills: 2, schedules: 3, chats: 2 },
+      { id: "default", files: 4, skills: 2, schedules: 3, chats: 3 },
       { id: "coder", files: 1, skills: 0, schedules: 1, chats: 0 },
       { id: "writer", files: 1, skills: 0, schedules: 0, chats: 0 },
     ]);
@@ -192,6 +192,26 @@ describe("reading a Hermes home", () => {
       {
         what: "2 messages",
         where: `${join(made.dir, "state.db")} (s-tools)`,
+        why: "not shown in Hermes",
+      },
+    ]);
+  });
+
+  it("shows a compacted chat's tool result once, in display order, with its call kept in the tail", () => {
+    const made = makeHermesHome();
+    const compacted = readHermesHome(made.dir).bots[0]?.chats[2];
+    expect(compacted?.key).toBe("s-compact");
+    const messages = [...(compacted?.messages() ?? [])];
+    expect(messages.map(({ role, text, toolCalls }) => [role, text, toolCalls.length])).toEqual([
+      ["user", "Sunny tomorrow?", 0],
+      ["assistant", "Checking.", 1],
+      ["toolResult", "Sunny", 0],
+      ["assistant", "Enjoy the sun.", 0],
+    ]);
+    expect(compacted?.skipped).toEqual([
+      {
+        what: "2 messages",
+        where: `${join(made.dir, "state.db")} (s-compact)`,
         why: "not shown in Hermes",
       },
     ]);

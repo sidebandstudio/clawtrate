@@ -33,7 +33,10 @@ CREATE TABLE messages (
     reasoning TEXT,
     active INTEGER NOT NULL DEFAULT 1,
     compacted INTEGER NOT NULL DEFAULT 0,
-    display_metadata TEXT
+    display_metadata TEXT,
+    display_identity BLOB,
+    display_order INTEGER,
+    message_uid TEXT
 );
 
 CREATE VIRTUAL TABLE messages_fts USING fts5(content);
