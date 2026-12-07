@@ -111,6 +111,9 @@ export function database(path: string, tables: string, version: number): Databas
 
 export function makeStateDatabase(path: string, version = 42): void {
   const db = database(path, STATE_TABLES, version);
+  db.prepare(
+    "INSERT INTO config_machine_state VALUES ('cron.defaultStoreKey', '\"default\"', 1)",
+  ).run();
   const job = db.prepare(
     `INSERT INTO cron_jobs (store_key, job_id, owner_agent_id, name, enabled, agent_id, payload_kind, job_json, sort_order, updated_at)
      VALUES ('default', ?, ?, ?, 1, ?, ?, ?, ?, 1)`,
@@ -172,111 +175,129 @@ const NAVIGATION = JSON.stringify({
   withoutCustomDataBytes: 0,
 });
 
-type Row = { seq: number; event: unknown; compressed?: boolean; cold?: boolean };
+export type Row = { seq: number; event: Record<string, unknown>; compressed?: boolean; cold?: boolean };
 
-const message = (id: string, role: string, content: unknown, extra: object = {}) => ({
+/** A message event; without a `parentId`, `writeEvents` links it to the event before it. */
+export const message = (id: string, role: string, content: unknown, extra: object = {}) => ({
   type: "message",
   id,
-  parentId: null,
   timestamp: `2026-11-30T10:00:0${id.slice(-1)}.000Z`,
   message: { role, content, ...extra },
 });
 
-export function makeAgentDatabase(path: string, version = 47): void {
-  const db = database(path, AGENT_TABLES, version);
-  db.prepare("INSERT INTO auth_profile_store VALUES ('default', ?, 1)").run(
-    JSON.stringify({ profiles: { anthropic: { key: `sk-ant-${DECOY}` } } }),
-  );
-  const node = db.prepare(
-    "INSERT INTO session_nodes (session_key, current_session_id, entry_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-  );
-  const window = db.prepare(
-    "INSERT INTO session_windows (session_id, session_key, reason, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-  );
+export function writeEvents(db: DatabaseSync, session: string, rows: Row[]): void {
   const event = db.prepare(
     `INSERT INTO transcript_events (session_id, seq, event_json, created_at, event_zstd, event_utf8_bytes, navigation_json)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
-  const events = (session: string, rows: Row[]) => {
-    for (const { seq, event: body, compressed, cold } of rows) {
-      const json = JSON.stringify(body);
-      const packed = compressed || cold;
-      event.run(
-        session,
-        seq,
-        packed ? null : json,
-        1000 + seq,
-        compressed ? zstdCompressSync(Buffer.from(json)) : null,
-        packed ? Buffer.byteLength(json) : null,
-        packed ? NAVIGATION : null,
-      );
-    }
+  let last: string | null = null;
+  for (const { seq, event: body, compressed, cold } of rows) {
+    const linked =
+      body.type === "session" || "parentId" in body ? body : { ...body, parentId: last };
+    if (typeof body.id === "string" && body.type !== "session") last = body.id;
+    const json = JSON.stringify(linked);
+    const packed = compressed || cold;
+    event.run(
+      session,
+      seq,
+      packed ? null : json,
+      1000 + seq,
+      compressed ? zstdCompressSync(Buffer.from(json)) : null,
+      packed ? Buffer.byteLength(json) : null,
+      packed ? NAVIGATION : null,
+    );
+  }
+}
+
+/** A chat `key` whose windows are written in order; the last is the current one. */
+export function writeChat(
+  db: DatabaseSync,
+  key: string,
+  entry: object,
+  windows: { id: string; rows: Row[] }[],
+  at = 1,
+): void {
+  const current = windows.at(-1)?.id ?? key;
+  db.prepare(
+    "INSERT INTO session_nodes (session_key, current_session_id, entry_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+  ).run(key, current, JSON.stringify(entry), at, at + 4);
+  windows.forEach(({ id, rows }, index) => {
+    db.prepare(
+      "INSERT INTO session_windows (session_id, session_key, reason, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+    ).run(id, key, index === 0 ? "initial" : "reset", at + index * 2, at + index * 2 + 1);
+    writeEvents(db, id, rows);
+  });
+}
+
+export const agentDatabase = (path: string, version = 47) => database(path, AGENT_TABLES, version);
+
+export function makeAgentDatabase(path: string, version = 47): void {
+  const db = agentDatabase(path, version);
+  db.prepare("INSERT INTO auth_profile_store VALUES ('default', ?, 1)").run(
+    JSON.stringify({ profiles: { anthropic: { key: `sk-ant-${DECOY}` } } }),
+  );
+  const header = {
+    type: "session",
+    version: 3,
+    id: "s-a",
+    timestamp: "2026-11-30T10:00:00.000Z",
+    cwd: "/",
   };
-
-  node.run(
-    "agent:main:main",
-    "s-a",
-    JSON.stringify({ sessionId: "s-a", label: "Morning plans", updatedAt: 5 }),
-    1,
-    5,
-  );
-  window.run("s-a", "agent:main:main", "initial", 1, 5);
-  events("s-a", [
+  writeChat(db, "agent:main:main", { sessionId: "s-a", label: "Morning plans", updatedAt: 5 }, [
     {
-      seq: 1,
-      event: {
-        type: "session",
-        version: 3,
-        id: "s-a",
-        timestamp: "2026-11-30T10:00:00.000Z",
-        cwd: "/",
+      id: "s-a",
+      rows: [
+        { seq: 1, event: header },
+        { seq: 2, event: message("m2", "user", "What's on today?") },
+        {
+          seq: 3,
+          compressed: true,
+          event: message("m3", "assistant", [
+            { type: "thinking", thinking: "Look at the calendar." },
+            { type: "text", text: "Two meetings." },
+            { type: "toolCall", id: "call-1", name: "calendar", arguments: { day: "today" } },
+          ]),
+        },
+        {
+          seq: 4,
+          event: message("m4", "toolResult", [{ type: "text", text: "10:00 standup" }], {
+            toolCallId: "call-1",
+            toolName: "calendar",
+            isError: false,
+          }),
+        },
+        {
+          seq: 5,
+          compressed: true,
+          event: message("m5", "assistant", [
+            { type: "text", text: "Standup at ten." },
+            { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+          ]),
+        },
+      ],
+    },
+  ]);
+  writeChat(
+    db,
+    "agent:main:telegram:direct:42",
+    { sessionId: "s-b2", displayName: "Telegram", updatedAt: 9 },
+    [
+      {
+        id: "s-b1",
+        rows: [
+          { seq: 1, event: message("o1", "user", "Old hello") },
+          { seq: 2, cold: true, event: message("o2", "assistant", "Archived reply") },
+        ],
       },
-    },
-    { seq: 2, event: message("m2", "user", "What's on today?") },
-    {
-      seq: 3,
-      compressed: true,
-      event: message("m3", "assistant", [
-        { type: "thinking", thinking: "Look at the calendar." },
-        { type: "text", text: "Two meetings." },
-        { type: "toolCall", id: "call-1", name: "calendar", arguments: { day: "today" } },
-      ]),
-    },
-    {
-      seq: 4,
-      event: message("m4", "toolResult", [{ type: "text", text: "10:00 standup" }], {
-        toolCallId: "call-1",
-        toolName: "calendar",
-        isError: false,
-      }),
-    },
-    {
-      seq: 5,
-      compressed: true,
-      event: message("m5", "assistant", [
-        { type: "text", text: "Standup at ten." },
-        { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
-      ]),
-    },
-  ]);
-
-  const key = "agent:main:telegram:direct:42";
-  node.run(
-    key,
-    "s-b2",
-    JSON.stringify({ sessionId: "s-b2", displayName: "Telegram", updatedAt: 9 }),
+      {
+        id: "s-b2",
+        rows: [
+          { seq: 1, compressed: true, event: message("n1", "user", "New hello") },
+          { seq: 2, event: message("n2", "assistant", [{ type: "text", text: "Hi again" }]) },
+        ],
+      },
+    ],
     6,
-    9,
   );
-  window.run("s-b1", key, "initial", 6, 7);
-  window.run("s-b2", key, "reset", 8, 9);
-  events("s-b2", [
-    { seq: 1, compressed: true, event: message("n1", "user", "New hello") },
-    { seq: 2, event: message("n2", "assistant", [{ type: "text", text: "Hi again" }]) },
-  ]);
-  events("s-b1", [
-    { seq: 1, event: message("o1", "user", "Old hello") },
-    { seq: 2, cold: true, event: message("o2", "assistant", "Archived reply") },
-  ]);
   db.close();
 }

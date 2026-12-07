@@ -160,7 +160,7 @@ describe("reading an OpenClaw home", () => {
       ["s-b2", 2, "Hi again"],
     ]);
     expect(home.skipped).toContainEqual(
-      expect.objectContaining({ what: "1 messages", why: "kept in a cold archive" }),
+      expect.objectContaining({ what: "1 message", why: "kept in a cold archive" }),
     );
   });
 
