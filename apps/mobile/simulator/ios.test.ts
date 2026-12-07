@@ -4711,10 +4711,7 @@ describe("the iOS app", () => {
         }
       },
     });
-    const routine = await gatewayCall<{ id: string }>(
-      "cron.add",
-      scriptedRoutine(LONG_ROUTINE, "otto"),
-    );
+    let routine: { id: string } | undefined;
     /** Each element's height, and that it holds the whole string. */
     const heightOf = async (id: string, whole: string) => {
       const view = (await layout()).get(id)?.[0];
@@ -4722,6 +4719,10 @@ describe("the iOS app", () => {
       return view!.y2 - view!.y1;
     };
     try {
+      routine = await gatewayCall<{ id: string }>(
+        "cron.add",
+        scriptedRoutine(LONG_ROUTINE, "otto"),
+      );
       launch({ fresh: true, devGateway: proxy.url });
       await steps("long-connect", [
         waitFor({ id: "welcome" }),
@@ -4831,7 +4832,7 @@ describe("the iOS app", () => {
     } finally {
       textSize("large");
       await proxy.close();
-      await gatewayCall("cron.remove", { id: routine.id }).catch(() => {});
+      if (routine) await gatewayCall("cron.remove", { id: routine.id }).catch(() => {});
     }
   });
 
