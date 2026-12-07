@@ -1,0 +1,369 @@
+import { randomUUID } from "node:crypto";
+import type {
+  AgentAdapter,
+  AgentEvent,
+  AgentSession,
+  MessageEvent,
+  PermissionMode,
+  RequestAnswer,
+  SessionEvent,
+  TurnFailure,
+} from "@clawtrate/agents";
+import type { EngineRecord } from "../record.ts";
+import type { CommitResult, FailureKind, Payload, Task } from "../types.ts";
+import { REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
+import type { Live } from "./live.ts";
+
+/** A task's agent session is closed after this long without a turn. */
+export const SESSION_IDLE_MS = 10 * 60_000;
+/** While a reply streams, the record is written at most this often. */
+export const STREAM_WRITE_MS = 2000;
+export const FRESH_CONVERSATION_LINE =
+  "The earlier conversation could not be continued, so this one starts fresh.";
+
+/** How a bot runs: what `resolveBot` answers. */
+export interface BotSetup {
+  readonly folder: string;
+  /** The agent kind, a key of `agents`. */
+  readonly agent: string;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly permissions?: PermissionMode;
+  readonly instructions: string;
+}
+
+/** The time and the timers the runner uses; tests pass one they move by hand. */
+export interface TurnClock {
+  now(): number;
+  /** Calls `fn` after `ms`; what it returns cancels that. */
+  after(ms: number, fn: () => void): () => void;
+}
+
+export interface TurnRunnerOptions {
+  record: EngineRecord;
+  agents: ReadonlyMap<string, AgentAdapter>;
+  /** Undefined when the bot is gone. */
+  resolveBot(botId: string): Promise<BotSetup | undefined>;
+  live: Live;
+  clock: TurnClock;
+  /** The environment an agent's program runs with. */
+  env?: Readonly<Record<string, string>>;
+}
+
+export interface TurnRunner {
+  /** For the record's worker: `turn.start` and the effects of what a person sends during a turn. */
+  readonly handlers: Record<string, EffectHandler>;
+  /** Closes every open agent session. */
+  close(): Promise<void>;
+}
+
+const FAILURE_KINDS: Record<TurnFailure["kind"], FailureKind> = {
+  usage_limit: "usage-limit",
+  not_signed_in: "not-signed-in",
+  process_ended: "process-ended",
+  other: "other",
+};
+
+const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** A task's open agent session, kept for its later turns. */
+interface Held {
+  readonly session: AgentSession;
+  /** The bot's setup it was opened with; a change opens a new one. */
+  readonly key: string;
+  sessionId: string | null;
+  closeIdle?: (() => void) | undefined;
+}
+
+/** A turn its handler is running. */
+interface Running {
+  readonly id: string;
+  readonly taskId: string;
+  /** Makes each report's command id. */
+  count: number;
+  session?: Held;
+  /** The agent said it started: from then on it can be stopped or steered. */
+  started: boolean;
+  readonly whenStarted: Promise<void>;
+  readonly markStarted: () => void;
+  stopRequested: boolean;
+  ended: boolean;
+  readonly whenEnded: Promise<void>;
+  readonly markEnded: () => void;
+  /** The agent's requests it is waiting on. */
+  readonly asking: Set<string>;
+  /** When each streaming message was last written to the record. */
+  readonly written: Map<string, number>;
+}
+
+function newRunning(id: string, taskId: string): Running {
+  let markStarted!: () => void;
+  let markEnded!: () => void;
+  const whenStarted = new Promise<void>((resolve) => (markStarted = resolve));
+  const whenEnded = new Promise<void>((resolve) => (markEnded = resolve));
+  return {
+    id,
+    taskId,
+    count: 0,
+    started: false,
+    whenStarted,
+    markStarted,
+    stopRequested: false,
+    ended: false,
+    whenEnded,
+    markEnded,
+    asking: new Set(),
+    written: new Map(),
+  };
+}
+
+/**
+ * Runs each turn with the bot's agent, one open session a task, and commits what the agent reports
+ * as it goes. At creation it stops what the last process left running.
+ */
+export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
+  const { record, agents, resolveBot, live, clock, env = {} } = options;
+  const sessions = new Map<string, Held>();
+  const active = new Map<string, Running>();
+
+  /** Internal commands carry the worker's report prefix, which no client may send. */
+  const commitAs = (id: string, kind: string, payload: Payload): CommitResult | undefined => {
+    try {
+      return record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
+    } catch {
+      return undefined; // The record is closed: this process is ending.
+    }
+  };
+  const report = (turn: Running, kind: string, payload: Payload) =>
+    commitAs(`${turn.id}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
+
+  const closeSession = (taskId: string, held: Held): Promise<void> => {
+    if (sessions.get(taskId) === held) sessions.delete(taskId);
+    held.closeIdle?.();
+    return held.session.close().catch(() => {});
+  };
+
+  const finish = (
+    turn: Running,
+    status: "finished" | "stopped" | "failed",
+    failure?: TurnFailure,
+  ): void => {
+    if (turn.ended) return;
+    turn.ended = true;
+    const resetsAt = failure?.kind === "usage_limit" ? Date.parse(failure.resetsAt ?? "") : NaN;
+    const failed = failure && {
+      failureKind: FAILURE_KINDS[failure.kind],
+      failureMessage: failure.message ?? null,
+      resetsAt: Number.isFinite(resetsAt) ? resetsAt : null,
+    };
+    // Its open items and requests are settled in the same commit.
+    report(turn, "turn.end", { status, ...failed });
+    if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
+    const held = turn.session;
+    if (held !== undefined && sessions.get(turn.taskId) === held) {
+      held.closeIdle = clock.after(SESSION_IDLE_MS, () => void closeSession(turn.taskId, held));
+    }
+    turn.markStarted(); // What waits for a start that will not come goes on.
+    turn.markEnded();
+  };
+
+  const interrupt = (turn: Running): void => {
+    void turn.session?.session.interruptTurn().catch(() => {});
+  };
+
+  const onMessage = (turn: Running, event: MessageEvent): void => {
+    const messageId = `${turn.id}/${event.id}`;
+    if (event.streaming) {
+      live.publish({ taskId: turn.taskId, turnId: turn.id, messageId, text: event.text });
+      // Stored now and then, so the log grows with a reply's duration, not its pieces.
+      const last = turn.written.get(messageId);
+      if (last !== undefined && clock.now() - last < STREAM_WRITE_MS) return;
+    }
+    turn.written.set(messageId, clock.now());
+    report(turn, "turn.message", { messageId, text: event.text, whole: !event.streaming });
+  };
+
+  const onSession = (taskId: string, held: Held, event: SessionEvent): void => {
+    if (event.status === "closed") {
+      if (sessions.get(taskId) === held) void closeSession(taskId, held);
+      const turn = active.get(taskId);
+      if (turn?.session === held) finish(turn, "failed", { kind: "process_ended" });
+      return;
+    }
+    const id = event.agentSessionId;
+    if (id === undefined || id === held.sessionId) return;
+    held.sessionId = id;
+    commitAs(`session:${taskId}:${id}`, "turn.session", { taskId, agentSessionId: id });
+    if (event.resumedSessionMissing) {
+      commitAs(`fresh:${taskId}:${id}`, "turn.line", { taskId, text: FRESH_CONVERSATION_LINE });
+    }
+  };
+
+  const onEvent = (taskId: string, held: Held, event: AgentEvent): void => {
+    if (event.type === "session") return onSession(taskId, held, event);
+    const turn = active.get(taskId);
+    // Work that outlives its turn is not the next turn's.
+    if (turn === undefined || turn.session !== held || event.turnId !== turn.id) return;
+    switch (event.type) {
+      case "turn_started":
+        turn.started = true;
+        turn.markStarted();
+        // A stop sent before the agent had the turn is given once it has it.
+        if (turn.stopRequested) interrupt(turn);
+        return;
+      case "message":
+        return onMessage(turn, event);
+      case "work_item": {
+        const { id: itemId, kind, status, title, detail } = event;
+        report(turn, "turn.item", { itemId, kind, status, title, detail: detail ?? null });
+        return;
+      }
+      case "request": {
+        const { id: requestId, kind, prompt, options: choices, status } = event;
+        if (status === "open") turn.asking.add(requestId);
+        else turn.asking.delete(requestId);
+        report(turn, "turn.request", { requestId, kind, prompt, options: [...choices], status });
+        return;
+      }
+      case "turn_ended":
+        return finish(turn, event.outcome, event.outcome === "failed" ? event.failure : undefined);
+    }
+  };
+
+  const sessionFor = async (task: Task, bot: BotSetup, adapter: AgentAdapter): Promise<Held> => {
+    const key = JSON.stringify(bot);
+    const kept = sessions.get(task.id);
+    if (kept?.key === key) {
+      kept.closeIdle?.();
+      kept.closeIdle = undefined;
+      return kept;
+    }
+    if (kept !== undefined) await closeSession(task.id, kept);
+    const resume = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
+    const session = await adapter.openSession({
+      cwd: bot.folder,
+      instructions: bot.instructions,
+      env,
+      ...(resume ? { resumeSessionId: resume } : {}),
+      ...(bot.model === undefined ? {} : { model: bot.model }),
+      ...(bot.effort === undefined ? {} : { effort: bot.effort }),
+      ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
+    });
+    const held: Held = { session, key, sessionId: task.agentSessionId };
+    sessions.set(task.id, held);
+    session.subscribe((event) => onEvent(task.id, held, event));
+    return held;
+  };
+
+  const run = async (turn: Running): Promise<void> => {
+    const { task, messages, turns } = record.snapshot(turn.taskId);
+    const queued = turns.find((each) => each.id === turn.id && each.status === "queued");
+    const message = messages.find((each) => each.id === queued?.messageId);
+    // Stopped or cancelled while it waited.
+    if (task === undefined || message === undefined) return;
+    const bot = await resolveBot(task.botId);
+    if (bot === undefined) {
+      return finish(turn, "failed", { kind: "other", message: "This bot no longer exists." });
+    }
+    const adapter = agents.get(bot.agent);
+    if (adapter === undefined) {
+      return finish(turn, "failed", { kind: "other", message: `No agent "${bot.agent}" is set up.` });
+    }
+    const begun = report(turn, "turn.begin", { canSteer: adapter.capabilities().canSteer });
+    if (!begun?.events.length) return;
+    active.set(turn.taskId, turn);
+    try {
+      turn.session = await sessionFor(task, bot, adapter);
+      if (turn.stopRequested) return finish(turn, "stopped");
+      await turn.session.session.startTurn({ turnId: turn.id, text: message.text, files: [] });
+    } catch (error) {
+      return finish(turn, "failed", { kind: "other", message: reason(error) });
+    }
+    await turn.whenEnded;
+  };
+
+  /**
+   * Resolves once the turn has ended, however it ended. It never throws: a retry would start the
+   * turn a second time, so its own errors end the turn instead.
+   */
+  const startTurn: EffectHandler = async (effect) => {
+    const turn = newRunning(String(effect.payload.turnId), effect.taskId ?? "");
+    try {
+      await run(turn);
+    } catch (error) {
+      finish(turn, "failed", { kind: "other", message: reason(error) });
+    }
+    return undefined;
+  };
+
+  /** The running turn the effect names, if this process is running it. */
+  const runningFor = (payload: Payload): Running | undefined => {
+    const turn = active.get(String(payload.taskId));
+    return turn !== undefined && turn.id === payload.turnId && !turn.ended ? turn : undefined;
+  };
+
+  const handlers: Record<string, EffectHandler> = {
+    "turn.start": startTurn,
+
+    async "turn.interrupt"(effect) {
+      const turn = runningFor(effect.payload);
+      if (turn === undefined) return undefined;
+      turn.stopRequested = true;
+      if (turn.started) interrupt(turn);
+      return undefined;
+    },
+
+    async "turn.steer"(effect) {
+      const { messageId, text } = effect.payload as { messageId: string; text: string };
+      const turn = runningFor(effect.payload);
+      if (turn !== undefined) {
+        await turn.whenStarted;
+        try {
+          if (!turn.ended && turn.session !== undefined) {
+            await turn.session.session.steerTurn({ text });
+            return undefined;
+          }
+        } catch {
+          // The agent would not take it: the message gets a turn of its own.
+        }
+      }
+      commitAs(`${messageId}:requeue`, "message.requeue", { messageId });
+      return undefined;
+    },
+
+    async "request.respond"(effect) {
+      const { turnId, requestId, answer } = effect.payload as {
+        turnId: string;
+        requestId: string;
+        answer: RequestAnswer;
+      };
+      const turn = runningFor(effect.payload);
+      const held = turn?.asking.has(requestId) ? turn.session : undefined;
+      if (held !== undefined) {
+        try {
+          await held.session.respond({ requestId, answer });
+          return undefined;
+        } catch {
+          // The agent stopped waiting.
+        }
+      }
+      // An answer goes to the task as a new message; a skip needs none.
+      commitAs(`${turnId}:${requestId}:forward`, "request.forward", { turnId, requestId });
+      return undefined;
+    },
+  };
+
+  record.commit({
+    id: `${REPORT_ID_PREFIX}recover:${randomUUID()}`,
+    kind: "turns.recover",
+    payload: {},
+    at: clock.now(),
+  });
+
+  return {
+    handlers,
+    async close() {
+      await Promise.all([...sessions].map(([taskId, held]) => closeSession(taskId, held)));
+    },
+  };
+}

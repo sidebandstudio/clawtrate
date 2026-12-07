@@ -2,12 +2,17 @@
 //
 //   client -> server  hello (first, once), command, follow, unfollow, ping
 //   server -> client  welcome or refused (then the socket closes), result, shell,
-//                     task.events, task.snapshot, pong
+//                     task.events, task.snapshot, task.live, pong
+//
+// `task.live` carries a reply's text so far while it streams, to sockets following its task; it is
+// never stored and a piece may be dropped. A client drops what it holds from `task.live` for a
+// message when the stored message arrives whole (by `task.events` or `task.snapshot`).
 //
 // The decoder takes only what a client may send: a missing field, an extra field or a wrong type
 // is malformed.
 
-import type { Message, Payload, StoredEvent, Task } from "../types.ts";
+import type { LivePiece } from "../turns/live.ts";
+import type { AgentRequest, Message, Payload, StoredEvent, Task, Turn, WorkItem } from "../types.ts";
 
 export const ENGINE_PROTOCOL = 1;
 /** A client frame over this many bytes is refused as malformed. */
@@ -43,7 +48,17 @@ export type ServerFrame =
   | { t: "result"; id: string; ok: false; reason: string }
   | { t: "shell"; sequence: number; tasks: Task[] }
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
-  | { t: "task.snapshot"; taskId: string; sequence: number; task: Task | null; messages: Message[] }
+  | {
+      t: "task.snapshot";
+      taskId: string;
+      sequence: number;
+      task: Task | null;
+      messages: Message[];
+      turns: Turn[];
+      items: WorkItem[];
+      requests: AgentRequest[];
+    }
+  | ({ t: "task.live" } & LivePiece)
   | { t: "pong" };
 
 export class MalformedFrameError extends Error {

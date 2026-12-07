@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import engine from "../package.json" with { type: "json" };
 import type { EngineRecord } from "./record.ts";
+import type { Live } from "./turns/live.ts";
 import type { FollowResult } from "./types.ts";
 import {
   decodeClientFrame,
@@ -22,6 +23,8 @@ import { REPORT_ID_PREFIX } from "./worker.ts";
  * follows again from its cursor. One frame, however large, never closes it by itself.
  */
 export const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
+/** A `task.live` piece for a socket with more than this waiting is dropped; the stored text follows. */
+export const MAX_LIVE_BUFFERED_BYTES = 64 * 1024;
 /** Until `hello` is accepted, `ws` closes the socket (1009) on a frame longer than this. */
 export const MAX_HELLO_BYTES = 4096;
 /** After `hello`, past this `ws` closes the socket (1009) unread; between the two it is refused. */
@@ -66,6 +69,8 @@ export interface EngineServerOptions {
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
   clock?: ServerClock;
+  /** What streams but is not stored, sent as `task.live` to the followers of its task. */
+  live?: Live;
 }
 
 export interface EngineServer {
@@ -84,6 +89,8 @@ interface Connection {
   shell: boolean;
   /** Each followed task, with the last sequence this connection has of it. */
   tasks: Map<string, number>;
+  /** Each followed task's unfollow of `live`. */
+  live: Map<string, () => void>;
   /** The size of the last frame sent while nothing was waiting: it may still be going out. */
   inFlight: number;
 }
@@ -115,7 +122,7 @@ function raisePayloadLimit(socket: WebSocket): void {
 /** Puts the record on a WebSocket at `/ws`. */
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
-  const { allowedOrigins = [], clock = SYSTEM_CLOCK } = options;
+  const { allowedOrigins = [], clock = SYSTEM_CLOCK, live } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   if (typeof ownerSecret !== "string" || ownerSecret.length < MIN_SECRET_CHARS) {
     throw new Error(`The owner's secret must be at least ${MIN_SECRET_CHARS} characters.`);
@@ -210,6 +217,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return send(connection, shellFrame());
     }
     const { taskId } = frame;
+    if (live !== undefined && !connection.live.has(taskId)) {
+      const unfollow = live.follow(taskId, (piece) => {
+        // A slow socket never holds a turn up: the piece is dropped, the stored message follows.
+        if (connection.socket.bufferedAmount > MAX_LIVE_BUFFERED_BYTES) return;
+        send(connection, { t: "task.live", ...piece });
+      });
+      connection.live.set(taskId, unfollow);
+    }
     // A client that holds nothing of the task gets it whole.
     const result: FollowResult =
       frame.after === undefined
@@ -220,9 +235,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
       return send(connection, { t: "task.events", taskId, events });
     }
-    const { sequence, task, messages } = result.snapshot;
+    const { sequence, task, ...rest } = result.snapshot;
     connection.tasks.set(taskId, sequence);
-    send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, messages });
+    send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...rest });
+  };
+
+  const unfollowTask = (connection: Connection, taskId: string): void => {
+    connection.tasks.delete(taskId);
+    connection.live.get(taskId)?.();
+    connection.live.delete(taskId);
   };
 
   const hello = (connection: Connection, frame: ClientFrame): void => {
@@ -267,7 +288,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return follow(connection, frame);
       case "unfollow":
         if (frame.stream === "shell") connection.shell = false;
-        else connection.tasks.delete(frame.taskId);
+        else unfollowTask(connection, frame.taskId);
         return;
       case "ping":
         return send(connection, { t: "pong" });
@@ -282,6 +303,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       scopes: undefined,
       shell: false,
       tasks: new Map(),
+      live: new Map(),
       inFlight: 0,
     };
     connections.add(connection);
@@ -298,6 +320,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     });
     socket.on("close", () => {
       cancelDeadline();
+      for (const taskId of [...connection.live.keys()]) unfollowTask(connection, taskId);
       connections.delete(connection);
     });
     // `ws` closes the socket after an error of its own (a frame past its limit, bad UTF-8).

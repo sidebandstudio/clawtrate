@@ -8,6 +8,10 @@ import type { Scope } from "./protocol.ts";
 export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "task.create": "operate",
   "message.send": "operate",
+  "turn.stop": "operate",
+  "queued.cancel": "operate",
+  "request.answer": "operate",
+  "request.skip": "operate",
 };
 
 /** What following a stream needs. */
