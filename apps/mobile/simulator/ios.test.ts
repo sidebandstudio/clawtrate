@@ -3979,7 +3979,8 @@ describe("the iOS app", () => {
         tap({ id: "settings-button" }),
         waitFor({ id: "usage-open" }, 20_000),
         tap({ id: "usage-open" }),
-        waitFor(rows[0]!, 60_000),
+        // A hosted runner's first usage.cost can take about a minute, and the limits show with it.
+        waitFor(rows[0]!, 180_000),
         ...rows.slice(1).map((each) => see(each)),
         notSee({ id: "usage-limits-none" }),
         still,
