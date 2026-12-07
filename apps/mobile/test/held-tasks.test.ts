@@ -1413,6 +1413,32 @@ describe("bound to the gateway and task it was opened for", () => {
     await settle(() => client.state.connection.gatewayId === "gateway-b");
   }
 
+  it("a reconnect to the same gateway keeps an open task sheet", async () => {
+    const id = { value: "gateway-a" };
+    const { client, gateway } = await phone(undefined, { id });
+    const drawn = await draw(client);
+    const sheet = (await hold(drawn, DISK))!;
+    const named = deferred<unknown>();
+    gateway.handlers["gateway.identity.get"] = () => named.promise;
+    gateway.dropAll();
+    await settle(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId === null,
+    );
+    expect(native.dismissed).toBe(0);
+    named.resolve({ deviceId: "gateway-a" });
+    await settle(
+      () =>
+        client.state.discovery.tasksRead?.gatewayId === "gateway-a" &&
+        client.state.connection.gatewayId === "gateway-a",
+    );
+    expect(native.dismissed).toBe(0);
+    await choose(sheet, "Mark as unread");
+    await settle(() => gateway.calls("sessions.patch").length === 1);
+    client.stop();
+  });
+
   it("another gateway answering puts an open sheet away, and a choice made on it anyway sends that gateway nothing", async () => {
     const id = { value: "gateway-a" };
     const { client, gateway } = await phone(undefined, { id });
