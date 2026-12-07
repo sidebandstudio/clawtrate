@@ -174,23 +174,51 @@ export function scrubHeld(
 /** What a credential this device holds shows as in a message, on every screen. */
 export const HELD_MARK = "•••";
 
-/** `item` with each of `held` shown as `HELD_MARK` in its text (`scrubHeld`). */
+/** `item` with each of `held` shown as `HELD_MARK` in its text and reply quote (`scrubHeld`). */
 export function itemWithoutHeld(item: TranscriptItem, held: readonly string[]): TranscriptItem {
-  let changed = false;
+  let blocksChanged = false;
   const blocks = item.blocks.map((block) => {
     if (block.kind !== "text") return block;
     const text = scrubHeld(block.text, held, HELD_MARK);
     if (text === block.text) return block;
-    changed = true;
+    blocksChanged = true;
     return { ...block, text };
   });
-  return changed ? { ...item, blocks } : item;
+  const replyText =
+    item.replyTo && item.replyTo.text !== null
+      ? scrubHeld(item.replyTo.text, held, HELD_MARK)
+      : null;
+  const replyChanged = item.replyTo !== undefined && replyText !== item.replyTo.text;
+  if (!blocksChanged && !replyChanged) return item;
+  return {
+    ...item,
+    ...(blocksChanged ? { blocks } : {}),
+    ...(replyChanged ? { replyTo: { ...item.replyTo!, text: replyText } } : {}),
+  };
+}
+
+function mapKept<T>(
+  list: readonly T[],
+  before: readonly T[] | undefined,
+  scrub: (entry: T) => T,
+): T[] {
+  if (list === before) return list as T[];
+  const kept = before && before.length > 0 ? new Set(before) : null;
+  let changed = false;
+  const out = list.map((entry) => {
+    if (kept?.has(entry)) return entry;
+    const next = scrub(entry);
+    if (next !== entry) changed = true;
+    return next;
+  });
+  return changed ? out : (list as T[]);
 }
 
 /**
- * `transcript` with each of `held` shown as `HELD_MARK` in its messages and its runs' replies,
- * so a bot that repeats a token this device holds never shows it, nor does Copy (#1955). Items
- * and runs `before` holds are so already and stay as they are, so a streamed word scrubs one run.
+ * `transcript` with each of `held` shown as `HELD_MARK` in its messages, reply quotes,
+ * inter-session messages and runs' replies, so a bot that repeats a token this device holds never
+ * shows it, nor does Copy (#1955). Lists and entries `before` holds are so already and stay as
+ * they are, so a streamed word scrubs one run.
  */
 export function withoutHeld(
   transcript: Transcript,
@@ -198,23 +226,28 @@ export function withoutHeld(
   before?: Transcript,
 ): Transcript {
   if (transcript === before || held.length === 0) return transcript;
-  const kept = new Set<unknown>([...(before?.items ?? []), ...(before?.runs ?? [])]);
-  const items = transcript.items.map((item) =>
-    kept.has(item) ? item : itemWithoutHeld(item, held),
-  );
-  const runs = transcript.runs.map((run) => {
-    const text = kept.has(run) ? run.text : scrubHeld(run.text, held, HELD_MARK);
+  const items = mapKept(transcript.items, before?.items, (item) => itemWithoutHeld(item, held));
+  const runs = mapKept(transcript.runs, before?.runs, (run) => {
+    const text = scrubHeld(run.text, held, HELD_MARK);
     return text === run.text ? run : { ...run, text };
   });
-  const live = transcript.live && {
-    ...transcript.live,
-    text: scrubHeld(transcript.live.text, held, HELD_MARK),
-  };
-  const same =
-    items.every((item, n) => item === transcript.items[n]) &&
-    runs.every((run, n) => run === transcript.runs[n]) &&
-    live?.text === transcript.live?.text;
-  return same ? transcript : { ...transcript, items, runs, live };
+  const interSession = mapKept(transcript.interSession, before?.interSession, (message) => {
+    const text = scrubHeld(message.text, held, HELD_MARK);
+    return text === message.text ? message : { ...message, text };
+  });
+  let live = transcript.live;
+  if (live && live !== before?.live) {
+    const text = scrubHeld(live.text, held, HELD_MARK);
+    if (text !== live.text) live = { ...live, text };
+  }
+  if (
+    items === transcript.items &&
+    runs === transcript.runs &&
+    interSession === transcript.interSession &&
+    live === transcript.live
+  )
+    return transcript;
+  return { ...transcript, items, runs, interSession, live };
 }
 
 /**

@@ -1890,6 +1890,8 @@ const isT3Read = (method: string) =>
   method === "tools.effective";
 
 export class ClawtrateClient {
+  /** The last credential set `withHeldHidden` scrubbed with; a change drops its `before` cache. */
+  private heldKey = "";
   /**
    * The state, brought within its bounds (`state-bounds.ts`) every time it is
    * written, so nothing the host keeps can exceed its arithmetic worst case.
@@ -1907,12 +1909,18 @@ export class ClawtrateClient {
   );
   /**
    * Every open task's messages with the credentials this client holds hidden (`withoutHeld`),
-   * before the bounds can cut a text through one. The state written last is hidden already.
+   * before the bounds can cut a text through one. The state written last is hidden already unless
+   * the held set changed since.
    */
   private withHeldHidden(next: ClawtrateState): ClawtrateState {
+    const held = this.secrets();
+    const heldKey = held.join("\0");
+    const sameHeld = heldKey === this.heldKey;
+    this.heldKey = heldKey;
     let transcripts: ClawtrateState["transcripts"] | null = null;
     for (const [key, transcript] of Object.entries(next.transcripts)) {
-      const shown = withoutHeld(transcript, this.secrets(), this.store.get().transcripts[key]);
+      const before = sameHeld ? this.store.get().transcripts[key] : undefined;
+      const shown = withoutHeld(transcript, held, before);
       if (shown !== transcript) (transcripts ??= { ...next.transcripts })[key] = shown;
     }
     return transcripts ? { ...next, transcripts } : next;
@@ -18378,14 +18386,19 @@ export class ClawtrateClient {
     if (this.tokenGate) this.tokenGate.staged = null;
   }
 
-  /** The credentials this client holds now: a setup code, a staged or typed token. */
+  /** The credentials this client holds now: a setup code, a staged or typed token, and any the host holds. */
   private secrets(): string[] {
     return [
-      this.setupCode?.bootstrapToken,
-      this.tokenGate?.staged?.token,
-      this.settings?.token,
-      this.heldToken,
-    ].filter((value): value is string => typeof value === "string" && value.length >= 8);
+      ...new Set(
+        [
+          this.setupCode?.bootstrapToken,
+          this.tokenGate?.staged?.token,
+          this.settings?.token,
+          this.heldToken,
+          ...(this.host?.heldSecrets?.() ?? []),
+        ].filter((value): value is string => typeof value === "string" && value.length >= 8),
+      ),
+    ];
   }
 
   /** Any text the gateway sent, with every credential this client holds taken out. */

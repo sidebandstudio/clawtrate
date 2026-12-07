@@ -105,6 +105,11 @@ export type ClawtrateHost = {
   approvalInstructions?: (gatewayUrl: string, requestId: string) => ApprovalInstructions;
   /** Fetches the pictures the gateway serves (`pictures.ts`); without it, none is shown from the gateway. */
   fetch?: HttpFetch;
+  /**
+   * Additional credentials this host holds beyond the active connection (for example, other saved
+   * gateways on iPhone). Joined with core's own so a shorter held token never splits a longer one.
+   */
+  heldSecrets?: () => readonly string[];
   /** This Mac for the bot (`this-mac.ts`): the desktop app on a Mac; absent elsewhere. */
   thisMac?: ThisMacHost;
 };
