@@ -4,9 +4,12 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   createTurnRunner,
   ENGINE_PROTOCOL,
+  EXCERPT_CHARS,
   FOLLOW_PAGE,
   Live,
+  PREVIEW_MAX_CHARS,
   TITLE_MAX_CHARS,
+  titleFrom,
   UNTITLED,
   type EngineRecord,
   type ShellTask,
@@ -509,6 +512,65 @@ describe("a long task", () => {
     ]);
     expect((question.turns as { id: string }[]).map((turn) => turn.id)).toEqual([earlier, later]);
     expect(question.requests).toMatchObject([{ id: "q1", turnId: earlier, status: "open" }]);
+  });
+});
+
+describe("text cut short", () => {
+  const graphemes = (text: string) =>
+    Array.from(
+      new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text),
+      (part) => part.segment,
+    );
+
+  it("cuts a title between whole characters, and in a long word rather than before it", () => {
+    const family = "👩‍👩‍👧";
+    const joined = titleFrom(`Hi${family} `.repeat(TITLE_MAX_CHARS));
+    expect(new Set(graphemes(joined))).toEqual(new Set(["H", "i", family, " ", "…"]));
+    const accented = titleFrom("e\u0301".repeat(TITLE_MAX_CHARS + 5));
+    expect(
+      graphemes(accented)
+        .slice(0, -1)
+        .every((part) => part === "e\u0301"),
+    ).toBe(true);
+    const word = titleFrom(`Fix ${"Investigate".repeat(10)}`);
+    expect(word.startsWith("Fix Investigate")).toBe(true);
+    expect(graphemes(word)).toHaveLength(TITLE_MAX_CHARS);
+    // A word boundary that keeps at least half is taken.
+    const words = titleFrom(`${"word ".repeat(11)}Investigate`);
+    expect(words).toBe(`${"word ".repeat(10).trim()} word…`);
+  });
+
+  it("previews a message after collapsing its spaces", () => {
+    const record = testRecord();
+    const taskId = newTask(record, 1000, "bot-1", "Spaces");
+    say(record, taskId, `${" ".repeat(500)}Hello\n\n   there`);
+    expect(listed(record, taskId)?.preview).toBe("Hello there");
+    say(record, taskId, "x ".repeat(PREVIEW_MAX_CHARS));
+    expect(graphemes(listed(record, taskId)?.preview ?? "")).toHaveLength(PREVIEW_MAX_CHARS);
+  });
+
+  it("cuts a search excerpt around the match, between whole characters", () => {
+    const record = testRecord();
+    const taskId = newTask(record, 1000, "bot-1", "Search");
+    const search = (text: string) => {
+      const answer = record.readers()["messages.search"]?.({ text });
+      const hits = (answer as { value: { hits: { excerpt: string }[] } }).value.hits;
+      return hits.map((hit) => hit.excerpt);
+    };
+    say(record, taskId, `${"😀".repeat(100)}needle${"😀".repeat(100)}`);
+    const [emoji] = search("NEEDLE");
+    expect(emoji?.isWellFormed()).toBe(true);
+    expect(emoji).toContain("needle");
+    expect(graphemes(emoji ?? "").length).toBeLessThanOrEqual(EXCERPT_CHARS + 2);
+
+    // A character whose lower case is longer does not move the match.
+    say(record, taskId, `${"İ".repeat(200)} the Staging server`);
+    expect(search("staging server")[0]).toContain("Staging server");
+
+    // A match longer than the excerpt is shown from its start.
+    const long = `Begin${"-".repeat(EXCERPT_CHARS)}End`;
+    say(record, taskId, `Lead words here. ${long} and after`);
+    expect(search(long.toUpperCase())[0]).toMatch(/^…Begin-/);
   });
 });
 

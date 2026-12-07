@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
 import type { Payload, Projector, Reader, ShellTask, StoredEvent, Task } from "../types.ts";
-import { cutAtWord } from "./commands.ts";
+import { cutAtWord, graphemes } from "./commands.ts";
 
 /** A list row's preview of its last message is cut to this many characters. */
 export const PREVIEW_MAX_CHARS = 120;
@@ -36,8 +36,7 @@ const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 export function shellTasks(db: DatabaseSync): ShellTask[] {
   return db
     .prepare(
-      `SELECT tasks.*, last.created_at AS last_message_at,
-         substr(last.text, 1, ${PREVIEW_MAX_CHARS * 4}) AS last_text
+      `SELECT tasks.*, last.created_at AS last_message_at, last.text AS last_text
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
        WHERE tasks.archived_at IS NULL
@@ -125,20 +124,46 @@ const optionalText = (payload: Payload, key: string): string | null | undefined 
   return typeof value === "string" && value !== "" ? value : undefined;
 };
 
-/** The excerpt of `text` around the first match of `folded` (already folded). */
+/**
+ * Lower case one character at a time, so the fold of a piece of text is the same wherever the
+ * piece is, and a match in the fold is a match between whole characters of the text.
+ */
+const fold = (text: string): string => {
+  let folded = "";
+  for (const char of text) folded += char.toLowerCase();
+  return folded;
+};
+
+/**
+ * `EXCERPT_CHARS` characters of `text` around the first match of `folded` (already folded), cut
+ * between whole characters; a match longer than that from its start.
+ */
 function excerpt(text: string, folded: string): string {
-  const at = Math.max(0, text.toLowerCase().indexOf(folded));
-  const start = Math.max(0, at - Math.floor((EXCERPT_CHARS - folded.length) / 2));
-  const piece = oneLine(text.slice(start, start + EXCERPT_CHARS));
-  return `${start > 0 ? "…" : ""}${piece}${start + EXCERPT_CHARS < text.length ? "…" : ""}`;
+  const chars = graphemes(text);
+  // Where each character's fold starts in the fold of the whole text.
+  const starts: number[] = [];
+  let whole = "";
+  for (const char of chars) {
+    starts.push(whole.length);
+    whole += fold(char);
+  }
+  const at = Math.max(0, whole.indexOf(folded));
+  const within = (offset: number) => starts.findLastIndex((start) => start <= offset);
+  const first = within(at);
+  const length = within(at + Math.max(folded.length, 1) - 1) - first + 1;
+  let start = Math.max(0, first - Math.floor(Math.max(0, EXCERPT_CHARS - length) / 2));
+  const end = Math.min(chars.length, start + EXCERPT_CHARS);
+  if (length < EXCERPT_CHARS) start = Math.max(0, end - EXCERPT_CHARS);
+  const piece = oneLine(chars.slice(start, end).join(""));
+  return `${start > 0 ? "…" : ""}${piece}${end < chars.length ? "…" : ""}`;
 }
 
 const folding = new WeakSet<DatabaseSync>();
 
-/** SQLite's own lower() folds ASCII only; this folds as JavaScript does. */
+/** SQLite's own lower() folds ASCII only; this folds as the excerpt does. */
 function withFold(db: DatabaseSync): DatabaseSync {
   if (!folding.has(db)) {
-    db.function("fold", { deterministic: true }, (text) => String(text).toLowerCase());
+    db.function("fold", { deterministic: true }, (text) => fold(String(text)));
     folding.add(db);
   }
   return db;
@@ -168,7 +193,7 @@ export const TASK_READERS: Record<string, Reader> = {
     if (typeof text !== "string" || botId === undefined || pages === undefined) {
       return { refused: "Bad read." };
     }
-    const folded = text.toLowerCase();
+    const folded = fold(text);
     const rows = withFold(db)
       .prepare(
         `SELECT messages.*, tasks.bot_id, tasks.title FROM messages

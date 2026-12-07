@@ -6,13 +6,29 @@ export const TITLE_MAX_CHARS = 60;
 /** The title of a task whose first message has no words. */
 export const UNTITLED = "New task";
 
-/** Cuts `text` to `max` characters at a word boundary, marking the cut. */
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** The characters of `text` as a person sees them: an accented letter or a joined emoji is one. */
+export const graphemes = (text: string): string[] =>
+  Array.from(GRAPHEMES.segment(text), (part) => part.segment);
+
+const isSpace = (grapheme: string | undefined): boolean =>
+  grapheme !== undefined && /^\s+$/u.test(grapheme);
+
+/**
+ * Cuts `text` to `max` characters, the mark included, between whole characters. At the last word
+ * boundary when that keeps at least half of `max`; in the word otherwise.
+ */
 export function cutAtWord(text: string, max: number): string {
-  const chars = Array.from(text);
+  const chars = graphemes(text);
   if (chars.length <= max) return text;
-  const head = chars.slice(0, max - 1).join("");
-  const lastSpace = head.search(/\s\S*$/);
-  return `${(lastSpace > 0 ? head.slice(0, lastSpace) : head).trimEnd()}…`;
+  let end = max - 1;
+  if (!isSpace(chars[end])) {
+    let space = end - 1;
+    while (space > 0 && !isSpace(chars[space])) space--;
+    if (space >= max / 2) end = space;
+  }
+  return `${chars.slice(0, end).join("").trimEnd()}…`;
 }
 
 /** A task's name from its first message: its first line with words, trimmed and cut. */
