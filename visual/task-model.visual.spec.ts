@@ -91,7 +91,8 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
         `scene=main&${OTTO_DISK}&panel=open&tab=details&taskmodel=set&access=read`,
       );
       const facts = page.getByTestId("task-model");
-      await expect(facts).toContainText("scripted/dev-1");
+      // The model's short name, as the menu shows it where it can be changed: no provider prefix.
+      await expect(facts.getByRole("definition").first()).toHaveText("dev-1");
       await expect(facts).toContainText("Medium");
       await expect(page.getByTestId("task-model-select")).toHaveCount(0);
       await settle(page);

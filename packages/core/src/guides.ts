@@ -24,13 +24,13 @@ export const GUIDES_FILE = "AGENTS.md";
  * another of the person's devices, and is left as it is, edited or not: so two builds never take
  * turns rewriting it.
  */
-export const GUIDES_VERSION = 9;
+export const GUIDES_VERSION = 10;
 /**
  * The first 16 hex digits of the SHA-256 of this version's text between the markers. A test
  * holds the text to it, so the text can't change without the version changing with it. Every
  * earlier version's section is in the tests (`guides-published.ts`), as released builds wrote it.
  */
-export const GUIDES_PINNED_SHA256 = "afab97148c396827";
+export const GUIDES_PINNED_SHA256 = "cea90ec3266d567a";
 /**
  * Where OpenClaw (2026.10.6 and 2026.11.10) starts cutting a long `AGENTS.md` out of a prompt
  * when its config sets no limit (`bootstrapMaxChars`): what Clawtrate uses when the config can't

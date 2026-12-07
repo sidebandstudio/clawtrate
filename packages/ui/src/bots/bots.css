@@ -243,10 +243,9 @@
   padding-block: 11px;
 }
 
-.b-job-fact dd {
+/* Its field, while it is changed, takes the rest of the row. */
+.b-job-fact dd:has(> .b-job-field) {
   flex: 1;
-  white-space: normal;
-  text-align: right;
 }
 
 .b-job-text {
@@ -257,7 +256,7 @@
   background: none;
   color: var(--text);
   font: inherit;
-  text-align: right;
+  text-align: left;
   overflow-wrap: anywhere;
 }
 
@@ -1268,11 +1267,12 @@ select.input {
   display: block;
 }
 
-/* A value that must stay whole wraps instead of being cut. */
+/* A value that must stay whole wraps instead of being cut (rule 6): at the row's right end while it
+   fits beside its name on one line, else under its name, left-aligned. */
 .facts dd.b-wrap-value {
   white-space: normal;
   overflow-wrap: anywhere;
-  text-align: right;
+  text-align: left;
 }
 
 .facts dd.b-wrap-value .b-state {
@@ -1286,9 +1286,37 @@ select.input {
 }
 
 .facts > div:has(> dd.b-wrap-value) {
+  flex-wrap: wrap;
   align-items: flex-start;
+  row-gap: 2px;
   padding: 11px 0;
   line-height: 1.4;
+}
+
+/* A row that opens a page, with a value that must stay whole (Settings' Default model): the same
+   rule, its chevron kept at the right end. */
+.b-open-body {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px var(--space-3);
+  min-width: 0;
+}
+
+.b-open-body > .b-row-main {
+  flex: 1 1 10rem;
+}
+
+.b-open-body > .b-open-value {
+  margin-left: 0;
+  text-align: left;
+}
+
+.b-open-body > .b-open-value > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .facts .mono {
@@ -2096,6 +2124,12 @@ button.b-open > .icon {
   color: var(--text-faint);
 }
 
+/* A card of one row that carries the card's name has no label above it (rule 14): it keeps the
+   room a label would have made between it and what comes before. */
+.facts.b-solo {
+  margin-top: 18px;
+}
+
 .b-tab > .b-tabgroup:first-child {
   margin-top: 6px;
 }
@@ -2164,12 +2198,24 @@ button.b-open > .icon {
   margin-top: 6px;
 }
 
-.b-lockwait {
-  min-height: 32px;
+/* The lock page's first card: its state over when it was checked, Check now at its right. */
+.b-lock-state > div {
+  gap: var(--space-3);
+  padding: 10px 0;
 }
 
-.b-lockwait .b-hint {
+.b-lock-state .b-row-main {
   flex: 1;
+}
+
+.b-lock-state .b-row-main > .b-state {
+  justify-self: start;
+}
+
+.b-lock-state .b-row-main > .b-hint,
+.b-lock-state .b-row-main > .b-wait {
+  margin: 0;
+  font-size: var(--text-sm);
 }
 
 .b-panel-foot {
@@ -2641,6 +2687,52 @@ button.b-open > .icon {
   justify-content: space-between;
   gap: 4px 12px;
   min-height: 32px;
+}
+
+/* For every bot: one card of three rows, each setting's name at the left and its control at the
+   right; what a row holds below its control (the backups, a hint, its "i" card) takes the row's
+   width. */
+.b-models-every {
+  margin: 0;
+  padding: 0 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+}
+
+.b-models-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 56px;
+  padding: 10px 0;
+  font-size: var(--text-md);
+}
+
+.b-models-row ~ .b-models-row {
+  border-top: 1px solid var(--border);
+}
+
+.b-models-row-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text);
+}
+
+.b-models-row > .input {
+  flex: 0 1 320px;
+  width: auto;
+  min-width: 0;
+}
+
+.b-models-row > :is(.b-models-backups, .b-hint, .info-tip-card) {
+  flex-basis: 100%;
+}
+
+.b-models-row > .b-models-backups:empty {
+  display: none;
 }
 
 /* Each bot's model: a card of rows, the bot's name and its model on one line. */
