@@ -17,6 +17,7 @@
 
 import { spawn as nodeSpawn } from "node:child_process";
 import {
+  accessSync,
   constants,
   closeSync,
   fstatSync,
@@ -31,7 +32,7 @@ import {
   type Stats,
 } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { access, mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import { request as httpsRequest } from "node:https";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
@@ -51,6 +52,10 @@ const LOCKF_FLAGS: readonly string[] = ["-k", "-s", "-t", "0"];
 export const LOCK_BUSY = 75;
 /** `lockf`'s answer when its command did not exit normally (a signal, say). */
 export const NOT_NORMAL = 70;
+/** `lockf`'s answer when a system call failed: before the start (`fork`) or after it (`waitpid`). */
+export const LOCK_SYSTEM = 71;
+/** `lockf`'s answer when it couldn't create the lock file: it started nothing. */
+export const LOCK_CANT_CREATE = 73;
 
 /**
  * The one lock file every copy of Clawtrate shares, under the person's home: not in an app's own
@@ -407,12 +412,13 @@ function ownedPrivately(path: string, kind: "directory" | "file"): boolean {
  * Whether Set up may start at all: `/usr/bin/lockf` and `/bin/bash` there and runnable, and the
  * shared lock's folder and file this person's own, not links, and writable by no one else. The
  * folder is made 0700 and the file 0600 when they are absent. Anything else: no usable lock,
- * which keeps today's words and never starts an install.
+ * which keeps today's words and never starts an install. It never waits, so it can be asked again
+ * right before the start.
  */
-export async function lockUsable(lockFile: string): Promise<boolean> {
+export function lockUsable(lockFile: string): boolean {
   try {
-    await access(LOCKF, constants.X_OK);
-    await access(BASH, constants.X_OK);
+    accessSync(LOCKF, constants.X_OK);
+    accessSync(BASH, constants.X_OK);
   } catch {
     return false;
   }
@@ -423,10 +429,10 @@ export async function lockUsable(lockFile: string): Promise<boolean> {
  * The shared lock's folder and file: this person's own, not links, writable by no one else; the
  * folder made 0700 and the file 0600 when absent. Anything else, false.
  */
-export async function lockFolderUsable(lockFile: string): Promise<boolean> {
+export function lockFolderUsable(lockFile: string): boolean {
   try {
     const folder = dirname(lockFile);
-    await mkdir(folder, { recursive: true, mode: 0o700 });
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
     if (!ownedPrivately(folder, "directory")) return false;
     try {
       closeSync(openSync(lockFile, "wx", 0o600));
