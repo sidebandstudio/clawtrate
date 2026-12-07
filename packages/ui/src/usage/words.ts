@@ -5,6 +5,7 @@ import {
   BUDGET_UNCONFIRMED,
   budgetPercent,
   currentCount,
+  limitName,
   SESSIONS_LIMIT,
   type Budget,
   type BudgetCount,
@@ -58,13 +59,15 @@ export function asOf(at: number | null): string {
 export function limitWords(provider: string, window: LimitWindow, updatedAt: number | null) {
   const percent = Math.round(window.usedPercent);
   const when = updatedAt === null ? "" : asOf(updatedAt);
+  // In the app's words, never the gateway's label ("168h" is weekly).
+  const name = limitName(window.label);
   const share = `${percent}% used`;
   const day = window.resetAt
     ? new Date(window.resetAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })
     : null;
   return {
     // The gateway's time is said once, by the group's heading; a screen reader hears it on each.
-    heading: `${provider} · ${window.label}`,
+    heading: `${provider} · ${name.title}`,
     share,
     // The share alone, the figure the card shows large; "used" follows it.
     percent: `${percent}%`,
@@ -74,8 +77,25 @@ export function limitWords(provider: string, window: LimitWindow, updatedAt: num
     resetLine: day ? `Resets ${day}.` : null,
     width: Math.min(100, window.usedPercent),
     tone: meterTone(percent, 100),
-    spoken: `${provider}'s ${window.label} limit: ${share}${when ? `, ${when}` : ""}`,
+    spoken: `${provider}'s ${name.word ? `${name.word} ` : ""}limit: ${share}${when ? `, ${when}` : ""}`,
   };
+}
+
+/**
+ * The note above the composer for a provider's limit near or at its end, in the app's words ("its
+ * weekly limit", "its Opus limit", or "its limit" for one the gateway didn't name).
+ */
+export function limitNoteWords(
+  provider: string,
+  window: Pick<LimitWindow, "label" | "usedPercent">,
+  at: string,
+  resetDay: string | null,
+): string {
+  const word = limitName(window.label).word;
+  const limit = word ? `its ${word} limit` : "its limit";
+  return window.usedPercent >= 100
+    ? `${provider} reports ${limit} reached, ${at}.${resetDay ? ` It resets ${resetDay}.` : ""}`
+    : `${provider} reports ${Math.round(window.usedPercent)}% of ${limit} used, ${at}. It doesn't say which of your ${provider} accounts.`;
 }
 
 export const LIMITS_LOADING = "Reading the providers' limits…";
