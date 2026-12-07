@@ -10,6 +10,7 @@ import {
   CLI_PAST_TIMEOUT_S,
   F017_RUN,
   f020Runs,
+  LOAD_WAIT_MS,
   MAESTRO_LOOKUP_MS,
   MIN_TIMEOUT_S,
   runLimit,
@@ -59,6 +60,31 @@ describe("a run a check holds open", () => {
       extendedWaitUntil: {
         visible: { id: "settings-gateway-state", text: "Disconnected" },
         timeout: 30_000,
+      },
+    });
+  });
+
+  it("F-020: after Reconnect clears the strip, waits for the restored reply before scrolling to the live avatar", () => {
+    const flow = f020.first.held["reconnect-during-run"]!;
+    const cleared = flow.findIndex(
+      (step) =>
+        JSON.stringify(step) ===
+        '{"extendedWaitUntil":{"notVisible":{"id":"status-strip"},"timeout":120000}}',
+    );
+    expect(cleared).toBeGreaterThanOrEqual(0);
+    // Reconnect clears the strip before chat.history returns; scrolling before then burns a short
+    // budget on the loading state and three screens of text (#1711).
+    expect(flow[cleared + 1]).toEqual({
+      extendedWaitUntil: {
+        visible: { id: "turn-bot" },
+        timeout: LOAD_WAIT_MS,
+      },
+    });
+    expect(flow[cleared + 2]).toEqual({
+      scrollUntilVisible: {
+        element: { id: "running-avatar-live" },
+        direction: "DOWN",
+        timeout: 180_000,
       },
     });
   });
