@@ -151,9 +151,21 @@ export function readSchedules(
       skipped.push({ what: "schedule", where: at, why: WHY.unreadable });
       continue;
     }
+    const owner = text(row.owner_agent_id) ?? text(row.agent_id) ?? text(definition.agentId);
+    const agentId = owner === undefined ? undefined : normalizeAgentId(owner);
+    // A kind that does not come over, counted for the bot it was for.
+    const leave = (why: string) =>
+      skipped.push({
+        what: "schedule",
+        where: at,
+        why,
+        left: "scheduleKinds",
+        count: 1,
+        ...(agentId === undefined ? {} : { bot: agentId }),
+      });
     const schedule = when(definition.schedule);
     if (typeof schedule === "string") {
-      skipped.push({ what: "schedule", where: at, why: schedule });
+      leave(schedule);
       continue;
     }
     const payload = record(definition.payload);
@@ -165,11 +177,9 @@ export function readSchedules(
         typeof kind === "string" && PAYLOAD_KINDS.has(kind) && kind !== "agentTurn"
           ? `job kind ${kind}`
           : UNKNOWN;
-      skipped.push({ what: "schedule", where: at, why });
+      leave(why);
       continue;
     }
-    const owner = text(row.owner_agent_id) ?? text(row.agent_id) ?? text(definition.agentId);
-    const agentId = owner === undefined ? undefined : normalizeAgentId(owner);
     const description = text(row.description);
     schedules.push({
       source: { home, job },
