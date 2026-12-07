@@ -140,7 +140,8 @@ export type PluginOutcome =
   | { kind: "nothing-installed" };
 
 export type PluginInstallContext = {
-  request(method: string, params: unknown): Promise<unknown>;
+  /** `timeoutMs`, when given, is how long to wait for the answer in place of the host's own bound. */
+  request(method: string, params: unknown, options?: { timeoutMs?: number }): Promise<unknown>;
   /** The connection's current, confirmed grant holds `operator.admin`, and this host may write. */
   admin(): boolean;
   /** `hello-ok` `server.version`. */
@@ -198,6 +199,11 @@ export type Shape = "none" | "OFF" | "OFF+G" | "ON+G";
 const RUN_WAIT_MS = 5 * 60_000;
 const RUN_POLL_MS = 5_000;
 const OTHER_DEVICE_MS = 60_000;
+/**
+ * How long the stage's answer is waited for: as long as OpenClaw's own CLI waits for a plugin
+ * change, since npm runs inside it and a client's timeout doesn't stop it (3.4, step 3; #1923).
+ */
+export const STAGE_MS = 10 * 60_000;
 const BUSY_TRIES = 3;
 const SESSION_PAGE = 200;
 const BUSY_WAITS = [1_000, 2_000, 4_000];
@@ -562,7 +568,11 @@ export class PluginInstaller {
   private async call(epoch: number, method: string, params: unknown): Promise<Json> {
     if (this.ctx.epoch() !== epoch) throw new Stop("connection-changed");
     try {
-      return rec(await this.ctx.request(method, params));
+      return rec(
+        await (method === "plugins.install"
+          ? this.ctx.request(method, params, { timeoutMs: STAGE_MS })
+          : this.ctx.request(method, params)),
+      );
     } catch (error) {
       if (this.ctx.epoch() !== epoch) throw new Stop("connection-changed");
       if (!this.ctx.answered(error)) throw new Lost(words(error));

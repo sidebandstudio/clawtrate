@@ -55,26 +55,38 @@ test("F-232: a period with a missing price shows the cost as Partial, never a co
   );
 });
 
-test("F-232: cost unavailable is a state, not a zero, on the row and the page (fixture)", async ({
+test("the Usage row's one grey line: the budget when there is one, else the week's use; the cost and the time on the page (fixture)", async ({
+  page,
+}) => {
+  const line = page.getByTestId("usage-row").locator(".c-stack-value");
+  await openFixture(page, PANE, "light");
+  await expect(line).toHaveText("1.64M of 2.5M tokens this week");
+  await openFixture(page, `${PANE}&budget=none`, "light");
+  await expect(line).toHaveText("1.64M tokens this week");
+  await expect(page.getByTestId("usage-row")).not.toContainText("$");
+  await expect(page.getByTestId("usage-row")).not.toContainText(/as of|PM|AM/);
+});
+
+test("F-232: cost unavailable is a state, not a zero, on the page; the row says only the tokens (fixture)", async ({
   page,
 }) => {
   await openFixture(page, `${PANE}&usage=nocost`, "light");
-  await expect(page.getByTestId("usage-row")).toContainText("cost unavailable");
+  // The row's one grey line is the week's tokens; the cost lives on the Usage page.
+  await expect(page.getByTestId("usage-row")).toContainText("tokens this week");
   await expect(page.getByTestId("usage-row")).not.toContainText("$");
   await page.getByTestId("usage-row").click();
   await expect(page.getByTestId("usage-cost")).toHaveText("Unavailable");
   await expect(page.getByTestId("usage-cost-hint")).toHaveText(
     /^Cost unavailable: the gateway has no price configured for what was used, as of /,
   );
-  // A figure read again for the same period, and the read failed: the row keeps its figure
-  // and says the refresh failed.
+  // A figure read again for the same period, and the read failed: the row keeps its figure (the
+  // Usage page says the refresh failed).
   await openFixture(page, `${PANE}&usage=computing`, "light");
-  await expect(page.getByTestId("usage-row")).toContainText("This week: 1,640,000 tokens so far");
+  const line = page.getByTestId("usage-row").locator(".c-stack-value");
+  // The bot's budget, as its one grey line (the product desk's design).
+  await expect(line).toHaveText("1.64M of 2.5M tokens this week so far");
   await answerReadsWith(page, "fail");
-  await expect(page.getByTestId("usage-row")).toContainText(
-    "This week: 1,640,000 tokens so far · about $3.29 so far, still being counted · Couldn't read it again",
-    { timeout: 15_000 },
-  );
+  await expect(line).toHaveText("1.64M of 2.5M tokens this week so far");
 });
 
 test("F-232: a figure still being counted says so, with its total marked so far (fixture)", async ({
@@ -426,7 +438,7 @@ test("F-235: provider limits carry their window, reset, the gateway's time and n
     settings.getByRole("button", { name: "About Provider limits" }),
   ).toHaveAccessibleDescription(/The gateway doesn't say which of your accounts a limit is about/);
   await expect(
-    settings.getByRole("meter", { name: "OpenAI's Weekly limit: 62% used, as of 5:38 PM" }),
+    settings.getByRole("meter", { name: "OpenAI's weekly limit: 62% used, as of 5:38 PM" }),
   ).toHaveCount(1);
 });
 
@@ -576,7 +588,7 @@ test("F-235: a provider limit's meter carries the reported share as its value an
 test.describe("on a phone", () => {
   test.use(contextFor({ name: "phone", width: 390, height: 844, phone: true }, "light"));
 
-  test("F-235: each window reads as the gateway labels it, a long provider name wraps, and nothing overflows (fixture)", async ({
+  test("F-235: each window reads in the app's words, a long provider name wraps, and nothing overflows (fixture)", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
@@ -598,20 +610,21 @@ test.describe("on a phone", () => {
     ]);
     const rows = settings.getByTestId("limit");
     await expect(rows).toHaveCount(4);
+    // Titled and said in the app's words: "168h" is weekly; an unnamed window is a plain limit.
     const expected = [
-      ["5h", "41% used", "Resets Nov 17."],
-      ["168h", "78% used", "Resets Nov 23."],
-      ["37h", "12% used", "Resets Nov 18."],
-      ["Limit", "55% used", null],
+      ["5-hour", "5-hour ", "41% used", "Resets Nov 17."],
+      ["Weekly", "weekly ", "78% used", "Resets Nov 23."],
+      ["37-hour", "37-hour ", "12% used", "Resets Nov 18."],
+      ["Limit", "", "55% used", null],
     ] as const;
-    for (const [i, [label, share, reset]] of expected.entries()) {
+    for (const [i, [label, word, share, reset]] of expected.entries()) {
       const row = rows.nth(i);
       await expect(row.locator(".c-limit-which")).toHaveText(`${name} · ${label}`);
       await expect(row.locator(".c-limit-share")).toHaveText(share);
       if (reset) await expect(row.locator(".c-limit-reset")).toHaveText(reset);
       else await expect(row.locator(".c-limit-reset")).toHaveCount(0);
       await expect(row.getByRole("meter")).toHaveAccessibleName(
-        `${name}'s ${label} limit: ${share}, as of 5:38 PM`,
+        `${name}'s ${word}limit: ${share}, as of 5:38 PM`,
       );
       // Nothing in the row is cut or reaches past the section, and the share and reset never overlap.
       const fits = await row.evaluate((el) => {
@@ -659,13 +672,13 @@ test("F-236: near a provider's limit the note names no account, closes, and at t
   await openFixture(page, `scene=main&${OTTO_DISK}&access=write&plimit=near`, "light");
   const note = page.getByTestId("limit-note");
   await expect(note).toHaveText(
-    "OpenAI reports 92% of a weekly limit used, as of 5:38 PM. It doesn't say which of your OpenAI accounts.",
+    "OpenAI reports 92% of its weekly limit used, as of 5:38 PM. It doesn't say which of your OpenAI accounts.",
   );
   await note.getByRole("button", { name: "Close" }).click();
   await expect(page.getByTestId("limit-note")).toHaveCount(0);
   await openFixture(page, `scene=main&${OTTO_DISK}&access=write&plimit=reached`, "light");
   await expect(page.getByTestId("limit-note")).toHaveText(
-    "OpenAI reports a weekly limit reached, as of 5:38 PM. It resets Nov 17.",
+    "OpenAI reports its weekly limit reached, as of 5:38 PM. It resets Nov 17.",
   );
   // Closed at 100%, then the provider reports the next window, still at 100%: a new note.
   await page.getByTestId("limit-note").getByRole("button", { name: "Close" }).click();
@@ -701,7 +714,7 @@ test("F-236: near a provider's limit the note names no account, closes, and at t
     })),
   );
   await expect(page.getByTestId("limit-note")).toHaveText(
-    "OpenAI reports a weekly limit reached, as of 5:38 PM. It resets Nov 24.",
+    "OpenAI reports its weekly limit reached, as of 5:38 PM. It resets Nov 24.",
   );
   // A bot on another provider gets no note.
   await openFixture(page, `scene=main&bot=quartermaster&access=write&plimit=near`, "light");
@@ -1003,7 +1016,9 @@ test("F-237: a period whose figures couldn't be read says so, and never shows an
   await expect(settings.getByTestId("usage-all")).toHaveCount(0);
 });
 
-test("the Usage row's value wraps rather than shortening at phone width", async ({ browser }) => {
+test("the Usage row carries one grey line, the budget, whole on one line at phone width", async ({
+  browser,
+}) => {
   const context = await browser.newContext(
     contextFor({ name: "phone", width: 390, height: 844, phone: true }, "light"),
   );
@@ -1011,9 +1026,9 @@ test("the Usage row's value wraps rather than shortening at phone width", async 
   await openFixture(page, `${PANE}&budget=warn`, "light");
   await settle(page);
   const value = page.getByTestId("usage-row").locator(".c-stack-value");
-  await expect(value).toHaveText(
-    "Budget 1,640,000 of 2,000,000 tokens this week · This week: 1,640,000 tokens · about $3.29, as of 5:39 PM",
-  );
+  // The budget when there is one (the product desk's design); the cost and the time are on the
+  // Usage page.
+  await expect(value).toHaveText("1.64M of 2M tokens this week");
   const cut = await value.evaluate((element) => element.scrollWidth > element.clientWidth);
   expect(cut).toBe(false);
   // It wraps onto lines of its own, every one of them shown: no clamp hides the end.
@@ -1023,7 +1038,7 @@ test("the Usage row's value wraps rather than shortening at phone width", async 
     const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
     return { lines, hidden: element.scrollHeight - element.clientHeight };
   });
-  expect(shape.lines).toBeGreaterThan(1);
+  expect(shape.lines).toBe(1);
   expect(shape.hidden).toBeLessThanOrEqual(0);
   await context.close();
 });

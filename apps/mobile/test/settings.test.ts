@@ -1061,7 +1061,7 @@ describe("Usage in iPhone Settings", () => {
       expect(send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits", "readUsage"]);
       expect(send.mock.calls[1]?.[0]).toMatchObject({ botId: null, period: "week", detail: false });
       const limit = renderer.root.find((node) =>
-        node.props.accessibilityLabel?.startsWith("Example provider's Weekly limit"),
+        node.props.accessibilityLabel?.startsWith("Example provider's weekly limit"),
       );
       expect(limit.props.accessible).toBe(true);
       expect(limit.props.accessibilityLabel).toMatch(/80% used, as of .+, resets Nov 20\./);

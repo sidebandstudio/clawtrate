@@ -40,7 +40,7 @@ const SCENES: Scene[] = [
     name: "usage-row",
     query: PANE,
     ready: (page) =>
-      expect(page.getByTestId("usage-row")).toContainText("This week: 1,640,000 tokens"),
+      expect(page.getByTestId("usage-row")).toContainText("1.64M of 2.5M tokens this week"),
   },
   { name: "usage-page", query: PAGE, ready: usagePage },
   { name: "usage-page-warned", query: `${PAGE}&budget=warn`, ready: usagePage },
@@ -91,6 +91,19 @@ const SCENES: Scene[] = [
       await expect(page.getByTestId("budget-reached-note")).toBeVisible();
       await expect(page.getByTestId("limit-note")).toBeVisible();
     },
+  },
+  // Windows the gateway names "168h", "5h", "Week" and "Opus", said in the app's words.
+  {
+    name: "limit-words-note",
+    query: `scene=main&${OTTO_DISK}&access=write&plimit=words`,
+    ready: async (page) => {
+      await expect(page.getByTestId("limit-note").first()).toBeVisible();
+    },
+  },
+  {
+    name: "limit-words-usage",
+    query: `scene=main&${OTTO_DISK}&access=write&plimit=words`,
+    ready: settingsUsage,
   },
 ];
 

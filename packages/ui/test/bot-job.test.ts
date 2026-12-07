@@ -199,7 +199,7 @@ describe("F-627: the job in Settings, for every bot", () => {
 
   it("F-627: saving a job sends nothing; Ask hands one ask to the shell, on the row's read", () => {
     const taken: SetupAsk[] = [];
-    noteJobSaved("pip", JOB);
+    noteJobSaved("gateway:gateway-a", "pip", JOB);
     expect(taken).toEqual([]);
     const ask = setupAskFor("pip", JOB, STAMP)!;
     expect(requestSetupAsk(ask)).toBe(false);

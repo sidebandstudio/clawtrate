@@ -489,6 +489,34 @@ export type LimitWindow = {
   resetAt: number | null;
 };
 
+/** The stand-in label of a window the gateway didn't name. */
+export const UNNAMED_LIMIT = "Limit";
+
+/**
+ * A limit window's name in the app's words, never the gateway's label: a label that is wholly a
+ * length ("168h", "Week", "30m", case ignored) becomes the word for it ("Weekly", "5-hour",
+ * "3-day", "30-minute"); anything else ("Opus", "Extra usage") is as given. `title` heads a row;
+ * `word` goes inside a sentence before "limit", null for a window with no name of its own.
+ */
+export function limitName(label: string): { title: string; word: string | null } {
+  const given = label.trim();
+  const plain = given.toLowerCase();
+  const named = (title: string) => ({ title, word: title.toLowerCase() });
+  if (plain === "" || plain === UNNAMED_LIMIT.toLowerCase())
+    return { title: UNNAMED_LIMIT, word: null };
+  if (plain === "168h" || plain === "week" || plain === "weekly") return named("Weekly");
+  if (plain === "24h" || plain === "day" || plain === "daily") return named("Daily");
+  if (plain === "month" || plain === "monthly") return named("Monthly");
+  const hours = /^(\d+)h$/.exec(plain);
+  if (hours && Number(hours[1]) > 0) {
+    const count = Number(hours[1]);
+    return named(count % 24 === 0 ? `${count / 24}-day` : `${count}-hour`);
+  }
+  const minutes = /^(\d+)m$/.exec(plain);
+  if (minutes && Number(minutes[1]) > 0) return named(`${Number(minutes[1])}-minute`);
+  return { title: given, word: given };
+}
+
 export type ProviderLimit = {
   provider: string;
   displayName: string;
@@ -536,7 +564,7 @@ export function parseLimits(result: unknown): ProviderLimits {
       const used = window?.usedPercent;
       if (!window || typeof used !== "number" || !Number.isFinite(used)) continue;
       windows.push({
-        label: short(window.label) ?? "Limit",
+        label: short(window.label) ?? UNNAMED_LIMIT,
         usedPercent: Math.max(0, Math.min(100, used)),
         resetAt: resetTime(window.resetAt),
       });
