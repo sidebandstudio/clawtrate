@@ -1,18 +1,28 @@
 // A stand-in for the Agent SDK's `query`, driven by a replay player instead of Claude Code. What
 // the adapter hands the SDK becomes the recording's outbound frames, and its inbound frames become
-// the SDK's messages:
-// - out `query.open` {options}: the query's options as JSON (so without the callback)
+// what the SDK gives back:
+// - out `query.open` {options}: the query's options as JSON, a callback as "<function>" and a
+//   header's value as "<hidden>". Tool servers are in it: with `initialize` delivery they reach
+//   Claude Code in its start request, before any prompt.
 // - out `prompt.offer` {message}: each user message the adapter pushes
-// - out `query.interrupt`
+// - out `query.interrupt` {cancelQueued?}; in `interrupt.receipt` {still_queued, cancelled?}: the
+//   interrupt's answer. A Claude Code that sends none (an older one) answers nothing.
+// - out `query.cancel_message` {uuid}; in `cancel.result` {cancelled}
 // - in `permission.request` {toolName, input, options}: Claude Code calls `canUseTool`, once the
-//   messages before it have been read
-// - out `permission.response` {result}: what `canUseTool` returned
+//   messages before it have been read; out `permission.response` {result}: what it returned
+// - in `stderr` {data}: a piece of Claude Code's standard error, given to the `stderr` option
 // - in any other frame: an SDK message
 // - the program's exit: the query ends, throwing when the exit is an error
-// No recording has a frame for `setMcpServers`: its calls are kept for the test to read.
+// What Claude Code does with queued messages after an interrupt is in the recording itself: a
+// message that survives answers with frames stamped with its uuid.
 
-import type { McpServerConfig, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  Options,
+  SDKControlInterruptResponse,
+  SDKMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import type { AgentTransport } from "../transport.ts";
+import type { Recording } from "../replay/recording.ts";
 import type { QueryInput, QueryLike, RunQuery } from "./launch.ts";
 import { AsyncQueue } from "./queue.ts";
 
@@ -20,13 +30,6 @@ export interface ClaudeReplay {
   readonly run: RunQuery;
   /** The options of each query opened, as handed to `query`. */
   readonly opened: readonly Options[];
-  /** The servers of each `setMcpServers` call. */
-  readonly toolServers: readonly Record<string, McpServerConfig>[];
-}
-
-export interface ClaudeReplayOptions {
-  /** Servers `setMcpServers` reports it could not connect to. */
-  readonly unreachable?: readonly string[];
 }
 
 interface PermissionRequest {
@@ -36,28 +39,26 @@ interface PermissionRequest {
   readonly options: { readonly toolUseID: string } & Record<string, unknown>;
 }
 
-export function replayClaudeQuery(
-  transport: AgentTransport,
-  replayOptions: ClaudeReplayOptions = {},
-): ClaudeReplay {
+type Frame = Record<string, unknown>;
+
+export function replayClaudeQuery(transport: AgentTransport): ClaudeReplay {
   const opened: Options[] = [];
-  const toolServers: Record<string, McpServerConfig>[] = [];
-  const unreachable = new Set(replayOptions.unreachable ?? []);
 
   const run = ({ prompt, options }: QueryInput): QueryLike => {
-    const inbox = new AsyncQueue<unknown>();
+    const inbox = new AsyncQueue<Frame>();
     const aborts = new AbortController();
+    const answers: {
+      readonly type: string;
+      readonly resolve: (frame: Frame | undefined) => void;
+    }[] = [];
     let closed = false;
-    const offFrame = transport.onFrame((frame) => inbox.push(frame));
+    const offFrame = transport.onFrame((frame) => inbox.push(frame as Frame));
     const offExit = transport.onExit((exit) => {
       // Nothing reaches a program that has exited.
       closed = true;
       stop();
-      inbox.end(
-        exit.status === "error"
-          ? { error: new Error(`Claude Code exited: ${String(exit.error)}`) }
-          : undefined,
-      );
+      const error = new Error(`Claude Code exited: ${String(exit.error)}`);
+      inbox.end(exit.status === "error" ? { error } : undefined);
     });
     const stop = () => {
       offFrame();
@@ -66,9 +67,11 @@ export function replayClaudeQuery(
     const send = (frame: unknown) => {
       if (!closed) transport.send(frame);
     };
+    const awaitAnswer = (type: string) =>
+      new Promise<Frame | undefined>((resolve) => answers.push({ type, resolve }));
 
     opened.push(options);
-    send({ type: "query.open", options: JSON.parse(JSON.stringify(options)) });
+    send({ type: "query.open", options: JSON.parse(JSON.stringify(options, shown)) });
     void (async () => {
       for await (const message of prompt) send({ type: "prompt.offer", message });
     })().catch(() => {});
@@ -83,27 +86,35 @@ export function replayClaudeQuery(
     };
 
     async function* messages(): AsyncGenerator<SDKMessage> {
-      for await (const frame of inbox) {
-        if (isPermissionRequest(frame)) void answer(frame).catch(() => {});
-        else yield frame as SDKMessage;
+      try {
+        for await (const frame of inbox) {
+          const waiting = answers.findIndex((entry) => entry.type === frame.type);
+          if (waiting >= 0) answers.splice(waiting, 1)[0]!.resolve(frame);
+          else if (frame.type === "permission.request") {
+            void answer(frame as unknown as PermissionRequest).catch(() => {});
+          } else if (frame.type === "stderr") options.stderr?.(String(frame.data));
+          else yield frame as unknown as SDKMessage;
+        }
+      } finally {
+        for (const entry of answers.splice(0)) entry.resolve(undefined);
       }
     }
 
     const iterator = messages();
     return {
       [Symbol.asyncIterator]: () => iterator,
-      interrupt: async () => send({ type: "query.interrupt" }),
-      initializationResult: async () => ({}),
-      setMcpServers: async (servers) => {
-        toolServers.push(servers);
-        const names = Object.keys(servers);
-        return {
-          added: names.filter((name) => !unreachable.has(name)),
-          removed: [],
-          errors: Object.fromEntries(
-            names.filter((name) => unreachable.has(name)).map((name) => [name, "unreachable"]),
-          ),
-        };
+      interrupt: async (request) => {
+        const receipt = awaitAnswer("interrupt.receipt");
+        send({ type: "query.interrupt", ...(request?.cancelQueued ? { cancelQueued: true } : {}) });
+        const frame = await receipt;
+        if (!frame) return undefined;
+        const { type: _type, ...rest } = frame;
+        return rest as unknown as SDKControlInterruptResponse;
+      },
+      cancelAsyncMessage: async (uuid) => {
+        const result = awaitAnswer("cancel.result");
+        send({ type: "query.cancel_message", uuid });
+        return (await result)?.cancelled === true;
       },
       close: () => {
         closed = true;
@@ -114,41 +125,72 @@ export function replayClaudeQuery(
     };
   };
 
-  return { run, opened, toolServers };
+  return { run, opened };
 }
 
-function isPermissionRequest(frame: unknown): frame is PermissionRequest {
-  return (
-    typeof frame === "object" &&
-    frame !== null &&
-    Reflect.get(frame, "type") === "permission.request"
-  );
+/** What a frame shows of an option: a callback by its kind, and never a header's value. */
+function shown(this: unknown, key: string, value: unknown): unknown {
+  if (typeof value === "function") return "<function>";
+  if (key === "headers" && typeof value === "object" && value !== null) {
+    return Object.fromEntries(Object.keys(value).map((name) => [name, "<hidden>"]));
+  }
+  return value;
+}
+
+/** The values a test run makes that a recording holds as placeholders. */
+export interface ClaudeRunValues {
+  /** The `claude` the adapter found, `<claude>` in a recording. */
+  readonly claude: string;
+  /** The PATH the session was opened with, `<path>` in a recording. */
+  readonly path: string;
 }
 
 /**
- * Compares a recording's frames with this adapter's, for a player's `normalize`. A recorded
- * `query.open` keeps a few of its recorder's options, and the two are compared on the ones both
- * carry: `permissionMode`, `allowDangerouslySkipPermissions`, `resume` and `model`. Dropped from
- * the recording: its recorder's tool preset (`tools`, Claude Code's default, which this adapter
- * leaves alone), thinking display (`settings`) and the id it chose for a new conversation
- * (`sessionId`; this adapter lets Claude Code choose). Dropped from this adapter's: what the
- * recording leaves out (the executable, folder, environment, appended instructions, setting
- * sources and partial messages). A user message's `uuid` is an id its recorder made.
+ * The player's `normalize` for a Claude recording. A recording made in this adapter's own frames
+ * (its `query.open` names the executable) is compared whole, with only the run's own values
+ * mapped to the recording's placeholders: every option, every uuid. A recording another client
+ * made keeps a few of that client's options, so its `query.open` is compared on the ones both
+ * carry (`permissionMode`, `allowDangerouslySkipPermissions`, `resume`, `model`); its client sent
+ * no uuid with a prompt when its prompts have none, and called a plain interrupt.
  */
-export function normalizeClaudeFrame(frame: unknown): unknown {
-  if (typeof frame !== "object" || frame === null) return frame;
-  const record = frame as Record<string, unknown>;
-  if (record.type === "query.open") {
-    const options = (record.options ?? {}) as Record<string, unknown>;
-    const kept = ["permissionMode", "allowDangerouslySkipPermissions", "resume", "model"];
-    return {
-      type: "query.open",
-      options: Object.fromEntries(kept.map((key) => [key, options[key]])),
-    };
+export function claudeNormalizer(
+  recording: Recording,
+  values: ClaudeRunValues,
+): (frame: unknown) => unknown {
+  const outbound = recording.entries.flatMap((entry) =>
+    entry.type === "expect_outbound" ? [entry.frame as Frame] : [],
+  );
+  const opening = outbound.find((frame) => frame.type === "query.open");
+  const ours = Object.hasOwn((opening?.options ?? {}) as object, "pathToClaudeCodeExecutable");
+  if (ours) return (frame) => placed(frame, values);
+  const offers = outbound.filter((frame) => frame.type === "prompt.offer");
+  const promptUuids = offers.some((frame) => Object.hasOwn(frame.message as object, "uuid"));
+  return (frame) => {
+    if (typeof frame !== "object" || frame === null) return frame;
+    const record = frame as Frame;
+    if (record.type === "query.open") {
+      const options = (record.options ?? {}) as Frame;
+      const kept = ["permissionMode", "allowDangerouslySkipPermissions", "resume", "model"];
+      return {
+        type: record.type,
+        options: Object.fromEntries(kept.map((key) => [key, options[key]])),
+      };
+    }
+    if (record.type === "prompt.offer" && !promptUuids) {
+      const { uuid: _uuid, ...message } = record.message as Frame;
+      return { type: record.type, message };
+    }
+    if (record.type === "query.interrupt") return { type: record.type };
+    return frame;
+  };
+}
+
+function placed(value: unknown, values: ClaudeRunValues): unknown {
+  if (value === values.claude) return "<claude>";
+  if (value === values.path) return "<path>";
+  if (Array.isArray(value)) return value.map((item) => placed(item, values));
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, placed(v, values)]));
   }
-  if (record.type === "prompt.offer") {
-    const { uuid: _uuid, ...message } = record.message as Record<string, unknown>;
-    return { type: "prompt.offer", message };
-  }
-  return frame;
+  return value;
 }

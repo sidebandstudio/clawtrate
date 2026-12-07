@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ClaudeAdapter,
-  normalizeClaudeFrame,
+  claudeNormalizer,
   playRecording,
   replayClaudeQuery,
   type AgentEvent,
@@ -30,6 +30,9 @@ export function fakeClaudeFolder(): {
   return { dir, path, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+/** The one fake `claude` of a test file; its folder is the PATH sessions are opened with. */
+export const claude = fakeClaudeFolder();
+
 export interface Played {
   readonly recording: Recording;
   readonly player: ReturnType<typeof playRecording>;
@@ -38,21 +41,38 @@ export interface Played {
   readonly logged: string[];
 }
 
+/**
+ * The recording's own prompt uuids in the order it sent them, so the adapter's messages carry the
+ * uuids the recorded frames answer; any further message gets a made-up one.
+ */
+export function recordedUuids(recording: Recording): () => string {
+  const uuids: string[] = [];
+  for (const entry of recording.entries) {
+    if (entry.type !== "expect_outbound") continue;
+    const frame = entry.frame as { type?: string; message?: { uuid?: unknown } };
+    const uuid = frame.type === "prompt.offer" ? frame.message?.uuid : undefined;
+    if (typeof uuid === "string" && !uuids.includes(uuid)) uuids.push(uuid);
+  }
+  let extra = 0;
+  return () => uuids.shift() ?? `00000000-0000-4000-8000-ffff${String(++extra).padStart(8, "0")}`;
+}
+
 export function play(
   source: string | Recording,
-  options: { holdAt?: readonly HoldPoint[]; unreachable?: readonly string[] } = {},
+  options: { holdAt?: readonly HoldPoint[]; newUuid?: () => string } = {},
 ): Played {
   const recording = typeof source === "string" ? loadRecording(source) : source;
   const player = playRecording(recording, {
-    normalize: normalizeClaudeFrame,
+    normalize: claudeNormalizer(recording, { claude: claude.path, path: claude.dir }),
     ...(options.holdAt ? { holdAt: options.holdAt } : {}),
   });
-  const replay = replayClaudeQuery(
-    player.transport,
-    options.unreachable ? { unreachable: options.unreachable } : {},
-  );
+  const replay = replayClaudeQuery(player.transport);
   const logged: string[] = [];
-  const adapter = new ClaudeAdapter({ run: replay.run, log: (line) => logged.push(line) });
+  const adapter = new ClaudeAdapter({
+    run: replay.run,
+    log: (line) => logged.push(line),
+    newUuid: options.newUuid ?? recordedUuids(recording),
+  });
   return { recording, player, replay, adapter, logged };
 }
 
@@ -113,7 +133,6 @@ export class Watched {
 
 export async function open(
   played: Played,
-  claude: { readonly dir: string },
   input: Partial<OpenSessionInput> = {},
 ): Promise<Watched> {
   const model = played.recording.metadata?.model;

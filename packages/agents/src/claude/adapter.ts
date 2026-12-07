@@ -1,5 +1,6 @@
 // Claude Code, driven through Anthropic's Agent SDK on the person's own installed `claude`.
 
+import { randomUUID } from "node:crypto";
 import type {
   AgentAdapter,
   AgentCapabilities,
@@ -16,6 +17,8 @@ export interface ClaudeAdapterOptions {
   readonly run?: RunQuery;
   /** Where a tool server Claude Code could not reach is reported, by name only. */
   readonly log?: (line: string) => void;
+  /** Makes each user message's uuid; tests give a recording's. */
+  readonly newUuid?: () => string;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -42,6 +45,7 @@ export class ClaudeAdapter implements AgentAdapter {
     const executable = await findClaude(input.env, this.#options.claudePath);
     const run = this.#options.run ?? (await loadQuery());
     const log = this.#options.log ?? ((line: string) => console.warn(line));
-    return new ClaudeSession(input, { executable, run, log });
+    const newUuid = this.#options.newUuid ?? randomUUID;
+    return new ClaudeSession(input, { executable, run, log, newUuid });
   }
 }

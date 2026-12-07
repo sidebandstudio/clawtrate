@@ -6,8 +6,11 @@ export interface ClaudeCommandResult {
   readonly stdout: string;
 }
 
-/** Runs `claude` with these arguments to its end. Rejects when it cannot be started. */
-export type RunClaudeCommand = (args: readonly string[]) => Promise<ClaudeCommandResult>;
+/** Runs the program at `path` with these arguments to its end. Rejects when it cannot be started. */
+export type RunClaudeCommand = (
+  path: string,
+  args: readonly string[],
+) => Promise<ClaudeCommandResult>;
 
 export interface ClaudeStatus {
   readonly installed: boolean;
@@ -16,10 +19,14 @@ export interface ClaudeStatus {
   readonly signedIn: boolean;
 }
 
-export async function readClaudeStatus(run: RunClaudeCommand): Promise<ClaudeStatus> {
-  const version = await run(["--version"]).catch(() => null);
+/** Asks the program sessions start, the path `findClaude` gives, so both describe the same one. */
+export async function readClaudeStatus(
+  claudePath: string,
+  run: RunClaudeCommand,
+): Promise<ClaudeStatus> {
+  const version = await run(claudePath, ["--version"]).catch(() => null);
   if (version === null || version.exitCode !== 0) return { installed: false, signedIn: false };
-  const status = await run(["auth", "status", "--json"]).catch(() => null);
+  const status = await run(claudePath, ["auth", "status", "--json"]).catch(() => null);
   const number = version.stdout.trim().split(/\s+/)[0];
   return {
     installed: true,

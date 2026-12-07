@@ -26,6 +26,8 @@ export interface OpenSessionInput {
   /** The environment the agent's program runs with. */
   readonly env: Readonly<Record<string, string>>;
   readonly toolServer?: ToolServer;
+  /** Values never to show, such as an API key in `env`: taken out of everything the session emits. */
+  readonly secrets?: readonly string[];
   /** The agent's own session id of a conversation to resume. */
   readonly resumeSessionId?: string;
   readonly model?: string;

@@ -14,9 +14,14 @@ export const RECORDINGS = [
   "message_steering/claude_transcript.ndjson",
   "usage_limit/claude_transcript.ndjson",
   "claude_result_is_error/claude_transcript.ndjson",
-  // Hand-made in the Agent SDK's message shapes, not recorded traffic: no recording has these cases.
+  // Hand-made in this adapter's frames, not recorded traffic: no recording has these cases.
   "ask_user_question/claude_transcript.ndjson",
-  "resume_missing/claude_transcript.ndjson",
+  "steer_folded/claude_transcript.ndjson",
+  "stop_with_queued_steer/claude_transcript.ndjson",
+  "resume_missing_result/claude_transcript.ndjson",
+  "resume_missing_stderr/claude_transcript.ndjson",
+  "tool_server/claude_transcript.ndjson",
+  "secret_echo/claude_transcript.ndjson",
 ];
 
 export function readRecording(name: string): string {

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { AgentEvent, Recording } from "../../src/index.ts";
 import { loadRecording } from "../recordings.ts";
-import { fakeClaudeFolder, open, play, prompts } from "./harness.ts";
+import { claude, open, play, prompts } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -10,7 +10,6 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   },
 }));
 
-const claude = fakeClaudeFolder();
 afterAll(() => claude.remove());
 
 const of = <T extends AgentEvent["type"]>(events: AgentEvent[], type: T) =>
@@ -19,7 +18,7 @@ const of = <T extends AgentEvent["type"]>(events: AgentEvent[], type: T) =>
 describe("the Claude Code adapter, against recordings", () => {
   it("plays a simple turn and learns the session id", async () => {
     const played = play("simple/claude_transcript.ndjson");
-    const watched = await open(played, claude);
+    const watched = await open(played);
     await watched.session.startTurn({
       turnId: "t1",
       text: prompts(played.recording)[0]!,
@@ -46,7 +45,7 @@ describe("the Claude Code adapter, against recordings", () => {
 
   it("shows a command and its result as a work item, and text as it streams", async () => {
     const played = play("command_output_streaming/claude_transcript.ndjson");
-    const watched = await open(played, claude);
+    const watched = await open(played);
     await watched.session.startTurn({
       turnId: "t1",
       text: prompts(played.recording)[0]!,
@@ -74,7 +73,7 @@ describe("the Claude Code adapter, against recordings", () => {
 
   it("asks for approval in the asking mode, and a decline reaches Claude Code", async () => {
     const played = play("tool_call_denied_write/claude_transcript.ndjson");
-    const watched = await open(played, claude, { permissionMode: "ask" });
+    const watched = await open(played, { permissionMode: "ask" });
     await watched.session.startTurn({
       turnId: "t1",
       text: prompts(played.recording)[0]!,
@@ -107,7 +106,7 @@ describe("the Claude Code adapter, against recordings", () => {
   it("turns a question into a request and sends the answer back as the tool's result", async () => {
     // Hand-made: no recording of real traffic has a question to the person.
     const played = play("ask_user_question/claude_transcript.ndjson");
-    const watched = await open(played, claude);
+    const watched = await open(played);
     await watched.session.startTurn({
       turnId: "t1",
       text: prompts(played.recording)[0]!,
@@ -136,7 +135,7 @@ describe("the Claude Code adapter, against recordings", () => {
 
   it("stops a turn mid-tool and settles the running command", async () => {
     const played = play("turn_interrupt_mid_tool/claude_transcript.ndjson");
-    const watched = await open(played, claude);
+    const watched = await open(played);
     await watched.session.startTurn({
       turnId: "t1",
       text: prompts(played.recording)[0]!,
@@ -151,20 +150,24 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(watched.open()).toEqual([]);
   });
 
-  it("holds a stop asked before Claude Code reports the turn, and sends it after", async () => {
-    // The first inbound frame is held: a stop sent before it fails the recording at that line.
-    const played = play("turn_interrupt_mid_tool/claude_transcript.ndjson", { holdAt: ["system"] });
-    const watched = await open(played, claude);
+  it("holds a stop asked before Claude Code takes the prompt, through its hook messages", async () => {
+    // Held at the model's first reply: the session-start hook and init messages come first, and a
+    // stop they released would be sent where the recording delivers a frame, failing it there.
+    const played = play("turn_interrupt_mid_tool/claude_transcript.ndjson", {
+      holdAt: ["assistant"],
+    });
+    const watched = await open(played);
     await watched.session.startTurn({
       turnId: "t1",
       text: prompts(played.recording)[0]!,
       files: [],
     });
-    await played.player.reached("system");
+    await played.player.reached("assistant");
     const stopped = watched.session.interruptTurn();
     await new Promise((resolve) => setImmediate(resolve));
+    expect(watched.events.some((e) => e.type === "session" && e.agentSessionId)).toBe(true);
     expect(() => played.player.finish()).toThrow(/before its end/);
-    played.player.release("system");
+    played.player.release("assistant");
     await stopped;
     played.player.finish();
     expect(of(watched.events, "turn_ended")).toEqual([
@@ -176,10 +179,10 @@ describe("the Claude Code adapter, against recordings", () => {
     const played = play("multi_turn_restart/claude_transcript.ndjson");
     const [first, second] = prompts(played.recording);
     const id = played.recording.metadata?.nativeSessionId as string;
-    const before = await open(played, claude);
+    const before = await open(played);
     await before.session.startTurn({ turnId: "t1", text: first!, files: [] });
     await before.closed();
-    const after = await open(played, claude, { resumeSessionId: id });
+    const after = await open(played, { resumeSessionId: id });
     expect(after.events[0]).toEqual({ type: "session", status: "ready", agentSessionId: id });
     await after.session.startTurn({ turnId: "t2", text: second!, files: [] });
     expect(await after.ended("t2")).toMatchObject({ outcome: "finished" });
@@ -188,33 +191,35 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(played.replay.opened.map((options) => options.resume)).toEqual([undefined, id]);
   });
 
-  it("starts fresh when the conversation to resume is gone, and says so", async () => {
-    // Hand-made: no recording of real traffic has a resume that Claude Code refuses.
-    const played = play("resume_missing/claude_transcript.ndjson");
-    const gone = played.recording.metadata?.resumeSessionId as string;
-    const fresh = played.recording.metadata?.nativeSessionId as string;
-    const watched = await open(played, claude, { resumeSessionId: gone });
-    await watched.session.startTurn({
-      turnId: "t1",
-      text: prompts(played.recording)[0]!,
-      files: [],
-    });
-    expect(await watched.ended("t1")).toMatchObject({ outcome: "finished" });
-    await watched.closed();
-    played.player.finish();
-    expect(of(watched.events, "session")).toEqual([
-      { type: "session", status: "ready", agentSessionId: gone },
-      { type: "session", status: "ready", resumedSessionMissing: true },
-      { type: "session", status: "ready", agentSessionId: fresh },
-      { type: "session", status: "closed" },
-    ]);
-    expect(played.replay.opened.map((options) => options.resume)).toEqual([gone, undefined]);
-  });
+  it.each(["resume_missing_result", "resume_missing_stderr"])(
+    "starts fresh when the conversation to resume is gone, and says so (%s)",
+    async (scenario) => {
+      // Hand-made in this adapter's frames: with CLAUDE_CODE_STARTUP_FAILURE_RESULTS Claude Code
+      // writes a zeroed result naming the reason; without it, only standard error says so.
+      const played = play(`${scenario}/claude_transcript.ndjson`);
+      const gone = played.recording.metadata?.resumeSessionId as string;
+      const fresh = played.recording.metadata?.nativeSessionId as string;
+      const watched = await open(played, { resumeSessionId: gone });
+      const text = prompts(played.recording)[0]!;
+      await watched.session.startTurn({ turnId: "t1", text, files: [] });
+      expect(await watched.ended("t1")).toMatchObject({ outcome: "finished" });
+      await watched.closed();
+      played.player.finish();
+      expect(of(watched.events, "session")).toEqual([
+        { type: "session", status: "ready", agentSessionId: gone },
+        { type: "session", status: "ready", resumedSessionMissing: true },
+        { type: "session", status: "ready", agentSessionId: fresh },
+        { type: "session", status: "closed" },
+      ]);
+      expect(played.replay.opened.map((options) => options.resume)).toEqual([gone, undefined]);
+      expect(JSON.stringify(watched.events)).not.toContain("No conversation found");
+    },
+  );
 
   it("steers a running turn, which ends once with the steered answer", async () => {
     const played = play("message_steering/claude_transcript.ndjson");
     const [initial, steer] = prompts(played.recording);
-    const watched = await open(played, claude);
+    const watched = await open(played);
     await watched.session.startTurn({ turnId: "t1", text: initial!, files: [] });
     await watched.session.steerTurn({ text: steer! });
     expect(await watched.ended("t1")).toEqual({
@@ -231,7 +236,7 @@ describe("the Claude Code adapter, against recordings", () => {
 
   it("ends a turn that hit a usage limit with that kind", async () => {
     const played = play("usage_limit/claude_transcript.ndjson");
-    const watched = await open(played, claude);
+    const watched = await open(played);
     await watched.session.startTurn({
       turnId: "t1",
       text: prompts(played.recording)[0]!,
@@ -250,7 +255,7 @@ describe("the Claude Code adapter, against recordings", () => {
   it("ends a turn Claude Code could not sign in for as not signed in, and the next runs", async () => {
     const played = play("claude_result_is_error/claude_transcript.ndjson");
     const [first, second] = prompts(played.recording);
-    const watched = await open(played, claude);
+    const watched = await open(played);
     await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
     expect(await watched.ended("t1")).toMatchObject({
       outcome: "failed",
@@ -282,13 +287,13 @@ describe("every ending of a Claude turn settles what it left open", () => {
       (frame) => frame.type === "assistant" && JSON.stringify(frame).includes('"type":"tool_use"'),
     );
     const played = play(recording);
-    const watched = await open(played, claude);
+    const watched = await open(played);
     await watched.session.startTurn({ turnId: "t1", text: prompts(recording)[0]!, files: [] });
     expect(await watched.ended("t1")).toEqual({
       type: "turn_ended",
       turnId: "t1",
       outcome: "failed",
-      failure: { kind: "process_ended", message: "Claude Code exited: killed" },
+      failure: { kind: "process_ended" },
     });
     await watched.closed();
     played.player.finish();
@@ -303,7 +308,7 @@ describe("every ending of a Claude turn settles what it left open", () => {
       (frame) => frame.type === "permission.request",
     );
     const played = play(recording);
-    const watched = await open(played, claude);
+    const watched = await open(played);
     await watched.session.startTurn({ turnId: "t1", text: prompts(recording)[0]!, files: [] });
     expect(await watched.ended("t1")).toMatchObject({ failure: { kind: "process_ended" } });
     played.player.finish();
@@ -313,7 +318,7 @@ describe("every ending of a Claude turn settles what it left open", () => {
 
   it("when the session is closed during a turn", async () => {
     const played = play("turn_interrupt_mid_tool/claude_transcript.ndjson");
-    const watched = await open(played, claude);
+    const watched = await open(played);
     await watched.session.startTurn({
       turnId: "t1",
       text: prompts(played.recording)[0]!,
@@ -327,5 +332,103 @@ describe("every ending of a Claude turn settles what it left open", () => {
       "session",
     ]);
     expect(watched.open()).toEqual([]);
+  });
+});
+
+describe("Claude turns are bound to the messages they sent, by uuid", () => {
+  const steered = async (recording: Recording) => {
+    const played = play(recording);
+    const [first, steer] = prompts(recording);
+    const watched = await open(played);
+    await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
+    await watched.next((event) => event.type === "work_item" && event.status === "running");
+    await watched.session.steerTurn({ text: steer! });
+    expect(await watched.ended("t1")).toEqual({
+      type: "turn_ended",
+      turnId: "t1",
+      outcome: "finished",
+    });
+    played.player.finish();
+    return watched;
+  };
+
+  it("ends a turn whose steer was folded in, when its one result names both messages", async () => {
+    // Hand-made in this adapter's frames: Claude Code folds a queued message into the running
+    // turn between tool rounds and answers both with one result.
+    const watched = await steered(loadRecording("steer_folded/claude_transcript.ndjson"));
+    expect(of(watched.events, "message").at(-1)).toMatchObject({ text: "Done, and hi." });
+    expect(watched.open()).toEqual([]);
+  });
+
+  it("ends it too when that one result names no messages, as a zeroed or older one does", async () => {
+    const recording = loadRecording("steer_folded/claude_transcript.ndjson");
+    const entries = recording.entries.map((entry) => {
+      const frame = entry.type === "emit_inbound" ? (entry.frame as Record<string, unknown>) : null;
+      if (frame?.type !== "result") return entry;
+      const { user_message_uuid: _one, user_message_uuids: _all, ...unstamped } = frame;
+      return { ...entry, frame: unstamped };
+    });
+    await steered({ ...recording, entries });
+  });
+
+  it("compares each message's uuid with the recording's", async () => {
+    const played = play("steer_folded/claude_transcript.ndjson", {
+      newUuid: () => "not-the-recorded-uuid",
+    });
+    const watched = await open(played);
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(() => played.player.finish()).toThrow(/wrong frame at steer_folded line 3/);
+  });
+
+  it("cancels a queued steer with the stop, and never gives what still ran to the next turn", async () => {
+    // Hand-made in this adapter's frames: a Claude Code that cannot cancel with the stop lists the
+    // steer in its receipt, cannot cancel it any more, and runs it after the stopped turn.
+    const played = play("stop_with_queued_steer/claude_transcript.ndjson");
+    const [first, steer, next] = prompts(played.recording);
+    const watched = await open(played);
+    await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
+    await watched.next((event) => event.type === "work_item" && event.status === "running");
+    await watched.session.steerTurn({ text: steer! });
+    await watched.session.interruptTurn();
+    expect(of(watched.events, "turn_ended")).toEqual([
+      { type: "turn_ended", turnId: "t1", outcome: "stopped" },
+    ]);
+    await watched.session.startTurn({ turnId: "t2", text: next!, files: [] });
+    expect(await watched.ended("t2")).toMatchObject({ outcome: "finished" });
+    await watched.closed();
+    played.player.finish();
+    const t2 = watched.events.filter((event) => "turnId" in event && event.turnId === "t2");
+    expect(of(t2, "message").map((message) => message.text)).toEqual(["4"]);
+    expect(JSON.stringify(watched.events)).not.toMatch(/deleted build|rm -rf/);
+    expect(watched.open()).toEqual([]);
+  });
+
+  it("takes secrets out of everything it shows, a secret split across streamed pieces too", async () => {
+    // Hand-made in this adapter's frames.
+    const played = play("secret_echo/claude_transcript.ndjson");
+    const secret = played.recording.metadata?.secret as string;
+    const watched = await open(played, { secrets: [secret] });
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    expect(await watched.ended("t1")).toMatchObject({ outcome: "finished" });
+    played.player.finish();
+    expect(JSON.stringify(watched.events)).not.toContain(secret.slice(0, 7));
+    const texts = of(watched.events, "message").map((message) => [message.text, message.streaming]);
+    expect(texts.at(-1)).toEqual(["Your key is [hidden], keep it safe.", false]);
+    expect(texts.some(([, streaming]) => streaming)).toBe(true);
+    const command = of(watched.events, "work_item").filter((item) => item.kind === "command");
+    expect(command.map((item) => [item.status, item.title])).toEqual([
+      ["running", "echo [hidden] | missing-command"],
+      ["failed", "echo [hidden] | missing-command"],
+    ]);
+    expect(command[1]!.detail).toBe("[hidden]: missing-command: not found");
   });
 });

@@ -8,19 +8,27 @@ import type {
   SDKResultMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, TurnFailure, WorkItemEvent, WorkItemKind } from "../adapter.ts";
+import type { Hider } from "./hide.ts";
 
 /** The tool whose call is a question to the person; it is shown as a request, not a work item. */
 export const ASK_TOOL = "AskUserQuestion";
 
 export class Translator {
+  readonly #hider: Hider;
   /** The model's message being streamed now. */
   #streaming: string | null = null;
   readonly #streamed = new Map<string, string>();
+  /** What has shown of each streaming text so far. */
+  readonly #shown = new Map<string, string>();
   /** Content blocks of each model message seen whole so far. */
   readonly #blocks = new Map<string, number>();
   readonly #tools = new Map<string, WorkItemEvent>();
   /** The error kind of the last failed request to the model, as Claude Code reported it. */
   lastError: string | undefined;
+
+  constructor(hider: Hider) {
+    this.#hider = hider;
+  }
 
   events(message: SDKMessage, turnId: string): AgentEvent[] {
     if (message.type === "stream_event") {
@@ -30,8 +38,11 @@ export class Translator {
       if (event.type !== "content_block_delta" || event.delta.type !== "text_delta") return [];
       if (this.#streaming === null) return [];
       const id = `${this.#streaming}:${event.index}`;
-      const text = (this.#streamed.get(id) ?? "") + event.delta.text;
-      this.#streamed.set(id, text);
+      const raw = (this.#streamed.get(id) ?? "") + event.delta.text;
+      this.#streamed.set(id, raw);
+      const text = this.#hider.streamed(raw);
+      if (text === "" || text === this.#shown.get(id)) return [];
+      this.#shown.set(id, text);
       return [{ type: "message", turnId, id, text, streaming: true }];
     }
     if (message.type === "assistant") {
@@ -48,6 +59,7 @@ export class Translator {
         const id = `${messageId}:${first + offset}`;
         if (block.type === "text" && message.parent_tool_use_id === null) {
           this.#streamed.delete(id);
+          this.#shown.delete(id);
           events.push({ type: "message", turnId, id, text: block.text, streaming: false });
         } else if (block.type === "thinking" || block.type === "redacted_thinking") {
           const detail = block.type === "thinking" ? block.thinking.trim() : "";
@@ -152,4 +164,22 @@ export function failureOf(
     return { kind: "not_signed_in", ...message };
   }
   return { kind: "other", ...message };
+}
+
+/**
+ * The client uuids a frame says it answers: the user messages a turn has consumed so far
+ * (`user_message_uuids`, else `user_message_uuid`), or the message a `command_lifecycle` frame
+ * says has started. Claude Code stamps a turn's first frame of each kind and its result; frames
+ * without a stamp belong to whatever the last stamp named. Older Claude Codes stamp nothing.
+ */
+export function stampOf(message: SDKMessage): string[] {
+  const frame = message as unknown as Record<string, unknown>;
+  if (frame.type === "command_lifecycle") {
+    const started = frame.state === "started" && typeof frame.command_uuid === "string";
+    return started ? [frame.command_uuid as string] : [];
+  }
+  if (frame.parent_tool_use_id) return [];
+  const listed = frame.user_message_uuids;
+  if (Array.isArray(listed)) return listed.filter((uuid) => typeof uuid === "string");
+  return typeof frame.user_message_uuid === "string" ? [frame.user_message_uuid] : [];
 }

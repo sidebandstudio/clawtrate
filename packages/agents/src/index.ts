@@ -17,4 +17,9 @@ export {
 } from "./replay/player.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
 export { readClaudeStatus, type ClaudeStatus, type RunClaudeCommand } from "./claude/status.ts";
-export { normalizeClaudeFrame, replayClaudeQuery, type ClaudeReplay } from "./claude/replay.ts";
+export {
+  claudeNormalizer,
+  replayClaudeQuery,
+  type ClaudeReplay,
+  type ClaudeRunValues,
+} from "./claude/replay.ts";

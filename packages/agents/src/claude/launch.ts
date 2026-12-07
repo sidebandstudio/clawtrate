@@ -3,42 +3,54 @@
 // Anthropic's Agent SDK (`@anthropic-ai/claude-agent-sdk`, pinned to one version in package.json),
 // whose `query` starts the program with these options:
 // - pathToClaudeCodeExecutable: always the person's own installed `claude`, never the program
-//   that ships inside the SDK's package (those are not even installed).
+//   that ships inside the SDK's package (those are not even installed). An explicit path must be
+//   absolute: the program starts in the bot's folder, which the bot's agent can write.
 // - cwd: the bot's folder, where Claude Code works.
-// - env: the environment the session was opened with, as given. No CLAUDE_CONFIG_DIR is added:
-//   Claude Code runs on the person's own settings and sign-in, and nothing here opens them.
+// - env: the environment the session was opened with, plus CLAUDE_CODE_STARTUP_FAILURE_RESULTS,
+//   which makes Claude Code report a failed start (such as a conversation to resume that is gone)
+//   as a result message rather than only on standard error. No CLAUDE_CONFIG_DIR is added: Claude
+//   Code runs on the person's own settings and sign-in, and nothing here opens them.
 // - systemPrompt: Claude Code's own instructions, with the bot's instructions appended.
 // - settingSources: the person's, the project's and the local settings, written out rather than
-//   left to the SDK's default, so the person's tool servers, skills and plugins load.
+//   left to the SDK's default, so the person's tool servers, skills and plugins load. Know that
+//   `project` and `local` mean the settings files in the bot's own folder apply, and the bot's
+//   agent can write that folder: what it writes there applies from its next start.
 // - permissionMode: the bot never asks (bypassPermissions) unless asking is turned on, which is
 //   Claude Code's own asking mode (default). Only modes Claude Code enforces itself are offered.
 // - canUseTool: installed in every mode, for questions to the person and, when asking, approvals.
+// - stderr: read only to recognise known failures; never passed on.
 // - includePartialMessages: the reply's text arrives as it is written.
 // - resume: the conversation to carry on, when there is one; otherwise Claude Code starts one.
 // - model, effort: only when the bot names them.
-// The bot's tool server is not one of the options: it is handed over once the program has started
-// (`addToolServer`), so its token is never in the program's arguments or its environment.
+// - mcpServers with mcpServersDelivery "initialize": the bot's tool server, sent in the start
+//   request over Claude Code's standard input, so its token is never in the program's arguments
+//   or environment, and the first prompt waits until Claude Code has taken the server.
 
 import { constants } from "node:fs";
-import { access } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { delimiter, isAbsolute, join } from "node:path";
 import type {
   CanUseTool,
   EffortLevel,
-  McpServerConfig,
-  McpSetServersResult,
   Options,
   PermissionMode as ClaudeMode,
+  SDKControlInterruptResponse,
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { OpenSessionInput, PermissionMode, ToolServer } from "../adapter.ts";
+import type { OpenSessionInput, PermissionMode } from "../adapter.ts";
 
 /** What the adapter uses of the SDK's `Query`. */
 export interface QueryLike extends AsyncIterable<SDKMessage> {
-  interrupt(): Promise<unknown>;
-  initializationResult(): Promise<unknown>;
-  setMcpServers(servers: Record<string, McpServerConfig>): Promise<McpSetServersResult>;
+  /**
+   * `cancelQueued` is in the SDK's implementation (it sends the interrupt's `cancel_queued`) but
+   * not in its declared signature; a Claude Code that does not offer it leaves queued messages.
+   */
+  interrupt(options?: {
+    readonly cancelQueued?: boolean;
+  }): Promise<SDKControlInterruptResponse | undefined>;
+  /** In the SDK's implementation (`cancel_async_message`), not in its declared types. */
+  cancelAsyncMessage?(uuid: string): Promise<boolean>;
   close(): void;
 }
 
@@ -72,11 +84,17 @@ const EFFORTS: readonly string[] = [
   "max",
 ] satisfies EffortLevel[];
 
-/** The `claude` to start: the path given, or else the first `claude` on the session's PATH. */
+/**
+ * The `claude` to start: the absolute path given, or else the first `claude` on the session's PATH
+ * that is a file Claude Code could be started from. This is also the program `readClaudeStatus` asks.
+ */
 export async function findClaude(
   env: Readonly<Record<string, string>>,
   explicitPath?: string,
 ): Promise<string> {
+  if (explicitPath !== undefined && !isAbsolute(explicitPath)) {
+    throw new Error(`Claude Code's path must be absolute, not ${explicitPath}`);
+  }
   const name = process.platform === "win32" ? "claude.exe" : "claude";
   const path = Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1] ?? "";
   const candidates =
@@ -87,7 +105,7 @@ export async function findClaude(
           .map((dir) => join(dir, name))
       : [explicitPath];
   for (const candidate of candidates) {
-    if (await isExecutable(candidate)) return candidate;
+    if (await isProgram(candidate)) return candidate;
   }
   throw new Error(
     explicitPath === undefined
@@ -96,8 +114,10 @@ export async function findClaude(
   );
 }
 
-async function isExecutable(path: string): Promise<boolean> {
+/** A regular file that may be executed: a folder passes `X_OK` too. */
+async function isProgram(path: string): Promise<boolean> {
   try {
+    if (!(await stat(path)).isFile()) return false;
     await access(path, constants.X_OK);
     return true;
   } catch {
@@ -105,20 +125,29 @@ async function isExecutable(path: string): Promise<boolean> {
   }
 }
 
+/** The name Claude Code knows the bot's tool server by. */
+export const TOOL_SERVER_NAME = "clawtrate";
+
+export interface QueryCallbacks {
+  readonly canUseTool: CanUseTool;
+  readonly stderr: (data: string) => void;
+}
+
 /** The options `query` is started with. `resumeSessionId` absent starts a new conversation. */
 export function queryOptions(
   input: OpenSessionInput,
   executable: string,
-  canUseTool: CanUseTool,
+  callbacks: QueryCallbacks,
 ): Options {
   const permissionMode = claudeMode(input.permissionMode);
   if (input.effort !== undefined && !EFFORTS.includes(input.effort)) {
     throw new Error(`Claude Code has no "${input.effort}" effort`);
   }
+  const server = input.toolServer;
   return {
     pathToClaudeCodeExecutable: executable,
     cwd: input.cwd,
-    env: { ...input.env },
+    env: { ...input.env, CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1" },
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
@@ -127,40 +156,23 @@ export function queryOptions(
     settingSources: ["user", "project", "local"],
     permissionMode,
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
-    canUseTool,
+    canUseTool: callbacks.canUseTool,
+    stderr: callbacks.stderr,
     includePartialMessages: true,
     ...(input.resumeSessionId === undefined ? {} : { resume: input.resumeSessionId }),
     ...(input.model === undefined ? {} : { model: input.model }),
     ...(input.effort === undefined ? {} : { effort: input.effort as EffortLevel }),
+    ...(server === undefined
+      ? {}
+      : {
+          mcpServers: {
+            [TOOL_SERVER_NAME]: {
+              type: "http",
+              url: server.url,
+              headers: { Authorization: `Bearer ${server.bearerToken}` },
+            },
+          },
+          mcpServersDelivery: "initialize",
+        }),
   };
-}
-
-/** The name Claude Code knows the bot's tool server by. */
-export const TOOL_SERVER_NAME = "clawtrate";
-
-/**
- * Hands the bot's tool server to a started Claude Code, over the SDK's own channel to it rather than
- * the program's arguments. A server Claude Code cannot reach is logged by name and the session
- * carries on without it. Never rejects; logs nothing but the name.
- */
-export async function addToolServer(
-  query: QueryLike,
-  server: ToolServer,
-  log: (line: string) => void,
-): Promise<void> {
-  const servers: Record<string, McpServerConfig> = {
-    [TOOL_SERVER_NAME]: {
-      type: "http",
-      url: server.url,
-      headers: { Authorization: `Bearer ${server.bearerToken}` },
-    },
-  };
-  try {
-    await query.initializationResult();
-    const { errors } = await query.setMcpServers(servers);
-    for (const name of Object.keys(errors))
-      log(`Claude Code could not reach tool server "${name}"`);
-  } catch {
-    log(`Claude Code did not take tool server "${TOOL_SERVER_NAME}"`);
-  }
 }
