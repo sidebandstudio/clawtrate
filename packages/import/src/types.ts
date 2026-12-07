@@ -1,5 +1,41 @@
 /** Something the reader left behind: what it is, where it is, and why it did not come over. */
-export type Skipped = { what: string; where: string; why: string };
+export type Skipped = {
+  what: string;
+  where: string;
+  why: string;
+  /** Set on what the summary counts: under which reason, how many, and for which bot. */
+  left?: LeftReason;
+  count?: number;
+  bot?: string;
+};
+
+/** Why something counted in the summary stayed behind. */
+export type LeftReason =
+  /** Messages in a chat archive that is missing, fails its check or cannot be read. */
+  | "archivedMessages"
+  /** Chats whose transcript file is missing, a link or cannot be read. */
+  | "unreadableChats"
+  /** Chat stores, a bot's database or chat list, that could not be opened. */
+  | "unreadableStores"
+  /** Schedules of a kind that does not come over. */
+  | "scheduleKinds"
+  /** Workspace files that are links. */
+  | "linkedFiles";
+
+export type OpenClawBotSummary = {
+  id: string;
+  files: number;
+  skills: number;
+  schedules: number;
+  chats: number;
+  left: Record<LeftReason, number>;
+};
+
+/** Counts for a screen, as found when the home was read; the words are the app's. */
+export type OpenClawSummary = {
+  bots: { found: number; skipped: number };
+  each: OpenClawBotSummary[];
+};
 
 /** Where a found item came from, stable across reads of the same home. */
 export type SourceId = {
@@ -64,12 +100,14 @@ export type OpenClawMessage = {
 
 export type OpenClawChat = {
   source: SourceId;
+  /** The bot's database, or a transcript file an older OpenClaw wrote. */
+  from: "database" | "file";
   key: string;
   title?: string;
   startedAt?: number;
   updatedAt?: number;
   /** Reads the chat's messages in order, a page at a time. */
-  messages(): Generator<OpenClawMessage>;
+  messages(): AsyncGenerator<OpenClawMessage>;
   /** Rows the iterator could not read, added as it reaches them. */
   skipped: Skipped[];
 };
@@ -96,4 +134,5 @@ export type OpenClawHome = {
   bots: OpenClawBot[];
   schedules: OpenClawSchedule[];
   skipped: Skipped[];
+  summary: OpenClawSummary;
 };

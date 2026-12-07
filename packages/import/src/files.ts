@@ -17,6 +17,8 @@ export const WHY = {
   notTables: "a view or trigger where a table belongs",
   neverRead: "a folder that is never read",
   unreadable: "could not be read",
+  failedCheck: "does not match its hash",
+  inDatabase: "already in the database",
 } as const;
 
 export type Found = { path: string; stat: Stats } | { why: string };
