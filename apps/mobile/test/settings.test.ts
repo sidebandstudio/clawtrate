@@ -567,6 +567,23 @@ it.each(["connected", "disconnected"] as const)(
   },
 );
 
+// F-020's Simulator check waits for this state after tapping Disconnect (#1949).
+it("F-020: after Disconnect, the Settings top level says Disconnected in the gateway row", () => {
+  const { renderer } = settings(vi.fn(), {
+    ...initialState.connection,
+    status: "disconnected",
+    gatewayUrl: "wss://gateway.example:9443/route",
+  });
+  const shown = renderer.root.findAll(
+    (node) =>
+      typeof node.type === "string" &&
+      node.props.testID === "settings-gateway-state" &&
+      !hidden(node),
+  );
+  expect(shown.map(textOf)).toEqual(["Disconnected"]);
+  act(() => renderer.unmount());
+});
+
 it("F-664: iPhone clears the two former conversation preferences without touching other settings", () => {
   native.settings.get.mockImplementation((key) =>
     key === "clawtrate.thinking" ? "hide" : key === "clawtrate.commands" ? "show" : "kept",
@@ -1044,7 +1061,7 @@ describe("Usage in iPhone Settings", () => {
       expect(send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits", "readUsage"]);
       expect(send.mock.calls[1]?.[0]).toMatchObject({ botId: null, period: "week", detail: false });
       const limit = renderer.root.find((node) =>
-        node.props.accessibilityLabel?.startsWith("Example provider's Weekly limit"),
+        node.props.accessibilityLabel?.startsWith("Example provider's weekly limit"),
       );
       expect(limit.props.accessible).toBe(true);
       expect(limit.props.accessibilityLabel).toMatch(/80% used, as of .+, resets Nov 20\./);

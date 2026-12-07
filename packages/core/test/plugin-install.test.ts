@@ -19,6 +19,7 @@ import {
   FakeGateway,
   ID,
   LOOKUP_FAILED,
+  LostReply,
   OTHER_ARCHIVE,
   OTHER_DIGEST,
   PIN,
@@ -96,6 +97,23 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       // The review token step 7 acknowledged is the one plugins.inspect gave.
       const enable = g.calls.find((c) => c.method === "plugins.setEnabled")!;
       expect(enable.params.acknowledgeCapabilities).toEqual({ reviewToken: g.token });
+    });
+
+    it("row 1: a stage as slow as the gateway's own npm bounds allow is waited for, never lost (#1923)", async () => {
+      const g = at(version, "fresh");
+      const ctx = contextFor(g);
+      // The stage runs npm twice, under the gateway's own bounds of 2 and 5 minutes. The host gives
+      // up on a request after the gateway client's default 30 seconds, unless the engine asks for
+      // longer.
+      const stageMs = 7 * 60_000;
+      const outcome = await new PluginInstaller({
+        ...ctx,
+        request: (method, params, options) =>
+          method === "plugins.install" && (options?.timeoutMs ?? 30_000) < stageMs
+            ? Promise.reject(new LostReply(`gateway request timeout for ${method}`))
+            : ctx.request(method, params, options),
+      }).install(PIN);
+      expect(outcome).toEqual({ kind: "enabled" });
     });
 
     it("row 2: Add again after an uninstall elsewhere left the entry OFF", async () => {

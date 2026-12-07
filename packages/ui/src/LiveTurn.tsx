@@ -25,6 +25,7 @@ import { CloseIcon, WarnIcon } from "./icons.tsx";
 import {
   botOfSession,
   endingOf,
+  echoesRunError,
   replyCutOff,
   steersMayRun,
   stoppedWithLines,
@@ -143,7 +144,7 @@ export function OutgoingBubble({
  * failure keeps its text and is captioned "Incomplete".
  */
 export function RunReply({ run }: { run: Run }) {
-  if (!run.text) return null;
+  if (!run.text || echoesRunError(run.text, run)) return null;
   // Streaming until the gateway reports the reply complete or the run is over:
   // pressing Stop does not end the reply; the confirmation does.
   const streaming = !run.textComplete && !isTerminal(run.state);
@@ -324,15 +325,9 @@ export function RunEnding({
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  const { notRun, repeated, cause, title, retry, resend, reason, resentAway } = turnErrorOf(
-    run,
-    ending,
-    transcript,
-    taskKey,
-    bot.name,
-  );
+  const { notRun, repeated, cause, title, retry, resend, reason, details, resentAway } =
+    turnErrorOf(run, ending, transcript, taskKey, bot.name);
   if (resentAway) return null;
-  const details = cause?.words;
   const computerUse = cause?.kind === "computer-use-timeout";
   const canAdmin =
     connection?.status === "connected" && connection.canAdmin && !bridge.info?.readOnly;
@@ -692,14 +687,16 @@ export function RunEnding({
             </button>
           )}
           {helpable && (
-            <GetHelpButton subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }} />
+            <GetHelpButton
+              subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
+              quiet={false}
+            />
           )}
           {(requestId || raw || details) && (
             <button
               type="button"
               className="button"
               data-size="sm"
-              data-variant="quiet"
               aria-expanded={rawOpen}
               onClick={() => showRaw(!rawOpen)}
             >

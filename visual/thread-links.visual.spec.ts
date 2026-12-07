@@ -72,6 +72,25 @@ test.describe("a thread link in a message", () => {
   });
 });
 
+test.describe("a thread link in a message, short of room", () => {
+  test.use(contextFor(PHONE));
+
+  test("a link it can't open keeps its title whole; why it can't open gives way first", async ({
+    page,
+  }) => {
+    const sent = await send(page);
+    for (const state of ["gone", "elsewhere"]) {
+      const chip = sent.locator(`.thread-link[data-state="${state}"]`);
+      await expect(chip, state).toBeVisible();
+      const cut = await chip.evaluate((element) => {
+        const title = element.querySelector("b")!;
+        return title.scrollWidth > title.clientWidth;
+      });
+      expect(cut, `${state}: the title is cut`).toBe(false);
+    }
+  });
+});
+
 for (const size of [WIDE, PHONE]) {
   test.describe(`a thread link in a message ${size.name}`, () => {
     test.use(contextFor(size));

@@ -13,6 +13,12 @@ import type {
 } from "./task-model.ts";
 import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
 import { utf8Length } from "./encoding.ts";
+import {
+  skillSlugProblem,
+  type SkillLibraryActivateResult,
+  type SkillLibraryList,
+  type SkillLibrarySaveResult,
+} from "./skills-library.ts";
 import { MAX_MEMORY_BYTES, type MemoryDocument, type MemoryList } from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
 import type { BotVoiceAnswer } from "./voice.ts";
@@ -100,6 +106,7 @@ import type {
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
   type InstallAction,
+  type InstalledOpenClaw,
   type SetupCodeAnswer,
   type SetupCodeRead,
   type SetupHost,
@@ -215,6 +222,15 @@ export type BridgeCommand =
   | { type: "setupCancelCode" }
   /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
   | { type: "setupInstall"; action?: InstallAction }
+  /** The OpenClaw Clawtrate set up on the host's computer, by its records (F-514). */
+  | { type: "setupInstalled" }
+  /**
+   * Remove it, after the page's confirmation and then the host's own native one, which the host
+   * asks before anything starts; `keepData` keeps the profile's folder.
+   */
+  | { type: "setupRemove"; keepData: boolean }
+  /** Close the removal's report or refusal. */
+  | { type: "setupCloseRemoval" }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend"; stamp?: GatewayStamp }
   | { type: "retry"; stamp?: GatewayStamp }
@@ -293,6 +309,22 @@ export type BridgeCommand =
    * (OpenClaw 2026.11.10, admin): the bot and the review a skill note's mark names.
    */
   | { type: "undoSkillChange"; agentId: string; reviewId: string; stamp: GatewayStamp }
+  /** The gateway's skill library (`skills.library.list`, `operator.read`). */
+  | { type: "listSkillLibrary" }
+  /**
+   * Import a local SKILL.md into the gateway skill library (`skills.library.save`,
+   * `operator.write`). The file travels via `attach` first and is named by `attachmentId`.
+   */
+  | { type: "importLibrarySkill"; slug: string; attachmentId: string; stamp: GatewayStamp }
+  /** Refresh, attach or detach library skills for an open task (`skills.library.activate`). */
+  | {
+      type: "activateSkillLibrary";
+      key: string;
+      action: "attach" | "detach" | "refresh";
+      skillId?: string;
+      revision?: string;
+      stamp: GatewayStamp;
+    }
   /** "Show external channel chats": list chats from Discord, Telegram and other channels, or not. */
   | { type: "setShowChannelChats"; on: boolean }
   /** "Show sessions from other tools": list sessions an API client, a routine or a plugin opened, or not. */
@@ -623,7 +655,14 @@ export type BridgeCommand =
    * New bot's first message, in the new bot's open main conversation: sent only while the host
    * still has the gateway and target `stamp` names, and the connection may write.
    */
-  | { type: "sendSetupMessage"; key: string; text: string; stamp: GatewayStamp }
+  | {
+      type: "sendSetupMessage";
+      key: string;
+      text: string;
+      stamp: GatewayStamp;
+      /** An offer's ask (#1750): its own message id, the same for every press of that offer. */
+      id?: string;
+    }
   /** Undo of a bot the Main Bot made (`bot-requests.ts`): only that bot, only while unwritten to. */
   | { type: "undoNewBot"; run: string; stamp: GatewayStamp }
   /** Close a Made line on this device. */
@@ -783,7 +822,11 @@ export type BridgeCommand =
       expected: string | null;
       /** Where Edit picture was read (`GatewayStamp`); nothing is written anywhere else. */
       stamp: GatewayStamp;
+      /** `readBotPicture`'s answer as Edit picture opened: the settings it writes under, if any. */
+      read?: string | null;
     }
+  /** The settings Edit picture opens on, where the gateway has no bots plugin (reads only). */
+  | { type: "readBotPicture"; botId: string; stamp: GatewayStamp }
   // Check-ins (`check-ins.ts`). Saving needs admin.
   | { type: "refreshCheckIns"; botId?: string }
   /** The draft as `CheckInDraft` says. The outcome is `checkIns.save`. */
@@ -1064,6 +1107,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setupConnectCode: SetupCodeAnswer;
   setupCancelCode: SetupCodeAnswer;
   setupInstall: void;
+  setupInstalled: InstalledOpenClaw | null;
+  setupRemove: void;
+  setupCloseRemoval: void;
   suspend: void;
   retry: void;
   helpCheck: void;
@@ -1084,6 +1130,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotVoice: BotVoiceAnswer;
   readBotGuides: BotGuidesAnswer;
   undoSkillChange: { undone: boolean };
+  listSkillLibrary: SkillLibraryList;
+  importLibrarySkill: SkillLibrarySaveResult;
+  activateSkillLibrary: SkillLibraryActivateResult;
   setShowChannelChats: void;
   setShowOtherToolSessions: void;
   setShowGatewayBot: void;
@@ -1166,7 +1215,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   disconnectAccount: void;
   createBot: CreatedBot;
   dismissBotCreation: void;
-  sendSetupMessage: { messageId: string };
+  sendSetupMessage: { messageId: string; sent?: false };
   undoNewBot: void;
   dismissNewBot: void;
   readBotJob: { job: string | null; stamp: GatewayStamp };
@@ -1199,6 +1248,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   checkOpenClawUpdate: void;
   releaseOpenClawUpdateHold: void;
   setBotPicture: { confirmed: boolean };
+  readBotPicture: { read: string | null };
   /** One bot's check-ins only when the command names the bot. */
   refreshCheckIns: C extends { type: "refreshCheckIns" }
     ? C extends { botId: string }
@@ -2452,6 +2502,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         text: messageText(command.text),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.id === undefined ? {} : { id: id(command.id, "message id") }),
       };
     case "readBotJob":
       return { type: "readBotJob", botId: botId(command.botId) };
@@ -2483,12 +2534,25 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         (typeof command.expected !== "string" || !/^[a-f0-9]{64}$/.test(command.expected))
       )
         throw new Error("invalid picture digest");
+      if (
+        command.read !== undefined &&
+        command.read !== null &&
+        (typeof command.read !== "string" || !/^[A-Za-z0-9:_=+/-]{1,128}$/.test(command.read))
+      )
+        throw new Error("invalid settings read");
       return {
         type: "setBotPicture",
         stamp: gatewayStampOf(command.stamp),
         botId: botId(command.botId),
         avatar: shortText(command.avatar, 32_768, "picture"),
         expected: command.expected,
+        ...(command.read !== undefined && { read: command.read }),
+      };
+    case "readBotPicture":
+      return {
+        type: "readBotPicture",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
       };
     case "changeBotAccount":
       return {
@@ -2587,6 +2651,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (command.action === "continue" || command.action === "replace")
         return { type: "setupInstall", action: command.action };
       throw new Error("Invalid setup install action.");
+    case "setupInstalled":
+    case "setupCloseRemoval":
+      return { type: command.type };
+    case "setupRemove":
+      if (typeof command.keepData !== "boolean") throw new Error("Invalid removal choice.");
+      return { type: "setupRemove", keepData: command.keepData };
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];
       if (
@@ -2665,6 +2735,46 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         reviewId: command.reviewId,
         stamp: gatewayStampOf(command.stamp),
       };
+    case "listSkillLibrary":
+      return { type: "listSkillLibrary" };
+    case "importLibrarySkill": {
+      if (typeof command.slug !== "string" || skillSlugProblem(command.slug) !== null)
+        throw new Error("invalid skill slug");
+      return {
+        type: "importLibrarySkill",
+        slug: command.slug,
+        attachmentId: id(command.attachmentId, "attachment id"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "activateSkillLibrary": {
+      if (
+        command.action !== "attach" &&
+        command.action !== "detach" &&
+        command.action !== "refresh"
+      )
+        throw new Error("invalid skill library action");
+      const skillId = command.skillId;
+      if (
+        skillId !== undefined &&
+        (typeof skillId !== "string" || !/^[a-f0-9-]{36}$/.test(skillId))
+      )
+        throw new Error("invalid skill id");
+      const revision = command.revision;
+      if (
+        revision !== undefined &&
+        (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))
+      )
+        throw new Error("invalid skill revision");
+      return {
+        type: "activateSkillLibrary",
+        key: sessionKey(command.key),
+        action: command.action,
+        ...(skillId !== undefined ? { skillId } : {}),
+        ...(revision !== undefined ? { revision } : {}),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
     case "setBotVoice":
       if (typeof command.on !== "boolean") throw new Error("invalid voice setting");
       return {
@@ -3558,6 +3668,21 @@ class ViewerSession implements BridgeSession {
     return { ...list, models };
   }
 
+  /** A skill library list this view can receive: entries past the frame cap are omitted and `truncated` is set. */
+  private fitSkillLibrary(list: SkillLibraryList): SkillLibraryList {
+    const max = this.policy.maxResultChars;
+    if (max === undefined || JSON.stringify(list).length <= max) return list;
+    let lo = 0;
+    let hi = list.entries.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      const candidate = { ...list, entries: list.entries.slice(0, mid), truncated: true };
+      if (JSON.stringify(candidate).length <= max) lo = mid;
+      else hi = mid - 1;
+    }
+    return { ...list, entries: list.entries.slice(0, lo), truncated: true };
+  }
+
   /** Export's read as this view can receive it: a file past the bound is offered unshown. */
   private exportResult(read: BotExportRead): BotExportRead {
     const max = this.policy.maxResultChars;
@@ -3611,6 +3736,16 @@ class ViewerSession implements BridgeSession {
         if (command.type === "setupStart") return setup.start();
         if (command.type === "setupCancel") return setup.cancel();
         return setup.reset();
+      }
+      case "setupInstalled":
+      case "setupRemove":
+      case "setupCloseRemoval": {
+        const setup = policy.setup;
+        if (!setup?.installed || !setup.remove || !setup.closeRemoval)
+          throw new Error("This host doesn't remove OpenClaw from its computer.");
+        if (command.type === "setupInstalled") return setup.installed();
+        if (command.type === "setupRemove") return setup.remove(command.keepData);
+        return setup.closeRemoval();
       }
       case "setupReadCode":
       case "setupConnectCode":
@@ -3774,7 +3909,12 @@ class ViewerSession implements BridgeSession {
           command.stamp,
         );
       case "sendSetupMessage":
-        return client.sendSetupMessage(this.mine(command.key), command.text, command.stamp);
+        return client.sendSetupMessage(
+          this.mine(command.key),
+          command.text,
+          command.stamp,
+          command.id,
+        );
       case "readBotJob":
         return client.readBotJob(command.botId);
       case "undoNewBot":
@@ -3910,7 +4050,15 @@ class ViewerSession implements BridgeSession {
       case "releaseOpenClawUpdateHold":
         return client.releaseOpenClawUpdateHold();
       case "setBotPicture":
-        return client.setBotPicture(command.botId, command.avatar, command.expected, command.stamp);
+        return client.setBotPicture(
+          command.botId,
+          command.avatar,
+          command.expected,
+          command.stamp,
+          command.read,
+        );
+      case "readBotPicture":
+        return client.readBotPicture(command.botId, command.stamp);
       case "undoSkillChange":
         return client.undoSkillChange(command.agentId, command.reviewId, command.stamp, owner);
       case "refreshCheckIns":
@@ -4016,6 +4164,24 @@ class ViewerSession implements BridgeSession {
         return client.readBotVoice();
       case "readBotGuides":
         return client.readBotGuides();
+      case "listSkillLibrary":
+        return this.fitSkillLibrary(await client.listSkillLibrary());
+      case "importLibrarySkill": {
+        if (!policy.attachments) throw new Error("This host does not take files.");
+        // Consume the uploaded bytes immediately so failed or conflicted imports leave nothing held.
+        const taken = policy.attachments.take([command.attachmentId]);
+        const bytes = fromBase64(taken.attachments[0]!.content);
+        if (!bytes) throw new Error("The uploaded file could not be decoded.");
+        return client.importLibrarySkill(command.slug, bytes, command.stamp, owner);
+      }
+      case "activateSkillLibrary": {
+        const key = this.mine(command.key);
+        return client.activateSkillLibrary(key, command.action, command.stamp, {
+          ...(command.skillId ? { skillId: command.skillId } : {}),
+          ...(command.revision ? { revision: command.revision } : {}),
+          owner: this.open.get(key) ?? owner,
+        });
+      }
       case "setBotVoice":
         return client.setBotVoice(command.on, command.stamp, owner);
       case "setShowChannelChats":

@@ -133,7 +133,8 @@ textarea {
   padding: 0 18px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--bg-bubble);
+  /* A button looks like a button at rest: a grey that shows on the page and on a card. */
+  background: color-mix(in srgb, var(--bg-bubble) 84%, var(--text));
   font-size: var(--text-md);
   font-weight: var(--weight-medium);
   text-decoration: none;
@@ -143,7 +144,7 @@ textarea {
 }
 
 .button:hover {
-  background: color-mix(in srgb, var(--bg-bubble) 92%, var(--text));
+  background: color-mix(in srgb, var(--bg-bubble) 76%, var(--text));
 }
 
 /* The primary action is neutral and high contrast, never the accent. */
@@ -178,12 +179,15 @@ textarea {
   font-size: var(--text-sm);
 }
 
-/* Disabled keeps readable text: a grey fill and faint text, never opacity. */
+/* Disabled keeps readable text: a lighter grey that still shows on a card, never opacity.
+   It holds under the pointer too, over any variant's hover. */
 .button:disabled,
 .button[aria-disabled="true"],
-.button[data-variant="primary"]:disabled {
-  background: var(--bg-bubble);
-  color: var(--text-faint);
+.button[data-variant="primary"]:disabled,
+.button:disabled:hover,
+.button[aria-disabled="true"]:hover {
+  background: color-mix(in srgb, var(--bg-bubble) 90%, var(--text));
+  color: var(--text-muted);
   cursor: default;
 }
 
@@ -855,13 +859,15 @@ textarea {
 }
 
 /* new: who you are talking to, and about what. A small floating identifier,
-   never a toolbar: the bot's name, a middle dot, the task, at most 240px. */
+   never a toolbar: the bot's name, a middle dot, the task, as wide as its words up
+   to 480px. The bot's name never shrinks; the title is cut with an ellipsis at
+   480px, or sooner when the pane is narrow. */
 .title-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
-  max-width: 240px;
+  max-width: 480px;
   height: 36px;
   padding: 0 14px 0 7px;
   border: 0;
@@ -1179,7 +1185,8 @@ button.thread-link:hover {
   height: 14px;
 }
 
-/* Short of room, the title gives way and the words saying why it can't open stay whole. */
+/* Short of room, the words saying why it can't open give way first; the title keeps its room
+   and is cut only once they are gone. */
 .thread-link b {
   min-width: 0;
   overflow: hidden;
@@ -1189,8 +1196,11 @@ button.thread-link:hover {
 }
 
 .thread-link span {
-  flex: none;
+  flex: 0 100000 auto;
+  min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--text-muted);
 }
 
@@ -1477,15 +1487,18 @@ button.thread-link:hover {
   padding-right: 13px;
 }
 
+/* Ordinary buttons (`.button`, its fill, hover and disabled), at the strip's own size: as a
+   button it would also be a flex box with its own colour, so those stay the strip's. */
 .status-strip button {
   position: relative;
+  display: inline-block;
   flex: none;
   height: 26px;
   padding: 0 11px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--bg-bubble);
   font-size: var(--text-sm);
+  color: inherit;
   font-weight: var(--weight-medium);
   cursor: pointer;
 }
@@ -2443,7 +2456,7 @@ button.thread-link:hover {
 
 /* A bot's label: a small grey pill beside its name. The name is the bot's
    identity, so when the line is short the label gives way first, down to a
-   few letters, and only then is the name cut. */
+   few letters, and then drops before the name is cut (useNamesFirst). */
 .bot-label {
   flex: 0 100000 auto;
   min-width: 3.5em;
@@ -3102,17 +3115,6 @@ button.thread-link:hover {
   padding: 14px 18px;
 }
 
-/* The default model's value is shown whole: it wraps, beside its line, rather than being cut. */
-.b-settings .settings-new-bots .b-open-value {
-  max-width: 50%;
-  text-align: right;
-}
-
-.b-settings .settings-new-bots .b-open-value > span {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
 .settings-account-main {
   display: flex;
   flex: 1;
@@ -3280,18 +3282,6 @@ button.thread-link:hover {
   padding: 0 16px;
   font-size: var(--text-md);
   font-weight: var(--weight-strong);
-}
-
-.settings-card .button:not([data-variant]) {
-  background: color-mix(in srgb, var(--bg-bubble) 88%, var(--text));
-}
-
-.settings-card .button:not([data-variant]):hover {
-  background: color-mix(in srgb, var(--bg-bubble) 80%, var(--text));
-}
-
-.settings-card .button:not([data-variant]):disabled {
-  background: color-mix(in srgb, var(--bg-bubble) 92%, var(--text));
 }
 
 /* A connected service's row: its mark, its name and line, its state, and "Open ›", the line kept
@@ -4292,15 +4282,8 @@ button.settings-card-open:hover {
   pointer-events: none;
 }
 
-/* Narrower than its default, a bot's name has the room first: its label never shrinks, and one
-   that doesn't fit whole is taken out of view (useNamesFirst, rail-width.ts). */
-.rail[data-names-first] .bot-label {
-  flex: none;
-  min-width: 0;
-  max-width: none;
-}
-
-.rail[data-names-first] .bot-label[data-out] {
+/* A label whose bot's name is cut is taken out of view (useNamesFirst, rail-width.ts). */
+.rail .bot-label[data-out] {
   display: none;
 }
 

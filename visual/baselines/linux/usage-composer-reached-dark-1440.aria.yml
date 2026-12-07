@@ -34,7 +34,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -104,7 +104,7 @@
     - group: 2 actions · 1 unknown
     - status
   - status:
-    - paragraph: OpenAI reports 92% of a weekly limit used, as of 5:38 PM. It doesn't say which of your OpenAI accounts.
+    - paragraph: OpenAI reports 92% of its weekly limit used, as of 5:38 PM. It doesn't say which of your OpenAI accounts.
     - button "Close"
   - status:
     - paragraph: "Otto has reached its weekly warning budget. Runs continue when this warning appears: nothing stops Otto, here or in other apps, channels or routines."

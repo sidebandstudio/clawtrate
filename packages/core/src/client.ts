@@ -302,6 +302,15 @@ import {
   type SkillNote,
 } from "./skill-notes.ts";
 import {
+  activateSkillLibrary,
+  listSkillLibrary,
+  parseSkillMarkdown,
+  saveLibrarySkill,
+  type SkillLibraryActivateResult,
+  type SkillLibraryList,
+  type SkillLibrarySaveResult,
+} from "./skills-library.ts";
+import {
   MAX_SEARCHES_IN_FLIGHT,
   searchFiles,
   searchMessages,
@@ -636,6 +645,7 @@ import {
   HELP_RECONNECT_MS,
   helpChecks,
   repairOutcome,
+  scrubHeld,
   type HelpOrigin,
   type HelpRead,
   type HelpRepair,
@@ -672,6 +682,7 @@ import {
   type TranscriptItem,
   type Transcript,
 } from "./types.ts";
+import { PICTURE_METHOD } from "./bot-picture.ts";
 
 /** Why forgetting a gateway was refused: another viewer chose a different one meanwhile. */
 export const GATEWAY_CHANGED_MESSAGE = "The selected gateway changed. Choose again.";
@@ -946,6 +957,8 @@ export const MAX_BOT_DELETES = 8;
 const deleteKey = (gatewayId: string, botId: string) => `${gatewayId}\u0000${botId}`;
 /** Bot copies under way at once, whichever viewer asks: one per gateway and name. */
 export const MAX_BOT_COPIES = 4;
+/** Offer asks the gateway took, by message id, the newest kept; the oldest goes past this. */
+export const MAX_SETUPS_TAKEN = 32;
 export { MAX_COPIES_MADE } from "./bot-copy.ts";
 /**
  * Approval outcomes the gateway reported, kept by id apart from the visible
@@ -2140,6 +2153,11 @@ export class ClawtrateClient {
   private botsRefresh: { generation: number; again: boolean } | null = null;
   /** Deletes under way, by gateway and bot: a second one waits for no answer, it is refused. */
   private readonly botDeletes = new Set<string>();
+  /**
+   * Offer asks the gateway took, by every id they were pressed or sent under (#1750): a later press
+   * of one is answered at once and queues nothing, even when history no longer shows it.
+   */
+  private readonly setupsTaken = new Set<string>();
   /** Copies under way, by gateway and the copy's name as its id would be: at most `MAX_BOT_COPIES`. */
   private readonly botCopies = new Set<string>();
   /**
@@ -2558,7 +2576,8 @@ export class ClawtrateClient {
   private readonly accounts = new AccountsEngine({
     offers: (method) =>
       (method === SETUP_AUTH_START && this.setupAuthAdvertised) ||
-      (method === SETUP_DETECT && this.setupDetectAdvertised),
+      (method === SETUP_DETECT && this.setupDetectAdvertised) ||
+      (method === PICTURE_METHOD && this.pictureAdvertised),
     setupTokenSignIn: () => this.options.setupTokenSignIn ?? SETUP_TOKEN_SIGN_IN_ENABLED,
     request: (method, params, options) => {
       if (!this.protocol) return Promise.reject(new NotSentError());
@@ -2891,6 +2910,8 @@ export class ClawtrateClient {
   private setupAuthAdvertised = false;
   /** Whether the latest hello's `features.methods` lists the gateway's account finder. */
   private setupDetectAdvertised = false;
+  /** Whether the latest hello's `features.methods` lists the bots plugin's picture write. */
+  private pictureAdvertised = false;
   private readonly computer: ComputerViews = new ComputerViews({
     request: (method, params) => this.request(method, params),
     openStream: (url) => {
@@ -10146,16 +10167,87 @@ export class ClawtrateClient {
    * while the host still has the gateway and target `stamp` names, on a connection that may write:
    * otherwise nothing is sent, and the refusal says why. Sending is the ordinary send's, so the
    * conversation shows the message exactly as it went.
+   *
+   * With `id`, the ask of an offer a job set in Settings makes (#1750): the same id for every
+   * press of that offer, in any window and after a restart. A press already in the outbox or in
+   * history under it is that message, sent no second time; a failed or stopped one goes again
+   * under it. It answers only once the gateway took the message, or once it can't go as it
+   * stands: then with `sent: false` and the id its next press goes under, which is a new one
+   * where the gateway keeps the old as a withdrawn steer's. The offer is kept until then.
    */
   async sendSetupMessage(
     key: string,
     text: string,
     stamp: GatewayStamp,
-  ): Promise<{ messageId: string }> {
+    id?: string,
+  ): Promise<{ messageId: string; sent?: false }> {
     await this.requireSameGateway(stamp);
     if (!this.state.connection.canWrite)
       throw new Error("Sending to a bot needs write access, so it wasn't asked.");
-    return { messageId: this.sendMessage(key, text, { mode: "auto" }) };
+    if (id === undefined) return { messageId: this.sendMessage(key, text, { mode: "auto" }) };
+    if (this.setupsTaken.has(id)) return { messageId: id };
+    const transcript = this.state.transcripts[key];
+    const earlier = transcript?.outbox.find((message) => message.id === id);
+    let sentAs = id;
+    if (transcript?.items.some((item) => item.idempotencyKey === `${id}:user`)) {
+      // In history already: nothing more goes.
+    } else if (
+      earlier?.status === "failed" ||
+      earlier?.status === "not-sent" ||
+      earlier?.status === "unknown"
+    ) {
+      // A withdrawn steer goes again under a new key, in the same place on the shelf.
+      const at = transcript!.outbox.indexOf(earlier);
+      this.retryMessage(key, id);
+      sentAs = this.state.transcripts[key]?.outbox[at]?.id ?? id;
+    } else if (!earlier || earlier.status === "cancelled") {
+      if (earlier) this.deleteMessage(key, id);
+      this.queueMessage(key, text, { mode: "auto" }, undefined, undefined, undefined, id);
+    }
+    if (!(await this.setupTaken(key, sentAs))) return { messageId: sentAs, sent: false };
+    for (const each of [id, sentAs]) {
+      this.setupsTaken.delete(each);
+      this.setupsTaken.add(each);
+    }
+    for (const each of this.setupsTaken) {
+      if (this.setupsTaken.size <= MAX_SETUPS_TAKEN) break;
+      this.setupsTaken.delete(each);
+    }
+    return { messageId: sentAs };
+  }
+
+  /**
+   * True once the gateway took message `id` of task `key` (history holds it, or the gateway
+   * accepted its send); false once it can't go as it stands: failed, cancelled, stopped before it
+   * left, its delivery unknown, or gone from the outbox (taken back, deleted, its task let go) unsent.
+   */
+  private setupTaken(key: string, id: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      const settled = () => {
+        const transcript = this.state.transcripts[key];
+        const status = transcript?.outbox.find((message) => message.id === id)?.status;
+        if (
+          transcript?.items.some((item) => item.idempotencyKey === `${id}:user`) ||
+          status === "sent" ||
+          status === "unconfirmed" ||
+          status === "handled"
+        ) {
+          unsubscribe();
+          resolve(true);
+        } else if (
+          status === undefined ||
+          status === "failed" ||
+          status === "cancelled" ||
+          status === "not-sent" ||
+          status === "unknown"
+        ) {
+          unsubscribe();
+          resolve(false);
+        }
+      };
+      const unsubscribe = this.store.subscribe(settled);
+      settled();
+    });
   }
 
   /** A bot's job (`bot-job.ts`), read now, stamped with where it was read. */
@@ -10699,12 +10791,21 @@ export class ClawtrateClient {
     avatar: string,
     expected: string | null,
     stamp?: GatewayStamp,
+    /** Edit picture's settings read (`readBotPicture`); absent for a caller that opens on none. */
+    read?: string | null,
   ): Promise<{ confirmed: boolean }> {
-    if (stamp === undefined) return this.accounts.setBotPicture(botId, avatar, expected);
+    if (stamp === undefined)
+      return this.accounts.setBotPicture(botId, avatar, expected, undefined, read);
     const binding = await this.requireSameGateway(stamp).catch((error: unknown) => {
       throw new PictureSaveRefused(error);
     });
-    return this.accounts.setBotPicture(botId, avatar, expected, binding);
+    return this.accounts.setBotPicture(botId, avatar, expected, binding, read);
+  }
+
+  /** The settings Edit picture opens on, on a gateway without the bots plugin (`bot-picture.ts`). */
+  async readBotPicture(botId: string, stamp: GatewayStamp): Promise<{ read: string | null }> {
+    const binding = await this.requireSameGateway(stamp);
+    return this.accounts.readBotPicture(botId, binding);
   }
 
   /**
@@ -12424,6 +12525,95 @@ export class ClawtrateClient {
       runId: `${SKILL_REVIEW_RUN_PREFIX}${reviewId}`,
     });
     return { undone: asRecord(answer)?.status === "undone" };
+  }
+
+  /**
+   * The gateway's skill library (`skills.library.list`, `operator.read`), stamped with the
+   * connected gateway's identity so an import preview stays bound to it.
+   */
+  async listSkillLibrary(): Promise<SkillLibraryList> {
+    const protocol = this.protocol;
+    const epoch = this.epoch;
+    const target = this.target;
+    const alive = () =>
+      protocol !== null &&
+      this.protocol === protocol &&
+      this.epoch === epoch &&
+      this.target === target &&
+      this.state.connection.status === "connected";
+    const gatewayId = await this.readGatewayIdentity();
+    this.confirmGatewayIdentity(gatewayId, alive);
+    const request = (method: string, params: unknown) =>
+      alive() ? protocol!.request(method, params) : Promise.reject(new Error(CONNECTION_CHANGED));
+    return listSkillLibrary(request, { gatewayId: alive() ? gatewayId : null, target });
+  }
+
+  /**
+   * Import a local SKILL.md into the gateway's personal skill library (`skills.library.save`,
+   * `operator.write`). Validates size, encoding and front matter at the trust boundary, checks the
+   * gateway identity before sending, and never overwrites an existing skill.
+   */
+  async importLibrarySkill(
+    slug: string,
+    bytes: Uint8Array,
+    stamp: GatewayStamp,
+    owner: object | null = null,
+  ): Promise<SkillLibrarySaveResult> {
+    if (this.options.readOnly || !this.state.connection.canWrite)
+      throw new Error("Importing a skill needs write access to the gateway.");
+    const parsed = parseSkillMarkdown(bytes);
+    if (!parsed.ok) throw new Error(parsed.error);
+    const protocol = this.protocol;
+    const epoch = this.epoch;
+    const alive = () =>
+      protocol !== null &&
+      this.protocol === protocol &&
+      this.epoch === epoch &&
+      this.target === stamp.target &&
+      this.state.connection.status === "connected";
+    await this.requireSameGateway(stamp);
+    if (!alive()) throw new Error(CONNECTION_CHANGED);
+    this.checkNotWithdrawn(owner);
+    return saveLibrarySkill(
+      (method, params) =>
+        alive() ? protocol!.request(method, params) : Promise.reject(new Error(CONNECTION_CHANGED)),
+      { slug, content: parsed.content, stamp },
+    );
+  }
+
+  /**
+   * Refresh, attach or detach library skills for an existing task (`skills.library.activate`,
+   * `operator.write`).
+   */
+  async activateSkillLibrary(
+    sessionKey: string,
+    action: "attach" | "detach" | "refresh",
+    stamp: GatewayStamp,
+    options: { skillId?: string; revision?: string; owner?: object | null } = {},
+  ): Promise<SkillLibraryActivateResult> {
+    if (this.options.readOnly || !this.state.connection.canWrite)
+      throw new Error("Updating a task's skills needs write access to the gateway.");
+    const protocol = this.protocol;
+    const epoch = this.epoch;
+    const alive = () =>
+      protocol !== null &&
+      this.protocol === protocol &&
+      this.epoch === epoch &&
+      this.target === stamp.target &&
+      this.state.connection.status === "connected";
+    await this.requireSameGateway(stamp);
+    if (!alive()) throw new Error(CONNECTION_CHANGED);
+    this.checkNotWithdrawn(options.owner ?? null);
+    return activateSkillLibrary(
+      (method, params) =>
+        alive() ? protocol!.request(method, params) : Promise.reject(new Error(CONNECTION_CHANGED)),
+      {
+        sessionKey,
+        action,
+        ...(options.skillId ? { skillId: options.skillId } : {}),
+        ...(options.revision ? { revision: options.revision } : {}),
+      },
+    );
   }
 
   /** A task's files and the folder it works in, read now (`sessions.files.list`, `sessions.describe`). */
@@ -14690,6 +14880,8 @@ export class ClawtrateClient {
       listed === null ? null : listed.includes("models.list") && listed.includes("sessions.patch");
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
     this.setupDetectAdvertised = listed?.includes(SETUP_DETECT) ?? false;
+    // Without it (or without a list) a picture is written through the settings (`bot-picture.ts`).
+    this.pictureAdvertised = listed?.includes(PICTURE_METHOD) ?? false;
     this.titleAdvertised = listed === null ? null : listed.includes("sessions.title.prepare");
     // A hello without a method list says nothing about the plugin: unknown, never absent.
     this.computer.hello(listed);
@@ -18181,9 +18373,7 @@ export class ClawtrateClient {
 
   /** Any text the gateway sent, with every credential this client holds taken out. */
   private scrub(text: string): string {
-    let out = text;
-    for (const secret of this.secrets()) out = out.split(secret).join("[credential]");
-    return out;
+    return scrubHeld(text, this.secrets(), "[credential]");
   }
 
   /** A connection patch with no credential in its error or pairing text. */

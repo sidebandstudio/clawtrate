@@ -234,6 +234,7 @@ type Entry =
 export function Home({
   state,
   showStatus = true,
+  besideChat = false,
   seen,
   now,
   kept,
@@ -247,6 +248,7 @@ export function Home({
 }: {
   state: ClawtrateState;
   showStatus?: boolean;
+  besideChat?: boolean;
   seen: SeenMap;
   now: number;
   /** The bot the person keeps open, listed even when F-562 would leave it out. */
@@ -414,7 +416,12 @@ export function Home({
   );
   if (actions.orderEditor) return actions.orderEditor;
   return (
-    <ScreenFrame rail={vertical} bottom={false} style={{ flex: 1, backgroundColor: c.bg }}>
+    <ScreenFrame
+      rail={vertical}
+      pane={besideChat ? "list" : undefined}
+      bottom={false}
+      style={{ flex: 1, backgroundColor: c.bg }}
+    >
       {vertical && (
         <VerticalBar
           actions={[

@@ -141,10 +141,12 @@ import {
   SETUP_STATES,
   SETUP_STEPS,
 } from "./setup.ts";
+import { removalFixture, type RemovalParam } from "./removal.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands } from "./memory.ts";
 import { voiceCommands, type VoiceParams } from "./voice.ts";
 import { guidesCommands } from "./guides.ts";
+import { NO_SKILLS_PARAMS, skillsCommands, type SkillsParams } from "./skills.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
   fixtureGatewaySettings,
@@ -946,11 +948,14 @@ export function createFixtureBridge(
     code?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
     gatewayName?: string | null;
+    /** The OpenClaw Clawtrate set up on this Mac, and how removing it goes (`?removal=`, `removal.ts`). */
+    removal?: RemovalParam | null;
     /**
      * "Show the gateway's own bot" (F-562). Off, as a person starts, so the gateway's own bot
      * `main` is out of view beside Juniper, the Main Bot; `gatewaybot=on` shows it.
      */
     showGatewayBot?: boolean;
+    skills?: SkillsParams;
     /** A task's own model and effort (`?taskmodel=`, `task-model.ts`). */
     taskModel?: string | null;
     /**
@@ -971,6 +976,8 @@ export function createFixtureBridge(
   endClaudeSignIn(ended: "found" | "changed" | "unfinished" | "stopped"): void;
   /** Ends the install under way (#1657): found, Claude Code is there and signed out. */
   endClaudeSetUp(ended: "found" | "failed"): void;
+  /** The next read of the install's state fails, as one the host couldn't answer. */
+  failClaudeSetUpRead(): void;
   /** The gateway can't be proven on this Mac now (F-681), or it is again (the plan found). */
   setClaudeElsewhere(on: boolean): void;
   claudeSetUps(): number;
@@ -1342,11 +1349,22 @@ export function createFixtureBridge(
   const searchCommand = searchCommands(search, deferred);
   const later = (ms: number, change: (state: ClawtrateState) => ClawtrateState) =>
     deferred(() => set(change(state)), ms);
+  const removal = options.removal
+    ? removalFixture(
+        options.removal,
+        () => state,
+        set,
+        (ms, run) => deferred(run, ms),
+      )
+    : null;
   const approval = (key: string, id: string): ApprovalCard | undefined =>
     state.transcripts[key]?.approvals.find((each) => each.id === id);
 
-  // Files are named and counted, never kept.
-  const files = new Map<string, { fileName: string; mimeType: string; sizeBytes: number }>();
+  const files = new Map<
+    string,
+    { fileName: string; mimeType: string; sizeBytes: number; bytes?: Uint8Array }
+  >();
+  let nextFileId = 0;
   // The rail's task actions, answered as the engine would.
   const railRefused = new Set<string>();
   // Rail commands whose answers wait for the test to let them go (`holdRail`, `releaseRail`).
@@ -1366,6 +1384,18 @@ export function createFixtureBridge(
     now,
   );
   const guides = guidesCommands(options.guides ?? null, () => gatewayStamp(state.connection));
+  const skills = skillsCommands(
+    now,
+    options.skills ?? NO_SKILLS_PARAMS,
+    () => gatewayStamp(state.connection),
+    (id) => {
+      const entry = files.get(id);
+      if (!entry?.bytes) return null;
+      files.delete(id);
+      return entry.bytes;
+    },
+    () => state.connection.canWrite,
+  );
   const routineCommand = routineCommands(now, routineParams);
   let latestAccessRequest = 0;
   async function apply(command: BridgeCommand, view = PAGE_VIEW): Promise<unknown> {
@@ -1390,6 +1420,14 @@ export function createFixtureBridge(
     if (command.type === "readBotGuides") {
       sent.push(command);
       return guides();
+    }
+    if (
+      command.type === "listSkillLibrary" ||
+      command.type === "importLibrarySkill" ||
+      command.type === "activateSkillLibrary"
+    ) {
+      sent.push(command);
+      return skills(command);
     }
     // A bot's job (#1444): kept here as the host keeps it in the bot's instructions.
     if (command.type === "readBotJob") {
@@ -1501,6 +1539,7 @@ export function createFixtureBridge(
         !sameStamp(command.stamp, gatewayStamp(state.connection))
       )
         throw new Error("This change was made for another gateway, so nothing was sent.");
+      if (accountParams.firstmsg === "waits") return new Promise<never>(() => {});
       return apply({
         type: "sendMessage",
         key: command.key,
@@ -1715,6 +1754,7 @@ export function createFixtureBridge(
       if (!computer) throw new Error("Not connected to the gateway.");
       return computer.machine(command.key, command.probe, command.nodes);
     }
+    if (removal?.command(command)) return;
     if (
       command.type === "connect" ||
       command.type === "connectDevGateway" ||
@@ -2397,6 +2437,8 @@ export function createFixtureBridge(
               : { kind: "read", use: { used: false } };
         return read as unknown as BridgeResultFor<C>;
       }
+      case "setupInstalled":
+        return (removal?.installed() ?? null) as BridgeResultFor<C>;
       case "setupReadCode": {
         // Recorded without its text: what was pasted is kept nowhere.
         sent.push({ type: "setupReadCode", text: "" });
@@ -2488,17 +2530,23 @@ export function createFixtureBridge(
         }
       : setupName
         ? setupInfo(FIXTURE_INFO, setupName)
-        : name === "access-pinned"
-          ? { ...FIXTURE_INFO, readOnly: true }
-          : name === "connect-full" ||
-              name === "pairing-full" ||
-              name === "access-narrowed" ||
-              name === "access-offer" ||
-              name === "access-plain" ||
-              name === "access-plain-tailscale" ||
-              options.fullPairing
-            ? { ...FIXTURE_INFO, fullControl: true }
-            : FIXTURE_INFO,
+        : options.removal
+          ? {
+              ...FIXTURE_INFO,
+              kind: "desktop",
+              setup: { look: true, pair: true, platform: "darwin", local: true, install: true },
+            }
+          : name === "access-pinned"
+            ? { ...FIXTURE_INFO, readOnly: true }
+            : name === "connect-full" ||
+                name === "pairing-full" ||
+                name === "access-narrowed" ||
+                name === "access-offer" ||
+                name === "access-plain" ||
+                name === "access-plain-tailscale" ||
+                options.fullPairing
+              ? { ...FIXTURE_INFO, fullControl: true }
+              : FIXTURE_INFO,
     getState: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
@@ -2531,12 +2579,12 @@ export function createFixtureBridge(
     openedPictures,
     attach: async (file) => {
       const info = {
-        id: `file-${files.size + 1}`,
+        id: `file-${++nextFileId}`,
         fileName: file.name,
         mimeType: file.type,
         sizeBytes: file.data.byteLength,
       };
-      files.set(info.id, info);
+      files.set(info.id, { ...info, bytes: new Uint8Array(file.data.slice(0)) });
       return info;
     },
     setState: (change) => set(change(state)),
@@ -2546,6 +2594,7 @@ export function createFixtureBridge(
     endClaudeSignIn: (ended) => claudeCode.endSignIn(ended),
     claudeSignIns: () => claudeCode.signIns(),
     endClaudeSetUp: (ended) => claudeCode.endSetUp(ended),
+    failClaudeSetUpRead: () => claudeCode.failSetUpRead(),
     setClaudeElsewhere: (on) => claudeCode.setElsewhere(on),
     claudeSetUps: () => claudeCode.setUps(),
     sent,

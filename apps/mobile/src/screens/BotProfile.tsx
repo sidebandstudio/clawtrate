@@ -23,6 +23,7 @@ import { ProfileEffort } from "../components/ProfileEffort.tsx";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
+import { NameValueRow } from "../components/NameValueRow.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
@@ -310,7 +311,7 @@ export function BotProfile({
   const cleanValue = (value: Parameters<typeof profileWords>[0]) => profileWords(value, runtime);
   const name = clean(bot.name, bot.cut?.includes("name"));
   const label = bot.theme ? clean(bot.theme, bot.cut?.includes("theme")) : null;
-  const model = bot.model ? clean(bot.model, bot.cut?.includes("model")) : null;
+
   const connection = state.connection;
   const roster = botListStamp(connection, state.discovery);
   const jobScope = roster && scopeSatisfied(connection.scopes, READ_SCOPE) ? scope : null;
@@ -350,6 +351,17 @@ export function BotProfile({
   const [details, retryDetails] = useKeyedRead(modelKey, () =>
     ask("profile-model", () => client.readProfileModel(bot.id, stamp, profileModel!), modelKey!),
   );
+  const configured = bot.model
+    ? { text: bot.model, cut: bot.cut?.includes("model") ?? false }
+    : settings.status === "ready"
+      ? settings.value.model
+      : null;
+  const model = details.status === "ready" ? details.value?.name?.trim() : null;
+  const modelName = model
+    ? clean(model)
+    : configured?.text
+      ? clean(parseModelRef(configured.text)?.model ?? configured.text, configured.cut)
+      : "Not reported";
   const renameWarning = state.botNames?.find(
     (line) =>
       line.botId === bot.id &&
@@ -382,6 +394,7 @@ export function BotProfile({
           onPreview={onPreview}
         >
           <ScreenFrame
+            rail={rail}
             pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="bot-profile"
@@ -441,15 +454,16 @@ export function BotProfile({
                 <Row name="Files" onPress={onFiles} id="profile-files" />
               </View>
               <View style={{ gap: gap }}>
-                <Section name="Model">
-                  <Txt>
-                    {model ??
-                      (settings.status === "ready"
-                        ? cleanValue(settings.value.model) || "Not reported"
-                        : "Not reported")}
-                  </Txt>
-                </Section>
-                <Section name="Effort">
+                <NameValueRow
+                  label="Model"
+                  labelProps={{ weight: "medium", testID: "profile-model-label" }}
+                  value={modelName}
+                  valueProps={{ testID: "profile-model-value" }}
+                />
+                <View style={{ gap: S["space-2"] }}>
+                  {(at === null || settings.status !== "ready") && (
+                    <NameValueRow label="Effort" labelProps={{ weight: "medium" }} />
+                  )}
                   {at !== null && (
                     <Result
                       result={settings}
@@ -459,11 +473,16 @@ export function BotProfile({
                     >
                       {(value) => (
                         <>
-                          <Txt testID="profile-effort-value">
-                            {value.effort.text
-                              ? levelWord(cleanValue(value.effort))
-                              : "Not reported"}
-                          </Txt>
+                          <NameValueRow
+                            label="Effort"
+                            labelProps={{ weight: "medium" }}
+                            value={
+                              value.effort.text
+                                ? levelWord(cleanValue(value.effort))
+                                : "Not reported"
+                            }
+                            valueProps={{ testID: "profile-effort-value" }}
+                          />
                           {identityStamp && effortModel && (
                             <ProfileEffort
                               key={JSON.stringify([settingsKey, effortModel])}
@@ -484,7 +503,7 @@ export function BotProfile({
                       )}
                     </Result>
                   )}
-                </Section>
+                </View>
                 {settings.status === "ready" && (
                   <ProfileFastMode
                     key={settingsKey}
@@ -711,6 +730,7 @@ export function ProfileUsage({
   now,
   onBack,
   left,
+  rail,
   onPreview,
 }: {
   bot: Bot;
@@ -718,6 +738,7 @@ export function ProfileUsage({
   now: number;
   onBack: () => void;
   left: number;
+  rail: boolean;
   onPreview: (reveal: BackReveal | null) => void;
 }) {
   const runtime = useRuntime();
@@ -726,6 +747,7 @@ export function ProfileUsage({
   return (
     <SwipeBack page="profile-usage" left={left} onBack={onBack} onPreview={onPreview}>
       <ScreenFrame
+        rail={rail}
         style={{ backgroundColor: c.bg, flex: 1 }}
         pane={left > 0 ? "detail" : undefined}
       >

@@ -86,6 +86,13 @@ async function accountPage(page: Page) {
   await expect(page.getByRole("heading", { name: "Account", level: 3 })).toBeVisible();
 }
 
+/** The lock's own page, from the Account page's "Only this account" row. */
+async function lockPage(page: Page) {
+  await accountPage(page);
+  await page.getByRole("button", { name: /^Only this account: / }).click();
+  await expect(page.getByRole("heading", { name: "Only this account", level: 3 })).toBeVisible();
+}
+
 const PANE = `${OTTO_DISK}&panel=open&tab=settings`;
 const page$ = (lock: string, access = "admin") =>
   `scene=main&${PANE}&access=${access}&lock=${lock}`;
@@ -360,6 +367,9 @@ const SCENES: Scene[] = [
     name: "signin-label-clash",
     query: `${ADMIN}&signin=connected`,
     ready: signIn("OpenAI", "Use a device code", async (page) => {
+      // The step moves focus to its card a frame after it opens; typed into before that, Label
+      // loses its focus again (#1953).
+      await expect(page.getByTestId("connect-done").locator(".b-connect-head")).toBeFocused();
       await page.getByRole("textbox", { name: "Label" }).fill("work");
       await expect(
         page.getByText("Another OpenAI account is called Work. Choose a different label."),
@@ -532,6 +542,16 @@ const SCENES: Scene[] = [
   { name: "bot-account-elsewhere", query: page$("elsewhere"), ready: accountPage },
   { name: "bot-account-unwritten", query: page$("unwritten"), ready: accountPage },
   { name: "bot-account-read-only", query: page$("locked", "read"), ready: accountPage },
+  // The lock's own page, in each state it has.
+  { name: "bot-lock-bound", query: page$("bound"), ready: lockPage },
+  { name: "bot-lock-locked", query: page$("locked"), ready: lockPage },
+  { name: "bot-lock-stale", query: page$("stale"), ready: lockPage },
+  { name: "bot-lock-gone", query: page$("gone"), ready: lockPage },
+  { name: "bot-lock-read-failed", query: page$("failed"), ready: lockPage },
+  { name: "bot-lock-multi", query: page$("multi"), ready: lockPage },
+  { name: "bot-lock-configured", query: page$("configured"), ready: lockPage },
+  { name: "bot-lock-unavailable", query: page$("unavailable"), ready: lockPage },
+  { name: "bot-lock-read-only", query: page$("locked", "read"), ready: lockPage },
   // OpenClaw 2026.10.10 on changes a bot's account order only while the gateway is stopped.
   {
     name: "bot-account-bound-stopped",
@@ -543,12 +563,22 @@ const SCENES: Scene[] = [
     query: `${page$("stale")}&version=2026.11.10`,
     ready: accountPage,
   },
+  {
+    name: "bot-lock-bound-stopped",
+    query: `${page$("bound")}&version=2026.11.10`,
+    ready: lockPage,
+  },
+  {
+    name: "bot-lock-stale-stopped",
+    query: `${page$("stale")}&version=2026.11.10`,
+    ready: lockPage,
+  },
   // Below admin the unlock and the clear stay the gateway's steps; with admin they are buttons.
   {
     name: "bot-account-unlock-stopped",
     query: `${page$("locked", "write")}&version=2026.11.10`,
     ready: async (page) => {
-      await accountPage(page);
+      await lockPage(page);
       await page.locator("details.b-disclosure", { hasText: "Unlock" }).locator("summary").click();
       await expect(page.getByTestId("stopped-steps")).toBeVisible();
     },
@@ -563,7 +593,7 @@ const SCENES: Scene[] = [
     name: "bot-account-unlock-confirm",
     query: `${page$("locked")}&version=2026.11.10`,
     ready: async (page) => {
-      await accountPage(page);
+      await lockPage(page);
       await page.getByRole("button", { name: "Unlock…" }).click();
       await expect(page.getByRole("alertdialog")).toBeVisible();
     },
@@ -572,7 +602,7 @@ const SCENES: Scene[] = [
     name: "bot-account-unlocked",
     query: page$("locked"),
     ready: async (page) => {
-      await accountPage(page);
+      await lockPage(page);
       await page.getByRole("button", { name: "Unlock…" }).click();
       await page.getByRole("button", { name: "Unlock", exact: true }).click();
       await expect(page.getByTestId("clear-outcome")).toBeVisible();

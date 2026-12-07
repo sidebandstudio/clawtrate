@@ -48,8 +48,8 @@ export function NotificationsSwitch({
   const systemOff = snapshot.system === "off";
   return (
     <>
-      <h3 className="b-tabgroup">Notifications</h3>
-      <div className="facts b-notify" data-testid="bot-notifications">
+      {/* One row that carries the card's name: no label above it (rule 14). */}
+      <div className="facts b-notify b-solo" data-testid="bot-notifications">
         <div>
           <span className="b-notify-name">
             <span id="bot-notify-label">Notifications</span>

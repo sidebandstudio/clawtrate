@@ -18,7 +18,7 @@
       - button "About Provider limits"
       - text: as of 5:38 PM
     - text: OpenAI · Weekly 62% used Resets Nov 17.
-    - 'meter "OpenAI''s Weekly limit: 62% used, as of 5:38 PM"'
+    - 'meter "OpenAI''s weekly limit: 62% used, as of 5:38 PM"'
     - text: xAI No limits reported
     - heading "Every bot · This week as of 5:39 PM" [level=4]
     - radiogroup "Period":
@@ -87,7 +87,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"

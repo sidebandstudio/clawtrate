@@ -56,25 +56,6 @@
   transform: rotate(90deg);
 }
 
-/* Controls on a card take the selection fill so they show on it. */
-.card .button:not([data-variant]) {
-  background: var(--bg-selected);
-}
-
-.card .button:not([data-variant]):hover {
-  background: color-mix(in srgb, var(--bg-selected) 80%, var(--text));
-}
-
-/* A disabled button on a card keeps a fill that shows on it, and readable text. A button
-   waiting on the gateway is aria-disabled, so it keeps focus. */
-.card .button:disabled,
-.card .button[aria-disabled="true"] {
-  background: var(--bg-selected);
-  color: var(--text-muted);
-  opacity: 1;
-  cursor: default;
-}
-
 .card .link-button {
   display: inline-flex;
   align-items: center;

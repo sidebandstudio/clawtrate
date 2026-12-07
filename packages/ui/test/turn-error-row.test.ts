@@ -107,6 +107,34 @@ describe("#723: a failed turn's stored error, once", () => {
     expect(replies(transcript)).toEqual(["a-2:1"]);
   });
 
+  it("F-102: a stored terminal error keeps the previous text and call out of the card", () => {
+    const transcript = reloaded([
+      user("u-1", 1, "run-a:user"),
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Checking the disk." },
+          { type: "toolCall", id: "c1", name: "read", arguments: { path: "notes.md" } },
+        ],
+        stopReason: "toolUse",
+        __openclaw: { id: "a-2", seq: 2, runId: "run-a" },
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "LLM request rejected: Format invalid\\." }],
+        stopReason: "error",
+        idempotencyKey: "run-a:terminal-error",
+        __openclaw: { id: "a-3", seq: 3, runId: "run-a" },
+      },
+    ]);
+    expect(transcript.runs[0]?.error?.message).toBe("LLM request rejected: Format invalid.");
+    expect(replies(transcript)).toEqual(["a-2:1"]);
+    expect(withoutSaidErrors(transcript).items.at(-1)?.blocks).toMatchObject([
+      { kind: "text", text: "Checking the disk." },
+      { kind: "tool-call", callId: "c1" },
+    ]);
+  });
+
   it("F-102: the gateway's time limit card has words of its own, so the error row stays", () => {
     const transcript = reloaded([user("u-1", 1), errorRow("a-2", "run-a", 2)]);
     expect(replies(transcript)).toEqual([]);

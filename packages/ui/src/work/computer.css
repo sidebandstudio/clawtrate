@@ -119,11 +119,6 @@
   color: var(--text);
 }
 
-.screen-blank .button {
-  background: var(--bg-bubble);
-  color: var(--text);
-}
-
 .screen-watch {
   display: inline-flex;
   align-items: center;

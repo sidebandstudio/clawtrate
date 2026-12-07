@@ -310,6 +310,7 @@ test.describe("settings sections, how they move and where they open", () => {
     );
     await expect(bots.getByRole("switch", { name: "Bot voice" })).toBeVisible();
     await expect(bots.getByRole("button", { name: /^Check-ins/ })).toBeVisible();
+    await expect(bots.getByRole("button", { name: "Skills", exact: true })).toBeVisible();
     await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
     const thinking = conversation.getByRole("switch", { name: "Show thinking" });
     // Every row has exactly its one grey line, said once: no "i" note shows the same words.
@@ -320,6 +321,7 @@ test.describe("settings sections, how they move and where they open", () => {
       ["Other chats", "Chats from channels and from other tools."],
       ["Bot voice", "Asks your bots to talk plainly and kindly."],
       ["Check-ins", "Bots check in on a schedule."],
+      ["Skills", "Your gateway skill library, and importing SKILL.md files."],
       ["Quiet hours", "No notifications on this device between two times."],
     ];
     const rows = body.locator(".settings-card > div:not(.info-tip-card, .form-error)");

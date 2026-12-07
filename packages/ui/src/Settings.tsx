@@ -39,6 +39,8 @@ import { useCheckInsSection } from "./check-ins/CheckIns.tsx";
 import { checkInsCount } from "./check-ins/words.ts";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useMachinesSection } from "./machines/Machines.tsx";
+import { RemoveOpenClaw } from "./setup/RemoveOpenClaw.tsx";
+import { useSkillsSection } from "./skills/SkillsSection.tsx";
 import { ConnectPhoneButton, phoneOffered } from "./ConnectPhone.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { recall, remember } from "./bots/memory.ts";
@@ -173,7 +175,7 @@ export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
   [
     "general",
     "General",
-    "Thinking, commands, the turn time limit, other chats, bot voice, check-ins and quiet hours",
+    "Thinking, commands, the turn time limit, other chats, bot voice, check-ins, skills and quiet hours",
   ],
   ["computer", "Computer", "The machines the bots run on, and paired devices"],
   ["usage", "Usage", "Tokens, cost and warning budgets"],
@@ -183,12 +185,21 @@ export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
 
 /** A page one level down: the section whose row opens it, and its heading. */
 export type SettingsPage =
-  "models" | "otherchats" | "voice" | "checkins" | "details" | "t3" | "openclaw" | "credits";
+  | "models"
+  | "otherchats"
+  | "voice"
+  | "checkins"
+  | "skills"
+  | "details"
+  | "t3"
+  | "openclaw"
+  | "credits";
 export const SETTINGS_PAGES: Record<SettingsPage, [Section, string]> = {
   models: ["accounts", "Default model"],
   otherchats: ["general", "Other chats"],
   voice: ["general", "Bot voice"],
   checkins: ["general", "Check-ins"],
+  skills: ["general", "Skills"],
   details: ["gateway", "Details"],
   t3: ["gateway", "T3 Code"],
   openclaw: ["gateway", OPENCLAW_SETTINGS_NAME],
@@ -215,6 +226,7 @@ function OpenRow({
   page,
   onOpen,
   testId,
+  whole = false,
 }: {
   name: string;
   value?: ReactNode;
@@ -222,8 +234,23 @@ function OpenRow({
   page?: SettingsPage;
   onOpen: () => void;
   testId?: string;
+  /** A value shown whole, never cut: under its name, left-aligned, when it doesn't fit beside. */
+  whole?: boolean;
 }) {
   const id = useId();
+  const main = line ? (
+    <span className="b-row-main">
+      <span id={`${id}-name`}>{name}</span>
+      <small id={`${id}-line`}>{line}</small>
+    </span>
+  ) : (
+    <span>{name}</span>
+  );
+  const shown = value && (
+    <span className="b-open-value">
+      <span id={`${id}-value`}>{value}</span>
+    </span>
+  );
   return (
     <div>
       <button
@@ -235,18 +262,16 @@ function OpenRow({
         aria-describedby={line ? `${id}-line` : undefined}
         onClick={onOpen}
       >
-        {line ? (
-          <span className="b-row-main">
-            <span id={`${id}-name`}>{name}</span>
-            <small id={`${id}-line`}>{line}</small>
+        {whole ? (
+          <span className="b-open-body">
+            {main}
+            {shown}
           </span>
         ) : (
-          <span>{name}</span>
-        )}
-        {value && (
-          <span className="b-open-value">
-            <span id={`${id}-value`}>{value}</span>
-          </span>
+          <>
+            {main}
+            {shown}
+          </>
         )}
         <ChevronIcon />
       </button>
@@ -1320,6 +1345,13 @@ export function Settings({
     toNav,
     openRoutines: onOpenRoutines,
   });
+  const skillsSection = useSkillsSection({
+    active: section === "general" && page === "skills",
+    connection,
+    info,
+    announce,
+    toNav,
+  });
 
   const pageBack = (
     <button
@@ -1454,6 +1486,8 @@ export function Settings({
           </div>
         </>
       )}
+      {/* The OpenClaw Clawtrate set up on this Mac, by the host's record (F-514). */}
+      <RemoveOpenClaw info={info} onRemoved={onClose} />
       <h4 className="b-group">Advanced</h4>
       <div className="facts settings-card">
         <div>
@@ -1597,23 +1631,29 @@ export function Settings({
             ? openClawPages.all
             : page === "checkins"
               ? checkInsSection
-              : page === "otherchats"
-                ? { body: <OtherChatsPane announce={announce} />, foot: null }
-                : page === "voice"
-                  ? {
-                      body: botVoice.page,
-                      foot: null,
-                    }
-                  : page === "t3"
+              : page === "skills"
+                ? skillsSection
+                : page === "otherchats"
+                  ? { body: <OtherChatsPane announce={announce} />, foot: null }
+                  : page === "voice"
                     ? {
-                        body: (
-                          <T3CodeConnect connection={connection} info={info} announce={announce} />
-                        ),
+                        body: botVoice.page,
                         foot: null,
                       }
-                    : page === "credits"
-                      ? { body: <CreditsPane />, foot: null }
-                      : { body: detailsPane, foot: null };
+                    : page === "t3"
+                      ? {
+                          body: (
+                            <T3CodeConnect
+                              connection={connection}
+                              info={info}
+                              announce={announce}
+                            />
+                          ),
+                          foot: null,
+                        }
+                      : page === "credits"
+                        ? { body: <CreditsPane />, foot: null }
+                        : { body: detailsPane, foot: null };
       return { title, back: pageBack, body: shown.body, foot: shown.foot };
     }
     switch (section) {
@@ -1634,6 +1674,7 @@ export function Settings({
                   value={defaultModelName(accounts)}
                   line="A new bot starts on this unless you choose another."
                   page="models"
+                  whole
                   onOpen={() => openPage("models")}
                 />
               </dl>
@@ -1669,6 +1710,12 @@ export function Settings({
                   line="Bots check in on a schedule."
                   page="checkins"
                   onOpen={() => openPage("checkins")}
+                />
+                <OpenRow
+                  name={SETTINGS_PAGES.skills[1]}
+                  line="Your gateway skill library, and importing SKILL.md files."
+                  page="skills"
+                  onOpen={() => openPage("skills")}
                 />
               </div>
               <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />
