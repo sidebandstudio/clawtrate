@@ -5,26 +5,25 @@ import type {
   AgentSession,
   OpenSessionInput,
   RequestAnswer,
-  RequestEvent,
   SessionEvent,
   TurnFailure,
   TurnInput,
 } from "../adapter.ts";
 import { OpenWork } from "../settle.ts";
 import type { ProgramExit } from "../transport.ts";
+import { OpenAsks } from "./asks.ts";
 import { mergeLimits, turnFailure } from "./failure.ts";
 import { textInput, turnInput } from "./items.ts";
 import { permissionPolicy } from "./permissions.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import type { ThreadStartResponse } from "./protocol/v2/ThreadStartResponse.ts";
-import type { TurnError } from "./protocol/v2/TurnError.ts";
 import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
-import type { CodexAsk } from "./requests.ts";
 import { describeAsk } from "./requests.ts";
 import { handshake, Rpc, type RpcId } from "./rpc.ts";
 import { scrubbed } from "./scrub.ts";
 import { notificationEffect } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
+import { newTurn, type Turn } from "./turn.ts";
 
 /** Codex settings every conversation gets, as the recordings show them. */
 const THREAD_CONFIG = {
@@ -34,34 +33,13 @@ const THREAD_CONFIG = {
   "features.concurrent_reasoning_summaries": true,
 };
 
-export interface Turn {
-  readonly id: string;
-  codexId: string | null;
-  /** Codex has said `turn/started`; a stop sent before that can be ignored. */
-  started: boolean;
-  stopWanted: boolean;
-  readonly messages: Map<string, string>;
-  lastError: TurnError | null;
-  readonly known: Promise<string>;
-  learn(codexId: string): void;
-  forget(): void;
-}
-
-interface Asked {
-  readonly rpcId: RpcId;
-  readonly ask: CodexAsk;
-  readonly turn: Turn;
-  readonly answers: (RequestAnswer | null | undefined)[];
-  readonly events: RequestEvent[];
-}
-
 export class CodexSession implements AgentSession {
   readonly #process: CodexProcess;
   readonly #input: OpenSessionInput;
   readonly #rpc: Rpc;
   readonly #listeners = new Set<(event: AgentEvent) => void>();
   readonly #open = new OpenWork();
-  readonly #asked = new Map<string, Asked>();
+  readonly #asks = new OpenAsks();
   readonly #secret: string;
   #state: SessionEvent = { type: "session", status: "starting" };
   #threadId: string | null = null;
@@ -166,22 +144,9 @@ export class CodexSession implements AgentSession {
     readonly requestId: string;
     readonly answer: RequestAnswer;
   }): Promise<void> {
-    const asked = this.#asked.get(input.requestId);
-    if (!asked) throw new Error(`no open request ${input.requestId}`);
-    const index = asked.events.findIndex((event) => event.id === input.requestId);
-    const part = asked.ask.parts[index]!;
-    const { answer } = input;
-    const fits =
-      "optionId" in answer
-        ? part.options.some((option) => option.id === answer.optionId)
-        : part.freeText;
-    if (!fits) throw new Error(`request ${input.requestId} does not take that answer`);
-    this.#asked.delete(input.requestId);
-    asked.answers[index] = answer;
-    this.#emit({ ...asked.events[index]!, status: "answered" });
-    if (asked.answers.every((given) => given !== undefined)) {
-      this.#rpc.respond(asked.rpcId, asked.ask.reply(asked.answers as (RequestAnswer | null)[]));
-    }
+    const { event, reply } = this.#asks.answer(input.requestId, input.answer);
+    this.#emit(event);
+    if (reply) this.#rpc.respond(reply.id, reply.result);
   }
 
   async close(): Promise<void> {
@@ -211,7 +176,9 @@ export class CodexSession implements AgentSession {
     if (!effect) return;
     if (effect.limits) this.#limits = mergeLimits(this.#limits, effect.limits);
     const turn = this.#turn;
-    if (effect.resolvedRequest !== undefined) this.#dismiss(effect.resolvedRequest);
+    if (effect.resolvedRequest !== undefined) {
+      for (const event of this.#asks.dismiss(effect.resolvedRequest)) this.#emit(event);
+    }
     if (!turn) return;
     for (const event of effect.events ?? []) this.#emit(event);
     if (effect.started && turn.stopWanted) {
@@ -236,29 +203,7 @@ export class CodexSession implements AgentSession {
     const elsewhere = ask.codexTurnId && turn?.codexId && ask.codexTurnId !== turn.codexId;
     // Nobody can answer a request outside the running turn, so it is declined at once.
     if (!turn || elsewhere) return this.#rpc.respond(rpcId, ask.reply(ask.parts.map(() => null)));
-    const single = ask.parts.length === 1;
-    const events = ask.parts.map((part, index): RequestEvent => ({
-      type: "request",
-      turnId: turn.id,
-      id: single ? String(rpcId) : `${rpcId}/${index + 1}`,
-      kind: part.kind,
-      prompt: part.prompt,
-      options: part.options,
-      status: "open",
-    }));
-    const asked: Asked = { rpcId, ask, turn, answers: events.map(() => undefined), events };
-    for (const event of events) this.#asked.set(event.id, asked);
-    for (const event of events) this.#emit(event);
-  }
-
-  /** Codex settled a request itself (the turn moved on); what is still open is dismissed. */
-  #dismiss(rpcId: RpcId) {
-    for (const [id, asked] of this.#asked) {
-      if (asked.rpcId !== rpcId) continue;
-      this.#asked.delete(id);
-      const event = asked.events.find((shown) => shown.id === id)!;
-      this.#emit({ ...event, status: "dismissed" });
-    }
+    for (const event of this.#asks.add(rpcId, ask, turn)) this.#emit(event);
   }
 
   #onExit(exit: ProgramExit) {
@@ -276,7 +221,7 @@ export class CodexSession implements AgentSession {
     if (this.#turn !== turn) return;
     this.#turn = null;
     turn.forget();
-    for (const [id, asked] of this.#asked) if (asked.turn === turn) this.#asked.delete(id);
+    this.#asks.forget(turn);
     for (const event of this.#open.settle(turn.id)) this.#emit(event);
     this.#emit(
       "failure" in ending
@@ -299,29 +244,4 @@ export class CodexSession implements AgentSession {
     if (shown.type === "session") this.#state = shown;
     for (const listener of [...this.#listeners]) listener(shown);
   }
-}
-
-function newTurn(id: string): Turn {
-  let learn = (_codexId: string) => {};
-  let forget = () => {};
-  const known = new Promise<string>((resolve, reject) => {
-    learn = resolve;
-    forget = () => reject(new Error("the turn has ended"));
-  });
-  known.catch(() => {});
-  const turn: Turn = {
-    id,
-    codexId: null,
-    started: false,
-    stopWanted: false,
-    messages: new Map(),
-    lastError: null,
-    known,
-    learn(codexId) {
-      turn.codexId ??= codexId;
-      learn(turn.codexId);
-    },
-    forget,
-  };
-  return turn;
 }

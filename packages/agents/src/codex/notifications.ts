@@ -13,7 +13,7 @@ import type { TurnCompletedNotification } from "./protocol/v2/TurnCompletedNotif
 import type { TurnError } from "./protocol/v2/TurnError.ts";
 import type { TurnStatus } from "./protocol/v2/TurnStatus.ts";
 import type { RpcId } from "./rpc.ts";
-import type { Turn } from "./session.ts";
+import type { Turn } from "./turn.ts";
 
 export interface NotificationEffect {
   readonly events?: readonly AgentEvent[];
