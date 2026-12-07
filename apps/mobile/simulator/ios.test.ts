@@ -7476,8 +7476,16 @@ describe("the iOS app", () => {
       tap({ id: "send" }),
       // A loaded hosted runner can take more than three minutes to deliver the question.
       waitFor({ id: "question-card" }, 300_000),
+      // Send keeps the field focused, so the keyboard stays up and lifts the card, and each later
+      // scroll to it has to swipe the keyboard away first: on a hosted runner that swipe and its
+      // settle took 21 s of the scroll's 30 s (#1954). A short drag at the transcript's right
+      // edge, beside the card, puts it away; hideKeyboard drags from the middle of the screen,
+      // which is the card's own answer field.
+      { swipe: { start: "98%,35%", end: "98%,40%", duration: 800 } },
       scrollTo({ id: "question-title" }, "UP"),
       still,
+      // The keyboard's own key.
+      notSee({ id: "delete" }),
     ];
     try {
       // Paired with write at a protected address of its own, as F-002 pairs.
