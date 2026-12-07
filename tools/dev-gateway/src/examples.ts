@@ -625,6 +625,13 @@ export async function coderToolsNote(
   }
 }
 
+const callsCoder = (example: ScenarioExample) =>
+  example.toolCalls.some((name) => name.startsWith(`${CODING_AGENT_SERVER}__`));
+
+/** The examples a seed runs: on an instance without the coding agent, none that calls it. */
+export const examplesToSeed = (options: { noCodingAgent?: boolean }) =>
+  options.noCodingAgent ? SCENARIO_EXAMPLES.filter((e) => !callsCoder(e)) : SCENARIO_EXAMPLES;
+
 /**
  * Seed an example. When a coding-agent example's history is wrong and its request lacked the
  * `coder__` tools, the failure says so; the seed stops either way.
@@ -639,8 +646,7 @@ export async function seedExampleExplained(
     return await seedExample(op, example, log);
   } catch (error) {
     if (!(error instanceof ExampleMismatch)) throw error;
-    if (example.toolCalls.every((name) => !name.startsWith(`${CODING_AGENT_SERVER}__`)))
-      throw error;
+    if (!callsCoder(example)) throw error;
     const note = await coderToolsNote(example, offeredTools);
     if (note === null) throw error;
     throw new ExampleMismatch(`${error.message}. ${note}`, { cause: error });
