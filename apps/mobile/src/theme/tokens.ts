@@ -147,11 +147,12 @@ export const TOUCH = {
   searchField: 44,
 } as const;
 
-/** The two faces, as iOS names the embedded fonts. */
+/** The PostScript names of the embedded fonts. */
 export const FONTS = {
   regular: "Figtree-Regular",
   medium: "Figtree-Medium",
   strong: "Figtree-SemiBold",
+  bold: "Figtree-Bold",
   /** Emphasis inside a reply only: interface text is never italic. */
   italic: "Figtree-Italic",
   mono: "JetBrainsMono-Regular",

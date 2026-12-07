@@ -1,6 +1,4 @@
-// The app's few building blocks, in the design's tokens (visual-language.md,
-// sections 3 and 4): text in one family and two weights, pill buttons, round
-// icon buttons and the status dot.
+// The app's building blocks use the design tokens in visual-language.md, sections 3 and 4.
 
 import type { ComponentRef, ReactNode, Ref } from "react";
 import {
@@ -15,7 +13,7 @@ import {
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 
-type Weight = "regular" | "medium" | "strong";
+type Weight = "regular" | "medium" | "strong" | "bold";
 
 /** The design's line heights: 1.5 for reading text, 20 px for list lines. */
 export const lineHeight = (size: number) =>

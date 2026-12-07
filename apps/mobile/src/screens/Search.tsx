@@ -564,7 +564,11 @@ function Row({
     ) : (
       <>
         {row.first.slice(0, row.mark[0])}
-        <Txt size={TOUCH.bodyText} weight={taskTitle ? "strong" : "medium"} color="text">
+        <Txt
+          size={TOUCH.bodyText}
+          weight={row.kind === "task" ? "bold" : taskTitle ? "strong" : "medium"}
+          color="text"
+        >
           {row.first.slice(row.mark[0], row.mark[1])}
         </Txt>
         {row.first.slice(row.mark[1])}

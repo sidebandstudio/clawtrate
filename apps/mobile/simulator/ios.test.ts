@@ -1826,9 +1826,15 @@ describe("the iOS app", () => {
       notSee({ id: "search-field", text: "transcode" }),
       notSee(message),
       still,
-      tap({ id: "search-cancel" }),
-      waitFor({ id: "home" }, 20_000),
     ]);
+    if (await shoot()) {
+      await steps("search-task-title", [
+        typeInto("search-field", "full"),
+        waitFor({ id: "search-option-task:.*", text: "Task Disk almost full on the media box,.*" }),
+      ]);
+      await shoot("search-task-title");
+    }
+    await steps("search-close", [tap({ id: "search-cancel" }), waitFor({ id: "home" }, 20_000)]);
   });
 
   const chatStatus = async (duo: boolean) => {
