@@ -4,9 +4,10 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import engine from "../package.json" with { type: "json" };
 import type { DirectRequest } from "./bots/work.ts";
+import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import type { Live } from "./turns/live.ts";
-import type { FollowResult } from "./types.ts";
+import type { FollowResult, StoredEvent } from "./types.ts";
 import {
   decodeClientFrame,
   ENGINE_PROTOCOL,
@@ -79,7 +80,7 @@ export interface EngineServerOptions {
    * names with the server's port.
    */
   allowedHosts?: readonly string[];
-  /** One a read kind; a kind with none is refused. */
+  /** One a read kind, besides the record's own; a kind with none is refused. */
   readers?: Readonly<Record<string, DirectRequest>>;
   /** One a call kind; a kind with none is refused. */
   callers?: Readonly<Record<string, DirectRequest>>;
@@ -151,21 +152,28 @@ function raisePayloadLimit(socket: WebSocket): void {
   receiver._maxPayload = HARD_FRAME_BYTES;
 }
 
+/** Throws unless `secret` is long and varied enough to be the owner's. */
+export function checkOwnerSecret(secret: unknown): void {
+  if (typeof secret !== "string" || secret.length < MIN_SECRET_CHARS) {
+    throw new Error(`The owner's secret must be at least ${MIN_SECRET_CHARS} characters.`);
+  }
+  // The caller passes random bytes; this only catches a mistake, such as one letter repeated.
+  if (new Set(secret).size < MIN_SECRET_DISTINCT_CHARS) {
+    throw new Error(
+      `The owner's secret must have at least ${MIN_SECRET_DISTINCT_CHARS} different characters.`,
+    );
+  }
+}
+
 /** Puts the record on a WebSocket at `/ws`. */
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
-  if (typeof ownerSecret !== "string" || ownerSecret.length < MIN_SECRET_CHARS) {
-    throw new Error(`The owner's secret must be at least ${MIN_SECRET_CHARS} characters.`);
-  }
-  // The caller passes random bytes; this only catches a mistake, such as one letter repeated.
-  if (new Set(ownerSecret).size < MIN_SECRET_DISTINCT_CHARS) {
-    throw new Error(
-      `The owner's secret must have at least ${MIN_SECRET_DISTINCT_CHARS} different characters.`,
-    );
-  }
+  checkOwnerSecret(ownerSecret);
+  // The record's own reads, then the caller's.
+  const readTable: Readonly<Record<string, DirectRequest>> = { ...record.readers(), ...readers };
   const startId = randomUUID();
   const connections = new Set<Connection>();
   let closing: Promise<void> | undefined;
@@ -239,7 +247,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   ): ServerFrame => {
     const { id, kind, payload } = frame;
     const [needs, table] =
-      frame.t === "read" ? [readScope(kind), readers] : [callScope(kind), callers];
+      frame.t === "read" ? [readScope(kind), readTable] : [callScope(kind), callers];
     const answer = Object.hasOwn(table, kind) ? table[kind] : undefined;
     if (needs === undefined || answer === undefined) {
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
@@ -269,11 +277,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       });
       connection.live.set(taskId, unfollow);
     }
-    // A client that holds nothing of the task gets it whole.
+    // A client that holds nothing of the task gets its newest page; a long task is never sent whole.
+    const limit = Math.min(frame.limit ?? FOLLOW_PAGE, FOLLOW_PAGE);
     const result: FollowResult =
       frame.after === undefined
-        ? { mode: "snapshot", snapshot: record.snapshot(taskId) }
-        : record.follow({ taskId, after: frame.after });
+        ? { mode: "snapshot", snapshot: record.snapshot(taskId, limit) }
+        : record.follow({ taskId, after: frame.after, limit });
     if (result.mode === "events") {
       const { events } = result;
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
@@ -430,8 +439,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const loopback = ["127.0.0.1", "localhost", "[::1]"].map((name) => `${name}:${address.port}`);
   const hosts = (options.allowedHosts ?? loopback).map((host) => host.toLowerCase());
 
+  /** A bot's whole message or an open request, in a task no socket follows, leaves it unread. */
+  const markUnread = (event: StoredEvent): void => {
+    const { taskId } = event;
+    const arrived =
+      (event.kind === "bot.message" && event.payload.status === "whole") ||
+      (event.kind === "request.changed" && event.payload.status === "open");
+    if (!arrived || taskId === null) return;
+    if ([...connections].some((connection) => connection.tasks.has(taskId))) return;
+    try {
+      record.commit({
+        id: `${REPORT_ID_PREFIX}unread:${event.eventId}`,
+        kind: "task.mark",
+        payload: { taskId, unread: true },
+        at: clock.now(),
+      });
+    } catch (error) {
+      lastError = error;
+    }
+  };
+
   const unsubscribe = record.subscribe((event) => {
     queueShell();
+    markUnread(event);
     if (event.taskId === null) return;
     let text: string | undefined;
     for (const connection of connections) {
@@ -440,6 +470,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.tasks.set(event.taskId, event.sequence);
       text ??= JSON.stringify({ t: "task.events", taskId: event.taskId, events: [event] });
       sendText(connection, text);
+      // Nothing of a deleted task is sent after its deletion.
+      if (event.kind === "task.deleted") unfollowTask(connection, event.taskId);
     }
   });
 

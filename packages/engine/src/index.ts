@@ -1,8 +1,9 @@
 export { openRecord, EngineRecord, type EventListener, type RecordOptions } from "./record.ts";
 export { RecordTooNewError, SCHEMA_VERSION } from "./schema.ts";
-export { EVENT_RETENTION_MS, FOLLOW_MAX_BYTES, FOLLOW_MAX_EVENTS } from "./log.ts";
+export { EVENT_RETENTION_MS, FOLLOW_MAX_BYTES, FOLLOW_MAX_EVENTS, FOLLOW_PAGE } from "./log.ts";
 export { MAX_ATTEMPTS, RETRY_BASE_MS } from "./effects.ts";
 export {
+  EngineClosingError,
   ERROR_RETRY_MS,
   MAX_LANES,
   MAX_TASKLESS_LANES,
@@ -41,10 +42,19 @@ export {
   type StreamName,
 } from "./wire/protocol.ts";
 export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
+export { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/commands.ts";
+export {
+  DEFAULT_PAGE,
+  EXCERPT_CHARS,
+  MAX_PAGE,
+  PREVIEW_MAX_CHARS,
+  SEARCH_SCAN_ROWS,
+} from "./tasks/state.ts";
 export {
   createTurnRunner,
   FRESH_CONVERSATION_LINE,
   SESSION_IDLE_MS,
+  SESSION_OPEN_WAIT_MS,
   STREAM_WRITE_MS,
   type BotSetup,
   type TurnClock,
@@ -70,5 +80,5 @@ export {
   type DirectRequest,
 } from "./bots/work.ts";
 export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
-export { HomeInUseError, LOCK_FILE, LOCK_HEARTBEAT_MS, LOCK_STALE_MS } from "./home.ts";
+export { HomeInUseError } from "./home.ts";
 export { ENGINE_RULES } from "./rules.ts";

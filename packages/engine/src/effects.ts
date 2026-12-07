@@ -93,6 +93,26 @@ export function settle(
   ).run(status, now, now, error, effectId);
 }
 
+/**
+ * Cancels the unsettled effects of the tasks `tasks` selects (SQL over one `?`, given as `value`):
+ * those in a task's lane and those that name it only in their payload. Their payloads are cleared
+ * in the same write.
+ */
+export function cancelTaskEffects(
+  db: DatabaseSync,
+  tasks: string,
+  value: string,
+  now: number,
+  why: string,
+): void {
+  db.prepare(
+    `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
+       updated_at = ?, last_error = ?
+     WHERE status IN ('pending', 'running')
+       AND (task_id IN (${tasks}) OR json_extract(payload_json, '$.taskId') IN (${tasks}))`,
+  ).run(now, now, why, value, value);
+}
+
 /** Back to pending after a failed attempt, or failed once the attempts are spent. `effect` is as claimed. */
 export function retryOrFail(db: DatabaseSync, effect: Effect, now: number, error: string): void {
   const attempts = effect.attemptCount;
@@ -101,6 +121,15 @@ export function retryOrFail(db: DatabaseSync, effect: Effect, now: number, error
     `UPDATE effects SET status = 'pending', available_at = ?, updated_at = ?, last_error = ?
      WHERE effect_id = ? AND status = 'running'`,
   ).run(now + RETRY_BASE_MS * 2 ** (attempts - 1), now, error, effect.effectId);
+}
+
+/** Back to pending, due now, as if it had not been tried: its work waits for the next start. */
+export function putBack(db: DatabaseSync, effectId: string, now: number): void {
+  db.prepare(
+    `UPDATE effects SET status = 'pending', attempt_count = attempt_count - 1, available_at = ?,
+       updated_at = ?
+     WHERE effect_id = ? AND status = 'running'`,
+  ).run(now, now, effectId);
 }
 
 /**

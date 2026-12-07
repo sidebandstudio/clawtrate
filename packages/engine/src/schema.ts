@@ -137,6 +137,16 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 5,
+    sql: `
+      ALTER TABLE tasks ADD COLUMN title_source TEXT;
+      ALTER TABLE tasks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN archived_at INTEGER;
+      UPDATE tasks SET title_source = 'person' WHERE title <> '';
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
@@ -188,10 +198,19 @@ function storedVersion(db: DatabaseSync): number {
   return Number(readMeta(db, "schema_version") ?? 0);
 }
 
-/** Opens or creates the database at `path` and brings its schema up to date. */
-export function openDatabase(path: string): DatabaseSync {
-  const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout: 5000 });
+/**
+ * Opens or creates the database at `path` and brings its schema up to date. `exclusive` keeps it
+ * locked for as long as it is open: no other connection, in this process or another, can open it
+ * meanwhile, and the system lets the lock go when the process ends, however it ends.
+ */
+export function openDatabase(path: string, options: { exclusive?: boolean } = {}): DatabaseSync {
+  const { exclusive = false } = options;
+  // Held, a lock is never let go of, so there is nothing to wait for.
+  const timeout = exclusive ? 0 : 5000;
+  const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout });
   try {
+    // Before the first read: from it on, the locks taken are kept. The write below takes them all.
+    if (exclusive) db.exec("PRAGMA locking_mode = EXCLUSIVE");
     // Checked before anything is written, so a newer database is left exactly as it was.
     const found = storedVersion(db);
     if (found > SCHEMA_VERSION) throw new RecordTooNewError(path, found);

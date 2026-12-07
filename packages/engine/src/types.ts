@@ -16,6 +16,7 @@ export type {
   Message,
   Payload,
   Shell,
+  ShellTask,
   StoredEvent,
   Task,
   Turn,
@@ -80,8 +81,12 @@ export interface StateView extends BotView {
   turn(id: string): Turn | undefined;
   /** The task's running turn, if it has one. */
   runningTurn(taskId: string): Turn | undefined;
+  /** The task's turns running or queued, oldest first. */
+  activeTurns(taskId: string): Turn[];
   turnOfMessage(messageId: string): Turn | undefined;
   request(turnId: string, id: string): AgentRequest | undefined;
+  /** The task's requests still open, oldest first. */
+  openRequests(taskId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
 }
@@ -111,13 +116,23 @@ export interface Snapshot {
   turns: Turn[];
   items: WorkItem[];
   requests: AgentRequest[];
+  /** True when older messages were left out: `task.history` reads them. */
+  earlier: boolean;
 }
 
 export interface FollowCursor {
   taskId: string;
   /** The last sequence the follower has. */
   after: number;
+  /** When a snapshot is sent, only the newest this many messages are in it. */
+  limit?: number;
 }
+
+/** Answers one read kind from the state rows. */
+export type Reader = (
+  db: DatabaseSync,
+  payload: Payload,
+) => { value: unknown } | { refused: string };
 
 export type FollowResult =
   { mode: "events"; events: StoredEvent[] } | { mode: "snapshot"; snapshot: Snapshot };

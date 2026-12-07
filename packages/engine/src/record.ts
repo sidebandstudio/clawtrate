@@ -5,7 +5,9 @@ import { enqueueEffect } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction } from "./schema.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
-import { listTasks, PROJECTORS, stateView } from "./state.ts";
+import { READERS } from "./reads.ts";
+import { PROJECTORS, stateView } from "./state.ts";
+import { shellTasks } from "./tasks/state.ts";
 import type {
   Command,
   CommitResult,
@@ -13,7 +15,9 @@ import type {
   FollowCursor,
   FollowResult,
   NewEvent,
+  Payload,
   Projector,
+  Reader,
   Receipt,
   Shell,
   Snapshot,
@@ -81,8 +85,9 @@ export class EngineRecord {
     return log.eventsAfter(this.#db, sequence, options);
   }
 
-  snapshot(taskId: string): Snapshot {
-    return transaction(this.#db, () => log.snapshot(this.#db, taskId), "DEFERRED");
+  /** The task whole, or with only its newest `limit` messages. */
+  snapshot(taskId: string, limit?: number): Snapshot {
+    return transaction(this.#db, () => log.snapshot(this.#db, taskId, limit), "DEFERRED");
   }
 
   shell(): Shell {
@@ -90,10 +95,20 @@ export class EngineRecord {
       this.#db,
       () => ({
         sequence: log.headSequence(this.#db),
-        tasks: listTasks(this.#db),
+        tasks: shellTasks(this.#db),
         bots: listBotRows(this.#db).map(toShellBot),
       }),
       "DEFERRED",
+    );
+  }
+
+  /** The reads the record answers itself, one a read kind. */
+  readers(): Record<string, (payload: Payload) => ReturnType<Reader>> {
+    return Object.fromEntries(
+      Object.entries(READERS).map(([kind, reader]) => [
+        kind,
+        (payload: Payload) => transaction(this.#db, () => reader(this.#db, payload), "DEFERRED"),
+      ]),
     );
   }
 

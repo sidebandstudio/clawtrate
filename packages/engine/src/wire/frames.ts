@@ -35,6 +35,12 @@ export interface Task {
   waitingFor: string | null;
   /** The agent's own id of the conversation, so the next turn resumes it. */
   agentSessionId: string | null;
+  /** Where the title came from: first-message, person or agent; null until it has one. */
+  titleSource: string | null;
+  pinned: boolean;
+  unread: boolean;
+  /** When it was archived; null while it is in the list. */
+  archivedAt: number | null;
   createdAt: number;
   updatedAt: number;
   lastSequence: number;
@@ -140,11 +146,22 @@ export interface ShellBot {
   failure: BotFailure | null;
 }
 
-/** The small state a client keeps whole: the tasks, newest first, without their messages, and the bots. */
+/** A task as the list shows it. */
+export interface ShellTask extends Task {
+  /** When its last message was stored; null when it has none. */
+  lastMessageAt: number | null;
+  /** Its last message on one line, cut. */
+  preview: string;
+}
+
+/**
+ * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
+ * message first, without their messages; and the bots.
+ */
 export interface Shell {
   /** The last event sequence this state reflects. */
   sequence: number;
-  tasks: Task[];
+  tasks: ShellTask[];
   bots: ShellBot[];
 }
 
@@ -170,9 +187,13 @@ export type ClientFrame =
   | { t: "read"; id: string; kind: string; payload: Payload }
   /** Answered by `answer`, at once; it changes something outside the record. */
   | { t: "call"; id: string; kind: string; payload: Payload }
-  /** `after` is a sequence the client already holds, of a task stream; the shell is sent whole. */
+  /**
+   * `after` is a sequence the client already holds, of a task stream; the shell is sent whole. A
+   * task's snapshot has its newest `limit` messages, `FOLLOW_PAGE` at most and when none is asked,
+   * and always its turns at work and its open requests.
+   */
   | { t: "follow"; stream: "shell" }
-  | { t: "follow"; stream: "task"; taskId: string; after?: number }
+  | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" };
 
@@ -203,6 +224,7 @@ export type ServerFrame =
       turns: Turn[];
       items: WorkItem[];
       requests: AgentRequest[];
+      earlier: boolean;
     }
   | ({ t: "task.live" } & LivePiece)
   | { t: "pong" };
@@ -238,17 +260,16 @@ export function decodeClientFrame(text: string): ClientFrame {
         exactKeys(frame, ["t", "stream"]);
         return { t: "follow", stream: "shell" };
       }
-      const keys = ["t", "stream", "taskId", ...("after" in frame ? ["after"] : [])];
-      exactKeys(frame, keys);
-      const followed = {
+      const optional = ["after", "limit"].filter((key) => key in frame);
+      exactKeys(frame, ["t", "stream", "taskId", ...optional]);
+      const followed: ClientFrame = {
         t: "follow",
         stream: taskStream(frame),
         taskId: name(frame.taskId),
-      } as const;
-      if (!("after" in frame)) return followed;
-      const after = frame.after;
-      if (!Number.isSafeInteger(after) || (after as number) < 0) return bad("Bad after.");
-      return { ...followed, after: after as number };
+      };
+      if ("after" in frame) followed.after = count(frame.after, 0, "Bad after.");
+      if ("limit" in frame) followed.limit = count(frame.limit, 1, "Bad limit.");
+      return followed;
     }
     case "unfollow":
       if (frame.stream === "shell") {
@@ -278,6 +299,10 @@ function exactKeys(frame: Members, keys: readonly string[]): void {
 
 function taskStream(frame: Members): "task" {
   return frame.stream === "task" ? "task" : bad("Unknown stream.");
+}
+
+function count(value: unknown, min: number, message: string): number {
+  return Number.isSafeInteger(value) && (value as number) >= min ? (value as number) : bad(message);
 }
 
 function string(value: unknown): string {

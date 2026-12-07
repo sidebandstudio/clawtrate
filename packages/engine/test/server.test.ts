@@ -3,6 +3,7 @@ import type { WebSocket } from "ws";
 import {
   ENGINE_PROTOCOL,
   FOLLOW_MAX_EVENTS,
+  FOLLOW_PAGE,
   MAX_BUFFERED_BYTES,
   MAX_CLIENT_FRAME_BYTES,
   MAX_HELLO_BYTES,
@@ -103,7 +104,7 @@ describe("the engine's server", () => {
 
     peer.send({ t: "follow", stream: "shell" });
     expect(await peer.next()).toMatchObject({ t: "shell", sequence: 4, tasks: [{ id: taskId }] });
-    const other = taskIdOf(createTask(record, "create-2")); // 5
+    const other = taskIdOf(createTask(record, "create-2", 3000)); // 5
     const shell = await peer.next();
     expect(shell).toMatchObject({ t: "shell", sequence: 5 });
     expect((shell.tasks as { id: string }[]).map((task) => task.id)).toEqual([other, taskId]);
@@ -127,7 +128,8 @@ describe("the engine's server", () => {
       sequence: head,
       task: { id: taskId },
     });
-    expect(large.messages).toHaveLength(FOLLOW_MAX_EVENTS + 4);
+    // The newest page of them: a long task is never sent whole.
+    expect(large.messages).toHaveLength(Math.min(FOLLOW_MAX_EVENTS + 4, FOLLOW_PAGE));
 
     sendMessage(record, taskId, "live-1");
     sendMessage(record, taskId, "live-2");

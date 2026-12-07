@@ -3,6 +3,7 @@
 // not happened: a new bot is `creating` until its folder is made, and a change to `bot.json` is
 // counted in `pending` until it is written.
 import type { DatabaseSync } from "node:sqlite";
+import { cancelTaskEffects } from "../effects.ts";
 import type {
   Command,
   Decider,
@@ -437,12 +438,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */
   "bot.purged"(db, event) {
     const id = String(event.payload.botId);
-    db.prepare(
-      `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
-         updated_at = ?, last_error = 'The bot was deleted.'
-       WHERE status IN ('pending', 'running')
-         AND (task_id IN (${TASKS}) OR json_extract(payload_json, '$.taskId') IN (${TASKS}))`,
-    ).run(event.occurredAt, event.occurredAt, id, id);
+    cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
     for (const table of ["requests", "items", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
     }

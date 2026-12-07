@@ -1,12 +1,14 @@
 import type { DatabaseSync } from "node:sqlite";
 import { readMeta, writeMeta } from "./schema.ts";
-import { stateView } from "./state.ts";
-import { itemsOf, requestsOf, turnsOf } from "./turns/state.ts";
+import { stateView, toMessage } from "./state.ts";
+import { itemsOf, requestsOf, toItem, toRequest, toTurn, turnsOf } from "./turns/state.ts";
 import type { FollowCursor, FollowResult, Snapshot, StoredEvent } from "./types.ts";
 
 /** A follower this far behind gets a snapshot instead of the events. */
 export const FOLLOW_MAX_EVENTS = 128;
 export const FOLLOW_MAX_BYTES = 1024 * 1024;
+/** A task is followed with at most this many of its messages, and this many when none is asked. */
+export const FOLLOW_PAGE = 100;
 /** Events are kept at least this long. */
 export const EVENT_RETENTION_MS = 24 * 60 * 60 * 1000;
 
@@ -49,23 +51,77 @@ export function eventsAfter(
   return rows.map(toEvent);
 }
 
-export function snapshot(db: DatabaseSync, taskId: string): Snapshot {
-  const view = stateView(db);
+type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlier">;
+
+/**
+ * The newest `limit` messages of the task before the message at ordinal `before` (or the newest of
+ * all), oldest first, with the turns they belong to and those turns' items and requests. With
+ * `atWork`, also every turn queued or running and every turn with an open request, whatever page
+ * their messages are on.
+ */
+export function page(
+  db: DatabaseSync,
+  taskId: string,
+  options: { limit: number; before?: number; atWork?: boolean },
+): Page {
+  const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false } = options;
+  const rows = db
+    .prepare(
+      "SELECT * FROM messages WHERE task_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT ?",
+    )
+    .all(taskId, before, limit + 1);
+  const messages = rows.slice(0, limit).reverse().map(toMessage);
+  const ids = JSON.stringify(messages.map((message) => message.id));
+  const turnIds = JSON.stringify(messages.map((message) => message.turnId));
+  const turns = db
+    .prepare(
+      `SELECT * FROM turns WHERE task_id = ? AND (message_id IN (SELECT value FROM json_each(?))
+         OR id IN (SELECT value FROM json_each(?))
+         OR (? AND (status IN ('queued', 'running') OR id IN
+           (SELECT turn_id FROM requests WHERE task_id = turns.task_id AND status = 'open'))))
+       ORDER BY rowid`,
+    )
+    .all(taskId, ids, turnIds, atWork ? 1 : 0)
+    .map(toTurn);
+  const ofTurns = (table: string) =>
+    db
+      .prepare(
+        `SELECT * FROM ${table} WHERE turn_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`,
+      )
+      .all(JSON.stringify(turns.map((turn) => turn.id)));
   return {
-    sequence: headSequence(db),
-    task: view.task(taskId),
-    messages: view.messages(taskId),
-    turns: turnsOf(db, taskId),
-    items: itemsOf(db, taskId),
-    requests: requestsOf(db, taskId),
+    messages,
+    turns,
+    items: ofTurns("items").map(toItem),
+    requests: ofTurns("requests").map(toRequest),
+    earlier: rows.length > limit,
   };
+}
+
+/**
+ * The task whole, or with only its newest `limit` messages and what belongs to them, and always
+ * what is at work or waiting on the person.
+ */
+export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snapshot {
+  const view = stateView(db);
+  const rest: Page =
+    limit === undefined
+      ? {
+          messages: view.messages(taskId),
+          turns: turnsOf(db, taskId),
+          items: itemsOf(db, taskId),
+          requests: requestsOf(db, taskId),
+          earlier: false,
+        }
+      : page(db, taskId, { limit, atWork: true });
+  return { sequence: headSequence(db), task: view.task(taskId), ...rest };
 }
 
 /** The events since the cursor when they are few and still kept, else a snapshot. */
 export function follow(db: DatabaseSync, cursor: FollowCursor): FollowResult {
   const prunedThrough = Number(readMeta(db, PRUNED_THROUGH) ?? 0);
   if (cursor.after < prunedThrough || cursor.after > headSequence(db)) {
-    return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId) };
+    return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
   }
   const gap = db
     .prepare(
@@ -74,7 +130,7 @@ export function follow(db: DatabaseSync, cursor: FollowCursor): FollowResult {
     )
     .get(cursor.after, cursor.taskId);
   if (Number(gap?.count) > FOLLOW_MAX_EVENTS || Number(gap?.bytes) > FOLLOW_MAX_BYTES) {
-    return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId) };
+    return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
   }
   return { mode: "events", events: eventsAfter(db, cursor.after, { taskId: cursor.taskId }) };
 }

@@ -1,11 +1,12 @@
+import { titleEvents } from "../tasks/commands.ts";
 import type {
   AgentRequest,
   Command,
   Decider,
-  Decision,
   NewEffect,
   NewEvent,
   StateView,
+  Turn,
 } from "../types.ts";
 
 /** The option id the agents take as declining a request. */
@@ -15,7 +16,7 @@ export const RESTARTED_LINE = "Stopped because the engine restarted";
 type Answer = { optionId: string } | { text: string };
 type Decided = { events: NewEvent[]; effects: NewEffect[] };
 
-const NOTHING: Decision = { events: [], effects: [] };
+const NOTHING: Decided = { events: [], effects: [] };
 
 const text = (command: Command, key: string): string | undefined => {
   const value = command.payload[key];
@@ -35,14 +36,15 @@ function queueTurn(taskId: string, messageId: string, newId: () => string): Deci
   };
 }
 
-/** A person's message to the task, and the turn it starts, in one event. */
+/** A person's message to the task and the turn it starts, in one event; the task's name if it has none. */
 function sendToTask(state: StateView, taskId: string, body: string, newId: () => string): Decided {
   const messageId = newId();
   const ordinal = nextOrdinal(state, taskId);
   const { effects, events } = queueTurn(taskId, messageId, newId);
   const startsTurn = events[0]?.payload.turnId;
   const sent = { messageId, role: "person", text: body, ordinal, startsTurn };
-  return { events: [{ kind: "message.sent", taskId, payload: sent }], effects };
+  const named = titleEvents(state.task(taskId), body);
+  return { events: [{ kind: "message.sent", taskId, payload: sent }, ...named], effects };
 }
 
 /** The answer to a question whose turn has ended, sent as a new message: questions never expire. */
@@ -103,14 +105,34 @@ const respond = (request: AgentRequest, answer: Answer): NewEffect => ({
   payload: { taskId: request.taskId, turnId: request.turnId, requestId: request.id, answer },
 });
 
+/** Why an archived task takes no message and no answer. */
+export const ARCHIVED = "That task is archived. Restore it first.";
+
+/**
+ * Stops a turn. One that has not started is removed with its message, as a cancel does: the agent
+ * never had it, so it is not part of the conversation.
+ */
+export function stopTurn(turn: Turn): Decided {
+  const { id: turnId, taskId } = turn;
+  if (turn.status === "queued") {
+    const payload = { turnId, messageId: turn.messageId };
+    return { events: [{ kind: "turn.cancelled", taskId, payload }], effects: [] };
+  }
+  if (turn.status !== "running" || turn.stopRequested) return NOTHING;
+  return {
+    events: [{ kind: "turn.stopping", taskId, payload: { turnId } }],
+    effects: [{ kind: "turn.interrupt", payload: { taskId, turnId } }],
+  };
+}
+
 /** What a person sends while a turn runs. Each is in the scope table. */
 const PERSON: Record<string, Decider> = {
   "message.send"(state, command, newId) {
     const taskId = text(command, "taskId");
     const body = text(command, "text");
-    if (taskId === undefined || state.task(taskId) === undefined) {
-      return { refused: "That task does not exist." };
-    }
+    const task = taskId === undefined ? undefined : state.task(taskId);
+    if (taskId === undefined || task === undefined) return { refused: "That task does not exist." };
+    if (task.archivedAt !== null) return { refused: ARCHIVED };
     if (body === undefined) return { refused: "A message needs text." };
     const running = state.runningTurn(taskId);
     if (running === undefined || !running.canSteer || running.stopRequested) {
@@ -134,18 +156,7 @@ const PERSON: Record<string, Decider> = {
   "turn.stop"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined) return { refused: "That turn does not exist." };
-    const { id: turnId, taskId } = turn;
-    // A turn that has not started is removed with its message, as a cancel does: the agent never
-    // had it, so it is not part of the conversation.
-    if (turn.status === "queued") {
-      const payload = { turnId, messageId: turn.messageId };
-      return { events: [{ kind: "turn.cancelled", taskId, payload }], effects: [] };
-    }
-    if (turn.status !== "running" || turn.stopRequested) return NOTHING;
-    return {
-      events: [{ kind: "turn.stopping", taskId, payload: { turnId } }],
-      effects: [{ kind: "turn.interrupt", payload: { taskId, turnId } }],
-    };
+    return stopTurn(turn);
   },
 
   "queued.cancel"(state, command) {
@@ -159,6 +170,7 @@ const PERSON: Record<string, Decider> = {
     const request = requestOf(state, command);
     if (request === undefined) return { refused: "That question does not exist." };
     if (request.status !== "open") return { refused: "That question is no longer open." };
+    if (state.task(request.taskId)?.archivedAt !== null) return { refused: ARCHIVED };
     const answer = answerOf(command, request);
     if (answer === undefined) return { refused: "That is not an answer to the question." };
     const answered: NewEvent = {
