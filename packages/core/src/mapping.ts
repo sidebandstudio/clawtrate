@@ -95,6 +95,9 @@ export function mapAgents(result: unknown): Bot[] {
       model: str(model?.primary) ?? (typeof agent.model === "string" ? agent.model : null),
       isDefault: id === defaultId,
       ...(ownerless && id === defaultId ? { ownerless: true } : {}),
+      ...(Number.isSafeInteger(agent.createdAt) && (agent.createdAt as number) >= 0
+        ? { createdAt: agent.createdAt as number }
+        : {}),
     });
   }
   return bots.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));

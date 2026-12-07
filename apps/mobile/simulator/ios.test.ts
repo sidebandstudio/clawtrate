@@ -7476,8 +7476,16 @@ describe("the iOS app", () => {
       tap({ id: "send" }),
       // A loaded hosted runner can take more than three minutes to deliver the question.
       waitFor({ id: "question-card" }, 300_000),
+      // Send keeps the field focused, so the keyboard stays up and lifts the card, and each later
+      // scroll to it has to swipe the keyboard away first: on a hosted runner that swipe and its
+      // settle took 21 s of the scroll's 30 s (#1954). A short drag at the transcript's right
+      // edge, beside the card, puts it away; hideKeyboard drags from the middle of the screen,
+      // which is the card's own answer field.
+      { swipe: { start: "98%,35%", end: "98%,40%", duration: 800 } },
       scrollTo({ id: "question-title" }, "UP"),
       still,
+      // The keyboard's own key.
+      notSee({ id: "delete" }),
     ];
     try {
       // Paired with write at a protected address of its own, as F-002 pairs.
@@ -9826,6 +9834,9 @@ describe("the iOS app", () => {
     const body = { id: "messaged-body" };
     const sentText = { id: "messaged-sent", text: lit(sent) };
     const replyText = { id: "messaged-reply", text: lit(reply) };
+    // Maestro counts Open as shown while the transcript's lower edge cuts it off, and then taps the
+    // read-only bar below it (#1961), so Open is tapped once it is wholly in the transcript.
+    const openButton = /^Open this message in Marlow's task$/;
     try {
       await gatewayCall("chat.send", {
         sessionKey: key,
@@ -9905,24 +9916,28 @@ describe("the iOS app", () => {
       await annotate(
         `After collapse, the prompt, Messaged row and answer returned to y = ${["turn-user", card.id, answer].map((id) => box(reclosed, id).y1).join(", ")} points.`,
       );
-      await steps("messaged-recipient", [
+      await steps("messaged-recipient-scroll", [
         tap(card),
         waitFor(replyText, 10_000),
         see(sentText),
         ...scrollToChat({ id: "messaged-open" }, "DOWN"),
-        tap({ id: "messaged-open" }),
+      ]);
+      await steps("messaged-recipient", [
+        await transcriptLinkTap(openButton),
         // Marlow's task, at the Message from Pip card of the run this message started, open.
         waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
         still,
         see({ id: "messaged-sent" }),
       ]);
       await shoot("messaged-recipient");
-      await steps("messaged-back", [
+      await steps("messaged-back-scroll", [
         tap({ id: "back" }),
         waitFor(card, 20_000),
         see({ id: "messaged-reply" }),
         ...scrollToChat({ id: "messaged-open" }, "DOWN"),
-        tap({ id: "messaged-open" }),
+      ]);
+      await steps("messaged-back", [
+        await transcriptLinkTap(openButton),
         waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
         still,
       ]);
