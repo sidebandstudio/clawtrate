@@ -302,7 +302,6 @@ export function useModelsSection({
               <button
                 type="button"
                 className="button"
-                data-variant="quiet"
                 data-size="sm"
                 disabled={!admin || busy}
                 onClick={() => void putBack()}

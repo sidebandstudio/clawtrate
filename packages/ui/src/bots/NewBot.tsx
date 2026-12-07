@@ -1535,7 +1535,7 @@ export function NewBot({
             <button
               type="button"
               className="button"
-              data-variant={firstChoice || onPlan || planFound ? "quiet" : "primary"}
+              data-variant={firstChoice || onPlan || planFound ? undefined : "primary"}
               onClick={() => {
                 if (!partial) void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
                 openFirstConnect();

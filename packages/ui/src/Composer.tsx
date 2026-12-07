@@ -1774,7 +1774,6 @@ export function ShelfRow({
           type="button"
           className="button"
           data-size="sm"
-          data-variant="quiet"
           onClick={() => send("deleteMessage")}
         >
           Remove
@@ -1855,13 +1854,7 @@ export function ShelfRow({
           </button>
         )
       )}
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        data-variant="quiet"
-        onClick={() => send("cancelQueued")}
-      >
+      <button type="button" className="button" data-size="sm" onClick={() => send("cancelQueued")}>
         Cancel
       </button>
     </div>

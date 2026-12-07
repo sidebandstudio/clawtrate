@@ -25,7 +25,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
-import { CloseIcon } from "../icons.tsx";
+import { CloseIcon, ChevronIcon } from "../icons.tsx";
 import { copyOffer, refusedLine, unconfirmedLine } from "./copy-words.ts";
 import { copyResultView, CopyResultFoot } from "./CopyResult.tsx";
 import { Dialog } from "./Dialog.tsx";
@@ -515,7 +515,7 @@ export function ImportBot({
                   {row.text !== null && (
                     <button
                       type="button"
-                      className="link-button"
+                      className="unfold"
                       aria-expanded={open}
                       onClick={() =>
                         setShown((was) => {
@@ -527,6 +527,7 @@ export function ImportBot({
                       }
                     >
                       {open ? HIDE : SHOW}
+                      <ChevronIcon className="unfold-chevron" />
                     </button>
                   )}
                 </p>

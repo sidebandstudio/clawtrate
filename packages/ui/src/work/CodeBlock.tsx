@@ -8,7 +8,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useConversationAnnounce } from "../Messages.tsx";
 import { copyText, selectContents } from "../clipboard.ts";
-import { CopyIcon } from "../icons.tsx";
+import { CopyIcon, ChevronIcon } from "../icons.tsx";
 import type { Line } from "./highlight.ts";
 
 /** Lines shown before "Show all N lines". */
@@ -119,13 +119,15 @@ export function CodeBlock({
         {cut && (
           <button
             type="button"
-            className="link-button"
+            className="unfold"
+            aria-expanded={false}
             onClick={() => {
               setAll(true);
               pre.current?.focus();
             }}
           >
             {`Show all ${lines.length} lines`}
+            <ChevronIcon className="unfold-chevron" />
           </button>
         )}
         <button
@@ -186,13 +188,15 @@ export function ReplyCodeBlock({ text, language }: { text: string; language: str
       {cut && (
         <button
           type="button"
-          className="link-button"
+          className="unfold"
+          aria-expanded={false}
           onClick={() => {
             setAll(true);
             pre.current?.focus();
           }}
         >
           {`Show all ${lines.length} lines`}
+          <ChevronIcon className="unfold-chevron" />
         </button>
       )}
       <button

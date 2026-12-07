@@ -296,7 +296,6 @@ export function useAccountsSection({
                       <button
                         type="button"
                         className="button"
-                        data-variant="quiet"
                         data-size="sm"
                         aria-label={account.label ? "Edit label" : "Add a label"}
                         onClick={() => {
