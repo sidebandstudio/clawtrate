@@ -36,7 +36,9 @@ function report(work: BotWork, run: (payload: Payload) => Payload): EffectHandle
       return { kind: "bot.settle", payload: { botId, work, ok: true, ...run(effect.payload) } };
     } catch (error) {
       const reason =
-        error instanceof BotError ? sentence(error.message) : "The bot's files could not be changed.";
+        error instanceof BotError
+          ? sentence(error.message)
+          : "The bot's files could not be changed.";
       return { kind: "bot.settle", payload: { botId, work, ok: false, reason } };
     }
   };
@@ -78,7 +80,12 @@ export function botEffectHandlers(botsRoot: string): Record<string, EffectHandle
       bot: setPicture(botsRoot, text(payload, "botId"), pictureInput(payload.picture)),
     })),
     "bot.file.write": report("change", (payload) => {
-      const { botId, name, text: body, hash } = payload as {
+      const {
+        botId,
+        name,
+        text: body,
+        hash,
+      } = payload as {
         botId: string;
         name: string;
         text: string;

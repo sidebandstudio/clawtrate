@@ -15,13 +15,14 @@ import {
   type EngineRecord,
   type Shell,
 } from "../../src/index.ts";
+import type * as Scopes from "../../src/wire/scopes.ts";
 import { recordPath, testRecord } from "../helpers.ts";
 import { connect, owner, SECRET, serve, type Frame } from "../socket.ts";
 
 // A caller with less than the owner's scopes, for the one test that needs one.
 const scopes = vi.hoisted(() => ({ withoutManage: false }));
 vi.mock("../../src/wire/scopes.ts", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../../src/wire/scopes.ts")>();
+  const original = await importOriginal<typeof Scopes>();
   return {
     ...original,
     credentialScopes(credential: string, ownerSecret: string) {
@@ -63,7 +64,8 @@ async function engine(extraHandlers: Record<string, EffectHandler> = {}) {
       shells.push(next as unknown as Shell);
     }
   };
-  const bot = (id: string): BotRow | undefined => shells.at(-1)?.bots.find((each) => each.id === id);
+  const bot = (id: string): BotRow | undefined =>
+    shells.at(-1)?.bots.find((each) => each.id === id);
   return {
     record,
     root,
@@ -133,8 +135,17 @@ describe("bots in the record", () => {
     // Until it was written, the shell kept the old name and counted the change as pending.
     expect(e.history("notes").at(-2)).toMatchObject({ name: "Notes", pending: 1 });
 
-    await e.command("bot.update", { botId: "notes", model: "m-1", effort: "high", permissions: "ask" });
-    expect(await e.settle("notes")).toMatchObject({ model: "m-1", effort: "high", permissions: "ask" });
+    await e.command("bot.update", {
+      botId: "notes",
+      model: "m-1",
+      effort: "high",
+      permissions: "ask",
+    });
+    expect(await e.settle("notes")).toMatchObject({
+      model: "m-1",
+      effort: "high",
+      permissions: "ask",
+    });
 
     const bytes = Buffer.from(PNG).toString("base64");
     await e.command("bot.picture", { botId: "notes", picture: { bytes } });
@@ -162,11 +173,16 @@ describe("bots in the record", () => {
     const e = await engine();
     await e.command("bot.create", NOTES);
     await e.settle("notes");
-    expect(await e.command("task.create", { botId: "notes", title: "Plan" })).toMatchObject({ ok: true });
+    expect(await e.command("task.create", { botId: "notes", title: "Plan" })).toMatchObject({
+      ok: true,
+    });
 
     await e.command("bot.remove", { botId: "notes" });
     const removed = await e.settle("notes");
-    expect(removed).toMatchObject({ status: "removed", removedEntry: expect.stringMatching(/^notes-\d+$/) });
+    expect(removed).toMatchObject({
+      status: "removed",
+      removedEntry: expect.stringMatching(/^notes-\d+$/),
+    });
     expect(existsSync(join(e.root, "notes"))).toBe(false);
     expect(existsSync(join(e.root, ".removed", removed?.removedEntry as string))).toBe(true);
     expect(await e.command("task.create", { botId: "notes" })).toMatchObject({ ok: false });
@@ -248,7 +264,12 @@ describe("bots in the record", () => {
       peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
       expect(await peer.next()).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
       peer.send({ t: "command", id: "c-1", kind: "bot.create", payload: NOTES });
-      expect(await peer.next()).toEqual({ t: "result", id: "c-1", ok: false, reason: "not allowed" });
+      expect(await peer.next()).toEqual({
+        t: "result",
+        id: "c-1",
+        ok: false,
+        reason: "not allowed",
+      });
     } finally {
       scopes.withoutManage = false;
     }

@@ -21,13 +21,14 @@ import {
   type Peer,
 } from "./socket.ts";
 
-const upgradeHeaders = (host: string) => [
-  `Host: ${host}`,
-  "Upgrade: websocket",
-  "Connection: Upgrade",
-  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
-  "Sec-WebSocket-Version: 13",
-].join("\r\n");
+const upgradeHeaders = (host: string) =>
+  [
+    `Host: ${host}`,
+    "Upgrade: websocket",
+    "Connection: Upgrade",
+    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+    "Sec-WebSocket-Version: 13",
+  ].join("\r\n");
 
 const wrongHello = (peer: Peer) =>
   peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: "not-the-secret" });
@@ -47,7 +48,7 @@ describe("the engine's server, against what a peer may send", () => {
       new Promise<string>((resolve, reject) => {
         const request = `GET ${path} HTTP/1.1\r\n${upgradeHeaders(host)}\r\n\r\n`;
         const socket = connectTcp(port, "127.0.0.1", () => socket.write(request));
-        onTestFinished(() => socket.destroy());
+        onTestFinished(() => void socket.destroy());
         socket.once("data", (data) => resolve(String(data).split("\r\n")[0] ?? ""));
         socket.on("error", reject);
       });

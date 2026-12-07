@@ -128,7 +128,8 @@ export function pictureInput(value: unknown): PictureInput | null {
     if (typeof bytes !== "string" || !BASE64.test(bytes) || Object.keys(value).length !== 1) {
       throw new BotError("invalid", "a picture's bytes are base64");
     }
-    if (bytes.length > PICTURE_MAX_BASE64) throw new BotError("too-large", "the picture is too large");
+    if (bytes.length > PICTURE_MAX_BASE64)
+      throw new BotError("too-large", "the picture is too large");
     return { bytes: new Uint8Array(Buffer.from(bytes, "base64")) };
   }
   if (isObject(value)) return { creature: value.creature, colour: value.colour } as PictureInput;
@@ -345,12 +346,18 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ((row.status === "creating" || row.status === "failed") && bot !== undefined) {
         patch = { status: "ready", bot, failure: null };
       } else if (row.status === "creating") {
-        patch = { status: "failed", failure: "The engine stopped before the bot's folder was made." };
+        patch = {
+          status: "failed",
+          failure: "The engine stopped before the bot's folder was made.",
+        };
       } else if (row.status === "ready" && !present.has(row.id)) {
         patch = { status: "failed", failure: "The bot's folder is missing." };
       }
       if (Object.keys(patch).length > 0 || row.pending > 0) {
-        events.push({ kind: "bot.settled", payload: { botId: row.id, done: row.pending, ...patch } });
+        events.push({
+          kind: "bot.settled",
+          payload: { botId: row.id, done: row.pending, ...patch },
+        });
       }
     }
     for (const bot of unknown.values()) events.push({ kind: "bot.adopted", payload: { bot } });
@@ -381,7 +388,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.reserved": (db, event) => insertBot(db, botOf(event), "creating"),
   "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready"),
   "bot.requested"(db, event) {
-    db.prepare("UPDATE bots SET pending = pending + 1 WHERE id = ?").run(String(event.payload.botId));
+    db.prepare("UPDATE bots SET pending = pending + 1 WHERE id = ?").run(
+      String(event.payload.botId),
+    );
   },
   "bot.settled"(db, event) {
     const { payload } = event;
@@ -418,9 +427,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   },
   "bot.purged"(db, event) {
     const id = String(event.payload.botId);
-    db.prepare(
-      "DELETE FROM messages WHERE task_id IN (SELECT id FROM tasks WHERE bot_id = ?)",
-    ).run(id);
+    db.prepare("DELETE FROM messages WHERE task_id IN (SELECT id FROM tasks WHERE bot_id = ?)").run(
+      id,
+    );
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM bots WHERE id = ?").run(id);
   },
