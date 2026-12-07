@@ -61,6 +61,8 @@ async function twoGateways() {
   const a = new AccountsGateway();
   const b = new AccountsGateway();
   b.identity = a.identity;
+  // Both have the bots plugin: a picture goes through it.
+  a.methods = b.methods = ["clawtrate-bots.picture.set"];
   const record = JSON.stringify({
     token: "device-token",
     grantedScopes: ADMIN_SCOPES,

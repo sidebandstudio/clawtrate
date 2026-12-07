@@ -859,13 +859,15 @@ textarea {
 }
 
 /* new: who you are talking to, and about what. A small floating identifier,
-   never a toolbar: the bot's name, a middle dot, the task, at most 240px. */
+   never a toolbar: the bot's name, a middle dot, the task, as wide as its words up
+   to 480px. The bot's name never shrinks; the title is cut with an ellipsis at
+   480px, or sooner when the pane is narrow. */
 .title-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
-  max-width: 240px;
+  max-width: 480px;
   height: 36px;
   padding: 0 14px 0 7px;
   border: 0;
@@ -1183,7 +1185,8 @@ button.thread-link:hover {
   height: 14px;
 }
 
-/* Short of room, the title gives way and the words saying why it can't open stay whole. */
+/* Short of room, the words saying why it can't open give way first; the title keeps its room
+   and is cut only once they are gone. */
 .thread-link b {
   min-width: 0;
   overflow: hidden;
@@ -1193,8 +1196,11 @@ button.thread-link:hover {
 }
 
 .thread-link span {
-  flex: none;
+  flex: 0 100000 auto;
+  min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--text-muted);
 }
 
