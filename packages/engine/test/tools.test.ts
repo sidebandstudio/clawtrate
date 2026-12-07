@@ -158,17 +158,22 @@ describe("tools for agents", () => {
     expect(input.instructions).toContain("ask_question");
 
     expect((await post(e.server.port, {})).status).toBe(401);
-    expect((await post(e.server.port, { Authorization: "Bearer wrong-token-0123456789" })).status).toBe(401);
+    expect(
+      (await post(e.server.port, { Authorization: "Bearer wrong-token-0123456789" })).status,
+    ).toBe(401);
     const answered = await post(e.server.port, { Authorization: `Bearer ${token}` });
     expect(answered.status).toBe(200);
     expect(await answered.text()).toContain("ask_question");
 
     const host = `Host: 127.0.0.1:${e.server.port}\r\nAuthorization: Bearer ${token}\r\n`;
-    expect(await raw(e.server.port, `${host}Origin: http://127.0.0.1:${e.server.port}\r\n`)).toMatch(
-      /^HTTP\/1\.1 403/,
-    );
     expect(
-      await raw(e.server.port, `Host: evil.example:${e.server.port}\r\nAuthorization: Bearer ${token}\r\n`),
+      await raw(e.server.port, `${host}Origin: http://127.0.0.1:${e.server.port}\r\n`),
+    ).toMatch(/^HTTP\/1\.1 403/);
+    expect(
+      await raw(
+        e.server.port,
+        `Host: evil.example:${e.server.port}\r\nAuthorization: Bearer ${token}\r\n`,
+      ),
     ).toMatch(/^HTTP\/1\.1 403/);
 
     // The session closes with its task: its token is dead.
@@ -215,7 +220,12 @@ describe("tools for agents", () => {
 
     const renameId = bot("ada")?.renameId;
     let saved = settled();
-    peer.send({ t: "command", id: "undo-1", kind: "bot.rename.undo", payload: { botId: "ada", renameId } });
+    peer.send({
+      t: "command",
+      id: "undo-1",
+      kind: "bot.rename.undo",
+      payload: { botId: "ada", renameId },
+    });
     expect(await peer.next()).toMatchObject({ t: "result", ok: true });
     await saved;
     expect(bot("ada")).toMatchObject({ name: "Ada", previousName: null });
@@ -224,7 +234,12 @@ describe("tools for agents", () => {
     await call("rename_bot", { name: "Nova" });
     const second = bot("ada")?.renameId;
     saved = settled();
-    peer.send({ t: "command", id: "rename-1", kind: "bot.rename", payload: { botId: "ada", name: "Ida" } });
+    peer.send({
+      t: "command",
+      id: "rename-1",
+      kind: "bot.rename",
+      payload: { botId: "ada", name: "Ida" },
+    });
     expect(await peer.next()).toMatchObject({ t: "result", ok: true });
     await saved;
     peer.send({
@@ -268,7 +283,9 @@ describe("tools for agents", () => {
     // The agent stops waiting: the question stays open.
     const dropped = await e.client(token);
     opened = asked();
-    void dropped.call("ask_question", { question: "Which day?", options: ["Monday"] }).catch(() => {});
+    void dropped
+      .call("ask_question", { question: "Which day?", options: ["Monday"] })
+      .catch(() => {});
     const second = await opened;
     const ended = e.closed.at(-1);
     await dropped.mcp.close();

@@ -105,7 +105,12 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     record,
     signal,
     commit: (kind, payload) =>
-      record.commit({ id: `${REPORT_ID_PREFIX}tool:${randomUUID()}`, kind, payload, at: clock.now() }),
+      record.commit({
+        id: `${REPORT_ID_PREFIX}tool:${randomUUID()}`,
+        kind,
+        payload,
+        at: clock.now(),
+      }),
     nextEvent: (match) =>
       new Promise<StoredEvent | undefined>((resolve) => {
         const done = (event: StoredEvent | undefined) => {

@@ -12,7 +12,11 @@ export const startTask = defineTool({
     `which read_task reads. One turn can start at most ${MAX_TASKS_PER_TURN} tasks.`,
   input: {
     message: z.string().min(1).max(20_000).describe("The new task's first message."),
-    title: z.string().max(200).optional().describe("A short name for the task; made from the message when left out."),
+    title: z
+      .string()
+      .max(200)
+      .optional()
+      .describe("A short name for the task; made from the message when left out."),
   },
   run({ message, title }, context) {
     const { botId, taskId } = context;

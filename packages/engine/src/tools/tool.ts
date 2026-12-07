@@ -18,7 +18,11 @@ export interface ToolContext {
    * Opens the question with `open`, then waits for the person's answer given to the running turn;
    * undefined when the call or the turn ends first.
    */
-  awaitAnswer(turnId: string, requestId: string, open: () => boolean): Promise<RequestAnswer | undefined>;
+  awaitAnswer(
+    turnId: string,
+    requestId: string,
+    open: () => boolean,
+  ): Promise<RequestAnswer | undefined>;
   /** The tasks this token's turn has started so far, counted by `start_task`. */
   startedThisTurn(turnId: string): { count: number };
 }

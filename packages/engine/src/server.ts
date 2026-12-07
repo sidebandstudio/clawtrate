@@ -453,7 +453,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const hosts = (options.allowedHosts ?? loopback).map((host) => host.toLowerCase());
   // An agent reaches the tools on the loopback name of the address listened on.
   const local = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
-  tools?.listening(`http://${local.includes(":") ? `[${local}]` : local}:${address.port}${MCP_PATH}`);
+  tools?.listening(
+    `http://${local.includes(":") ? `[${local}]` : local}:${address.port}${MCP_PATH}`,
+  );
 
   /** A bot's whole message or an open request, in a task no socket follows, leaves it unread. */
   const markUnread = (event: StoredEvent): void => {

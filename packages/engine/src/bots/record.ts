@@ -534,11 +534,15 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       typeof payload.entry === "string" ? payload.entry : null,
       id,
     );
-    const rename = payload.rename as { id: string; by: string; previous: string | null } | undefined;
+    const rename = payload.rename as
+      { id: string; by: string; previous: string | null } | undefined;
     if (rename !== undefined) {
-      db.prepare(
-        "UPDATE bots SET name_by = ?, previous_name = ?, rename_id = ? WHERE id = ?",
-      ).run(rename.by, rename.previous, rename.id, id);
+      db.prepare("UPDATE bots SET name_by = ?, previous_name = ?, rename_id = ? WHERE id = ?").run(
+        rename.by,
+        rename.previous,
+        rename.id,
+        id,
+      );
     }
   },
   /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */
