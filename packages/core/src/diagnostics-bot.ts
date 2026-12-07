@@ -6,7 +6,12 @@
 // tell, the line says Clawtrate hasn't checked. Each repair is one the app already has, opened for
 // the person (`HelpFix`), never done here.
 
-import { parseModelRef, type AccountsState, type BotBinding } from "./accounts.ts";
+import {
+  parseModelRef,
+  type AccountsState,
+  type BotBinding,
+  type GatewayAccount,
+} from "./accounts.ts";
 import { gatewayWords, type HelpCheck, type HelpFix } from "./diagnostics.ts";
 import { asRecord } from "./mapping.ts";
 import type { NotRunKind } from "./not-run.ts";
@@ -207,6 +212,60 @@ export function accountCheck(facts: BotFacts): HelpCheck {
       );
 }
 
+const KNOWN_SIGNIN_STATUS = new Set<string | null>([
+  "ok",
+  "static",
+  "expiring",
+  "expired",
+  "missing",
+]);
+
+/**
+ * The account(s) whose sign-in governs `binding`, from what the gateway reported: the bot's own
+ * bound account, the default model's `@account` when it runs on the default, or the model
+ * provider's accounts usable by this bot narrowed by the gateway's explicit `profileOrder`.
+ * `orderIncomplete` is true when `profileOrder` names an account Clawtrate doesn't hold, so
+ * nothing is guessed from the rest.
+ */
+function signInCandidates(
+  facts: BotFacts,
+  binding: BotBinding,
+): { accounts: GatewayAccount[]; orderIncomplete: boolean } {
+  const usable = (each: GatewayAccount) => each.keptBy === null || each.keptBy === facts.botId;
+  if (binding.mode === "account" && binding.account !== null) {
+    return {
+      accounts: binding.accountMissing
+        ? []
+        : facts.accounts.accounts.filter((each) => each.id === binding.account && usable(each)),
+      orderIncomplete: false,
+    };
+  }
+  const defaultRef =
+    binding.mode === "default-model" ? parseModelRef(facts.accounts.defaultModel) : null;
+  if (defaultRef?.account) {
+    return {
+      accounts: facts.accounts.accounts.filter(
+        (each) => each.id === defaultRef.account && usable(each),
+      ),
+      orderIncomplete: false,
+    };
+  }
+  const model = modelOf(facts, binding);
+  if (!model) return { accounts: [], orderIncomplete: false };
+  const ofProvider = facts.accounts.accounts.filter(
+    (each) => each.provider === model.provider && usable(each),
+  );
+  const orderIds = binding.order ? [...new Set(binding.order.ids)] : [];
+  if (orderIds.length > 0) {
+    const ordered = orderIds
+      .map((id) => ofProvider.find((each) => each.id === id))
+      .filter((each): each is GatewayAccount => each !== undefined);
+    if (ordered.length !== orderIds.length) return { accounts: ofProvider, orderIncomplete: true };
+    return { accounts: ordered, orderIncomplete: false };
+  }
+  return { accounts: ofProvider, orderIncomplete: false };
+}
+
 /** Check 8: whether the gateway confirmed the sign-in, or it needs signing in again. */
 export function signInCheck(facts: BotFacts): HelpCheck {
   const attempt = facts.attempt;
@@ -235,11 +294,7 @@ export function signInCheck(facts: BotFacts): HelpCheck {
   const binding = bindingOf(facts);
   if (!binding) return unread("sign-in");
   if (binding.mode === "waiting") return waitingBinding("sign-in");
-  const model = modelOf(facts, binding);
-  const accounts =
-    binding.mode === "account" && binding.account !== null
-      ? facts.accounts.accounts.filter((each) => each.id === binding.account)
-      : facts.accounts.accounts.filter((each) => each.provider === model?.provider);
+  const { accounts, orderIncomplete } = signInCandidates(facts, binding);
   if (accounts.length === 0)
     return check(
       "sign-in",
@@ -248,8 +303,16 @@ export function signInCheck(facts: BotFacts): HelpCheck {
       "No account of your gateway's is the bot's, or one it can use.",
       ACCOUNTS_SOURCE,
     );
+  if (orderIncomplete)
+    return check(
+      "sign-in",
+      "unknown",
+      "Clawtrate couldn't tell which account the gateway uses for this bot.",
+      "The gateway's account order for this bot names an account Clawtrate couldn't find.",
+      ACCOUNTS_SOURCE,
+    );
   const statuses = accounts.map((each) => each.status);
-  if (statuses.some((status) => status === "expired" || status === "missing"))
+  if (statuses.every((status) => status === "expired" || status === "missing"))
     return check(
       "sign-in",
       "problem",
@@ -258,7 +321,7 @@ export function signInCheck(facts: BotFacts): HelpCheck {
       ACCOUNTS_SOURCE,
       "connect",
     );
-  if (statuses.some((status) => status === "expiring"))
+  if (statuses.every((status) => status === "expiring"))
     return check(
       "sign-in",
       "note",
@@ -273,6 +336,14 @@ export function signInCheck(facts: BotFacts): HelpCheck {
       "ok",
       "The gateway confirmed the sign-in.",
       "The gateway reports the account's sign-in or key as saved and current.",
+      ACCOUNTS_SOURCE,
+    );
+  if (accounts.length > 1 && statuses.some((status) => KNOWN_SIGNIN_STATUS.has(status)))
+    return check(
+      "sign-in",
+      "unknown",
+      "Clawtrate couldn't tell which account the gateway uses for this bot.",
+      "The gateway chooses among more than one account for this model's provider, and their sign-ins aren't in the same state.",
       ACCOUNTS_SOURCE,
     );
   return check(

@@ -196,6 +196,207 @@ describe("F-654: the bot's checks", () => {
     ).toBe("The gateway hasn't confirmed the sign-in yet.");
   });
 
+  it("F-654: with the gateway choosing among mixed candidates, sign-in says it isn't known unless a single account is selected", () => {
+    const gateway = binding({ mode: "gateway", account: null, primary: "acme/dev-1" });
+    const current = account({ id: "acme:work", status: "ok" });
+    const home = account({ id: "acme:home", status: "static" });
+    const expired = account({ id: "acme:old", status: "expired" });
+    const missing = account({ id: "acme:gone", status: "missing" });
+    const expiring = account({ id: "acme:soon", status: "expiring" });
+    const unknownLine = "Clawtrate couldn't tell which account the gateway uses for this bot.";
+
+    // Mixed candidates with no known selection: never claim the bot needs to sign in again.
+    for (const pair of [
+      [current, expired],
+      [home, missing],
+      [current, expiring],
+      [expiring, expired],
+    ]) {
+      const result = signInCheck(
+        facts({ accounts: accounts({ bindings: [gateway], accounts: pair }) }),
+      );
+      expect(result).toMatchObject({ outcome: "unknown", line: unknownLine });
+      expect(result.fix).toBeUndefined();
+    }
+
+    // One candidate, or all candidates in the same state, behaves as before.
+    expect(
+      signInCheck(facts({ accounts: accounts({ bindings: [gateway], accounts: [expired] }) })),
+    ).toMatchObject({
+      outcome: "problem",
+      line: "This account needs you to sign in again.",
+      fix: "connect",
+    });
+    expect(
+      signInCheck(
+        facts({ accounts: accounts({ bindings: [gateway], accounts: [expired, missing] }) }),
+      ),
+    ).toMatchObject({
+      outcome: "problem",
+      line: "This account needs you to sign in again.",
+      fix: "connect",
+    });
+    expect(
+      signInCheck(
+        facts({ accounts: accounts({ bindings: [gateway], accounts: [current, home] }) }),
+      ),
+    ).toMatchObject({
+      outcome: "ok",
+      line: "The gateway confirmed the sign-in.",
+    });
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            bindings: [gateway],
+            accounts: [expiring, account({ id: "acme:soon-2", status: "expiring" })],
+          }),
+        }),
+      ),
+    ).toMatchObject({
+      outcome: "note",
+      line: "This account's sign-in expires soon.",
+      fix: "connect",
+    });
+
+    // A one-account order selects that account alone; a multi-account order chooses among its ids.
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            bindings: [
+              { ...gateway, order: { ids: ["acme:work"], stored: true, configured: null } },
+            ],
+            accounts: [current, expired],
+          }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "ok", line: "The gateway confirmed the sign-in." });
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            bindings: [
+              {
+                ...gateway,
+                order: { ids: ["acme:old"], stored: false, configured: "auth-config" },
+              },
+            ],
+            accounts: [current, expired],
+          }),
+        }),
+      ),
+    ).toMatchObject({
+      outcome: "problem",
+      line: "This account needs you to sign in again.",
+      fix: "connect",
+    });
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            bindings: [
+              {
+                ...gateway,
+                order: { ids: ["acme:work", "acme:old"], stored: true, configured: null },
+              },
+            ],
+            accounts: [current, expired],
+          }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "unknown", line: unknownLine });
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            bindings: [
+              {
+                ...gateway,
+                order: {
+                  ids: ["acme:work", "acme:home"],
+                  stored: false,
+                  configured: "auth-config",
+                },
+              },
+            ],
+            accounts: [current, home, expired],
+          }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "ok", line: "The gateway confirmed the sign-in." });
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            bindings: [
+              { ...gateway, order: { ids: ["acme:unlisted"], stored: true, configured: null } },
+            ],
+            accounts: [current],
+          }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "unknown", line: unknownLine });
+
+    // Default model naming an account selects it; without one, mixed candidates are unknown.
+    const onDefault = binding({
+      mode: "default-model",
+      primary: null,
+      provider: null,
+      model: null,
+      account: null,
+    });
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            defaultModel: "acme/dev-1@acme:work",
+            bindings: [onDefault],
+            accounts: [current, expired],
+          }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "ok", line: "The gateway confirmed the sign-in." });
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            defaultModel: "acme/dev-1@acme:old",
+            bindings: [onDefault],
+            accounts: [current, expired],
+          }),
+        }),
+      ),
+    ).toMatchObject({
+      outcome: "problem",
+      line: "This account needs you to sign in again.",
+      fix: "connect",
+    });
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            defaultModel: "acme/dev-1",
+            bindings: [onDefault],
+            accounts: [current, expired],
+          }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "unknown", line: unknownLine });
+
+    // Another bot's private expired account isn't a candidate for this bot.
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            bindings: [gateway],
+            accounts: [current, account({ id: "acme:pip", status: "expired", keptBy: "pip" })],
+          }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "ok", line: "The gateway confirmed the sign-in." });
+  });
+
   it("F-654: the model: listed, not listed for the account, not allowed for the bot's tasks, unknown to the gateway, not found", () => {
     expect(modelCheck(facts())).toMatchObject({
       outcome: "ok",
