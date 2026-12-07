@@ -137,6 +137,8 @@ export type AccountParams = {
   job: string | null;
   /** Every bot has no job, as one made before #1444 has none. */
   nojob: boolean;
+  /** How many of the first job reads fail, as a gateway that drops the read would (#1996). */
+  jobfail: number;
   /**
    * Juniper's main conversation after a request for a new bot (F-628): `made` (Wren made, with
    * Open and Undo), `written` (made, and written to since), or `refused` (from a routine's run).
@@ -253,6 +255,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
     starter: params.get("starter"),
     job: params.get("job"),
     nojob: params.get("nojob") === "1",
+    jobfail: Number(params.get("jobfail") ?? 0),
     newbot: params.get("newbot"),
     firstmsg: params.get("firstmsg"),
     claude: params.get("claude"),
@@ -366,6 +369,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   starter: null,
   job: null,
   nojob: false,
+  jobfail: 0,
   newbot: null,
   firstmsg: null,
   claude: null,
