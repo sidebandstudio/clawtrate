@@ -4,6 +4,7 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction } from "./schema.ts";
+import { listBotRows, toShellBot } from "./bots/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks } from "./tasks/state.ts";
@@ -92,16 +93,23 @@ export class EngineRecord {
   shell(): Shell {
     return transaction(
       this.#db,
-      () => ({ sequence: log.headSequence(this.#db), tasks: shellTasks(this.#db) }),
+      () => ({
+        sequence: log.headSequence(this.#db),
+        tasks: shellTasks(this.#db),
+        bots: listBotRows(this.#db).map(toShellBot),
+      }),
       "DEFERRED",
     );
   }
 
-  /** Answers a read kind; undefined when there is no such kind. */
-  read(kind: string, payload: Payload): ReturnType<Reader> | undefined {
-    const reader = Object.hasOwn(READERS, kind) ? READERS[kind] : undefined;
-    if (reader === undefined) return undefined;
-    return transaction(this.#db, () => reader(this.#db, payload), "DEFERRED");
+  /** The reads the record answers itself, one a read kind. */
+  readers(): Record<string, (payload: Payload) => ReturnType<Reader>> {
+    return Object.fromEntries(
+      Object.entries(READERS).map(([kind, reader]) => [
+        kind,
+        (payload: Payload) => transaction(this.#db, () => reader(this.#db, payload), "DEFERRED"),
+      ]),
+    );
   }
 
   follow(cursor: FollowCursor): FollowResult {
@@ -186,6 +194,7 @@ export class EngineRecord {
         queued: false,
       };
     }
+    made.push(...(decision.made ?? []));
     const events = decision.events.map((event) => this.#append(command, event));
     for (const effect of decision.effects) {
       enqueueEffect(db, this.#newId(), command.id, effect, command.at);

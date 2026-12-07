@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { BotView, ShellBot } from "./bots/record.ts";
 
 export type Payload = Record<string, unknown>;
 
@@ -143,7 +144,7 @@ export interface AgentRequest {
 }
 
 /** What a decider may read. */
-export interface StateView {
+export interface StateView extends BotView {
   task(id: string): Task | undefined;
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
@@ -158,7 +159,9 @@ export interface StateView {
   unfinishedTurns(): Turn[];
 }
 
-export type Decision = { events: NewEvent[]; effects: NewEffect[] } | { refused: string };
+export type Decision =
+  /** `made`: ids the decider chose itself, given back with those `newId` made. */
+  { events: NewEvent[]; effects: NewEffect[]; made?: string[] } | { refused: string };
 
 /** Pure: no I/O, no clock, no ids of its own. The time is the command's and ids come from `newId`. */
 export type Decider = (state: StateView, command: Command, newId: () => string) => Decision;
@@ -194,13 +197,14 @@ export interface ShellTask extends Task {
 }
 
 /**
- * The small state a client keeps whole: for now the tasks not archived, pinned first, then the
- * latest message first, without their messages.
+ * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
+ * message first, without their messages; and the bots.
  */
 export interface Shell {
   /** The last event sequence this state reflects. */
   sequence: number;
   tasks: ShellTask[];
+  bots: ShellBot[];
 }
 
 export interface FollowCursor {

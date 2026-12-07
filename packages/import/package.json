@@ -9,6 +9,9 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"
   },
+  "dependencies": {
+    "js-yaml": "5.5.0"
+  },
   "devDependencies": {
     "@types/node": "26.6.11"
   }

@@ -121,6 +121,25 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: 4,
     sql: `
+      CREATE TABLE bots (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        picture_json TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        model TEXT,
+        effort TEXT,
+        permissions TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('creating', 'ready', 'failed', 'removed')),
+        failure TEXT,
+        removed_entry TEXT,
+        pending INTEGER NOT NULL DEFAULT 0
+      );
+    `,
+  },
+  {
+    version: 5,
+    sql: `
       ALTER TABLE tasks ADD COLUMN title_source TEXT;
       ALTER TABLE tasks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE tasks ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;

@@ -21,6 +21,7 @@ import {
   listBots,
   PICTURE_MAX_BYTES,
   readBot,
+  repairBot,
   readBotFile,
   removeBot,
   purgeRemovedBot,
@@ -95,7 +96,7 @@ describe("bot folders", () => {
     writeFileSync(join(folder, "SOUL.md"), "Edited by hand.");
     writeFileSync(join(folder, "AGENTS.md"), "My own rules.");
 
-    expect(readBot(root, bot.id)).toEqual(bot);
+    expect(repairBot(root, bot.id)).toEqual(bot);
     expect(readFileSync(join(folder, "bot.json"), "utf8")).toBe(
       `${JSON.stringify(bot, null, 2)}\n`,
     );

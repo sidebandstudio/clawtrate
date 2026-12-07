@@ -37,6 +37,19 @@ const newTask = (record: EngineRecord, at = 1000, botId = "bot-1", title?: strin
 const say = (record: EngineRecord, taskId: string, text: string, at = 2000) =>
   run(record, "message.send", { taskId, text }, at);
 
+/** Puts a second ready bot in the record, as the helper puts `bot-1`. */
+function addBot(path: string, botId: string): void {
+  const db = new DatabaseSync(path);
+  try {
+    db.prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+       VALUES (?, 'Other', 'null', 'codex', 'full', 0, 'ready')`,
+    ).run(botId);
+  } finally {
+    db.close();
+  }
+}
+
 const listed = (record: EngineRecord, taskId: string): ShellTask | undefined =>
   record.shell().tasks.find((task) => task.id === taskId);
 
@@ -253,7 +266,9 @@ describe("archiving and deleting", () => {
 
 describe("reads", () => {
   it("searches every bot's messages, archived tasks too, case-insensitive, a page at a time", async () => {
-    const record = testRecord();
+    const path = recordPath();
+    const record = testRecord(path);
+    addBot(path, "bot-2");
     const archived = newTask(record, 1000, "bot-1", "Old");
     say(record, archived, "Deploy the STAGING server tonight", 1100);
     run(record, "task.archive", { taskId: archived, stop: true });
