@@ -143,7 +143,16 @@ export function settingsEntry(answer: unknown, botId: string) {
     key: key ?? null,
     name: text(entry?.name),
     identityName: text(asRecord(entry?.identity)?.name),
+    avatar: text(asRecord(entry?.identity)?.avatar),
   };
+}
+
+/**
+ * A `config.patch` of one bot's existing entry, `agents.entries.<key>`, holding only `fields`:
+ * the rename's and the picture's settings write, each sent with the `baseHash` of its read.
+ */
+export function entryPatch(key: string, fields: Record<string, unknown>): string {
+  return JSON.stringify({ agents: { entries: { [key]: fields } } });
 }
 
 /** IDENTITY.md as `agents.files.get` answered it, its text checked against the gateway's hash. */
@@ -273,9 +282,7 @@ export async function writeName(
   if (!ctx.mayWrite()) return unsent("stopped");
   try {
     await ctx.request("config.patch", {
-      raw: JSON.stringify({
-        agents: { entries: { [settings.key]: { name, identity: { name } } } },
-      }),
+      raw: entryPatch(settings.key, { name, identity: { name } }),
       baseHash: settings.hash,
     });
   } catch (error) {

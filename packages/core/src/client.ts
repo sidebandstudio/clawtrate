@@ -1,6 +1,7 @@
 // The gateway connection and the state it projects. Built on the official
 // browser-safe protocol client, with transport, storage and signing injected.
 
+import { PICTURE_METHOD } from "./bot-picture.ts";
 import { readJob, writeJob } from "./bot-job.ts";
 import {
   CLAUDE_PROVIDER,
@@ -2568,7 +2569,8 @@ export class ClawtrateClient {
   private readonly accounts = new AccountsEngine({
     offers: (method) =>
       (method === SETUP_AUTH_START && this.setupAuthAdvertised) ||
-      (method === SETUP_DETECT && this.setupDetectAdvertised),
+      (method === SETUP_DETECT && this.setupDetectAdvertised) ||
+      (method === PICTURE_METHOD && this.pictureAdvertised),
     setupTokenSignIn: () => this.options.setupTokenSignIn ?? SETUP_TOKEN_SIGN_IN_ENABLED,
     request: (method, params, options) => {
       if (!this.protocol) return Promise.reject(new NotSentError());
@@ -2901,6 +2903,8 @@ export class ClawtrateClient {
   private setupAuthAdvertised = false;
   /** Whether the latest hello's `features.methods` lists the gateway's account finder. */
   private setupDetectAdvertised = false;
+  /** Whether the latest hello's `features.methods` lists the bots plugin's picture write. */
+  private pictureAdvertised = false;
   private readonly computer: ComputerViews = new ComputerViews({
     request: (method, params) => this.request(method, params),
     openStream: (url) => {
@@ -10709,12 +10713,21 @@ export class ClawtrateClient {
     avatar: string,
     expected: string | null,
     stamp?: GatewayStamp,
+    /** Edit picture's settings read (`readBotPicture`); absent for a caller that opens on none. */
+    read?: string | null,
   ): Promise<{ confirmed: boolean }> {
-    if (stamp === undefined) return this.accounts.setBotPicture(botId, avatar, expected);
+    if (stamp === undefined)
+      return this.accounts.setBotPicture(botId, avatar, expected, undefined, read);
     const binding = await this.requireSameGateway(stamp).catch((error: unknown) => {
       throw new PictureSaveRefused(error);
     });
-    return this.accounts.setBotPicture(botId, avatar, expected, binding);
+    return this.accounts.setBotPicture(botId, avatar, expected, binding, read);
+  }
+
+  /** The settings Edit picture opens on, on a gateway without the bots plugin (`bot-picture.ts`). */
+  async readBotPicture(botId: string, stamp: GatewayStamp): Promise<{ read: string | null }> {
+    const binding = await this.requireSameGateway(stamp);
+    return this.accounts.readBotPicture(botId, binding);
   }
 
   /**
@@ -14789,6 +14802,8 @@ export class ClawtrateClient {
       listed === null ? null : listed.includes("models.list") && listed.includes("sessions.patch");
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
     this.setupDetectAdvertised = listed?.includes(SETUP_DETECT) ?? false;
+    // Without it (or without a list) a picture is written through the settings (`bot-picture.ts`).
+    this.pictureAdvertised = listed?.includes(PICTURE_METHOD) ?? false;
     this.titleAdvertised = listed === null ? null : listed.includes("sessions.title.prepare");
     // A hello without a method list says nothing about the plugin: unknown, never absent.
     this.computer.hello(listed);

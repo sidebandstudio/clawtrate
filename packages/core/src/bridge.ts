@@ -815,7 +815,11 @@ export type BridgeCommand =
       expected: string | null;
       /** Where Edit picture was read (`GatewayStamp`); nothing is written anywhere else. */
       stamp: GatewayStamp;
+      /** `readBotPicture`'s answer as Edit picture opened: the settings it writes under, if any. */
+      read?: string | null;
     }
+  /** The settings Edit picture opens on, where the gateway has no bots plugin (reads only). */
+  | { type: "readBotPicture"; botId: string; stamp: GatewayStamp }
   // Check-ins (`check-ins.ts`). Saving needs admin.
   | { type: "refreshCheckIns"; botId?: string }
   /** The draft as `CheckInDraft` says. The outcome is `checkIns.save`. */
@@ -1237,6 +1241,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   checkOpenClawUpdate: void;
   releaseOpenClawUpdateHold: void;
   setBotPicture: { confirmed: boolean };
+  readBotPicture: { read: string | null };
   /** One bot's check-ins only when the command names the bot. */
   refreshCheckIns: C extends { type: "refreshCheckIns" }
     ? C extends { botId: string }
@@ -2521,12 +2526,25 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         (typeof command.expected !== "string" || !/^[a-f0-9]{64}$/.test(command.expected))
       )
         throw new Error("invalid picture digest");
+      if (
+        command.read !== undefined &&
+        command.read !== null &&
+        (typeof command.read !== "string" || !/^[A-Za-z0-9:_=+/-]{1,128}$/.test(command.read))
+      )
+        throw new Error("invalid settings read");
       return {
         type: "setBotPicture",
         stamp: gatewayStampOf(command.stamp),
         botId: botId(command.botId),
         avatar: shortText(command.avatar, 32_768, "picture"),
         expected: command.expected,
+        ...(command.read !== undefined && { read: command.read }),
+      };
+    case "readBotPicture":
+      return {
+        type: "readBotPicture",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
       };
     case "changeBotAccount":
       return {
@@ -4019,7 +4037,15 @@ class ViewerSession implements BridgeSession {
       case "releaseOpenClawUpdateHold":
         return client.releaseOpenClawUpdateHold();
       case "setBotPicture":
-        return client.setBotPicture(command.botId, command.avatar, command.expected, command.stamp);
+        return client.setBotPicture(
+          command.botId,
+          command.avatar,
+          command.expected,
+          command.stamp,
+          command.read,
+        );
+      case "readBotPicture":
+        return client.readBotPicture(command.botId, command.stamp);
       case "undoSkillChange":
         return client.undoSkillChange(command.agentId, command.reviewId, command.stamp, owner);
       case "refreshCheckIns":
