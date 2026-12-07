@@ -5,6 +5,7 @@ import {
   cleanJob,
   setupMessage,
   type BridgeCommand,
+  type ClawtrateBridge,
   type ConnectionState,
   type GatewayStamp,
 } from "@clawtrate/core";
@@ -161,6 +162,40 @@ export function useSavedJob(botId: string, scope: string | null, since: number):
     () => saved,
   );
   return savedJobFor(botId, scope, since);
+}
+
+/** How many more times a bot's job is read after a failed read while the view stays open. */
+export const JOB_READ_RETRIES = 4;
+/** Wait before the first retry; each later wait doubles (500 ms, 1 s, 2 s, 4 s). */
+export const JOB_READ_RETRY_MS = 500;
+
+/**
+ * Read a bot's job for this view, asking again a few times further apart when a read fails (for
+ * instance while the gateway writes a new bot's instructions). Returns a stop function that
+ * cancels any waiting retry and drops a late answer.
+ */
+export function readBotJob(
+  bridge: Pick<ClawtrateBridge, "invoke">,
+  botId: string,
+  onRead: (read: { job: string | null; stamp: GatewayStamp; since: number }) => void,
+): () => void {
+  let live = true;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const ask = (attempt: number) => {
+    const since = jobSaves();
+    bridge.invoke({ type: "readBotJob", botId }).then(
+      ({ job, stamp }) => live && onRead({ job, stamp, since }),
+      () => {
+        if (!live || attempt >= JOB_READ_RETRIES) return;
+        retry = setTimeout(() => ask(attempt + 1), JOB_READ_RETRY_MS * 2 ** attempt);
+      },
+    );
+  };
+  ask(0);
+  return () => {
+    live = false;
+    clearTimeout(retry);
+  };
 }
 
 /**
