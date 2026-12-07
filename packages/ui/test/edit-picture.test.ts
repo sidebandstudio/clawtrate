@@ -31,5 +31,8 @@ describe("Edit picture's words for a save that didn't land", () => {
     ).toBe(PICTURE_REFUSED.authority);
     // Words of the gateway's own that only end like a refusal are not one.
     expect(pictureProblem(new Error(`${PICTURE_REFUSED.bot} (and more)`))).toBe(PICTURE_NOT_SAVED);
+    expect(
+      pictureProblem(new Error(`Error invoking remote method 'x': Error: ${PICTURE_REFUSED.bot}`)),
+    ).toBe(PICTURE_NOT_SAVED);
   });
 });

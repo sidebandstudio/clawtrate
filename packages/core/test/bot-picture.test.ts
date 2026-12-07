@@ -522,6 +522,22 @@ describe("F-037: a bot's picture on a gateway without the bots plugin", () => {
     client.stop();
   });
 
+  for (const [kind, value] of [
+    ["a list", ["kept", { identity: { name: "Otto" } }]],
+    ["a string", "inherit"],
+  ] as const)
+    it(`says a bot whose entry is ${kind} isn't in the settings, and sends no config.patch`, async () => {
+      const gateway = new AccountsGateway();
+      ((gateway.config.agents as Json).entries as Record<string, unknown>).otto = value;
+      const { client, fake } = await anyClient({ gateway });
+      const viewer = createBridgeSession(client);
+      const { read } = await open(viewer, client);
+      await expect(save(viewer, client, read)).rejects.toThrow(PICTURE_REFUSED.bot);
+      expect(writes(fake)).toEqual([]);
+      expect(((fake.config.agents as Json).entries as Record<string, unknown>).otto).toEqual(value);
+      client.stop();
+    });
+
   it("refuses a save with no settings read, or one from another opening, before anything is sent", async () => {
     const { client, fake } = await anyClient();
     const viewer = createBridgeSession(client);

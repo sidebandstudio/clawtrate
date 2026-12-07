@@ -140,7 +140,9 @@ export function settingsEntry(answer: unknown, botId: string) {
   const text = (value: unknown) => (typeof value === "string" ? value : null);
   return {
     hash,
-    key: key ?? null,
+    // An entry that isn't a map (a list, a string such as "inherit") is no entry: a merge patch
+    // under it would replace the whole value, so neither the rename nor the picture writes there.
+    key: entry === null ? null : key!,
     name: text(entry?.name),
     identityName: text(asRecord(entry?.identity)?.name),
     avatar: text(asRecord(entry?.identity)?.avatar),
