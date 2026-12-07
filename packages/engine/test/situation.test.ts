@@ -1,5 +1,12 @@
 import { join } from "node:path";
-import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import {
+  CodexAdapter,
+  ScriptedAgent,
+  type AgentAdapter,
+  type AgentTransport,
+  type ScriptStep,
+  type TurnInput,
+} from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -171,8 +178,91 @@ const TOKYO = "Asia/Tokyo";
 const COMPUTER = { host: "test-host", os: "Testix 1.2", arch: "riscv64" };
 const ok: ScriptStep[] = [{ type: "say", pieces: ["ok"] }];
 
-async function engineWith(turns: number) {
+/** The scripted agent, saying "ok" each turn. */
+function scripted(turns: number) {
   const agent = new ScriptedAgent({ turns: Array.from({ length: turns }, () => ok) });
+  return { agent, adapter: agent as AgentAdapter, given: agent.started };
+}
+
+/** The scripted agent, but its sessions throw instead of starting the `refused`th turn. */
+function refusing(turns: number, refused: number) {
+  const { agent } = scripted(turns);
+  const given: TurnInput[] = [];
+  const adapter: AgentAdapter = {
+    kind: agent.kind,
+    capabilities: () => agent.capabilities(),
+    async openSession(input) {
+      const session = await agent.openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        async startTurn(turn) {
+          given.push(turn);
+          if (given.length === refused) throw new Error("The agent would not take the turn.");
+          return session.startTurn(turn);
+        },
+        steerTurn: (steer) => session.steerTurn(steer),
+        interruptTurn: () => session.interruptTurn(),
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  };
+  return { agent, adapter, given };
+}
+
+/**
+ * The Codex adapter over a stand-in for Codex's program that answers each request as Codex does
+ * and refuses the `refused`th `turn/start`. Each turn's text is kept, the note ahead of it included.
+ */
+function codexRefusing(refused: number) {
+  const given: TurnInput[] = [];
+  const opened: string[] = [];
+  const adapter = new CodexAdapter({
+    version: "0.0.0",
+    codexPath: "/nonexistent/codex",
+    start() {
+      const listeners = new Set<(frame: unknown) => void>();
+      const reply = (frame: unknown) =>
+        setImmediate(() => listeners.forEach((listener) => listener(frame)));
+      const threadId = "thread-1";
+      const transport: AgentTransport = {
+        send(frame) {
+          const { id, method, params } = frame as {
+            id?: number;
+            method: string;
+            params: Record<string, unknown>;
+          };
+          if (method === "initialize") reply({ id, result: {} });
+          if (method === "thread/start") {
+            opened.push(String(params.developerInstructions));
+            reply({ id, result: { thread: { id: threadId } } });
+          }
+          if (method !== "turn/start") return;
+          const [input] = params.input as { text: string }[];
+          given.push({ turnId: `turn-${given.length + 1}`, text: input!.text, files: [] });
+          if (given.length === refused) {
+            reply({ id, error: { code: -32603, message: "busy" } });
+            return;
+          }
+          const turn = { id: `codex-turn-${given.length}` };
+          reply({ id, result: { turn } });
+          reply({ method: "turn/started", params: { threadId, turn } });
+          const item = { type: "agentMessage", id: `item-${given.length}`, text: "ok" };
+          reply({ method: "item/completed", params: { threadId, turnId: turn.id, item } });
+          const done = { ...turn, status: "completed", error: null };
+          reply({ method: "turn/completed", params: { threadId, turn: done } });
+        },
+        onFrame: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
+        onExit: () => () => {},
+      };
+      return { transport, stop: () => {} };
+    },
+  });
+  return { adapter, given, opened };
+}
+
+async function engineWith(turns: number, setup: ReturnType<typeof refusing> = scripted(turns)) {
+  const { agent, adapter, given } = setup;
   const clock = { ...manualClock(), timeZone: TOKYO };
   // 23:30 on Monday 7 December 2026 in Tokyo.
   clock.advance(Date.UTC(2026, 11, 7, 14, 30));
@@ -180,7 +270,7 @@ async function engineWith(turns: number) {
   const engine = await startEngine({
     home,
     ownerSecret: SECRET,
-    agents: new Map([["codex", agent]]),
+    agents: new Map([["codex", adapter]]),
     env: {},
     clock,
     computer: COMPUTER,
@@ -213,7 +303,7 @@ async function engineWith(turns: number) {
   };
   /** Sends `text` to the task and waits for its turn to end. */
   const send = async (taskId: string, text: string) => {
-    const ended = agent.started.length + 1;
+    const ended = given.length + 1;
     await command("message.send", { taskId, text });
     await until(
       (frame) =>
@@ -221,10 +311,10 @@ async function engineWith(turns: number) {
         frame.taskId === taskId &&
         (frame.events as Frame[]).some((event) => event.kind === "turn.ended"),
     );
-    expect(agent.started).toHaveLength(ended);
+    expect(given).toHaveLength(ended);
   };
   peer.send({ t: "follow", stream: "shell" });
-  return { agent, clock, home, peer, until, command, shellHas, bot, send };
+  return { agent, given, clock, home, peer, until, command, shellHas, bot, send };
 }
 
 async function followTask(e: Awaited<ReturnType<typeof engineWith>>, taskId: string) {
@@ -297,6 +387,47 @@ describe("a bot through the engine", () => {
     const [, second, third] = e.agent.started.map((turn) => inside(turn.context).slice(1));
     expect(second).toEqual(["Your name is now Bea."]);
     expect(third).toEqual([]);
+  });
+
+  /** A rename between the first two turns, a second turn the agent never takes, and a third. */
+  async function renameAroundRefusedTurn(e: Awaited<ReturnType<typeof engineWith>>) {
+    const botId = await e.bot("Ada", "Keeps the books.");
+    const { made } = await e.command("task.create", { botId, title: "Books" });
+    const taskId = (made as string[])[0] as string;
+    await followTask(e, taskId);
+    await e.send(taskId, "One");
+    await e.command("bot.rename", { botId, name: "Bea" });
+    await e.shellHas((frame) =>
+      (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.name === "Bea"),
+    );
+    await e.send(taskId, "Two");
+    await e.send(taskId, "Three");
+    const shown = (await followTask(e, taskId)) as { turns: Frame[] };
+    expect(shown.turns.map((turn) => turn.status)).toEqual(["finished", "failed", "finished"]);
+  }
+
+  it("tells a turn's note again when the agent never took the turn that carried it", async () => {
+    const e = await engineWith(3, refusing(3, 2));
+    await renameAroundRefusedTurn(e);
+    expect(e.agent.opened).toHaveLength(1);
+    const [, second, third] = e.given.map((turn) => inside(turn.context).slice(1));
+    expect(second).toEqual(["Your name is now Bea."]);
+    expect(third).toEqual(["Your name is now Bea."]);
+  });
+
+  it("tells it again too when Codex refuses the turn's start", async () => {
+    const codex = codexRefusing(2);
+    const e = await engineWith(0, { agent: new ScriptedAgent({ turns: [] }), ...codex });
+    await renameAroundRefusedTurn(e);
+    expect(codex.opened).toHaveLength(1);
+    // The note is the start of the turn's text: what Codex gets.
+    const notes = e.given.map((turn) => inside(turn.text.split(`${NOTE_CLOSE}\n\n`)[0]));
+    expect(notes.map((note) => note.slice(1))).toEqual([
+      [],
+      ["Your name is now Bea."],
+      ["Your name is now Bea."],
+    ]);
+    expect(e.given[2]?.text.endsWith(`${NOTE_CLOSE}\n\nThree`)).toBe(true);
   });
 
   it("says a task a check-in started was started by it", async () => {

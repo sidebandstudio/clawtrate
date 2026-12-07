@@ -105,6 +105,8 @@ interface Running {
   session?: Held;
   /** The agent said it started: from then on it can be stopped or steered. */
   started: boolean;
+  /** What the session knows once the agent has taken this turn and its note. */
+  told?: Told;
   readonly whenStarted: Promise<void>;
   readonly markStarted: () => void;
   stopRequested: boolean;
@@ -271,6 +273,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     switch (event.type) {
       case "turn_started":
         turn.started = true;
+        if (turn.told !== undefined) held.told = turn.told;
         turn.markStarted();
         // A stop sent before the agent had the turn is given once it has it.
         if (turn.stopRequested) interrupt(turn);
@@ -374,7 +377,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const held = (turn.session = await sessionFor(task, messages, bot, adapter));
       if (turn.stopRequested) return finish(turn, "stopped");
       const note = situation?.note(task, held.told);
-      if (note !== undefined) held.told = note.told;
+      if (note !== undefined) turn.told = note.told;
       await held.session.startTurn({
         turnId: turn.id,
         text: guardMark(message.text),
