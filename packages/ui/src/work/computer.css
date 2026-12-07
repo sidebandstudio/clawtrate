@@ -723,6 +723,11 @@
   margin: 0;
 }
 
+.computer-steps-lead {
+  margin: 12px 0 10px;
+  font-size: var(--text-md);
+}
+
 .computer-none {
   margin: 0;
   color: var(--text-muted);

@@ -1909,6 +1909,7 @@ export const HELP: Bound = object<HelpState>()({
     botId: ID,
     run: object<NonNullable<HelpSubject["run"]>>()({ key: ID, runId: ID }),
     routine: ID,
+    desktop: ENUM,
   }),
 });
 

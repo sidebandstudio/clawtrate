@@ -80,7 +80,15 @@ import {
   type CreatedBot,
   isCertainRefusal,
 } from "./accounts-engine.ts";
-import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY, type RunStepFacts } from "./bot-names.ts";
+import {
+  BotNames,
+  CLAIM_DELAY_MS,
+  MAX_NAME_CARDS,
+  NAME_RECORD_KEY,
+  nestedCalls,
+  type NestedCall,
+  type RunStepFacts,
+} from "./bot-names.ts";
 import {
   judgedRun,
   judgeNewBot,
@@ -651,7 +659,13 @@ import {
   type HelpRepair,
   type HelpState,
 } from "./diagnostics.ts";
-import type { AttemptFacts, BotFacts, HelpSubject } from "./diagnostics-bot.ts";
+import {
+  readDesktopFacts,
+  type AttemptFacts,
+  type BotFacts,
+  type DesktopFacts,
+  type HelpSubject,
+} from "./diagnostics-bot.ts";
 import {
   isLoopbackOnlyRefusal,
   phoneCodeOf,
@@ -2126,6 +2140,11 @@ export class ClawtrateClient {
    */
   private selfId: string | null = null;
   private rows = new Map<string, RawRecord>();
+  /**
+   * Each task's calls Code Mode cells made, from its last read of history (`nestedCalls`): what the
+   * rename reads of a run, and nothing else. At most `MAX_NAME_CARDS` tasks, the newest read.
+   */
+  private nestedCalls = new Map<string, NestedCall[]>();
   /** Which tasks wait for the person, across every bot (`waiting.ts`), for the rail. */
   private readonly waiting = new WaitingIndex();
   /** What history said of a marked failure of a task this client does not follow (#680). */
@@ -3770,9 +3789,9 @@ export class ClawtrateClient {
       this.state.connection.status === "connected"
     )
       await this.refreshAccounts().catch(() => {});
-    const read = await this.helpRead();
+    const { read, desktop } = await this.helpReads();
     if (epoch !== this.helpEpoch || !this.state.help) return;
-    this.showHelpChecks(origin, read, null);
+    this.showHelpChecks(origin, read, null, desktop);
   }
 
   /** What the client holds of the bot Help was opened about: its accounts, run and routine. */
@@ -3834,9 +3853,9 @@ export class ClawtrateClient {
     const origin = shown.origin;
     const epoch = (this.helpEpoch += 1);
     if (this.settings?.suspended) {
-      const read = await this.helpRead();
+      const { read, desktop } = await this.helpReads();
       if (epoch === this.helpEpoch && this.state.help)
-        this.showHelpChecks(origin, read, "disconnected");
+        this.showHelpChecks(origin, read, "disconnected", desktop);
       return;
     }
     this.setHelp({ ...shown, status: "repairing", repair: null });
@@ -3856,8 +3875,10 @@ export class ClawtrateClient {
     } finally {
       this.helpReconnect = false;
     }
-    const read: HelpRead =
-      this.state.connection.target === origin.target ? await this.helpRead() : { kind: "not-sent" };
+    const { read, desktop } =
+      this.state.connection.target === origin.target
+        ? await this.helpReads()
+        : { read: { kind: "not-sent" } as const, desktop: null };
     if (epoch !== this.helpEpoch || !this.state.help) return;
     this.showHelpChecks(
       origin,
@@ -3868,6 +3889,7 @@ export class ClawtrateClient {
         read,
         setup: this.state.setup,
       }),
+      desktop,
     );
   }
 
@@ -3877,8 +3899,16 @@ export class ClawtrateClient {
     this.setHelp(null);
   }
 
-  /** Each check from what is known now and the read just made, published with `repair`. */
-  private showHelpChecks(origin: HelpOrigin, read: HelpRead, repair: HelpRepair | null): void {
+  /**
+   * Each check from what is known now and the reads just made, published with `repair`. `desktop`
+   * is what they found about screen control, null where Help isn't about a refusal of it.
+   */
+  private showHelpChecks(
+    origin: HelpOrigin,
+    read: HelpRead,
+    repair: HelpRepair | null,
+    desktop: DesktopFacts | null,
+  ): void {
     const subject = this.state.help?.subject ?? null;
     this.setHelp({
       status: "ready",
@@ -3889,7 +3919,16 @@ export class ClawtrateClient {
         read,
         setup: this.state.setup,
         secrets: this.secrets(),
-        ...(subject ? { bot: this.botFacts(subject) } : {}),
+        ...(subject?.desktop
+          ? {
+              desktop: {
+                ...(desktop ?? { nodes: null, own: null }),
+                ...(subject.desktop === "node" ? { fromNode: true } : {}),
+              },
+            }
+          : subject
+            ? { bot: this.botFacts(subject) }
+            : {}),
       }),
       repair,
       checkedAt: this.now(),
@@ -3899,6 +3938,33 @@ export class ClawtrateClient {
 
   private setHelp(help: HelpState | null): void {
     this.store.update((state) => ({ ...state, help }));
+  }
+
+  /**
+   * Help's reads: the gateway's identity, and, where Help is about a refused attempt at a
+   * computer's screen, the gateway's machines and its own desktop (`operator.read`), each answered
+   * within `HELP_READ_MS` or not known.
+   */
+  private async helpReads(): Promise<{ read: HelpRead; desktop: DesktopFacts | null }> {
+    const connected = this.state.connection.status === "connected" && this.protocol?.connected;
+    const within = (method: string, params: unknown) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      return Promise.race([
+        this.request(method, params),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("no answer")), HELP_READ_MS);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    };
+    const desktop =
+      this.state.help?.subject?.desktop && connected
+        ? Promise.allSettled([
+            within("node.list", {}),
+            within("computer.status", { probe: false }),
+          ]).then(([nodes, status]) => readDesktopFacts(nodes, status))
+        : null;
+    const [read, facts] = await Promise.all([this.helpRead(), desktop]);
+    return { read, desktop: facts };
   }
 
   /**
@@ -10909,6 +10975,32 @@ export class ClawtrateClient {
     return loadCheckIns(this.checkInsContext(), botId);
   }
 
+  /** A check-ins read the gateway's events asked for, while one is out: one more after it. */
+  private checkInsReread: Promise<unknown> | null = null;
+  private checkInsRereadAgain = false;
+
+  /**
+   * Check-ins read already on this connection are read again when the scheduler says a job ran
+   * or changed (`cron`) and when the gateway's settings change: an attempt that finished moves the
+   * next one, and another client can change a cadence. One read at a time, never a first read.
+   */
+  private rereadCheckIns(): void {
+    if (!this.state.checkIns?.stamp) return;
+    if (this.checkInsReread) {
+      this.checkInsRereadAgain = true;
+      return;
+    }
+    this.checkInsReread = this.refreshCheckIns()
+      .catch(() => null)
+      .finally(() => {
+        this.checkInsReread = null;
+        if (this.checkInsRereadAgain) {
+          this.checkInsRereadAgain = false;
+          this.rereadCheckIns();
+        }
+      });
+  }
+
   /** Save one bot's check-ins; the outcome is `checkIns.save` with this `saveId`. */
   async saveCheckIn(
     saveId: string,
@@ -11222,10 +11314,17 @@ export class ClawtrateClient {
   private runFactsOf(
     sessionKey: string,
     runId: string,
-  ): { steps: RunStepFacts[] | null; steered: boolean; owner: boolean } {
+  ): {
+    steps: RunStepFacts[] | null;
+    steered: boolean;
+    owner: boolean;
+    workspaceRoot: string | null;
+    nested: NestedCall[];
+  } {
     const transcript = this.state.transcripts[sessionKey];
     const run = transcript?.runs.find((each) => each.id === runId);
-    if (!transcript || !run) return { steps: null, steered: false, owner: false };
+    if (!transcript || !run)
+      return { steps: null, steered: false, owner: false, workspaceRoot: null, nested: [] };
     const anchor = run.anchorItemId
       ? transcript.items.findIndex((item) => item.id === run.anchorItemId)
       : -1;
@@ -11248,10 +11347,13 @@ export class ClawtrateClient {
               toolName: step.toolName,
               args: step.argsText?.text ?? null,
               ok: step.status === "done",
+              id: step.toolCallId,
             }))
           : null,
       steered,
       owner,
+      workspaceRoot: transcript.workspaceRoot ?? null,
+      nested: (this.nestedCalls.get(sessionKey) ?? []).filter((each) => each.run === runId),
     };
   }
 
@@ -16195,6 +16297,10 @@ export class ClawtrateClient {
         this.state.transcripts[key]?.queueAliases ?? {},
       );
       const rawInFlightId = typeof inFlight?.runId === "string" ? inFlight.runId : null;
+      this.nestedCalls.delete(key);
+      this.nestedCalls.set(key, nestedCalls(messages));
+      if (this.nestedCalls.size > MAX_NAME_CARDS)
+        this.nestedCalls.delete(this.nestedCalls.keys().next().value!);
       const ctx = this.context(key);
       // History is built aside; only the steps the merge takes from it bring their raw payloads.
       const scratch = new RawTable();
@@ -16613,6 +16719,7 @@ export class ClawtrateClient {
         if (this.discoveryRead) this.discoveryRead.botsChanged = true;
         else void this.refreshBotsOnChange(generation);
         this.t3.configChanged();
+        this.rereadCheckIns();
         return;
       case "plugins.changed":
         // Tool-server tools come from the gateway's bundle-mcp plugin: read each task's map again.
@@ -16657,6 +16764,7 @@ export class ClawtrateClient {
       }
       case "cron":
         this.routines.onEvent(event.payload);
+        this.rereadCheckIns();
         return;
       case "session.reaction": {
         // Someone, here or elsewhere, added or removed a reaction: the message's reactions now.

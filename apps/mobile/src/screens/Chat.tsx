@@ -1162,6 +1162,8 @@ export function Chat({
     rows.some((row) =>
       ["bot", "outgoing", "question", "late-question", "asked"].includes(row.kind),
     );
+  const hasMessages =
+    items > 0 || shownRows.some((row) => row.kind === "bot" || row.kind === "outgoing");
   const runningRow = rows.find(
     (row) => row.kind === "running" || (row.kind === "activity" && row.running),
   );
@@ -2023,7 +2025,7 @@ export function Chat({
             </Empty>
           )}
         </ScrollView>
-        {!atEnd && contentHeight > viewHeight && (
+        {hasMessages && !atEnd && contentHeight > viewHeight && (
           <JumpToLatest
             phrase={running?.kind === "running" ? running.text : null}
             onPress={toEnd}
