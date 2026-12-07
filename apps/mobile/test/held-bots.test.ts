@@ -649,8 +649,21 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     const sheet = (await hold(drawn, "bot-otto"))!;
     await swipe(drawn, "pip", -120);
     const pin = one(drawn, "swipe-pin-pip").props.onPress as (event: unknown) => void;
+    const identify = made.gateway.handlers["gateway.identity.get"]!;
+    const named = later();
+    made.gateway.handlers["gateway.identity.get"] = async (params) => {
+      await named.promise;
+      return identify(params);
+    };
     made.id.value = "gateway-b";
     made.gateway.dropAll();
+    await settle(
+      () =>
+        made.client.state.connection.status === "connected" &&
+        made.client.state.connection.gatewayId === null,
+    );
+    expect(native.dismissed).toBe(0);
+    named.release();
     await settle(() => made.client.state.connection.gatewayId === "gateway-b");
     expect(native.dismissed).toBe(1);
     await choose(sheet, "Pin");
