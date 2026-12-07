@@ -162,9 +162,10 @@ export async function steps(
         const output = `${stdout}${stderr}`;
         if (attempt === 1 && DRIVER_DID_NOT_START.test(output)) continue;
         if (options.discardArtifacts) break;
-        throw new Error(`Steps "${name}" failed:\n${output}${await mistyped(commands, output)}`, {
-          cause: error,
-        });
+        throw new Error(
+          `Steps "${name}" failed:\n${output}${await mistyped(commands, output)}${await crashedWords(output)}`,
+          { cause: error },
+        );
       }
     }
     throw new Error(`Steps "${name}" failed during sign-in.`);
@@ -936,6 +937,8 @@ function screenshot(file: string): Display | null {
 
 /** What `launch` last started the app with. */
 let launchArgs: string[] = [];
+/** When `launch` or `activate` last started the app: a crash report since then is its own (#1957). */
+let launchedAt = Date.now();
 
 /**
  * Start the app, naming the gateway the check runs as the development gateway
@@ -950,6 +953,7 @@ export function launch(options: {
 }) {
   quit();
   if (options.fresh) simctl("keychain", env.device, "reset");
+  launchedAt = Date.now();
   launchArgs = [
     "-ClawtrateDevGatewayURL",
     options.devGateway,
@@ -989,6 +993,8 @@ export function activate({
 }: { checked?: boolean; run?: SimctlRunner } = {}): boolean {
   const args = ["launch", env.device, env.bundle, ...launchArgs];
   const limit = simctlLimit(args);
+  // A launch here can start a new process, so a report from before it is an earlier death's.
+  launchedAt = Date.now();
   const result = run(args, limit);
   if (checked && foundNoProcess(result)) return true;
   simctlOutput(args, result, limit);
@@ -1136,6 +1142,27 @@ function crashReport(
 /** A crash as a summary says it: its exception type, then its top frames' names. */
 const crashWords = (crash: CrashSummary) =>
   `${crash.exception}, top frames ${crash.frames.join(" | ")}`;
+
+/**
+ * For steps Maestro says the app crashed in, a line naming its crash report written since `since`
+ * (#1957), or saying there was none; for any other output, nothing. A report can be written a
+ * moment after the crash, so it is looked for once a second for up to `waitMs`.
+ */
+export async function crashedWords(
+  output: string,
+  { since = launchedAt, reports = CRASH_REPORTS, waitMs = 5_000 } = {},
+): Promise<string> {
+  if (!/\bApp crashed\b/.test(output)) return "";
+  const deadline = Date.now() + waitMs;
+  let { crash, note } = crashState(reports, since);
+  while (!crash && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    ({ crash, note } = crashState(reports, since));
+  }
+  return crash
+    ? `\nIts crash report since it was launched: ${crashWords(crash)}${note}.`
+    : `\nNo crash report for it was found since it was launched${note}.`;
+}
 
 /** What a search of the crash reports found, and what it couldn't search, as `note` says. */
 type CrashState = { crash: CrashSummary | null; note: string; said: string };
