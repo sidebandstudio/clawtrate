@@ -340,7 +340,7 @@ describe("F-654: the bot's checks", () => {
     );
   });
 
-  it("#1761: a routine run with no bot evidence omits bot checks, offers no repair, and says the bot isn't known", () => {
+  it("#1761: a routine run with no bot evidence omits bot checks and offers no repair", () => {
     const unknown = facts({
       botId: null,
       routine: { status: "error", error: SAID.auth[0] },
@@ -352,12 +352,6 @@ describe("F-654: the bot's checks", () => {
       line: "The routine's last run failed: the provider refused the account's sign-in.",
     });
     expect(checks[0]?.fix).toBeUndefined();
-    expect(checks[0]?.reason).toContain("Which bot ran this isn't known");
-    for (const check of [accountCheck(unknown), signInCheck(unknown), modelCheck(unknown)]) {
-      expect(check.outcome).toBe("unknown");
-      expect(check.line).toBe("Which bot ran this isn't known.");
-      expect(check.fix).toBeUndefined();
-    }
   });
 });
 
@@ -495,9 +489,6 @@ describe("F-654: a routine's recorded words and the credential this client holds
     expect(ids).not.toContain("sign-in");
     expect(ids).not.toContain("model");
     expect(ids).toContain("routine");
-    expect(client.state.help?.checks.find((each) => each.id === "routine")?.reason).toContain(
-      "Which bot ran this isn't known",
-    );
     const again = fake.gateway.requests.length;
     await client.checkHelp();
     expect(

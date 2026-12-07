@@ -123,19 +123,8 @@ const waitingBinding = (id: HelpCheck["id"]) =>
     "read-again",
   );
 
-const unknownBot = (id: HelpCheck["id"]) =>
-  check(
-    id,
-    "unknown",
-    "Which bot ran this isn't known.",
-    "This run gave no evidence of which bot ran it, so Clawtrate didn't check a bot's account, sign-in or model.",
-    "The run as the gateway recorded it.",
-  );
-
 const bindingOf = (facts: BotFacts): BotBinding | null =>
-  facts.botId === null
-    ? null
-    : (facts.accounts.bindings.find((each) => each.botId === facts.botId) ?? null);
+  facts.accounts.bindings.find((each) => each.botId === facts.botId) ?? null;
 
 /** The provider and model the bot runs on: its own, or the gateway's default. */
 function modelOf(facts: BotFacts, binding: BotBinding) {
@@ -148,7 +137,6 @@ function modelOf(facts: BotFacts, binding: BotBinding) {
 
 /** Check 7: whether the bot has an account for its model. */
 export function accountCheck(facts: BotFacts): HelpCheck {
-  if (facts.botId === null) return unknownBot("account");
   const cause = facts.attempt?.cause ?? null;
   if (cause === "no-account")
     return check(
@@ -225,7 +213,6 @@ export function accountCheck(facts: BotFacts): HelpCheck {
 
 /** Check 8: whether the gateway confirmed the sign-in, or it needs signing in again. */
 export function signInCheck(facts: BotFacts): HelpCheck {
-  if (facts.botId === null) return unknownBot("sign-in");
   const attempt = facts.attempt;
   const reason = attempt ? (attempt.reason ?? reasonFromWords(attempt.words)) : null;
   if (reason === "auth")
@@ -303,7 +290,6 @@ export function signInCheck(facts: BotFacts): HelpCheck {
 
 /** Check 9: whether the account lists the model, and the bot's tasks may use it. */
 export function modelCheck(facts: BotFacts): HelpCheck {
-  if (facts.botId === null) return unknownBot("model");
   if (facts.attempt?.cause === "model-unknown")
     return check(
       "model",
@@ -424,23 +410,22 @@ export function attemptCheck(attempt: AttemptFacts, secrets: readonly string[] =
   );
 }
 
-const UNKNOWN_RUN_BOT =
-  " Which bot ran this isn't known, so Clawtrate didn't check a bot's account, sign-in or model.";
-
-/** Check 16: a routine's last run, as the gateway recorded it. */
+/**
+ * Check 16: a routine's last run, as the gateway recorded it. With no bot known to have run it
+ * (`botKnown` false), no bot's sign-in is offered as the repair.
+ */
 export function routineCheck(
   routine: RoutineFacts,
   secrets: readonly string[] = [],
   botKnown = true,
 ): HelpCheck {
   const source = "The routine's last run as the gateway recorded it.";
-  const note = botKnown ? "" : UNKNOWN_RUN_BOT;
   if (routine === null)
     return check(
       "routine",
       "unknown",
       "Clawtrate couldn't read this routine's runs.",
-      `The routine isn't in the list Clawtrate read.${note}`,
+      "The routine isn't in the list Clawtrate read.",
       source,
     );
   if (routine.status === "ok")
@@ -448,7 +433,7 @@ export function routineCheck(
       "routine",
       "ok",
       "The routine's last run finished.",
-      `It ended without an error.${note}`,
+      "It ended without an error.",
       source,
     );
   if (routine.status === "skipped")
@@ -456,7 +441,7 @@ export function routineCheck(
       "routine",
       "note",
       "The routine's last run was skipped.",
-      `The gateway didn't run it at its time.${note}`,
+      "The gateway didn't run it at its time.",
       source,
       null,
       gatewayWords(routine.error, secrets),
@@ -466,7 +451,7 @@ export function routineCheck(
       "routine",
       "unknown",
       "This routine hasn't run yet.",
-      `The gateway records no run of it.${note}`,
+      "The gateway records no run of it.",
       source,
     );
   const words = gatewayWords(routine.error, secrets);
@@ -487,11 +472,9 @@ export function routineCheck(
     "routine",
     "problem",
     line,
-    `${
-      words === null
-        ? "The gateway recorded the run as failed, with no reason."
-        : "The gateway recorded the run as failed, with its own words."
-    }${note}`,
+    words === null
+      ? "The gateway recorded the run as failed, with no reason."
+      : "The gateway recorded the run as failed, with its own words.",
     source,
     botKnown && reason === "auth" ? "connect" : null,
     words,
