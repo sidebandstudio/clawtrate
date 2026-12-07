@@ -67,6 +67,25 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     version: 2,
     sql: "ALTER TABLE receipts ADD COLUMN made_json TEXT NOT NULL DEFAULT '[]';",
   },
+  {
+    version: 3,
+    sql: `
+      CREATE TABLE bots (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        picture_json TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        model TEXT,
+        effort TEXT,
+        permissions TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('creating', 'ready', 'failed', 'removed')),
+        failure TEXT,
+        removed_entry TEXT,
+        pending INTEGER NOT NULL DEFAULT 0
+      );
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

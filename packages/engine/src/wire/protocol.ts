@@ -1,13 +1,13 @@
 // The engine's wire: JSON text frames, each an object with a string `t`.
 //
-//   client -> server  hello (first, once), command, follow, unfollow, ping
-//   server -> client  welcome or refused (then the socket closes), result, shell,
+//   client -> server  hello (first, once), command, read, follow, unfollow, ping
+//   server -> client  welcome or refused (then the socket closes), result, answer, shell,
 //                     task.events, task.snapshot, pong
 //
 // The decoder takes only what a client may send: a missing field, an extra field or a wrong type
 // is malformed.
 
-import type { Message, Payload, StoredEvent, Task } from "../types.ts";
+import type { Message, Payload, Shell, StoredEvent, Task } from "../types.ts";
 
 export const ENGINE_PROTOCOL = 1;
 /** A client frame over this many bytes is refused as malformed. */
@@ -21,6 +21,8 @@ export type StreamName = { stream: "shell" } | { stream: "task"; taskId: string 
 export type ClientFrame =
   | { t: "hello"; protocol: number; credential: string }
   | { t: "command"; id: string; kind: string; payload: Payload }
+  /** Answered by `answer`; it never changes the record. */
+  | { t: "read"; id: string; kind: string; payload: Payload }
   /** `after` is a sequence the client already holds, of a task stream; the shell is sent whole. */
   | { t: "follow"; stream: "shell" }
   | { t: "follow"; stream: "task"; taskId: string; after?: number }
@@ -41,7 +43,9 @@ export type ServerFrame =
   | { t: "refused"; reason: RefusedReason }
   | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
   | { t: "result"; id: string; ok: false; reason: string }
-  | { t: "shell"; sequence: number; tasks: Task[] }
+  | { t: "answer"; id: string; ok: true; value: unknown }
+  | { t: "answer"; id: string; ok: false; reason: string }
+  | ({ t: "shell" } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
   | { t: "task.snapshot"; taskId: string; sequence: number; task: Task | null; messages: Message[] }
   | { t: "pong" };
@@ -67,9 +71,10 @@ export function decodeClientFrame(text: string): ClientFrame {
       if (typeof frame.protocol !== "number") return bad("Bad protocol.");
       return { t: "hello", protocol: frame.protocol, credential: string(frame.credential) };
     case "command":
+    case "read":
       exactKeys(frame, ["t", "id", "kind", "payload"]);
       if (!isObject(frame.payload)) return bad("A payload is an object.");
-      return { t: "command", id: name(frame.id), kind: name(frame.kind), payload: frame.payload };
+      return { t: frame.t, id: name(frame.id), kind: name(frame.kind), payload: frame.payload };
     case "follow": {
       if (frame.stream === "shell") {
         exactKeys(frame, ["t", "stream"]);

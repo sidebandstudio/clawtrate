@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   AGENTS,
   BOT_FOLDER,
+  PICTURE_MAX_BYTES,
   botJson,
   checkName,
   checkOneOf,
@@ -20,6 +21,7 @@ import {
   type Bot,
   type BotAgent,
   type BotPermissions,
+  type PictureFile,
   type PictureInput,
 } from "./bot.ts";
 import {
@@ -29,6 +31,7 @@ import {
   flushFolder,
   hashText,
   isDeviceName,
+  readBytes,
   readFile,
   seeFolder,
   walk,
@@ -69,6 +72,8 @@ const OWN_FILES = new Set(["AGENTS.md", "SOUL.md", "MEMORY.md", "USER.md", "IDEN
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export interface NewBot {
+  /** The folder to make, exactly; by default the first free one from the name. */
+  id?: string;
   name: string;
   /** Who the bot is and its job: the first `SOUL.md`. */
   job: string;
@@ -92,6 +97,13 @@ export interface BotChange {
 export interface BotFile {
   text: string;
   /** What a write of this file must name; null when the file is not there. */
+  hash: string | null;
+}
+
+export interface BotFileEntry {
+  name: string;
+  size: number;
+  /** Null when the file is too large to read. */
   hash: string | null;
 }
 
@@ -152,6 +164,19 @@ function claimFolder(root: string, base: string): string {
   }
 }
 
+/** Takes exactly the folder `id` by making it empty. */
+function claimExact(root: string, id: string): string {
+  if (!BOT_FOLDER.test(id) || isDeviceName(id)) throw new BotError("invalid", "not a bot's id");
+  const taken = () => new BotError("exists", "another folder has the bot's name");
+  if (removedIds(root).has(id)) throw taken();
+  try {
+    mkdirSync(join(root, id));
+    return id;
+  } catch (error) {
+    throw codeOf(error) === "EEXIST" ? taken() : error;
+  }
+}
+
 /** Removes half-made bots a crash left behind more than an hour ago. */
 function removeStaleCreates(root: string): void {
   const now = Date.now();
@@ -195,7 +220,7 @@ export function createBot(root: string, input: NewBot): Bot {
         writeNewFile(temp, picture.picture as string, picture.bytes);
       }
       writeNewFile(temp, "CLAUDE.md", CLAUDE_MD);
-      id = claimFolder(root, folderFor(name));
+      id = input.id === undefined ? claimFolder(root, folderFor(name)) : claimExact(root, input.id);
       const bot: Bot = { id, ...fields };
       writeNewFile(temp, "bot.json", botJson(bot));
       flushFolder(temp);
@@ -359,6 +384,58 @@ export function writeBotFile(
     // check and the rename; closing that needs a lock the agent would also have to honour.
     writeFile(folders, parts.at(-1) as string, text, unchanged);
     return hashText(text);
+  });
+}
+
+/** The bot's own files that are there, by name, with their sizes and hashes. */
+export function listBotFiles(root: string, id: string): BotFileEntry[] {
+  return guard(label(id), () => {
+    const { folder } = openBot(root, id);
+    const names = [...OWN_FILES];
+    const below = (parts: string[]) =>
+      readdirSync(join(folder, ...parts), { withFileTypes: true }).filter(
+        (entry) => SEGMENT.test(entry.name) && !isDeviceName(entry.name),
+      );
+    const memory = (parts: string[]): void => {
+      for (const entry of below(parts)) {
+        const path = [...parts, entry.name];
+        if (entry.isDirectory()) memory(path);
+        else if (entry.isFile() && entry.name.endsWith(".md")) names.push(path.join("/"));
+      }
+    };
+    if (entryAt(join(folder, "memory"))?.isDirectory()) memory(["memory"]);
+    if (entryAt(join(folder, "skills"))?.isDirectory()) {
+      for (const entry of below(["skills"])) {
+        if (entry.isDirectory()) names.push(`skills/${entry.name}/SKILL.md`);
+      }
+    }
+    const files: BotFileEntry[] = [];
+    for (const name of names) {
+      try {
+        const read = readOwn(folder, name, BOT_FILE_MAX_BYTES);
+        const size = entryAt(join(folder, name))?.size;
+        if (read !== undefined && size !== undefined) files.push({ name, size, hash: hashText(read.text) });
+      } catch (error) {
+        const size = entryAt(join(folder, name))?.size;
+        if (error instanceof BotError && error.code === "too-large" && size !== undefined) {
+          files.push({ name, size, hash: null });
+        }
+      }
+    }
+    return files;
+  });
+}
+
+/** The bot's picture file and its bytes, or undefined when it has none. */
+export function readBotPicture(
+  root: string,
+  id: string,
+): { file: PictureFile; bytes: Uint8Array } | undefined {
+  return guard(label(id), () => {
+    const { folders, bot } = openBot(root, id);
+    if (typeof bot.picture !== "string") return undefined;
+    const read = readBytes(folders, bot.picture, PICTURE_MAX_BYTES);
+    return read === undefined ? undefined : { file: bot.picture, bytes: read.bytes };
   });
 }
 

@@ -1,3 +1,4 @@
+import { BOT_DECIDERS } from "./bots/record.ts";
 import type { Command, Decider } from "./types.ts";
 
 const text = (command: Command, key: string): string | undefined => {
@@ -7,9 +8,10 @@ const text = (command: Command, key: string): string | undefined => {
 
 /** Built-in deciders, one a command kind. */
 export const DECIDERS: Record<string, Decider> = {
-  "task.create"(_state, command, newId) {
+  "task.create"(state, command, newId) {
     const botId = text(command, "botId");
     if (botId === undefined) return { refused: "A task needs a bot." };
+    if (state.bot(botId)?.status !== "ready") return { refused: "That bot is not ready." };
     const taskId = newId();
     const title = text(command, "title") ?? "";
     return { events: [{ kind: "task.created", taskId, payload: { botId, title } }], effects: [] };
@@ -36,4 +38,5 @@ export const DECIDERS: Record<string, Decider> = {
       effects: [{ kind: "turn.start", taskId, payload: { messageId }, diesWithAgent: true }],
     };
   },
+  ...BOT_DECIDERS,
 };

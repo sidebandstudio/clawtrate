@@ -171,17 +171,13 @@ export interface ReadResult {
   cut: boolean;
 }
 
-/**
- * The plain file `name` in the last of `folders`, or undefined when it is not there. A link, a
- * device, a pipe or a file with another name elsewhere is refused. A file over `max` bytes is
- * refused, or with `cut` only its first `max` bytes are read.
- */
-export function readFile(
+/** As `readFile`, the bytes as they are. */
+export function readBytes(
   folders: readonly Folder[],
   name: string,
   max: number,
   cut = false,
-): ReadResult | undefined {
+): { bytes: Uint8Array; cut: boolean } | undefined {
   const path = join(lastOf(folders).path, name);
   const entry = entryAt(path);
   if (entry === undefined) return undefined;
@@ -207,13 +203,27 @@ export function readFile(
       if (read === 0) break;
       length += read;
     }
-    const wasCut = opened.size > length;
-    // Streaming keeps a character cut in half out of the text.
-    const text = new TextDecoder().decode(bytes.subarray(0, length), { stream: wasCut });
-    return { text, cut: wasCut };
+    return { bytes: bytes.subarray(0, length), cut: opened.size > length };
   } finally {
     closeSync(fd);
   }
+}
+
+/**
+ * The plain file `name` in the last of `folders`, or undefined when it is not there. A link, a
+ * device, a pipe or a file with another name elsewhere is refused. A file over `max` bytes is
+ * refused, or with `cut` only its first `max` bytes are read.
+ */
+export function readFile(
+  folders: readonly Folder[],
+  name: string,
+  max: number,
+  cut = false,
+): ReadResult | undefined {
+  const read = readBytes(folders, name, max, cut);
+  if (read === undefined) return undefined;
+  // Streaming keeps a character cut in half out of the text.
+  return { text: new TextDecoder().decode(read.bytes, { stream: read.cut }), cut: read.cut };
 }
 
 /**

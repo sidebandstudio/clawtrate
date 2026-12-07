@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import engine from "../package.json" with { type: "json" };
+import type { Reader } from "./bots/work.ts";
 import type { EngineRecord } from "./record.ts";
 import type { FollowResult } from "./types.ts";
 import {
@@ -14,7 +15,7 @@ import {
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
-import { commandScope, credentialScopes, FOLLOW_SCOPE } from "./wire/scopes.ts";
+import { commandScope, credentialScopes, FOLLOW_SCOPE, readScope } from "./wire/scopes.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
 /**
@@ -32,11 +33,8 @@ export const MIN_SECRET_CHARS = 32;
 export const HELLO_DEADLINE_MS = 10_000;
 /** Sockets that have not said `hello` yet; past this, an upgrade is answered 503. */
 export const MAX_PENDING_SOCKETS = 16;
-/** This many refused credentials from one address within the window lock it out. */
-export const MAX_FAILED_HELLOS = 5;
-export const FAILED_HELLO_WINDOW_MS = 60_000;
-/** While locked out, an address's upgrades are answered 429. */
-export const LOCKOUT_MS = 5 * 60_000;
+/** An answer to a read longer than this is not sent; the client is told it is too large. */
+export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 /** `close()` waits this long for a peer to answer its close before cutting the socket. */
 export const CLOSE_GRACE_MS = 1000;
 
@@ -65,7 +63,16 @@ export interface EngineServerOptions {
   port?: number;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
+  /**
+   * The `Host` headers answered; any other upgrade is refused first. By default the loopback
+   * names with the server's port.
+   */
+  allowedHosts?: readonly string[];
+  /** One a read kind; a kind with none is refused. */
+  readers?: Readonly<Record<string, Reader>>;
   clock?: ServerClock;
+  /** What a socket has waiting to go out; tests pass their own. */
+  bufferedAmount?: (socket: WebSocket) => number;
 }
 
 export interface EngineServer {
@@ -78,7 +85,6 @@ export interface EngineServer {
 
 interface Connection {
   socket: WebSocket;
-  address: string;
   /** Undefined until a `hello` is accepted. */
   scopes: readonly Scope[] | undefined;
   shell: boolean;
@@ -92,7 +98,6 @@ const STATUS_TEXT: Record<number, string> = {
   400: "Bad Request",
   403: "Forbidden",
   404: "Not Found",
-  429: "Too Many Requests",
   503: "Service Unavailable",
 };
 
@@ -115,21 +120,21 @@ function raisePayloadLimit(socket: WebSocket): void {
 /** Puts the record on a WebSocket at `/ws`. */
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
-  const { allowedOrigins = [], clock = SYSTEM_CLOCK } = options;
+  const { allowedOrigins = [], readers = {}, clock = SYSTEM_CLOCK } = options;
+  const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   if (typeof ownerSecret !== "string" || ownerSecret.length < MIN_SECRET_CHARS) {
     throw new Error(`The owner's secret must be at least ${MIN_SECRET_CHARS} characters.`);
   }
   const startId = randomUUID();
   const connections = new Set<Connection>();
-  const failures = new Map<string, { times: number[]; lockedUntil: number }>();
   let closing: Promise<void> | undefined;
   let lastError: unknown;
 
   const sendText = (connection: Connection, text: string): void => {
     const { socket } = connection;
     if (socket.readyState !== WebSocket.OPEN) return;
-    const waiting = socket.bufferedAmount;
+    const waiting = bufferedAmount(socket);
     if (waiting === 0) connection.inFlight = Buffer.byteLength(text);
     else if (waiting - connection.inFlight > MAX_BUFFERED_BYTES) return void socket.terminate();
     socket.send(text);
@@ -141,26 +146,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.socket.close(1008);
   };
   const shellFrame = (): ServerFrame => ({ t: "shell", ...record.shell() });
-
-  const lockedOut = (address: string): boolean => {
-    const entry = failures.get(address);
-    if (entry === undefined) return false;
-    const now = clock.now();
-    if (entry.lockedUntil > now) return true;
-    if (entry.times.every((time) => time <= now - FAILED_HELLO_WINDOW_MS)) failures.delete(address);
-    return false;
-  };
-  const failedHello = (address: string): void => {
-    const now = clock.now();
-    const entry = failures.get(address) ?? { times: [], lockedUntil: 0 };
-    entry.times = entry.times.filter((time) => time > now - FAILED_HELLO_WINDOW_MS);
-    entry.times.push(now);
-    if (entry.times.length >= MAX_FAILED_HELLOS) {
-      entry.times = [];
-      entry.lockedUntil = now + LOCKOUT_MS;
-    }
-    failures.set(address, entry);
-  };
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
@@ -204,6 +189,24 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  const read = (scopes: readonly Scope[], frame: ClientFrame & { t: "read" }): ServerFrame => {
+    const { id, kind, payload } = frame;
+    const needs = readScope(kind);
+    const answer = Object.hasOwn(readers, kind) ? readers[kind] : undefined;
+    if (needs === undefined || answer === undefined) {
+      return { t: "answer", id, ok: false, reason: "unknown read" };
+    }
+    if (!scopes.includes(needs)) return { t: "answer", id, ok: false, reason: "not allowed" };
+    try {
+      const answered = answer(payload);
+      if ("refused" in answered) return { t: "answer", id, ok: false, reason: answered.refused };
+      return { t: "answer", id, ok: true, value: answered.value };
+    } catch (error) {
+      lastError = error;
+      return { t: "answer", id, ok: false, reason: "failed" };
+    }
+  };
+
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
@@ -228,15 +231,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const hello = (connection: Connection, frame: ClientFrame): void => {
     if (frame.t !== "hello") return refuse(connection, "malformed");
     // The credential first, so a caller without it cannot learn what answers here.
-    const given = lockedOut(connection.address)
-      ? undefined
-      : credentialScopes(frame.credential, ownerSecret);
-    if (given === undefined) {
-      failedHello(connection.address);
-      return refuse(connection, "credential");
-    }
+    const given = credentialScopes(frame.credential, ownerSecret);
+    if (given === undefined) return refuse(connection, "credential");
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
-    failures.delete(connection.address);
     raisePayloadLimit(connection.socket);
     connection.scopes = given;
     const { engineId } = record;
@@ -262,6 +259,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return refuse(connection, "malformed");
       case "command":
         return send(connection, command(scopes, frame));
+      case "read": {
+        const text = JSON.stringify(read(scopes, frame));
+        if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
+        return send(connection, { t: "answer", id: frame.id, ok: false, reason: "too large" });
+      }
       case "follow":
         if (!scopes.includes(FOLLOW_SCOPE)) return refuse(connection, "credential");
         return follow(connection, frame);
@@ -274,11 +276,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
-  const accept = (socket: WebSocket, address: string): void => {
+  const accept = (socket: WebSocket): void => {
     if (closing !== undefined) return void socket.terminate();
     const connection: Connection = {
       socket,
-      address,
       scopes: undefined,
       shell: false,
       tasks: new Map(),
@@ -315,6 +316,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
 
   const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
+    if (!hosts.includes(request.headers.host?.toLowerCase() ?? "")) {
+      return answerAndClose(socket, 403);
+    }
     let path: string;
     try {
       path = new URL(request.url ?? "/", "http://engine").pathname;
@@ -323,11 +327,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     if (path !== "/ws") return answerAndClose(socket, 404);
     if (!originAllowed(request)) return answerAndClose(socket, 403);
-    const address = request.socket.remoteAddress ?? "";
-    if (lockedOut(address)) return answerAndClose(socket, 429);
     const pending = [...connections].filter((connection) => connection.scopes === undefined);
     if (pending.length >= MAX_PENDING_SOCKETS) return answerAndClose(socket, 503);
-    sockets.handleUpgrade(request, socket, head, (ws) => accept(ws, address));
+    sockets.handleUpgrade(request, socket, head, (ws) => accept(ws));
   };
 
   const http = createServer((_request, response) => void response.writeHead(404).end());
@@ -351,6 +353,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   });
   const address = http.address();
   if (address === null || typeof address === "string") throw new Error("The server has no port.");
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].map((name) => `${name}:${address.port}`);
+  const hosts = (options.allowedHosts ?? loopback).map((host) => host.toLowerCase());
 
   const unsubscribe = record.subscribe((event) => {
     queueShell();

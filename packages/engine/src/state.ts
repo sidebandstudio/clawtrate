@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import type { Message, Projector, StateView, StoredEvent, Task } from "./types.ts";
 
 type Row = Record<string, unknown>;
@@ -36,6 +37,7 @@ export function stateView(db: DatabaseSync): StateView {
         .all(taskId)
         .map(toMessage);
     },
+    ...botView(db),
   };
 }
 
@@ -86,4 +88,5 @@ export const PROJECTORS: Record<string, Projector> = {
     );
     touchTask(db, event);
   },
+  ...BOT_PROJECTORS,
 };

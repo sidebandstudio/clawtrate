@@ -8,6 +8,21 @@ import type { Scope } from "./protocol.ts";
 export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "task.create": "operate",
   "message.send": "operate",
+  "bot.create": "manage",
+  "bot.rename": "manage",
+  "bot.update": "manage",
+  "bot.picture": "manage",
+  "bot.remove": "manage",
+  "bot.restore": "manage",
+  "bot.purge": "manage",
+  "bot.file.write": "manage",
+};
+
+/** The scope each read kind needs. A kind not here is refused, as for commands. */
+export const READ_SCOPES: Readonly<Record<string, Scope>> = {
+  "bot.files": "read",
+  "bot.file": "read",
+  "bot.picture": "read",
 };
 
 /** What following a stream needs. */
@@ -17,6 +32,10 @@ const OWNER_SCOPES: readonly Scope[] = ["read", "operate", "manage"];
 
 export function commandScope(kind: string): Scope | undefined {
   return Object.hasOwn(COMMAND_SCOPES, kind) ? COMMAND_SCOPES[kind] : undefined;
+}
+
+export function readScope(kind: string): Scope | undefined {
+  return Object.hasOwn(READ_SCOPES, kind) ? READ_SCOPES[kind] : undefined;
 }
 
 const digest = (text: string): Buffer => createHash("sha256").update(text).digest();
