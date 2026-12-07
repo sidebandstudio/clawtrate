@@ -5805,6 +5805,7 @@ describe("the iOS app", () => {
       await shoot("profile-effort-choices");
       const retryRead = { id: "profile-effort-retry", text: "Try again" };
       const recovery = "Read the effort again after the gateway did not answer";
+      const sent = writes.length;
       const changed = await steps("effort-changed", [
         tap(high),
         scrollTo({ id: "profile-effort-(value|retry)", text: "High|Try again" }, "UP", 120_000),
@@ -5815,7 +5816,15 @@ describe("the iOS app", () => {
           },
         },
         waitFor(value("High"), 120_000),
-      ]);
+      ]).catch((error: unknown) => {
+        // Tells a change the phone never sent from one whose outcome the screen lost (#1967).
+        const patches = writes.slice(sent);
+        const effort = patches.some((patch) => JSON.stringify(patch).includes('"thinkingDefault"'));
+        throw new Error(
+          `${error instanceof Error ? error.message : String(error)}\nSince the tap the phone sent ${patches.length} config.patch frame(s), ${effort ? "one or more" : "none"} with thinkingDefault.`,
+          { cause: error },
+        );
+      });
       if (changed.includes(`${recovery}... COMPLETED`))
         await annotate("The first effort read failed. One tap on Try again read High.", "notice");
       const after = (await config()).config.agents.entries[agentId];

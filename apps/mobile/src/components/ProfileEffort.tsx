@@ -9,6 +9,8 @@ import { useRuntime } from "../runtime.ts";
 import { S } from "../theme/index.ts";
 import { Button, Choice, Txt } from "./ui.tsx";
 
+export type EffortSave = { busy: boolean; problem: string | null };
+
 export function ProfileEffort({
   bot,
   shown,
@@ -16,6 +18,8 @@ export function ProfileEffort({
   effort,
   levels,
   retry,
+  save,
+  setSave,
   reread,
 }: {
   bot: Bot;
@@ -24,12 +28,13 @@ export function ProfileEffort({
   effort: string | null;
   levels: Read<readonly string[]>;
   retry: () => void;
+  save: EffortSave;
+  setSave: (save: EffortSave) => void;
   reread: () => void;
 }) {
   const { client, send, redactExcerpt } = useRuntime();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const { busy, problem } = save;
+  const [open, setOpen] = useState(busy || problem !== null);
   const mounted = useRef(false);
   const pressing = useRef(false);
   useLayoutEffect(() => {
@@ -43,6 +48,7 @@ export function ProfileEffort({
     if (
       !mounted.current ||
       pressing.current ||
+      busy ||
       !state.connection.canAdmin ||
       state.bots.find((row) => row.id === bot.id)?.model !== bot.model
     )
@@ -52,8 +58,7 @@ export function ProfileEffort({
       return;
     }
     pressing.current = true;
-    setBusy(true);
-    setProblem(null);
+    setSave({ busy: true, problem: null });
     try {
       await send({
         type: "setBotEffort",
@@ -63,12 +68,12 @@ export function ProfileEffort({
         effort: level,
         stamp: editStamp(state, shown),
       });
-      if (mounted.current) reread();
+      setSave({ busy: false, problem: null });
+      reread();
     } catch (error) {
-      if (mounted.current) setProblem(refusalWords(error, redactExcerpt));
+      setSave({ busy: false, problem: refusalWords(error, redactExcerpt) });
     } finally {
       pressing.current = false;
-      if (mounted.current) setBusy(false);
     }
   };
 
@@ -114,7 +119,7 @@ export function ProfileEffort({
         disabled={busy}
         onPress={() => {
           setOpen(false);
-          setProblem(null);
+          setSave({ busy: false, problem: null });
         }}
       />
     </>
