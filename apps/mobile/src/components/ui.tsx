@@ -320,15 +320,23 @@ export function UnreadDot() {
 const SPACE_EM = 0.245;
 
 /**
- * A name a person or a bot gave: a bot's, a task's, a routine's or a gateway's. Given
+ * A name a person or a bot gave: a bot's, a task's, a routine's, a gateway's or a file's. Given
  * `numberOfLines`, it is plain text that ends in "…". Otherwise it wraps only at a space, and a
  * word longer than its line ends in "…": iOS would break that word by character, whatever the
  * line break mode, so each word is its own line of text in a wrapping row. It never shrinks.
  * Wrapping, the row is read as one text with the whole name, and `style` lays out the row.
  */
 export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
-  const { children, numberOfLines, testID, style, onLayout, maxFontSizeMultiplier, ...text } =
-    props;
+  const {
+    children,
+    numberOfLines,
+    testID,
+    style,
+    onLayout,
+    maxFontSizeMultiplier,
+    accessibilityRole = "text",
+    ...text
+  } = props;
   const { fontScale } = useWindowDimensions();
   const words = children.split(" ").filter(Boolean);
   if (numberOfLines !== undefined || words.length === 0) return <Txt {...props} />;
@@ -339,7 +347,7 @@ export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
     <View
       testID={testID}
       accessible
-      accessibilityRole="text"
+      accessibilityRole={accessibilityRole}
       accessibilityLabel={children}
       onLayout={onLayout}
       style={[

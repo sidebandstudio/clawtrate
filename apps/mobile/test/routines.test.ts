@@ -900,16 +900,22 @@ it("F-252: a long routine name wraps whole at its own size, while the Routines t
   send.mockResolvedValue(EMPTY);
   const title = () =>
     view!.root.find(
-      (node) => node.type === nativeType("Text") && node.props.testID === "routines-title",
+      (node) =>
+        (node.type === nativeType("Text") || node.type === nativeType("View")) &&
+        node.props.testID === "routines-title",
     );
-  const size = () =>
-    [title().props.style].flat(2).reduce((at, style) => style?.fontSize ?? at, undefined);
+  const size = (node: ReactTestInstance) =>
+    [node.props.style].flat(2).reduce((at, style) => style?.fontSize ?? at, undefined);
 
   await render(state);
-  expect(title().props.children).toBe(name);
-  expect(title().props.numberOfLines).toBeUndefined();
-  expect(title().props.adjustsFontSizeToFit).toBeUndefined();
-  expect(size()).toBe(TOUCH.bodyText);
+  // The name is one header that wraps at its spaces, each word at the name's own size.
+  expect(title().props).toMatchObject({ accessibilityRole: "header", accessibilityLabel: name });
+  const words = title().findAllByType(nativeType("Text"));
+  expect(words.map((word) => word.props.children).join(" ")).toBe(name);
+  for (const word of words) {
+    expect(word.props.adjustsFontSizeToFit).toBeUndefined();
+    expect(size(word)).toBe(TOUCH.bodyText);
+  }
 
   await render(state, null);
   expect(title().props.children).toBe("Routines");

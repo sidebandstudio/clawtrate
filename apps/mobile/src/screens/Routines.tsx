@@ -165,16 +165,16 @@ export function Routines({
             </PageTitle>
           ) : (
             // A routine's name is the person's own words: it wraps at its size, never shrinks.
-            <Txt
+            <Name
               accessibilityRole="header"
               size={TOUCH.bodyText}
               weight="medium"
               testID="routines-title"
             >
               {title}
-            </Txt>
+            </Name>
           )}
-          <Txt color="text-muted">{redact(bot.name)}</Txt>
+          <Name color="text-muted">{redact(bot.name)}</Name>
         </View>
       </ClockRow>
       <ScrollView
