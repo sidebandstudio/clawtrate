@@ -1,0 +1,372 @@
+// Each fold alone: the engine's frames in, the state's part out.
+import { callFromStep, initialState, lineOf } from "@clawtrate/core";
+import type { AgentRequest, ServerFrame, StoredEvent, WorkItem } from "@clawtrate/engine/wire";
+import { describe, expect, it } from "vitest";
+import { approvalCard, drawnAs, optionFor } from "../src/fold/cards.ts";
+import { refusal, welcomed } from "../src/fold/connection.ts";
+import { applyEvents, applyLive, fromSnapshot, type TaskRecord } from "../src/fold/record.ts";
+import { stepOf } from "../src/fold/runs.ts";
+import { foldShell } from "../src/fold/shell.ts";
+import { transcriptOf } from "../src/fold/transcript.ts";
+
+const task = {
+  id: "t1",
+  botId: "ada",
+  title: "Garden",
+  status: "running",
+  waitingFor: null,
+  agentSessionId: null,
+  titleSource: "person",
+  pinned: false,
+  unread: false,
+  archivedAt: null,
+  createdAt: 1,
+  updatedAt: 2,
+  lastSequence: 3,
+};
+const empty = fromSnapshot({
+  t: "task.snapshot",
+  taskId: "t1",
+  sequence: 0,
+  task,
+  messages: [],
+  turns: [],
+  items: [],
+  requests: [],
+  earlier: false,
+});
+
+let sequence = 0;
+const event = (kind: string, payload: Record<string, unknown>): StoredEvent => ({
+  sequence: ++sequence,
+  eventId: `e${sequence}`,
+  commandId: `c${sequence}`,
+  taskId: "t1",
+  kind,
+  occurredAt: 100 + sequence,
+  payload,
+});
+
+describe("the task record", () => {
+  it("applies each event once, and ends what a turn left open with it", () => {
+    const sent = event("message.sent", {
+      messageId: "m1",
+      role: "person",
+      text: "Hi",
+      ordinal: 1,
+      startsTurn: "u1",
+    });
+    const began = event("turn.began", { turnId: "u1", canSteer: false });
+    const item = event("item.changed", {
+      turnId: "u1",
+      itemId: "i1",
+      kind: "command",
+      status: "running",
+      title: "ls",
+    });
+    const asked = event("request.changed", {
+      turnId: "u1",
+      requestId: "r1",
+      kind: "approval",
+      prompt: "Run?",
+      options: [],
+      status: "open",
+    });
+    let record = applyEvents(empty, [sent, began, item, asked]);
+    expect(applyEvents(record, [sent, began])).toBe(record);
+    expect(record.turns[0]?.status).toBe("running");
+    record = applyEvents(record, [event("turn.ended", { turnId: "u1", status: "stopped" })]);
+    expect(record.items[0]?.status).toBe("interrupted");
+    expect(record.requests[0]?.status).toBe("closed");
+    expect(record.messages.map((message) => message.id)).toEqual(["m1"]);
+  });
+
+  it("holds a reply's streamed text until the stored message is whole", () => {
+    const piece = { taskId: "t1", turnId: "u1", messageId: "b1", text: "Hel" };
+    let record: TaskRecord = applyLive(empty, piece);
+    expect(record.live.b1?.text).toBe("Hel");
+    record = applyEvents(record, [
+      event("bot.message", {
+        messageId: "b1",
+        turnId: "u1",
+        text: "Hello",
+        status: "whole",
+        ordinal: 2,
+      }),
+    ]);
+    expect(record.live).toEqual({});
+    expect(applyLive(record, { ...piece, text: "Hello" })).toBe(record);
+  });
+});
+
+describe("streamed text after a drop", () => {
+  it("gives way to a snapshot that holds more of the message, and goes when its turn ends", () => {
+    const queued = event("message.sent", {
+      messageId: "m1",
+      role: "person",
+      text: "Hi",
+      ordinal: 1,
+      startsTurn: "u3",
+    });
+    const began = event("turn.began", { turnId: "u3", canSteer: false });
+    const held = applyLive(applyEvents(empty, [queued, began]), {
+      taskId: "t1",
+      turnId: "u3",
+      messageId: "b3",
+      text: "Hel",
+    });
+    const after = applyEvents(empty, [
+      queued,
+      began,
+      event("bot.message", {
+        messageId: "b3",
+        turnId: "u3",
+        text: "Hello wor",
+        status: "streaming",
+        ordinal: 2,
+      }),
+    ]);
+    const snapshot = fromSnapshot(
+      {
+        t: "task.snapshot",
+        taskId: "t1",
+        sequence: after.sequence,
+        task,
+        messages: [...after.messages],
+        turns: [...after.turns],
+        items: [],
+        requests: [],
+        earlier: false,
+      },
+      held,
+    );
+    expect(snapshot.live).toEqual({});
+    expect(transcriptOf("t1", snapshot, 1).live?.text).toBe("Hello wor");
+
+    const streaming = applyLive(snapshot, {
+      taskId: "t1",
+      turnId: "u3",
+      messageId: "b3",
+      text: "Hello world, and",
+    });
+    expect(transcriptOf("t1", streaming, 1).live?.text).toBe("Hello world, and");
+    const ended = applyEvents(streaming, [
+      event("turn.ended", { turnId: "u3", status: "stopped" }),
+    ]);
+    expect(ended.live).toEqual({});
+    expect(transcriptOf("t1", ended, 1).live).toBeNull();
+  });
+});
+
+describe("the transcript", () => {
+  it("draws an open question as a pending card and its run as waiting", () => {
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u2",
+      }),
+      event("turn.began", { turnId: "u2", canSteer: false }),
+      event("request.changed", {
+        turnId: "u2",
+        requestId: "q",
+        kind: "question",
+        prompt: "Which?",
+        options: [{ id: "a", label: "A" }],
+        status: "open",
+      }),
+    ]);
+    const transcript = transcriptOf("t1", record, 5);
+    expect(transcript.runs[0]?.state).toBe("waiting");
+    expect(transcript.runs[0]?.pendingCards).toEqual([
+      { id: "u2:q", kind: "question", since: expect.any(Number) },
+    ]);
+    expect(transcript.questions[0]).toMatchObject({
+      id: "u2:q",
+      status: "pending",
+      questions: [{ question: "Which?", options: [{ index: 0, label: "A", value: "a" }] }],
+    });
+    expect(transcript.items.map((item) => [item.role, item.id])).toEqual([["user", "m1"]]);
+  });
+});
+
+describe("steps", () => {
+  const item = (kind: string, title: string, status: string, detail?: string): WorkItem => ({
+    id: "i1",
+    turnId: "u",
+    taskId: "t1",
+    kind,
+    status,
+    title,
+    detail: detail ?? null,
+    ordinal: 1,
+  });
+  const ended = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
+
+  it("reads a finished command as its command, with its output's tail", () => {
+    const call = callFromStep(
+      stepOf(item("command", "ls -la src", "completed", "a.ts\nb.ts")),
+      ended,
+    );
+    expect(call.text).toBe("a.ts\nb.ts");
+    const line = lineOf(call);
+    expect([line.kind, line.object, line.detail, line.mono]).toEqual([
+      "command",
+      "ls",
+      "ls -la src",
+      true,
+    ]);
+    expect(line.outcome).not.toBe("failed");
+  });
+
+  it("reads a file change, a search and a running command by what they did", () => {
+    expect(
+      lineOf(callFromStep(stepOf(item("file_change", "src/a.ts", "completed")), ended)).kind,
+    ).toBe("edit");
+    expect(
+      lineOf(callFromStep(stepOf(item("search", "tomato beds", "completed")), ended)).kind,
+    ).toBe("web");
+    const running = callFromStep(stepOf(item("command", "npm test", "running", "1 passing")), {
+      ...ended,
+      state: "running",
+    });
+    expect([running.status, running.partial]).toEqual(["running", "1 passing"]);
+  });
+});
+
+describe("approvals", () => {
+  const ask = (
+    options: { id: string; label: string }[],
+    extra: Partial<AgentRequest> = {},
+  ): AgentRequest => ({
+    id: "a",
+    turnId: "u",
+    taskId: "t1",
+    kind: "approval",
+    prompt: "Run ls?",
+    options,
+    status: "open",
+    answer: null,
+    createdAt: 1,
+    ...extra,
+  });
+  const o = (...ids: string[]) => ids.map((id) => ({ id, label: id }));
+
+  it("offers only the decisions an agent's own options have, and sends that option", () => {
+    const codex = ask(o("accept", "acceptForSession", "decline", "cancel"));
+    expect(approvalCard(codex, null).allowedDecisions).toEqual([
+      "allow-once",
+      "allow-always",
+      "deny",
+    ]);
+    expect(optionFor(codex, "allow-always")).toBe("acceptForSession");
+    const older = ask(o("approved", "approved_for_session", "denied", "abort"));
+    expect(optionFor(older, "deny")).toBe("denied");
+    const elicitation = ask(o("accept", "decline", "cancel"));
+    expect(approvalCard(elicitation, null).allowedDecisions).toEqual(["allow-once", "deny"]);
+    expect(optionFor(elicitation, "allow-always")).toBeUndefined();
+    expect(approvalCard(ask(o("allow_once", "decline")), null).allowedDecisions).toEqual([
+      "allow-once",
+      "deny",
+    ]);
+  });
+
+  it("shows allowed or denied from the option chosen", () => {
+    const answered = (optionId: string) =>
+      approvalCard(
+        ask(o("accept", "decline", "cancel"), { status: "answered", answer: { optionId } }),
+        null,
+      );
+    expect([answered("accept").status, answered("accept").decision]).toEqual([
+      "allowed",
+      "allow-once",
+    ]);
+    expect(answered("cancel").status).toBe("denied");
+    expect(answered("decline").status).toBe("denied");
+  });
+
+  it("draws an option set it does not know as a question with the agent's labels", () => {
+    for (const options of [
+      [
+        { id: "yes", label: "Yes" },
+        { id: "no", label: "No" },
+      ],
+      [{ id: "ok", label: "OK" }],
+    ]) {
+      const request = ask(options);
+      expect(drawnAs(request)).toBe("question");
+      const record: TaskRecord = { ...empty, requests: [request] };
+      const transcript = transcriptOf("t1", record, 1);
+      expect(transcript.approvals).toEqual([]);
+      expect(transcript.questions[0]?.questions[0]?.options.map((option) => option.label)).toEqual(
+        options.map((option) => option.label),
+      );
+    }
+  });
+});
+
+describe("the shell and the connection", () => {
+  const shell = (title: string): Extract<ServerFrame, { t: "shell" }> => ({
+    t: "shell",
+    sequence: 4,
+    tasks: [{ ...task, title, lastMessageAt: 5, preview: "Hi" }],
+    bots: [
+      {
+        id: "ada",
+        name: "Ada",
+        createdAt: 1,
+        checkIns: 0,
+        nextCheckInAt: null,
+        picture: null,
+        agent: "codex",
+        model: null,
+        effort: null,
+        permissions: "full",
+        status: "ready",
+        failure: null,
+      },
+    ],
+  });
+  const read = { gatewayId: "engine", target: 1, connectedAt: 7 };
+
+  it("keeps every part the shell did not change", () => {
+    const first = foldShell(initialState, shell("Garden"), read);
+    expect(first.tasksByBot.ada?.map((each) => [each.key, each.status])).toEqual([
+      ["t1", "running"],
+    ]);
+    expect(foldShell(first, shell("Garden"), read)).toBe(first);
+    const renamed = foldShell(first, shell("Beds"), read);
+    expect(renamed.bots).toBe(first.bots);
+    expect(renamed.tasksByBot.ada?.[0]?.title).toBe("Beds");
+  });
+
+  it("says what the engine let this device do, or why it refused", () => {
+    const welcome = {
+      t: "welcome",
+      protocol: 1,
+      engineId: "engine",
+      startId: "s",
+      version: "0.0.0",
+      scopes: ["read", "operate"],
+    } as const;
+    const connection = welcomed(
+      initialState.connection,
+      { ...welcome, scopes: [...welcome.scopes] },
+      9,
+    );
+    expect(connection).toMatchObject({
+      status: "connected",
+      gatewayId: "engine",
+      canWrite: true,
+      canAdmin: false,
+      connectedAt: 9,
+      hello: 1,
+    });
+    expect(refusal("protocol")).toMatchObject({
+      code: "PROTOCOL_MISMATCH",
+      protocol: { gateway: null, client: 1 },
+    });
+  });
+});

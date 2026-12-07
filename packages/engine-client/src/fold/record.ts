@@ -1,0 +1,76 @@
+// What the client holds of one followed task: the engine's rows as its snapshot and events leave
+// them (`events.ts`). Pure: a change makes new arrays and new rows only where something changed.
+import type {
+  AgentRequest,
+  LivePiece,
+  Message,
+  ServerFrame,
+  StoredEvent,
+  Task,
+  Turn,
+  WorkItem,
+} from "@clawtrate/engine/wire";
+import { PROJECT } from "./events.ts";
+
+export interface TaskRecord {
+  /** The last event sequence this record reflects. */
+  sequence: number;
+  /** Null when the engine has no such task. */
+  task: Task | null;
+  /** In their order. */
+  messages: readonly Message[];
+  turns: readonly Turn[];
+  items: readonly WorkItem[];
+  requests: readonly AgentRequest[];
+  /** Older messages were left out of the snapshot. */
+  earlier: boolean;
+  /** A reply's text while it streams, by message id, until the stored message is whole. */
+  live: Readonly<Record<string, LivePiece>>;
+}
+
+type Snapshot = Extract<ServerFrame, { t: "task.snapshot" }>;
+
+/** A record from a snapshot; streamed text the snapshot does not hold yet is kept. */
+export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
+  const { sequence, task, messages, turns, items, requests, earlier } = frame;
+  const live = held?.live ?? {};
+  return settleLive({ sequence, task, messages, turns, items, requests, earlier, live });
+}
+
+/** Events at or before the record's sequence are already in it: nothing is applied twice. */
+export function applyEvents(record: TaskRecord, events: readonly StoredEvent[]): TaskRecord {
+  let next = record;
+  for (const event of events) {
+    if (event.sequence <= next.sequence) continue;
+    next = { ...(PROJECT[event.kind]?.(next, event) ?? next), sequence: event.sequence };
+  }
+  return next === record ? record : settleLive(next);
+}
+
+/**
+ * Whether streamed text is behind what the record holds: its message is stored whole or at least
+ * as long, or its turn has ended. Nothing of an ended turn stays streamed.
+ */
+function stale(record: TaskRecord, piece: LivePiece): boolean {
+  const stored = record.messages.find((message) => message.id === piece.messageId);
+  const turn = record.turns.find((each) => each.id === piece.turnId);
+  return (
+    stored?.status === "whole" ||
+    (stored !== undefined && stored.text.length >= piece.text.length) ||
+    (turn !== undefined && turn.status !== "queued" && turn.status !== "running")
+  );
+}
+
+/** A streaming reply's text so far, while it is ahead of what is stored. */
+export function applyLive(record: TaskRecord, piece: LivePiece): TaskRecord {
+  if (stale(record, piece) || record.live[piece.messageId]?.text === piece.text) return record;
+  return { ...record, live: { ...record.live, [piece.messageId]: piece } };
+}
+
+function settleLive(record: TaskRecord): TaskRecord {
+  const behind = Object.values(record.live).filter((piece) => stale(record, piece));
+  if (behind.length === 0) return record;
+  const live = { ...record.live };
+  for (const piece of behind) delete live[piece.messageId];
+  return { ...record, live };
+}
