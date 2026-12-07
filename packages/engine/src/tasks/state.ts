@@ -11,6 +11,8 @@ export const EXCERPT_CHARS = 120;
 /** A page of a read is at most this long, and this long when the reader names none. */
 export const MAX_PAGE = 200;
 export const DEFAULT_PAGE = 50;
+/** One search reads at most this many messages, newest first; its answer says when it stopped. */
+export const SEARCH_SCAN_ROWS = 2000;
 
 type Row = Record<string, unknown>;
 
@@ -109,14 +111,27 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
   },
 };
 
-/** The page a read asks for: `limit` up to `MAX_PAGE`, `offset` from 0. */
-function paging(payload: Payload): { limit: number; offset: number } | undefined {
-  const { limit = DEFAULT_PAGE, offset = 0 } = payload;
-  const whole = (value: unknown, min: number) =>
-    Number.isSafeInteger(value) && (value as number) >= min;
-  if (!whole(limit, 1) || !whole(offset, 0)) return undefined;
-  return { limit: Math.min(limit as number, MAX_PAGE), offset: offset as number };
+/** Where a page ends: its last row's sort time and id. The next page starts after it. */
+interface Cursor {
+  at: number;
+  id: string;
 }
+
+/** The page a read asks for: `limit` up to `MAX_PAGE`, after the cursor `after` if given. */
+function paging(payload: Payload): { limit: number; after: Cursor | null } | undefined {
+  const { limit = DEFAULT_PAGE, after = null } = payload;
+  if (!Number.isSafeInteger(limit) || (limit as number) < 1) return undefined;
+  if (after !== null) {
+    const { at, id } = (typeof after === "object" ? after : {}) as Partial<Cursor>;
+    const keys = typeof after === "object" ? Object.keys(after) : [];
+    if (!Number.isSafeInteger(at) || typeof id !== "string" || keys.length !== 2) return undefined;
+  }
+  return { limit: Math.min(limit as number, MAX_PAGE), after: after as Cursor | null };
+}
+
+/** The cursor's values for `(? IS NULL OR at < ? OR (at = ? AND id < ?))`. */
+const afterValues = (after: Cursor | null) =>
+  after === null ? [null, null, null, null] : [after.at, after.at, after.at, after.id];
 
 const optionalText = (payload: Payload, key: string): string | null | undefined => {
   const value = payload[key];
@@ -178,12 +193,14 @@ export const TASK_READERS: Record<string, Reader> = {
     const rows = db
       .prepare(
         `SELECT * FROM tasks WHERE bot_id = ? AND archived_at IS NOT NULL
-         ORDER BY archived_at DESC, rowid DESC LIMIT ? OFFSET ?`,
+           AND (? IS NULL OR archived_at < ? OR (archived_at = ? AND id < ?))
+         ORDER BY archived_at DESC, id DESC LIMIT ?`,
       )
-      .all(botId, pages.limit + 1, pages.offset);
-    const more = rows.length > pages.limit;
+      .all(botId, ...afterValues(pages.after), pages.limit + 1);
     const tasks = rows.slice(0, pages.limit).map(toTask);
-    return { value: { tasks, next: more ? pages.offset + pages.limit : null } };
+    const last = tasks.at(-1);
+    const more = rows.length > pages.limit && last !== undefined;
+    return { value: { tasks, next: more ? { at: last.archivedAt, id: last.id } : null } };
   },
 
   "messages.search"(db, payload) {
@@ -194,14 +211,22 @@ export const TASK_READERS: Record<string, Reader> = {
       return { refused: "Bad read." };
     }
     const folded = fold(text);
-    const rows = withFold(db)
+    // The newest messages after the cursor, at most `SEARCH_SCAN_ROWS`; the text only of a match.
+    const scanned = withFold(db)
       .prepare(
-        `SELECT messages.*, tasks.bot_id, tasks.title FROM messages
-         JOIN tasks ON tasks.id = messages.task_id
-         WHERE instr(fold(messages.text), ?) > 0 AND (? IS NULL OR tasks.bot_id = ?)
-         ORDER BY messages.created_at DESC, messages.rowid DESC LIMIT ? OFFSET ?`,
+        `SELECT messages.id, messages.task_id, messages.role, messages.created_at, tasks.bot_id,
+           tasks.title, CASE WHEN instr(fold(messages.text), ?) > 0 THEN messages.text END AS hit
+         FROM messages JOIN tasks ON tasks.id = messages.task_id
+         WHERE (? IS NULL OR tasks.bot_id = ?) AND (? IS NULL OR messages.created_at < ?
+           OR (messages.created_at = ? AND messages.id < ?))
+         ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?`,
       )
-      .all(folded, botId, botId, pages.limit + 1, pages.offset);
+      .all(folded, botId, botId, ...afterValues(pages.after), SEARCH_SCAN_ROWS);
+    const rows = scanned.filter((row) => row.hit !== null);
+    const cursor = (row: Record<string, unknown>) => ({
+      at: Number(row.created_at),
+      id: String(row.id),
+    });
     const hits = rows.slice(0, pages.limit).map((row) => ({
       taskId: String(row.task_id),
       botId: String(row.bot_id),
@@ -209,10 +234,13 @@ export const TASK_READERS: Record<string, Reader> = {
       messageId: String(row.id),
       role: String(row.role),
       createdAt: Number(row.created_at),
-      excerpt: excerpt(String(row.text), folded),
+      excerpt: excerpt(String(row.hit), folded),
     }));
-    const more = rows.length > pages.limit;
-    return { value: { hits, next: more ? pages.offset + pages.limit : null } };
+    // A full page ends at its last hit; a scan that reached its bound first, at the last row read.
+    const full = rows.length > pages.limit;
+    const stoppedEarly = !full && scanned.length === SEARCH_SCAN_ROWS;
+    const end = full ? rows[pages.limit - 1] : stoppedEarly ? scanned.at(-1) : undefined;
+    return { value: { hits, next: end === undefined ? null : cursor(end), stoppedEarly } };
   },
 
   "task.history"(db, payload) {

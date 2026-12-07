@@ -8,6 +8,7 @@ import {
   FOLLOW_PAGE,
   Live,
   PREVIEW_MAX_CHARS,
+  SEARCH_SCAN_ROWS,
   TITLE_MAX_CHARS,
   titleFrom,
   UNTITLED,
@@ -597,8 +598,11 @@ describe("reads", () => {
       [archived, "Deploy the STAGING server tonight"],
     ]);
     const first = await ask(peer, "messages.search", { text: "staging", limit: 1 });
-    expect(first.value).toMatchObject({ hits: [{ taskId: other }], next: 1 });
-    const second = await ask(peer, "messages.search", { text: "staging", limit: 1, offset: 1 });
+    const { next } = first.value as { next: unknown };
+    expect(first.value).toMatchObject({ hits: [{ taskId: other }], next: { at: 1300 } });
+    // A message that arrives between two pages neither repeats nor moves a row.
+    say(record, other, "staging again", 1500);
+    const second = await ask(peer, "messages.search", { text: "staging", limit: 1, after: next });
     expect(second.value).toMatchObject({ hits: [{ taskId: archived, title: "Old" }], next: null });
     const oneBot = await ask(peer, "messages.search", { text: "staging", botId: "bot-1" });
     expect(oneBot.value).toMatchObject({ hits: [{ taskId: archived }], next: null });
@@ -609,6 +613,55 @@ describe("reads", () => {
       ok: false,
       reason: "unknown read",
     });
+  });
+
+  it("pages archived tasks by a cursor, so a restore between pages skips none", () => {
+    const record = testRecord();
+    const read = (payload: Record<string, unknown>) => {
+      const answer = record.readers()["tasks.archived"]?.({ botId: "bot-1", ...payload });
+      return (answer as { value: { tasks: { id: string }[]; next: unknown } }).value;
+    };
+    const [a, b, c] = [1, 2, 3].map((n) => {
+      const taskId = newTask(record, n * 1000, "bot-1", `Task ${n}`);
+      run(record, "task.archive", { taskId }, n * 1000 + 500);
+      return taskId;
+    });
+    const first = read({ limit: 2 });
+    expect(first.tasks.map((task) => task.id)).toEqual([c, b]);
+    run(record, "task.restore", { taskId: c });
+    const second = read({ limit: 2, after: first.next });
+    expect(second).toMatchObject({ tasks: [{ id: a }], next: null });
+    expect(record.readers()["tasks.archived"]?.({ botId: "bot-1", after: 3 })).toEqual({
+      refused: "Bad read.",
+    });
+  });
+
+  it("scans a bounded number of messages a search, and says when it stopped early", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    say(record, taskId, "The rare word", 1000);
+    const db = new DatabaseSync(path);
+    try {
+      const insert = db.prepare(
+        `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+         VALUES (?, ?, 'bot', 'Nothing here', 'whole', ?, ?)`,
+      );
+      for (let n = 1; n <= SEARCH_SCAN_ROWS; n++)
+        insert.run(`filler-${n}`, taskId, 2000 + n, n + 1);
+    } finally {
+      db.close();
+    }
+    const search = (payload: Record<string, unknown>) => {
+      const answer = record.readers()["messages.search"]?.({ text: "RARE", ...payload });
+      return (answer as { value: { hits: { excerpt: string }[]; next: unknown } }).value;
+    };
+    const stopped = search({});
+    expect(stopped).toMatchObject({ hits: [], stoppedEarly: true });
+    expect(stopped.next).not.toBeNull();
+    const rest = search({ after: stopped.next });
+    expect(rest).toMatchObject({ hits: [{ excerpt: "The rare word" }], next: null });
+    expect(rest).toMatchObject({ stoppedEarly: false });
   });
 
   it("follows a task with its newest messages and reads the page before", async () => {
