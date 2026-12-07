@@ -37,6 +37,28 @@ export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
   return settleLive({ sequence, task, messages, turns, items, requests, earlier, live });
 }
 
+/** The page before a record's oldest message, as the engine's `task.history` reads it. */
+export type EarlierPage = Pick<TaskRecord, "messages" | "turns" | "items" | "requests" | "earlier">;
+
+/** Rows of `page` the record does not hold yet, in their order. */
+const missing = <T>(held: readonly T[], page: readonly T[], id: (row: T) => string) => {
+  const ids = new Set(held.map(id));
+  return page.filter((row) => !ids.has(id(row)));
+};
+const ofTurn = (row: { turnId: string; id: string }) => `${row.turnId}\n${row.id}`;
+
+/** The older page joined before what the record holds: each row once, oldest first. */
+export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
+  return {
+    ...record,
+    messages: [...missing(record.messages, page.messages, (row) => row.id), ...record.messages],
+    turns: [...missing(record.turns, page.turns, (row) => row.id), ...record.turns],
+    items: [...missing(record.items, page.items, ofTurn), ...record.items],
+    requests: [...missing(record.requests, page.requests, ofTurn), ...record.requests],
+    earlier: page.earlier,
+  };
+}
+
 /** Events at or before the record's sequence are already in it: nothing is applied twice. */
 export function applyEvents(record: TaskRecord, events: readonly StoredEvent[]): TaskRecord {
   let next = record;

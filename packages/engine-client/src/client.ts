@@ -19,7 +19,14 @@ import {
 } from "@clawtrate/engine/wire";
 import { retryWait, SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
 import { refusal, welcomed } from "./fold/connection.ts";
-import { applyEvents, applyLive, fromSnapshot, type TaskRecord } from "./fold/record.ts";
+import {
+  applyEvents,
+  applyLive,
+  fromSnapshot,
+  withEarlier,
+  type EarlierPage,
+  type TaskRecord,
+} from "./fold/record.ts";
 import { foldShell } from "./fold/shell.ts";
 import { loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
@@ -48,6 +55,8 @@ export interface EngineClient extends HostClient {
   unfollow(taskId: string): void;
   /** Reads a followed task again, whole. */
   reload(taskId: string): void;
+  /** Joins the page before a followed task's oldest message to what it holds, when there is one. */
+  loadEarlier(taskId: string): Promise<void>;
   /** What the client holds of a followed task. */
   record(taskId: string): TaskRecord | undefined;
   /** A bot as the engine's latest shell has it, whatever its status. */
@@ -325,6 +334,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       records.delete(taskId);
       setTranscript(taskId, loadingTranscript(taskId));
       if (ready) send(followFrame(taskId));
+    },
+    async loadEarlier(taskId) {
+      const oldest = records.get(taskId)?.messages[0];
+      if (!ready || records.get(taskId)?.earlier !== true || oldest === undefined) return;
+      const before = oldest.id;
+      const page = (await client.read("task.history", { taskId, before })) as EarlierPage;
+      // Joined once, and only to the record it was read before.
+      const held = records.get(taskId);
+      if (held?.messages[0]?.id === before) setRecord(taskId, withEarlier(held, page));
     },
     record: (taskId) => records.get(taskId),
     bot: (botId) => bots.find((bot) => bot.id === botId),
