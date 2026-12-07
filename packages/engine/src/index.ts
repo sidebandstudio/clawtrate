@@ -53,3 +53,4 @@ export {
 } from "./turns/runner.ts";
 export { DECLINE, RESTARTED_LINE } from "./turns/commands.ts";
 export { Live, type LiveListener, type LivePiece } from "./turns/live.ts";
+export * from "./bots/index.ts";
