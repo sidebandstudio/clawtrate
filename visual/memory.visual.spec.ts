@@ -98,3 +98,19 @@ test("F-211: replacing the gateway at the same address closes its note and reloa
   });
   expect(listReads).toBeGreaterThan(1);
 });
+
+test.describe("empty memory", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "1440")!,
+      "dark",
+    ),
+  );
+  test("an empty part is one card row: nothing saved yet, and its Add", async ({ page }) => {
+    const memory = await openMemory(page, PIP, "admin");
+    const empty = memory.locator(".m-empty");
+    await expect(empty).toHaveCount(2);
+    await expect(empty.first()).toContainText("Nothing saved yet.");
+    await expect(empty.first().getByRole("button", { name: /^Add/ })).toBeVisible();
+  });
+});
