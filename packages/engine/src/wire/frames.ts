@@ -141,6 +141,8 @@ export interface ShellBot {
   model: string | null;
   effort: string | null;
   permissions: BotPermissions;
+  /** When it was made, from its `bot.json`: a bot made again under the same id has another. */
+  createdAt: number;
   status: BotStatus;
   /** Null once a piece of work succeeds. */
   failure: BotFailure | null;

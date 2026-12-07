@@ -1,5 +1,13 @@
 // A bot's own files through the session: its instructions and its memory.
-import { JOB_CHANGED, jobDigest } from "@clawtrate/core";
+import {
+  canRemoveFolder,
+  JOB_CHANGED,
+  jobDigest,
+  PICTURE_REFUSED,
+  pictureDigest,
+  PictureSaveRefused,
+  reviewOf,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { CHANGED_SINCE_READ } from "../src/index.ts";
 import { bot, engine, peer, stamp } from "./engine.ts";
@@ -64,4 +72,52 @@ describe("a bot's files on the engine", () => {
     });
     expect(changed.outcome).toBe("changed");
   });
+
+  it("saves a bot's picture held to the one Edit picture opened on, and deletes a bot with its files", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada");
+    const at = stamp(me.client);
+    const avatar = `data:image/png;base64,${PNG}`;
+
+    const { read } = await me.apply({ type: "readBotPicture", botId, stamp: at });
+    expect(read).toBeNull();
+    const save = { type: "setBotPicture", botId, avatar, expected: null, stamp: at } as const;
+    expect(await me.apply({ ...save, read })).toEqual({ confirmed: true });
+    expect((await me.apply({ type: "readBotPicture", botId, stamp: at })).read).toBe(
+      pictureDigest(avatar),
+    );
+    // What Edit picture opened on is not the picture now: nothing is written.
+    const stale = me.apply({ ...save, read: null });
+    await expect(stale).rejects.toBeInstanceOf(PictureSaveRefused);
+    await expect(stale).rejects.toThrow(PICTURE_REFUSED["picture-changed"]);
+
+    const shown = await me.apply({ type: "readBotDelete", botId });
+    expect(shown).toMatchObject({
+      listed: true,
+      name: "Ada",
+      confirm: { text: "Ada", by: "name" },
+    });
+    expect(canRemoveFolder(shown)).toBe(true);
+    const remove = {
+      type: "deleteBot",
+      botId,
+      stamp: at,
+      deleteFiles: true,
+      reviewed: reviewOf(shown),
+    } as const;
+    expect(await me.apply({ ...remove, typed: "Bob" })).toMatchObject({ kind: "not-sent" });
+    expect(await me.apply({ ...remove, typed: "Ada" })).toMatchObject({
+      kind: "answered",
+      deleteFiles: true,
+      purgeFailed: false,
+    });
+    expect(me.client.bot(botId)).toBeUndefined();
+    expect(me.client.state.bots).toEqual([]);
+    expect((await me.apply({ type: "readBotDelete", botId })).listed).toBe(false);
+  });
 });
+
+/** A one-pixel PNG. */
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";

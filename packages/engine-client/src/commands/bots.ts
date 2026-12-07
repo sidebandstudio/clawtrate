@@ -16,6 +16,7 @@ import {
 } from "@clawtrate/core";
 import { AGENTS, type BotAgent, type ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
+import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 
@@ -31,7 +32,7 @@ type BotFile = { text: string; hash: string | null };
 type FileEntry = { name: string; size: number; hash: string | null };
 
 /** Nothing is sent to an engine other than the one the screen was read from. */
-function heldTo(client: EngineClient, stamp: GatewayStamp): void {
+export function heldTo(client: EngineClient, stamp: GatewayStamp): void {
   if (!sameStamp(stamp, gatewayStamp(client.state.connection))) {
     throw new Error(GATEWAY_CHANGED_MESSAGE);
   }
@@ -47,32 +48,52 @@ function agentOf(provider: string): BotAgent {
 const modelOf = (model: string): string | null => (model === "" ? null : model);
 
 /** A PNG, JPEG or WebP data URL's base64, as the engine takes a picture's bytes. */
-function pictureOf(avatar: string | null): { bytes: string } | null {
+export function pictureOf(avatar: string | null): { bytes: string } | null {
   const bytes = avatar?.match(/^data:image\/[a-z]+;base64,([A-Za-z0-9+/]+={0,2})$/)?.[1];
   return bytes === undefined ? null : { bytes };
 }
 
-/** Resolves once the engine has made the bot, or failed to. */
-function made(client: EngineClient, botId: string): Promise<ShellBot> {
+/**
+ * Resolves with the bot once the engine's shell shows `done` of it (undefined once it is gone).
+ * The connection ending first leaves what happened unknown.
+ */
+export function untilBot(
+  client: EngineClient,
+  botId: string,
+  done: (bot: ShellBot | undefined) => boolean,
+): Promise<ShellBot | undefined> {
   return new Promise((resolve, reject) => {
-    const check = () => {
-      const bot = client.bot(botId);
-      if (bot !== undefined && bot.status === "creating") return;
-      stop();
-      if (bot?.status === "ready") resolve(bot);
-      else
-        reject(
-          new Error(
-            bot === undefined ? "The bot was not made." : `The bot was not made (${bot.failure}).`,
-          ),
-        );
+    const stop = () => {
+      unshell();
+      unstate();
     };
-    const stop = client.store.subscribe(check);
+    const check = () => {
+      const { status } = client.state.connection;
+      if (status === "error" || status === "disconnected" || status === "idle") {
+        stop();
+        reject(new OutcomeUnknownError());
+      } else if (done(client.bot(botId))) {
+        stop();
+        resolve(client.bot(botId));
+      }
+    };
+    const unshell = client.onShell(check);
+    const unstate = client.store.subscribe(check);
     check();
   });
 }
 
-const readFile = (client: EngineClient, botId: string, name: string) =>
+/** Resolves once the engine has made the bot, or rejects when it failed to. */
+async function made(client: EngineClient, botId: string): Promise<void> {
+  const bot = await untilBot(client, botId, (now) => now?.status !== "creating");
+  if (bot?.status !== "ready") {
+    throw new Error(
+      bot === undefined ? "The bot was not made." : `The bot was not made (${bot.failure}).`,
+    );
+  }
+}
+
+export const readFile = (client: EngineClient, botId: string, name: string) =>
   client.read("bot.file", { botId, name }) as Promise<BotFile>;
 
 /** Writes a file held to the hash it was read with; a stale write is refused with nothing written. */

@@ -84,8 +84,8 @@ export function listBotRows(db: DatabaseSync): BotRow[] {
 }
 
 export const toShellBot = (row: BotRow): ShellBot => {
-  const { id, name, picture, agent, model, effort, permissions, status, failure } = row;
-  return { id, name, picture, agent, model, effort, permissions, status, failure };
+  const { id, name, picture, agent, model, effort, permissions, createdAt, status, failure } = row;
+  return { id, name, picture, agent, model, effort, permissions, createdAt, status, failure };
 };
 
 export function botView(db: DatabaseSync): BotView {

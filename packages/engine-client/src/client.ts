@@ -52,6 +52,8 @@ export interface EngineClient extends HostClient {
   record(taskId: string): TaskRecord | undefined;
   /** A bot as the engine's latest shell has it, whatever its status. */
   bot(botId: string): ShellBot | undefined;
+  /** Called after each shell is folded in; what it returns stops that. */
+  onShell(listener: () => void): () => void;
 }
 
 export function createEngineClient(options: EngineClientOptions): EngineClient {
@@ -64,6 +66,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let bots: readonly ShellBot[] = [];
   /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
   let shellSequence = 0;
+  const shellListeners = new Set<() => void>();
   const reaching = new Set<{ sequence: number; done(): void; fail(error: Error): void }>();
   let address: string | null = null;
   /** The engine this client last spoke to: what it holds is that engine's. */
@@ -131,7 +134,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           wait.done();
         }
         const { gatewayId, target, connectedAt } = store.get().connection;
-        return update((state) => foldShell(state, frame, { gatewayId, target, connectedAt }));
+        update((state) => foldShell(state, frame, { gatewayId, target, connectedAt }));
+        for (const listener of [...shellListeners]) listener();
+        return;
       }
       case "task.snapshot":
         if (follows.has(frame.taskId))
@@ -323,6 +328,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     record: (taskId) => records.get(taskId),
     bot: (botId) => bots.find((bot) => bot.id === botId),
+    onShell(listener) {
+      shellListeners.add(listener);
+      return () => shellListeners.delete(listener);
+    },
   };
 
   /** Each followed task starts again as loading, as on another engine. */
