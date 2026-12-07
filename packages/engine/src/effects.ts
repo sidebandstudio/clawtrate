@@ -43,12 +43,23 @@ export function enqueueEffect(
   );
 }
 
-/** The first pending effect in the order it was queued. Later ones wait behind it, even while it waits to retry. */
-export function nextPending(db: DatabaseSync): Effect | undefined {
-  const row = db
-    .prepare("SELECT * FROM effects WHERE status = 'pending' ORDER BY rowid LIMIT 1")
-    .get();
-  return row === undefined ? undefined : toEffect(row);
+/** An effect's lane: its task's, or one of its own when it has no task. */
+export const laneOf = (effect: Effect): string => effect.taskId ?? `effect:${effect.effectId}`;
+
+/**
+ * The first pending effect of each lane, in the order they were queued. Later ones of a lane wait
+ * behind it, even while it waits to retry.
+ */
+export function laneHeads(db: DatabaseSync): Effect[] {
+  const heads = new Map<string, Effect>();
+  for (const row of db
+    .prepare("SELECT * FROM effects WHERE status = 'pending' ORDER BY rowid")
+    .all()) {
+    const effect = toEffect(row);
+    const lane = laneOf(effect);
+    if (!heads.has(lane)) heads.set(lane, effect);
+  }
+  return [...heads.values()];
 }
 
 export function hasUnsettled(db: DatabaseSync): boolean {

@@ -4,6 +4,8 @@ export { EVENT_RETENTION_MS, FOLLOW_MAX_BYTES, FOLLOW_MAX_EVENTS } from "./log.t
 export { MAX_ATTEMPTS, RETRY_BASE_MS } from "./effects.ts";
 export {
   ERROR_RETRY_MS,
+  MAX_LANES,
+  MAX_TASKLESS_LANES,
   REPORT_ID_PREFIX,
   reportCommandId,
   type EffectHandler,
@@ -21,6 +23,7 @@ export {
   MAX_BUFFERED_BYTES,
   MAX_FAILED_HELLOS,
   MAX_HELLO_BYTES,
+  MAX_LIVE_BUFFERED_BYTES,
   MAX_PENDING_SOCKETS,
   MIN_SECRET_CHARS,
   type EngineServer,
@@ -39,4 +42,16 @@ export {
   type StreamName,
 } from "./wire/protocol.ts";
 export { COMMAND_SCOPES, FOLLOW_SCOPE } from "./wire/scopes.ts";
+export {
+  createTurnRunner,
+  FRESH_CONVERSATION_LINE,
+  SESSION_IDLE_MS,
+  STREAM_WRITE_MS,
+  type BotSetup,
+  type TurnClock,
+  type TurnRunner,
+  type TurnRunnerOptions,
+} from "./turns/runner.ts";
+export { DECLINE, RESTARTED_LINE } from "./turns/commands.ts";
+export { Live, type LiveListener, type LivePiece } from "./turns/live.ts";
 export * from "./bots/index.ts";

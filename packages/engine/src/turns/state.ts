@@ -1,0 +1,292 @@
+import type { DatabaseSync } from "node:sqlite";
+import type {
+  AgentRequest,
+  FailureKind,
+  Projector,
+  StateView,
+  StoredEvent,
+  Turn,
+  TurnStatus,
+  WorkItem,
+} from "../types.ts";
+
+type Row = Record<string, unknown>;
+
+const orNull = <T>(value: unknown, as: (value: unknown) => T): T | null =>
+  value === null || value === undefined ? null : as(value);
+
+const toTurn = (row: Row): Turn => ({
+  id: String(row.id),
+  taskId: String(row.task_id),
+  messageId: String(row.message_id),
+  status: String(row.status) as TurnStatus,
+  canSteer: row.can_steer === 1,
+  stopRequested: row.stop_requested === 1,
+  createdAt: Number(row.created_at),
+  startedAt: orNull(row.started_at, Number),
+  endedAt: orNull(row.ended_at, Number),
+  failureKind: orNull(row.failure_kind, String) as FailureKind | null,
+  failureMessage: orNull(row.failure_message, String),
+  resetsAt: orNull(row.resets_at, Number),
+});
+
+const toItem = (row: Row): WorkItem => ({
+  id: String(row.id),
+  turnId: String(row.turn_id),
+  taskId: String(row.task_id),
+  kind: String(row.kind),
+  status: String(row.status),
+  title: String(row.title),
+  detail: JSON.parse(String(row.detail_json)) as unknown,
+  ordinal: Number(row.ordinal),
+});
+
+const toRequest = (row: Row): AgentRequest => ({
+  id: String(row.id),
+  turnId: String(row.turn_id),
+  taskId: String(row.task_id),
+  kind: row.kind === "approval" ? "approval" : "question",
+  prompt: String(row.prompt),
+  options: JSON.parse(String(row.options_json)) as AgentRequest["options"],
+  status: String(row.status),
+  answer: orNull(row.answer_json, (json) => JSON.parse(String(json)) as unknown),
+  createdAt: Number(row.created_at),
+});
+
+export const turnsOf = (db: DatabaseSync, taskId: string): Turn[] =>
+  db.prepare("SELECT * FROM turns WHERE task_id = ? ORDER BY rowid").all(taskId).map(toTurn);
+
+export const itemsOf = (db: DatabaseSync, taskId: string): WorkItem[] =>
+  db.prepare("SELECT * FROM items WHERE task_id = ? ORDER BY rowid").all(taskId).map(toItem);
+
+export const requestsOf = (db: DatabaseSync, taskId: string): AgentRequest[] =>
+  db.prepare("SELECT * FROM requests WHERE task_id = ? ORDER BY rowid").all(taskId).map(toRequest);
+
+type TurnView = Pick<
+  StateView,
+  "turn" | "runningTurn" | "turnOfMessage" | "request" | "unfinishedTurns"
+>;
+
+export function turnView(db: DatabaseSync): TurnView {
+  const turn = (sql: string, ...values: string[]): Turn | undefined => {
+    const row = db.prepare(sql).get(...values);
+    return row === undefined ? undefined : toTurn(row);
+  };
+  return {
+    turn: (id) => turn("SELECT * FROM turns WHERE id = ?", id),
+    runningTurn: (taskId) =>
+      turn("SELECT * FROM turns WHERE task_id = ? AND status = 'running' LIMIT 1", taskId),
+    turnOfMessage: (messageId) => turn("SELECT * FROM turns WHERE message_id = ?", messageId),
+    request(turnId, id) {
+      const row = db.prepare("SELECT * FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id);
+      return row === undefined ? undefined : toRequest(row);
+    },
+    unfinishedTurns: () =>
+      db
+        .prepare(
+          `SELECT * FROM turns WHERE status = 'running' OR (status = 'queued' AND NOT EXISTS (
+             SELECT 1 FROM effects WHERE effects.kind = 'turn.start' AND effects.status = 'pending'
+               AND json_extract(effects.payload_json, '$.turnId') = turns.id))
+           ORDER BY rowid`,
+        )
+        .all()
+        .map(toTurn),
+  };
+}
+
+const ENDED: Record<string, string> = { finished: "done", failed: "failed", stopped: "stopped" };
+
+/** Sets the task's status as a person sees it, from its turns and open requests. */
+export function refreshTask(db: DatabaseSync, event: StoredEvent): void {
+  const taskId = event.taskId;
+  const turnWith = (status: TurnStatus) =>
+    db.prepare("SELECT id FROM turns WHERE task_id = ? AND status = ? LIMIT 1").get(taskId, status);
+  const open = db
+    .prepare(
+      "SELECT kind, turn_id FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid",
+    )
+    .all(taskId);
+  const running = turnWith("running");
+  const asking = open.find((request) => request.turn_id === running?.id) ?? open[0];
+  let status: string;
+  if (running !== undefined && asking?.turn_id === running.id) status = "waiting";
+  else if (running !== undefined) status = "running";
+  else if (turnWith("queued") !== undefined) status = "queued";
+  else if (asking !== undefined) status = "waiting";
+  else {
+    const last = db
+      .prepare(
+        `SELECT status FROM turns WHERE task_id = ? AND status IN ('finished', 'failed', 'stopped')
+         ORDER BY rowid DESC`,
+      )
+      .get(taskId);
+    status = last === undefined ? "idle" : (ENDED[String(last.status)] ?? "idle");
+  }
+  const waitingFor = status === "waiting" ? String(asking?.kind) : null;
+  const changed = db
+    .prepare(
+      `UPDATE tasks SET status = ?, waiting_for = ?, updated_at = ?, last_sequence = ?
+       WHERE id = ?`,
+    )
+    .run(status, waitingFor, event.occurredAt, event.sequence, taskId);
+  if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
+}
+
+const value = (event: StoredEvent, key: string): string => {
+  const found = event.payload[key];
+  if (typeof found !== "string") throw new Error(`${event.kind} has no ${key}`);
+  return found;
+};
+
+const orNullValue = (event: StoredEvent, key: string): unknown => event.payload[key] ?? null;
+
+/** A turn for the message, waiting in its task's lane. */
+export function queueTurn(
+  db: DatabaseSync,
+  event: StoredEvent,
+  turnId: string,
+  messageId: string,
+): void {
+  db.prepare(
+    `INSERT INTO turns (id, task_id, message_id, status, created_at)
+     VALUES (?, ?, ?, 'queued', ?)`,
+  ).run(turnId, event.taskId, messageId, event.occurredAt);
+  // A message that could not steer the turn it was sent to gets a turn of its own.
+  db.prepare(
+    "UPDATE messages SET status = 'sent', turn_id = NULL WHERE id = ? AND status = 'steered'",
+  ).run(messageId);
+}
+
+/** Each changes its rows, then the task's status. */
+const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void> = {
+  "turn.queued"(db, event) {
+    queueTurn(db, event, value(event, "turnId"), value(event, "messageId"));
+  },
+  "turn.began"(db, event) {
+    db.prepare(
+      "UPDATE turns SET status = 'running', started_at = ?, can_steer = ? WHERE id = ?",
+    ).run(event.occurredAt, event.payload.canSteer === true ? 1 : 0, value(event, "turnId"));
+  },
+  "turn.stopping"(db, event) {
+    db.prepare("UPDATE turns SET stop_requested = 1 WHERE id = ?").run(value(event, "turnId"));
+  },
+  "turn.ended"(db, event) {
+    const turnId = value(event, "turnId");
+    db.prepare(
+      `UPDATE turns SET status = ?, ended_at = ?, failure_kind = ?, failure_message = ?,
+         resets_at = ? WHERE id = ?`,
+    ).run(
+      value(event, "status"),
+      event.occurredAt,
+      orNullValue(event, "failureKind") as string | null,
+      orNullValue(event, "failureMessage") as string | null,
+      orNullValue(event, "resetsAt") as number | null,
+      turnId,
+    );
+    // Whatever the turn left open ends with it, but a question: it never expires.
+    db.prepare(
+      "UPDATE items SET status = 'interrupted' WHERE turn_id = ? AND status = 'running'",
+    ).run(turnId);
+    db.prepare(
+      `UPDATE requests SET status = 'closed'
+       WHERE turn_id = ? AND status = 'open' AND kind = 'approval'`,
+    ).run(turnId);
+    db.prepare(
+      "UPDATE messages SET status = 'whole' WHERE turn_id = ? AND role = 'bot' AND status = 'streaming'",
+    ).run(turnId);
+  },
+  "turn.cancelled"(db, event) {
+    db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
+    db.prepare("DELETE FROM messages WHERE id = ?").run(value(event, "messageId"));
+  },
+  "agent.session"(db, event) {
+    db.prepare("UPDATE tasks SET agent_session_id = ? WHERE id = ?").run(
+      value(event, "agentSessionId"),
+      event.taskId,
+    );
+  },
+  "bot.message"(db, event) {
+    db.prepare(
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal)
+       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET text = excluded.text, status = excluded.status
+         WHERE messages.status <> 'whole'`,
+    ).run(
+      value(event, "messageId"),
+      event.taskId,
+      value(event, "text"),
+      value(event, "status"),
+      value(event, "turnId"),
+      event.occurredAt,
+      Number(event.payload.ordinal),
+    );
+  },
+  "item.changed"(db, event) {
+    const turnId = value(event, "turnId");
+    db.prepare(
+      `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
+       VALUES (?, ?, ?, ?, ?, ?, ?,
+         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?))
+       ON CONFLICT (turn_id, id) DO UPDATE SET kind = excluded.kind, status = excluded.status,
+         title = excluded.title, detail_json = excluded.detail_json`,
+    ).run(
+      turnId,
+      value(event, "itemId"),
+      event.taskId,
+      value(event, "kind"),
+      value(event, "status"),
+      value(event, "title"),
+      JSON.stringify(event.payload.detail ?? null),
+      turnId,
+    );
+  },
+  "request.changed"(db, event) {
+    const key = [value(event, "turnId"), value(event, "requestId")];
+    db.prepare(
+      `INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'open', ?) ON CONFLICT (turn_id, id) DO NOTHING`,
+    ).run(
+      ...key,
+      event.taskId,
+      value(event, "kind"),
+      value(event, "prompt"),
+      JSON.stringify(event.payload.options ?? []),
+      event.occurredAt,
+    );
+    // The agent stopped waiting: an approval is closed, a question stays open (it never expires).
+    const status = value(event, "status");
+    if (status === "answered" || status === "dismissed") {
+      db.prepare(
+        `UPDATE requests SET status = ? WHERE turn_id = ? AND id = ? AND status = 'open'
+           AND (? = 'answered' OR kind = 'approval')`,
+      ).run(status === "answered" ? "answered" : "closed", ...key, status);
+    }
+  },
+  "request.answered"(db, event) {
+    db.prepare(
+      "UPDATE requests SET status = 'answered', answer_json = ? WHERE turn_id = ? AND id = ?",
+    ).run(JSON.stringify(event.payload.answer), value(event, "turnId"), value(event, "requestId"));
+  },
+  "request.closed"(db, event) {
+    db.prepare(
+      `UPDATE requests SET status = 'closed'
+       WHERE turn_id = ? AND id = ? AND status IN ('open', 'answered')`,
+    ).run(value(event, "turnId"), value(event, "requestId"));
+  },
+  "request.skipped"(db, event) {
+    db.prepare("UPDATE requests SET status = 'skipped' WHERE turn_id = ? AND id = ?").run(
+      value(event, "turnId"),
+      value(event, "requestId"),
+    );
+  },
+};
+
+export const TURN_PROJECTORS: Record<string, Projector> = Object.fromEntries(
+  Object.entries(projectors).map(([kind, project]) => [
+    kind,
+    (db: DatabaseSync, event: StoredEvent) => {
+      project(db, event);
+      refreshTask(db, event);
+    },
+  ]),
+);
