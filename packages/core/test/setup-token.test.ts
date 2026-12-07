@@ -743,7 +743,7 @@ describe("a Claude plan's setup token (#932)", () => {
     client.stop();
   });
 
-  it("#1738: a repair reconnect with a setup sign-in in progress sends no wizard.cancel or account reads; the next ordinary reconnect ends it and removes its saved token", async () => {
+  it("#1738: a repair reconnect with a setup sign-in in progress sends nothing for it while the repair runs, then ends it and removes its saved token once Help's checks are done", async () => {
     const { fake, anthropic } = setupGateway();
     const { client, accounts } = await accountsClient({ setupTokenSignIn: true, gateway: fake });
     const gateway = fake.gateway;
@@ -762,28 +762,38 @@ describe("a Claude plan's setup token (#932)", () => {
     } finally {
       vi.useRealTimers();
     }
-    gateway.handlers["gateway.identity.get"] = identity;
-    const before = gateway.requests.length;
+    // The repair's own read waits until the hello's has named the gateway and its upkeep ran, so
+    // a cancel sent from the hello would land while the repair is still running.
+    let reads = 0;
+    gateway.handlers["gateway.identity.get"] = async (params) => {
+      if (client.state.help?.status === "repairing" && ++reads === 2) {
+        await until(() => client.state.connection.gatewayId !== null);
+        await sleep(200);
+      }
+      return identity(params);
+    };
+    const during: string[] = [];
+    for (const method of [
+      "wizard.cancel",
+      "models.authStatus",
+      "models.list",
+      "models.authLogout",
+    ]) {
+      const handler = gateway.handlers[method]!;
+      gateway.handlers[method] = (params) => {
+        if (client.state.help?.status === "repairing") during.push(method);
+        return handler(params);
+      };
+    }
+    const connects = gateway.connects.length;
     await client.repairHelp();
     expect(client.state.help).toMatchObject({ repair: "restored" });
-    await until(() => gateway.requests.slice(before).some((each) => each.method === "cron.status"));
-    await sleep(200);
-    const sent = gateway.requests.slice(before).map((each) => each.method);
-    for (const method of ["wizard.cancel", "models.authStatus", "models.list", "models.authLogout"])
-      expect(sent, method).not.toContain(method);
-    expect(accounts().signIn).toMatchObject({ id, stage: "ended", result: null });
-    expect(anthropic.map((profile) => profile.id)).toEqual([SAVED]);
-    // The next ordinary reconnect cancels the setup session and cleans up its saved token.
-    const was = client.state.connection.connectedAt;
-    gateway.dropAll();
-    await until(
-      () =>
-        client.state.connection.status === "connected" &&
-        client.state.connection.connectedAt !== was,
-    );
+    // The connection stays up: the setup session is cancelled and its token removed on it.
     await until(() => accounts().signIn?.result !== null);
     expect(gateway.calls("wizard.cancel")).toContainEqual({ sessionId: id });
     expect(anthropic).toEqual([]);
+    expect(during).toEqual([]);
+    expect(gateway.connects.length).toBe(connects + 1);
     client.stop();
   });
 });

@@ -621,7 +621,7 @@ describe("F-653: through the client", () => {
     client.stop();
   });
 
-  it("#1738: a repair reconnect with a sign-in in progress ends it locally without confirming it; the next ordinary reconnect confirms it", async () => {
+  it("#1738: a repair reconnect with a sign-in in progress sends nothing for it while the repair runs, and confirms it once Help's checks are done", async () => {
     const { client, fake, accounts } = await accountsClient();
     const gateway = fake.gateway;
     await client.startSignIn(CHOICES.device, null);
@@ -635,36 +635,37 @@ describe("F-653: through the client", () => {
     await vi.advanceTimersByTimeAsync(HELP_READ_MS);
     await first;
     vi.useRealTimers();
-    gateway.handlers["gateway.identity.get"] = identity;
-    const before = gateway.requests.length;
+    // The repair's own read waits until the hello's has named the gateway and its upkeep ran, so
+    // a confirmation sent from the hello would land while the repair is still running.
+    let reads = 0;
+    gateway.handlers["gateway.identity.get"] = async (params) => {
+      if (client.state.help?.status === "repairing" && ++reads === 2) {
+        await until(() => client.state.connection.gatewayId !== null);
+        await sleep(200);
+      }
+      return identity(params);
+    };
+    const during: string[] = [];
+    for (const method of ["models.authStatus", "models.list"]) {
+      const handler = gateway.handlers[method]!;
+      gateway.handlers[method] = (params) => {
+        if (client.state.help?.status === "repairing") during.push(method);
+        return handler(params);
+      };
+    }
+    fake.shared.push({ id: "acme:travel", provider: "acme", type: "oauth" });
     const connects = gateway.connects.length;
     await client.repairHelp();
     expect(gateway.connects.length).toBe(connects + 1);
     expect(client.state.help).toMatchObject({ repair: "restored" });
-    await until(() => gateway.requests.slice(before).some((each) => each.method === "cron.status"));
-    await sleep(200);
-    const sent = gateway.requests.slice(before).map((each) => each.method);
-    for (const method of ["models.authStatus", "models.list", "wizard.cancel"])
-      expect(sent, method).not.toContain(method);
-    expect(accounts().signIn).toMatchObject({ stage: "ended", result: null });
-    // The next ordinary reconnect confirms the ended sign-in.
-    fake.shared.push({ id: "acme:travel", provider: "acme", type: "oauth" });
-    const after = gateway.requests.length;
-    const was = client.state.connection.connectedAt;
-    gateway.dropAll();
-    await until(
-      () =>
-        client.state.connection.status === "connected" &&
-        client.state.connection.connectedAt !== was,
-    );
+    // The connection stays up: no later reconnect is needed for the confirmation.
     await until(() => accounts().signIn?.result !== null);
     expect(accounts().signIn).toMatchObject({
       stage: "ended",
       result: { added: ["acme:travel"], landed: "shared", readFailed: false },
     });
-    const ordinary = gateway.requests.slice(after).map((each) => each.method);
-    expect(ordinary).toContain("models.authStatus");
-    expect(ordinary).toContain("models.list");
+    expect(during).toEqual([]);
+    expect(gateway.connects.length).toBe(connects + 1);
     client.stop();
   });
 
