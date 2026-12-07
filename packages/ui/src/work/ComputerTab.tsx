@@ -313,7 +313,9 @@ export function ComputerTab(props: ComputerTabProps) {
   // On the gateway's own computer, with a helper that serves this app: the bot's hands here.
   const thisMac = (computer?.thisMac.status ?? "unavailable") !== "unavailable";
   // The task's newest `computer` call was refused for want of a screen driver (#1780).
-  const refusal = screenControlRefusalOf(transcript);
+  // Hidden while This Mac has its own row here: those steps point to another app, and once This
+  // Mac is awake or working the transcript's earlier refusal is stale.
+  const refusal = thisMac ? null : screenControlRefusalOf(transcript);
   const refused = refusal !== null;
 
   return (
