@@ -35,7 +35,7 @@ import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { CodeBlock, copy } from "./ActionCard.tsx";
 import { CloseIcon, WarnIcon } from "./icons.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, RoundButton, Txt } from "./ui.tsx";
 
 /** What an ending acts in: the task, its bot's name, and the gateway the chat was opened on. */
 export type EndingEnv = { taskKey: string; bot: string; opened: GatewayStamp };
@@ -258,12 +258,12 @@ export function TurnError({
         <Txt testID="turn-error-title" weight="medium" style={{ flex: 1 }}>
           {row.title}
         </Txt>
-        <Pressable
+        <RoundButton
           ref={close}
           testID="turn-error-dismiss"
-          accessibilityRole="button"
-          accessibilityLabel={W.dismiss}
-          hitSlop={(TOUCH.taskRow - 28) / 2}
+          label={W.dismiss}
+          small
+          fill="button-fill"
           onPress={() => {
             fold(true);
             if (row.releases)
@@ -271,16 +271,9 @@ export function TurnError({
                 () => {},
               );
           }}
-          style={{
-            width: 28,
-            height: 28,
-            borderRadius: 14,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
         >
           <CloseIcon color={c["text-muted"]} size={14} />
-        </Pressable>
+        </RoundButton>
       </View>
       {row.reason !== "" && (
         <Txt testID="turn-error-reason" size={S["text-sm"]} color="text-muted">

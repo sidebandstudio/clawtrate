@@ -593,20 +593,20 @@ it("F-059: Task details needs both context counts of its own and follows later r
     const window = (128_000).toLocaleString();
     await report(KEY, 24, { totalTokens: 0 });
     expect(one(drawn, "task-context").children).toEqual([
-      `Context: ${(0).toLocaleString()} of ${window} tokens`,
+      `${(0).toLocaleString()} of ${window} tokens`,
     ]);
     await report(KEY, 25, { totalTokens: 1_234 });
     expect(one(drawn, "task-context").children).toEqual([
-      `Context: ${(1_234).toLocaleString()} of ${window} tokens`,
+      `${(1_234).toLocaleString()} of ${window} tokens`,
     ]);
     await report(KEY, 26, { totalTokens: 2_345, totalTokensFresh: false });
     expect(one(drawn, "task-context").children).toEqual([
-      `Context: about ${(2_345).toLocaleString()} of ${window} tokens`,
+      `about ${(2_345).toLocaleString()} of ${window} tokens`,
     ]);
     await act(async () => one(drawn, `task-${BACKUPS}`).props.onPress({ nativeEvent: {} }));
     await openDetails();
     expect(one(drawn, "task-context").children).toEqual([
-      `Context: ${(400).toLocaleString()} of ${(32_000).toLocaleString()} tokens`,
+      `${(400).toLocaleString()} of ${(32_000).toLocaleString()} tokens`,
     ]);
   } finally {
     await act(async () => client.stop());

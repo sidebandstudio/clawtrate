@@ -51,11 +51,27 @@ export function Txt({
   );
 }
 
+export function PageTitle(props: Parameters<typeof Txt>[0]) {
+  return (
+    <Txt
+      accessibilityRole="header"
+      size={22}
+      weight="strong"
+      maxFontSizeMultiplier={3}
+      minimumFontScale={0.5}
+      adjustsFontSizeToFit
+      numberOfLines={1}
+      {...props}
+    />
+  );
+}
+
 export function Choice({
   label,
   selected,
   disabled = false,
   unavailable = false,
+  selectedAccessory,
   onPress,
   testID,
 }: {
@@ -63,10 +79,12 @@ export function Choice({
   selected: boolean;
   disabled?: boolean;
   unavailable?: boolean;
+  selectedAccessory?: ReactNode;
   onPress: () => void;
   testID: string;
 }) {
   const { c } = useTheme();
+  const checkAtEnd = selectedAccessory !== undefined;
   return (
     <Pressable
       accessibilityRole="radio"
@@ -84,10 +102,13 @@ export function Choice({
         justifyContent: "center",
       })}
     >
-      <Txt color={unavailable ? "text-muted" : "text"}>
-        {selected ? "✓ " : ""}
-        {label}
-      </Txt>
+      <View style={checkAtEnd && { flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+        <Txt color={unavailable ? "text-muted" : "text"} style={checkAtEnd && { flex: 1 }}>
+          {selected && !checkAtEnd ? "✓ " : ""}
+          {label}
+        </Txt>
+        {selected && selectedAccessory}
+      </View>
       {unavailable && (
         <Txt size={S["text-sm"]} color="text-muted">
           Not available
@@ -110,6 +131,7 @@ export function Button({
   small = false,
   spoken = label,
   labelProps,
+  labelColor,
   hint,
   testID,
   style,
@@ -126,6 +148,7 @@ export function Button({
   /** The accessible name, when the label alone doesn't say what it acts on. */
   spoken?: string;
   labelProps?: Pick<TextProps, "numberOfLines" | "maxFontSizeMultiplier">;
+  labelColor?: ColorToken;
   hint?: string;
   testID?: string;
   style?: StyleProp<ViewStyle>;
@@ -142,9 +165,7 @@ export function Button({
     ? "text-faint"
     : variant === "primary"
       ? "text-inverse"
-      : variant === "quiet"
-        ? "text-muted"
-        : "text";
+      : (labelColor ?? (variant === "quiet" ? "text-muted" : "text"));
   return (
     <Pressable
       accessibilityRole="button"
@@ -188,6 +209,8 @@ export function RoundButton({
   testID,
   ref,
   expanded,
+  disabled = false,
+  small = false,
   fill = "bg-raised",
 }: {
   label: string;
@@ -196,22 +219,26 @@ export function RoundButton({
   testID?: string;
   ref?: Ref<ComponentRef<typeof Pressable>> | undefined;
   expanded?: boolean;
+  disabled?: boolean;
+  small?: boolean;
   fill?: "bg-raised" | "button-fill";
 }) {
   const { c, scheme } = useTheme();
+  const size = small ? 28 : TOUCH.roundButton;
   return (
     <Pressable
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={expanded === undefined ? undefined : { expanded }}
+      accessibilityState={{ disabled, ...(expanded !== undefined && { expanded }) }}
+      disabled={disabled}
       testID={testID}
       onPress={() => onPress()}
-      hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
+      hitSlop={(TOUCH.taskRow - size) / 2}
       style={({ pressed }) => ({
-        width: TOUCH.roundButton,
-        height: TOUCH.roundButton,
-        borderRadius: TOUCH.roundButton / 2,
+        width: size,
+        height: size,
+        borderRadius: size / 2,
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: pressed ? c["bg-selected"] : c[fill],

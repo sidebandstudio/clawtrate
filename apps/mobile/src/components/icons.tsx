@@ -22,6 +22,7 @@ export const BackIcon = (props: IconProps) => <Line d={ICON_PATHS.back} {...prop
 export const ChevronIcon = (props: IconProps) => <Line d={ICON_PATHS.chevron} {...props} />;
 export const CheckIcon = (props: IconProps) => <Line d={ICON_PATHS.check} {...props} />;
 export const CloseIcon = (props: IconProps) => <Line d={ICON_PATHS.close} {...props} />;
+export const CopyIcon = (props: IconProps) => <Line d="M6 6h7v7H6zM3 10V3h7" {...props} />;
 export const FileIcon = (props: IconProps) => <Line d={ICON_PATHS.file} {...props} />;
 export const FolderIcon = (props: IconProps) => <Line d={ICON_PATHS.folder} {...props} />;
 export const ArrowUpIcon = (props: IconProps) => <Line d={ICON_PATHS.arrowUp} {...props} />;
