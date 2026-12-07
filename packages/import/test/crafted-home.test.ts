@@ -5,7 +5,15 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { readOpenClawHome, type OpenClawHome } from "../src/index.ts";
 import { DatabaseSync } from "node:sqlite";
-import { DECOY, agentDatabase, makeStateDatabase, message, write, writeChat } from "./make-home.ts";
+import {
+  agentDatabase,
+  all,
+  DECOY,
+  makeStateDatabase,
+  message,
+  write,
+  writeChat,
+} from "./make-home.ts";
 
 /** A folder holding what a reader must not bring back: a name line, a skill and a memory file. */
 function decoyFolder(path: string): void {
@@ -26,7 +34,7 @@ function home(entries: object): string {
 
 const nothingFrom = async (result: OpenClawHome) => {
   const messages = await Promise.all(
-    result.bots.flatMap((bot) => bot.chats.map((chat) => Array.fromAsync(chat.messages()))),
+    result.bots.flatMap((bot) => bot.chats.map((chat) => all(chat.messages()))),
   );
   expect(JSON.stringify([result, messages])).not.toContain(DECOY);
 };

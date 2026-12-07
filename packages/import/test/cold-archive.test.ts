@@ -9,13 +9,14 @@ import { archiveEvents } from "../src/cold-archive.ts";
 import { readOpenClawHome, type OpenClawChat } from "../src/index.ts";
 import {
   agentDatabase,
+  all,
   archiveBytes,
   message,
   treeHash,
+  type Row,
   write,
   writeArchive,
   writeChat,
-  type Row,
 } from "./make-home.ts";
 
 const DB = "agents/main/agent/openclaw-agent.sqlite";
@@ -36,7 +37,7 @@ async function readChat(dir: string): Promise<{ chat: OpenClawChat; texts: strin
   const before = treeHash(dir);
   const chat = readOpenClawHome(dir).bots[0]?.chats[0];
   if (!chat) throw new Error("no chat");
-  const texts = (await Array.fromAsync(chat.messages())).map((each) => each.text);
+  const texts = (await all(chat.messages())).map((each) => each.text);
   expect(treeHash(dir)).toEqual(before);
   return { chat, texts };
 }
@@ -149,13 +150,16 @@ describe("an archive file that can't be trusted", () => {
     ],
   ];
 
-  it.each(faults)("is reported once with %s, and the rest still comes back", async (_, why, spoil) => {
-    const { dir, files } = homeWithArchive(longChat(6), 3);
-    const where = spoil(dir, files[0] as string);
-    const { chat, texts } = await readChat(dir);
-    expect(texts).toEqual(["line 4", "line 5", "line 6", "still here", "and here"]);
-    expect(chat.skipped).toEqual([
-      { what: "3 messages", where, why, left: "archivedMessages", count: 3 },
-    ]);
-  });
+  it.each(faults)(
+    "is reported once with %s, and the rest still comes back",
+    async (_, why, spoil) => {
+      const { dir, files } = homeWithArchive(longChat(6), 3);
+      const where = spoil(dir, files[0] as string);
+      const { chat, texts } = await readChat(dir);
+      expect(texts).toEqual(["line 4", "line 5", "line 6", "still here", "and here"]);
+      expect(chat.skipped).toEqual([
+        { what: "3 messages", where, why, left: "archivedMessages", count: 3 },
+      ]);
+    },
+  );
 });

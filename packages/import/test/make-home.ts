@@ -32,6 +32,13 @@ export function write(path: string, content: string | Uint8Array): void {
   writeFileSync(path, content);
 }
 
+/** Every item of `items`, read to the end. */
+export async function all<T>(items: AsyncIterable<T> | Iterable<T>): Promise<T[]> {
+  const out: T[] = [];
+  for await (const item of items) out.push(item);
+  return out;
+}
+
 /** Every entry under `dir` with its kind and, for a file, its bytes' hash; a link with its target. */
 export function treeHash(dir: string): string[] {
   const out: string[] = [];

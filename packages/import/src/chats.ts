@@ -121,7 +121,9 @@ function listChats(
   const windowsOf = db.prepare(
     "SELECT session_id FROM session_windows WHERE session_key = ? ORDER BY created_at, session_id",
   );
-  const coldIn = db.prepare(`SELECT 1 FROM transcript_events WHERE session_id = ? AND ${ARCHIVED} LIMIT 1`);
+  const coldIn = db.prepare(
+    `SELECT 1 FROM transcript_events WHERE session_id = ? AND ${ARCHIVED} LIMIT 1`,
+  );
   const coldMessages = db.prepare(
     `SELECT count(*) AS n FROM transcript_events
       WHERE session_id = ? AND ${ARCHIVED} AND seq BETWEEN ? AND ?
@@ -314,13 +316,14 @@ function coldBodies(
     failed.add(part.name);
     const count = pass.seqs.filter(
       (seq, index) =>
-        pass.archived[index] && pass.isMessage[index] && seq >= part.firstSeq && seq <= part.lastSeq,
+        pass.archived[index] &&
+        pass.isMessage[index] &&
+        seq >= part.firstSeq &&
+        seq <= part.lastSeq,
     ).length;
     reading.skipped.push({
       what: messages(count),
-      where: archive.embedded
-        ? `${root}/${rel} (${reading.key})`
-        : join(root, partRel(rel, part)),
+      where: archive.embedded ? `${root}/${rel} (${reading.key})` : join(root, partRel(rel, part)),
       why,
       left: "archivedMessages",
       count,

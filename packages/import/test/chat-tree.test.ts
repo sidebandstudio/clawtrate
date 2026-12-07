@@ -4,7 +4,15 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { readOpenClawHome, type OpenClawChat } from "../src/index.ts";
-import { agentDatabase, message, write, writeChat, writeEvents, type Row } from "./make-home.ts";
+import {
+  agentDatabase,
+  all,
+  message,
+  type Row,
+  write,
+  writeChat,
+  writeEvents,
+} from "./make-home.ts";
 
 const DB = "agents/main/agent/openclaw-agent.sqlite";
 
@@ -24,8 +32,7 @@ const onlyChat = (dir: string): OpenClawChat => {
   return chat;
 };
 
-const texts = async (chat: OpenClawChat) =>
-  (await Array.fromAsync(chat.messages())).map((each) => each.text);
+const texts = async (chat: OpenClawChat) => (await all(chat.messages())).map((each) => each.text);
 
 describe("a chat as OpenClaw shows it", () => {
   it("replaces rewritten messages by their copies and leaves the originals out", async () => {

@@ -40,7 +40,13 @@ export function readFileChats(
   if (!isDir(folder)) {
     const why = "why" in folder ? folder.why : WHY.notFile;
     if (why !== WHY.missing)
-      skipped.push({ what: "chats", where: join(root, dir), why, left: "unreadableStores", count: 1 });
+      skipped.push({
+        what: "chats",
+        where: join(root, dir),
+        why,
+        left: "unreadableStores",
+        count: 1,
+      });
     return [];
   }
   const chats: OpenClawChat[] = [];
@@ -49,7 +55,13 @@ export function readFileChats(
   const index = readIndex(root, `${dir}/sessions.json`);
   if ("why" in index) {
     if (index.why !== WHY.missing)
-      skipped.push({ what: "chats", where: indexPath, why: index.why, left: "unreadableStores", count: 1 });
+      skipped.push({
+        what: "chats",
+        where: indexPath,
+        why: index.why,
+        left: "unreadableStores",
+        count: 1,
+      });
   } else {
     for (const [key, value] of Object.entries(index.entries)) {
       const entry = record(value);
@@ -174,7 +186,8 @@ async function* readFileMessages(reading: Reading): AsyncGenerator<OpenClawMessa
   const isMessage: boolean[] = [];
   try {
     for await (const [line, event] of events(root, rel)) {
-      if (!event) skipped.push({ what: "message", where: `${where} #${line}`, why: WHY.unreadable });
+      if (!event)
+        skipped.push({ what: "message", where: `${where} #${line}`, why: WHY.unreadable });
       lineOf.push(line);
       records.push(event ? treeRecordOf(event) : {});
       isMessage.push(event?.type === "message");
@@ -192,7 +205,8 @@ async function* readFileMessages(reading: Reading): AsyncGenerator<OpenClawMessa
       for (const line of wanted) {
         const event = found.get(line);
         const message =
-          event && toMessage(event, { ...reading.owner, session: reading.key, seq: line }, reading.at);
+          event &&
+          toMessage(event, { ...reading.owner, session: reading.key, seq: line }, reading.at);
         if (message) yield message;
       }
     }

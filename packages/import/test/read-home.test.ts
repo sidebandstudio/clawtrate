@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { findOpenClawHomes, readOpenClawHome, type OpenClawHome } from "../src/index.ts";
 import {
+  all,
   DECOY,
   makeAgentDatabase,
   makeHome,
@@ -118,7 +119,7 @@ describe("reading an OpenClaw home", () => {
       startedAt: 1,
       updatedAt: 5,
     });
-    const messages = await Array.fromAsync(plans?.messages() ?? []);
+    const messages = await all(plans?.messages() ?? []);
     expect(messages.map(({ source, role, text }) => [source.seq, role, text])).toEqual([
       [2, "user", "What's on today?"],
       [3, "assistant", "Two meetings."],
@@ -138,7 +139,7 @@ describe("reading an OpenClaw home", () => {
     expect(messages[3]?.skipped).toEqual([{ what: "picture", count: 1 }]);
 
     expect(telegram).toMatchObject({ key: "agent:main:telegram:direct:42", title: "Telegram" });
-    const later = (await Array.fromAsync(telegram?.messages() ?? [])).map(({ source, text }) => [
+    const later = (await all(telegram?.messages() ?? [])).map(({ source, text }) => [
       source.session,
       source.seq,
       text,
@@ -157,7 +158,7 @@ describe("reading an OpenClaw home", () => {
     const before = treeHash(made.root);
     const home = readOpenClawHome(made.dir);
     const messages = await Promise.all(
-      home.bots.flatMap((bot) => bot.chats.map((chat) => Array.fromAsync(chat.messages()))),
+      home.bots.flatMap((bot) => bot.chats.map((chat) => all(chat.messages()))),
     );
     expect(JSON.stringify([home, messages])).not.toContain(DECOY);
     expect(why(home, "workspace/secret.md")).toEqual(["a link"]);

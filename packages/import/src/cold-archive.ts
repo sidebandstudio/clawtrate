@@ -105,7 +105,8 @@ export function partRel(databaseRel: string, part: ArchivePart): string {
   return join(sessions, "cold", part.name);
 }
 
-const named = (part: ArchivePart) => NAME.test(part.name) && part.name === `${part.sha256}.jsonl.zst`;
+const named = (part: ArchivePart) =>
+  NAME.test(part.name) && part.name === `${part.sha256}.jsonl.zst`;
 
 /**
  * A part opened for reading once its name is its hash and its bytes are that hash and size: the
@@ -143,7 +144,7 @@ export function openPart(
 function hashOf(fd: number): string {
   const hash = createHash("sha256");
   const block = Buffer.alloc(BLOCK);
-  for (let position = 0; ; ) {
+  for (let position = 0; ;) {
     const read = readSync(fd, block, 0, BLOCK, position);
     if (read === 0) return hash.digest("hex");
     hash.update(block.subarray(0, read));
@@ -174,7 +175,11 @@ export async function* archiveEvents(
         continue;
       }
       const row = record.row as Record<string, unknown> | undefined;
-      if (record.kind === "event" && typeof row?.seq === "number" && typeof row.event_json === "string")
+      if (
+        record.kind === "event" &&
+        typeof row?.seq === "number" &&
+        typeof row.event_json === "string"
+      )
         yield [row.seq, row.event_json];
     }
   } finally {
