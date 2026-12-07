@@ -13,6 +13,12 @@ import type {
 } from "./task-model.ts";
 import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
 import { utf8Length } from "./encoding.ts";
+import {
+  skillSlugProblem,
+  type SkillLibraryActivateResult,
+  type SkillLibraryList,
+  type SkillLibrarySaveResult,
+} from "./skills-library.ts";
 import { MAX_MEMORY_BYTES, type MemoryDocument, type MemoryList } from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
 import type { BotVoiceAnswer } from "./voice.ts";
@@ -37,9 +43,11 @@ import type {
   ClaudeCodeMade,
   ClaudeCodeMove,
   ClaudeCodeSetUpState,
+  ClaudeCodeShown,
   ClaudeCodeSignInEnd,
   ClaudeCodeUndo,
 } from "./claude-code.ts";
+import { shownOf } from "./claude-code.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 import {
@@ -291,6 +299,22 @@ export type BridgeCommand =
    * (OpenClaw 2026.11.10, admin): the bot and the review a skill note's mark names.
    */
   | { type: "undoSkillChange"; agentId: string; reviewId: string; stamp: GatewayStamp }
+  /** The gateway's skill library (`skills.library.list`, `operator.read`). */
+  | { type: "listSkillLibrary" }
+  /**
+   * Import a local SKILL.md into the gateway skill library (`skills.library.save`,
+   * `operator.write`). The file travels via `attach` first and is named by `attachmentId`.
+   */
+  | { type: "importLibrarySkill"; slug: string; attachmentId: string; stamp: GatewayStamp }
+  /** Refresh, attach or detach library skills for an open task (`skills.library.activate`). */
+  | {
+      type: "activateSkillLibrary";
+      key: string;
+      action: "attach" | "detach" | "refresh";
+      skillId?: string;
+      revision?: string;
+      stamp: GatewayStamp;
+    }
   /** "Show external channel chats": list chats from Discord, Telegram and other channels, or not. */
   | { type: "setShowChannelChats"; on: boolean }
   /** "Show sessions from other tools": list sessions an API client, a routine or a plugin opened, or not. */
@@ -520,9 +544,12 @@ export type BridgeCommand =
    * Answered only by the desktop host, for a gateway proven to be on its own Mac, connected now;
    * every other host refuses it.
    */
-  | { type: "useClaudeCode"; botId: string; stamp: GatewayStamp }
-  /** Undo of that move, by the id the host gave it: the host keeps what the move changed. */
-  | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp }
+  | { type: "useClaudeCode"; botId: string; stamp: GatewayStamp; shown: ClaudeCodeShown }
+  /**
+   * Undo of that move, by the id the host gave it: the host keeps what the move changed. With the
+   * mode and the connection its result card showed (F-681): the host refuses it when either changed.
+   */
+  | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp; shown: ClaudeCodeShown }
   /**
    * The moves of this host's making that stand on the gateway `stamp` names, the latest for each
    * bot: the page draws Undo from this answer alone. None from every other host.
@@ -538,6 +565,7 @@ export type BridgeCommand =
       avatar: string | null;
       job?: string;
       stamp: GatewayStamp;
+      shown: ClaudeCodeShown;
     }
   /**
    * Sign in to Claude Code on the gateway's Mac: the host starts Claude Code's own sign-in, the
@@ -1078,6 +1106,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotVoice: BotVoiceAnswer;
   readBotGuides: BotGuidesAnswer;
   undoSkillChange: { undone: boolean };
+  listSkillLibrary: SkillLibraryList;
+  importLibrarySkill: SkillLibrarySaveResult;
+  activateSkillLibrary: SkillLibraryActivateResult;
   setShowChannelChats: void;
   setShowOtherToolSessions: void;
   setShowGatewayBot: void;
@@ -1879,6 +1910,13 @@ function readStampOf(value: unknown): ReadStamp {
   };
 }
 
+/** What a press of the plan's card showed (F-681): its mode and its connection, else a throw. */
+function claudeCodeShownOf(value: unknown): ClaudeCodeShown {
+  const shown = shownOf(value);
+  if (!shown) throw new Error("invalid shown");
+  return shown;
+}
+
 /** Where a screen was read (`GatewayStamp`): the gateway's identity, or null, and the host's target. */
 function gatewayStampOf(value: unknown): GatewayStamp {
   const stamp = record(value, "gateway stamp");
@@ -2128,12 +2166,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "useClaudeCode",
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
+        shown: claudeCodeShownOf(command.shown),
       };
     case "undoClaudeCode":
       return {
         type: "undoClaudeCode",
         id: id(command.id, "move"),
         stamp: gatewayStampOf(command.stamp),
+        shown: claudeCodeShownOf(command.shown),
       };
     case "claudeCodeMoves":
       return { type: "claudeCodeMoves", stamp: gatewayStampOf(command.stamp) };
@@ -2147,6 +2187,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "createClaudeCodeBot":
       return {
         type: "createClaudeCodeBot",
+        shown: claudeCodeShownOf(command.shown),
         name: shortText(command.name, 128, "name"),
         avatar:
           command.avatar === null || command.avatar === undefined
@@ -2649,6 +2690,46 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         reviewId: command.reviewId,
         stamp: gatewayStampOf(command.stamp),
       };
+    case "listSkillLibrary":
+      return { type: "listSkillLibrary" };
+    case "importLibrarySkill": {
+      if (typeof command.slug !== "string" || skillSlugProblem(command.slug) !== null)
+        throw new Error("invalid skill slug");
+      return {
+        type: "importLibrarySkill",
+        slug: command.slug,
+        attachmentId: id(command.attachmentId, "attachment id"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "activateSkillLibrary": {
+      if (
+        command.action !== "attach" &&
+        command.action !== "detach" &&
+        command.action !== "refresh"
+      )
+        throw new Error("invalid skill library action");
+      const skillId = command.skillId;
+      if (
+        skillId !== undefined &&
+        (typeof skillId !== "string" || !/^[a-f0-9-]{36}$/.test(skillId))
+      )
+        throw new Error("invalid skill id");
+      const revision = command.revision;
+      if (
+        revision !== undefined &&
+        (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))
+      )
+        throw new Error("invalid skill revision");
+      return {
+        type: "activateSkillLibrary",
+        key: sessionKey(command.key),
+        action: command.action,
+        ...(skillId !== undefined ? { skillId } : {}),
+        ...(revision !== undefined ? { revision } : {}),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
     case "setBotVoice":
       if (typeof command.on !== "boolean") throw new Error("invalid voice setting");
       return {
@@ -3542,6 +3623,21 @@ class ViewerSession implements BridgeSession {
     return { ...list, models };
   }
 
+  /** A skill library list this view can receive: entries past the frame cap are omitted and `truncated` is set. */
+  private fitSkillLibrary(list: SkillLibraryList): SkillLibraryList {
+    const max = this.policy.maxResultChars;
+    if (max === undefined || JSON.stringify(list).length <= max) return list;
+    let lo = 0;
+    let hi = list.entries.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      const candidate = { ...list, entries: list.entries.slice(0, mid), truncated: true };
+      if (JSON.stringify(candidate).length <= max) lo = mid;
+      else hi = mid - 1;
+    }
+    return { ...list, entries: list.entries.slice(0, lo), truncated: true };
+  }
+
   /** Export's read as this view can receive it: a file past the bound is offered unshown. */
   private exportResult(read: BotExportRead): BotExportRead {
     const max = this.policy.maxResultChars;
@@ -4000,6 +4096,24 @@ class ViewerSession implements BridgeSession {
         return client.readBotVoice();
       case "readBotGuides":
         return client.readBotGuides();
+      case "listSkillLibrary":
+        return this.fitSkillLibrary(await client.listSkillLibrary());
+      case "importLibrarySkill": {
+        if (!policy.attachments) throw new Error("This host does not take files.");
+        // Consume the uploaded bytes immediately so failed or conflicted imports leave nothing held.
+        const taken = policy.attachments.take([command.attachmentId]);
+        const bytes = fromBase64(taken.attachments[0]!.content);
+        if (!bytes) throw new Error("The uploaded file could not be decoded.");
+        return client.importLibrarySkill(command.slug, bytes, command.stamp, owner);
+      }
+      case "activateSkillLibrary": {
+        const key = this.mine(command.key);
+        return client.activateSkillLibrary(key, command.action, command.stamp, {
+          ...(command.skillId ? { skillId: command.skillId } : {}),
+          ...(command.revision ? { revision: command.revision } : {}),
+          owner: this.open.get(key) ?? owner,
+        });
+      }
       case "setBotVoice":
         return client.setBotVoice(command.on, command.stamp, owner);
       case "setShowChannelChats":

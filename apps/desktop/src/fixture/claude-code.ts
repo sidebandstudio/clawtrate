@@ -8,15 +8,20 @@
 // its Undo answer as the desktop host does: the moves are kept here, and `claudeCodeMoves` says
 // which stand, the latest for each bot. Sign in waits, as the host's does, until the test ends it
 // (`endSignIn`: found turns the check to the plan) or the page cancels it; a press while one waits
-// joins it. Set up, where the check finds no Claude Code: `not-found` offers it, `nolock` doesn't
+// joins it. `elsewhere` (F-681): a gateway the host can't prove is on this Mac; nothing is checked,
+// and a move is made unchecked; `setElsewhere` gains or loses the proof. A move and its Undo are
+// refused, as the host refuses them, when the mode or the connection their card showed has
+// changed. Set up, where the check finds no Claude Code: `not-found` offers it, `nolock` doesn't
 // (no lock, today's words), `installing` finds one under way (another copy's), `unseen` an attempt
 // whose end no run saw (no Try again), `setupfailed` an end this run saw (Try again, its cause); a
 // press installs until the test ends it (`endSetUp`: found turns the check to signed out).
 
 import {
+  CONNECTION_CHANGED,
   gatewayStamp,
   sameStamp,
   type BridgeCommand,
+  type ClaudeCodeShown,
   type ClaudeCodeCheck,
   type ClaudeCodeMove,
   type ClaudeCodeSetUpState,
@@ -32,6 +37,7 @@ const STATUSES: ClaudeCodeStatus[] = [
   "signed-out",
   "not-found",
   "unknown",
+  "elsewhere",
   "unavailable",
 ];
 
@@ -39,12 +45,16 @@ const STATUSES: ClaudeCodeStatus[] = [
 export function claudeCodeFixture(param: string | null) {
   const moves: ClaudeCodeMove[] = [];
   const setUpParam = ["nolock", "installing", "unseen", "setupfailed"].includes(param ?? "");
+  /** `elsewhere-viadefault`: elsewhere, and after Undo the gateway's default still routes it. */
+  const viaDefault = param === "viadefault" || param === "elsewhere-viadefault";
   let status: ClaudeCodeStatus =
-    param === "pro"
-      ? "plan"
-      : setUpParam
-        ? "not-found"
-        : (STATUSES.find((each) => each === param) ?? (param ? "plan" : "unavailable"));
+    param === "elsewhere-viadefault"
+      ? "elsewhere"
+      : param === "pro"
+        ? "plan"
+        : setUpParam
+          ? "not-found"
+          : (STATUSES.find((each) => each === param) ?? (param ? "plan" : "unavailable"));
   let setUp: ClaudeCodeSetUpState =
     param === "nolock"
       ? { phase: "none", available: false }
@@ -83,6 +93,19 @@ export function claudeCodeFixture(param: string | null) {
     if (!sameStamp(stamp, gatewayStamp(state.connection)))
       throw new Error("This change was made for another gateway, so nothing was sent.");
   };
+  /** As the host holds a press and its Undo to what their card showed (F-681). */
+  const held = (state: ClawtrateState, shown: ClaudeCodeShown) => {
+    const mode = status === "elsewhere" ? "elsewhere" : "local";
+    if (shown.mode === "local" && mode !== "local")
+      throw new Error("This works in Clawtrate for Mac, for a gateway on the same Mac.");
+    if (shown.mode !== mode || shown.hello !== state.connection.hello)
+      throw new Error(CONNECTION_CHANGED);
+  };
+  /** The gateway proven on this Mac now (`false`: the host can't check), or not. */
+  const setElsewhere = (on: boolean) => {
+    status = on ? "elsewhere" : "plan";
+    plan = on ? null : "max";
+  };
   const answer = (command: BridgeCommand, state: ClawtrateState): unknown => {
     switch (command.type) {
       case "signInClaudeCode": {
@@ -117,13 +140,22 @@ export function claudeCodeFixture(param: string | null) {
       case "checkClaudeCode":
         return {
           status,
-          version: status === "unavailable" || status === "not-found" ? null : "2.1.120",
+          version: ["unavailable", "not-found", "elsewhere"].includes(status) ? null : "2.1.120",
           plan,
+          ...(status === "unavailable"
+            ? {}
+            : {
+                shown: {
+                  mode: status === "elsewhere" ? "elsewhere" : "local",
+                  hello: state.connection.hello,
+                },
+              }),
         } satisfies ClaudeCodeCheck;
       case "claudeCodeMoves":
         return sameStamp(command.stamp, gatewayStamp(state.connection)) ? [...moves] : [];
       case "useClaudeCode": {
         here(state, command.stamp);
+        held(state, command.shown);
         if (!state.connection.canAdmin)
           throw new Error("Changing a bot's settings needs admin access.");
         if (param === "moverefused")
@@ -135,6 +167,7 @@ export function claudeCodeFixture(param: string | null) {
           botId: command.botId,
           applied: param === "notapplied" ? "no" : param === "unread" ? "unknown" : "yes",
           plan,
+          onThisMac: command.shown.mode === "local",
         };
         const earlier = moves.findIndex((each) => each.botId === command.botId);
         if (earlier >= 0) moves.splice(earlier, 1);
@@ -143,11 +176,12 @@ export function claudeCodeFixture(param: string | null) {
       }
       case "undoClaudeCode": {
         here(state, command.stamp);
+        held(state, command.shown);
         const at = moves.findIndex((each) => each.id === command.id);
         if (at < 0)
           throw new Error("This change wasn't made here, so there's nothing of it to put back.");
         if (param === "undorefused") throw new Error("The gateway refused the change.");
-        const throughProgram = param === "viadefault";
+        const throughProgram = viaDefault;
         const undo: ClaudeCodeUndo =
           param === "changed"
             ? { kept: ["model"], restored: false, throughProgram }
@@ -161,6 +195,7 @@ export function claudeCodeFixture(param: string | null) {
   };
   return Object.assign(answer, {
     endSignIn,
+    setElsewhere,
     endSetUp,
     /** How many installs the host started. */
     setUps: () => setUpsStarted,

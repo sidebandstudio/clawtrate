@@ -89,7 +89,7 @@ import {
   type SelectionModel,
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
-import { updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
+import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
   ARCHIVED_WORDS,
@@ -137,8 +137,16 @@ export function presenceWords(
   }
 }
 
-/** The footer dot: the gateway's presence, never a single task's trouble. */
-function presenceDot(connection: ConnectionState, catchingUp: boolean): string {
+/**
+ * The footer dot: the gateway's presence, never a single task's trouble. OpenClaw updating or
+ * restarting as it should is `busy`: grey, with the pulse.
+ */
+function presenceDot(
+  connection: ConnectionState,
+  catchingUp: boolean,
+  updating: UpdatingHere | null,
+): string {
+  if (updating && ordinaryUpdate(updating)) return "busy";
   return connection.status === "connected" && catchingUp ? "connecting" : connection.status;
 }
 
@@ -576,7 +584,6 @@ function tidy(entries: MenuEntry[]): MenuEntry[] {
 export function Rail({
   id,
   pictures = false,
-  defaultWidth = null,
   bots,
   knownBotIds,
   tasksByBot,
@@ -620,8 +627,6 @@ export function Rail({
    * accessible name; no task is listed under a bot, and the buttons stack at the bottom.
    */
   pictures?: boolean;
-  /** Its default width, under which a bot's name has the room first (#792); null at phone width. */
-  defaultWidth?: number | null;
   bots: Bot[];
   /**
    * Every bot the gateway lists, those this device leaves out of `bots` included (the gateway's
@@ -721,7 +726,7 @@ export function Rail({
   const [announcement, setAnnouncement] = useState("");
   const listRef = useRef<HTMLUListElement>(null);
   const navRef = useRef<HTMLElement>(null);
-  useNamesFirst(navRef, defaultWidth);
+  useNamesFirst(navRef);
   // One observer for every presence in the list: only those in view move. Presences register
   // before the observer exists (their effects run first), so the set is observed when it starts.
   const watched = useRef(new Set<Element>());
@@ -770,7 +775,7 @@ export function Rail({
   // The name given on this device, or else the address (titlebar.md, section 4).
   const gateway = connection.gatewayName ?? address;
   const words = presenceWords(connection, catchingUp, updating);
-  const dot = presenceDot(connection, catchingUp);
+  const dot = presenceDot(connection, catchingUp, updating);
   const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;

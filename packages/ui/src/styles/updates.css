@@ -59,6 +59,11 @@
 .updates-section .b-note {
   margin-block: 12px;
 }
+.updates-plain-note {
+  margin: 0 0 12px;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
 .updates-section .b-note p {
   margin: 0;
 }

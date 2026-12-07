@@ -50,6 +50,19 @@ function longer(run: HeldRun, part: "held" | "released", ms: number): HeldRun {
 }
 
 describe("a run a check holds open", () => {
+  it("F-020: after the Disconnect tap, waits for the Settings top level's gateway state", () => {
+    const flow = f020.first.held["disconnect-during-run"]!;
+    const at = flow.findIndex((step) => JSON.stringify(step) === '{"tapOn":{"id":"disconnect"}}');
+    expect(at).toBeGreaterThanOrEqual(0);
+    // Only Gateway details draws `gateway-state-text`; the check stays on the top level (#1949).
+    expect(flow[at + 1]).toEqual({
+      extendedWaitUntil: {
+        visible: { id: "settings-gateway-state", text: "Disconnected" },
+        timeout: 30_000,
+      },
+    });
+  });
+
   it.each(HELD_RUNS.map((run) => [run.name, run] as const))(
     "%s: its --timeout covers its flows' limits while held and after release",
     (_, run) => {

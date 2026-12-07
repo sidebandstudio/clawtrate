@@ -1,6 +1,6 @@
 import { LIVE_UPDATES_NOT_STARTED, type ClawtrateState, type Transcript } from "@clawtrate/core";
 import { useEffect, useId, useState } from "react";
-import { updatingHere, updatingStripWords } from "./bots/update-words.ts";
+import { ordinaryUpdate, updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { gatewayTitle } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { taskInSync, type SyncPhase } from "./live-flags.ts";
@@ -58,7 +58,8 @@ export function useSyncPhase(state: ClawtrateState, taskKey: string | null): Syn
 }
 
 export type Strip = {
-  tone: "warn" | "danger" | "ok" | "off";
+  /** `busy`: OpenClaw updating or restarting as it should, grey with its pulse. */
+  tone: "warn" | "danger" | "ok" | "off" | "busy";
   /** The state. It keeps its place beside the action and shortens only after the explanation. */
   text: string;
   /** The state in fewer words, for the one-pane layout. */
@@ -96,7 +97,12 @@ export function stripFor(
       if (updating) {
         const words = updatingStripWords(updating);
         return {
-          tone: updating.stage === "away" || updating.stage === "not-back" ? "danger" : "warn",
+          tone:
+            updating.stage === "away" || updating.stage === "not-back"
+              ? "danger"
+              : ordinaryUpdate(updating)
+                ? "busy"
+                : "warn",
           text: words.text,
           short: words.short,
           more: words.more ?? "showing saved messages",
@@ -226,7 +232,7 @@ export function StatusStrip({
         {detail && (
           <button
             type="button"
-            className="strip-detail-toggle"
+            className="button strip-detail-toggle"
             aria-label="Gateway's message"
             aria-expanded={open}
             aria-controls={detailId}
@@ -237,7 +243,11 @@ export function StatusStrip({
           </button>
         )}
         {strip.action && (
-          <button type="button" onClick={strip.action === "reload" ? onReload : onRetry}>
+          <button
+            type="button"
+            className="button"
+            onClick={strip.action === "reload" ? onReload : onRetry}
+          >
             {strip.action === "retry"
               ? "Retry now"
               : strip.action === "reconnect"
