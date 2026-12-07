@@ -9,7 +9,7 @@ import { LONG_CODE, ROUTE_SCRIPT } from "../apps/desktop/src/fixture/bot-pages.t
 import {
   contextFor,
   expect,
-  hold,
+  holdFromStart,
   openFixture,
   OTTO_DISK,
   release,
@@ -79,9 +79,10 @@ for (const size of [WIDE, PHONE]) {
     });
 
     test("loading matches its baseline", async ({ page }) => {
+      // Held from the start: the task opens at its end, where the code's read goes out as it
+      // opens, before a hold made after the opening could catch it (#1716, #1991).
+      await holdFromStart(page);
       await open(page);
-      // Held before the page is on screen, so its read waits.
-      await hold(page);
       const first = page.getByTestId("handed-page").first();
       await first.scrollIntoViewIfNeeded();
       await expect(first).toHaveAttribute("data-state", "loading");

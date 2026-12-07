@@ -63,6 +63,20 @@ export const nothingBody = (bot: string) =>
 export const timesLine = (count: number) => `${count} times`;
 /** "Prepare it again" asked the gateway to prepare its desktop, and it couldn't. */
 export const prepareFailedLine = "Couldn't prepare the gateway's desktop.";
+/**
+ * A bot's `computer` call was refused because the screen driver can't run (#1780), and how
+ * OpenClaw 2026.10.6 says to turn screen control on, as steps on that Mac
+ * (docs/nodes/computer-use.md, Requirements and Authorization). Windows and Linux are experimental
+ * there and need commands, so they aren't told.
+ */
+export const noScreenControlLine = "This gateway can't control its computer's screen yet.";
+export const screenControlLead = "To turn it on, do this on the Mac the bot should use:";
+export const SCREEN_CONTROL_STEPS = [
+  "Install the OpenClaw app, open it and pair it with your gateway.",
+  "In the app, open Settings › This Mac › Capabilities and turn on Allow Computer Control.",
+  "Under This Mac › Permissions, allow Accessibility, Screen Recording and Event Posting.",
+  "Approve the app's pairing update on your gateway, and keep the Mac unlocked.",
+] as const;
 
 /**
  * A clause that tells the reader to do something: it addresses them ("You must…", "Please…")

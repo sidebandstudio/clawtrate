@@ -264,3 +264,31 @@ test.describe("Settings › Models in the fixture", () => {
       ).toHaveCount(0);
   });
 });
+
+test.describe("for every bot", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "1440")!,
+      "dark",
+    ),
+  );
+  test("For every bot is one card of three rows, each control at its right", async ({ page }) => {
+    await openFixture(page, ADMIN, "dark");
+    await models(page);
+    const card = page.locator(".b-models-every");
+    await expect(card).toHaveCount(1);
+    await expect(card.locator(".b-models-row-name")).toHaveText([
+      "Default model",
+      "If it can't answer",
+      "Thinking",
+    ]);
+    // The control sits at the row's right, beside its name.
+    const row = card.locator(".b-models-row").first();
+    const [name, control] = [
+      (await row.locator(".b-models-row-name").boundingBox())!,
+      (await row.locator("select").boundingBox())!,
+    ];
+    expect(control.x).toBeGreaterThan(name.x + name.width);
+    expect(Math.abs(control.y + control.height / 2 - (name.y + name.height / 2))).toBeLessThan(8);
+  });
+});

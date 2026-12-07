@@ -198,7 +198,6 @@ export function BudgetForm({
             <button
               type="button"
               className="button"
-              data-variant="quiet"
               data-size="sm"
               data-testid="budget-remove"
               disabled={saving}

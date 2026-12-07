@@ -7,7 +7,7 @@
     - heading "Provider limits About Provider limits" [level=4]:
       - text: Provider limits
       - button "About Provider limits"
-    - status: No limits reported, as of 5:38 PM.
+    - status "No limits reported, as of 5:38 PM.": No limits reported as of 5:38 PM
     - heading "Every bot · This week as of 5:39 PM" [level=4]
     - radiogroup "Period":
       - radio "Today"
