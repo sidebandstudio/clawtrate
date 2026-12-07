@@ -645,6 +645,7 @@ import {
   HELP_RECONNECT_MS,
   helpChecks,
   repairOutcome,
+  scrubHeld,
   type HelpOrigin,
   type HelpRead,
   type HelpRepair,
@@ -18357,9 +18358,7 @@ export class ClawtrateClient {
 
   /** Any text the gateway sent, with every credential this client holds taken out. */
   private scrub(text: string): string {
-    let out = text;
-    for (const secret of this.secrets()) out = out.split(secret).join("[credential]");
-    return out;
+    return scrubHeld(text, this.secrets(), "[credential]");
   }
 
   /** A connection patch with no credential in its error or pairing text. */

@@ -14,7 +14,6 @@ import {
   rmSync,
   statSync,
   writeFileSync,
-  writeSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { connect } from "node:net";
@@ -37,7 +36,6 @@ import { productionWorld } from "../../src/setup/world.ts";
 import { FULL_SCOPES } from "@clawtrate/core";
 import { localGatewayBuild } from "../../packaging/config.ts";
 import { provedRouteFor, type LocalConnect } from "../../src/setup/local-connect.ts";
-import { uninstallWithOneRetry } from "./uninstall-retry.ts";
 
 const hostedEnv = { ...process.env };
 if (!onHostedRunner(hostedEnv) || !hostedEnv.RUNNER_TEMP) {
@@ -163,7 +161,8 @@ const makeInstaller = () =>
   new Installer({
     place,
     pins: PINS,
-    run: (request, ask) => runner.run(request, ask),
+    run: (request, ask, lock, unwatched, keeperFirst) =>
+      runner.run(request, ask, lock, unwatched, keeperFirst),
     personsApp: false,
     env: hostedEnv,
     accountHome: home,
@@ -272,8 +271,6 @@ check(
   `local proof and automatic full pairing ended in ${setup.current.phase} (${setup.current.failure?.reason ?? "no proof refusal"})`,
 );
 await runtime.client.disconnect();
-runtime.client.stop();
-await runner.close(5_000);
 
 // 3. What was installed.
 const unpacked = mkdtempSync(join(scratch, "tarball-"));
@@ -436,7 +433,7 @@ check(
   `the listener on the install's port belongs to the service (listener ${listener}, service ${mainPid})`,
 );
 
-// 4. A person's own OpenClaw and service definition, then removal (§11; F-514 is later).
+// 4. A person's own OpenClaw and service definition, then removal (§11, F-514).
 mkdirSync(decoy, { mode: 0o700 });
 writeFileSync(join(decoy, "keep-me"), "the person's own\n");
 mkdirSync(join(sentinel, ".."), { recursive: true });
@@ -453,45 +450,35 @@ const trashEntries = () => {
   }
 };
 const trashBefore = trashEntries();
-// The uninstall runs against the running gateway, so it stops the service itself. If its own log
-// append races its removal of the profile's logs folder, it is run once more (uninstall-retry.ts).
-const { run: uninstall, retried } = uninstallWithOneRetry(
-  () => {
-    const run = spawnSync(
-      at.openclaw,
-      [
-        "--profile",
-        "clawtrate",
-        "uninstall",
-        "--service",
-        "--state",
-        "--workspace",
-        "--yes",
-        "--non-interactive",
-      ],
-      { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 180_000 },
-    );
-    // Each attempt's output goes to the job's log, as it did when inherited, never to the artifact.
-    writeSync(1, run.stdout ?? "");
-    writeSync(2, run.stderr ?? "");
-    return {
-      status: run.status,
-      signal: run.signal,
-      error: run.error,
-      stdout: run.stdout ?? "",
-      stderr: run.stderr ?? "",
-    };
-  },
-  place.stateDir,
-  "clawtrate",
-  say,
+// Clawtrate's own removal, as Settings starts it: ownership proved, OpenClaw's uninstall of the
+// profile's service against the running gateway, then the profile and program folders, which
+// Clawtrate deletes itself, and the record. Only the removal's fixed words go into the artifact.
+await setup.remove(false);
+const removal = setup.current.removal;
+say(`removal: ${JSON.stringify(removal)}`);
+check(confirmations === 2, "the host's own removal dialog was asked once");
+check(
+  removal?.phase === "done",
+  `Clawtrate's removal finished (${removal?.phase}: ${removal?.failure ?? removal?.refusal ?? "none"})`,
+);
+const reported = new Map<string, string>(
+  (removal?.report ?? []).map(({ item, state }) => [item, state]),
 );
 check(
-  uninstall.status === 0,
-  `openclaw --profile clawtrate uninstall exits 0 (${uninstall.status}${retried ? ", on its one retry" : ""})`,
+  ["service", "profile", "program", "record"].every((item) => reported.get(item) === "removed"),
+  "its report says the service, the profile, the program and the record were removed",
 );
-await rm(place.programDir, { recursive: true, force: true });
-await rm(place.recordFile, { force: true });
+check(
+  reported.get("service-file") === "trash",
+  "its report says the service's file was moved to the Trash",
+);
+const serviceLog = join(home, "Library/Logs/openclaw/gateway-clawtrate.log");
+check(
+  (reported.get("log") === "left") === existsSync(serviceLog),
+  `its report names the service's log file exactly when it is there (${existsSync(serviceLog)})`,
+);
+runtime.client.stop();
+await runner.close(5_000);
 await rm(unpacked, { recursive: true, force: true });
 await rm(deviceDir, { recursive: true, force: true });
 
