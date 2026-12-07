@@ -1,10 +1,6 @@
-/** A reply while it streams: its whole text so far. It is not stored; the whole message follows. */
-export interface LivePiece {
-  taskId: string;
-  turnId: string;
-  messageId: string;
-  text: string;
-}
+import type { LivePiece } from "../wire/frames.ts";
+
+export type { LivePiece };
 
 export type LiveListener = (piece: LivePiece) => void;
 

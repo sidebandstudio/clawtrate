@@ -6,6 +6,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { AGENTS } from "../bots/bot.ts";
 import { BOT_DECIDERS } from "../bots/record.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
+import type { ImportProgress, ShellImport } from "../wire/frames.ts";
+
+export type { ImportProgress, ShellImport };
 
 export const PRODUCTS = ["openclaw", "hermes"] as const;
 export type Product = (typeof PRODUCTS)[number];
@@ -29,13 +32,6 @@ export interface ImportedBot {
   left: Counts;
 }
 
-export interface ImportProgress {
-  bots: { done: number; total: number };
-  chats: { done: number; total: number };
-  /** The number of messages in a chat is not known until it has been read through. */
-  messages: { done: number };
-}
-
 export interface ImportRow {
   id: string;
   home: string;
@@ -49,9 +45,6 @@ export interface ImportRow {
   progress: ImportProgress;
   bots: ImportedBot[];
 }
-
-/** What the shell carries of the running import. */
-export type ShellImport = ImportProgress & { id: string; product: Product };
 
 /** One thing a chat's page brings: a message, a tool call, or a call's result. */
 export type ChatEntry =

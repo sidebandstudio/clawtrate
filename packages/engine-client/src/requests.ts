@@ -1,0 +1,90 @@
+// The commands, reads and calls waiting for the engine's answer, each under its own id. The engine
+// decides a command id once, so one whose answer a drop cut off is sent again, once, under the same
+// id; a call writes outside the record, so it is never sent twice.
+import type { ClientFrame, Payload, ServerFrame } from "@clawtrate/engine/wire";
+import { NotAvailable, OutcomeUnknownError } from "./errors.ts";
+
+export const NOT_CONNECTED = "Not connected to the engine.";
+
+/** The engine refused a command, a read or a call, in its own words. */
+export class EngineRefusal extends Error {
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super(reason);
+    this.name = "EngineRefusal";
+    this.reason = reason;
+  }
+}
+
+/** A command the engine took: the sequence it reached and the ids it made, in order. */
+export type Committed = { sequence: number; made: string[] };
+
+type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
+
+interface Pending {
+  frame: Request;
+  /** How many times it went out. */
+  sends: number;
+  resolve(value: unknown): void;
+  reject(error: unknown): void;
+}
+
+export function createRequests(prefix: string) {
+  const pending = new Map<string, Pending>();
+  let count = 0;
+
+  /** Every request `keep` does not take fails: one that went out may have taken effect. */
+  const fail = (keep: (entry: Pending) => boolean = () => false) => {
+    for (const [id, entry] of pending) {
+      if (keep(entry)) continue;
+      pending.delete(id);
+      entry.reject(entry.sends > 0 ? new OutcomeUnknownError() : new Error(NOT_CONNECTED));
+    }
+  };
+
+  return {
+    /** A new request; `send` gives it to the socket when one is ready, else it waits for one. */
+    add(
+      t: Request["t"],
+      kind: string,
+      payload: Payload,
+      send: ((frame: Request) => boolean) | null,
+    ) {
+      return new Promise<unknown>((resolve, reject) => {
+        if (send === null) return reject(new Error(NOT_CONNECTED));
+        const frame = { t, id: `${prefix}:${++count}`, kind, payload };
+        const entry: Pending = { frame, sends: 0, resolve, reject };
+        pending.set(frame.id, entry);
+        if (send(frame)) entry.sends = 1;
+      });
+    },
+    /** On a new connection: everything still waiting goes (again). */
+    resend(send: (frame: Request) => void) {
+      for (const entry of pending.values()) {
+        send(entry.frame);
+        entry.sends += 1;
+      }
+    },
+    /** After a drop: what went twice, or a call that went at all, will never be known. */
+    dropped: () => fail((entry) => entry.sends < (entry.frame.t === "call" ? 1 : 2)),
+    /** The connection ended for good. */
+    fail: () => fail(),
+    /** Another engine answers: nothing meant for the old one is sent, whether it went or not. */
+    forget() {
+      for (const entry of pending.values()) entry.reject(new OutcomeUnknownError());
+      pending.clear();
+    },
+    settle(frame: Extract<ServerFrame, { t: "result" | "answer" }>) {
+      const entry = pending.get(frame.id);
+      if (entry === undefined) return;
+      pending.delete(frame.id);
+      if (!frame.ok) {
+        const unknown = frame.reason === `unknown ${entry.frame.t}`;
+        return entry.reject(unknown ? new NotAvailable() : new EngineRefusal(frame.reason));
+      }
+      if (frame.t === "answer") return entry.resolve(frame.value);
+      entry.resolve({ sequence: frame.sequence, made: frame.made });
+    },
+  };
+}

@@ -1,0 +1,148 @@
+// The connection: catching up after a drop, a command sent again with its id, and refusals.
+import { describe, expect, it } from "vitest";
+import { OutcomeUnknownError, RETRY_FIRST_MS } from "../src/index.ts";
+import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
+
+const texts = (me: Peer, key: string) =>
+  me.client.state.transcripts[key]?.items.map((item) => [item.id, item.blocks[0]]) ?? [];
+
+describe("the connection to the engine", () => {
+  it("reconnects after a drop, catches up once, and a command cut off is sent again with its id", async () => {
+    const { address } = await engine([
+      [{ type: "say", pieces: ["One."] }],
+      [{ type: "say", pieces: ["Two."] }],
+      [{ type: "say", pieces: ["Three."] }],
+    ]);
+    const me = await peer(address);
+    const other = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "First", label: null });
+    await until(me.client, (state) => state.transcripts[key]?.items.length === 2);
+
+    // While this client is away, another sends to the task and its turn ends.
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    await connected(other.client);
+    await other.apply({ type: "openSession", key });
+    await other.apply({
+      type: "sendMessage",
+      key,
+      text: "Second",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await until(other.client, (state) => state.transcripts[key]?.items.length === 4);
+    me.clock.advance(RETRY_FIRST_MS);
+    await until(me.client, (state) => state.transcripts[key]?.items.length === 4);
+    expect(texts(me, key)).toEqual(texts(other, key));
+
+    // A message whose answer the drop cut off goes again under the same id, and lands once.
+    me.cut.after = (frame) => frame.kind === "message.send";
+    const sending = me.apply({
+      type: "sendMessage",
+      key,
+      text: "Third",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(2 * RETRY_FIRST_MS);
+    const { messageId } = await sending;
+    await until(me.client, (state) => state.transcripts[key]?.items.length === 6);
+    const ids = me.sockets
+      .slice(-2)
+      .map(({ sent }) => sent.find((frame) => frame.kind === "message.send")?.id);
+    expect(ids[0]).toBeDefined();
+    expect(ids[1]).toBe(ids[0]);
+    const thirds = me.client.state.transcripts[key]!.items.filter(
+      (item) => item.blocks[0]?.kind === "text" && item.blocks[0].text === "Third",
+    );
+    expect(thirds.map((item) => item.id)).toEqual([messageId]);
+  });
+
+  it("starts again from nothing on another engine at the same address, and sends it nothing meant for the old one", async () => {
+    const old = await engine([[{ type: "say", pieces: ["Hi."] }]]);
+    const me = await peer(old.address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+
+    await old.close();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    const sending = me.apply({
+      type: "sendMessage",
+      key,
+      text: "Still?",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const fresh = await engine([], { port: old.port });
+    me.clock.advance(RETRY_FIRST_MS);
+    await expect(sending).rejects.toBeInstanceOf(OutcomeUnknownError);
+    const gone = await until(
+      me.client,
+      (state) => state.transcripts[key]?.status === "error" && state.transcripts[key],
+    );
+    expect(gone.items).toEqual([]);
+    expect(me.client.state.connection.gatewayId).toBe(fresh.engineId);
+    expect(me.client.state.bots).toEqual([]);
+    expect(me.sockets.at(-1)!.sent.some((frame) => frame.t === "command")).toBe(false);
+  });
+
+  it("keeps what it holds when the same engine starts again, and sends what waited by its id", async () => {
+    const first = await engine([
+      [{ type: "say", pieces: ["Hi."] }],
+      [{ type: "say", pieces: ["Again."] }],
+    ]);
+    const me = await peer(first.address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+    const held = await until(
+      me.client,
+      (state) => state.transcripts[key]?.runs[0]?.state === "completed" && state.transcripts[key],
+    );
+
+    await first.close();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    const sending = me.apply({
+      type: "sendMessage",
+      key,
+      text: "More",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await engine([[{ type: "say", pieces: ["Again."] }]], { home: first.home, port: first.port });
+    me.clock.advance(RETRY_FIRST_MS);
+    const { messageId } = await sending;
+    const now = await until(
+      me.client,
+      (state) =>
+        state.transcripts[key]?.items.some((item) => item.id === messageId) &&
+        state.transcripts[key],
+    );
+    expect(now.items.slice(0, held.items.length)).toEqual(held.items);
+    expect(me.client.state.connection.gatewayId).toBe(first.engineId);
+  });
+
+  it("ends a refused credential or protocol in the connection's error, and does not try again", async () => {
+    const { address } = await engine([]);
+    const wrongKey = await peer(address, { credential: "not-the-owners-secret-at-all-0123" });
+    const wrongProtocol = await peer(address, {
+      rewrite: (frame) => {
+        if (frame.t === "hello") frame.protocol = 99;
+      },
+    });
+    for (const [me, code] of [
+      [wrongKey, "AUTH_TOKEN_MISMATCH"],
+      [wrongProtocol, "PROTOCOL_MISMATCH"],
+    ] as const) {
+      const error = await until(me.client, (state) => state.connection.error);
+      expect(error.code).toBe(code);
+      expect(me.client.state.connection.status).toBe("error");
+      me.clock.advance(60_000);
+      await me.sockets[0]!.closed;
+      expect(me.sockets).toHaveLength(1);
+      expect(me.client.state.connection.status).toBe("error");
+    }
+  });
+});
