@@ -266,6 +266,7 @@ describe("bots in the record", () => {
       expect(JSON.parse(String(stored?.payload_json))).toEqual({
         botId: "notes",
         picture: { creature: "owl", colour: "teal" },
+        requestId: "p-2",
       });
       await e.settle("notes");
       for (const table of ["effects", "events", "receipts"]) {

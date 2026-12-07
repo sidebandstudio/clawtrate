@@ -48,7 +48,9 @@ export const MAX_TASKS_PER_TURN = 5;
 export function startCounted(context: ToolContext, payload: Payload): CommitResult["events"] {
   const started = context.startedThisTurn(runningTurn(context));
   if (started.count >= MAX_TASKS_PER_TURN) {
-    return refuse(`This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`);
+    return refuse(
+      `This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`,
+    );
   }
   const { botId, taskId } = context;
   const result = context.commit("task.start", { ...payload, startedBy: { botId, taskId } });
