@@ -659,7 +659,13 @@ import {
   type HelpRepair,
   type HelpState,
 } from "./diagnostics.ts";
-import type { AttemptFacts, BotFacts, HelpSubject } from "./diagnostics-bot.ts";
+import {
+  readDesktopFacts,
+  type AttemptFacts,
+  type BotFacts,
+  type DesktopFacts,
+  type HelpSubject,
+} from "./diagnostics-bot.ts";
 import {
   isLoopbackOnlyRefusal,
   phoneCodeOf,
@@ -3783,9 +3789,9 @@ export class ClawtrateClient {
       this.state.connection.status === "connected"
     )
       await this.refreshAccounts().catch(() => {});
-    const read = await this.helpRead();
+    const { read, desktop } = await this.helpReads();
     if (epoch !== this.helpEpoch || !this.state.help) return;
-    this.showHelpChecks(origin, read, null);
+    this.showHelpChecks(origin, read, null, desktop);
   }
 
   /** What the client holds of the bot Help was opened about: its accounts, run and routine. */
@@ -3847,9 +3853,9 @@ export class ClawtrateClient {
     const origin = shown.origin;
     const epoch = (this.helpEpoch += 1);
     if (this.settings?.suspended) {
-      const read = await this.helpRead();
+      const { read, desktop } = await this.helpReads();
       if (epoch === this.helpEpoch && this.state.help)
-        this.showHelpChecks(origin, read, "disconnected");
+        this.showHelpChecks(origin, read, "disconnected", desktop);
       return;
     }
     this.setHelp({ ...shown, status: "repairing", repair: null });
@@ -3869,8 +3875,10 @@ export class ClawtrateClient {
     } finally {
       this.helpReconnect = false;
     }
-    const read: HelpRead =
-      this.state.connection.target === origin.target ? await this.helpRead() : { kind: "not-sent" };
+    const { read, desktop } =
+      this.state.connection.target === origin.target
+        ? await this.helpReads()
+        : { read: { kind: "not-sent" } as const, desktop: null };
     if (epoch !== this.helpEpoch || !this.state.help) return;
     this.showHelpChecks(
       origin,
@@ -3881,6 +3889,7 @@ export class ClawtrateClient {
         read,
         setup: this.state.setup,
       }),
+      desktop,
     );
   }
 
@@ -3890,8 +3899,16 @@ export class ClawtrateClient {
     this.setHelp(null);
   }
 
-  /** Each check from what is known now and the read just made, published with `repair`. */
-  private showHelpChecks(origin: HelpOrigin, read: HelpRead, repair: HelpRepair | null): void {
+  /**
+   * Each check from what is known now and the reads just made, published with `repair`. `desktop`
+   * is what they found about screen control, null where Help isn't about a refusal of it.
+   */
+  private showHelpChecks(
+    origin: HelpOrigin,
+    read: HelpRead,
+    repair: HelpRepair | null,
+    desktop: DesktopFacts | null,
+  ): void {
     const subject = this.state.help?.subject ?? null;
     this.setHelp({
       status: "ready",
@@ -3902,7 +3919,16 @@ export class ClawtrateClient {
         read,
         setup: this.state.setup,
         secrets: this.secrets(),
-        ...(subject ? { bot: this.botFacts(subject) } : {}),
+        ...(subject?.desktop
+          ? {
+              desktop: {
+                ...(desktop ?? { nodes: null, own: null }),
+                ...(subject.desktop === "node" ? { fromNode: true } : {}),
+              },
+            }
+          : subject
+            ? { bot: this.botFacts(subject) }
+            : {}),
       }),
       repair,
       checkedAt: this.now(),
@@ -3912,6 +3938,33 @@ export class ClawtrateClient {
 
   private setHelp(help: HelpState | null): void {
     this.store.update((state) => ({ ...state, help }));
+  }
+
+  /**
+   * Help's reads: the gateway's identity, and, where Help is about a refused attempt at a
+   * computer's screen, the gateway's machines and its own desktop (`operator.read`), each answered
+   * within `HELP_READ_MS` or not known.
+   */
+  private async helpReads(): Promise<{ read: HelpRead; desktop: DesktopFacts | null }> {
+    const connected = this.state.connection.status === "connected" && this.protocol?.connected;
+    const within = (method: string, params: unknown) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      return Promise.race([
+        this.request(method, params),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("no answer")), HELP_READ_MS);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    };
+    const desktop =
+      this.state.help?.subject?.desktop && connected
+        ? Promise.allSettled([
+            within("node.list", {}),
+            within("computer.status", { probe: false }),
+          ]).then(([nodes, status]) => readDesktopFacts(nodes, status))
+        : null;
+    const [read, facts] = await Promise.all([this.helpRead(), desktop]);
+    return { read, desktop: facts };
   }
 
   /**

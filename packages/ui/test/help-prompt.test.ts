@@ -258,4 +258,19 @@ describe("F-677: the AI troubleshooting prompt", () => {
     expect(systemName({ platform: "Linux x86_64" })).toBe("Linux");
     expect(systemName({ platform: "something else" })).toBeNull();
   });
+
+  it("F-690: a refused computer action is described in fixed words, not as a message that couldn't run", () => {
+    for (const desktop of [true, "node"] as const) {
+      const prompt = helpPrompt(
+        facts({
+          help: { ...helpFor(down, initialSetupState), subject: { botId: "otto", desktop } },
+        }),
+      );
+      expect(prompt).toContain(
+        "- Get help was opened from one bot's computer action the gateway refused. The bot isn't named here.",
+      );
+      expect(prompt).not.toContain("message the gateway couldn't run");
+      expect(prompt).not.toContain("otto");
+    }
+  });
 });

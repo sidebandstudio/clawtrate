@@ -8,6 +8,7 @@
 
 import { parseModelRef, type AccountsState, type BotBinding } from "./accounts.ts";
 import { gatewayWords, type HelpCheck, type HelpFix } from "./diagnostics.ts";
+import { asRecord } from "./mapping.ts";
 import type { NotRunKind } from "./not-run.ts";
 import type { FailureReason } from "./runs.ts";
 
@@ -18,6 +19,12 @@ export type HelpSubject = {
   run?: { key: string; runId: string };
   /** A routine whose run failed, by its id. */
   routine?: string;
+  /**
+   * A refused attempt at a computer's screen: Help checks for screen control instead of the
+   * bot's account, sign-in and model, which the refusal says nothing about. `"node"` when the
+   * refusal arrived wrapped from a connected machine, so `node.list` alone can't say yes.
+   */
+  desktop?: true | "node";
 };
 
 /** The failed run as the client holds it, in facts the checks read. */
@@ -460,6 +467,94 @@ export function routineCheck(routine: RoutineFacts, secrets: readonly string[] =
     source,
     reason === "auth" ? "connect" : null,
     words,
+  );
+}
+
+/**
+ * What the gateway says about seeing and controlling a computer's screen (#1780), each part null
+ * when its read failed. As OpenClaw 2026.10.6's `computer` tool chooses (`computer-tool` in its
+ * dist): `node.list`'s machines that list both `computer.act` and `screen.snapshot`, connected now
+ * or only paired, and the gateway's own provider, `computer.status {probe: false}`.
+ */
+export type DesktopFacts = {
+  nodes: { connected: number; away: number } | null;
+  own: { configured: boolean; available: boolean; error: string | null } | null;
+  /** True when Help was opened from a machine's wrapped refusal, so `node.list` alone can't say yes. */
+  fromNode?: boolean;
+};
+
+/** `node.list` and `computer.status` as they settled, read into `DesktopFacts`. */
+export function readDesktopFacts(
+  nodes: PromiseSettledResult<unknown>,
+  status: PromiseSettledResult<unknown>,
+): DesktopFacts {
+  const rows = nodes.status === "fulfilled" ? asRecord(nodes.value)?.nodes : undefined;
+  const able = Array.isArray(rows)
+    ? rows.map(asRecord).filter((row) => {
+        const commands = Array.isArray(row?.commands) ? row.commands : [];
+        return commands.includes("computer.act") && commands.includes("screen.snapshot");
+      })
+    : null;
+  const own = status.status === "fulfilled" ? asRecord(status.value) : null;
+  return {
+    nodes: able && {
+      connected: able.filter((row) => row?.connected === true).length,
+      away: able.filter((row) => row?.connected !== true && row?.paired === true).length,
+    },
+    own: own && {
+      configured: own.configured === true,
+      available: own.available === true,
+      error: typeof own.error === "string" && own.error ? own.error : null,
+    },
+  };
+}
+
+/** Check 17: whether the gateway has something that can see and control a computer's screen. */
+export function desktopCheck(facts: DesktopFacts, secrets: readonly string[] = []): HelpCheck {
+  const source =
+    "Your gateway's list of machines and the state of its own desktop, read when you opened Help or checked again.";
+  const said = (outcome: HelpCheck["outcome"], line: string, reason: string, words?: string) =>
+    check("desktop", outcome, line, reason, source, null, words ?? null);
+  const yes = "Your gateway has something that can see and control a computer's screen.";
+  const no = "Your gateway has nothing that can see and control a computer's screen.";
+  const unknown =
+    "Clawtrate couldn't tell whether your gateway can see and control a computer's screen.";
+  const steps = "The Computer tab says how to turn it on.";
+  const own = facts.own;
+  if (own?.available) return said("ok", yes, "The gateway's own desktop is set up and running.");
+  if (own?.configured && own.error)
+    return said(
+      "problem",
+      no,
+      `The gateway has a desktop of its own set up, but it couldn't start it. ${steps}`,
+      gatewayWords(own.error, secrets) ?? undefined,
+    );
+  if (own?.configured)
+    return said(
+      "unknown",
+      unknown,
+      "The gateway has a desktop of its own set up, but it isn't running now, and only a bot's next use starts it.",
+    );
+  if (facts.nodes === null || own === null)
+    return said(
+      "unknown",
+      unknown,
+      "The gateway didn't answer one of the two reads that would tell.",
+    );
+  if (facts.nodes.connected > 0)
+    return facts.fromNode
+      ? said(
+          "unknown",
+          unknown,
+          `A machine connected to your gateway lists screen control, but a machine just refused the call because its screen driver couldn't run. ${steps}`,
+        )
+      : said("ok", yes, "A machine connected to your gateway offers screen control.");
+  return said(
+    "problem",
+    no,
+    facts.nodes.away > 0
+      ? `A machine that offers screen control is paired with your gateway, but isn't connected now. ${steps}`
+      : `No machine connected to your gateway offers screen control, and the gateway has no desktop of its own set up. ${steps}`,
   );
 }
 

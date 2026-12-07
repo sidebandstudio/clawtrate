@@ -1,8 +1,23 @@
 // What the Computer tab leaves out without the computer plugin, and what its gateway-desktop line
 // says (#1243). A gateway with the plugin keeps every row as before.
 
-import { computerWords, newRun, type ComputerPane, type Step } from "@clawtrate/core";
-import { nativeScreen } from "../src/work/ComputerTab.tsx";
+import {
+  computerWords,
+  initialComputerState,
+  initialState,
+  newRun,
+  type Bot,
+  type ClawtrateBridge,
+  type ComputerPane,
+  type Step,
+  type ThisMacStatus,
+  type Transcript,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { HelpProvider } from "../src/GetHelp.tsx";
+import { ComputerTab, nativeScreen } from "../src/work/ComputerTab.tsx";
 import { describe, expect, it } from "vitest";
 import {
   afterRead,
@@ -169,5 +184,107 @@ describe("the gateway's own route, without the plugin (#28)", () => {
     expect(nativeScreen({ native: true }, pane({ route: "plugin", tabs: [tab] }), true)).toBe(
       false,
     );
+  });
+});
+
+describe("F-690: ComputerTab hides NoScreenControl when This Mac is present", () => {
+  const bot: Bot = {
+    id: "otto",
+    name: "Otto",
+    emoji: null,
+    avatarUrl: null,
+    theme: null,
+    model: null,
+    isDefault: true,
+  };
+  const refusedText = JSON.stringify({
+    status: "error",
+    tool: "computer",
+    error: "COMPUTER_DRIVER_UNAVAILABLE: the Gateway desktop provider is unavailable",
+  });
+  const refusedStep: Step = {
+    id: "tool:c1",
+    kind: "tool",
+    title: "Computer",
+    toolName: "computer",
+    toolCallId: "c1",
+    status: "failed",
+    startedAt: 1_000,
+    endedAt: 2_000,
+    argsText: null,
+    output: null,
+    result: { text: refusedText, totalChars: refusedText.length },
+    error: null,
+    approvalId: null,
+    failureKind: null,
+    truncated: false,
+    replaceable: false,
+    correction: 0,
+    continuation: null,
+    raw: null,
+    rawSize: null,
+    args: { action: "screenshot" },
+    details: {
+      status: "error",
+      tool: "computer",
+      error: "COMPUTER_DRIVER_UNAVAILABLE: the Gateway desktop provider is unavailable",
+    },
+  };
+  const transcript: Transcript = {
+    key: "agent:otto:main",
+    questions: [],
+    runs: [
+      {
+        ...newRun("r1", { state: "completed", origin: "history", bound: true }, 1_000),
+        steps: [refusedStep],
+      },
+    ],
+  } as unknown as Transcript;
+
+  function renderTab(thisMacStatus: ThisMacStatus): string {
+    const computer = {
+      ...initialComputerState,
+      thisMac: { status: thisMacStatus, bot: thisMacStatus === "working" ? "Otto" : null },
+    };
+    const state = { ...initialState, computer };
+    const bridge = {
+      info: { kind: "desktop", version: "test", devGateway: null },
+      getState: () => state,
+      subscribe: () => () => {},
+      send: async () => {},
+      invoke: async () => undefined,
+    } as unknown as ClawtrateBridge;
+    return renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(HelpProvider, {
+          open: () => {},
+          children: createElement(ComputerTab, {
+            bridge,
+            bot,
+            taskKey: "agent:otto:main",
+            transcript,
+            computer,
+            connection: { ...initialState.connection, status: "connected" },
+            working: false,
+            interactive: true,
+            visible: true,
+            announce: () => {},
+            onShowInChat: () => {},
+            onShowQuestion: () => {},
+            onRequestAccess: null,
+          }),
+        }),
+      }),
+    );
+  }
+
+  it("F-690: shows the no-screen-control guidance when This Mac is unavailable, and hides it when This Mac is shown", () => {
+    expect(renderTab("unavailable")).toContain('data-testid="computer-no-screen"');
+    for (const status of ["off", "awake", "working"] as const) {
+      const html = renderTab(status);
+      expect(html, status).not.toContain('data-testid="computer-no-screen"');
+      expect(html, status).not.toContain("can&#x27;t control its computer&#x27;s screen yet");
+    }
   });
 });
