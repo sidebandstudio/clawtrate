@@ -171,11 +171,20 @@ describe("a new main conversation", () => {
 
     peer.send({ t: "command", id: "both-1", kind: "task.main.new", payload: { botId: "bot-1" } });
     peer.send({ t: "command", id: "both-2", kind: "task.main.new", payload: { botId: "bot-1" } });
+    // A result comes at once and the shell that shows it a moment later: read on until the shell
+    // has reached the later result's sequence.
     const frames: Frame[] = [];
-    while (frames.filter((frame) => frame.t === "result").length < 2)
-      frames.push(await peer.next());
-    for (const frame of frames.filter((each) => each.t === "shell")) {
-      expect(mains(frame.tasks as ShellTask[], "bot-1")).toHaveLength(1);
+    const results = (): Frame[] => frames.filter((frame) => frame.t === "result");
+    const shells = (): Frame[] => frames.filter((frame) => frame.t === "shell");
+    const reached = (): boolean => {
+      const last = Math.max(...results().map((result) => Number(result.sequence)));
+      return results().length === 2 && shells().some((shell) => Number(shell.sequence) >= last);
+    };
+    while (!reached()) frames.push(await peer.next());
+    for (const result of results()) expect(result).toMatchObject({ ok: true, committed: true });
+    expect(shells().length).toBeGreaterThan(0);
+    for (const shell of shells()) {
+      expect(mains(shell.tasks as ShellTask[], "bot-1")).toHaveLength(1);
     }
     expect(record.shell().tasks).toHaveLength(5);
     mainOf(record, "bot-1");
