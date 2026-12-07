@@ -1,23 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
+import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { queueTurn, refreshTask, TURN_PROJECTORS, turnView } from "./turns/state.ts";
-import type { Message, Projector, StateView, StoredEvent, Task } from "./types.ts";
+import type { Message, Projector, StateView, StoredEvent } from "./types.ts";
 
 type Row = Record<string, unknown>;
 
-const toTask = (row: Row): Task => ({
-  id: String(row.id),
-  botId: String(row.bot_id),
-  title: String(row.title),
-  status: String(row.status),
-  waitingFor: row.waiting_for === null ? null : String(row.waiting_for),
-  agentSessionId: row.agent_session_id === null ? null : String(row.agent_session_id),
-  createdAt: Number(row.created_at),
-  updatedAt: Number(row.updated_at),
-  lastSequence: Number(row.last_sequence),
-});
-
-const toMessage = (row: Row): Message => ({
+export const toMessage = (row: Row): Message => ({
   id: String(row.id),
   taskId: String(row.task_id),
   role: String(row.role),
@@ -50,11 +39,6 @@ export function stateView(db: DatabaseSync): StateView {
   };
 }
 
-/** Every task, newest first. */
-export function listTasks(db: DatabaseSync): Task[] {
-  return db.prepare("SELECT * FROM tasks ORDER BY created_at DESC, rowid DESC").all().map(toTask);
-}
-
 const text = (event: StoredEvent, key: string): string => {
   const value = event.payload[key];
   if (typeof value !== "string") throw new Error(`${event.kind} has no ${key}`);
@@ -68,16 +52,26 @@ function touchTask(db: DatabaseSync, event: StoredEvent): void {
   if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
 }
 
+/** Turn events only a person's command makes: the task they touch is read. */
+const PERSON_TURN_EVENTS = [
+  "turn.stopping",
+  "turn.cancelled",
+  "request.answered",
+  "request.skipped",
+];
+
 /** Built-in projectors, one an event kind. */
 export const PROJECTORS: Record<string, Projector> = {
   "task.created"(db, event) {
     db.prepare(
-      `INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
-       VALUES (?, ?, ?, 'idle', ?, ?, ?)`,
+      `INSERT INTO tasks (id, bot_id, title, title_source, status, created_at, updated_at,
+         last_sequence)
+       VALUES (?, ?, ?, ?, 'idle', ?, ?, ?)`,
     ).run(
       event.taskId,
       text(event, "botId"),
       text(event, "title"),
+      text(event, "title") === "" ? null : "person",
       event.occurredAt,
       event.occurredAt,
       event.sequence,
@@ -98,11 +92,22 @@ export const PROJECTORS: Record<string, Projector> = {
       Number(event.payload.ordinal),
     );
     touchTask(db, event);
+    if (event.payload.role === "person") markRead(db, event);
     const { startsTurn } = event.payload;
     if (typeof startsTurn !== "string") return;
     queueTurn(db, event, startsTurn, text(event, "messageId"));
     refreshTask(db, event);
   },
   ...TURN_PROJECTORS,
+  ...Object.fromEntries(
+    PERSON_TURN_EVENTS.map((kind) => [
+      kind,
+      (db: DatabaseSync, event: StoredEvent) => {
+        TURN_PROJECTORS[kind]?.(db, event);
+        markRead(db, event);
+      },
+    ]),
+  ),
+  ...TASK_PROJECTORS,
   ...BOT_PROJECTORS,
 };

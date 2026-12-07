@@ -12,6 +12,12 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "queued.cancel": "operate",
   "request.answer": "operate",
   "request.skip": "operate",
+  "task.rename": "operate",
+  "task.pin": "operate",
+  "task.mark": "operate",
+  "task.archive": "operate",
+  "task.restore": "operate",
+  "task.delete": "operate",
   "bot.create": "manage",
   "bot.rename": "manage",
   "bot.update": "manage",
@@ -26,6 +32,9 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.files": "read",
   "bot.file": "read",
   "bot.picture": "read",
+  "tasks.archived": "read",
+  "messages.search": "read",
+  "task.history": "read",
 };
 
 /**

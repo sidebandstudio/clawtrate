@@ -137,6 +137,16 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 5,
+    sql: `
+      ALTER TABLE tasks ADD COLUMN title_source TEXT;
+      ALTER TABLE tasks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN archived_at INTEGER;
+      UPDATE tasks SET title_source = 'person' WHERE title <> '';
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

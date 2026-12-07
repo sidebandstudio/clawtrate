@@ -1,4 +1,5 @@
 import { BOT_DECIDERS } from "./bots/record.ts";
+import { TASK_DECIDERS } from "./tasks/commands.ts";
 import { TURN_DECIDERS } from "./turns/commands.ts";
 import type { Command, Decider } from "./types.ts";
 
@@ -30,5 +31,6 @@ export const DECIDERS: Record<string, Decider> = {
     return (TURN_DECIDERS["message.send"] as Decider)(state, command, newId);
   },
 
+  ...TASK_DECIDERS,
   ...BOT_DECIDERS,
 };

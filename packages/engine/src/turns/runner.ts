@@ -131,9 +131,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const { record, agents, resolveBot, live, clock, env = {} } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
+  /** Tasks deleted while this process runs: nothing more is reported of them. */
+  const deleted = new Set<string>();
 
-  /** Internal commands carry the worker's report prefix, which no client may send. */
-  const commitAs = (id: string, kind: string, payload: Payload): CommitResult | undefined => {
+  /**
+   * Internal commands carry the worker's report prefix, which no client may send. One about a
+   * deleted task is dropped before anything is written.
+   */
+  const commitAs = (
+    taskId: string,
+    id: string,
+    kind: string,
+    payload: Payload,
+  ): CommitResult | undefined => {
+    if (deleted.has(taskId)) return undefined;
     try {
       return record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
     } catch {
@@ -141,7 +152,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
   const report = (turn: Running, kind: string, payload: Payload) =>
-    commitAs(`${turn.id}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
+    commitAs(turn.taskId, `${turn.id}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
 
   const closeSession = (taskId: string, held: Held): Promise<void> => {
     if (sessions.get(taskId) === held) sessions.delete(taskId);
@@ -201,9 +212,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const id = event.agentSessionId;
     if (id === undefined || id === held.sessionId) return;
     held.sessionId = id;
-    commitAs(`session:${taskId}:${id}`, "turn.session", { taskId, agentSessionId: id });
+    commitAs(taskId, `session:${taskId}:${id}`, "turn.session", { taskId, agentSessionId: id });
     if (event.conversationGone) {
-      commitAs(`fresh:${taskId}:${id}`, "turn.line", { taskId, text: FRESH_CONVERSATION_LINE });
+      commitAs(taskId, `fresh:${taskId}:${id}`, "turn.line", {
+        taskId,
+        text: FRESH_CONVERSATION_LINE,
+      });
     }
   };
 
@@ -339,7 +353,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           // The agent would not take it: the message gets a turn of its own.
         }
       }
-      commitAs(`${messageId}:requeue`, "message.requeue", { messageId });
+      commitAs(String(effect.payload.taskId), `${messageId}:requeue`, "message.requeue", {
+        messageId,
+      });
       return undefined;
     },
 
@@ -360,10 +376,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         }
       }
       // An answer goes to the task as a new message; a skip needs none.
-      commitAs(`${turnId}:${requestId}:forward`, "request.forward", { turnId, requestId });
+      const taskId = String(effect.payload.taskId);
+      commitAs(taskId, `${turnId}:${requestId}:forward`, "request.forward", { turnId, requestId });
       return undefined;
     },
   };
+
+  // A deleted task's turn ends here and its session closes at once.
+  const unsubscribe = record.subscribe((event) => {
+    if (event.kind !== "task.deleted" || event.taskId === null) return;
+    const { taskId } = event;
+    deleted.add(taskId);
+    const turn = active.get(taskId);
+    if (turn !== undefined) finish(turn, "stopped");
+    const held = sessions.get(taskId);
+    if (held !== undefined) void closeSession(taskId, held);
+  });
 
   record.commit({
     id: `${REPORT_ID_PREFIX}recover:${randomUUID()}`,
@@ -375,6 +403,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   return {
     handlers,
     async close() {
+      unsubscribe();
       await Promise.all([...sessions].map(([taskId, held]) => closeSession(taskId, held)));
     },
   };
