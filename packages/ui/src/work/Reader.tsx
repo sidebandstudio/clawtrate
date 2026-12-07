@@ -21,8 +21,10 @@ import { copyText, selectContents } from "../clipboard.ts";
 import { clockTime, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
+import { ARTIFACT_WORDS } from "./artifact.ts";
 import { collect, isShown, type Shown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
+import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
 import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
 import { formatSize, limitSentence, shownFolder } from "./files-format.ts";
@@ -79,6 +81,7 @@ export function Reader({
   useReading();
   const name = nameOf(source.path);
   const [shown, setShown] = useState<Shown | null>(null);
+  const [markdown, setMarkdown] = useState<MarkdownPreview | null>(null);
   const [outcome, setOutcome] = useState<FileRead | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
@@ -117,15 +120,24 @@ export function Reader({
           status: "failed",
           message: error instanceof Error ? error.message : String(error),
         }))
-        .then((result) => {
-          if (mine !== generation.current) {
-            return;
-          }
+        .then(async (result) => {
+          if (mine !== generation.current) return;
+          const before = shownRef.current;
+          const fresh = isShown(result) && (!before || before.hash !== result.hash);
+          // A Markdown file's Preview is parsed off the page's thread before the file shows; while
+          // it is, the reader shows what it shows while the file loads.
+          const preview =
+            fresh && result.kind === "text" && isMarkdown(nameOf(source.path))
+              ? await readMarkdownPreview(result.text ?? "", () => mine === generation.current)
+              : null;
+          if (mine !== generation.current) return;
           setLoading(false);
           if (isShown(result)) {
-            const before = shownRef.current;
             const changed = before ? before.hash !== result.hash : null;
-            if (!before || changed) setShown(result);
+            if (!before || changed) {
+              setShown(result);
+              setMarkdown(preview);
+            }
             setOutcome(null);
             setLoadedAt(Date.now());
             then?.(changed);
@@ -210,9 +222,11 @@ export function Reader({
 
   const kind = shown?.kind ?? null;
   const drawn = useMemo(() => drawnKind(name, shown), [name, shown]);
+  // Why a Markdown file shows only its source: nested past the bound, or not parsed.
+  const markdownWhy = markdown && "why" in markdown ? markdown.why : null;
   const views: View[] = [];
   if (kind === "text") {
-    if (isMarkdown(name) || hasPreview(drawn)) views.push("preview");
+    if ((isMarkdown(name) && !markdownWhy) || hasPreview(drawn)) views.push("preview");
     views.push("source");
     if (changes.length > 0 || checkout) views.push("changes");
   }
@@ -410,9 +424,21 @@ export function Reader({
             />
           ) : drawn && (current === "preview" || drawn.sourceOnly) ? (
             <WorkspaceKind phase={drawn} name={name} view={current} wrap={tools.wrap} />
+          ) : kind === "text" && markdownWhy ? (
+            <>
+              <p className="reader-why artifact-cut" data-testid="artifact-source-only">
+                {markdownWhy === "too-deep"
+                  ? ARTIFACT_WORDS.markdownNesting
+                  : ARTIFACT_WORDS.markdownFailed}
+              </p>
+              <CodeView text={shown.text ?? ""} wrap={tools.wrap} />
+            </>
           ) : kind === "text" && current === "preview" ? (
             <div className="reader-preview">
-              <Markdown text={shown.text ?? ""} />
+              <Markdown
+                text={shown.text ?? ""}
+                tree={markdown && "tree" in markdown ? markdown.tree : undefined}
+              />
             </div>
           ) : kind === "text" ? (
             <CodeView text={shown.text ?? ""} wrap={tools.wrap} />

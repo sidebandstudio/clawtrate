@@ -2334,3 +2334,29 @@ describe("touching and holding a message on iPhone (#54)", () => {
     client.stop();
   });
 });
+
+describe("a held credential the gateway shortened, on iPhone (#1944)", () => {
+  it("shows as ••• in its bubble and in what Copy takes", async () => {
+    // The gateway's redaction keeps 6 and 4 of a stretch that looks like a key; one that starts
+    // six characters into a credential leaves its first 12, "…" and its last 4.
+    const cut = `${SECRET.slice(0, 12)}…${SECRET.slice(-4)}`;
+    const shown = `The setup token was ${REDACTED}.`;
+    const { client } = await opened({
+      rows: [
+        {
+          role: "assistant",
+          content: [{ type: "text", text: `The setup token was ${cut}.` }],
+          timestamp: AT,
+          __openclaw: { id: "b1", seq: 1 },
+        },
+      ],
+    });
+    const drawn = await draw(client);
+    const [bubble] = all(drawn, "turn-bot");
+    expect(textOf(bubble!)).toBe(shown);
+    await hold(drawn, bubble!);
+    await choose("Copy");
+    await settle(() => native.copied.length === 1);
+    expect(native.copied).toEqual([shown]);
+  });
+});

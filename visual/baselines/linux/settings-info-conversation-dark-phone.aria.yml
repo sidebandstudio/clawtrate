@@ -24,6 +24,7 @@
     - text: Asks your bots to talk plainly and kindly.
     - switch "Bot voice" [checked]
     - button "Check-ins 1 bot": Check-ins Bots check in on a schedule. 1 bot
+    - button "Skills": Skills Your gateway skill library, and importing SKILL.md files.
   - status
 - region "Conversation":
   - button "Back to bots"
