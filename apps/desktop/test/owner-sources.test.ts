@@ -40,8 +40,14 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/diagnostics-bot.ts:WORDS":
     "static, the gateway's fixed sentences for each failure reason",
   "packages/core/src/diagnostics.ts:HELP_CHECK_IDS": "static, the six checks of Get help",
+  "packages/core/src/connect-errors.ts:NAMED_CONNECT_CODES":
+    "static, the pinned protocol's connect codes",
+  "packages/core/src/connect-errors.ts:SYSTEM_CONNECT_CODES":
+    "static, the recognized system codes and their failure kinds",
+  "packages/core/src/connect-errors.ts:STAGES": "static, the three stages an attempt reaches",
+  "packages/core/src/connect-errors.ts:KINDS": "static, the eight kinds of failed attempt",
   "packages/core/src/diagnostics.ts:APPROVAL_CODES":
-    "static, the seven typed refusals of a device's pairing",
+    "static, the six typed refusals that need approval again",
   "packages/core/src/diagnostics.ts:CHECKED_OPENCLAW_VERSIONS":
     "static, the OpenClaw versions this build was checked with",
   "packages/core/src/bot-name-write.ts:GATEWAY_PLACEHOLDERS":
@@ -139,7 +145,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/client.ts:CLIENT_CAPS": "static, one cap",
   "packages/core/src/client.ts:APPROVAL_CAPS": "static, three caps",
   "packages/core/src/client.ts:APPROVAL_SOURCES": "static, three list readers",
-  "packages/core/src/client.ts:NAMED_CONNECT_CODES": "static, the pinned protocol's connect codes",
   "packages/core/src/client.ts:OFFER_ANSWERS": "static, the five answers to the full-control offer",
   "packages/core/src/runs.ts:TERMINAL_RUN_STATES": "static, the terminal run states",
   "packages/core/src/runs.ts:TIMEOUT_PHASES": "static, five phases",

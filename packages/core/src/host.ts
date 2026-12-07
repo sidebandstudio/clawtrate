@@ -35,6 +35,11 @@ export type WebSocketLike = {
   onmessage: ((event: { data: unknown }) => void) | null;
   onclose: ((event: { code: number; reason: string }) => void) | null;
   onerror: ((event: unknown) => void) | null;
+  /**
+   * Not WHATWG: the system's code for why this socket couldn't open (`ECONNREFUSED`, `ENOTFOUND`,
+   * a certificate code), where the host can tell; read once it has closed. Get help's history.
+   */
+  readonly failure?: string | null;
 };
 
 export type WebSocketFactory = (url: string) => WebSocketLike;
