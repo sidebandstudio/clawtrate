@@ -1,22 +1,36 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join, relative } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
+  BOT_FILE_MAX_BYTES,
+  botCallers,
   botEffectHandlers,
   botReaders,
   checkBots,
   createBot,
   createBotResolver,
   ENGINE_PROTOCOL,
-  type BotRow,
+  JOB_MAX_BYTES,
+  PICTURE_MAX_BYTES,
   type EffectHandler,
   type EngineRecord,
   type Shell,
+  type ShellBot,
 } from "../../src/index.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
-import { recordPath, testRecord } from "../helpers.ts";
+import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "../helpers.ts";
 import { connect, owner, SECRET, serve, type Frame } from "../socket.ts";
 
 // A caller with less than the owner's scopes, for the one test that needs one.
@@ -33,11 +47,27 @@ vi.mock("../../src/wire/scopes.ts", async (importOriginal) => {
 });
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 const NOTES = { name: "Notes", job: "Keeps notes.", agent: "codex" };
+
+/** Every file under `folder`, by path, with its bytes. */
+function filesUnder(folder: string): Record<string, string> {
+  const files: Record<string, string> = {};
+  const visit = (path: string) => {
+    for (const name of readdirSync(path)) {
+      const full = join(path, name);
+      if (statSync(full).isDirectory()) visit(full);
+      else files[relative(folder, full)] = readFileSync(full).toString("base64");
+    }
+  };
+  visit(folder);
+  return files;
+}
 
 /** A record, its worker over a bots folder, a server and an owner following the shell. */
 async function engine(extraHandlers: Record<string, EffectHandler> = {}) {
-  const record = testRecord();
+  const path = recordPath();
+  const record = testRecord(path);
   const root = tempDir("bots-");
   const calls: string[] = [];
   const handlers = Object.fromEntries(
@@ -50,7 +80,10 @@ async function engine(extraHandlers: Record<string, EffectHandler> = {}) {
     ]),
   );
   const worker = record.startWorker({ handlers: { ...handlers, ...extraHandlers } });
-  const server = await serve(record, { readers: botReaders(root) });
+  const server = await serve(record, {
+    readers: botReaders({ record, botsRoot: root }),
+    callers: botCallers({ record, botsRoot: root }),
+  });
   const peer = await owner(server.port);
   peer.send({ t: "follow", stream: "shell" });
   const shells = [(await peer.next()) as unknown as Shell];
@@ -64,15 +97,17 @@ async function engine(extraHandlers: Record<string, EffectHandler> = {}) {
       shells.push(next as unknown as Shell);
     }
   };
-  const bot = (id: string): BotRow | undefined =>
+  const bot = (id: string): ShellBot | undefined =>
     shells.at(-1)?.bots.find((each) => each.id === id);
-  return {
+  const e = {
+    path,
     record,
     root,
     calls,
     shells,
     command: (kind: string, payload: Frame) => ask({ t: "command", id: `c-${++n}`, kind, payload }),
     read: (kind: string, payload: Frame) => ask({ t: "read", id: `r-${++n}`, kind, payload }),
+    call: (kind: string, payload: Frame) => ask({ t: "call", id: `k-${++n}`, kind, payload }),
     /** Waits for the file work and the shells it sent, then gives the bot as the shell shows it. */
     async settle(id: string) {
       await worker.drain();
@@ -81,7 +116,24 @@ async function engine(extraHandlers: Record<string, EffectHandler> = {}) {
     },
     /** What the shells said of the bot, in order. */
     history: (id: string) => shells.flatMap((shell) => shell.bots.filter((each) => each.id === id)),
+    /** A bot made through the socket and settled. */
+    async ready(payload: Frame = NOTES) {
+      const { made } = await e.command("bot.create", payload);
+      const id = (made as string[])[0] as string;
+      await e.settle(id);
+      return id;
+    },
+    /** The record's own row, `pending` included. */
+    row: (id: string) => {
+      const db = new DatabaseSync(path);
+      try {
+        return db.prepare("SELECT * FROM bots WHERE id = ?").get(id);
+      } finally {
+        db.close();
+      }
+    },
   };
+  return e;
 }
 
 const commit = (record: EngineRecord, kind: string, payload: Frame, id = `${kind}-1`) =>
@@ -91,7 +143,7 @@ describe("bots in the record", () => {
   it("creates a bot through the socket: creating, then ready with its folder", async () => {
     const e = await engine();
     expect(await e.command("bot.create", NOTES)).toMatchObject({ ok: true, made: ["notes"] });
-    expect(await e.settle("notes")).toMatchObject({ status: "ready", name: "Notes", pending: 0 });
+    expect(await e.settle("notes")).toMatchObject({ status: "ready", name: "Notes" });
     expect(e.history("notes").map((bot) => bot.status)).toEqual(["creating", "ready"]);
     expect(readFileSync(join(e.root, "notes", "SOUL.md"), "utf8")).toBe("Keeps notes.\n");
   });
@@ -108,14 +160,11 @@ describe("bots in the record", () => {
     expect(readdirSync(e.root).sort()).toEqual(["notes", "notes-2"]);
   });
 
-  it("fails a create whose folder work fails, with its reason, and leaves no half folder", async () => {
+  it("fails a create whose folder work fails, with its reason code, and leaves no half folder", async () => {
     const e = await engine();
     writeFileSync(join(e.root, "notes"), "not a bot");
     await e.command("bot.create", NOTES);
-    expect(await e.settle("notes")).toMatchObject({
-      status: "failed",
-      failure: "Another folder has the bot's name.",
-    });
+    expect(await e.settle("notes")).toMatchObject({ status: "failed", failure: "exists" });
     expect(readdirSync(e.root)).toEqual(["notes"]);
     expect(readFileSync(join(e.root, "notes"), "utf8")).toBe("not a bot");
     expect(await e.command("task.create", { botId: "notes" })).toMatchObject({
@@ -124,16 +173,35 @@ describe("bots in the record", () => {
     });
   });
 
+  it("shows in the shell only the fields a list needs, with a failure as a code", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.command("bot.remove", { botId: "notes" });
+    const removed = await e.settle("notes");
+    expect(Object.keys(removed ?? {}).sort()).toEqual([
+      "agent",
+      "effort",
+      "failure",
+      "id",
+      "model",
+      "name",
+      "permissions",
+      "picture",
+      "status",
+    ]);
+    expect(JSON.stringify(e.shells)).not.toContain(".removed");
+  });
+
   it("renames, updates and gives a picture, each with one write, shown in the shell", async () => {
     const e = await engine();
-    await e.command("bot.create", NOTES);
-    await e.settle("notes");
+    await e.ready();
     e.calls.length = 0;
 
     await e.command("bot.rename", { botId: "notes", name: "Journal" });
-    expect(await e.settle("notes")).toMatchObject({ name: "Journal", pending: 0, failure: null });
-    // Until it was written, the shell kept the old name and counted the change as pending.
-    expect(e.history("notes").at(-2)).toMatchObject({ name: "Notes", pending: 1 });
+    expect(await e.settle("notes")).toMatchObject({ name: "Journal", failure: null });
+    // Until it was written, the shell kept the old name.
+    expect(e.history("notes").at(-2)).toMatchObject({ name: "Notes" });
+    expect(e.row("notes")).toMatchObject({ pending: 0 });
 
     await e.command("bot.update", {
       botId: "notes",
@@ -160,35 +228,84 @@ describe("bots in the record", () => {
     expect(written).toMatchObject({ name: "Journal", model: "m-1", picture: "picture.png" });
   });
 
-  it("checks a picture's size before anything is stored", () => {
+  it("takes a picture of the largest allowed size through the socket", async () => {
+    const e = await engine();
+    await e.ready();
+    const largest = new Uint8Array(PICTURE_MAX_BYTES);
+    largest.set(PNG);
+    const bytes = Buffer.from(largest).toString("base64");
+    expect(await e.command("bot.picture", { botId: "notes", picture: { bytes } })).toMatchObject({
+      ok: true,
+    });
+    expect(await e.settle("notes")).toMatchObject({ picture: "picture.png", failure: null });
+    expect(statSync(join(e.root, "notes", "picture.png")).size).toBe(PICTURE_MAX_BYTES);
+  });
+
+  it("keeps no picture bytes in the database once the picture is set, nor extra description fields", async () => {
+    const e = await engine();
+    await e.ready();
+    const bytes = Buffer.from(PNG).toString("base64");
+    await e.command("bot.picture", { botId: "notes", picture: { bytes } });
+    await e.settle("notes");
+    const drawn = { creature: "owl", colour: "teal", secret: "kept-out" };
+    const db = new DatabaseSync(e.path);
+    try {
+      const queued = commit(e.record, "bot.picture", { botId: "notes", picture: drawn }, "p-2");
+      expect(queued.receipt.status).toBe("accepted");
+      const stored = db
+        .prepare(
+          "SELECT payload_json FROM effects WHERE kind = 'bot.picture' AND status = 'pending'",
+        )
+        .get();
+      expect(JSON.parse(String(stored?.payload_json))).toEqual({
+        botId: "notes",
+        picture: { creature: "owl", colour: "teal" },
+      });
+      await e.settle("notes");
+      for (const table of ["effects", "events", "receipts"]) {
+        const rows = JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all());
+        expect(rows).not.toContain(bytes);
+        expect(rows).not.toContain("kept-out");
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("checks a picture's and a job's size before anything is stored", () => {
     const record = testRecord();
     commit(record, "bot.create", NOTES);
     const bytes = "A".repeat(4 * 1024 * 1024);
-    const result = commit(record, "bot.picture", { botId: "notes", picture: { bytes } });
-    expect(result.receipt).toMatchObject({ status: "refused", error: "The picture is too large." });
-    expect(result.events).toEqual([]);
+    const picture = commit(record, "bot.picture", { botId: "notes", picture: { bytes } });
+    expect(picture.receipt).toMatchObject({
+      status: "refused",
+      error: "The picture is too large.",
+    });
+    const job = "x".repeat(JOB_MAX_BYTES + 1);
+    const long = commit(record, "bot.create", { ...NOTES, job }, "create-2");
+    expect(long.receipt).toMatchObject({ status: "refused", error: "The job is too long." });
+    expect(record.shell().bots.map((bot) => bot.id)).toEqual(["bot-1", "notes"]);
   });
 
   it("removes, restores and purges a bot, and the purge takes its tasks", async () => {
     const e = await engine();
-    await e.command("bot.create", NOTES);
-    await e.settle("notes");
-    expect(await e.command("task.create", { botId: "notes", title: "Plan" })).toMatchObject({
-      ok: true,
-    });
+    await e.ready();
+    const task = await e.command("task.create", { botId: "notes", title: "Plan" });
+    const taskId = (task.made as string[])[0];
 
     await e.command("bot.remove", { botId: "notes" });
-    const removed = await e.settle("notes");
-    expect(removed).toMatchObject({
-      status: "removed",
-      removedEntry: expect.stringMatching(/^notes-\d+$/),
-    });
+    expect(await e.settle("notes")).toMatchObject({ status: "removed" });
+    const entry = String(e.row("notes")?.removed_entry);
     expect(existsSync(join(e.root, "notes"))).toBe(false);
-    expect(existsSync(join(e.root, ".removed", removed?.removedEntry as string))).toBe(true);
+    expect(existsSync(join(e.root, ".removed", entry))).toBe(true);
     expect(await e.command("task.create", { botId: "notes" })).toMatchObject({ ok: false });
+    expect(await e.command("message.send", { taskId, text: "Still there?" })).toMatchObject({
+      ok: false,
+      reason: "That bot is not ready.",
+    });
 
     await e.command("bot.restore", { botId: "notes" });
-    expect(await e.settle("notes")).toMatchObject({ status: "ready", removedEntry: null });
+    expect(await e.settle("notes")).toMatchObject({ status: "ready" });
     expect(existsSync(join(e.root, "notes", "bot.json"))).toBe(true);
 
     await e.command("bot.remove", { botId: "notes" });
@@ -196,52 +313,163 @@ describe("bots in the record", () => {
     await e.command("bot.purge", { botId: "notes" });
     expect(await e.settle("notes")).toBeUndefined();
     expect(readdirSync(join(e.root, ".removed"))).toEqual([]);
-    expect(e.shells.at(-1)?.tasks.filter((task) => task.botId === "notes")).toEqual([]);
-    expect(e.record.shell().tasks.filter((task) => task.botId === "notes")).toEqual([]);
+    expect(e.record.shell().tasks.filter((each) => each.botId === "notes")).toEqual([]);
   });
 
-  it("does not remove a bot with a running turn until the turn ends", async () => {
-    let endTurn!: () => void;
-    const e = await engine({
-      "turn.start": () => new Promise((resolve) => (endTurn = () => resolve(undefined))),
-    });
-    await e.command("bot.create", NOTES);
-    await e.settle("notes");
+  it("purges in one commit a bot's requests, items, turns, messages and tasks, cancelling their work", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "send-1");
+    const db = new DatabaseSync(path);
+    try {
+      db.exec(`
+        UPDATE bots SET status = 'removed' WHERE id = 'bot-1';
+        UPDATE turns SET status = 'finished';
+        INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
+          SELECT id, 'i-1', task_id, 'command', 'completed', 'ls', '{}', 1 FROM turns;
+        INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at)
+          SELECT id, 'q-1', task_id, 'question', 'Which?', '[]', 'closed', 1 FROM turns;
+      `);
+      commit(record, "bot.settle", { botId: "bot-1", work: "purge", ok: true }, "report-1");
+      for (const table of ["requests", "items", "turns", "messages", "tasks"]) {
+        expect(db.prepare(`SELECT * FROM ${table}`).all()).toEqual([]);
+      }
+      expect(db.prepare("SELECT status, payload_json FROM effects").all()).toEqual([
+        { status: "cancelled", payload_json: "{}" },
+      ]);
+      expect(record.shell().bots).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("neither removes nor purges a bot while a turn of its tasks is queued", async () => {
+    const e = await engine();
+    await e.ready();
     const task = await e.command("task.create", { botId: "notes" });
     const taskId = (task.made as string[])[0];
-    await e.command("message.send", { taskId, text: "Hello" });
-    expect(await e.command("bot.remove", { botId: "notes" })).toMatchObject({
-      ok: false,
-      reason: "That bot is working on a task. Stop it first.",
-    });
-    endTurn();
+    // No handler starts the turn, so it stays queued.
+    const sent = await e.command("message.send", { taskId, text: "Hello" });
+    const working = { ok: false, reason: "That bot is working on a task. Stop it first." };
+    expect(await e.command("bot.remove", { botId: "notes" })).toMatchObject(working);
+
+    await e.command("queued.cancel", { messageId: (sent.made as string[])[0] });
+    await e.command("bot.remove", { botId: "notes" });
     await e.settle("notes");
-    expect(await e.command("bot.remove", { botId: "notes" })).toMatchObject({ ok: true });
-    expect(await e.settle("notes")).toMatchObject({ status: "removed" });
+    // A turn queued on a removed bot's task is no longer possible; one from before is held to.
+    const db = new DatabaseSync(e.path);
+    try {
+      db.prepare(
+        `INSERT INTO turns (id, task_id, message_id, status, created_at) VALUES ('t-9', ?, 'm', 'queued', 1)`,
+      ).run(taskId);
+    } finally {
+      db.close();
+    }
+    expect(await e.command("bot.purge", { botId: "notes" })).toMatchObject(working);
   });
 
-  it("reads a bot's file and refuses a write held to a stale hash", async () => {
+  it("writes nothing for any read, even of a bot whose engine files differ from the engine's", async () => {
     const e = await engine();
-    await e.command("bot.create", NOTES);
-    await e.settle("notes");
+    await e.ready();
+    const folder = join(e.root, "notes");
+    const bot = JSON.parse(readFileSync(join(folder, "bot.json"), "utf8"));
+    writeFileSync(join(folder, "bot.json"), JSON.stringify(bot));
+    rmSync(join(folder, "CLAUDE.md"));
+    createBot(e.root, { name: "Stray", job: "", agent: "claude" });
+    const before = filesUnder(e.root);
+    for (const botId of ["notes", "stray"]) {
+      await e.read("bot.files", { botId });
+      await e.read("bot.file", { botId, name: "SOUL.md" });
+      await e.read("bot.file", { botId, name: "../bot.json" });
+      await e.read("bot.picture", { botId });
+    }
+    expect(filesUnder(e.root)).toEqual(before);
+  });
+
+  it("answers reads only for a ready bot, with one reason for every other", async () => {
+    let finish!: () => void;
+    const e = await engine();
+    createBot(e.root, { name: "Stray", job: "", agent: "claude" });
+    mkdirSync(join(e.root, "clash"));
+    writeFileSync(join(e.root, "clash", "SOUL.md"), "someone else's");
+    await e.command("bot.create", { ...NOTES, name: "Clash" });
+    expect(await e.settle("clash")).toMatchObject({ status: "failed" });
+
+    const held = await engine({
+      "bot.create": () => new Promise((resolve) => (finish = () => resolve(undefined))),
+    });
+    await held.command("bot.create", NOTES);
+    const refused = { ok: false, reason: "No such bot." };
+    for (const [peer, botId] of [
+      [e, "stray"],
+      [e, "clash"],
+      [e, "nobody"],
+      [held, "notes"],
+    ] as const) {
+      for (const kind of ["bot.files", "bot.picture"]) {
+        expect(await peer.read(kind, { botId })).toMatchObject(refused);
+      }
+      expect(await peer.read("bot.file", { botId, name: "SOUL.md" })).toMatchObject(refused);
+    }
+    finish();
+  });
+
+  it("writes a bot's file by a call held to the hash read, never through the record", async () => {
+    const e = await engine();
+    await e.ready();
     const first = await e.read("bot.file", { botId: "notes", name: "SOUL.md" });
     expect(first).toMatchObject({ ok: true, value: { text: "Keeps notes.\n" } });
     const { hash } = first.value as { hash: string };
 
-    await e.command("bot.file.write", { botId: "notes", name: "SOUL.md", text: "One", hash });
-    expect(await e.settle("notes")).toMatchObject({ failure: null, pending: 0 });
-    await e.command("bot.file.write", { botId: "notes", name: "SOUL.md", text: "Two", hash });
-    expect(await e.settle("notes")).toMatchObject({
-      status: "ready",
-      failure: "The file changed since it was read.",
-      pending: 0,
+    const written = await e.call("bot.file.write", {
+      botId: "notes",
+      name: "SOUL.md",
+      text: "One",
+      hash,
     });
+    expect(written).toMatchObject({ ok: true, value: { hash: expect.any(String) } });
+    expect(
+      await e.call("bot.file.write", { botId: "notes", name: "SOUL.md", text: "Two", hash }),
+    ).toMatchObject({ ok: false, reason: "stale" });
     expect(readFileSync(join(e.root, "notes", "SOUL.md"), "utf8")).toBe("One");
+
+    const before = filesUnder(e.root);
+    const newHash = (written.value as { hash: string }).hash;
+    for (const payload of [
+      { botId: "notes", name: "bot.json", text: "{}", hash: null },
+      { botId: "notes", name: "memory/../../x.md", text: "x", hash: null },
+      { botId: "notes", name: "SOUL.md", text: "x".repeat(BOT_FILE_MAX_BYTES + 1), hash: newHash },
+    ]) {
+      expect(await e.call("bot.file.write", payload)).toMatchObject({ ok: false });
+    }
+    expect(filesUnder(e.root)).toEqual(before);
+    expect(await e.call("bot.secret", {})).toMatchObject({ ok: false, reason: "unknown call" });
+    expect(await e.command("bot.file.write", { botId: "notes" })).toMatchObject({
+      ok: false,
+      reason: "unknown command",
+    });
+    expect(await e.settle("notes")).toMatchObject({ status: "ready", failure: null });
     const files = await e.read("bot.files", { botId: "notes" });
     expect((files.value as { files: Frame[] }).files).toContainEqual({
       name: "SOUL.md",
       size: 3,
-      hash: expect.any(String),
+      hash: newHash,
+    });
+  });
+
+  it("answers a picture file whose bytes are not its type as no picture", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.command("bot.picture", {
+      botId: "notes",
+      picture: { bytes: Buffer.from(PNG).toString("base64") },
+    });
+    await e.settle("notes");
+    writeFileSync(join(e.root, "notes", "picture.png"), JPEG);
+    expect(await e.read("bot.picture", { botId: "notes" })).toMatchObject({
+      ok: true,
+      value: null,
     });
   });
 
@@ -276,6 +504,35 @@ describe("bots in the record", () => {
     expect(record.shell().bots.map((bot) => bot.id)).toEqual(["bot-1"]);
   });
 
+  it("takes over the empty folder a crash left between claiming a name and filling it", async () => {
+    const e = await engine();
+    mkdirSync(join(e.root, "notes"));
+    await e.command("bot.create", NOTES);
+    expect(await e.settle("notes")).toMatchObject({ status: "ready" });
+    expect(existsSync(join(e.root, "notes", "bot.json"))).toBe(true);
+  });
+
+  it("always removes a failed bot, clearing only what its own create left", async () => {
+    const e = await engine();
+    mkdirSync(join(e.root, "clash"));
+    writeFileSync(join(e.root, "clash", "SOUL.md"), "someone else's");
+    await e.command("bot.create", { ...NOTES, name: "Clash" });
+    expect(await e.settle("clash")).toMatchObject({ status: "failed" });
+    await e.command("bot.remove", { botId: "clash" });
+    expect(await e.settle("clash")).toMatchObject({ status: "removed", failure: null });
+    expect(readFileSync(join(e.root, "clash", "SOUL.md"), "utf8")).toBe("someone else's");
+
+    mkdirSync(join(e.root, "half"));
+    writeFileSync(join(e.root, "half", "x"), "");
+    await e.command("bot.create", { ...NOTES, name: "Half" });
+    expect(await e.settle("half")).toMatchObject({ status: "failed" });
+    // What a crash in a create leaves: the claimed name, empty.
+    rmSync(join(e.root, "half", "x"));
+    await e.command("bot.remove", { botId: "half" });
+    expect(await e.settle("half")).toMatchObject({ status: "removed", failure: null });
+    expect(existsSync(join(e.root, "half"))).toBe(false);
+  });
+
   it("at start adopts a bot folder it has no row for, fails one whose folder is gone, and leaves queued work to finish", async () => {
     const path = recordPath();
     const root = tempDir("bots-");
@@ -292,8 +549,8 @@ describe("bots in the record", () => {
     const status = (record: EngineRecord) =>
       Object.fromEntries(record.shell().bots.map((bot) => [bot.id, [bot.status, bot.failure]]));
     expect(status(first)).toEqual({
-      "bot-1": ["failed", "The bot's folder is missing."],
-      gone: ["failed", "The bot's folder is missing."],
+      "bot-1": ["failed", "missing"],
+      gone: ["failed", "missing"],
       half: ["creating", null],
       found: ["ready", null],
     });
@@ -303,6 +560,24 @@ describe("bots in the record", () => {
     const second = testRecord(path, { newId: randomUUID });
     await second.startWorker({ handlers: botEffectHandlers(root) }).drain();
     expect(status(second).half).toEqual(["ready", null]);
+  });
+
+  it("at start adopts under a new id a folder with a removed bot's id, and both can be had", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.command("bot.remove", { botId: "notes" });
+    await e.settle("notes");
+    const entry = String(e.row("notes")?.removed_entry);
+    cpSync(join(e.root, ".removed", entry), join(e.root, "notes"), { recursive: true });
+
+    checkBots({ record: e.record, botsRoot: e.root });
+    expect(await e.settle("notes-2")).toMatchObject({ status: "ready", name: "Notes" });
+    expect(e.history("notes").at(-1)).toMatchObject({ status: "removed" });
+    expect(JSON.parse(readFileSync(join(e.root, "notes-2", "bot.json"), "utf8")).id).toBe(
+      "notes-2",
+    );
+    await e.command("bot.restore", { botId: "notes" });
+    expect(await e.settle("notes")).toMatchObject({ status: "ready" });
   });
 
   it("tells a turn how a ready bot runs, and nothing for one that is not", async () => {
