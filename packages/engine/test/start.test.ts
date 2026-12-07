@@ -1,0 +1,505 @@
+import { execFile } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type AgentCapabilities,
+  type ScriptStep,
+} from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { MAX_SECRET_BYTES, parseEngineArgs, readSecret, runEngine } from "../src/bin.ts";
+import {
+  ENGINE_RULES,
+  HomeInUseError,
+  RESTARTED_LINE,
+  SESSION_OPEN_WAIT_MS,
+  startEngine,
+  type StartEngineOptions,
+} from "../src/index.ts";
+import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+/** The environment the agents get in these tests. */
+const ENV = { ENGINE_TEST: "yes" };
+const CHILD = fileURLToPath(new URL("./start-child.ts", import.meta.url));
+
+/** A home that does not exist yet, in a folder this test owns. */
+const newHome = (): string => join(tempDir("engine-start-"), "home");
+
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((yes, no) => ((resolve = yes), (reject = no)));
+  return { promise, resolve, reject };
+}
+
+/** Each waits for the test before the scripted session does it. */
+interface Hooks {
+  open?: () => Promise<void>;
+  steer?: () => Promise<void>;
+  respond?: () => Promise<void>;
+  /** Called as the engine closes the session. */
+  close?: () => void;
+}
+
+/** The scripted agent as the bots' `codex`, counting the turns it started and the sessions it closed. */
+function scripted(
+  turns: (readonly ScriptStep[])[],
+  hooks: Hooks = {},
+  capabilities: Partial<AgentCapabilities> = {},
+) {
+  const agent = new ScriptedAgent({ turns, capabilities });
+  const counts = { started: 0, closed: 0 };
+  const adapter: AgentAdapter = {
+    kind: agent.kind,
+    capabilities: () => agent.capabilities(),
+    async openSession(input) {
+      await hooks.open?.();
+      const session = await agent.openSession(input);
+      session.subscribe((event) => {
+        if (event.type === "session" && event.status === "closed") counts.closed += 1;
+      });
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn: (turn) => ((counts.started += 1), session.startTurn(turn)),
+        steerTurn: async (steer) => (await hooks.steer?.(), session.steerTurn(steer)),
+        interruptTurn: () => session.interruptTurn(),
+        respond: async (answer) => (await hooks.respond?.(), session.respond(answer)),
+        close: () => (hooks.close?.(), session.close()),
+      };
+    },
+  };
+  return { agent, counts, agents: new Map([["codex", adapter]]) };
+}
+
+/** A hook that tells the test it was reached, then waits on `wait`. */
+function reached(wait: () => Promise<void>) {
+  let mark!: () => void;
+  const was = new Promise<void>((resolve) => (mark = resolve));
+  return { was, hook: () => (mark(), wait()) };
+}
+
+async function start(home: string, agents: ReadonlyMap<string, AgentAdapter>, port?: number) {
+  const clock = manualClock();
+  const engine = await startEngine({
+    home,
+    ownerSecret: SECRET,
+    agents,
+    env: ENV,
+    clock,
+    ...(port === undefined ? {} : { port }),
+  });
+  onTestFinished(() => engine.close());
+  return { engine, clock };
+}
+
+/** The next frame `match` takes; the others are skipped. */
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+let ids = 0;
+async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
+  const id = `c-${++ids}`;
+  peer.send({ t: "command", id, kind, payload });
+  const result = await until(peer, (frame) => frame.t === "result" && frame.id === id);
+  expect(result).toMatchObject({ ok: true });
+  return result;
+}
+
+/** A bot made over the socket and ready, and a task of it. */
+async function botAndTask(peer: Peer) {
+  peer.send({ t: "follow", stream: "shell" });
+  const { made } = await command(peer, "bot.create", {
+    name: "Ada",
+    job: "Helps.",
+    agent: "codex",
+  });
+  const botId = (made as string[])[0] as string;
+  await until(
+    peer,
+    (frame) =>
+      frame.t === "shell" &&
+      (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
+  );
+  const task = await command(peer, "task.create", { botId, title: "Plan" });
+  const taskId = (task.made as string[])[0] as string;
+  peer.send({ t: "follow", stream: "task", taskId });
+  await until(peer, (frame) => frame.t === "task.snapshot");
+  return { botId, taskId };
+}
+
+const sent = (peer: Peer, taskId: string, text: string) =>
+  command(peer, "message.send", { taskId, text });
+
+const eventOf = (peer: Peer, kind: string) =>
+  until(
+    peer,
+    (frame) =>
+      frame.t === "task.events" &&
+      (frame.events as { kind: string }[]).some((event) => event.kind === kind),
+  );
+
+interface Shown {
+  messages: { role: string; text: string; status: string }[];
+  turns: { id: string; status: string; failureKind: string | null }[];
+}
+
+async function snapshot(peer: Peer, taskId: string): Promise<Shown> {
+  peer.send({ t: "follow", stream: "task", taskId });
+  const frame = await until(peer, (each) => each.t === "task.snapshot" && each.taskId === taskId);
+  return frame as unknown as Shown;
+}
+
+/** The task once `done` holds of it. */
+async function snapshotWhen(peer: Peer, taskId: string, done: (shown: Shown) => boolean) {
+  for (;;) {
+    const shown = await snapshot(peer, taskId);
+    if (done(shown)) return shown;
+    await until(peer, (frame) => frame.t === "task.events" && frame.taskId === taskId);
+  }
+}
+
+const replied = (text: string) => (shown: Shown) =>
+  shown.messages.some((message) => message.role === "bot" && message.text === text);
+
+const say = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
+const ASK: ScriptStep[] = [{ type: "ask", id: "q1", kind: "question", prompt: "Which one?" }];
+
+/** Runs the child script on `home`; what it printed. */
+async function child(home: string, ending: "close" | "exit"): Promise<string> {
+  const { stdout } = await promisify(execFile)(process.execPath, [CHILD, home, ending]);
+  return stdout.trim();
+}
+
+describe("starting the engine", () => {
+  it("starts on an empty folder, answers over its socket and keeps everything for the next start", async () => {
+    const home = newHome();
+    const first = scripted([say("Hello there")]);
+    const { engine } = await start(home, first.agents);
+    let peer = await owner(engine.port);
+    const { botId, taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Hi");
+    await eventOf(peer, "turn.ended");
+    expect((await snapshot(peer, taskId)).messages.at(-1)).toMatchObject({
+      role: "bot",
+      text: "Hello there",
+    });
+    expect(existsSync(join(home, "bots", botId, "SOUL.md"))).toBe(true);
+    const opened = first.agent.opened[0];
+    expect(opened?.cwd).toBe(join(home, "bots", botId));
+    expect(opened?.instructions.endsWith(`\n${ENGINE_RULES}`)).toBe(true);
+    // The agent's program gets the environment the engine was given, and only that.
+    expect(opened?.env).toEqual(ENV);
+    await engine.close();
+
+    const second = scripted([say("Again")]);
+    const again = (await start(home, second.agents)).engine;
+    expect(again.engineId).toBe(engine.engineId);
+    peer = await owner(again.port);
+    peer.send({ t: "follow", stream: "shell" });
+    const shell = await until(peer, (frame) => frame.t === "shell");
+    expect(shell.bots).toMatchObject([{ id: botId, status: "ready" }]);
+    expect(shell.tasks).toMatchObject([{ id: taskId }]);
+    expect((await snapshot(peer, taskId)).messages.at(-1)?.text).toBe("Hello there");
+    await sent(peer, taskId, "Still there?");
+    await eventOf(peer, "turn.ended");
+    expect((await snapshot(peer, taskId)).messages.at(-1)).toMatchObject({
+      role: "bot",
+      text: "Again",
+    });
+  });
+
+  it("closes with a turn in flight by ending its session; the next start stops it with its line and runs nothing by itself", async () => {
+    const home = newHome();
+    const first = scripted([ASK]);
+    const { engine } = await start(home, first.agents);
+    let peer = await owner(engine.port);
+    const { taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Choose");
+    await eventOf(peer, "request.changed");
+    await engine.close();
+    await engine.close();
+    expect(first.counts.closed).toBe(1);
+
+    const second = scripted([say("Back")]);
+    const again = (await start(home, second.agents)).engine;
+    peer = await owner(again.port);
+    let shown = await snapshot(peer, taskId);
+    expect(shown.turns).toMatchObject([{ status: "stopped", failureKind: "engine-restarted" }]);
+    expect(shown.messages.at(-1)).toMatchObject({ role: "system", text: RESTARTED_LINE });
+    expect(second.agent.opened).toHaveLength(0);
+
+    await sent(peer, taskId, "And now?");
+    await eventOf(peer, "turn.ended");
+    shown = await snapshot(peer, taskId);
+    expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
+    expect(shown.messages.at(-1)).toMatchObject({ role: "bot", text: "Back" });
+    expect(second.agent.opened).toHaveLength(1);
+  });
+
+  it("runs one engine a home: refused here and in another process while it runs, free once it closes or its process ends", async () => {
+    const home = newHome();
+    const { engine } = await start(home, scripted([]).agents);
+    const options = { home, ownerSecret: SECRET, agents: new Map(), env: ENV };
+    await expect(startEngine(options)).rejects.toThrow(HomeInUseError);
+    expect(await child(home, "close")).toBe("HomeInUseError");
+    await engine.close();
+    expect(await child(home, "close")).toBe("started");
+    // A process that ends without closing its engine leaves nothing that holds the home.
+    expect(await child(home, "exit")).toBe("started");
+    const next = (await start(home, scripted([]).agents)).engine;
+    await next.close();
+  });
+
+  it("gives up on a session that never opens once its wait is over, and the next start stops its turn with its line", async () => {
+    const home = newHome();
+    const opening = reached(() => new Promise(() => {}));
+    const { engine, clock } = await start(home, scripted([ASK], { open: opening.hook }).agents);
+    let peer = await owner(engine.port);
+    const { taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Hi");
+    await opening.was;
+    let closed = false;
+    const closing = engine.close().then(() => (closed = true));
+    while (!closed) {
+      clock.advance(SESSION_OPEN_WAIT_MS);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await closing;
+
+    const again = (await start(home, scripted([]).agents)).engine;
+    peer = await owner(again.port);
+    expect((await snapshot(peer, taskId)).turns).toMatchObject([
+      { status: "stopped", failureKind: "engine-restarted" },
+    ]);
+  });
+
+  it("closes a session that opens after the close began, at once, and never starts its turn", async () => {
+    const home = newHome();
+    const gate = deferred();
+    const opening = reached(() => gate.promise);
+    const late = scripted([ASK], { open: opening.hook });
+    const { engine } = await start(home, late.agents);
+    let peer = await owner(engine.port);
+    const { taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Hi");
+    await opening.was;
+    const closing = engine.close();
+    gate.resolve();
+    await closing;
+    expect(late.counts).toEqual({ started: 0, closed: 1 });
+
+    const again = (await start(home, scripted([]).agents)).engine;
+    peer = await owner(again.port);
+    expect((await snapshot(peer, taskId)).turns).toMatchObject([
+      { status: "stopped", failureKind: "engine-restarted" },
+    ]);
+  });
+
+  it("closes a session that opens after its task was deleted, at once and only once, and never starts its turn", async () => {
+    const home = newHome();
+    const gate = deferred();
+    const opening = reached(() => gate.promise);
+    const closed = deferred();
+    const late = scripted([ASK], { open: opening.hook, close: closed.resolve });
+    const { engine } = await start(home, late.agents);
+    const peer = await owner(engine.port);
+    const { taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Hi");
+    await opening.was;
+    await command(peer, "task.delete", { taskId });
+    gate.resolve();
+    // Closed when it opens, before the engine is.
+    await closed.promise;
+    await engine.close();
+    expect(late.counts).toEqual({ started: 0, closed: 1 });
+  });
+
+  it("keeps a steered message the closing engine could not hand on, and gives it its own turn at the next start", async () => {
+    const home = newHome();
+    const gate = deferred();
+    const steering = reached(() => gate.promise);
+    // The agent refuses the steering only once the engine is closing.
+    const refuse = () => gate.reject(new Error("The agent would not take it."));
+    const first = scripted([ASK], { steer: steering.hook, close: refuse }, { canSteer: true });
+    const { engine } = await start(home, first.agents);
+    let peer = await owner(engine.port);
+    const { taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Choose");
+    await eventOf(peer, "request.changed");
+    await sent(peer, taskId, "Also this");
+    await steering.was;
+    await engine.close();
+
+    const again = (await start(home, scripted([say("Later")]).agents)).engine;
+    peer = await owner(again.port);
+    const shown = await snapshotWhen(peer, taskId, replied("Later"));
+    expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
+  });
+
+  it("keeps an answer the closing engine could not hand on, and forwards it at the next start", async () => {
+    const home = newHome();
+    const gate = deferred();
+    const responding = reached(() => gate.promise);
+    // The agent stops waiting for the answer only once the engine is closing.
+    const refuse = () => gate.reject(new Error("The agent stopped waiting."));
+    const first = scripted([ASK], { respond: responding.hook, close: refuse });
+    const { engine } = await start(home, first.agents);
+    let peer = await owner(engine.port);
+    const { taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Choose");
+    await eventOf(peer, "request.changed");
+    const turnId = (await snapshot(peer, taskId)).turns[0]?.id;
+    const answer = { text: "Blue" };
+    await command(peer, "request.answer", { turnId, requestId: "q1", answer });
+    await responding.was;
+    await engine.close();
+
+    const again = (await start(home, scripted([say("Thanks")]).agents)).engine;
+    peer = await owner(again.port);
+    const shown = await snapshotWhen(peer, taskId, replied("Thanks"));
+    expect(
+      shown.messages.some((each) => each.role === "person" && each.text.includes("Blue")),
+    ).toBe(true);
+  });
+
+  it("changes nothing in the record and releases the home when it fails half-way", async () => {
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => void taken.close());
+    const address = taken.address();
+    if (address === null || typeof address === "string") throw new Error("no port");
+    const home = newHome();
+    await expect(start(home, scripted([]).agents, address.port)).rejects.toThrow(/EADDRINUSE/);
+    // No command was decided: no check of the bots, no recovery of turns.
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    try {
+      expect(db.prepare("SELECT count(*) AS n FROM receipts").get()).toEqual({ n: 0 });
+    } finally {
+      db.close();
+    }
+    const engine = (await start(home, scripted([]).agents)).engine;
+    await engine.close();
+  });
+
+  it("is refused before anything is opened without its agents, their environment or a good secret", async () => {
+    const home = newHome();
+    const agents = scripted([]).agents;
+    const refused = (options: object) => startEngine(options as StartEngineOptions);
+    await expect(refused({ home, ownerSecret: SECRET, env: ENV })).rejects.toThrow("its agents");
+    await expect(refused({ home, ownerSecret: SECRET, agents })).rejects.toThrow("environment");
+    await expect(refused({ home, ownerSecret: "short", agents, env: ENV })).rejects.toThrow(
+      "secret",
+    );
+    expect(existsSync(home)).toBe(false);
+  });
+
+  it("keeps its home to this user and refuses a home or a bots folder that is a link", async () => {
+    const home = newHome();
+    mkdirSync(home);
+    chmodSync(home, 0o755);
+    const { engine } = await start(home, scripted([]).agents);
+    const mode = (path: string) => statSync(path).mode & 0o777;
+    expect(mode(home)).toBe(0o700);
+    expect(mode(join(home, "bots"))).toBe(0o700);
+    expect(mode(join(home, "record.sqlite"))).toBe(0o600);
+    expect(mode(join(home, "record.sqlite-wal"))).toBe(0o600);
+    await engine.close();
+
+    const linked = join(tempDir("engine-link-"), "home");
+    symlinkSync(home, linked);
+    await expect(start(linked, scripted([]).agents)).rejects.toThrow("is a link");
+    const other = newHome();
+    mkdirSync(other);
+    symlinkSync(join(home, "bots"), join(other, "bots"));
+    await expect(start(other, scripted([]).agents)).rejects.toThrow("is a link");
+  });
+});
+
+describe("the engine's command", () => {
+  it("takes a home and the descriptor of the owner's secret, and nothing else", () => {
+    expect(parseEngineArgs(["--home", "/engine", "--secret-fd", "3"])).toEqual({
+      home: "/engine",
+      secretFd: 3,
+    });
+    expect(() => parseEngineArgs(["--secret-fd", "3"])).toThrow("--home");
+    expect(() => parseEngineArgs(["--home", "/engine"])).toThrow("--secret-fd");
+    expect(() => parseEngineArgs(["--home", "/engine", "--secret-fd", "0"])).toThrow("3 or more");
+    expect(() => parseEngineArgs(["--home", "/engine", "--secret-fd", "x"])).toThrow();
+    expect(() => parseEngineArgs(["--home", "/e", "--secret-fd", "3", "--secret", "s"])).toThrow();
+    expect(() => parseEngineArgs(["--home", "/e", "--secret-fd", "3", "extra"])).toThrow();
+  });
+
+  it("reads the owner's secret from a descriptor up to its first line break, never from a terminal, and refuses a long one", async () => {
+    const folder = tempDir("engine-secret-");
+    const fdOf = (text: string) => {
+      const path = join(folder, `secret-${++ids}`);
+      writeFileSync(path, text);
+      return openSync(path, "r");
+    };
+    expect(await readSecret(fdOf(`${SECRET}\r\nleft unread`))).toBe(SECRET);
+    expect(await readSecret(fdOf(SECRET))).toBe(SECRET);
+    const longest = "s".repeat(MAX_SECRET_BYTES);
+    expect(await readSecret(fdOf(`${longest}\r\n`))).toBe(longest);
+    await expect(readSecret(fdOf(`${longest}s`))).rejects.toThrow("too long");
+    await expect(readSecret(fdOf(`${longest}s\r\n`))).rejects.toThrow("too long");
+    await expect(readSecret(fdOf(SECRET), () => true)).rejects.toThrow("terminal");
+  });
+
+  async function run(stdin: PassThrough) {
+    const folder = tempDir("engine-bin-");
+    const home = join(folder, "home");
+    writeFileSync(join(folder, "secret"), `${SECRET}\n`);
+    const stdout = new PassThrough();
+    const fd = String(openSync(join(folder, "secret"), "r"));
+    const running = await runEngine({
+      argv: ["--home", home, "--secret-fd", fd],
+      agents: scripted([]).agents,
+      env: ENV,
+      stdin,
+      stdout,
+    });
+    onTestFinished(() => running.engine.close());
+    return { ...running, home, printed: String(stdout.read()) };
+  }
+
+  it("starts with the agents it is given, prints where it listens and closes when its input ends", async () => {
+    const stdin = new PassThrough();
+    const { engine, closed, home, printed } = await run(stdin);
+    expect(printed).toBe(`${JSON.stringify({ port: engine.port, engineId: engine.engineId })}\n`);
+    const peer = await owner(engine.port);
+    stdin.end();
+    await closed;
+    expect(await peer.closed).toBe(1001);
+    // The home is free again.
+    await (await start(home, scripted([]).agents)).engine.close();
+  });
+
+  it("closes at once when its input ended before it listened", async () => {
+    const stdin = new PassThrough();
+    stdin.end();
+    stdin.resume();
+    await new Promise((resolve) => stdin.once("end", resolve));
+    const { closed, home } = await run(stdin);
+    await closed;
+    await (await start(home, scripted([]).agents)).engine.close();
+  });
+});
