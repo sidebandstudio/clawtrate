@@ -30,8 +30,11 @@ export function mergeLimits(
   return { ...known, ...Object.fromEntries(kept) };
 }
 
-/** Codex's limits as the session reports them: its two windows and its plan, as it gave them. */
-export function codexLimits(limits: RateLimitSnapshot): AgentLimits {
+/**
+ * Codex's limits as the session reports them: its two windows and its plan, as it gave them;
+ * undefined when it gave none of them.
+ */
+export function codexLimits(limits: RateLimitSnapshot): AgentLimits | undefined {
   const windows: LimitWindow[] = [];
   for (const id of ["primary", "secondary"] as const) {
     const window = limits[id];
@@ -45,6 +48,7 @@ export function codexLimits(limits: RateLimitSnapshot): AgentLimits {
       ...(window.windowDurationMins == null ? {} : { windowMinutes: window.windowDurationMins }),
     });
   }
+  if (windows.length === 0 && limits.planType == null) return undefined;
   return { windows, ...(limits.planType == null ? {} : { plan: limits.planType }) };
 }
 

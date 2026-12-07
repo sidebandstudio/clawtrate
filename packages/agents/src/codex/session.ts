@@ -79,6 +79,9 @@ export class CodexSession implements AgentSession {
   subscribe(listener: (event: AgentEvent) => void): () => void {
     this.#listeners.add(listener);
     listener(this.#state);
+    // What Codex has said of its limits so far, sent before anyone was listening included.
+    const known = this.#limits && codexLimits(this.#limits);
+    if (known) listener({ type: "limits", limits: known });
     return () => this.#listeners.delete(listener);
   }
 
@@ -179,7 +182,7 @@ export class CodexSession implements AgentSession {
       // What this update said, and nothing it left out: the engine keeps the rest.
       const limits = codexLimits(effect.limits);
       const shown = JSON.stringify(limits);
-      if (shown !== this.#shownLimits) {
+      if (limits && shown !== this.#shownLimits) {
         this.#shownLimits = shown;
         this.#emit({ type: "limits", limits });
       }

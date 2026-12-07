@@ -236,6 +236,32 @@ describe("the Codex adapter", () => {
     ]);
   });
 
+  it("gives limits sent while opening to its listener, then each update as sent, none empty", async () => {
+    // Hand-made: the first update arrives before the conversation is started.
+    const play = playCodex("limits_at_open");
+    const session = await play.open();
+    await session.startTurn(turn("Say hi."));
+    await play.events.until(ended);
+    await play.events.until(closed);
+    play.player.finish();
+    const fiveHour = (usedPercent: number) => ({
+      id: "primary",
+      usedPercent,
+      resetsAt: new Date(1790310000 * 1000).toISOString(),
+      windowMinutes: 300,
+    });
+    const weekly = {
+      id: "secondary",
+      usedPercent: 40,
+      resetsAt: new Date(1790900000 * 1000).toISOString(),
+      windowMinutes: 10080,
+    };
+    expect(play.events.of("limits")).toEqual([
+      { type: "limits", limits: { windows: [fiveHour(20), weekly], plan: "plus" } },
+      { type: "limits", limits: { windows: [fiveHour(30)] } },
+    ]);
+  });
+
   it("starts Codex with its home set to the session's, on top of the environment as given", async () => {
     const play = playCodex("simple");
     const home = "/tmp/codex-adapter-test-home";
