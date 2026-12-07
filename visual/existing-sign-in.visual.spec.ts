@@ -56,7 +56,7 @@ for (const size of [WIDE, PHONE])
       await existing(page, "plan", "admin", false);
       const entry = settings(page).getByTestId("existing-sign-in");
       await expect(entry).toContainText(W.title);
-      await expect(entry).toContainText(W.entryLine);
+      await expect(entry).toContainText(W.elsewhere.line);
       await entry.click();
       await expect(plan(page).getByTestId("claude-plan-status")).toHaveText(W.signedIn("max"));
       await expect(plan(page).getByTestId("claude-plan-changes").getByRole("listitem")).toHaveText([
@@ -103,14 +103,13 @@ for (const size of [WIDE, PHONE])
       // An end with an error: no cause line, which would say the title again.
       await expect(status).not.toContainText("The installer");
       await expect(status).toContainText(W.setUpRetryHint);
-      // Try again filled, as Sign in is on its own not-finished face; Check again a grey pill.
+      // Try again filled, as Sign in is on its own not-finished face; Check again the ordinary button.
       await expect(status.getByRole("button", { name: W.tryAgain })).toHaveAttribute(
         "data-variant",
         "primary",
       );
-      await expect(status.getByRole("button", { name: W.checkAgain })).toHaveAttribute(
+      await expect(status.getByRole("button", { name: W.checkAgain })).not.toHaveAttribute(
         "data-variant",
-        "pill",
       );
       await expect(filled(page)).toHaveCount(1);
       await expect(status.getByRole("link", { name: W.offerSetupLink })).toHaveAttribute(
@@ -129,10 +128,9 @@ for (const size of [WIDE, PHONE])
       await expect(status).toContainText(W.setUpNoRetryHint);
       await expect(status).not.toContainText("Try again");
       await expect(status.getByRole("button", { name: W.tryAgain })).toHaveCount(0);
-      // The thing to do is outside the app: Check again stays a grey pill, nothing filled.
-      await expect(status.getByRole("button", { name: W.checkAgain })).toHaveAttribute(
+      // The thing to do is outside the app: Check again stays the ordinary button, nothing filled.
+      await expect(status.getByRole("button", { name: W.checkAgain })).not.toHaveAttribute(
         "data-variant",
-        "pill",
       );
       await expect(filled(page)).toHaveCount(0);
       await expect(status.getByRole("link", { name: W.offerSetupLink })).toBeVisible();

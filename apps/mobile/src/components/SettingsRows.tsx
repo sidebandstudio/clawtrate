@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { ChevronIcon } from "./icons.tsx";
-import { Txt } from "./ui.tsx";
+import { NameValueRow, StateValue } from "./NameValueRow.tsx";
+import { Txt, type DotTone } from "./ui.tsx";
 
 export function SettingsGroup({ title, children }: { title?: string; children: ReactNode }) {
   const { c } = useTheme();
@@ -53,6 +54,7 @@ export function SettingsRow({
   label,
   value,
   valueID,
+  valueDot,
   onPress,
   testID,
   disabled = false,
@@ -61,11 +63,13 @@ export function SettingsRow({
   valueTone = "text-muted",
   strong = false,
   navigates = true,
+  wrapValue = false,
   rowRef,
 }: {
   label: string;
   value?: string;
   valueID?: string;
+  valueDot?: DotTone;
   onPress?: (() => void) | undefined;
   testID: string;
   disabled?: boolean;
@@ -74,27 +78,38 @@ export function SettingsRow({
   valueTone?: ColorToken;
   strong?: boolean;
   navigates?: boolean;
+  wrapValue?: boolean;
   rowRef?: Ref<ComponentRef<typeof Pressable>>;
 }) {
   const { c } = useTheme();
   const { fontScale, width } = useWindowDimensions();
   const below = stacked(fontScale) || width < 350;
-  const valueText = value && (
-    <Txt
-      testID={valueID}
-      size={S["text-sm"]}
-      color={valueTone}
-      style={below ? undefined : { flexShrink: 0 }}
-    >
-      {value}
-    </Txt>
+  const labelProps = { color: tone, weight: strong ? "strong" : "regular" } as const;
+  const valueProps = { testID: valueID, color: valueTone } as const;
+  const state = value && valueDot ? { label: value, tone: valueDot } : undefined;
+  const valueText = state ? (
+    <StateValue state={state} valueProps={valueProps} gap={S["space-1"]} />
+  ) : (
+    value && (
+      <Txt {...valueProps} size={S["text-sm"]} style={below ? undefined : { flexShrink: 0 }}>
+        {value}
+      </Txt>
+    )
   );
-  const content = (
+  const content = wrapValue ? (
+    <View style={{ flex: 1 }}>
+      <NameValueRow
+        label={label}
+        value={value}
+        state={state}
+        labelProps={labelProps}
+        valueProps={valueProps}
+      />
+    </View>
+  ) : (
     <>
       <View style={{ flex: 1, gap: 2 }}>
-        <Txt color={tone} weight={strong ? "strong" : "regular"}>
-          {label}
-        </Txt>
+        <Txt {...labelProps}>{label}</Txt>
         {below && valueText}
       </View>
       {!below && valueText}

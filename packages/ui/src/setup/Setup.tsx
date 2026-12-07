@@ -40,6 +40,7 @@ import {
   ChevronIcon,
   ClockIcon,
   CloseIcon,
+  InfoIcon,
   PauseIcon,
   PlusIcon,
   WarnIcon,
@@ -475,9 +476,10 @@ function LookResult({
           heading="OpenClaw is running"
           facts={runningFacts(look)}
         >
-          <Note tone="warn">
+          {/* A plain line, said with the screen's title: it is why Advanced is the way on. */}
+          <p className="s-lede s-after-facts" data-s-announce="">
             {`OpenClaw ${look.version} isn't the version this ${PRODUCT_NAME} is tested with (${TESTED_OPENCLAW_VERSION}). Use Advanced to try connecting.`}
-          </Note>
+          </p>
           <Actions>{advanced}</Actions>
         </Found>
       );
@@ -563,11 +565,13 @@ function LookResult({
           </p>
         </Found>
       );
-    case "cant-tell":
+    case "cant-tell": {
+      const skipped = look.reason === "read-only" || look.reason === "tls";
       return (
         <Found
-          mark={<WarnIcon />}
-          tone="warn"
+          // A check skipped on purpose, or settings that ask for a secure address, is no failure.
+          mark={skipped ? <InfoIcon /> : <WarnIcon />}
+          tone={skipped ? undefined : "warn"}
           heading={
             // TLS on: the settings were read, and local connect has no Connect for them.
             look.reason === "tls"
@@ -590,6 +594,7 @@ function LookResult({
           )}
         </Found>
       );
+    }
     case "cant-run":
       return (
         <Found mark={<WarnIcon />} tone="warn" heading="Clawtrate couldn't run OpenClaw here">
@@ -605,7 +610,7 @@ function LookResult({
       );
     case "not-token":
       return (
-        <Found mark={<WarnIcon />} tone="warn" heading="This gateway uses another way to sign in">
+        <Found mark={<InfoIcon />} heading="This gateway uses another way to sign in">
           <Lede>Clawtrate connects by itself only to gateways that use a token. Use Advanced.</Lede>
           <p className="s-links">
             <SmallLink onClick={onAdvanced}>Advanced</SmallLink>
@@ -614,11 +619,7 @@ function LookResult({
       );
     case "named-profile":
       return (
-        <Found
-          mark={<WarnIcon />}
-          tone="warn"
-          heading={`OpenClaw settings found for ${look.profile}`}
-        >
+        <Found mark={<InfoIcon />} heading={`OpenClaw settings found for ${look.profile}`}>
           <Lede>Clawtrate needs this profile's gateway address to connect.</Lede>
           <Actions>
             {advanced}
@@ -629,7 +630,7 @@ function LookResult({
     case "not-found":
       if (offer.install)
         return (
-          <Found mark={<WarnIcon />} tone="warn" heading="Clawtrate didn't find OpenClaw here">
+          <Found mark={<PlusIcon />} heading="Clawtrate didn't find OpenClaw here">
             {look.leftover && (
               <Hint>
                 An earlier setup attempt didn't finish. Clawtrate checks its files before trying
@@ -660,13 +661,9 @@ function LookResult({
               clawtrate profile in your home folder and starts when you log in. Clawtrate connects
               this Mac with full control. The gateway listens only on this Mac, with network
               discovery and Tailscale access off. Other devices won't find it automatically unless
-              you enable discovery. To remove OpenClaw, run{" "}
-              <code>bin/openclaw --profile clawtrate uninstall</code> from the openclaw folder in
-              Clawtrate's app data. By default, the command removes only the gateway service. Your
-              bots' files stay in the .openclaw-clawtrate folder in your home folder, and the
-              program stays in the openclaw folder in Clawtrate's app data. You can move those
-              folders and the openclaw-install.json file in Clawtrate's app data to the Trash
-              yourself.
+              you enable discovery. Removing the Clawtrate app doesn't remove OpenClaw. To remove
+              OpenClaw later, choose Remove OpenClaw… in Settings, under Gateway. You can keep the
+              gateway's settings, bots and conversations.
             </InfoCard>
             <p className="s-links">
               <SmallLink onClick={onAdvanced}>Advanced</SmallLink>
@@ -1188,7 +1185,9 @@ export function SetupFlow({
     shown.current = key;
     const title = root.current?.querySelector<HTMLElement>("[data-s-title]");
     if (!title) return;
-    setAnnounced(title.textContent ?? "");
+    // The title, and a line the screen says with it (`data-s-announce`).
+    const line = root.current?.querySelector<HTMLElement>("[data-s-announce]")?.textContent;
+    setAnnounced([title.textContent ?? "", line].filter(Boolean).join(". "));
     // Not on launch: nothing had focus to lose.
     if (!first) title.focus();
   }, [key]);
@@ -1466,7 +1465,7 @@ export function SetupFlow({
   return (
     <div className="setup" ref={root} onKeyDown={onKeyDown} data-testid="setup" data-screen={key}>
       {body}
-      <p className="visually-hidden" aria-live="polite">
+      <p className="visually-hidden" aria-live="polite" data-testid="setup-announced">
         {announced}
       </p>
     </div>

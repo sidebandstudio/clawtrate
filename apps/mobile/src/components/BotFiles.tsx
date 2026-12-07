@@ -22,9 +22,10 @@ import { stampTime } from "../../../../packages/ui/src/format.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
-import type { BotAttachment } from "../transcript.ts";
+import { splitBotFiles, type BotAttachment } from "../transcript.ts";
 import { BotPicture } from "./BotPicture.tsx";
 import { FileIcon } from "./icons.tsx";
+import { LookedAtPictures } from "./LookedAtPictures.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 function BotFile({
@@ -272,22 +273,23 @@ export function BotFiles({
   /** Each row takes the full width, as in a list of files, not under a message. */
   fill?: boolean;
 }) {
+  const { shown, lookedAt } = fill ? { shown: files, lookedAt: [] } : splitBotFiles(files);
+  const pictureKey = JSON.stringify([
+    taskKey,
+    drawnOn.target,
+    drawnOn.connectedAt,
+    drawnOn.gatewayId,
+    canLoad,
+  ]);
   return (
     <View
       testID="bot-files"
       style={{ alignSelf: "stretch", alignItems: fill ? "stretch" : "flex-start", gap: 6 }}
     >
-      {files.map((file, index) =>
+      {shown.map((file, index) =>
         !fill && file.picture ? (
           <BotPicture
-            key={JSON.stringify([
-              taskKey,
-              drawnOn.target,
-              drawnOn.connectedAt,
-              drawnOn.gatewayId,
-              canLoad,
-              file.artifactId,
-            ])}
+            key={`${pictureKey}:${file.artifactId}`}
             taskKey={taskKey}
             picture={file.picture}
             drawnOn={drawnOn}
@@ -305,6 +307,16 @@ export function BotFiles({
             fill={fill}
           />
         ),
+      )}
+      {lookedAt.length > 0 && (
+        <LookedAtPictures
+          key={pictureKey}
+          taskKey={taskKey}
+          pictures={lookedAt}
+          drawnOn={drawnOn}
+          canLoad={canLoad}
+          onScreen={onScreen}
+        />
       )}
     </View>
   );

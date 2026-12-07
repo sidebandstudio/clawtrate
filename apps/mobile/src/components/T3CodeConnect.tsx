@@ -288,13 +288,16 @@ export function T3CodeConnect({
     }
   }
 
-  const status = isConnecting
-    ? "Connecting…"
-    : failed
-      ? "Couldn't read"
-      : shown
-        ? T3_STATE_WORDS[shown]
-        : "Reading…";
+  const status =
+    shown === "approving"
+      ? T3_STATE_WORDS.approving
+      : isConnecting
+        ? "Connecting…"
+        : failed
+          ? "Couldn't read"
+          : shown
+            ? T3_STATE_WORDS[shown]
+            : "Reading…";
   const shortStatus =
     shown === "needs-update"
       ? "Update needed"
@@ -324,9 +327,12 @@ export function T3CodeConnect({
         valueID="t3-code-state"
         label={action === "read" ? labels.read : action ? `${labels[action]} T3 Code` : TITLE}
         value={shortStatus}
+        valueDot={shown === "connected" ? "connected" : isConnecting ? "connecting" : "off"}
         onPress={() => (action ? act() : setShowStatus(true))}
         disabled={disabled || busy !== null || isConnecting}
         busy={busy !== null || isConnecting}
+        navigates={shown !== "approving"}
+        wrapValue={shown === "approving"}
       />
       <Modal
         visible={setup || openSheet !== null}

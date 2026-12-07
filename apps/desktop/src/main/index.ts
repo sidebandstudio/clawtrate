@@ -120,7 +120,7 @@ import {
   type HostRuntime,
 } from "../host/runtime.ts";
 import { computerHost, PILL_FADE, PILL_STOP, PILL_WINDOW } from "./computer.ts";
-import { SetupController } from "../setup/controller.ts";
+import { messageBoxOptions, SetupController, type Confirmation } from "../setup/controller.ts";
 import { catchT3Return } from "./t3-return.ts";
 import { codeSocket } from "../setup/code-socket.ts";
 import { computerPlace, Installer, installSupported } from "../setup/install.ts";
@@ -449,7 +449,7 @@ const claudeFind = LOCAL_CONNECT
 /** Every look at Claude Code, one at a time: the page's, a move's, and Sign in's (#1657). */
 const claudeLooks = new ClaudeCodeLooks();
 const claudeCode = claudeFind
-  ? () => claudeLooks.run(claudeFind).then((found) => found.check)
+  ? (still: () => boolean) => claudeLooks.run(claudeFind, still).then((found) => found.check)
   : null;
 /** Sign in to Claude Code: one at a time across every window, started apart from the questions. */
 const claudeSignIns = new ClaudeCodeSignIns();
@@ -543,8 +543,8 @@ function setupInstaller(): (() => Installer) | null {
         env: process.env,
       }),
       pins: PINS,
-      run: (request, check, lock, unwatched) =>
-        installPrograms.run(request, check, lock, unwatched),
+      run: (request, check, lock, unwatched, keeperFirst) =>
+        installPrograms.run(request, check, lock, unwatched, keeperFirst),
       watched: true,
       keepersLetGo: () => installPrograms.keepersLetGo(),
       signal: installStop.signal,
@@ -558,20 +558,8 @@ function setupInstaller(): (() => Installer) | null {
 }
 
 /** The host's own confirmation (docs/design/setup.md §2): a native dialog, never the page. */
-async function confirmNatively(confirmation: {
-  message: string;
-  detail: string;
-  confirm: string;
-}): Promise<boolean> {
-  const options = {
-    type: "question" as const,
-    message: confirmation.message,
-    detail: confirmation.detail,
-    buttons: [confirmation.confirm, "Cancel"],
-    defaultId: 0,
-    cancelId: 1,
-    noLink: true,
-  };
+async function confirmNatively(confirmation: Confirmation): Promise<boolean> {
+  const options = messageBoxOptions(confirmation);
   const owner = window && !window.isDestroyed() ? window : null;
   const answer = owner
     ? await dialog.showMessageBox(owner, options)

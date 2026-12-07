@@ -33,7 +33,7 @@
     - list:
       - listitem:
         - button "Anthropic · pip, API key, Only Pip can use it. Open.": Anthropic pip · Only Pip can use it Connected
-    - button "Your Claude plan. Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits. Open.": Your Claude plan Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
+    - button "Your Claude plan. Runs Claude Code on the computer that runs your gateway. Open.": Your Claude plan Runs Claude Code on the computer that runs your gateway.
     - heading "New bots" [level=4]
     - button "Default model gpt-5.5, OpenAI": Default model A new bot starts on this unless you choose another. gpt-5.5, OpenAI
     - region "Access": Read-only. Connecting and changing accounts needs admin access.
@@ -67,7 +67,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, reconnecting. Open the gateway menu."
   - button "Settings"

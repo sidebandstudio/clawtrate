@@ -81,3 +81,34 @@ for (const size of SIZES) {
     });
   }
 }
+
+// Amber and the triangle are for what needs the person or went wrong: OpenClaw not set up yet, a
+// check skipped on purpose, another way to sign in, settings found and a version that differs are
+// plain; a look that failed keeps its triangle.
+test.describe("setup's marks", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "1440")!,
+      "dark",
+    ),
+  );
+  for (const state of [
+    "untested",
+    "cant-tell-read-only",
+    "not-token",
+    "local-named-profile",
+    "local-tls",
+    "install-first",
+  ])
+    test(`F-491: setup ${state} carries no amber`, async ({ page }) => {
+      await openFixture(page, `setup=${state}`, "dark");
+      await expect(page.getByTestId("setup")).toBeVisible();
+      await expect(page.locator('[data-tone="warn"]')).toHaveCount(0);
+    });
+  test("F-491: a look that failed keeps its triangle", async ({ page }) => {
+    await openFixture(page, "setup=cant-tell-shape", "dark");
+    await expect(
+      page.getByTestId("setup-found").locator('.empty-mark[data-tone="warn"]'),
+    ).toHaveCount(1);
+  });
+});

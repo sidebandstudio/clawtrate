@@ -1269,7 +1269,7 @@ describe("F-501 F-502: nothing there before, and the narrowed retry", () => {
   it("F-502: a write of the program folder's record that fails removes only the empty folder this attempt made, and offers Try again", async () => {
     const stand = await make();
     const at = layout(stand.place, stand.pins);
-    const full = (file: string, when: "open" | "write") => {
+    const full = (file: string, when: string) => {
       if (file === at.record && when === "write")
         throw Object.assign(new Error("full"), { code: "ENOSPC" });
     };
@@ -1285,7 +1285,7 @@ describe("F-501 F-502: nothing there before, and the narrowed retry", () => {
   it("F-502: a write that fails later, before onboarding, is the same early failure, with the attempt removed", async () => {
     const stand = await make();
     const at = layout(stand.place, stand.pins);
-    const full = (file: string, when: "open" | "write") => {
+    const full = (file: string, when: string) => {
       if (file === at.npmUser && when === "write")
         throw Object.assign(new Error("full"), { code: "ENOSPC" });
     };
@@ -1909,7 +1909,7 @@ describe("F-501 F-502 F-503: the review's closing cases", () => {
   it("F-502: a file that appears in the program folder as the attempt makes its record is never touched, nor is the folder", async () => {
     const stand = await make();
     const at = layout(stand.place, stand.pins);
-    const plant = (file: string, when: "open" | "write") => {
+    const plant = (file: string, when: string) => {
       if (file === at.record && when === "open") writeFileSync(at.record, "someone's\n");
     };
     const { outcome } = await runAll(installer(stand, { beforeWrite: plant }));
@@ -1924,7 +1924,7 @@ describe("F-501 F-502 F-503: the review's closing cases", () => {
   it("F-502: a write that fails removes only the file it made, by its identity: one put in its place is left", async () => {
     const stand = await make();
     const at = layout(stand.place, stand.pins);
-    const swap = (file: string, when: "open" | "write") => {
+    const swap = (file: string, when: string) => {
       if (file !== at.record || when !== "write") return;
       // Another file takes the path, then the write fails.
       unlinkSync(at.record);
@@ -1942,7 +1942,7 @@ describe("F-501 F-502 F-503: the review's closing cases", () => {
   it("F-502: a disk that fills as the onboarding stage is written leaves one record at `installing`, and the attempt and its empty state folder are removed", async () => {
     const stand = await make();
     let opened = 0;
-    const full = (file: string, when: "open" | "write") => {
+    const full = (file: string, when: string) => {
       if (!file.startsWith(`${stand.place.recordFile}.`) || when !== "write") return;
       // The first is the reservation; the second the stage `onboarding`.
       opened += 1;
@@ -3263,7 +3263,7 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
     const stand = await make();
     const id = "7d1f2c3b-0000-4000-8000-000000000003";
     const at = layout(stand.place, stand.pins);
-    const plant = (file: string, when: "open" | "write") => {
+    const plant = (file: string, when: string) => {
       // After the reservation, a file takes the reservation's scratch path (its removal failed).
       if (file === at.npmUser && when === "open")
         writeFileSync(`${stand.place.recordFile}.${id}.installing.next`, "left\n");

@@ -159,9 +159,12 @@ test("F-515: another version is named with a route to Advanced and no Terminal c
   page,
 }) => {
   await openFixture(page, "setup=untested", "light");
-  await expect(page.getByRole("status").filter({ hasText: "2026.9.37" })).toHaveText(
-    "OpenClaw 2026.9.37 isn't the version this Clawtrate is tested with (2026.10.6). Use Advanced to try connecting.",
-  );
+  // A version that differs is a plain line on the screen, not a note, and it is said with the
+  // screen's title in the polite announcement.
+  const line =
+    "OpenClaw 2026.9.37 isn't the version this Clawtrate is tested with (2026.10.6). Use Advanced to try connecting.";
+  await expect(page.locator(".s-lede").filter({ hasText: "2026.9.37" })).toHaveText(line);
+  await expect(page.getByTestId("setup-announced")).toHaveText(`On this computer. ${line}`);
   await expect(page.getByRole("button", { name: "Connect" })).toHaveCount(0);
   await expect(page.getByText("How to update")).toHaveCount(0);
   await expect(page.locator(".command code")).toHaveCount(0);
@@ -913,14 +916,15 @@ test("F-602: the host's late result for its look at start isn't put over a look 
   await expect(page.getByTestId("bot-list")).toBeVisible();
 });
 
-test("F-501: About names what the default OpenClaw uninstall leaves behind", async ({ page }) => {
+test("F-514: About says OpenClaw is removed from Settings, with its data kept if wanted", async ({
+  page,
+}) => {
   await openFixture(page, "setup=install-ready", "light");
   await page.getByRole("button", { name: "About setting up OpenClaw" }).focus();
   const about = page.getByRole("note");
-  await expect(about).toContainText("bin/openclaw --profile clawtrate uninstall");
-  await expect(about).toContainText("By default, the command removes only the gateway service.");
   await expect(about).toContainText(
-    "Your bots' files stay in the .openclaw-clawtrate folder in your home folder",
+    "Removing the Clawtrate app doesn't remove OpenClaw. To remove OpenClaw later, choose Remove OpenClaw… in Settings, under Gateway.",
   );
-  await expect(about).toContainText("program stays in the openclaw folder in Clawtrate's app data");
+  await expect(about).toContainText("You can keep the gateway's settings, bots and conversations.");
+  await expect(about).not.toContainText("uninstall");
 });

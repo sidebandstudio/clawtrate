@@ -17,7 +17,7 @@ it("keeps shortening a tag when the row has no time", () => {
   expect(rowWidths(120, 36, 0, 112, 29, 8)).toEqual({ time: false, tag: 76 });
 });
 
-it("F-667: drops the time from a task row when it would cut the name", () => {
+it("drops the time from a bot row when it would cut the bot's name", () => {
   expect(rowWidths(180, 124, 48, 0, 0, 8)).toEqual({ time: true, tag: 0 });
   expect(rowWidths(179, 124, 48, 0, 0, 8)).toEqual({ time: false, tag: 0 });
 });

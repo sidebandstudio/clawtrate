@@ -296,6 +296,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     const form = choice.type === DUO ? "duo" : "phone";
     const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
     const t3SignIn = titles.some((title) => title.startsWith("F-655 F-656 F-657 F-659:"));
+    const onlyLookedAt = titles.length === 1 && titles[0]!.startsWith("F-683:");
     const onlyFastMode =
       titles.length > 0 &&
       titles.every(
@@ -310,7 +311,9 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
         flags: [
           ...(t3SignIn ? ["--with-t3-code-sign-in"] : []),
           // These checks pair their own phone and use no sample chats.
-          ...(onlyFastMode || (t3SignIn && titles.length === 1) ? ["--no-seed"] : []),
+          ...(onlyFastMode || onlyLookedAt || (t3SignIn && titles.length === 1)
+            ? ["--no-seed"]
+            : []),
         ],
       },
       { name: "profile", filter: "bot-profile", flags: ["--with-plugin", "clawtrate-bots"] },
@@ -355,6 +358,8 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
           record.instance,
           "--run-id",
           run,
+          // No check calls the coding agent, and its start held turns up to 30 s each (#1479).
+          "--no-coding-agent",
           ...group.flags,
           ...(t3Tls && t3Approval
             ? [
