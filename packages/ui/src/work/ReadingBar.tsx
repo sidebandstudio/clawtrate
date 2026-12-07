@@ -58,7 +58,14 @@ export function ReadingBar({
   /** The pill, while its menu is open: where the menu hangs, and the trigger it leaves to. */
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const entries: MenuEntry[] = [
-    { kind: "head", title, lines: facts.map(([label, value]) => `${label}: ${value}`) },
+    // Its facts under its title, which names it already.
+    {
+      kind: "head",
+      title,
+      lines: facts
+        .filter(([label]) => label !== "Name")
+        .map(([label, value]) => `${label}: ${value}`),
+    },
     {
       kind: "item",
       label: "Show in chat",

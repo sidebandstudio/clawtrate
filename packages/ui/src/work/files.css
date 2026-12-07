@@ -1739,7 +1739,9 @@
 
 /* The page at its full width on the app's background; focus shows on the control that has it,
    never as an outline round the whole viewer. */
-.shell[data-wide="true"] .pdf-scroll {
+.shell[data-wide="true"] .pdf-scroll,
+.shell[data-wide="true"] .pdf-viewer {
+  border-radius: 0;
   background: var(--bg);
 }
 
@@ -1807,6 +1809,19 @@
 /* A narrow window: the pill from the left edge, taking what room is left; the bar keeps the page
    count, Find, Download and Close, and zoom is by pinch and ⌘+ / ⌘−. */
 @container app (max-width: 687px) {
+  /* One pane at a time: the view is the one shown, whatever the list or conversation was. */
+  .shell[data-wide="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shell[data-wide="true"] > .rail {
+    display: none;
+  }
+
+  .shell[data-wide="true"] > .main-pane {
+    display: flex;
+  }
+
   .reading-bar {
     justify-content: flex-start;
     gap: 8px;
