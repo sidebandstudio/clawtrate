@@ -97,6 +97,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/origins.ts:OTHER_TOOL_CLASS":
     "static, the gateway's eleven route classes of other surfaces",
   "packages/core/src/computer.ts:BUSY_REASONS": "static, the plugin's five busy codes",
+  "packages/core/src/computer-words.ts:SCREEN_CONTROL_STEPS":
+    "static, the four steps that turn on screen control",
   "packages/core/src/desktop.ts:VIEW_ONLY_MESSAGES":
     "static, the RFB client messages a watching viewer may send",
   "packages/core/src/stop-words.ts:STOP_NOW": "static, the three ways of typing Stop now",

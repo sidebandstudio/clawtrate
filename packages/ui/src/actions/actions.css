@@ -331,6 +331,10 @@
   color: var(--text);
 }
 
+.action-help {
+  margin: 0 0 10px;
+}
+
 .action-note {
   margin: 0 0 10px;
   font-size: var(--text-sm);

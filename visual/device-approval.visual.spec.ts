@@ -869,3 +869,20 @@ test("F-621: after an approval that differs, nothing is removed until Remove thi
     { type: "removeDevice", deviceId: expect.any(String) },
   ]);
 });
+
+test.describe("devices asking, as a card", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "1440")!,
+      "dark",
+    ),
+  );
+  test("the devices asking are rows of one card", async ({ page }) => {
+    await openFixture(page, "scene=devices-asking", "dark");
+    const dialog = await openGatewaySettings(page);
+    const list = dialog.locator(".device-requests ul");
+    const background = await list.evaluate((each) => getComputedStyle(each).backgroundColor);
+    expect(background).not.toBe("rgba(0, 0, 0, 0)");
+    await expect(list.locator("li")).toHaveCount(3);
+  });
+});

@@ -8,13 +8,20 @@
 // computer (`SetupState`, fixed facts). The one repair, reconnecting on the route already chosen
 // and reading again, is the client's (`ClawtrateClient.repairHelp`).
 
-import { botChecks, type BotFacts, type HelpSubject } from "./diagnostics-bot.ts";
+import {
+  botChecks,
+  desktopCheck,
+  type BotFacts,
+  type DesktopFacts,
+  type HelpSubject,
+} from "./diagnostics-bot.ts";
 import { INSTALL_OPENCLAW_VERSIONS, TESTED_OPENCLAW_VERSION, type SetupState } from "./setup.ts";
 import type { ConnectionState } from "./types.ts";
 
 /**
  * The checks, in the order they are shown. The two `local-` ones only where the host looks here;
- * the last five only when Help was opened from a bot's failure (`diagnostics-bot.ts`).
+ * the account to routine ones only when Help was opened from a bot's failure, and `desktop` only
+ * from a bot's refused attempt at a computer's screen (`diagnostics-bot.ts`).
  */
 export const HELP_CHECK_IDS = [
   "connection",
@@ -28,6 +35,7 @@ export const HELP_CHECK_IDS = [
   "model",
   "attempt",
   "routine",
+  "desktop",
 ] as const;
 export type HelpCheckId = (typeof HELP_CHECK_IDS)[number];
 
@@ -281,6 +289,8 @@ export type HelpInput = {
   secrets?: readonly string[];
   /** The bot Help was opened about, with its failure; absent from the menu. */
   bot?: BotFacts;
+  /** What the gateway said about screen control, when Help was opened from a refusal of it. */
+  desktop?: DesktopFacts;
 };
 
 const check = (
@@ -624,6 +634,7 @@ export function helpChecks(input: HelpInput): HelpCheck[] {
   if (input.setup !== undefined)
     checks.push(localServiceCheck(input.setup), localInstallCheck(input.setup));
   if (input.bot) checks.push(...botChecks(input.bot, input.secrets));
+  if (input.desktop) checks.push(desktopCheck(input.desktop, input.secrets));
   return checks;
 }
 
