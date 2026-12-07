@@ -25,6 +25,7 @@ import {
   type Route,
   type RoutinesRoute,
 } from "../src/navigation.ts";
+import { Name } from "../src/components/ui.tsx";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { Routines } from "../src/screens/Routines.tsx";
 import { ThemeContext, themeFor, TOUCH } from "../src/theme/index.ts";
@@ -347,7 +348,8 @@ it("F-242: tapping the bot header opens its profile at the largest text size", a
   expect(header.props.accessibilityLabel).toBe("Notes");
   expect(header.props.accessibilityHint).toBe("Opens profile");
   expect(header.props.style({ pressed: false }).minHeight).toBe(TOUCH.taskRow);
-  expect(header.findByType(nativeType("Text")).props.numberOfLines).toBeUndefined();
+  // The name wraps, at its spaces only.
+  expect(header.findByType(Name).props.numberOfLines).toBeUndefined();
   await press(header);
   expect(onProfile).toHaveBeenCalledOnce();
 });
@@ -374,11 +376,17 @@ it("F-252: lists only this bot's routines in schedule order and reads each wrapp
     minHeight: TOUCH.taskRow,
     backgroundColor: DARK["bg-bubble"],
   });
+  // The name wraps at its spaces, each word a line of its own text; the other lines wrap freely.
+  const name = running.findByType(Name);
+  expect(name.props.numberOfLines).toBeUndefined();
+  const words = new Set(name.findAllByType(nativeType("Text")));
   expect(
     running
       .findAllByType(nativeType("Text"))
       .every(
-        (node) => node.props.numberOfLines === undefined && node.props.allowFontScaling !== false,
+        (node) =>
+          (words.has(node) || node.props.numberOfLines === undefined) &&
+          node.props.allowFontScaling !== false,
       ),
   ).toBe(true);
   expect(tree()).not.toMatch(/Animated|LayoutAnimation/);

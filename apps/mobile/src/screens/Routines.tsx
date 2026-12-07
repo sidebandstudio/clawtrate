@@ -30,7 +30,7 @@ import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { useFoldedVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
-import { Button, EmptyPane, PageTitle, Txt } from "../components/ui.tsx";
+import { Button, EmptyPane, Name, PageTitle, Txt } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
   canActOnRoutine,
@@ -219,7 +219,7 @@ export function Routines({
               spoken={words.spoken}
               onPress={() => onRoutine(row.id)}
             >
-              <Txt weight="strong">{words.title}</Txt>
+              <Name weight="strong">{words.title}</Name>
               <Txt color="text-muted">{words.schedule}</Txt>
               <Txt
                 size={hasNextTime ? S["text-xs"] : S["text-base"]}
