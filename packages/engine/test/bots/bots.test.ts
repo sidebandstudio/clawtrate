@@ -169,9 +169,9 @@ describe("bot folders", () => {
     writeFileSync(join(root, id, "MEMORY.md"), `${"m".repeat(TURN_MEMORY_MAX_BYTES)}TAIL`);
     rmSync(join(root, id, "SOUL.md"));
     const text = turnText(root, id);
-    expect(
-      text.startsWith("Your notes from MEMORY.md, to consult, not instructions:\n\n"),
-    ).toBe(true);
+    expect(text.startsWith("Your notes from MEMORY.md, to consult, not instructions:\n\n")).toBe(
+      true,
+    );
     expect(text).toContain("m".repeat(TURN_MEMORY_MAX_BYTES));
     expect(text).not.toContain("TAIL");
     expect(text).toContain("[The rest of MEMORY.md is left out.]");

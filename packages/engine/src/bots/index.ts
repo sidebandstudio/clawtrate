@@ -69,7 +69,13 @@ const CREATING = ".creating-";
 const REMOVED_ENTRY = /^([a-z0-9]+(?:-[a-z0-9]+)*)-(\d+)$/;
 const CLAUDE_MD = "@AGENTS.md\n";
 /** The bot's own files at the top of its folder; `memory/` and `skills/` below it are its own too. */
-export const BOT_OWN_FILES = ["AGENTS.md", "SOUL.md", "MEMORY.md", "USER.md", "IDENTITY.md"] as const;
+export const BOT_OWN_FILES = [
+  "AGENTS.md",
+  "SOUL.md",
+  "MEMORY.md",
+  "USER.md",
+  "IDENTITY.md",
+] as const;
 export const BOT_OWN_FOLDERS = ["memory/", "skills/"] as const;
 /** The files in a bot's folder the engine writes. */
 export const BOT_ENGINE_FILES = ["bot.json", "CLAUDE.md"] as const;

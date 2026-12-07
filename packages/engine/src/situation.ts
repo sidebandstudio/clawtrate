@@ -244,11 +244,19 @@ export function createSituation(options: {
         startedBy: startedBy(messages),
         rules: bot.rules ?? "",
       });
-      return { text: [bot.instructions, text].filter((part) => part !== "").join("\n"), told: facts };
+      return {
+        text: [bot.instructions, text].filter((part) => part !== "").join("\n"),
+        told: facts,
+      };
     },
     note(task, last) {
       const current = told(task);
-      const context = buildTurnNote({ now: clock.now(), timeZone: timeZone(), current, told: last });
+      const context = buildTurnNote({
+        now: clock.now(),
+        timeZone: timeZone(),
+        current,
+        told: last,
+      });
       return { context, told: current };
     },
   };

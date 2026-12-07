@@ -100,7 +100,13 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
   const { agents, env, stdin, computer } = options;
-  const engine = await startEngine({ home, ownerSecret, agents, env, ...(computer && { computer }) });
+  const engine = await startEngine({
+    home,
+    ownerSecret,
+    agents,
+    env,
+    ...(computer && { computer }),
+  });
   const { port, engineId } = engine;
   options.stdout.write(`${JSON.stringify({ port, engineId })}\n`);
   const closed = new Promise<void>((resolve, reject) => {
@@ -124,7 +130,11 @@ const SYSTEM_NAMES: Readonly<Record<string, string>> = { Darwin: "macOS", Window
 export function thisComputer(): Computer {
   const kernel = `${type()} ${release()}`;
   const name = SYSTEM_NAMES[type()];
-  return { host: hostname(), os: name === undefined ? kernel : `${name} (${kernel})`, arch: arch() };
+  return {
+    host: hostname(),
+    os: name === undefined ? kernel : `${name} (${kernel})`,
+    arch: arch(),
+  };
 }
 
 async function main(): Promise<void> {
