@@ -35,6 +35,7 @@ import {
   botMove,
   botSheet,
   changeFor,
+  homeSheetGateway,
   isMove,
   mainTaskForCopy,
   placeOf,
@@ -151,8 +152,14 @@ export function useBotActions({
       dismiss();
     };
   }, []);
-  // Home is no longer on the gateway a sheet was opened on: the sheet goes.
-  useEffect(() => dismiss, [stamp.gatewayId, stamp.target]);
+  // A reconnect to the same target clears gatewayId until identity returns; keep the sheet until
+  // the target changes or a different gateway answers.
+  const seenGateway = useRef(stamp);
+  useEffect(() => {
+    const step = homeSheetGateway(seenGateway.current, { gatewayId, target: stamp.target });
+    seenGateway.current = step.seen;
+    if (step.close) dismiss();
+  }, [gatewayId, stamp.target]);
   // The newest sheet: an older one's choice acts on nothing.
   const asked = useRef(0);
   // How many times Home has scrolled: a hold it scrolled during opens nothing.
