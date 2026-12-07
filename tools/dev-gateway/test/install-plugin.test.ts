@@ -40,7 +40,7 @@ import {
 } from "../src/install-plugin.ts";
 import { instanceLockPath, withLock } from "../src/lock.ts";
 import type { OperatorSession } from "../src/operator.ts";
-import type { PluginRecord } from "../../../packages/core/src/plugin-install.ts";
+import { STAGE_MS, type PluginRecord } from "../../../packages/core/src/plugin-install.ts";
 import {
   ARCHIVE,
   FakeGateway,
@@ -439,5 +439,23 @@ describe("--install-plugin", () => {
     );
     expect(ctx.answered(new Refusal({ message: "no", code: "INVALID_REQUEST" }))).toBe(true);
     expect(ctx.answered(new Error("not connected"))).toBe(false);
+  });
+
+  it("waits as long as the engine asks for a request, and two minutes otherwise (#1923)", async () => {
+    const waits: number[] = [];
+    const ctx = operatorContext(
+      {
+        ...session(FakeGateway.at("2026.10.6", "fresh")),
+        requestOnce: async (_method: string, _params: unknown, timeoutMs: number) => {
+          waits.push(timeoutMs);
+          return {};
+        },
+      } as unknown as OperatorSession,
+      recordMap(new Map()),
+      packedOnce(),
+    );
+    await ctx.request("plugins.install", {}, { timeoutMs: STAGE_MS });
+    await ctx.request("config.get", {});
+    expect(waits).toEqual([STAGE_MS, 120_000]);
   });
 });
