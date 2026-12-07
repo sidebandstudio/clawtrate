@@ -19,7 +19,7 @@ import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
 const FACTS: SituationFacts = {
   name: "Ada",
-  folder: "/home/clawtrate/bots/ada",
+  folder: "/srv/clawtrate/bots/ada",
   computer: { host: "studio", os: "macOS (Darwin 24.6.0)", arch: "arm64" },
   timeZone: "Europe/Paris",
   title: "Plan the week",
@@ -37,7 +37,7 @@ describe("the text a bot's session starts with", () => {
     const text = buildSituation(FACTS);
     const facts = [
       "You are Ada, a bot in Clawtrate.",
-      "/home/clawtrate/bots/ada",
+      "/srv/clawtrate/bots/ada",
       "AGENTS.md, SOUL.md, MEMORY.md, USER.md, IDENTITY.md, memory/ and skills/",
       "bot.json and CLAUDE.md",
       "studio",
