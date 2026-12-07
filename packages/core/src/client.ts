@@ -3793,24 +3793,20 @@ export class ClawtrateClient {
     // Confirm which gateway answers before reading accounts or screen control from it (#1761).
     const { read, desktop, attempts } = await this.helpReads(origin, epoch);
     if (epoch !== this.helpEpoch || !this.state.help) return;
-    let finalRead = read;
     // The bot's accounts, read with the app's own read when they aren't held, or were read
     // before this bot was on the gateway: the gateway's records only, never a request to a
     // provider. Only once the answering gateway is confirmed to be the one asked about.
     if (
       about &&
-      !about.desktop &&
       sameHelpGateway({ connection: this.state.connection, origin, read }) &&
       (this.state.accounts.status !== "ready" ||
         !this.state.accounts.bindings.some((each) => each.botId === about.botId)) &&
       this.state.connection.status === "connected"
     ) {
-      const generation = this.generation;
       await this.refreshAccounts().catch(() => {});
       if (epoch !== this.helpEpoch || !this.state.help) return;
-      if (generation !== this.generation) finalRead = { kind: "no-answer" };
     }
-    this.showHelpChecks(origin, finalRead, null, desktop, attempts);
+    this.showHelpChecks(origin, read, null, desktop, attempts);
   }
 
   /** What the client holds of the bot Help was opened about: its accounts, run and routine. */
@@ -3984,7 +3980,6 @@ export class ClawtrateClient {
     attempts: ConnectAttempt[],
   ): void {
     const subject = this.state.help?.subject ?? null;
-    const confirmed = sameHelpGateway({ connection: this.state.connection, origin, read });
     this.setHelp({
       status: "ready",
       origin,
@@ -3995,14 +3990,14 @@ export class ClawtrateClient {
         setup: this.state.setup,
         secrets: this.secrets(),
         lastConnectFailure: this.lastConnectFailure,
-        ...(confirmed && subject?.desktop
+        ...(subject?.desktop
           ? {
               desktop: {
                 ...(desktop ?? { nodes: null, own: null }),
                 ...(subject.desktop === "node" ? { fromNode: true } : {}),
               },
             }
-          : confirmed && subject
+          : subject
             ? { bot: this.botFacts(subject) }
             : {}),
       }),
@@ -4033,7 +4028,6 @@ export class ClawtrateClient {
       !sameHelpGateway({ connection: this.state.connection, origin, read })
     )
       return { read, desktop: null, attempts };
-    const generation = this.generation;
     const within = (method: string, params: unknown) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       return Promise.race([
@@ -4047,11 +4041,7 @@ export class ClawtrateClient {
       within("node.list", {}),
       within("computer.status", { probe: false }),
     ]);
-    return {
-      read: generation === this.generation ? read : ({ kind: "no-answer" } as const),
-      desktop: readDesktopFacts(nodes, status),
-      attempts,
-    };
+    return { read, desktop: readDesktopFacts(nodes, status), attempts };
   }
 
   /**
