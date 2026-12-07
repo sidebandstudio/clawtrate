@@ -1,6 +1,7 @@
 // Codex's JSON-RPC over a transport: our requests and their answers, its notifications, and its
 // requests to us. Codex leaves out the "jsonrpc" field, and so do we.
 
+import type { Clock } from "../clock.ts";
 import type { AgentTransport, ProgramExit } from "../transport.ts";
 import type { InitializeParams } from "./protocol/InitializeParams.ts";
 import type { InitializeResponse } from "./protocol/InitializeResponse.ts";
@@ -18,6 +19,35 @@ export class RpcError extends Error {
   }
 }
 
+/** How long Codex has to answer each request; a turn itself has no deadline. */
+export const ANSWER_DEADLINES_MS: Readonly<Record<string, number>> = {
+  // A first launch can be slow.
+  initialize: 30_000,
+  "thread/start": 60_000,
+  "thread/resume": 60_000,
+  "turn/start": 60_000,
+  "turn/steer": 30_000,
+  "turn/interrupt": 30_000,
+  "account/read": 30_000,
+  "account/rateLimits/read": 30_000,
+};
+
+/** Codex did not answer `step` within its deadline. */
+export class NoAnswerError extends Error {
+  readonly kind = "no_answer";
+  readonly step: string;
+  constructor(step: string) {
+    super(`Codex did not answer ${step} in time`);
+    this.name = "NoAnswerError";
+    this.step = step;
+  }
+}
+
+/** Waits that never end on their own; timers that do not keep the program running. */
+export const SYSTEM_CLOCK: Clock = {
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()),
+};
+
 interface Handlers {
   notification(method: string, params: unknown): void;
   request(id: RpcId, method: string, params: unknown): void;
@@ -31,20 +61,29 @@ export class Rpc {
     { resolve(value: unknown): void; reject(error: Error): void }
   >();
   readonly #unsubscribe: (() => void)[];
+  readonly #clock: Clock;
   #nextId = 1;
   #ended: Error | null = null;
+  /** Notifications that could not be handled, and were dropped. */
+  dropped = 0;
 
-  constructor(transport: AgentTransport, handlers: Handlers) {
+  constructor(transport: AgentTransport, handlers: Handlers, clock: Clock = SYSTEM_CLOCK) {
     this.#transport = transport;
+    this.#clock = clock;
     this.#unsubscribe = [
       transport.onFrame((frame) => this.#receive(frame, handlers)),
       transport.onExit((exit) => {
         this.#end(new Error("the Codex process ended"));
-        handlers.exit(exit);
+        try {
+          handlers.exit(exit);
+        } catch {
+          // Nothing is left to tell.
+        }
       }),
     ];
   }
 
+  /** Fails with a NoAnswerError when Codex does not answer within the method's deadline. */
   request<Result>(method: string, params: unknown): Promise<Result> {
     if (this.#ended) return Promise.reject(this.#ended);
     const id = this.#nextId++;
@@ -56,6 +95,14 @@ export class Rpc {
     } catch (error) {
       this.#pending.delete(id);
       return Promise.reject(error);
+    }
+    const deadline = ANSWER_DEADLINES_MS[method];
+    if (deadline !== undefined) {
+      void this.#clock.sleep(deadline).then(() => {
+        const waiting = this.#pending.get(id);
+        this.#pending.delete(id);
+        waiting?.reject(new NoAnswerError(method));
+      });
     }
     return answer;
   }
@@ -70,6 +117,14 @@ export class Rpc {
 
   respondError(id: RpcId, code: number, message: string): void {
     this.#transport.send({ id, error: { code, message } });
+  }
+
+  #tryRespondError(id: RpcId, code: number, message: string) {
+    try {
+      this.respondError(id, code, message);
+    } catch {
+      // The transport is gone.
+    }
   }
 
   /** Stops listening; requests still waiting fail. */
@@ -89,8 +144,15 @@ export class Rpc {
     const { id, method, params, result, error } = frame as Record<string, unknown>;
     const hasId = typeof id === "string" || typeof id === "number";
     if (typeof method === "string") {
-      if (hasId) handlers.request(id, method, params);
-      else handlers.notification(method, params);
+      // What a peer sends must never throw out of here: a request that cannot be handled is
+      // answered with an error so Codex does not wait for ever, a notification is dropped.
+      try {
+        if (hasId) handlers.request(id, method, params);
+        else handlers.notification(method, params);
+      } catch {
+        if (!hasId) this.dropped += 1;
+        else this.#tryRespondError(id, -32603, `could not handle ${method}`);
+      }
       return;
     }
     if (!hasId) return;

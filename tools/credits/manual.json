@@ -113,7 +113,7 @@
         },
         {
           "repoPath": "packages/agents/test/recordings/provider_thread_resume/codex_transcript.ndjson",
-          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/provider_thread_resume/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/provider_thread_resume/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders, its client name by this app's, and its one git origin, commit and branch cleared to null)",
           "shipsIn": []
         },
         {

@@ -9,6 +9,7 @@ import type {
   TurnFailure,
   TurnInput,
 } from "../adapter.ts";
+import type { Clock } from "../clock.ts";
 import { OpenWork } from "../settle.ts";
 import type { ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
@@ -19,8 +20,8 @@ import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import type { ThreadStartResponse } from "./protocol/v2/ThreadStartResponse.ts";
 import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import { describeAsk } from "./requests.ts";
-import { handshake, Rpc, type RpcId } from "./rpc.ts";
-import { scrubbed } from "./scrub.ts";
+import { handshake, NoAnswerError, Rpc, RpcError, type RpcId } from "./rpc.ts";
+import { Secrets } from "./scrub.ts";
 import { notificationEffect } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
 import { newTurn, type Turn } from "./turn.ts";
@@ -40,21 +41,31 @@ export class CodexSession implements AgentSession {
   readonly #listeners = new Set<(event: AgentEvent) => void>();
   readonly #open = new OpenWork();
   readonly #asks = new OpenAsks();
-  readonly #secret: string;
+  readonly #secrets: Secrets;
+  readonly #endedTurns = new Set<string>();
   #state: SessionEvent = { type: "session", status: "starting" };
   #threadId: string | null = null;
   #turn: Turn | null = null;
   #limits: RateLimitSnapshot | null = null;
 
-  constructor(process: CodexProcess, input: OpenSessionInput) {
+  constructor(process: CodexProcess, input: OpenSessionInput, clock?: Clock) {
     this.#process = process;
     this.#input = input;
-    this.#secret = input.toolServer?.bearerToken ?? "";
-    this.#rpc = new Rpc(process.transport, {
-      notification: (method, params) => this.#onNotification(method, params),
-      request: (id, method, params) => this.#onRequest(id, method, params),
-      exit: (exit) => this.#onExit(exit),
-    });
+    this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
+    this.#rpc = new Rpc(
+      process.transport,
+      {
+        notification: (method, params) => this.#onNotification(method, params),
+        request: (id, method, params) => this.#onRequest(id, method, params),
+        exit: (exit) => this.#onExit(exit),
+      },
+      clock,
+    );
+  }
+
+  /** Codex's notifications that could not be handled and were dropped. */
+  get dropped(): number {
+    return this.#rpc.dropped;
   }
 
   /** The handshake, then a new or resumed conversation. */
@@ -68,15 +79,24 @@ export class CodexSession implements AgentSession {
         ...(model ? { model } : {}),
         ...(instructions ? { developerInstructions: instructions } : {}),
       };
-      const { thread } = resumeSessionId
-        ? await this.#rpc.request<ThreadStartResponse>("thread/resume", {
+      let resumed: ThreadStartResponse | null = null;
+      if (resumeSessionId) {
+        resumed = await this.#rpc
+          .request<ThreadStartResponse>("thread/resume", {
             ...params,
             threadId: resumeSessionId,
             excludeTurns: true,
           })
-        : await this.#rpc.request<ThreadStartResponse>("thread/start", params);
+          .catch((error: unknown) => {
+            if (conversationGone(error)) return null;
+            throw error;
+          });
+      }
+      const { thread } =
+        resumed ?? (await this.#rpc.request<ThreadStartResponse>("thread/start", params));
       this.#threadId = thread.id;
-      this.#emit({ type: "session", status: "ready", agentSessionId: thread.id });
+      const gone = resumeSessionId && !resumed ? { conversationGone: true as const } : {};
+      this.#emit({ type: "session", status: "ready", agentSessionId: thread.id, ...gone });
     } catch (error) {
       await this.close();
       throw this.#error(error);
@@ -111,7 +131,12 @@ export class CodexSession implements AgentSession {
       turn.learn(response.turn.id);
     } catch (error) {
       // When the process ended, its ending already ended the turn.
-      this.#end(turn, { failure: { kind: "other", message: this.#error(error).message } });
+      const { message } = this.#error(error);
+      const failure: TurnFailure =
+        error instanceof NoAnswerError
+          ? { kind: "no_answer", step: error.step, message }
+          : { kind: "other", message };
+      this.#end(turn, { failure });
     }
   }
 
@@ -172,6 +197,8 @@ export class CodexSession implements AgentSession {
     const effect = notificationEffect(method, params, {
       threadId: this.#threadId,
       turn: this.#turn,
+      endedTurns: this.#endedTurns,
+      hide: (text) => this.#secrets.text(text),
     });
     if (!effect) return;
     if (effect.limits) this.#limits = mergeLimits(this.#limits, effect.limits);
@@ -220,6 +247,7 @@ export class CodexSession implements AgentSession {
   #end(turn: Turn, ending: { outcome: "finished" | "stopped" } | { failure: TurnFailure }) {
     if (this.#turn !== turn) return;
     this.#turn = null;
+    if (turn.codexId) this.#endedTurns.add(turn.codexId);
     turn.forget();
     this.#asks.forget(turn);
     for (const event of this.#open.settle(turn.id)) this.#emit(event);
@@ -230,18 +258,31 @@ export class CodexSession implements AgentSession {
     );
   }
 
-  /** An error for the caller, without the tool server's token. */
+  /** An error for the caller, without a secret. A missed deadline keeps its kind and step. */
   #error(error: unknown): Error {
+    if (error instanceof NoAnswerError) return error;
     const message = error instanceof Error ? error.message : String(error);
-    return new Error(scrubbed(message, this.#secret));
+    return new Error(this.#secrets.text(message));
   }
 
-  /** Nothing follows the session's closed event, and no event carries the token. */
+  /** Nothing follows the session's closed event, and no event shows a secret, even in part. */
   #emit(event: AgentEvent) {
     if (this.#state.status === "closed") return;
-    const shown = scrubbed(event, this.#secret);
+    let shown = this.#secrets.value(event);
+    if (shown.type === "message" && shown.streaming) {
+      shown = { ...shown, text: this.#secrets.streamed(shown.text) };
+    }
     this.#open.track(shown);
     if (shown.type === "session") this.#state = shown;
     for (const listener of [...this.#listeners]) listener(shown);
   }
+}
+
+/** Codex's answer when the conversation to resume no longer exists. */
+function conversationGone(error: unknown): boolean {
+  return (
+    error instanceof RpcError &&
+    error.code === -32600 &&
+    /^thread not found|no rollout found/i.test(error.message)
+  );
 }

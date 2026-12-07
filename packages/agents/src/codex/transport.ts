@@ -15,6 +15,7 @@ export function spawnCodex(launch: CodexLaunch): CodexProcess {
     cwd: launch.cwd,
     env: launch.env,
     stdio: ["pipe", "pipe", "ignore"],
+    ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   const frameListeners = new Set<(frame: unknown) => void>();
   const exitListeners = new Set<(exit: ProgramExit) => void>();
@@ -24,7 +25,7 @@ export function spawnCodex(launch: CodexLaunch): CodexProcess {
   const exit = (result: ProgramExit) => {
     if (exited) return;
     exited = result;
-    for (const listener of [...exitListeners]) listener(result);
+    for (const listener of [...exitListeners]) guarded(() => listener(result));
   };
   child.on("error", (error) => exit({ status: "error", error: error.message }));
   child.on("exit", (code, signal) => {
@@ -51,7 +52,7 @@ export function spawnCodex(launch: CodexLaunch): CodexProcess {
       } catch {
         continue;
       }
-      for (const listener of [...frameListeners]) listener(frame);
+      for (const listener of [...frameListeners]) guarded(() => listener(frame));
     }
   });
 
@@ -66,7 +67,7 @@ export function spawnCodex(launch: CodexLaunch): CodexProcess {
       },
       onExit(listener) {
         exitListeners.add(listener);
-        if (exited) listener(exited);
+        if (exited) guarded(() => listener(exited!));
         return () => exitListeners.delete(listener);
       },
     },
@@ -76,4 +77,13 @@ export function spawnCodex(launch: CodexLaunch): CodexProcess {
       child.kill();
     },
   };
+}
+
+/** Nothing the program sends may throw out into the host. */
+function guarded(deliver: () => void) {
+  try {
+    deliver();
+  } catch {
+    // The listener's own guard reports what it could not handle.
+  }
 }

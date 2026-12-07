@@ -28,7 +28,13 @@ export interface NotificationEffect {
 export function notificationEffect(
   method: string,
   params: unknown,
-  at: { readonly threadId: string | null; readonly turn: Turn | null },
+  at: {
+    readonly threadId: string | null;
+    readonly turn: Turn | null;
+    /** Codex's ids of the turns that have ended; their late frames belong to no turn. */
+    readonly endedTurns: ReadonlySet<string>;
+    readonly hide: (text: string) => string;
+  },
 ): NotificationEffect | null {
   if (method === "account/rateLimits/updated") {
     return { limits: (params as AccountRateLimitsUpdatedNotification).rateLimits };
@@ -38,14 +44,14 @@ export function notificationEffect(
   }
   const { turn } = at;
   if (!turn || (params as { threadId?: unknown }).threadId !== at.threadId) return null;
-  // Codex's id for the turn usually comes with turn/start's answer; whatever names it first counts.
-  const ours = (codexTurnId: string) => {
-    if (turn.codexId === null) turn.learn(codexTurnId);
-    return turn.codexId === codexTurnId;
-  };
+  // Codex's id for the turn comes from turn/start's answer or turn/started, never from a frame
+  // that only names a turn: a late frame of the turn before would name that one.
+  const ours = (codexTurnId: string) => turn.codexId === codexTurnId;
   switch (method) {
     case "turn/started": {
-      if (!ours((params as TurnCompletedNotification).turn.id)) return null;
+      const { id } = (params as TurnCompletedNotification).turn;
+      if (turn.codexId === null && !at.endedTurns.has(id)) turn.learn(id);
+      if (!ours(id)) return null;
       turn.started = true;
       return { started: true };
     }
@@ -62,7 +68,7 @@ export function notificationEffect(
     case "item/completed": {
       const { item, turnId } = params as ItemCompletedNotification;
       if (!ours(turnId)) return null;
-      return { events: itemEvents(turn, item, method === "item/completed") };
+      return { events: itemEvents(turn, item, method === "item/completed", at.hide) };
     }
     case "item/agentMessage/delta": {
       const { itemId, turnId, delta } = params as AgentMessageDeltaNotification;
@@ -76,13 +82,18 @@ export function notificationEffect(
   }
 }
 
-function itemEvents(turn: Turn, item: ThreadItem, completed: boolean): AgentEvent[] {
+function itemEvents(
+  turn: Turn,
+  item: ThreadItem,
+  completed: boolean,
+  hide: (text: string) => string,
+): AgentEvent[] {
   if (item.type === "agentMessage") {
     const text = completed ? item.text : (turn.messages.get(item.id) ?? item.text);
     if (completed) turn.messages.delete(item.id);
     else turn.messages.set(item.id, text);
     return [{ type: "message", turnId: turn.id, id: item.id, text, streaming: !completed }];
   }
-  const view = workItem(item, completed);
+  const view = workItem(item, completed, hide);
   return view ? [{ type: "work_item", turnId: turn.id, id: item.id, ...view }] : [];
 }

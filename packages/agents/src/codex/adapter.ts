@@ -6,8 +6,10 @@ import type {
   AgentSession,
   OpenSessionInput,
 } from "../adapter.ts";
-import { codexLaunch, type CodexLaunch } from "./launch.ts";
+import type { Clock } from "../clock.ts";
+import { codexLaunch, refuseNul, type CodexLaunch } from "./launch.ts";
 import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
+import { Secrets } from "./scrub.ts";
 import { CodexSession } from "./session.ts";
 import { spawnCodex, type CodexProcess } from "./transport.ts";
 
@@ -18,6 +20,8 @@ export interface CodexAdapterOptions {
   readonly codexPath?: string;
   /** Starts the program; tests give a recording's transport instead. */
   readonly start?: (launch: CodexLaunch) => CodexProcess;
+  /** Times each request's deadline; tests give their own. */
+  readonly clock?: Clock;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -42,8 +46,19 @@ export class CodexAdapter implements AgentAdapter {
   /** One process a session. Resolves once the conversation is started or resumed. */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     permissionPolicy(input.permissionMode);
+    const launch = codexLaunch(input, this.#options.codexPath);
+    refuseNul(launch);
     const start = this.#options.start ?? spawnCodex;
-    const session = new CodexSession(start(codexLaunch(input, this.#options.codexPath)), input);
+    let process: CodexProcess;
+    try {
+      process = start(launch);
+    } catch (error) {
+      // A spawn error can quote the environment; it reaches the caller only with secrets hidden.
+      const secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`Codex could not be started: ${secrets.text(message)}`);
+    }
+    const session = new CodexSession(process, input, this.#options.clock);
     await session.open(this.#options.version);
     return session;
   }

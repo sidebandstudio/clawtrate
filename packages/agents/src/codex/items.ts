@@ -28,8 +28,15 @@ export interface WorkItemView {
 
 const OUTPUT_LINES = 10;
 
-/** A work item as shown, or null for what is not one (messages, the person's own input, the rest). */
-export function workItem(item: ThreadItem, completed: boolean): WorkItemView | null {
+/**
+ * A work item as shown, or null for what is not one (messages, the person's own input, the rest).
+ * `hide` hides secrets before a command's output is cut, so a cut never leaves part of one.
+ */
+export function workItem(
+  item: ThreadItem,
+  completed: boolean,
+  hide: (text: string) => string = (text) => text,
+): WorkItemView | null {
   const status = (itemStatus?: string): WorkItemStatus =>
     !completed
       ? "running"
@@ -38,9 +45,10 @@ export function workItem(item: ThreadItem, completed: boolean): WorkItemView | n
         : "completed";
   switch (item.type) {
     case "commandExecution": {
-      const output = item.aggregatedOutput?.trimEnd().split("\n").slice(-OUTPUT_LINES).join("\n");
+      const output = item.aggregatedOutput && hide(item.aggregatedOutput).trimEnd();
+      const tail = output?.split("\n").slice(-OUTPUT_LINES).join("\n");
       const shown = { kind: "command", status: status(item.status), title: item.command } as const;
-      return completed && output ? { ...shown, detail: output } : shown;
+      return completed && tail ? { ...shown, detail: tail } : shown;
     }
     case "fileChange": {
       const title = item.changes.map((change) => change.path).join(", ");
