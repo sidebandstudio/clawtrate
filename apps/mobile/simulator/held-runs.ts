@@ -249,8 +249,12 @@ export function f020Runs(key: string, title: string) {
         "reconnect-during-run": [
           tap({ id: "status-strip-action", text: "Reconnect" }),
           waitGone({ id: "status-strip" }, 120_000),
-          // The restored transcript puts the live indicator after the reply, below the fold.
-          scrollTo({ id: "running-avatar-live" }, "DOWN"),
+          // The strip clears once the socket connects, before chat.history restores the reply;
+          // wait for the reply first so scrolling does not spend its budget on the loading state (#1711).
+          waitFor({ id: "turn-bot" }, LOAD_WAIT_MS),
+          // Three screens of words sit above the live avatar, and Maestro checks visibility before
+          // each swipe and not after the last, so 30 s ran out mid-scroll or right as it arrived (#1711).
+          scrollTo({ id: "running-avatar-live" }, "DOWN", 180_000),
         ],
       },
       released: {
