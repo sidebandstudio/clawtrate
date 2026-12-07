@@ -3684,7 +3684,8 @@ export class AccountsEngine {
     if (!ctx.offers(PICTURE_METHOD)) {
       // A caller that opens on no settings read (the iPhone) is told, as before, and sends nothing.
       if (read === undefined) throw refused("missing");
-      if (held === undefined || read === null || held.hash !== read) throw refused("config-changed");
+      if (held === undefined || read === null || held.hash !== read)
+        throw refused("config-changed");
       if (held.key === null) throw refused("bot");
       if (!held.uploads) throw refused("uploads-disabled");
       if (held.elsewhere) throw refused("picture-elsewhere");
