@@ -19,6 +19,8 @@ export const PIECE_CHARS = 4;
 export type Secrets = {
   /** Learn the credentials inside a value core stores under `key`. */
   learn(key: string, value: string | null): void;
+  /** Every credential learned so far, as written and as JSON text writes it. */
+  held(): readonly string[];
   /** Any credential this host holds, replaced. */
   redact(text: string): string;
   /**
@@ -117,6 +119,7 @@ export function createSecrets(): Secrets {
           generation += 1;
         }
     },
+    held: forms,
     redact,
     excerpt,
   };
