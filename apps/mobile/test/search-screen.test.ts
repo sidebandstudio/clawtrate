@@ -386,8 +386,10 @@ describe("the search screen", () => {
       accessibilityRole: "button",
       accessibilityLabel: expect.stringMatching(/^Task Disk almost full, Otto(?:,|$)/),
     });
-    const title = row.find((node) => node.type === "Text" && textOf(node) === "Disk almost full");
-    const match = title.find((node) => node.type === "Text" && textOf(node) === "full");
+    const title = row.find(
+      (node) => String(node.type) === "Text" && textOf(node) === "Disk almost full",
+    );
+    const match = title.find((node) => String(node.type) === "Text" && textOf(node) === "full");
     expect(Object.assign({}, ...title.props.style).fontFamily).toBe(FONTS.strong);
     expect(Object.assign({}, ...match.props.style).fontFamily).toBe(FONTS.bold);
   });
