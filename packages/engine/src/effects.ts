@@ -102,7 +102,7 @@ export function recoverRunning(db: DatabaseSync, now: number): void {
   ).run(now, now);
   db.prepare(
     `UPDATE effects SET status = 'failed', completed_at = ?, updated_at = ?,
-       last_error = 'The process ended during each of its attempts.'
+       last_error = COALESCE(last_error, 'The process ended during each of its attempts.')
      WHERE status = 'running' AND attempt_count >= ?`,
   ).run(now, now, MAX_ATTEMPTS);
   db.prepare(

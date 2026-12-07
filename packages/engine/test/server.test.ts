@@ -1,67 +1,12 @@
-import { onTestFinished, describe, expect, it } from "vitest";
-import { WebSocket } from "ws";
+import { describe, expect, it } from "vitest";
 import {
   ENGINE_PROTOCOL,
   FOLLOW_MAX_EVENTS,
   MAX_CLIENT_FRAME_BYTES,
-  startEngineServer,
-  type EngineRecord,
+  MAX_HELLO_BYTES,
 } from "../src/index.ts";
 import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
-
-const SECRET = "owner-secret-4f1c";
-
-type Frame = Record<string, unknown>;
-
-async function serve(record: EngineRecord) {
-  const server = await startEngineServer({ record, ownerSecret: SECRET });
-  onTestFinished(() => server.close());
-  return server;
-}
-
-/** A client that keeps every frame it is sent, in order. */
-async function connect(port: number, path = "/ws") {
-  const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`);
-  onTestFinished(() => socket.terminate());
-  const texts: string[] = [];
-  const queue: Frame[] = [];
-  const waiting: ((frame: Frame) => void)[] = [];
-  socket.on("message", (data) => {
-    const text = String(data);
-    texts.push(text);
-    const frame = JSON.parse(text) as Frame;
-    const waiter = waiting.shift();
-    if (waiter) waiter(frame);
-    else queue.push(frame);
-  });
-  const closed = new Promise<number>((resolve) => socket.on("close", resolve));
-  await new Promise((resolve, reject) => {
-    socket.once("open", resolve);
-    socket.once("error", reject);
-  });
-  return {
-    socket,
-    texts,
-    closed,
-    send: (frame: Frame | string) =>
-      socket.send(typeof frame === "string" ? frame : JSON.stringify(frame)),
-    next: (): Promise<Frame> => {
-      const frame = queue.shift();
-      return frame ? Promise.resolve(frame) : new Promise((resolve) => waiting.push(resolve));
-    },
-  };
-}
-
-/** A client that said hello with the owner's secret. */
-async function owner(port: number) {
-  const peer = await connect(port);
-  peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
-  expect(await peer.next()).toMatchObject({ t: "welcome", scopes: ["read", "operate", "manage"] });
-  return peer;
-}
-
-const sequences = (frame: Frame) =>
-  (frame.events as { sequence: number }[]).map((event) => event.sequence);
+import { connect, owner, SECRET, sequences, serve, type Frame } from "./socket.ts";
 
 describe("the engine's server", () => {
   it("refuses a first frame that is not hello, another protocol and a wrong secret, then closes", async () => {
@@ -70,12 +15,10 @@ describe("the engine's server", () => {
       [{ t: "ping" }, "malformed"],
       ["not json", "malformed"],
       [{ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET, extra: 1 }, "malformed"],
-      [
-        { t: "hello", protocol: ENGINE_PROTOCOL, credential: "x".repeat(MAX_CLIENT_FRAME_BYTES) },
-        "malformed",
-      ],
       [{ t: "hello", protocol: ENGINE_PROTOCOL + 1, credential: SECRET }, "protocol"],
       [{ t: "hello", protocol: ENGINE_PROTOCOL, credential: "not-the-secret" }, "credential"],
+      // Without the secret, nothing says what answers here.
+      [{ t: "hello", protocol: ENGINE_PROTOCOL + 1, credential: "not-the-secret" }, "credential"],
     ];
     for (const [frame, reason] of cases) {
       const peer = await connect(port);
@@ -84,7 +27,28 @@ describe("the engine's server", () => {
       expect(await peer.closed).toBe(1008);
       expect(peer.texts.join("\n")).not.toContain(SECRET);
     }
-    await expect(connect(port, "/other")).rejects.toThrow("404");
+    await expect(connect(port, { path: "/other" })).rejects.toThrow("404");
+  });
+
+  it("closes a socket that sends a long frame before hello, and refuses one too long after", async () => {
+    const { port } = await serve(testRecord());
+    const early = await connect(port);
+    early.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: "x".repeat(MAX_HELLO_BYTES) });
+    expect(await early.closed).toBe(1009);
+    expect(early.texts).toEqual([]);
+
+    const peer = await owner(port);
+    const title = "x".repeat(MAX_HELLO_BYTES * 4);
+    peer.send({ t: "command", id: "c-1", kind: "task.create", payload: { botId: "b", title } });
+    expect(await peer.next()).toMatchObject({ t: "result", id: "c-1", ok: true });
+    peer.send({
+      t: "command",
+      id: "c-2",
+      kind: "task.create",
+      payload: { botId: "b", title: "x".repeat(MAX_CLIENT_FRAME_BYTES) },
+    });
+    expect(await peer.next()).toEqual({ t: "refused", reason: "malformed" });
+    expect(await peer.closed).toBe(1008);
   });
 
   it("commits a command and answers a repeat of its id the same, writing once", async () => {
@@ -190,7 +154,7 @@ describe("the engine's server", () => {
     // while the slow one's unsent frames pile up past the limit (and past what the system buffers).
     slow.socket.pause();
     const big = 4 * 1024 * 1024;
-    const count = 10;
+    const count = 12;
     for (let n = 0; n < count; n++) {
       record.commit({
         id: `big-${n}`,
