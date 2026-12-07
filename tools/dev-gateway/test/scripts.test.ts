@@ -80,6 +80,21 @@ describe("a message the gateway marked as earlier unanswered (#1082)", () => {
     }
   });
 
+  it("takes up the earlier message when the run's input is the gateway's prompt to go on (#1479)", () => {
+    // CONTINUATION_PROMPT as OpenClaw 2026.10.6 sends it, with the line it adds after a failed
+    // tool, and as 2026.12.1 words it.
+    const goOn =
+      "Continue the current task from the existing transcript, preserving completed work. If an action was interrupted, inspect its state before deciding whether to retry it. Do not restart the task or repeat completed actions.";
+    for (const input of [
+      goOn,
+      `${goOn} If a tool failed, say so; never claim completion or success.`,
+      "Continue the current task from the existing transcript, preserving completed work and the user's constraints. Use recorded tool results to determine what completed. Before retrying an action with an unknown outcome, inspect its state. If the recorded results already satisfy the remaining request, report them without additional tool calls. Do not restart the task or repeat completed actions.",
+    ]) {
+      expect(normalizePrompt(marked(turn.prompt, input))).toBe(turn.prompt);
+      expect(reply(marked(turn.prompt, input))).toEqual(turn.rounds[0]);
+    }
+  });
+
   it("takes the whole earlier message, paragraphs and all, when the run has no input", () => {
     expect(normalizePrompt(marked("First paragraph.\n\nSecond paragraph.", ""))).toBe(
       "First paragraph.\n\nSecond paragraph.",

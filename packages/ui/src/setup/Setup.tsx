@@ -661,13 +661,9 @@ function LookResult({
               clawtrate profile in your home folder and starts when you log in. Clawtrate connects
               this Mac with full control. The gateway listens only on this Mac, with network
               discovery and Tailscale access off. Other devices won't find it automatically unless
-              you enable discovery. To remove OpenClaw, run{" "}
-              <code>bin/openclaw --profile clawtrate uninstall</code> from the openclaw folder in
-              Clawtrate's app data. By default, the command removes only the gateway service. Your
-              bots' files stay in the .openclaw-clawtrate folder in your home folder, and the
-              program stays in the openclaw folder in Clawtrate's app data. You can move those
-              folders and the openclaw-install.json file in Clawtrate's app data to the Trash
-              yourself.
+              you enable discovery. Removing the Clawtrate app doesn't remove OpenClaw. To remove
+              OpenClaw later, choose Remove OpenClaw… in Settings, under Gateway. You can keep the
+              gateway's settings, bots and conversations.
             </InfoCard>
             <p className="s-links">
               <SmallLink onClick={onAdvanced}>Advanced</SmallLink>

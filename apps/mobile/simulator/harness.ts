@@ -579,9 +579,8 @@ async function hierarchy(
 /** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
 export async function layout(
   accessibleText?: string,
-  signal?: AbortSignal,
 ): Promise<Map<string, Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>>> {
-  const stdout = await hierarchy(signal);
+  const stdout = await hierarchy();
   const tree = JSON.parse(stdout.slice(stdout.indexOf("{"))) as Node;
   const found = new Map<
     string,

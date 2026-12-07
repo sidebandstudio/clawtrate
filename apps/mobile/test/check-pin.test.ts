@@ -220,7 +220,7 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
         .map(([, args]) => args.slice(1));
       expect(gateway).toEqual(
         flags.flatMap((extra) => [
-          ["start", ...owner, ...extra],
+          ["start", ...owner, "--no-coding-agent", ...extra],
           ["reset", ...owner],
         ]),
       );
