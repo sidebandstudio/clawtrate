@@ -227,6 +227,12 @@ importers:
         specifier: 26.6.11
         version: 26.6.11
 
+  packages/import:
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+
   packages/relay-protocol:
     dependencies:
       '@noble/ciphers':

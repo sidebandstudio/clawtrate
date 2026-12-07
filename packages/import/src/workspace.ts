@@ -1,0 +1,59 @@
+// A bot's workspace: the instruction and memory files that come over, and its picture.
+import { join } from "node:path";
+import { WHY, entries, fileFacts, findInside, isDir, isFile } from "./files.ts";
+import type { OpenClawFile, OpenClawPicture, Skipped } from "./types.ts";
+
+const ROOT_FILES = new Set(["AGENTS.md", "SOUL.md", "USER.md", "IDENTITY.md", "MEMORY.md"]);
+/** Read by the skills reader. */
+const SKILL_FOLDERS = new Set(["skills", ".agents"]);
+
+/** The workspace's files that come over; everything else in it is reported as skipped. */
+export function readWorkspaceFiles(workspace: string, skipped: Skipped[]): OpenClawFile[] {
+  const files: OpenClawFile[] = [];
+  for (const entry of entries(workspace)) {
+    const path = join(workspace, entry.name);
+    if (entry.isSymbolicLink()) skipped.push({ what: "file", where: path, why: WHY.link });
+    else if (ROOT_FILES.has(entry.name) && entry.isFile()) files.push(fileFacts(entry.name, path));
+    else if (entry.name === "memory" && entry.isDirectory()) readMemory(workspace, "memory", files, skipped);
+    else if (entry.name === ".agents" && entry.isDirectory()) {
+      for (const inner of entries(path).filter((each) => each.name !== "skills")) {
+        skipped.push({ what: "file", where: join(path, inner.name), why: WHY.notTaken });
+      }
+    } else if (!SKILL_FOLDERS.has(entry.name)) {
+      skipped.push({ what: entry.isDirectory() ? "folder" : "file", where: path, why: WHY.notTaken });
+    }
+  }
+  return files;
+}
+
+/** Markdown under `memory/`, all of it but the dreaming notes in `memory/.dreams/`. */
+function readMemory(workspace: string, rel: string, files: OpenClawFile[], skipped: Skipped[]): void {
+  for (const entry of entries(join(workspace, rel))) {
+    const name = `${rel}/${entry.name}`;
+    const path = join(workspace, name);
+    if (entry.isSymbolicLink()) skipped.push({ what: "file", where: path, why: WHY.link });
+    else if (entry.isDirectory()) {
+      if (name === "memory/.dreams") skipped.push({ what: "folder", where: path, why: WHY.notTaken });
+      else readMemory(workspace, name, files, skipped);
+    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) files.push(fileFacts(name, path));
+    else skipped.push({ what: "file", where: path, why: WHY.notMarkdown });
+  }
+}
+
+/** `identity.avatar`: a file inside the workspace, an http(s) address or a data URI. Never fetched. */
+export function readPicture(
+  avatar: string | undefined,
+  workspace: string,
+  skipped: Skipped[],
+): OpenClawPicture | undefined {
+  if (avatar === undefined) return undefined;
+  if (/^https?:\/\//i.test(avatar)) return { kind: "url", url: avatar };
+  if (/^data:/i.test(avatar)) return { kind: "data", uri: avatar };
+  const found = /^[a-z][a-z0-9+.-]*:|^~|\0/i.test(avatar)
+    ? { why: WHY.outside }
+    : findInside(workspace, avatar.replace(/\\/g, "/"));
+  if (isFile(found)) return { kind: "file", path: found.path };
+  const why = "why" in found ? found.why : WHY.notFile;
+  skipped.push({ what: "picture", where: isDir(found) ? found.path : join(workspace, avatar), why });
+  return undefined;
+}
