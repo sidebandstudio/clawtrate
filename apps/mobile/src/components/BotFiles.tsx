@@ -26,7 +26,7 @@ import { splitBotFiles, type BotAttachment } from "../transcript.ts";
 import { BotPicture } from "./BotPicture.tsx";
 import { FileIcon } from "./icons.tsx";
 import { LookedAtPictures } from "./LookedAtPictures.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, Name, Txt } from "./ui.tsx";
 
 function BotFile({
   taskKey,
@@ -213,7 +213,7 @@ function BotFile({
               </View>
             )}
             <View style={{ flexShrink: 1 }}>
-              <Txt size={S["text-sm"]}>{file.name}</Txt>
+              <Name size={S["text-sm"]}>{file.name}</Name>
               {size !== "" && (
                 <Txt size={S["text-sm"]} color="text-muted">
                   {size}
