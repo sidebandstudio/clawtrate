@@ -39,6 +39,11 @@ export function stateView(db: DatabaseSync): StateView {
   };
 }
 
+/** Every task, newest first. */
+export function listTasks(db: DatabaseSync): Task[] {
+  return db.prepare("SELECT * FROM tasks ORDER BY created_at DESC, rowid DESC").all().map(toTask);
+}
+
 const text = (event: StoredEvent, key: string): string => {
   const value = event.payload[key];
   if (typeof value !== "string") throw new Error(`${event.kind} has no ${key}`);

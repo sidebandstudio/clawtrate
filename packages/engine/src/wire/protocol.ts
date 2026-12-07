@@ -1,0 +1,132 @@
+// The engine's wire: JSON text frames, each an object with a string `t`.
+//
+//   client -> server  hello (first, once), command, follow, unfollow, ping
+//   server -> client  welcome or refused (then the socket closes), result, shell,
+//                     task.events, task.snapshot, pong
+//
+// The decoder takes only what a client may send: a missing field, an extra field or a wrong type
+// is malformed.
+
+import type { Message, Payload, StoredEvent, Task } from "../types.ts";
+
+export const ENGINE_PROTOCOL = 1;
+/** A client frame over this many bytes is refused as malformed. */
+export const MAX_CLIENT_FRAME_BYTES = 1024 * 1024;
+const MAX_NAME_CHARS = 256;
+
+export type Scope = "read" | "operate" | "manage";
+
+export type StreamName = { stream: "shell" } | { stream: "task"; taskId: string };
+
+export type ClientFrame =
+  | { t: "hello"; protocol: number; credential: string }
+  | { t: "command"; id: string; kind: string; payload: Payload }
+  /** `after` is a sequence the client already holds, of a task stream; the shell is sent whole. */
+  | { t: "follow"; stream: "shell" }
+  | { t: "follow"; stream: "task"; taskId: string; after?: number }
+  | ({ t: "unfollow" } & StreamName)
+  | { t: "ping" };
+
+export type RefusedReason = "protocol" | "credential" | "malformed";
+
+export type ServerFrame =
+  | {
+      t: "welcome";
+      protocol: number;
+      engineId: string;
+      startId: string;
+      version: string;
+      scopes: Scope[];
+    }
+  | { t: "refused"; reason: RefusedReason }
+  | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
+  | { t: "result"; id: string; ok: false; reason: string }
+  | { t: "shell"; sequence: number; tasks: Task[] }
+  | { t: "task.events"; taskId: string; events: StoredEvent[] }
+  | { t: "task.snapshot"; taskId: string; sequence: number; task: Task | null; messages: Message[] }
+  | { t: "pong" };
+
+export class MalformedFrameError extends Error {
+  override readonly name = "MalformedFrameError";
+}
+
+type Members = Record<string, unknown>;
+
+export function decodeClientFrame(text: string): ClientFrame {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return bad("The frame is not JSON.");
+  }
+  if (!isObject(parsed)) return bad("A frame is an object.");
+  const frame = parsed;
+  switch (frame.t) {
+    case "hello":
+      exactKeys(frame, ["t", "protocol", "credential"]);
+      if (typeof frame.protocol !== "number") return bad("Bad protocol.");
+      return { t: "hello", protocol: frame.protocol, credential: string(frame.credential) };
+    case "command":
+      exactKeys(frame, ["t", "id", "kind", "payload"]);
+      if (!isObject(frame.payload)) return bad("A payload is an object.");
+      return { t: "command", id: name(frame.id), kind: name(frame.kind), payload: frame.payload };
+    case "follow": {
+      if (frame.stream === "shell") {
+        exactKeys(frame, ["t", "stream"]);
+        return { t: "follow", stream: "shell" };
+      }
+      const keys = ["t", "stream", "taskId", ...("after" in frame ? ["after"] : [])];
+      exactKeys(frame, keys);
+      const followed = {
+        t: "follow",
+        stream: taskStream(frame),
+        taskId: name(frame.taskId),
+      } as const;
+      if (!("after" in frame)) return followed;
+      const after = frame.after;
+      if (!Number.isSafeInteger(after) || (after as number) < 0) return bad("Bad after.");
+      return { ...followed, after: after as number };
+    }
+    case "unfollow":
+      if (frame.stream === "shell") {
+        exactKeys(frame, ["t", "stream"]);
+        return { t: "unfollow", stream: "shell" };
+      }
+      exactKeys(frame, ["t", "stream", "taskId"]);
+      return { t: "unfollow", stream: taskStream(frame), taskId: name(frame.taskId) };
+    case "ping":
+      exactKeys(frame, ["t"]);
+      return { t: "ping" };
+    default:
+      return bad("Unknown frame.");
+  }
+}
+
+function isObject(value: unknown): value is Members {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function exactKeys(frame: Members, keys: readonly string[]): void {
+  const present = Object.keys(frame);
+  if (present.length !== keys.length || !keys.every((key) => Object.hasOwn(frame, key))) {
+    bad("The frame has missing or extra fields.");
+  }
+}
+
+function taskStream(frame: Members): "task" {
+  return frame.stream === "task" ? "task" : bad("Unknown stream.");
+}
+
+function string(value: unknown): string {
+  return typeof value === "string" ? value : bad("Expected text.");
+}
+
+/** An id or a kind: text, not empty, not long. */
+function name(value: unknown): string {
+  const text = string(value);
+  return text !== "" && text.length <= MAX_NAME_CHARS ? text : bad("Bad id or kind.");
+}
+
+function bad(message: string): never {
+  throw new MalformedFrameError(message);
+}
