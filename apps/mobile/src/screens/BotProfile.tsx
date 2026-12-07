@@ -325,7 +325,7 @@ export function BotProfile({
   const cleanValue = (value: Parameters<typeof profileWords>[0]) => profileWords(value, runtime);
   const name = clean(bot.name, bot.cut?.includes("name"));
   const label = bot.theme ? clean(bot.theme, bot.cut?.includes("theme")) : null;
-  const model = bot.model ? clean(bot.model, bot.cut?.includes("model")) : null;
+
   const connection = state.connection;
   const roster = botListStamp(connection, state.discovery);
   const jobScope = roster && scopeSatisfied(connection.scopes, READ_SCOPE) ? scope : null;
@@ -365,6 +365,17 @@ export function BotProfile({
   const [details, retryDetails] = useKeyedRead(modelKey, () =>
     ask("profile-model", () => client.readProfileModel(bot.id, stamp, profileModel!), modelKey!),
   );
+  const configured = bot.model
+    ? { text: bot.model, cut: bot.cut?.includes("model") ?? false }
+    : settings.status === "ready"
+      ? settings.value.model
+      : null;
+  const model = details.status === "ready" ? details.value?.name?.trim() : null;
+  const modelName = model
+    ? clean(model)
+    : configured?.text
+      ? clean(parseModelRef(configured.text)?.model ?? configured.text, configured.cut)
+      : "Not reported";
   const renameWarning = state.botNames?.find(
     (line) =>
       line.botId === bot.id &&
@@ -460,12 +471,7 @@ export function BotProfile({
                 <NameValueRow
                   label="Model"
                   labelProps={{ weight: "medium", testID: "profile-model-label" }}
-                  value={
-                    model ??
-                    (settings.status === "ready"
-                      ? cleanValue(settings.value.model) || "Not reported"
-                      : "Not reported")
-                  }
+                  value={modelName}
                   valueProps={{ testID: "profile-model-value" }}
                 />
                 <View style={{ gap: S["space-2"] }}>

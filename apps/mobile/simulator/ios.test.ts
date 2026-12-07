@@ -87,11 +87,7 @@ import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-fil
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { T3_STATE_WORDS } from "../../../packages/ui/src/bots/t3-code-words.ts";
-import {
-  DESKTOP_WORDS,
-  desktopAccountLabel,
-  desktopSignInBody,
-} from "../../../packages/ui/src/work/desktop-words.ts";
+import { DESKTOP_WORDS, desktopAccountLabel } from "../../../packages/ui/src/work/desktop-words.ts";
 import { devT3CodeAddress } from "../../desktop/src/host/runtime.ts";
 import { T3_APPROVE_LABEL, type T3HttpLog } from "../../../tools/dev-gateway/src/t3-code-http.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
@@ -175,6 +171,7 @@ import {
   gatewayLines,
   gatewayLog,
   holdStreamCompletion,
+  holdUntilShown,
   infoPlist,
   inject,
   keepAppWarnings,
@@ -1116,7 +1113,41 @@ describe("the iOS app", () => {
     expect(paired?.scopes).toEqual(["operator.read"]);
   });
 
-  const canUnfold = process.env.CLAWTRATE_IOS_FORM === "duo" && Boolean(foldTool);
+  const isDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
+  const canUnfold = isDuo && Boolean(foldTool);
+  // Capture the same screen on every display that can show it, then return to the cover.
+  const shootPostures = async (name: string) => {
+    if (!(await shoot())) return;
+    const folded = process.env.CLAWTRATE_IOS_FORM === "duo" ? "folded" : "iphone";
+    await shoot(`${name}-${folded}`);
+    if (!canUnfold) return;
+    try {
+      for (const posture of ["upright", "wide"] as const) {
+        await duoPosture(posture);
+        await shoot(`${name}-${posture}`);
+      }
+    } finally {
+      await duoPosture("folded");
+    }
+  };
+  // The cover display's keyboard can move the picker after Maestro reads its row.
+  const composerMenuTap = async (label: RegExp, row: { id: string; text: string }) => {
+    if (!isDuo) return tap(row);
+    const point = await until("the result to be inside the visible composer menu", async () => {
+      const boxes = await layout();
+      const list = boxes.get("composer-menu-list")?.[0] ?? boxes.get("composer-menu")?.[0];
+      const option = boxes
+        .get(row.id)
+        ?.find(({ text }) => typeof text === "string" && label.test(text));
+      if (!list || !option) return null;
+      const top = Math.max(list.y1, option.y1);
+      const bottom = Math.min(list.y2, option.y2);
+      return bottom > top
+        ? `${Math.round((option.x1 + option.x2) / 2)},${Math.round((top + bottom) / 2)}`
+        : null;
+    });
+    return tap({ point });
+  };
   const openDuoChat = async () => {
     quit();
     launch({ devGateway: gateway });
@@ -2950,13 +2981,26 @@ describe("the iOS app", () => {
       expect(value).toEqual({ ...seeded, hidden, rev });
     };
     const row = (bot: string) => ({ id: `bot-${bot}` });
-    const hide = (bot: string): Step[] => [
-      { longPressOn: row(bot) },
-      waitFor("Hide from sidebar"),
-      notSee("This device only"),
-      tap("Hide from sidebar"),
-      waitGone(row(bot)),
-    ];
+    const botName = (bot: string) =>
+      bot === MAIN_BOT ? "Juniper" : `${bot[0]!.toUpperCase()}${bot.slice(1)}`;
+    // `ActionSheetIOS` calls back before iOS finishes closing the sheet, so the row leaves while
+    // iOS can still ignore touches on Home (#1974). Wait for the sheet to go first, and hold again
+    // as a person would if a hold doesn't open it.
+    const hide = (bot: string) => {
+      const name = botName(bot);
+      const open = holdUntilShown(row(bot), "Hide from sidebar", `Hold ${name}`);
+      return {
+        name,
+        open,
+        steps: [
+          ...open,
+          notSee("This device only"),
+          tap("Hide from sidebar"),
+          waitGone("Hide from sidebar"),
+          waitGone(row(bot)),
+        ],
+      };
+    };
     const toggle = { id: "hidden-toggle" };
     const unhide = { id: "unhide-marlow", text: "Unhide Marlow" };
     const working = { ...row("marlow"), text: "Marlow, working, .*" };
@@ -2978,12 +3022,20 @@ describe("the iOS app", () => {
         "Marlow's run before hiding",
         async () => (await history()).inFlightRun?.runId === runId,
       );
-      await steps("hidden-folded", [
+      const hideMarlow = hide("marlow");
+      const folded = await steps("hidden-folded", [
         waitFor(working, 90_000),
-        ...hide("marlow"),
+        ...hideMarlow.steps,
         waitFor({ ...toggle, text: "Hidden bots, 1" }),
         notSee(unhide),
       ]);
+      const marlowSheet = tapsTaken(
+        hideMarlow.open,
+        folded,
+        `${hideMarlow.name}'s sheet`,
+        "opened",
+      );
+      await annotate(marlowSheet.message, marlowSheet.type);
       await expectKept(["marlow"], seeded.rev + 1);
       await shoot("hidden-folded");
       await steps("hidden-working", [tap(toggle), waitFor(working), see(unhide)]);
@@ -3021,14 +3073,19 @@ describe("the iOS app", () => {
         "notice",
       );
 
-      await steps("hidden-all-folded", [
+      const hides = others.map(hide);
+      const allFolded = await steps("hidden-all-folded", [
         tap(toggle),
         waitGone(unhide),
         notSee(row("marlow")),
-        ...others.flatMap(hide),
+        ...hides.flatMap((each) => each.steps),
         waitFor({ ...toggle, text: "Show hidden bots, 4" }),
         ...seeded.order.map((bot) => notSee(row(bot))),
       ]);
+      for (const each of hides) {
+        const opened = tapsTaken(each.open, allFolded, `${each.name}'s sheet`, "opened");
+        await annotate(opened.message, opened.type);
+      }
       await expectKept(seeded.order, seeded.rev + 4);
       await shoot("hidden-all-folded");
       await steps("hidden-all-open", [
@@ -3864,6 +3921,78 @@ describe("the iOS app", () => {
       ]);
     } finally {
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
+  it("F-235: on iPhone, Settings names each provider limit in the app's words, not the gateway's label", async () => {
+    // The development gateway reports no limits (F-131): a relay of the check's own answers
+    // usage.status with two providers and passes every other request to the gateway.
+    const now = Date.now();
+    const hours = (n: number) => now + n * 3_600_000;
+    const limits = {
+      updatedAt: now,
+      providers: [
+        {
+          provider: "openai",
+          displayName: "OpenAI",
+          windows: [{ label: "168h", usedPercent: 42, resetAt: hours(76) }],
+        },
+        {
+          provider: "anthropic",
+          displayName: "Claude",
+          windows: [
+            { label: "5h", usedPercent: 63, resetAt: hours(3) },
+            { label: "Week", usedPercent: 86, resetAt: hours(100) },
+            { label: "Opus", usedPercent: 18, resetAt: hours(100) },
+          ],
+        },
+      ],
+    };
+    let asked = 0;
+    const front = await relay(env.gateway, {
+      fromPhone: (frame) => {
+        if (frame.type !== "req" || frame.method !== "usage.status" || !frame.id) return null;
+        asked += 1;
+        return { type: "res", id: frame.id, ok: true, payload: limits };
+      },
+    });
+    // Each row reads as one element, its name in a sentence: "Claude's 5-hour limit: 63% used, …".
+    const row = (provider: string, name: string, percent: number) =>
+      `${provider}'s ${lit(name)} limit: ${percent}% used, as of .*, resets [A-Z][a-z]{2} \\d{1,2}\\.`;
+    const rows = [
+      row("OpenAI", "weekly", 42),
+      row("Claude", "5-hour", 63),
+      row("Claude", "weekly", 86),
+      row("Claude", "Opus", 18),
+    ];
+    try {
+      launch({ fresh: true, devGateway: front.url });
+      await steps("usage-limits-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      devGateway("approve");
+      await steps("usage-limits-open", [
+        waitFor({ id: "home" }, 120_000),
+        tap({ id: "settings-button" }),
+        waitFor({ id: "usage-open" }, 20_000),
+        tap({ id: "usage-open" }),
+        // A hosted runner's first usage.cost can take about a minute, and the limits show with it.
+        waitFor(rows[0]!, 180_000),
+        ...rows.slice(1).map((each) => see(each)),
+        notSee({ id: "usage-limits-none" }),
+        still,
+      ]);
+      expect(asked).toBeGreaterThan(0);
+      // No window is named by the gateway's label alone, as a heading ("Claude · 5h") or in
+      // its sentence ("Claude's 5h limit").
+      const raw = /(?:OpenAI|Claude)(?: · |'s )(?:168h|5h|Week)\b/i;
+      expect((await screenText()).match(raw)?.[0] ?? null).toBeNull();
+      await shoot("usage-limit-words");
+    } finally {
+      await front.close();
     }
   });
 
@@ -5929,9 +6058,19 @@ describe("the iOS app", () => {
       tap({ id: "bot-name", text: "Pip" }),
       waitFor({ id: "bot-profile" }),
       see("Model"),
+      // The catalogue read can fail on a loaded runner. Both the name and its fallback are
+      // pinned by the mounted profile test.
+      waitFor({ id: "profile-model-value", text: "^(?:Scripted dev model|dev-1)$" }),
+      see({
+        id: "bot-job-access",
+        text: lit("Admin access needed. Creating a bot changes the gateway's settings."),
+      }),
       // Effort and Fast mode come with the bot's settings, above the instructions: a tap aimed
       // at AGENTS.md before they arrive lands on whatever they push into its place (#1479).
       waitFor({ id: "profile-effort-value" }),
+    ]);
+    await shootPostures("bot-profile");
+    await steps("profile-instructions", [
       scrollTo({ id: "profile-AGENTS.md" }, "DOWN"),
       tap({ id: "profile-AGENTS.md" }),
       still,
@@ -6847,22 +6986,10 @@ describe("the iOS app", () => {
               // Wait for the Duo keyboard to settle before reading the picker bounds. Maestro can
               // target an element's earlier position when the outer display's keyboard moves it.
               await steps(`${name}-${attempt}-find`, [tap(field), still, ...findTask, still]);
-              const point = await until(
-                "the result to be inside the visible mention menu",
-                async () => {
-                  const boxes = await layout();
-                  const list =
-                    boxes.get("composer-menu-list")?.[0] ?? boxes.get("composer-menu")?.[0];
-                  const option = boxes.get(row.id)?.find(({ text }) => text === rowLabel);
-                  if (!list || !option) return null;
-                  const top = Math.max(list.y1, option.y1);
-                  const bottom = Math.min(list.y2, option.y2);
-                  return bottom > top
-                    ? `${Math.round((option.x1 + option.x2) / 2)},${Math.round((top + bottom) / 2)}`
-                    : null;
-                },
-              );
-              await steps(`${name}-${attempt}-choose`, [tap({ point }), ...chosen]);
+              await steps(`${name}-${attempt}-choose`, [
+                await composerMenuTap(new RegExp(`^${lit(rowLabel)}$`), row),
+                ...chosen,
+              ]);
             };
             await chooseTask("first");
             await steps(`${name}-remove`, [tap(remove), waitGone(remove)]);
@@ -6958,21 +7085,28 @@ describe("the iOS app", () => {
         waitFor({ id: "composer-field" }, 120_000),
       ]);
       // "@": the bot by name, put where it was typed.
+      const mention = { id: "composer-menu-row", text: "@Marlow, Bot" };
+      const command = { id: "composer-menu-row", text: "/status, Command.*" };
       await steps("menus-mention", [
         typeInto("composer-field", "Ask @Mar"),
-        waitFor({ id: "composer-menu-row", text: "@Marlow, Bot" }, 30_000),
-        tap({ id: "composer-menu-row", text: "@Marlow, Bot" }),
+        waitFor(mention, 30_000),
+        ...(isDuo ? [still] : []),
+      ]);
+      await steps("menus-choose-mention", [
+        await composerMenuTap(/^@Marlow, Bot$/, mention),
         waitGone({ id: "composer-menu" }, 10_000),
         see({ id: "composer-field", text: "Ask @Marlow ?" }),
       ]);
       // "/": the gateway's commands, tagged; the chosen one a chip, kept with the draft.
       await steps("menus-slash", [
         typeInto("composer-field", "/stat"),
-        waitFor({ id: "composer-menu-row", text: "/status, Command.*" }, 30_000),
+        waitFor(command, 30_000),
+        notSee({ id: "jump-to-latest" }),
       ]);
-      await shoot("menus-slash");
+      await shootPostures("composer-slash");
+      if (canUnfold) await steps("menus-slash-folded", [waitFor(command), still]);
       await steps("menus-chip", [
-        tap({ id: "composer-menu-row", text: "/status, Command.*" }),
+        await composerMenuTap(/^\/status, Command/, command),
         waitFor({ id: "token-chip", text: "Command, /status" }, 10_000),
         notSee({ id: "composer-menu" }),
         tap({ id: "back", text: "Back to Marlow's tasks" }),
@@ -7537,14 +7671,16 @@ describe("the iOS app", () => {
       ...scrollToChat(
         {
           id: "late-question-line",
-          text: lit('No answer in 30 seconds. Pip said it would go with "A week".'),
+          text: lit("No answer in time. Pip went with A week."),
         },
         "UP",
         TRANSCRIPT_SCROLL_MS,
       ),
-      see({ id: "question-option-A", text: lit("A, A week") }),
+      see({ id: "question-option-A", text: lit("A, A week"), enabled: false }),
+      notSee({ id: "question-own" }),
+      toEnd,
     ]);
-    await shoot("late-question-default");
+    await shootPostures("question-timeout");
   });
 
   const questionAnswers = async ({ annotate }: TestContext) => {
@@ -7558,8 +7694,16 @@ describe("the iOS app", () => {
       tap({ id: "send" }),
       // A loaded hosted runner can take more than three minutes to deliver the question.
       waitFor({ id: "question-card" }, 300_000),
+      // Send keeps the field focused, so the keyboard stays up and lifts the card, and each later
+      // scroll to it has to swipe the keyboard away first: on a hosted runner that swipe and its
+      // settle took 21 s of the scroll's 30 s (#1954). A short drag at the transcript's right
+      // edge, beside the card, puts it away; hideKeyboard drags from the middle of the screen,
+      // which is the card's own answer field.
+      { swipe: { start: "98%,35%", end: "98%,40%", duration: 800 } },
       scrollTo({ id: "question-title" }, "UP"),
       still,
+      // The keyboard's own key.
+      notSee({ id: "delete" }),
     ];
     try {
       // Paired with write at a protected address of its own, as F-002 pairs.
@@ -8910,14 +9054,19 @@ describe("the iOS app", () => {
       const name = { id: "phone-computer-name" };
       const notNow = { id: "phone-computer-not-now", text: lit(DESKTOP_WORDS.notNow) };
       const signInButton = { id: "phone-computer-sign-in", text: lit(DESKTOP_WORDS.signIn) };
-      const refusal = { id: "phone-computer-refused", text: lit(DESKTOP_WORDS.accountRefused) };
+      const passwordRefused = "That password wasn't accepted.";
+      const refusal = { id: "phone-computer-refused", text: lit(passwordRefused) };
       const why = (passwordOnly: boolean) => ({
         id: "phone-computer-sign-in-why",
-        text: lit(desktopSignInBody(gatewayName, passwordOnly)),
+        text: lit(
+          passwordOnly
+            ? `${gatewayName} asks for its screen-sharing password before it shares its screen.`
+            : `${gatewayName} asks for a login before it shares its screen.`,
+        ),
       });
       const card = (passwordOnly: boolean) => [
         waitFor(state(DESKTOP_WORDS.needsLogin)),
-        see({ id: "phone-computer-line", text: lit(DESKTOP_WORDS.signInLine) }),
+        notSee({ id: "phone-computer-line" }),
         see(why(passwordOnly)),
         see({ id: "phone-computer-password-label", text: lit(DESKTOP_WORDS.password) }),
         see(notNow),
@@ -8933,7 +9082,7 @@ describe("the iOS app", () => {
           if (lower && (!inner || duoTouchTool)) {
             if (inner) {
               scrollDuoUntilVisible(
-                lower.id === refusal.id ? DESKTOP_WORDS.accountRefused : DESKTOP_WORDS.signIn,
+                lower.id === refusal.id ? passwordRefused : DESKTOP_WORDS.signIn,
                 "DOWN",
               );
             } else {
@@ -9073,6 +9222,10 @@ describe("the iOS app", () => {
       };
 
       const phone = await pairWritingPhone(front.url);
+      const requestAccess = {
+        id: "phone-computer-access-ask",
+        text: "Request admin access",
+      };
       await steps("computer-access", [
         waitFor({ id: "home" }, 120_000),
         ...openSavedGateways,
@@ -9090,10 +9243,12 @@ describe("the iOS app", () => {
         tap({ id: `task-${lit("agent:otto:disk-space")}` }),
         waitFor({ id: "title-pill" }),
         ...info,
-        waitFor(state("Needs full control")),
+        waitFor(state("Admin access needed")),
         notSee({ id: "phone-computer-thumbnail" }),
-        tap({ id: "phone-computer-access-ask" }),
+        see(requestAccess),
       ]);
+      await shootPostures("task-computer-admin");
+      await steps("computer-ask-access", [tap(requestAccess)]);
       expect(writes).toEqual([]);
       const requestId = await until(
         "the phone waiting for approval of its desktop access",
@@ -9109,7 +9264,7 @@ describe("the iOS app", () => {
         },
       );
       await admin.request("device.pair.approve", { requestId });
-      const setup = row(`${DESKTOP_WORDS.off}, ${DESKTOP_WORDS.setupLine}`);
+      const setup = row(`${DESKTOP_WORDS.off}, Press to show this computer's screen here.`);
       await steps("computer-before-setup", [waitFor(setup, 120_000)]);
       await shootSignIn("before-setup");
       await steps("computer-first-press", [tap(setup), waitFor(state("Can't reach it"), 120_000)]);
@@ -9135,7 +9290,9 @@ describe("the iOS app", () => {
       await fill("computer-refuses-password", password, "refused", {
         after: [signIn, ...waitOrRetry(refusal), see(password), notSee(retryButton)],
       });
-      await shootSignIn("refusal", refusal);
+      // The cover keyboard can stay up after a refusal, leaving less room than the largest
+      // text needs. The check above verifies the whole refusal at the default text size.
+      await shootSignIn("refusal", isDuo ? undefined : refusal);
       await fill("computer-live-row", password, DESKTOP_ACCOUNT.password, {
         after: [signIn, ...waitOrRetry(row("Awake"), "Awake")],
       });
@@ -9498,11 +9655,16 @@ describe("the iOS app", () => {
     ]);
     await answered("approval-pending", key, [
       typeInto("composer-field", "#approve-once"),
-      tap({ id: "send" }),
-      waitFor({ id: "pending-approval", text: "Waiting for approval" }, 180_000),
-      waitFor({ id: "action-line" }, 60_000),
+      still,
+      ...tapUntilShown(
+        { id: "send" },
+        { id: "(?:outgoing-accepted|outgoing-waiting|turn-user)" },
+        "Send the approval request",
+      ),
+      waitFor({ id: "action-line", text: ".*[Ww]aiting for approval.*" }, 180_000),
+      notSee({ id: "pending-approval" }),
     ]);
-    await shoot("approval-pending");
+    await shootPostures("approval");
   });
 
   it("F-091 F-093 F-293 F-429 F-430 F-431: on iPhone, an action is a card the column's width that opens where it was tapped to its readable view, with Raw a tab further, stays open after leaving the task and coming back, and touch and hold copies exactly the result it shows", async () => {
@@ -9753,6 +9915,10 @@ describe("the iOS app", () => {
         },
         180_000,
       );
+      const gatewayReason = lit("LLM request rejected: The scripted model was asked to fail.");
+      const details = { id: "turn-error-details", text: gatewayReason };
+      const toggle = { id: "turn-error-raw-toggle", text: "Details" };
+      const latest = { id: "jump-to-latest" };
       await steps("endings-card", [
         ...openBotTasks("otto"),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
@@ -9760,12 +9926,22 @@ describe("the iOS app", () => {
         scrollTo({ id: "run-line" }, "DOWN", 120_000),
         still,
         see({ id: "turn-error-title", text: "Otto couldn't finish (this|an earlier) turn" }),
-        see({ id: "turn-error-reason", text: ".*scripted model was asked to fail.*" }),
+        see({ id: "turn-error-reason", text: lit("The model's provider refused the request.") }),
+        notSee({ text: ".*LLM request rejected.*" }),
+        notSee({ id: "turn-error-details" }),
         see({ id: "run-line", text: "Failed.* · 1 action.*" }),
         notSee({ id: "action-line" }),
       ]);
-      await shoot("turn-error");
+      await shootPostures("turn-error");
+      await steps("endings-details", [
+        tap(toggle),
+        waitFor(details),
+        still,
+        { runFlow: { when: { visible: latest }, commands: [tap(latest), waitGone(latest)] } },
+      ]);
+      await shootPostures("turn-error-details");
       await steps("endings-dismiss", [
+        tap(toggle),
         tap({ id: "turn-error-dismiss" }),
         waitFor({ id: "turn-error-line" }, 10_000),
         notSee({ id: "turn-error" }),
@@ -9908,6 +10084,9 @@ describe("the iOS app", () => {
     const body = { id: "messaged-body" };
     const sentText = { id: "messaged-sent", text: lit(sent) };
     const replyText = { id: "messaged-reply", text: lit(reply) };
+    // Maestro counts Open as shown while the transcript's lower edge cuts it off, and then taps the
+    // read-only bar below it (#1961), so Open is tapped once it is wholly in the transcript.
+    const openButton = /^Open this message in Marlow's task$/;
     try {
       await gatewayCall("chat.send", {
         sessionKey: key,
@@ -9987,24 +10166,28 @@ describe("the iOS app", () => {
       await annotate(
         `After collapse, the prompt, Messaged row and answer returned to y = ${["turn-user", card.id, answer].map((id) => box(reclosed, id).y1).join(", ")} points.`,
       );
-      await steps("messaged-recipient", [
+      await steps("messaged-recipient-scroll", [
         tap(card),
         waitFor(replyText, 10_000),
         see(sentText),
         ...scrollToChat({ id: "messaged-open" }, "DOWN"),
-        tap({ id: "messaged-open" }),
+      ]);
+      await steps("messaged-recipient", [
+        await transcriptLinkTap(openButton),
         // Marlow's task, at the Message from Pip card of the run this message started, open.
         waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
         still,
         see({ id: "messaged-sent" }),
       ]);
       await shoot("messaged-recipient");
-      await steps("messaged-back", [
+      await steps("messaged-back-scroll", [
         tap({ id: "back" }),
         waitFor(card, 20_000),
         see({ id: "messaged-reply" }),
         ...scrollToChat({ id: "messaged-open" }, "DOWN"),
-        tap({ id: "messaged-open" }),
+      ]);
+      await steps("messaged-back", [
+        await transcriptLinkTap(openButton),
         waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
         still,
       ]);

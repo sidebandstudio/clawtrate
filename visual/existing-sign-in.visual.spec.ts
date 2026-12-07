@@ -31,9 +31,35 @@ type Fixture = {
   clawtrateFixture: {
     sent: Array<{ type: string } & Record<string, unknown>>;
     endClaudeSetUp(ended: "found" | "failed"): void;
+    failClaudeSetUpRead(): void;
     claudeSetUps(): number;
+    holdClaudeChecks(): void;
+    answerClaudeCheck(): void;
+    claudeChecksHeld(): number;
   };
 };
+
+/** How many of the page's commands of `type` the fixture has answered or refused. */
+const sentOf = (page: Page, type: string) =>
+  page.evaluate(
+    (type) =>
+      (window as unknown as Fixture).clawtrateFixture.sent.filter((each) => each.type === type)
+        .length,
+    type,
+  );
+/** How many checks of Claude Code wait on `answerClaudeCheck()`. */
+const held = (page: Page) =>
+  page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.claudeChecksHeld());
+
+/** Set up pressed, and the check asked after its press answered. */
+async function pressSetUp(page: Page) {
+  const status = plan(page).getByTestId("claude-plan-status");
+  const checks = await sentOf(page, "checkClaudeCode");
+  await status.getByRole("button", { name: W.setUp }).click();
+  await expect(status.getByRole("status")).toContainText(W.installing);
+  await expect.poll(() => sentOf(page, "checkClaudeCode")).toBe(checks + 1);
+  return status;
+}
 
 /** The page's filled buttons: one at most on each face. */
 const filled = (page: Page) => plan(page).locator('button[data-variant="primary"]');
@@ -135,6 +161,27 @@ for (const size of [WIDE, PHONE])
       await expect(filled(page)).toHaveCount(0);
       await expect(status.getByRole("link", { name: W.offerSetupLink })).toBeVisible();
       await picture(page, `existing-sign-in-set-up-unseen-dark-${size.name}.png`);
+    });
+
+    test("F-644: a failure this run saw, with the lock no longer usable: its cause, and no Try again", async ({
+      page,
+    }) => {
+      await existing(page, "setupnolock");
+      const status = plan(page).getByTestId("claude-plan-status");
+      await expect(status).toContainText(W.setUpUnfinished);
+      await expect(status).toContainText(W.setUpCause({ kind: "network" }));
+      // One grey sentence on the card (rule 20): what to check is behind its "i".
+      await expect(
+        status.locator(".b-hint", { hasText: W.setUpCause({ kind: "network" }) }),
+      ).not.toContainText(W.setUpNetworkCheck);
+      await expect(status.locator(".info-tip-card")).toContainText(W.setUpNetworkCheck);
+      await expect(status.getByRole("button", { name: W.tryAgain })).toHaveCount(0);
+      await expect(status.getByRole("button", { name: W.checkAgain })).not.toHaveAttribute(
+        "data-variant",
+      );
+      await expect(filled(page)).toHaveCount(0);
+      await expect(status.getByRole("link", { name: W.offerSetupLink })).toBeVisible();
+      await picture(page, `existing-sign-in-set-up-no-lock-dark-${size.name}.png`);
     });
 
     test("F-644: Claude Code signed out: Sign in, waiting with a quiet Cancel, and not finished", async ({
@@ -279,9 +326,7 @@ test.describe("use an existing sign-in, each answer", () => {
     page,
   }) => {
     await existing(page, "not-found");
-    const status = plan(page).getByTestId("claude-plan-status");
-    await status.getByRole("button", { name: W.setUp }).click();
-    await expect(status.getByRole("status")).toContainText(W.installing);
+    const status = await pressSetUp(page);
     const asked = await page.evaluate(() =>
       (window as unknown as Fixture).clawtrateFixture.sent.filter(
         (each: { type: string }) => each.type === "setUpClaudeCode",
@@ -292,11 +337,73 @@ test.describe("use an existing sign-in, each answer", () => {
     expect(
       await page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.claudeSetUps()),
     ).toBe(1);
+    // The check held: the install's end alone moves nothing, so an early move would show here.
+    await page.evaluate(() => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      fixture.holdClaudeChecks();
+      fixture.endClaudeSetUp("found");
+    });
+    await expect.poll(() => held(page), { timeout: 15_000 }).toBe(1);
+    await expect(status.getByRole("status")).toContainText(W.installing);
+    await expect(status.getByRole("button", { name: W.signIn, exact: true })).toHaveCount(0);
+    await page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.answerClaudeCheck());
+    await expect(status).toContainText(W.offerSignedOut);
+    await expect(status.getByRole("button", { name: W.signIn, exact: true })).toBeVisible();
+  });
+
+  test("F-644: an install's end offers Try again only once the check after it has answered", async ({
+    page,
+  }) => {
+    await existing(page, "not-found");
+    const status = await pressSetUp(page);
+    await page.evaluate(() => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      fixture.holdClaudeChecks();
+      fixture.endClaudeSetUp("failed");
+    });
+    // The tick reads the end, then asks the check, held here: until it answers, installing.
+    await expect.poll(() => held(page), { timeout: 15_000 }).toBe(1);
+    await expect(status.getByRole("status")).toContainText(W.installing);
+    await expect(status.getByRole("button", { name: W.tryAgain })).toHaveCount(0);
+    await page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.answerClaudeCheck());
+    await expect(status.getByRole("button", { name: W.tryAgain })).toBeVisible();
+  });
+
+  test("F-644: a read of the install's state that fails keeps the card installing, and its tick goes on", async ({
+    page,
+  }) => {
+    await existing(page, "not-found");
+    const status = await pressSetUp(page);
+    const reads = await sentOf(page, "claudeCodeSetUp");
+    await page.evaluate(() =>
+      (window as unknown as Fixture).clawtrateFixture.failClaudeSetUpRead(),
+    );
+    await expect.poll(() => sentOf(page, "claudeCodeSetUp"), { timeout: 15_000 }).toBe(reads + 1);
+    await expect(status.getByRole("status")).toContainText(W.installing);
+    await expect(status.getByRole("button")).toHaveCount(0);
+    // Found by a later tick's check, with nothing pressed.
     await page.evaluate(() =>
       (window as unknown as Fixture).clawtrateFixture.endClaudeSetUp("found"),
     );
     await expect(status).toContainText(W.offerSignedOut, { timeout: 15_000 });
-    await expect(status.getByRole("button", { name: W.signIn, exact: true })).toBeVisible();
+  });
+
+  test("F-644: a start the host accepted stays installing when the read after it fails", async ({
+    page,
+  }) => {
+    await existing(page, "not-found");
+    const status = plan(page).getByTestId("claude-plan-status");
+    await expect(status.getByRole("button", { name: W.setUp })).toBeVisible();
+    const reads = await sentOf(page, "claudeCodeSetUp");
+    await page.evaluate(() =>
+      (window as unknown as Fixture).clawtrateFixture.failClaudeSetUpRead(),
+    );
+    await status.getByRole("button", { name: W.setUp }).click();
+    // The read after the press failed; the tick that follows comes only while the card says
+    // installing, so offering Set up again would stop it.
+    await expect.poll(() => sentOf(page, "claudeCodeSetUp"), { timeout: 15_000 }).toBe(reads + 2);
+    await expect(status.getByRole("status")).toContainText(W.installing);
+    await expect(status.getByRole("button")).toHaveCount(0);
   });
 
   test("F-644: an install under way in another copy of the app: the card says installing, with nothing to press", async ({
@@ -394,13 +501,16 @@ test.describe("use an existing sign-in, each answer", () => {
     ).toBeVisible();
   });
 
-  test("F-644: Undo puts the bot back, and says so", async ({ page }) => {
+  test("F-644: Undo puts the bot back, and says so once", async ({ page }) => {
     await existing(page, "plan");
     await use(page);
     await plan(page).getByRole("button", { name: W.undo }).click();
-    await expect(plan(page).getByTestId("claude-plan-done")).toHaveText(
-      W.undone("Otto", { kept: [], restored: true, throughProgram: false }),
-    );
+    const words = W.undone("Otto", { kept: [], restored: true, throughProgram: false });
+    await expect(plan(page).getByTestId("claude-plan-done")).toHaveText(words);
+    // Read out once: by one live region, the page's announcer, not again by the card.
+    await expect(
+      page.locator('[role="status"], [aria-live]').filter({ hasText: words }),
+    ).toHaveCount(1);
   });
 
   test("F-644: an Undo whose apply couldn't be read back doesn't say the bot is as before, and keeps Undo", async ({

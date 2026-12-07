@@ -122,6 +122,7 @@ export function TurnError({
   const { client, send, redact } = useRuntime();
   const [dismissed, setDismissed] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
+  const [payloadOpen, setPayloadOpen] = useState(false);
   const [read, setRead] = useState<RunRawRead | { status: "failed" } | null>(null);
   const reading = useRef(false);
   const [retrying, setRetrying] = useState(false);
@@ -150,11 +151,8 @@ export function TurnError({
     onToggle(!next);
   };
 
-  const showRaw = (open: boolean) => {
-    setRawOpen(open);
-    onToggle(open);
-    // Read when it is opened, as a step's raw is; it is not in the state.
-    if (open && !reading.current && (!read || read.status === "failed")) {
+  const readPayload = () => {
+    if (!reading.current && (!read || read.status === "failed")) {
       reading.current = true;
       setRead(null);
       void send({ type: "readRunRaw", key: env.taskKey, runId: row.runId })
@@ -166,6 +164,13 @@ export function TurnError({
           reading.current = false;
         });
     }
+  };
+
+  const showRaw = (open: boolean) => {
+    setRawOpen(open);
+    onToggle(open);
+    if (!open) setPayloadOpen(false);
+    else if (!row.details) readPayload();
   };
 
   /** Try again: what the card's run sends now, as the chat is now, once per press. */
@@ -278,7 +283,7 @@ export function TurnError({
         </Pressable>
       </View>
       {row.reason !== "" && (
-        <Txt testID="turn-error-reason" size={S["text-sm"]}>
+        <Txt testID="turn-error-reason" size={S["text-sm"]} color="text-muted">
           {row.reason}
         </Txt>
       )}
@@ -351,13 +356,25 @@ export function TurnError({
               </Txt>
             </View>
           )}
-          {row.details && (
-            <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
+          {row.details && !payloadOpen && (
+            <Txt testID="turn-error-details" size={S["text-sm"]} selectable>
               {row.details}
             </Txt>
           )}
-          {/* What the gateway sent of the failure; with only its words, nothing more. */}
-          {!row.details &&
+          {row.details && row.rawEvent && (
+            <Button
+              label={W.raw}
+              testID="turn-error-payload-toggle"
+              variant="quiet"
+              onPress={() => {
+                setPayloadOpen(!payloadOpen);
+                onToggle(!payloadOpen);
+                if (!payloadOpen) readPayload();
+              }}
+            />
+          )}
+          {/* Keep the gateway's sentence visible once, even when the raw event is open. */}
+          {(!row.details || payloadOpen) &&
             (read?.status === "failed" ? (
               <Txt testID="run-raw-error" color="text-muted">
                 Couldn't read Raw.
