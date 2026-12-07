@@ -17,7 +17,7 @@ import {
 } from "./import/work.ts";
 import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
-import { createSituation, systemTimeZone, type Computer } from "./situation.ts";
+import { createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
 import { Live } from "./turns/live.ts";
 import {
@@ -62,9 +62,6 @@ const SYSTEM_CLOCK: TurnClock = {
     const timer = setTimeout(fn, ms);
     timer.unref();
     return () => clearTimeout(timer);
-  },
-  get timeZone() {
-    return systemTimeZone();
   },
 };
 

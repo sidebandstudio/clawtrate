@@ -314,9 +314,13 @@ function codexRefusing(refused: number) {
   return { adapter, given, opened };
 }
 
-async function engineWith(turns: number, setup: ReturnType<typeof refusing> = scripted(turns)) {
+async function engineWith(
+  turns: number,
+  setup: ReturnType<typeof refusing> = scripted(turns),
+  timeZone = TOKYO,
+) {
   const { agent, adapter, given } = setup;
-  const clock = { ...manualClock(), timeZone: TOKYO };
+  const clock = { ...manualClock(), timeZone };
   // 23:30 on Monday 7 December 2026 in Tokyo.
   clock.advance(Date.UTC(2026, 11, 7, 14, 30));
   const home = join(tempDir("engine-situation-"), "home");
@@ -481,6 +485,23 @@ describe("a bot through the engine", () => {
       ["Your name is now Bea."],
     ]);
     expect(e.given[2]?.text.endsWith(`${NOTE_CLOSE}\n\nThree`)).toBe(true);
+  });
+
+  it("uses UTC when the computer does not know the time zone, and the turn still runs", async () => {
+    const e = await engineWith(1, scripted(1), "Invalid/Timezone");
+    const botId = await e.bot("Ada", "Keeps the books.");
+    const { made } = await e.command("task.create", { botId, title: "Books" });
+    const taskId = (made as string[])[0] as string;
+    await followTask(e, taskId);
+    await e.send(taskId, "Hi");
+    const instructions = e.agent.opened[0]?.instructions ?? "";
+    expect(instructions).toContain("Your time zone is UTC.");
+    expect(instructions).not.toContain("Invalid");
+    expect(inside(e.given[0]?.context)).toEqual([
+      "Today is Monday, December 7, 2026 (2026-12-07). The time is 14:30 in UTC (GMT+00:00).",
+    ]);
+    const shown = (await followTask(e, taskId)) as { turns: Frame[] };
+    expect(shown.turns.map((turn) => turn.status)).toEqual(["finished"]);
   });
 
   it("says a task a check-in started was started by it", async () => {

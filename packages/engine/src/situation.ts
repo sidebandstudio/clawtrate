@@ -195,8 +195,16 @@ export function buildTurnNote(input: {
   return [NOTE_OPEN, ...lines, NOTE_CLOSE].join("\n");
 }
 
-/** The time zone the system is set to. */
-export const systemTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** `zone` when this computer can tell the time in it, otherwise UTC. */
+export function usableTimeZone(zone: string | undefined): string {
+  try {
+    if (zone !== undefined && zone !== "")
+      return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone;
+  } catch {
+    // A zone this computer does not know.
+  }
+  return "UTC";
+}
 
 /** What the runner asks of the situation: the start text of a task's session, and each turn's note. */
 export interface Situation {
@@ -214,7 +222,8 @@ export function createSituation(options: {
   computer?: Computer;
 }): Situation {
   const { record, botsRoot, clock, computer } = options;
-  const timeZone = (): string => clock.timeZone ?? systemTimeZone();
+  // Checked once, so no turn can fail on it.
+  const zone = usableTimeZone(clock.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
   const jobOf = (botId: string): string => {
     try {
       return readBotFile(botsRoot, botId, "SOUL.md").text;
@@ -250,7 +259,7 @@ export function createSituation(options: {
         ...facts,
         folder: bot.folder,
         ...(computer === undefined ? {} : { computer }),
-        timeZone: timeZone(),
+        timeZone: zone,
         startedBy: startedBy(messages),
         rules: bot.rules ?? "",
       });
@@ -263,7 +272,7 @@ export function createSituation(options: {
       const current = told(task);
       const context = buildTurnNote({
         now: clock.now(),
-        timeZone: timeZone(),
+        timeZone: zone,
         current,
         told: last,
       });
