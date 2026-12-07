@@ -10,3 +10,4 @@ export {
   type WorkerOptions,
 } from "./worker.ts";
 export type * from "./types.ts";
+export * from "./bots/index.ts";

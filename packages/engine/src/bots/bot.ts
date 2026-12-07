@@ -1,0 +1,153 @@
+import { BotError } from "./files.ts";
+
+/** A bot's folder name, which is also its id. */
+export const BOT_FOLDER = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const FOLDER_MAX_CHARS = 40;
+const NAME_MAX_CHARS = 80;
+const TEXT_MAX_CHARS = 100;
+/** The largest picture file a bot can be given. */
+export const PICTURE_MAX_BYTES = 2 * 1024 * 1024;
+
+export const AGENTS = ["codex", "claude"] as const;
+export type BotAgent = (typeof AGENTS)[number];
+/** `full`: the bot never asks. `ask`: it asks before acting. */
+export const PERMISSIONS = ["full", "ask"] as const;
+export type BotPermissions = (typeof PERMISSIONS)[number];
+
+export const PICTURE_FILES = ["picture.png", "picture.jpg", "picture.webp"] as const;
+export type PictureFile = (typeof PICTURE_FILES)[number];
+/** What the app draws a picture from when the bot has no picture file. */
+export interface PictureDescription {
+  creature: string;
+  colour: string;
+}
+export type BotPicture = PictureFile | PictureDescription;
+/** A picture as a caller gives it: a description, or the bytes of a PNG, JPEG or WebP file. */
+export type PictureInput = PictureDescription | { bytes: Uint8Array };
+
+/** The contents of a bot's `bot.json`. */
+export interface Bot {
+  id: string;
+  name: string;
+  picture: BotPicture | null;
+  agent: BotAgent;
+  model: string | null;
+  effort: string | null;
+  permissions: BotPermissions;
+  createdAt: number;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+// Control characters, line breaks included.
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+const isText = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.trim() === value && value.length > 0 && value.length <= max && !CONTROL.test(value);
+
+const isOneOf = <T extends string>(list: readonly T[], value: unknown): value is T =>
+  list.includes(value as T);
+
+const isPicture = (value: unknown): value is BotPicture =>
+  isOneOf(PICTURE_FILES, value) ||
+  (isObject(value) &&
+    Object.keys(value).length === 2 &&
+    isText(value.creature, TEXT_MAX_CHARS) &&
+    isText(value.colour, TEXT_MAX_CHARS));
+
+export function checkName(name: unknown): string {
+  const trimmed = typeof name === "string" ? name.trim() : name;
+  if (!isText(trimmed, NAME_MAX_CHARS)) throw new BotError("invalid", "a bot's name is one line of text");
+  return trimmed;
+}
+
+export function checkSetting(value: unknown, what: string): string | null {
+  if (value === null || isText(value, TEXT_MAX_CHARS)) return value;
+  throw new BotError("invalid", `the ${what} is one short line of text`);
+}
+
+export function checkOneOf<T extends string>(list: readonly T[], value: unknown, what: string): T {
+  if (isOneOf(list, value)) return value;
+  throw new BotError("invalid", `the ${what} is one of ${list.join(", ")}`);
+}
+
+/** The picture to store and, for bytes, the file to write. */
+export function checkPicture(input: PictureInput): { picture: BotPicture; bytes?: Uint8Array } {
+  if ("bytes" in input) {
+    const { bytes } = input;
+    if (!(bytes instanceof Uint8Array)) throw new BotError("invalid", "a picture's bytes are a Uint8Array");
+    if (bytes.byteLength > PICTURE_MAX_BYTES) throw new BotError("invalid", "the picture is too large");
+    const picture = pictureFileFor(bytes);
+    if (picture === undefined) throw new BotError("invalid", "a picture is a PNG, JPEG or WebP file");
+    return { picture, bytes };
+  }
+  const picture = { creature: input.creature, colour: input.colour };
+  if (!isPicture(picture)) throw new BotError("invalid", "a picture's creature and colour are short lines of text");
+  return { picture };
+}
+
+const startsWith = (bytes: Uint8Array, at: number, expected: number[]): boolean =>
+  expected.every((byte, index) => bytes[at + index] === byte);
+
+/** The file a picture is stored as, from its first bytes. */
+function pictureFileFor(bytes: Uint8Array): PictureFile | undefined {
+  if (startsWith(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "picture.png";
+  if (startsWith(bytes, 0, [0xff, 0xd8, 0xff])) return "picture.jpg";
+  // "RIFF", four bytes of length, "WEBP".
+  if (startsWith(bytes, 0, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes, 8, [0x57, 0x45, 0x42, 0x50])) {
+    return "picture.webp";
+  }
+  return undefined;
+}
+
+/** The folder a new bot of this name gets, before it is made unique. */
+export function folderFor(name: string): string {
+  const folder = name
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, FOLDER_MAX_CHARS)
+    .replace(/^-+|-+$/g, "");
+  return folder === "" ? "bot" : folder;
+}
+
+/**
+ * The bot a `bot.json` describes, or undefined when it is not one or names another folder.
+ * A missing picture, model, effort or permissions takes its default; a wrong one is not a bot.
+ */
+export function parseBot(text: string, folder: string): Bot | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isObject(value) || value.id !== folder) return undefined;
+  const { name, agent, createdAt } = value;
+  const picture = value.picture ?? null;
+  const model = value.model ?? null;
+  const effort = value.effort ?? null;
+  const permissions = value.permissions ?? "full";
+  if (
+    !isText(name, NAME_MAX_CHARS) ||
+    !isOneOf(AGENTS, agent) ||
+    !Number.isSafeInteger(createdAt) ||
+    (picture !== null && !isPicture(picture)) ||
+    (model !== null && !isText(model, TEXT_MAX_CHARS)) ||
+    (effort !== null && !isText(effort, TEXT_MAX_CHARS)) ||
+    !isOneOf(PERMISSIONS, permissions)
+  ) {
+    return undefined;
+  }
+  return { id: folder, name, picture, agent, model, effort, permissions, createdAt: createdAt as number };
+}
+
+/** `bot.json` as the engine writes it. */
+export function botJson(bot: Bot): string {
+  const { id, name, picture, agent, model, effort, permissions, createdAt } = bot;
+  const ordered = { id, name, picture, agent, model, effort, permissions, createdAt };
+  return `${JSON.stringify(ordered, null, 2)}\n`;
+}
