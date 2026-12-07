@@ -1,20 +1,48 @@
+// File work for bot folders. A bot's own agent can change anything inside its folder at any
+// moment, links included, so nothing here acts on a path it checked earlier without checking
+// again.
+//
+// What this gives. The bot's folder itself (under the bots root) is trusted to stay put; what is
+// under it is not. Each folder on the way down is seen once as a real folder (device and inode,
+// never a link) and checked to be that same folder again after every open, make and rename. The
+// last part of a path is opened with O_NOFOLLOW and O_NONBLOCK, and the file opened must be a
+// plain file with one link (no hard link to a file elsewhere) that is the very file now at its
+// path. Anything made here (a new file, a new folder) gets a random name until it has been
+// checked, is flushed before it is renamed into place, and is removed on failure only while the
+// entry at its random name is still the one made.
+//
+// What it cannot give. Node has no calls relative to an open folder (openat and the like), so
+// every call still walks the path by name. A link put in place of a folder and taken out again
+// between two checks, with the same folder put back, is not seen: in that window a read can
+// return a file from outside (only if the link is in place both at the open and at the check
+// after it), and a make or a rename can land outside, where an empty folder or file may be left.
+// A write held to a hash is checked just before its rename; the agent can still write the file
+// between that check and the rename, which only a lock the agent also honours would close.
+//
+// Windows. There is no O_NOFOLLOW, so a link put in place of the last part between its check and
+// its open is opened, then refused by the check after the open. A junction counts as a link.
+// Folders are not flushed after a rename. Device names (CON, NUL, COM1 and the rest) are refused
+// in every part of a path on every platform.
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
   fstatSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
+  readSync,
   renameSync,
-  rmSync,
+  rmdirSync,
   type Stats,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 
-export type BotErrorCode = "invalid" | "not-found" | "exists" | "changed";
+export type BotErrorCode =
+  "invalid" | "not-found" | "exists" | "changed" | "too-large" | "unavailable";
 
 export class BotError extends Error {
   readonly code: BotErrorCode;
@@ -26,7 +54,11 @@ export class BotError extends Error {
   }
 }
 
-const codeOf = (error: unknown): unknown => (error as { code?: unknown }).code;
+export const codeOf = (error: unknown): unknown => (error as { code?: unknown }).code;
+
+const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
+/** Whether Windows takes this name for a device, with or without an extension. */
+export const isDeviceName = (name: string): boolean => DEVICE_NAME.test(name);
 
 /** The entry at `path` itself, never what a link points at; undefined when there is none. */
 export function entryAt(path: string): Stats | undefined {
@@ -38,54 +70,213 @@ export function entryAt(path: string): Stats | undefined {
   }
 }
 
-/** Whether `path` is a folder and not a link to one. */
-export const isRealFolder = (path: string): boolean => entryAt(path)?.isDirectory() === true;
-
-/** Makes the folder `path` when it is missing; refuses one that is a link or a file. */
-export function ensureFolder(path: string): void {
-  const entry = entryAt(path);
-  if (entry === undefined) mkdirSync(path);
-  else if (!entry.isDirectory())
-    throw new BotError("invalid", "a folder in the way is not a folder");
+/** A folder as first seen; later checks compare the folder then at `path` with it. */
+export interface Folder {
+  path: string;
+  dev: number;
+  ino: number;
 }
 
-/** The text of the plain file at `path`, or undefined when there is none. A link is refused. */
-export function readPlainFile(path: string): string | undefined {
+const same = (seen: { dev: number; ino: number }, entry: Stats | undefined): boolean =>
+  entry !== undefined && entry.dev === seen.dev && entry.ino === seen.ino;
+
+const lastOf = (folders: readonly Folder[]): Folder => folders[folders.length - 1] as Folder;
+
+/** The real folder at `path`, or undefined when nothing is there. A link or a file is refused. */
+export function seeFolder(path: string): Folder | undefined {
   const entry = entryAt(path);
   if (entry === undefined) return undefined;
-  if (!entry.isFile()) throw new BotError("invalid", "not a plain file");
-  let fd: number;
-  try {
-    // The open refuses a link swapped in after the check above.
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch (error) {
-    if (codeOf(error) === "ENOENT") return undefined;
-    if (codeOf(error) === "ELOOP") throw new BotError("invalid", "not a plain file");
-    throw error;
+  if (!entry.isDirectory()) throw new BotError("invalid", "a folder in the way is not a folder");
+  return { path, dev: entry.dev, ino: entry.ino };
+}
+
+/** Throws unless every folder is still the real folder first seen at its path. */
+function confirm(folders: readonly Folder[]): void {
+  for (const folder of folders) {
+    const entry = entryAt(folder.path);
+    if (!entry?.isDirectory() || !same(folder, entry)) {
+      throw new BotError("invalid", "a folder changed while it was in use");
+    }
   }
+}
+
+const randomName = (name: string): string => `.${name}.${randomUUID()}.tmp`;
+
+/** Removes what this code made at its random name, only while that entry is still the one made. */
+function removeIfMade(path: string, made: Stats | undefined, remove: (path: string) => void) {
   try {
-    if (!fstatSync(fd).isFile()) throw new BotError("invalid", "not a plain file");
-    return readFileSync(fd, "utf8");
+    if (made !== undefined && same(made, entryAt(path))) remove(path);
+  } catch {
+    // The failure that brought us here is the one to report.
+  }
+}
+
+/** Flushes a folder's list of names, so a rename into it survives a power cut. */
+export function flushFolder(path: string): void {
+  if (process.platform === "win32") return;
+  const fd = openSync(path, constants.O_RDONLY);
+  try {
+    fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
 }
 
 /**
- * Replaces `folder/name` with `data` in one rename, through a new file beside it, so a reader
- * sees the old contents or the new ones. Something there that is not a plain file is refused.
+ * The folders from `base` down through `names`, each a real folder. A missing one is made when
+ * `make` is set (under a random name, checked, then renamed into place); otherwise the walk stops
+ * and returns undefined.
  */
-export function writeFileAtomic(folder: string, name: string, data: string | Uint8Array): void {
-  const target = join(folder, name);
+export function walk(base: string, names: readonly string[], make: boolean): Folder[] | undefined {
+  const top = seeFolder(base);
+  if (top === undefined) throw new BotError("not-found", "no such bot");
+  const folders = [top];
+  for (const name of names) {
+    const path = join(lastOf(folders).path, name);
+    let folder = seeFolder(path);
+    if (folder === undefined) {
+      if (!make) return undefined;
+      folder = makeFolder(folders, name);
+    }
+    folders.push(folder);
+    confirm(folders);
+  }
+  return folders;
+}
+
+function makeFolder(folders: readonly Folder[], name: string): Folder {
+  const parent = lastOf(folders).path;
+  const temp = join(parent, randomName(name));
+  let made: Stats | undefined;
+  try {
+    mkdirSync(temp);
+    made = lstatSync(temp);
+    confirm(folders);
+    renameSync(temp, join(parent, name));
+    confirm(folders);
+    const folder = seeFolder(join(parent, name));
+    if (folder === undefined || !same(made, entryAt(folder.path))) {
+      throw new BotError("invalid", "a folder changed while it was made");
+    }
+    return folder;
+  } catch (error) {
+    removeIfMade(temp, made, rmdirSync);
+    throw error;
+  }
+}
+
+export interface ReadResult {
+  text: string;
+  /** Whether the file was longer than what was read. */
+  cut: boolean;
+}
+
+/**
+ * The plain file `name` in the last of `folders`, or undefined when it is not there. A link, a
+ * device, a pipe or a file with another name elsewhere is refused. A file over `max` bytes is
+ * refused, or with `cut` only its first `max` bytes are read.
+ */
+export function readFile(
+  folders: readonly Folder[],
+  name: string,
+  max: number,
+  cut = false,
+): ReadResult | undefined {
+  const path = join(lastOf(folders).path, name);
+  const entry = entryAt(path);
+  if (entry === undefined) return undefined;
+  if (!entry.isFile()) throw new BotError("invalid", "not a plain file");
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (codeOf(error) === "ENOENT") return undefined;
+    if (codeOf(error) === "ELOOP") throw new BotError("invalid", "not a plain file");
+    throw error;
+  }
+  try {
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.nlink !== 1) throw new BotError("invalid", "not a plain file");
+    confirm(folders);
+    if (!same(opened, entryAt(path))) throw new BotError("invalid", "the file changed");
+    if (opened.size > max && !cut) throw new BotError("too-large", "the file is too large");
+    const bytes = new Uint8Array(Math.min(opened.size, max));
+    let length = 0;
+    while (length < bytes.length) {
+      const read = readSync(fd, bytes, length, bytes.length - length, length);
+      if (read === 0) break;
+      length += read;
+    }
+    const wasCut = opened.size > length;
+    // Streaming keeps a character cut in half out of the text.
+    const text = new TextDecoder().decode(bytes.subarray(0, length), { stream: wasCut });
+    return { text, cut: wasCut };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Replaces the file `name` in the last of `folders` with `data`: a new file beside it, flushed,
+ * renamed over it, then the folder flushed. `beforeRename` runs just before the rename and can
+ * refuse by throwing. Something there that is not a plain file is refused.
+ */
+export function writeFile(
+  folders: readonly Folder[],
+  name: string,
+  data: string | Uint8Array,
+  beforeRename?: () => void,
+): void {
+  const parent = lastOf(folders).path;
+  const target = join(parent, name);
   const entry = entryAt(target);
   if (entry !== undefined && !entry.isFile()) throw new BotError("invalid", "not a plain file");
-  const temp = join(folder, `.${name}.${randomUUID()}.tmp`);
+  const temp = join(parent, randomName(name));
+  let made: Stats | undefined;
   try {
-    writeFileSync(temp, data, { flag: "wx" });
-    renameSync(temp, target);
+    const fd = openSync(
+      temp,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o666,
+    );
+    try {
+      made = fstatSync(fd);
+      confirm(folders);
+      if (!same(made, entryAt(temp))) throw new BotError("invalid", "a folder changed");
+      writeFileSync(fd, data);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    beforeRename?.();
+    confirm(folders);
+    try {
+      renameSync(temp, target);
+    } catch (error) {
+      // A rename that found no file at the random name went through a folder that changed.
+      confirm(folders);
+      throw error;
+    }
+    confirm(folders);
   } catch (error) {
-    rmSync(temp, { force: true });
+    removeIfMade(temp, made, unlinkSync);
     throw error;
+  }
+  flushFolder(parent);
+}
+
+/** Writes a new file in a folder only this code knows yet, flushed. */
+export function writeNewFile(folder: string, name: string, data: string | Uint8Array): void {
+  const fd = openSync(
+    join(folder, name),
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o666,
+  );
+  try {
+    writeFileSync(fd, data);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
   }
 }
 

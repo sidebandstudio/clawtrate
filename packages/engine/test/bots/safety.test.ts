@@ -1,5 +1,7 @@
 import {
   existsSync,
+  linkSync,
+  rmSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -111,7 +113,7 @@ describe("bot folder safety", () => {
 
     renameSync(join(folder, "bot.json"), join(folder, "old-bot.json"));
     symlinkSync(join(folder, "old-bot.json"), join(folder, "bot.json"));
-    expect(listBots(root)).toEqual({ bots: [], notBots: [id] });
+    expect(listBots(root)).toEqual({ bots: [], notBots: [{ folder: id, reason: "invalid" }] });
   });
 
   it("never follows or writes through a linked bot folder", () => {
@@ -123,7 +125,7 @@ describe("bot folder safety", () => {
     const botJson = readFileSync(join(outside, "bot.json"), "utf8");
     symlinkSync(outside, join(root, "linked"));
 
-    expect(listBots(root).notBots).toEqual(["linked"]);
+    expect(listBots(root).notBots).toEqual([{ folder: "linked", reason: "invalid" }]);
     expect(refusal(() => readBot(root, "linked"))).toBe("invalid");
     expect(refusal(() => updateBot(root, "linked", { name: "X" }))).toBe("invalid");
     expect(refusal(() => readBotFile(root, "linked", "SOUL.md"))).toBe("invalid");
@@ -142,5 +144,37 @@ describe("bot folder safety", () => {
     expect(refusal(() => restoreBot(root, "ada-1"))).toBe("not-found");
     expect(refusal(() => purgeRemovedBot(root, "ada-1"))).toBe("not-found");
     expect(existsSync(join(outside, "ada-1"))).toBe(true);
+  });
+
+  it("refuses a file that has another name elsewhere, a hard link", () => {
+    const { root, outside, id, folder } = setUp();
+    linkSync(join(outside, "secret.md"), join(folder, "USER.md"));
+    expect(refusal(() => readBotFile(root, id, "USER.md"))).toBe("invalid");
+
+    createBot(root, { name: "Bea", job: "", agent: "codex" });
+    writeFileSync(join(root, "bea", "MEMORY.md"), "Bea's memory.");
+    rmSync(join(folder, "MEMORY.md"));
+    linkSync(join(root, "bea", "MEMORY.md"), join(folder, "MEMORY.md"));
+    expect(refusal(() => readBotFile(root, id, "MEMORY.md"))).toBe("invalid");
+    expect(turnText(root, id)).toBe("Your name is Ada.\n\nJob.\n");
+    outsideIsUntouched(outside);
+  });
+
+  it("refuses a device name of Windows in any part of a path and never makes one a folder", () => {
+    const { root, id } = setUp();
+    for (const name of [
+      "memory/CON.md",
+      "memory/nul.md",
+      "memory/com1.md",
+      "memory/LPT9.notes.md",
+      "memory/aux/notes.md",
+      "skills/Prn/SKILL.md",
+    ]) {
+      expect(refusal(() => readBotFile(root, id, name))).toBe("invalid");
+      expect(refusal(() => writeBotFile(root, id, name, "x", null))).toBe("invalid");
+    }
+    expect(createBot(root, { name: "Con", job: "", agent: "codex" }).id).toBe("con-2");
+    expect(createBot(root, { name: "NUL", job: "", agent: "codex" }).id).toBe("nul-2");
+    expect(refusal(() => readBot(root, "con"))).toBe("invalid");
   });
 });
