@@ -20,7 +20,7 @@ export function readWorkspaceFiles(
   const skipped: Skipped[] = outside ? [] : into;
   for (const entry of entries(workspace)) {
     const path = join(workspace, entry.name);
-    if (entry.isSymbolicLink()) skipped.push({ what: "file", where: path, why: WHY.link });
+    if (entry.isSymbolicLink()) skipped.push(linked(path));
     else if (ROOT_FILES.has(entry.name) && entry.isFile()) files.push(fileFacts(entry.name, path));
     else if (entry.name === "memory" && entry.isDirectory())
       readMemory(workspace, "memory", files, skipped);
@@ -42,10 +42,19 @@ export function readWorkspaceFiles(
       what: `${left.length} ${left.length === 1 ? "file" : "files"}`,
       where: workspace,
       why,
+      ...(why === WHY.link ? { left: "linkedFiles" as const, count: left.length } : {}),
     });
   }
   return files;
 }
+
+const linked = (path: string): Skipped => ({
+  what: "file",
+  where: path,
+  why: WHY.link,
+  left: "linkedFiles",
+  count: 1,
+});
 
 /** Markdown under `memory/`, all of it but the dreaming notes in `memory/.dreams/`. */
 function readMemory(
@@ -57,7 +66,7 @@ function readMemory(
   for (const entry of entries(join(workspace, rel))) {
     const name = `${rel}/${entry.name}`;
     const path = join(workspace, name);
-    if (entry.isSymbolicLink()) skipped.push({ what: "file", where: path, why: WHY.link });
+    if (entry.isSymbolicLink()) skipped.push(linked(path));
     else if (entry.isDirectory()) {
       if (name === "memory/.dreams")
         skipped.push({ what: "folder", where: path, why: WHY.notTaken });

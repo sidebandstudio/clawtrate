@@ -1,5 +1,48 @@
 /** Something the reader left behind: what it is, where it is, and why it did not come over. */
-export type Skipped = { what: string; where: string; why: string };
+export type Skipped = {
+  what: string;
+  where: string;
+  why: string;
+  /** Set on what the summary counts: under which reason, how many, and for which bot. */
+  left?: LeftReason;
+  count?: number;
+  bot?: string;
+};
+
+/** Why something counted in the summary stayed behind. */
+export type LeftReason =
+  /** Messages in a chat archive that is missing, fails its check or cannot be read. */
+  | "archivedMessages"
+  /** Chats whose transcript file is missing, a link or cannot be read. */
+  | "unreadableChats"
+  /** Chat stores, a bot's database or chat list, that could not be opened. */
+  | "unreadableStores"
+  /** Schedules of a kind that does not come over. */
+  | "scheduleKinds"
+  /** Workspace files that are links. */
+  | "linkedFiles";
+
+export type OpenClawBotSummary = {
+  id: string;
+  files: number;
+  skills: number;
+  schedules: number;
+  chats: number;
+  left: Record<LeftReason, number>;
+};
+
+/**
+ * Counts for a screen; the words are the app's. `home.summary` is what is known before any
+ * chat's messages are read: what is found only while reading them (an archive whose bytes match
+ * its hash but do not decompress) is added to that chat's `skipped`, and `summarize(home)`
+ * counts it then.
+ */
+export type OpenClawSummary = {
+  bots: { found: number; skipped: number };
+  each: OpenClawBotSummary[];
+  /** Schedules of no bot in the result: for a removed bot, or with no default bot to run them. */
+  noBot: { schedules: number; scheduleKinds: number };
+};
 
 /** Where a found item came from, stable across reads of the same home. */
 export type SourceId = {
@@ -69,6 +112,8 @@ export type OpenClawMessage = {
 
 export type OpenClawChat = {
   source: SourceId;
+  /** The bot's database (Hermes's `state.db`), or a transcript file an older OpenClaw wrote. */
+  from: "database" | "file";
   key: string;
   title?: string;
   startedAt?: number;
@@ -82,7 +127,7 @@ export type OpenClawChat = {
   /** Archived by the person (Hermes). */
   archived?: boolean;
   /** Reads the chat's messages in order, a page at a time. */
-  messages(): Generator<OpenClawMessage>;
+  messages(): AsyncGenerator<OpenClawMessage>;
   /** Rows the iterator could not read, added as it reaches them. */
   skipped: Skipped[];
 };
@@ -113,8 +158,13 @@ export type OpenClawHome = {
   version?: string;
   bots: OpenClawBot[];
   schedules: OpenClawSchedule[];
+  /** The bot that runs a schedule naming none, when OpenClaw has one. */
+  defaultBot?: string;
   skipped: Skipped[];
 };
+
+/** An OpenClaw home as `readOpenClawHome` returns it, with its counts for a screen. */
+export type OpenClawHomeRead = OpenClawHome & { summary: OpenClawSummary };
 
 export type HermesHomeCandidate = {
   dir: string;

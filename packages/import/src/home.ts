@@ -5,12 +5,20 @@ import { normalizeAgentId } from "./agent-id.ts";
 import { countChats, readChats } from "./chats.ts";
 import { readConfig, type AgentEntry, type HomeConfig } from "./config.ts";
 import { withDatabase } from "./database.ts";
+import { readFileChats } from "./file-chats.ts";
 import { WHY, entries, findInside, isDir, readText } from "./files.ts";
 import { parseIdentity } from "./identity.ts";
 import { builtRoot, checkRoot, homePolicy, type HomePolicy, type Root } from "./roots.ts";
 import { readSchedules } from "./schedules.ts";
 import { readSkills } from "./skills.ts";
-import type { OpenClawBot, OpenClawHome, Skipped } from "./types.ts";
+import type {
+  LeftReason,
+  OpenClawBot,
+  OpenClawHome,
+  OpenClawHomeRead,
+  OpenClawSummary,
+  Skipped,
+} from "./types.ts";
 import { readPicture, readWorkspaceFiles } from "./workspace.ts";
 
 const MAX_IDENTITY_BYTES = 4 * 1024 * 1024;
@@ -34,12 +42,12 @@ type Context = {
  * Reads the OpenClaw home at `dir` without changing it: its bots, their files, skills and past
  * chats, and its schedules, with everything it left behind in `skipped`.
  */
-export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenClawHome {
+export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenClawHomeRead {
   const skipped: Skipped[] = [];
   const homeId = createHash("sha256").update(realpathSync(dir)).digest("hex").slice(0, 16);
   const context: Context = { dir, homeId, policy: homePolicy(dir), options, skipped };
   const config = readConfig(dir, skipped);
-  const bots = config ? readBots(context, config) : [];
+  const { bots, defaultId } = config ? readBots(context, config) : { bots: [] };
   const read = withDatabase(dir, STATE_DB, "state", (db, path) =>
     readSchedules(
       db,
@@ -57,17 +65,69 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
     skipped.push({ what: "database", where: join(dir, STATE_DB), why: read.why });
   }
   const schedules = "why" in read ? [] : read;
-  return {
+  const home = {
     dir,
     id: homeId,
     ...(config?.version === undefined ? {} : { version: config.version }),
     bots,
     schedules,
+    ...(defaultId === undefined ? {} : { defaultBot: defaultId }),
     skipped,
+  };
+  return { ...home, summary: summarize(home) };
+}
+
+/**
+ * The counts a screen shows, from `home` as it now stands: call it again after reading messages
+ * to count what was found then. A schedule naming no bot is the default bot's, as in OpenClaw.
+ */
+export function summarize(home: OpenClawHome): OpenClawSummary {
+  const { bots, schedules, skipped, defaultBot } = home;
+  const ownerOf = (agent: string | undefined) => agent ?? defaultBot;
+  const each = bots.map((bot) => {
+    const owns = (agent: string | undefined) => ownerOf(agent) === bot.id;
+    const left: Record<LeftReason, number> = {
+      archivedMessages: 0,
+      unreadableChats: 0,
+      unreadableStores: 0,
+      scheduleKinds: 0,
+      linkedFiles: 0,
+    };
+    const counted = [
+      ...skipped.filter((entry) => owns(entry.bot)),
+      ...bot.chats.flatMap((chat) => chat.skipped),
+    ];
+    for (const entry of counted) if (entry.left) left[entry.left] += entry.count ?? 1;
+    return {
+      id: bot.id,
+      files: bot.files.length,
+      skills: bot.skills.length,
+      schedules: schedules.filter((schedule) => owns(schedule.agentId)).length,
+      chats: bot.chats.length,
+      left,
+    };
+  });
+  const skippedBots = skipped.filter(
+    (entry) => entry.what === "bot" || entry.what === "bot workspace",
+  ).length;
+  const found = new Set(bots.map((bot) => bot.id));
+  const noBot = (agent: string | undefined) => !found.has(ownerOf(agent) ?? "");
+  return {
+    bots: { found: bots.length, skipped: skippedBots },
+    each,
+    noBot: {
+      schedules: schedules.filter((schedule) => noBot(schedule.agentId)).length,
+      scheduleKinds: skipped
+        .filter((entry) => entry.left === "scheduleKinds" && noBot(entry.bot))
+        .reduce((total, entry) => total + (entry.count ?? 1), 0),
+    },
   };
 }
 
-function readBots(context: Context, config: HomeConfig): OpenClawBot[] {
+function readBots(
+  context: Context,
+  config: HomeConfig,
+): { bots: OpenClawBot[]; defaultId?: string } {
   const { skipped } = context;
   // No roster at all: OpenClaw's one implied bot, `main`.
   const listed: AgentEntry[] = config.entries ?? [{ id: "main", identity: {}, isDefault: false }];
@@ -95,7 +155,7 @@ function readBots(context: Context, config: HomeConfig): OpenClawBot[] {
     bots.push(readBot(context, id, entry, workspace));
   }
   reportRemovedBots(context, roster);
-  return bots;
+  return { bots, ...(defaultId === undefined ? {} : { defaultId }) };
 }
 
 /** Folders under `agents/` with chats but no bot in the settings. */
@@ -120,7 +180,9 @@ function readBot(
   entry: AgentEntry,
   workspace: { path: string; outside: boolean },
 ): OpenClawBot {
-  const { dir, skipped } = context;
+  const { dir } = context;
+  // This bot's own: tagged with it below, for the summary.
+  const skipped: Skipped[] = [];
   const identityText = readText(workspace.path, "IDENTITY.md", MAX_IDENTITY_BYTES);
   const file = identityText === undefined ? {} : parseIdentity(identityText);
   const configured = entry.identity;
@@ -144,10 +206,13 @@ function readBot(
     ],
     skipped,
   );
-  const legacy = findInside(dir, `agents/${id}/sessions`);
-  if ("stat" in legacy)
-    skipped.push({ what: "older chat files", where: legacy.path, why: WHY.notTaken });
   const owner = { home: context.homeId, agent: id };
+  const files = readWorkspaceFiles(workspace.path, skipped, workspace.outside);
+  // Chat keys and window ids in the database: a file chat among them is not read twice.
+  const ids = { keys: new Set<string>(), windows: new Set<string>() };
+  const chats = readChats(dir, agentDb(id), owner, skipped, ids);
+  chats.push(...readFileChats(dir, owner, ids, skipped));
+  context.skipped.push(...skipped.map((entry) => (entry.left ? { ...entry, bot: id } : entry)));
   return {
     source: owner,
     id,
@@ -157,9 +222,9 @@ function readBot(
     ...(picture === undefined ? {} : { picture }),
     workspace: workspace.path,
     ...("path" in agentDir ? { agentDir: agentDir.path } : {}),
-    files: readWorkspaceFiles(workspace.path, skipped, workspace.outside),
+    files,
     skills,
-    chats: readChats(dir, agentDb(id), owner, skipped),
+    chats,
   };
 }
 

@@ -61,6 +61,26 @@
           "shipsIn": []
         },
         {
+          "repoPath": "packages/import/src/cold-archive.ts",
+          "upstream": "src/config/sessions/session-cold-storage-codec.ts, session-cold-storage-chunks.ts, paths.ts (cold archive layout, chunk list and record checks, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/chats.ts",
+          "upstream": "src/config/sessions/session-cold-storage-records.ts (where restored archive events go, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/session-key.ts",
+          "upstream": "src/routing/session-key.ts, packages/session-url-contract/src/session-key.ts, src/config/sessions/paths.ts (chat keys and session ids, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/file-chats.ts",
+          "upstream": "src/config/sessions/paths.ts, legacy-store-inspection.ts, transcript-file-names.ts (older chat files, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
           "repoPath": "packages/import/test/openclaw-tables.ts",
           "upstream": "src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)",
           "shipsIn": []
