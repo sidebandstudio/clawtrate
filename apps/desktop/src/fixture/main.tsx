@@ -47,6 +47,7 @@ import { botDeleteParams } from "./bot-delete.ts";
 import { searchParams } from "./search.ts";
 import { skillsParams } from "./skills.ts";
 import { fixtureNotifications } from "./notifications.ts";
+import { removalParam } from "./removal.ts";
 
 const params = new URLSearchParams(location.search);
 
@@ -122,6 +123,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   code: params.get("code"),
   phone: params.get("phone"),
   gatewayName: params.get("gatewayName"),
+  removal: removalParam(params),
   showGatewayBot: params.get("gatewaybot") === "on",
   taskModel: params.get("taskmodel"),
   desktopPictures: params.get("pictures") === "desktop",
