@@ -94,9 +94,12 @@ async function main(): Promise<void> {
   };
   const listen = listenChoice(values);
   const engine = values.engine || process.env.CLAWTRATE_ENGINE === "1";
-  // The engine has no gateway to develop against, no read tier and no setup.
-  const gatewayOnly = (["dev-gateway", "no-access-token", "read-only", "setup-look"] as const)
-    .filter((flag) => values[flag])
+  // The engine has no gateway to develop against, no read tier and no setup, and keeps nothing
+  // in a data folder: its home is the instance's run folder.
+  const gatewayOnly = (
+    ["dev-gateway", "no-access-token", "read-only", "setup-look", "private", "data-dir"] as const
+  )
+    .filter((flag) => values[flag] !== undefined && values[flag] !== false)
     .map((flag) => `--${flag}`);
   if (engine && gatewayOnly.length > 0)
     throw new Error(`${gatewayOnly.join(", ")} cannot be used with the engine.`);

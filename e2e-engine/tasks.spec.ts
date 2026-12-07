@@ -3,12 +3,8 @@
 // Each check makes a bot of its own through the engine before its page opens.
 
 import { expect, test, type Page } from "@playwright/test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { stopChild } from "../e2e/global-setup.ts";
-import { TEMP_PREFIX } from "../e2e/run-record.ts";
-import { removeEngineHome, startEngineHost } from "./global-setup.ts";
+import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { seedBot } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
@@ -64,6 +60,7 @@ test("F-112: a question card answered from the screen, and the turn goes on", as
   await expect(question.locator(".request-title")).toHaveText("Which bed should I water?");
   await question.getByRole("radio", { name: "North bed" }).click();
   await expect(question).toHaveAttribute("data-state", "answered");
+  await expect(page.getByRole("status").filter({ hasText: "Basil finished" })).toBeVisible();
   await expect(
     transcript(page).getByText("Watered the bed you chose.", { exact: true }),
   ).toHaveCount(1);
@@ -95,32 +92,24 @@ test("F-097: a running turn stopped from the screen", async ({ page }) => {
 test("F-054: after the engine restarts, the task and its messages are still there", async ({
   page,
 }) => {
-  // A host of its own, so the restart touches no other check's engine.
-  const instance = `e2e-eng-${process.env.CLAWTRATE_E2E_RUN}-restart`;
-  const dirs: string[] = [];
-  const start = async () => {
-    const data = mkdtempSync(join(tmpdir(), TEMP_PREFIX));
-    dirs.push(data);
-    const started = startEngineHost(instance, process.env.CLAWTRATE_E2E_STATIC!, data);
-    started.gated.release();
-    return { child: started.host, url: await started.url };
-  };
-  let host = await start();
+  // A host of its own, written to a run record of its own: the restart touches no other check's
+  // engine, and after a killed run the next run stops the host and removes its engine's home.
+  const record = engineRecord();
+  const staticDir = process.env.CLAWTRATE_E2E_STATIC!;
   try {
+    let host = await startEngineHost(record, staticDir);
     await newTask(page, "Fern", host.url);
     await send(page, "Say hello");
     await expect(transcript(page).getByText(HELLO, { exact: true })).toHaveCount(1);
     await stopChild(host.child);
 
-    host = await start();
+    host = await startEngineHost(record, staticDir);
     await openBot(page, host.url, "Fern");
     await tasksOf(page, "Fern").getByTestId("task").filter({ hasText: "Say hello" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Say hello" })).toBeVisible();
-    await expect(transcript(page).getByText("Say hello", { exact: true })).toHaveCount(1);
+    await expect(transcript(page).locator('.msg[data-role="user"]')).toHaveText(["Say hello"]);
     await expect(transcript(page).getByText(HELLO, { exact: true })).toHaveCount(1);
   } finally {
-    await stopChild(host.child);
-    removeEngineHome(instance);
-    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+    cleanUpEngine(record);
   }
 });
