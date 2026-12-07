@@ -41,6 +41,21 @@
           "shipsIn": []
         },
         {
+          "repoPath": "packages/import/src/agent-id.ts",
+          "upstream": "packages/normalization-core/src/agent-id.ts (normalizeAgentId, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/transcript-tree.ts",
+          "upstream": "src/config/sessions/transcript-tree.ts (active branch selection, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/schedules.ts",
+          "upstream": "src/cron/schedule-identity.ts, src/cron/stagger.ts, src/cron/store/paths.ts (schedule kinds and the live store, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
           "repoPath": "packages/import/src/identity.ts",
           "upstream": "src/agents/identity-file.ts (IDENTITY.md line parsing, commit 82cdef4)",
           "shipsIn": []

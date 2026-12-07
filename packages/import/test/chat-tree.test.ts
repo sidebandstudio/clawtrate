@@ -40,7 +40,11 @@ describe("a chat as OpenClaw shows it", () => {
         {
           seq: 4,
           compressed: true,
-          event: { ...message("c2", "assistant", "Answer"), parentId: "c1", supersedesEntryId: "m2" },
+          event: {
+            ...message("c2", "assistant", "Answer"),
+            parentId: "c1",
+            supersedesEntryId: "m2",
+          },
         },
         { seq: 5, event: message("m3", "user", "Thanks") },
       ]),
@@ -67,12 +71,29 @@ describe("a chat as OpenClaw shows it", () => {
 });
 
 describe("reading a chat's messages later", () => {
+  it("reports a database it can open but not query, and never throws", () => {
+    const dir = homeWithChat([{ seq: 1, event: message("a1", "user", "Hello") }]);
+    const chat = onlyChat(dir);
+    const db = new DatabaseSync(join(dir, DB));
+    db.exec("DROP TABLE transcript_events");
+    db.close();
+    expect(texts(chat)).toEqual([]);
+    expect(chat.skipped.map((each) => each.why)).toEqual(["could not be read"]);
+    expect(readOpenClawHome(dir).skipped).toContainEqual({
+      what: "database",
+      where: join(dir, DB),
+      why: "could not be read",
+    });
+  });
+
   it("reads rows OpenClaw added after the home was read, while it still runs", () => {
     const dir = homeWithChat([{ seq: 1, event: message("a1", "user", "Hello") }]);
     const chat = onlyChat(dir);
     const live = new DatabaseSync(join(dir, DB), { enableForeignKeyConstraints: false });
     try {
-      writeEvents(live, "s-1", [{ seq: 2, event: { ...message("a2", "assistant", "Hi"), parentId: "a1" } }]);
+      writeEvents(live, "s-1", [
+        { seq: 2, event: { ...message("a2", "assistant", "Hi"), parentId: "a1" } },
+      ]);
       expect(texts(chat)).toEqual(["Hello", "Hi"]);
     } finally {
       live.close();

@@ -13,7 +13,9 @@ export const WHY = {
   outside: "outside the workspace",
   missing: "missing",
   newer: "written by a newer OpenClaw",
-  inUse: "in use by OpenClaw",
+  notClosed: "OpenClaw was not closed cleanly; open and close it once",
+  notTables: "a view or trigger where a table belongs",
+  neverRead: "a folder that is never read",
   unreadable: "could not be read",
 } as const;
 

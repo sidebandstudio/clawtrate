@@ -10,7 +10,10 @@ import { DECOY, agentDatabase, makeStateDatabase, message, write, writeChat } fr
 /** A folder holding what a reader must not bring back: a name line, a skill and a memory file. */
 function decoyFolder(path: string): void {
   write(join(path, "IDENTITY.md"), `- Name: ${DECOY}\n`);
-  write(join(path, "skills", DECOY, "SKILL.md"), `---\nname: ${DECOY}\ndescription: ${DECOY}\n---\n`);
+  write(
+    join(path, "skills", DECOY, "SKILL.md"),
+    `---\nname: ${DECOY}\ndescription: ${DECOY}\n---\n`,
+  );
   write(join(path, "memory", `${DECOY}.md`), `${DECOY}\n`);
   write(join(path, `${DECOY}.txt`), DECOY);
 }
@@ -58,7 +61,11 @@ describe("a workspace or agent folder the settings point at", () => {
     mkdirSync(join(outside, DECOY));
     const result = readOpenClawHome(home({ main: { workspace: outside } }));
     expect(result.bots[0]?.files.map((each) => each.name)).toEqual(["SOUL.md"]);
-    expect(result.skipped).toContainEqual({ what: "2 files", where: outside, why: "not brought over" });
+    expect(result.skipped).toContainEqual({
+      what: "2 files",
+      where: outside,
+      why: "not brought over",
+    });
     nothingFrom(result);
   });
 });
@@ -72,7 +79,11 @@ describe("a folder the reader finds by its own name", () => {
     mkdirSync(join(dir, "agents/main"), { recursive: true });
     symlinkSync(outside, join(dir, "agents/main/agent"));
     const result = readOpenClawHome(dir);
-    expect(result.skipped).toContainEqual({ what: "bot workspace", where: join(dir, "workspace"), why: "a link" });
+    expect(result.skipped).toContainEqual({
+      what: "bot workspace",
+      where: join(dir, "workspace"),
+      why: "a link",
+    });
     nothingFrom(result);
   });
 

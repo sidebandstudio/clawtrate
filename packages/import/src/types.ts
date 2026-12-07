@@ -34,7 +34,7 @@ export type OpenClawSkill = {
 export type OpenClawScheduleWhen =
   | { kind: "at"; at: string }
   | { kind: "every"; everyMs: number; anchorMs?: number }
-  | { kind: "cron"; expr: string; tz?: string };
+  | { kind: "cron"; expr: string; tz?: string; staggerMs?: number };
 
 export type OpenClawSchedule = {
   source: SourceId;

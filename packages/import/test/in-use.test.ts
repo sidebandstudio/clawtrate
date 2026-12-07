@@ -21,7 +21,9 @@ function home(): string {
 /** The database file and its `-wal`, the two a reader must never change. */
 const bytes = (dir: string) =>
   [AGENT, `${AGENT}-wal`, STATE, `${STATE}-wal`].map((rel) =>
-    createHash("sha256").update(readFileSync(join(dir, rel))).digest("hex"),
+    createHash("sha256")
+      .update(readFileSync(join(dir, rel)))
+      .digest("hex"),
   );
 
 describe("a home OpenClaw has open", () => {
@@ -39,7 +41,12 @@ describe("a home OpenClaw has open", () => {
           `INSERT INTO cron_jobs (store_key, job_id, name, enabled, payload_kind, job_json, updated_at)
            VALUES ('default', 'j-new', 'New', 1, 'agentTurn', ?, 2)`,
         )
-        .run(JSON.stringify({ schedule: { kind: "at", at: "2027-01-01T00:00:00Z" }, payload: { kind: "agentTurn", message: "New year" } }));
+        .run(
+          JSON.stringify({
+            schedule: { kind: "at", at: "2027-01-01T00:00:00Z" },
+            payload: { kind: "agentTurn", message: "New year" },
+          }),
+        );
       // The -shm is OpenClaw's own shared-memory scratch file; a reader marks it, so it is left out here.
       const before = bytes(dir);
       const result = readOpenClawHome(dir);

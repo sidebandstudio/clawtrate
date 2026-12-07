@@ -175,7 +175,12 @@ const NAVIGATION = JSON.stringify({
   withoutCustomDataBytes: 0,
 });
 
-export type Row = { seq: number; event: Record<string, unknown>; compressed?: boolean; cold?: boolean };
+export type Row = {
+  seq: number;
+  event: Record<string, unknown>;
+  compressed?: boolean;
+  cold?: boolean;
+};
 
 /** A message event; without a `parentId`, `writeEvents` links it to the event before it. */
 export const message = (id: string, role: string, content: unknown, extra: object = {}) => ({

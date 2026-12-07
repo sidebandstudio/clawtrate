@@ -50,7 +50,12 @@ describe("schedules", () => {
     const result = readOpenClawHome(
       home([
         { id: "same", schedule: { kind: "at", at: "2027-01-01T00:00:00Z" }, payload: turn },
-        { store: "/old/jobs.json", id: "same", schedule: { kind: "at", at: "2026-01-01T00:00:00Z" }, payload: turn },
+        {
+          store: "/old/jobs.json",
+          id: "same",
+          schedule: { kind: "at", at: "2026-01-01T00:00:00Z" },
+          payload: turn,
+        },
       ]),
     );
     expect(result.schedules.map((each) => [each.source.job, each.when])).toEqual([
@@ -66,13 +71,15 @@ describe("schedules", () => {
       home([
         { id: "x", schedule: { kind: "every", everyMs: 1000 }, payload: { kind: "<made up>" } },
         { id: "y", schedule: { kind: "<made up>" }, payload: turn },
-        { id: "z", schedule: { kind: "every", everyMs: 1000 }, payload: { kind: "command", argv: ["a"] } },
+        {
+          id: "z",
+          schedule: { kind: "every", everyMs: 1000 },
+          payload: { kind: "command", argv: ["a"] },
+        },
       ]),
     );
-    expect(result.skipped.filter((each) => each.what === "schedule").map((each) => each.why)).toEqual([
-      "unknown kind",
-      "unknown kind",
-      "job kind command",
-    ]);
+    expect(
+      result.skipped.filter((each) => each.what === "schedule").map((each) => each.why),
+    ).toEqual(["unknown kind", "unknown kind", "job kind command"]);
   });
 });

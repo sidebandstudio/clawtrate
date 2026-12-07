@@ -175,7 +175,7 @@ describe("reading an OpenClaw home", () => {
     expect(treeHash(made.root)).toEqual(before);
   });
 
-  it("makes one bot `main` without entries, and skips a database a newer OpenClaw wrote or that is in use", () => {
+  it("makes one bot `main` without entries, and skips a database a newer OpenClaw wrote or left mid-write", () => {
     const dir = tempDir("oc-bare-");
     write(
       join(dir, "openclaw.json"),
@@ -191,7 +191,9 @@ describe("reading an OpenClaw home", () => {
     ).toEqual([{ id: "main", name: "main", workspace: join(dir, "workspace"), chats: [] }]);
     expect(home.schedules).toEqual([]);
     expect(why(home, "state/openclaw.sqlite")).toEqual(["written by a newer OpenClaw"]);
-    expect(why(home, "openclaw-agent.sqlite")).toEqual(["in use by OpenClaw"]);
+    expect(why(home, "openclaw-agent.sqlite")).toEqual([
+      "OpenClaw was not closed cleanly; open and close it once",
+    ]);
   });
 });
 

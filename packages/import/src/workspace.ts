@@ -7,9 +7,17 @@ const ROOT_FILES = new Set(["AGENTS.md", "SOUL.md", "USER.md", "IDENTITY.md", "M
 /** Read by the skills reader. */
 const SKILL_FOLDERS = new Set(["skills", ".agents"]);
 
-/** The workspace's files that come over; everything else in it is reported as skipped. */
-export function readWorkspaceFiles(workspace: string, skipped: Skipped[]): OpenClawFile[] {
+/**
+ * The workspace's files that come over; everything else in it is reported as skipped. In a
+ * workspace outside the home, what is left is only counted: those files are not OpenClaw's.
+ */
+export function readWorkspaceFiles(
+  workspace: string,
+  into: Skipped[],
+  outside: boolean,
+): OpenClawFile[] {
   const files: OpenClawFile[] = [];
+  const skipped: Skipped[] = outside ? [] : into;
   for (const entry of entries(workspace)) {
     const path = join(workspace, entry.name);
     if (entry.isSymbolicLink()) skipped.push({ what: "file", where: path, why: WHY.link });
@@ -27,6 +35,14 @@ export function readWorkspaceFiles(workspace: string, skipped: Skipped[]): OpenC
         why: WHY.notTaken,
       });
     }
+  }
+  const counts = Map.groupBy(skipped === into ? [] : skipped, (each) => each.why);
+  for (const [why, left] of counts) {
+    into.push({
+      what: `${left.length} ${left.length === 1 ? "file" : "files"}`,
+      where: workspace,
+      why,
+    });
   }
   return files;
 }
