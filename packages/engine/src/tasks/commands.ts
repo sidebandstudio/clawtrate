@@ -82,6 +82,18 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "task.titled", taskId: task.id, payload }], effects: [] };
   },
 
+  /** The bot's agent's name for it. The engine sends this; it is not in the scope table. */
+  "task.named"(state, command) {
+    const task = taskOf(state, command);
+    if (task === undefined) return { refused: "That task does not exist." };
+    const title = typeof command.payload.title === "string" ? command.payload.title.trim() : "";
+    if (title === "") return { refused: "A name needs text." };
+    // A name the person typed since the agent was asked wins.
+    if (flag(command, "overPerson") !== true && task.titleSource === "person") return NOTHING;
+    const payload = { title, source: "agent" };
+    return { events: [{ kind: "task.titled", taskId: task.id, payload }], effects: [] };
+  },
+
   "task.pin"(state, command) {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };

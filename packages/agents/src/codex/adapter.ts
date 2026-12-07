@@ -4,10 +4,12 @@ import type {
   AgentAdapter,
   AgentCapabilities,
   AgentSession,
+  NameTaskInput,
   OpenSessionInput,
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
-import { codexLaunch, refuseNul, type CodexLaunch } from "./launch.ts";
+import { runNameCall, spawnProgram, type StartProgram } from "../name.ts";
+import { codexLaunch, codexNameCall, refuseNul, type CodexLaunch } from "./launch.ts";
 import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
 import { Secrets } from "./scrub.ts";
 import { CodexSession } from "./session.ts";
@@ -22,6 +24,8 @@ export interface CodexAdapterOptions {
   readonly start?: (launch: CodexLaunch) => CodexProcess;
   /** Times each request's deadline; tests give their own. */
   readonly clock?: Clock;
+  /** Starts the program a task's name is asked of; tests give a stand-in. */
+  readonly startProgram?: StartProgram;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -62,5 +66,16 @@ export class CodexAdapter implements AgentAdapter {
     const session = new CodexSession(process, input, this.#options.clock);
     await session.open(this.#options.version);
     return session;
+  }
+
+  /** Its last message on stdout is the name. */
+  async nameTask(input: NameTaskInput): Promise<string> {
+    const call = codexNameCall(input, this.#options.codexPath);
+    refuseNul(call);
+    return runNameCall(this.#options.startProgram ?? spawnProgram, call, {
+      program: "Codex",
+      deadlineMs: input.deadlineMs,
+      read: (stdout) => stdout,
+    });
   }
 }

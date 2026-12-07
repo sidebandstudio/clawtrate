@@ -18,6 +18,7 @@ import {
 import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
+import { createNamer, type Namer } from "./tasks/naming.ts";
 import { Live } from "./turns/live.ts";
 import {
   createTurnRunner,
@@ -89,6 +90,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   let record: EngineHomeRecord | undefined;
   let runner: TurnRunner | undefined;
+  let namer: Namer | undefined;
   let worker: Worker | undefined;
   let server: EngineServer | undefined;
 
@@ -109,6 +111,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await Promise.race([stopped, giveUp]);
       cancel();
     } finally {
+      namer?.close();
       record?.close();
     }
   };
@@ -120,6 +123,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       importFrom === undefined ? { deciders: IMPORT_UNAVAILABLE.deciders } : {},
     );
     const live = new Live();
+    const resolveBot = createBotResolver({ record, botsRoot, rules: ENGINE_RULES });
+    namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
     server = await startEngineServer({
       record,
       ownerSecret,
@@ -133,7 +138,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ? IMPORT_UNAVAILABLE.readers
           : importReaders({ record, importFrom })),
       },
-      callers: botCallers({ record, botsRoot }),
+      callers: { ...botCallers({ record, botsRoot }), ...namer.callers },
       clock,
       live,
     });
@@ -141,11 +146,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     checkBots({ record, botsRoot, at: clock.now() });
     // An import left running by a process that ended has stopped, whether or not this one imports.
     checkImports({ record, at: clock.now() });
-    const resolveBot = createBotResolver({ record, botsRoot, rules: ENGINE_RULES });
     runner = createTurnRunner({ record, agents, resolveBot, live, clock, env: { ...env } });
     worker = record.startWorker({
       handlers: {
         ...runner.handlers,
+        ...namer.handlers,
         ...botEffectHandlers(botsRoot),
         ...(importFrom === undefined
           ? {}

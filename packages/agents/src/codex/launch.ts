@@ -2,7 +2,8 @@
 
 import { existsSync } from "node:fs";
 import { win32 } from "node:path";
-import type { OpenSessionInput } from "../adapter.ts";
+import type { NameTaskInput, OpenSessionInput } from "../adapter.ts";
+import { namePrompt, type ProgramCall } from "../name.ts";
 
 /** The variable that carries the tool server's token to Codex, so it never sits on a command line. */
 export const TOOL_SERVER_TOKEN_VARIABLE = "CLAWTRATE_TOOL_SERVER_TOKEN";
@@ -55,6 +56,55 @@ export function codexLaunch(
     ...windowsCommand(resolveOnWindows(command, env, host), args, env),
     cwd: input.cwd,
     env,
+  };
+}
+
+/** The small model a task's name is asked of, and its reasoning effort. */
+export const CODEX_NAME_MODEL = "gpt-6-luna";
+export const CODEX_NAME_EFFORT = "low";
+
+/**
+ * One `codex exec` that answers with a task's name, with the prompt on stdin and the answer as
+ * its last message on stdout: from the same `codex` and environment a session uses, nothing saved
+ * (`--ephemeral`), a read-only sandbox, and no hooks, plugins, apps or connectors. No tool server
+ * is given to it.
+ */
+export function codexNameCall(
+  input: NameTaskInput,
+  codexPath?: string,
+  host: LaunchHost = THIS_HOST,
+): ProgramCall {
+  const args = [
+    "exec",
+    "--ephemeral",
+    "--skip-git-repo-check",
+    "-s",
+    "read-only",
+    "--model",
+    CODEX_NAME_MODEL,
+    "-c",
+    `model_reasoning_effort="${CODEX_NAME_EFFORT}"`,
+    "-c",
+    "features.codex_hooks=false",
+    "-c",
+    "features.hooks=false",
+    "-c",
+    "features.connectors=false",
+    "-c",
+    "features.plugins=false",
+    "-c",
+    "features.apps=false",
+    "-",
+  ];
+  const env = { ...input.env };
+  const stdin = namePrompt(input.text);
+  const command = codexPath ?? "codex";
+  if (host.platform !== "win32") return { command, args, cwd: input.cwd, env, stdin };
+  return {
+    ...windowsCommand(resolveOnWindows(command, env, host), args, env),
+    cwd: input.cwd,
+    env,
+    stdin,
   };
 }
 

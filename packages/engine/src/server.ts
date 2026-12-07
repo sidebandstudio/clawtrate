@@ -7,7 +7,7 @@ import type { DirectRequest } from "./bots/work.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import type { Live } from "./turns/live.ts";
-import type { FollowResult, StoredEvent } from "./types.ts";
+import type { FollowResult, Payload, StoredEvent } from "./types.ts";
 import {
   decodeClientFrame,
   ENGINE_PROTOCOL,
@@ -82,14 +82,18 @@ export interface EngineServerOptions {
   allowedHosts?: readonly string[];
   /** One a read kind, besides the record's own; a kind with none is refused. */
   readers?: Readonly<Record<string, DirectRequest>>;
-  /** One a call kind; a kind with none is refused. */
-  callers?: Readonly<Record<string, DirectRequest>>;
+  /** One a call kind; a kind with none is refused. One that returns a promise answers when it settles. */
+  callers?: Readonly<Record<string, DirectRequest | DirectCall>>;
   clock?: ServerClock;
   /** What a socket has waiting to go out; tests pass their own. */
   bufferedAmount?: (socket: WebSocket) => number;
   /** What streams but is not stored, sent as `task.live` to the followers of its task. */
   live?: Live;
 }
+
+type Answered = { value: unknown } | { refused: string };
+/** A call answered once its work ends. */
+export type DirectCall = (payload: Payload) => Promise<Answered>;
 
 export interface EngineServer {
   port: number;
@@ -240,11 +244,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
-  /** A read or a call: answered at once, by the table of its frame's kinds. */
+  /** A read or a call: answered by the table of its frame's kinds, at once or when a call ends. */
   const direct = (
     scopes: readonly Scope[],
     frame: ClientFrame & { t: "read" | "call" },
-  ): ServerFrame => {
+  ): ServerFrame | Promise<ServerFrame> => {
     const { id, kind, payload } = frame;
     const [needs, table] =
       frame.t === "read" ? [readScope(kind), readTable] : [callScope(kind), callers];
@@ -253,13 +257,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
     }
     if (!scopes.includes(needs)) return { t: "answer", id, ok: false, reason: "not allowed" };
-    try {
-      const answered = answer(payload);
-      if ("refused" in answered) return { t: "answer", id, ok: false, reason: answered.refused };
-      return { t: "answer", id, ok: true, value: answered.value };
-    } catch (error) {
+    const failed = (error: unknown): ServerFrame => {
       lastError = error;
       return { t: "answer", id, ok: false, reason: "failed" };
+    };
+    const framed = (answered: Answered): ServerFrame =>
+      "refused" in answered
+        ? { t: "answer", id, ok: false, reason: answered.refused }
+        : { t: "answer", id, ok: true, value: answered.value };
+    try {
+      const answered = answer(payload);
+      return answered instanceof Promise ? answered.then(framed, failed) : framed(answered);
+    } catch (error) {
+      return failed(error);
     }
   };
 
@@ -332,9 +342,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return send(connection, command(scopes, frame));
       case "read":
       case "call": {
-        const text = JSON.stringify(direct(scopes, frame));
-        if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
-        return send(connection, { t: "answer", id: frame.id, ok: false, reason: "too large" });
+        const reply = (answer: ServerFrame): void => {
+          const text = JSON.stringify(answer);
+          if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
+          send(connection, { t: "answer", id: frame.id, ok: false, reason: "too large" });
+        };
+        const answer = direct(scopes, frame);
+        if (answer instanceof Promise) return void answer.then(reply);
+        return reply(answer);
       }
       case "follow":
         if (!scopes.includes(FOLLOW_SCOPE)) return refuse(connection, "credential");

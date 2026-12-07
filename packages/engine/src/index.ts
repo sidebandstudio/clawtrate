@@ -44,6 +44,13 @@ export {
 export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
 export { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/commands.ts";
 export {
+  createNamer,
+  NAME_FROM_CHARS,
+  type NameFailure,
+  type Namer,
+  type NameOutcome,
+} from "./tasks/naming.ts";
+export {
   DEFAULT_PAGE,
   EXCERPT_CHARS,
   MAX_PAGE,

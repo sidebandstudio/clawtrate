@@ -35,10 +35,27 @@ export interface OpenSessionInput {
   readonly secrets?: readonly string[];
 }
 
+export interface NameTaskInput {
+  /** What the task is named from. */
+  readonly text: string;
+  /** The environment the agent's program runs with: nothing else reaches it. */
+  readonly env: Readonly<Record<string, string>>;
+  /** The folder the program runs in. */
+  readonly cwd: string;
+  /** How long the program has to answer; `NAME_DEADLINE_MS` when not given. */
+  readonly deadlineMs?: number;
+}
+
 export interface AgentAdapter {
   readonly kind: string;
   capabilities(): AgentCapabilities;
   openSession(input: OpenSessionInput): Promise<AgentSession>;
+  /**
+   * One short call of the agent's own program, with no tools, nothing saved and no tool server,
+   * that resolves with a name for a task on one line. Rejects when it gives none in time; the
+   * error never carries the environment or what the program printed.
+   */
+  nameTask?(input: NameTaskInput): Promise<string>;
 }
 
 export interface TurnFile {

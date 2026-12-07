@@ -5,9 +5,18 @@ import type {
   AgentAdapter,
   AgentCapabilities,
   AgentSession,
+  NameTaskInput,
   OpenSessionInput,
 } from "../adapter.ts";
-import { CLAUDE_PERMISSION_MODES, findClaude, loadQuery, type RunQuery } from "./launch.ts";
+import { runNameCall, spawnProgram, type StartProgram } from "../name.ts";
+import {
+  CLAUDE_PERMISSION_MODES,
+  claudeNameCall,
+  claudeNameOf,
+  findClaude,
+  loadQuery,
+  type RunQuery,
+} from "./launch.ts";
 import { ClaudeSession } from "./session.ts";
 
 export interface ClaudeAdapterOptions {
@@ -19,6 +28,8 @@ export interface ClaudeAdapterOptions {
   readonly log?: (line: string) => void;
   /** Makes each user message's uuid; tests give a recording's. */
   readonly newUuid?: () => string;
+  /** Starts the program a task's name is asked of; tests give a stand-in. */
+  readonly startProgram?: StartProgram;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -47,5 +58,16 @@ export class ClaudeAdapter implements AgentAdapter {
     const log = this.#options.log ?? ((line: string) => console.warn(line));
     const newUuid = this.#options.newUuid ?? randomUUID;
     return new ClaudeSession(input, { executable, run, log, newUuid });
+  }
+
+  /** Asks the `claude` a session would start, found the same way. */
+  async nameTask(input: NameTaskInput): Promise<string> {
+    const executable = await findClaude(input.env, this.#options.claudePath);
+    const start = this.#options.startProgram ?? spawnProgram;
+    return runNameCall(start, claudeNameCall(input, executable), {
+      program: "Claude Code",
+      deadlineMs: input.deadlineMs,
+      read: claudeNameOf,
+    });
   }
 }

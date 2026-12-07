@@ -58,6 +58,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
  */
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file.write": "manage",
+  "task.name.again": "operate",
 };
 
 /** What following a stream needs. */
