@@ -15,6 +15,8 @@ export {
   type ReplayOptions,
   type ReplayPlayer,
 } from "./replay/player.ts";
+export { CodexAdapter, type CodexAdapterOptions } from "./codex/adapter.ts";
+export { readCodexAccount, type CodexAccount } from "./codex/account.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
 export { readClaudeStatus, type ClaudeStatus, type RunClaudeCommand } from "./claude/status.ts";
 export {

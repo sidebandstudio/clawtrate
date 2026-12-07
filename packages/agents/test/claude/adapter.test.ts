@@ -207,7 +207,7 @@ describe("the Claude Code adapter, against recordings", () => {
       played.player.finish();
       expect(of(watched.events, "session")).toEqual([
         { type: "session", status: "ready", agentSessionId: gone },
-        { type: "session", status: "ready", resumedSessionMissing: true },
+        { type: "session", status: "ready", conversationGone: true },
         { type: "session", status: "ready", agentSessionId: fresh },
         { type: "session", status: "closed" },
       ]);

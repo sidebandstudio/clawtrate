@@ -168,6 +168,29 @@ describe("the replay player", () => {
     expect(() => player.finish()).toThrow(ReplayError);
   });
 
+  it("fails through finish when a frame handler sends a wrong frame", async () => {
+    const unhandled: unknown[] = [];
+    const collect = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", collect);
+    try {
+      const player = playRecording(
+        parse([
+          { type: "expect_outbound", frame: { id: 1 } },
+          { type: "emit_inbound", frame: { id: 1, result: {} } },
+          { type: "expect_outbound", frame: { id: 2 } },
+        ]),
+      );
+      player.transport.onFrame(() => player.transport.send({ id: 3 }));
+      player.transport.send({ id: 1 });
+      await settled();
+      await settled();
+      expect(() => player.finish()).toThrow(/wrong frame at s line 4/);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", collect);
+    }
+  });
+
   it("fails at the end while a frame or the exit is undelivered", async () => {
     const recording = parse([
       { type: "expect_outbound", frame: { id: 1 } },

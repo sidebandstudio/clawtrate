@@ -8,14 +8,19 @@ Code and assets brought into this repository from other projects, and the notice
 
 Source: https://github.com/openclaw/openclaw, versions 2026.10.6 and 2026.11.13. Licence: MIT.
 
-| File in this repository                                            | Ported from                                                                                                              |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `packages/core/src/desktop.ts`                                     | `src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6)`                                                               |
-| `packages/core/src/computer-node.ts`                               | `src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6)` |
-| `apps/desktop/packaging/mac/computer.swift`                        | `ScreenSnapshotService.swift, MacDesktopAvailabilityPlatform.swift, ComputerScreenActionExecutor.swift (v2026.10.6)`     |
-| `packages/core/test/task-actions.test.ts`                          | `dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)`                                            |
-| `apps/desktop/test/fixtures/install-cli-6ea542f/install_node.sh`   | `scripts/install-cli.sh (install_node, v2026.11.13)`                                                                     |
-| `apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh` | `scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)`                                                                   |
+| File in this repository                                            | Ported from                                                                                                                       |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core/src/desktop.ts`                                     | `src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6)`                                                                        |
+| `packages/core/src/computer-node.ts`                               | `src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6)`          |
+| `apps/desktop/packaging/mac/computer.swift`                        | `ScreenSnapshotService.swift, MacDesktopAvailabilityPlatform.swift, ComputerScreenActionExecutor.swift (v2026.10.6)`              |
+| `packages/core/test/task-actions.test.ts`                          | `dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)`                                                     |
+| `apps/desktop/test/fixtures/install-cli-6ea542f/install_node.sh`   | `scripts/install-cli.sh (install_node, v2026.11.13)`                                                                              |
+| `apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh` | `scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)`                                                                            |
+| `packages/import/src/agent-id.ts`                                  | `packages/normalization-core/src/agent-id.ts (normalizeAgentId, commit 82cdef4)`                                                  |
+| `packages/import/src/transcript-tree.ts`                           | `src/config/sessions/transcript-tree.ts (active branch selection, commit 82cdef4)`                                                |
+| `packages/import/src/schedules.ts`                                 | `src/cron/schedule-identity.ts, src/cron/stagger.ts, src/cron/store/paths.ts (schedule kinds and the live store, commit 82cdef4)` |
+| `packages/import/src/identity.ts`                                  | `src/agents/identity-file.ts (IDENTITY.md line parsing, commit 82cdef4)`                                                          |
+| `packages/import/test/openclaw-tables.ts`                          | `src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)`                    |
 
 ```text
 MIT License
@@ -58,6 +63,9 @@ Source: https://github.com/pingdotgg/t3code, commit 18d1c4db and thread title lo
 | `packages/agents/test/recordings/simple/claude_transcript.ndjson`                        | `apps/server/src/orchestration-v2/testkit/fixtures/simple/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                              |
 | `packages/agents/test/recordings/tool_call_read_only_on_request/codex_transcript.ndjson` | `apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                           |
 | `packages/agents/test/recordings/turn_interrupt/codex_transcript.ndjson`                 | `apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                           |
+| `packages/agents/test/recordings/plan_questions/codex_transcript.ndjson`                 | `apps/server/src/orchestration-v2/testkit/fixtures/plan_questions/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                           |
+| `packages/agents/test/recordings/provider_thread_resume/codex_transcript.ndjson`         | `apps/server/src/orchestration-v2/testkit/fixtures/provider_thread_resume/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders, its client name by this app's, and its one git origin, commit and branch cleared to null)`           |
+| `packages/agents/test/recordings/message_steering/codex_transcript.ndjson`               | `apps/server/src/orchestration-v2/testkit/fixtures/message_steering/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                         |
 | `packages/agents/test/recordings/command_output_streaming/claude_transcript.ndjson`      | `apps/server/src/orchestration-v2/testkit/fixtures/command_output_streaming/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                            |
 | `packages/agents/test/recordings/tool_call_denied_write/claude_transcript.ndjson`        | `apps/server/src/orchestration-v2/testkit/fixtures/tool_call_denied_write/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                              |
 | `packages/agents/test/recordings/turn_interrupt_mid_tool/claude_transcript.ndjson`       | `apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                             |
@@ -129,6 +137,50 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+### cross-spawn
+
+Source: https://github.com/moxystudio/node-cross-spawn, v7.0.6. Licence: MIT.
+
+| File in this repository               | Ported from                                                                         |
+| ------------------------------------- | ----------------------------------------------------------------------------------- |
+| `packages/agents/src/codex/launch.ts` | `lib/util/escape.js, lib/parse.js (quoting a .cmd's arguments for cmd.exe, v7.0.6)` |
+
+```text
+MIT License
+
+Copyright (c) 2018 Made With MOXY Lda
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### OpenAI Codex app-server protocol types
+
+Source: https://github.com/openai/codex, tag rust-v0.171.0. Licence: Apache-2.0.
+
+| File in this repository              | Ported from                                                                                                                 |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `packages/agents/src/codex/protocol` | `codex-rs/app-server-protocol/schema/typescript (tag rust-v0.171.0, the files the Codex adapter uses and what they import)` |
+
+```text
+packages/agents/src/codex/protocol holds TypeScript types that Codex generates for its app-server protocol, copied unchanged from codex-rs/app-server-protocol/schema/typescript at tag rust-v0.171.0, with a first line naming the tag. Codex's LICENSE (Apache License 2.0) and NOTICE are copied beside them. They are types only: nothing of them is in a built app.
 ```
 
 ### Cacophony test vectors

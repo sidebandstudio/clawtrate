@@ -19,10 +19,10 @@ import type {
   TurnEndedEvent,
   TurnInput,
 } from "../adapter.ts";
+import { Secrets } from "../codex/scrub.ts";
 import { OpenWork } from "../settle.ts";
 import { Asks } from "./asks.ts";
 import { failureOf, stampOf, Translator } from "./events.ts";
-import { Hider } from "./hide.ts";
 import { queryOptions, TOOL_SERVER_NAME, type QueryLike, type RunQuery } from "./launch.ts";
 import { AsyncQueue } from "./queue.ts";
 
@@ -61,7 +61,7 @@ export class ClaudeSession implements AgentSession {
   readonly #listeners = new Set<(event: AgentEvent) => void>();
   readonly #open = new OpenWork();
   readonly #asks: Asks;
-  readonly #hider: Hider;
+  readonly #secrets: Secrets;
   #state: SessionEvent;
   #query: QueryLike | null = null;
   #prompts = new AsyncQueue<SDKUserMessage>();
@@ -80,8 +80,8 @@ export class ClaudeSession implements AgentSession {
   constructor(input: OpenSessionInput, deps: SessionDeps) {
     this.#input = input;
     this.#deps = deps;
-    this.#hider = new Hider([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
-    this.#translator = new Translator(this.#hider);
+    this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
+    this.#translator = new Translator(this.#secrets);
     this.#asks = new Asks((event) => this.#emit(event), input.permissionMode === "ask");
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
@@ -166,7 +166,7 @@ export class ClaudeSession implements AgentSession {
       stderr: (data) => (this.#stderr = (this.#stderr + data).slice(-STDERR_TAIL)),
     });
     this.#prompts = new AsyncQueue<SDKUserMessage>();
-    this.#translator = new Translator(this.#hider);
+    this.#translator = new Translator(this.#secrets);
     this.#answering = null;
     this.#stderr = "";
     const query = this.#deps.run({ prompt: this.#prompts, options });
@@ -278,7 +278,7 @@ export class ClaudeSession implements AgentSession {
     if (this.#missing || (this.#resuming && this.#stderr.includes(NOT_FOUND))) {
       this.#missing = false;
       this.#resuming = false;
-      this.#emit({ type: "session", status: "ready", resumedSessionMissing: true });
+      this.#emit({ type: "session", status: "ready", conversationGone: true });
       this.#prompts.end();
       this.#start(undefined);
       if (turn) {
@@ -362,7 +362,7 @@ export class ClaudeSession implements AgentSession {
   /** Every string a person reads has the secrets taken out. Nothing follows the closed event. */
   #emit(raw: AgentEvent) {
     if (this.#state.status === "closed") return;
-    const event = this.#hider.event(raw);
+    const event = this.#secrets.value(raw);
     this.#open.track(event);
     if (event.type === "session") this.#state = event;
     for (const listener of [...this.#listeners]) listener(event);

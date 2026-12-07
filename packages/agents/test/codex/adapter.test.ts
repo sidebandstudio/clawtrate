@@ -1,0 +1,273 @@
+import { describe, expect, it } from "vitest";
+import { CodexAdapter, type AgentEvent, type RequestEvent } from "../../src/index.ts";
+import { TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
+import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
+
+const turn = (text: string) => ({ turnId: "turn-1", text, files: [] });
+const asked = (event: AgentEvent): event is RequestEvent =>
+  event.type === "request" && event.status === "open";
+
+describe("the Codex adapter", () => {
+  it("plays a simple turn and reports Codex's own session id", async () => {
+    const play = playCodex("simple");
+    const session = await play.open({ instructions: "Answer briefly." });
+    const threadId = "01a0d5eb-f0c0-7481-a417-5e8871805cbc";
+    expect(play.events.list[0]).toEqual({
+      type: "session",
+      status: "ready",
+      agentSessionId: threadId,
+    });
+    expect(play.sent.find((frame) => frame.method === "thread/start")?.params).toMatchObject({
+      developerInstructions: "Answer briefly.",
+    });
+
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    expect(await play.events.until(ended)).toEqual({
+      type: "turn_ended",
+      turnId: "turn-1",
+      outcome: "finished",
+    });
+    expect(play.events.of("message").at(-1)).toMatchObject({
+      text: "fixture simple ok",
+      streaming: false,
+    });
+    await play.events.until(closed);
+    play.player.finish();
+    expect(openAtTurnEnd(play.events.list)).toEqual([]);
+  });
+
+  it("asks before a command and passes the answer through", async () => {
+    const play = playCodex("tool_call_read_only_on_request");
+    const session = await play.open({ permissionMode: "ask" });
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    const request = (await play.events.until(asked)) as RequestEvent;
+    expect(request.kind).toBe("approval");
+    expect(request.options.map((option) => option.id)).toEqual([
+      "accept",
+      "acceptForSession",
+      "decline",
+      "cancel",
+    ]);
+    await session.respond({ requestId: request.id, answer: { optionId: "accept" } });
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    expect(play.events.of("work_item").at(-1)).toMatchObject({
+      kind: "command",
+      status: "completed",
+    });
+    await play.events.until(closed);
+    play.player.finish();
+    expect(openAtTurnEnd(play.events.list)).toEqual([]);
+  });
+
+  it("sends a stop asked before the turn started only once Codex says it started", async () => {
+    // This recording ran in a sandbox mode this adapter does not offer (workspace write, never
+    // ask), so its turn/start's approvalPolicy and sandboxPolicy are left out of the comparison.
+    const withoutPolicy = (frame: unknown) => {
+      const copy = normalize(frame) as { method?: string; params?: Record<string, unknown> };
+      if (copy.method === "turn/start") {
+        delete copy.params!.approvalPolicy;
+        delete copy.params!.sandboxPolicy;
+      }
+      return copy;
+    };
+    const play = playCodex("turn_interrupt", {
+      holdAt: ["turn/started"],
+      normalize: withoutPolicy,
+    });
+    const session = await play.open();
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    await play.player.reached("turn/started");
+    await session.interruptTurn();
+    expect(play.sent.map((frame) => frame.method)).not.toContain("turn/interrupt");
+    play.player.release("turn/started");
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "stopped" });
+    expect(play.sent.at(-1)?.method).toBe("turn/interrupt");
+    // What the comparison left out, as this adapter sent it: the default mode's policies.
+    expect(play.sent.find((frame) => frame.method === "turn/start")?.params).toMatchObject({
+      approvalPolicy: "never",
+      sandboxPolicy: { type: "dangerFullAccess" },
+    });
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("steers a running turn", async () => {
+    const play = playCodex("message_steering");
+    const session = await play.open();
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    await session.steerTurn({ text: recordedText(play.recording, "turn/steer") });
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    const finals = play.events.of("message").filter((message) => !message.streaming);
+    expect(finals.map((message) => message.text)).toEqual([
+      "steering fixture initial response",
+      "steering fixture observed",
+    ]);
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("answers Codex's question, proven only against a plan-mode turn it did not cause", async () => {
+    // The one recording with a question comes from a turn in Codex's plan mode, which this adapter
+    // never starts (the protocol at rust-v0.171.0 has no field for it). So this shows the question
+    // and its answer handled as Codex sends them; it does not show Codex asking outside plan mode.
+    const withoutPlanMode = (frame: unknown) => {
+      const copy = normalize(frame) as { method?: string; params?: Record<string, unknown> };
+      if (copy.method === "turn/start") delete copy.params!.collaborationMode;
+      return copy;
+    };
+    const play = playCodex("plan_questions", { normalize: withoutPlanMode });
+    const session = await play.open({ permissionMode: "read-only" });
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    const question = (await play.events.until(asked)) as RequestEvent;
+    expect(question).toMatchObject({
+      kind: "question",
+      prompt: "Should this fixture prefer strict schemas or UI flexibility?",
+    });
+    expect(question.options.map((option) => option.id)).toEqual([
+      "Strict schemas (Recommended)",
+      "UI flexibility",
+      "decline",
+    ]);
+    await session.respond({
+      requestId: question.id,
+      answer: { optionId: "Strict schemas (Recommended)" },
+    });
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("resumes a conversation by Codex's session id in a new process", async () => {
+    const play = playCodex("provider_thread_resume");
+    const first = await play.open({ instructions: "Answer briefly." });
+    const { agentSessionId } = play.events.list[0] as { agentSessionId: string };
+    await first.startTurn(turn(recordedText(play.recording, "turn/start", 1)));
+    await play.events.until(closed);
+
+    const second = await play.open({ resumeSessionId: agentSessionId, instructions: "Again." });
+    expect(play.launches).toHaveLength(2);
+    expect(play.sent.find((frame) => frame.method === "thread/resume")?.params).toMatchObject({
+      threadId: agentSessionId,
+      developerInstructions: "Again.",
+    });
+    await second.startTurn({
+      ...turn(recordedText(play.recording, "turn/start", 2)),
+      turnId: "turn-2",
+    });
+    expect(
+      await play.events.until((event) => ended(event) && event.turnId === "turn-2"),
+    ).toMatchObject({
+      outcome: "finished",
+    });
+    // The second process ends too.
+    await play.events.until(
+      (event) => closed(event) && play.events.list.filter(closed).length === 2,
+    );
+    play.player.finish();
+  });
+
+  it("declines a file change", async () => {
+    // Hand-made: no recording has a declined file change.
+    const play = playCodex("file_change_declined");
+    const session = await play.open({ permissionMode: "ask" });
+    await session.startTurn(turn("Write hello to notes.txt."));
+    const request = (await play.events.until(asked)) as RequestEvent;
+    await session.respond({ requestId: request.id, answer: { optionId: "decline" } });
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    expect(play.events.of("work_item").at(-1)).toMatchObject({
+      kind: "file_change",
+      status: "failed",
+    });
+    expect(play.events.of("request").at(-1)).toMatchObject({ status: "answered" });
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("ends a turn on a usage limit with its reset time, and settles what it left open", async () => {
+    // Hand-made: no recording has a usage limit.
+    const play = playCodex("usage_limit");
+    const session = await play.open();
+    await session.startTurn(turn("Summarise the notes."));
+    expect(await play.events.until(ended)).toEqual({
+      type: "turn_ended",
+      turnId: "turn-1",
+      outcome: "failed",
+      failure: {
+        kind: "usage_limit",
+        resetsAt: new Date(1790310000 * 1000).toISOString(),
+        message: "You've hit your usage limit.",
+      },
+    });
+    expect(play.events.of("message").at(-1)).toMatchObject({ text: "Reading", streaming: false });
+    expect(openAtTurnEnd(play.events.list)).toEqual([]);
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("ends the turn when the process ends, settles it, and never shows the tool server's token", async () => {
+    // Hand-made: no recording has the process ending mid-turn. Its command names the token.
+    const token = "tok-hand-made-secret";
+    const play = playCodex("process_ended");
+    const session = await play.open({
+      permissionMode: "ask",
+      env: { PATH: "/usr/bin" },
+      toolServer: { url: "http://127.0.0.1:4100/mcp", bearerToken: token },
+    });
+    await session.startTurn(turn("Check the tool server answers."));
+    expect(await play.events.until(ended)).toMatchObject({
+      outcome: "failed",
+      failure: { kind: "process_ended" },
+    });
+    await play.events.until(closed);
+    play.player.finish();
+
+    expect(openAtTurnEnd(play.events.list)).toEqual([]);
+    expect(play.events.of("work_item").at(-1)).toMatchObject({ status: "interrupted" });
+    expect(play.events.of("request").at(-1)).toMatchObject({ status: "dismissed" });
+    expect(play.events.of("work_item")[0]!.title).toContain("Bearer [hidden]");
+    expect(JSON.stringify(play.events.list)).not.toContain(token);
+
+    const [launch] = play.launches;
+    expect(launch).toEqual({
+      command: "codex",
+      args: [
+        "app-server",
+        "-c",
+        'mcp_servers.clawtrate.url="http://127.0.0.1:4100/mcp"',
+        "-c",
+        `mcp_servers.clawtrate.bearer_token_env_var="${TOOL_SERVER_TOKEN_VARIABLE}"`,
+        "-c",
+        `shell_environment_policy.set.${TOOL_SERVER_TOKEN_VARIABLE}=""`,
+      ],
+      cwd: "<workspace>",
+      env: { PATH: "/usr/bin", [TOOL_SERVER_TOKEN_VARIABLE]: token },
+    });
+  });
+
+  it("stops the turn and the process when the session closes mid-turn", async () => {
+    const play = playCodex("process_ended", { holdAt: ["item/commandExecution/requestApproval"] });
+    const session = await play.open({ permissionMode: "ask" });
+    await session.startTurn(turn("Check the tool server answers."));
+    await play.player.reached("item/commandExecution/requestApproval");
+    await session.close();
+    expect(play.events.list.slice(-2)).toEqual([
+      { type: "turn_ended", turnId: "turn-1", outcome: "stopped" },
+      { type: "session", status: "closed", agentSessionId: "019a0000-0000-7000-8000-000000000003" },
+    ]);
+    expect(openAtTurnEnd(play.events.list)).toEqual([]);
+    expect(play.stops()).toBe(1);
+  });
+
+  it("offers only the permission modes Codex enforces", async () => {
+    const adapter = new CodexAdapter({ version: "1.2.3", start: () => expect.fail("started") });
+    expect(adapter.capabilities()).toEqual({
+      canSteer: true,
+      canResumeAfterRestart: true,
+      permissionModes: ["read-only", "ask", "full-access"],
+      hasSpeedOption: false,
+    });
+    await expect(
+      adapter.openSession({ cwd: "/", instructions: "", env: {}, permissionMode: "auto-edit" }),
+    ).rejects.toThrow('Codex does not offer the permission mode "auto-edit"');
+  });
+});

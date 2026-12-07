@@ -8,13 +8,13 @@ import type {
   SDKResultMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, TurnFailure, WorkItemEvent, WorkItemKind } from "../adapter.ts";
-import type { Hider } from "./hide.ts";
+import type { Secrets } from "../codex/scrub.ts";
 
 /** The tool whose call is a question to the person; it is shown as a request, not a work item. */
 export const ASK_TOOL = "AskUserQuestion";
 
 export class Translator {
-  readonly #hider: Hider;
+  readonly #secrets: Secrets;
   /** The model's message being streamed now. */
   #streaming: string | null = null;
   readonly #streamed = new Map<string, string>();
@@ -26,8 +26,8 @@ export class Translator {
   /** The error kind of the last failed request to the model, as Claude Code reported it. */
   lastError: string | undefined;
 
-  constructor(hider: Hider) {
-    this.#hider = hider;
+  constructor(secrets: Secrets) {
+    this.#secrets = secrets;
   }
 
   events(message: SDKMessage, turnId: string): AgentEvent[] {
@@ -40,7 +40,7 @@ export class Translator {
       const id = `${this.#streaming}:${event.index}`;
       const raw = (this.#streamed.get(id) ?? "") + event.delta.text;
       this.#streamed.set(id, raw);
-      const text = this.#hider.streamed(raw);
+      const text = this.#secrets.streamed(raw);
       if (text === "" || text === this.#shown.get(id)) return [];
       this.#shown.set(id, text);
       return [{ type: "message", turnId, id, text, streaming: true }];
