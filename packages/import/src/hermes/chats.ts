@@ -136,7 +136,7 @@ function* readMessages(reading: Reading): Generator<OpenClawMessage> {
   for (;;) {
     const rows = page(
       reading,
-      `SELECT id, role, content, timestamp, ${reading.columns} FROM messages
+      `SELECT id, role, CAST(content AS BLOB) AS content, timestamp, ${reading.columns} FROM messages
         WHERE session_id = ? AND id > ? AND ${reading.shown} ORDER BY id LIMIT ${PAGE}`,
       reading.key,
       after,
@@ -162,8 +162,12 @@ function* readMessages(reading: Reading): Generator<OpenClawMessage> {
     });
 }
 
-/** Hermes's `_decode_content`: a marked string is JSON; a marked string that isn't stays as it is. */
-function decode(content: unknown): unknown {
+/**
+ * Hermes's `_decode_content`: a marked string is JSON; a marked string that isn't stays as it is.
+ * `content` is read as bytes, because node:sqlite ends a text value at its first NUL, the marker's.
+ */
+function decode(bytes: unknown): unknown {
+  const content = bytes instanceof Uint8Array ? Buffer.from(bytes).toString("utf8") : bytes;
   if (typeof content !== "string" || !content.startsWith(JSON_MARK)) return content;
   try {
     return JSON.parse(content.slice(JSON_MARK.length));

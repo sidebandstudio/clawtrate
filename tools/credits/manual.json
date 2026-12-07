@@ -64,6 +64,16 @@
           "repoPath": "packages/import/test/openclaw-tables.ts",
           "upstream": "src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)",
           "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/homes.ts",
+          "upstream": "extensions/migrate-hermes/source.ts (where a Hermes home is, HERMES_HOME and the Windows folder, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/home.ts",
+          "upstream": "extensions/migrate-hermes/source.ts (which profile is active, commit 82cdef4)",
+          "shipsIn": []
         }
       ]
     },
@@ -254,6 +264,47 @@
         {
           "repoPath": "packages/relay-protocol/test/vectors/cacophony-ik.json",
           "upstream": "vectors/cacophony.txt (commit 8ee9d41e)",
+          "shipsIn": []
+        }
+      ]
+    },
+    {
+      "id": "hermes-agent",
+      "name": "Hermes Agent",
+      "sourceUrl": "https://github.com/NousResearch/hermes-agent",
+      "version": "commit 8f4d72f",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2025 Nous Research",
+      "shipsIn": [],
+      "files": [
+        {
+          "repoPath": "packages/import/src/hermes/home.ts",
+          "upstream": "hermes_cli/profiles.py, hermes_cli/home_data_layout.py (the export allow-list and the sign-in files never copied, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/settings.ts",
+          "upstream": "hermes_cli/profiles.py, agent/skill_utils.py (profile.yaml names, skills.disabled and external_dirs, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/skills.ts",
+          "upstream": "agent/skill_utils.py (EXCLUDED_SKILL_DIRS, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/schedules.ts",
+          "upstream": "cron/jobs.py (jobs.json shapes, schedule kinds, when a job is on, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/chats.ts",
+          "upstream": "persistence/sqlite/conversation/_store/messages.py, timeline.py (content decoding and the rows shown, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/test/hermes/hermes-tables.ts",
+          "upstream": "persistence/sqlite/_schema_ddl.py (table definitions, commit 8f4d72f)",
           "shipsIn": []
         }
       ]

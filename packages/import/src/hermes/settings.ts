@@ -21,7 +21,7 @@ function readYaml(profile: string, rel: string, skipped: Skipped[]): Record<stri
   }
   try {
     if (found.stat.size > MAX_YAML_BYTES) throw new Error("too large");
-    return record(load(readFileSync(found.path, "utf8").replace(/^﻿/, "")));
+    return record(load(readFileSync(found.path, "utf8").replace(/^\uFEFF/, "")));
   } catch {
     skipped.push({ what: "settings", where, why: WHY.unreadable });
     return {};
