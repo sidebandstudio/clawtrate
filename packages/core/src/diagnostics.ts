@@ -199,7 +199,9 @@ export function withoutHeld(
 ): Transcript {
   if (transcript === before || held.length === 0) return transcript;
   const kept = new Set<unknown>([...(before?.items ?? []), ...(before?.runs ?? [])]);
-  const items = transcript.items.map((item) => (kept.has(item) ? item : itemWithoutHeld(item, held)));
+  const items = transcript.items.map((item) =>
+    kept.has(item) ? item : itemWithoutHeld(item, held),
+  );
   const runs = transcript.runs.map((run) => {
     const text = kept.has(run) ? run.text : scrubHeld(run.text, held, HELD_MARK);
     return text === run.text ? run : { ...run, text };

@@ -45,9 +45,9 @@ test.describe("a held token in a message", () => {
     await turn(page).getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "Copy text" }).click();
     await expect(page.getByTestId("announcer")).toHaveText("Copied text");
-    expect(
-      await page.evaluate(() => (window as unknown as { copied: string | null }).copied),
-    ).toBe(SHOWN);
+    expect(await page.evaluate(() => (window as unknown as { copied: string | null }).copied)).toBe(
+      SHOWN,
+    );
   });
 });
 
