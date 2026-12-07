@@ -18,6 +18,9 @@ import { heldTo } from "./bots.ts";
 /** The engine's reasons for refusing to archive a task that is working or waiting on the person. */
 const STILL_WORKING = new Set(["That task has a turn running.", "That task has a question open."]);
 
+/** Reads one search makes at most before it says there may be more. */
+export const SEARCH_PAGES = 5;
+
 const ROLES: Record<string, MessageHit["role"]> = { person: "user", bot: "assistant" };
 
 type Hit = {
@@ -102,26 +105,46 @@ export const TASK_LIST_COMMANDS = {
       archivedExcluded: 0,
     };
     if (command.query.trim() === "") return found;
-    const { hits, next } = (await client.read("messages.search", {
-      text: command.query,
-      ...(command.botId === null ? {} : { botId: command.botId }),
-      limit: MESSAGE_SEARCH_LIMIT,
-    })) as { hits: Hit[]; next: unknown };
-    for (const hit of hits) {
-      const role = ROLES[hit.role];
-      if (role === undefined) continue;
-      found.hits.push({
-        sessionKey: hit.taskId,
-        sessionId: null,
-        messageId: hit.messageId,
-        botId: hit.botId,
-        role,
-        timestamp: hit.createdAt,
-        snippet: hit.excerpt,
-      });
-      found.titles[hit.taskId] = hit.title;
+    // The list holds every task that is not archived: a hit in any other is left out and counted.
+    const shown = new Set(
+      Object.values(client.state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
+    );
+    const excluded = new Set<string>();
+    let after: unknown = null;
+    for (let pages = 1; ; pages += 1) {
+      const { hits, next } = (await client.read("messages.search", {
+        text: command.query,
+        ...(command.botId === null ? {} : { botId: command.botId }),
+        limit: MESSAGE_SEARCH_LIMIT - found.hits.length,
+        ...(after === null ? {} : { after }),
+      })) as { hits: Hit[]; next: unknown };
+      for (const hit of hits) {
+        const role = ROLES[hit.role];
+        if (role === undefined) continue;
+        if (!shown.has(hit.taskId)) {
+          excluded.add(hit.taskId);
+          continue;
+        }
+        found.hits.push({
+          sessionKey: hit.taskId,
+          sessionId: null,
+          messageId: hit.messageId,
+          botId: hit.botId,
+          role,
+          timestamp: hit.createdAt,
+          snippet: hit.excerpt,
+        });
+        found.titles[hit.taskId] = hit.title;
+      }
+      if (next === null) break;
+      // Each read scans a bounded run of messages: read on, up to `SEARCH_PAGES` of them.
+      if (found.hits.length >= MESSAGE_SEARCH_LIMIT || pages >= SEARCH_PAGES) {
+        found.truncated = true;
+        break;
+      }
+      after = next;
     }
-    found.truncated = next !== null;
+    found.archivedExcluded = excluded.size;
     return found;
   },
 

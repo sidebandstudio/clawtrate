@@ -1,12 +1,22 @@
 // The task list's commands, search and earlier messages through the session, against a real
 // engine in this process.
-import { ActiveRunError, type Task } from "@clawtrate/core";
+import { ActiveRunError, MAX_HISTORY_ITEMS, type Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { NO_SUCH_TASK } from "../src/fold/transcript.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const row = (me: Peer, botId: string, key: string): Task | undefined =>
   me.client.state.tasksByBot[botId]?.find((task) => task.key === key);
+
+/** Sends `texts` to an open task, one message each, in order. */
+async function sendAll(me: Peer, key: string, texts: string[]) {
+  for (const text of texts) {
+    await me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+  }
+}
+
+const notes = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => `Note ${from + i}`);
 
 /** Each of these tasks has its first turn done, in its transcript and in the list. */
 const settled = (me: Peer, botId: string, keys: string[]) =>
@@ -186,5 +196,121 @@ describe("the task list on the engine", () => {
     // Nothing older is left: asked again, nothing changes.
     await reader.apply({ type: "loadEarlier", key });
     expect(reader.client.state.transcripts[key]).toBe(joined);
+  });
+
+  it("gives a bot a new task after its only one is archived", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Only", label: null });
+    await settled(me, botId, [key]);
+    await me.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
+    expect(me.client.state.tasksByBot[botId]).toEqual([]);
+
+    const made = await me.apply({ type: "newMainTask", botId });
+    expect(made.key).not.toBe(key);
+    expect(me.client.state.tasksByBot[botId]?.map((task) => task.key)).toEqual([made.key]);
+  });
+
+  it("stops reading earlier messages at what a transcript keeps, and says so", async () => {
+    const count = MAX_HISTORY_ITEMS + 50;
+    const { address } = await engine(Array.from({ length: count }, () => []));
+    const writer = await peer(address);
+    const botId = await bot(writer);
+    const { key } = await writer.apply({ type: "createTask", botId, text: "Note 1", label: null });
+    await sendAll(writer, key, notes(2, count));
+    await until(writer.client, (state) => {
+      const runs = state.transcripts[key]?.runs ?? [];
+      return runs.length === count && runs.every((run) => run.state === "completed");
+    });
+
+    const reader = await peer(address);
+    await reader.apply({ type: "openSession", key });
+    let shown = await until(
+      reader.client,
+      (state) => state.transcripts[key]?.status === "ready" && state.transcripts[key],
+    );
+    for (let asked = 0; asked < 10 && shown.earlierLimit !== true; asked += 1) {
+      await reader.apply({ type: "loadEarlier", key });
+      shown = reader.client.state.transcripts[key]!;
+    }
+    expect(shown.earlierLimit).toBe(true);
+    expect(shown.hasMore).toBe(true);
+    expect(shown.items).toHaveLength(MAX_HISTORY_ITEMS);
+    expect(shown.items.at(-1)?.blocks[0]).toMatchObject({ text: `Note ${count}` });
+    // Asked again, nothing is read.
+    await reader.apply({ type: "loadEarlier", key });
+    expect(reader.client.state.transcripts[key]).toBe(shown);
+  });
+
+  it("keeps runs in their order when an old turn still at work is joined by older messages", async () => {
+    const { address } = await engine([
+      [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }],
+    ]);
+    const writer = await peer(address);
+    const botId = await bot(writer);
+    const { key } = await writer.apply({ type: "createTask", botId, text: "Note 1", label: null });
+    await until(writer.client, (state) => state.transcripts[key]?.questions.length === 1);
+    await sendAll(writer, key, notes(2, 120));
+    const runs = await until(
+      writer.client,
+      (state) => state.transcripts[key]?.runs.length === 120 && state.transcripts[key]!.runs,
+    );
+
+    const reader = await peer(address);
+    await reader.apply({ type: "openSession", key });
+    await until(reader.client, (state) => state.transcripts[key]?.hasMore === true);
+    await reader.apply({ type: "loadEarlier", key });
+    const joined = reader.client.state.transcripts[key]!;
+    expect(joined.hasMore).toBe(false);
+    expect(joined.runs.map((run) => run.id)).toEqual(runs.map((run) => run.id));
+  });
+
+  it("finds a word older than one read of the engine's search scans", async () => {
+    const { address } = await engine([
+      [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({
+      type: "createTask",
+      botId,
+      text: "Where did the turnip go",
+      label: "Roots",
+    });
+    // More messages after it than one search read scans (the engine's 2,000), in tasks of their
+    // own this client does not follow, so it folds none of them, and as many at once as a session
+    // takes: their order does not matter here.
+    for (let task = 0; task < 21; task += 1) {
+      const { made } = await me.client.command("task.create", { botId, title: "" });
+      const texts = notes(1, 100);
+      for (let at = 0; at < texts.length; at += 16) {
+        const batch = texts.slice(at, at + 16);
+        await Promise.all(
+          batch.map((text) => me.client.command("message.send", { taskId: made[0], text })),
+        );
+      }
+    }
+
+    const found = await me.apply({ type: "searchMessages", query: "turnip", botId: null });
+    expect(found.hits.map((hit) => [hit.sessionKey, hit.snippet])).toEqual([
+      [key, "Where did the turnip go"],
+    ]);
+    expect(found.truncated).toBe(false);
+  }, 30_000);
+
+  it("leaves archived tasks out of a search and counts them", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Carrots", label: null });
+    const kept = (await me.apply({ type: "createTask", botId, text: "Carrot cake", label: null }))
+      .key;
+    await settled(me, botId, [key, kept]);
+    await me.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
+
+    const found = await me.apply({ type: "searchMessages", query: "carrot", botId: null });
+    expect(found.hits.map((hit) => hit.sessionKey)).toEqual([kept]);
+    expect(found.archivedExcluded).toBe(1);
   });
 });

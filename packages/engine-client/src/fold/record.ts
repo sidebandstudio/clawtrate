@@ -47,12 +47,23 @@ const missing = <T>(held: readonly T[], page: readonly T[], id: (row: T) => stri
 };
 const ofTurn = (row: { turnId: string; id: string }) => `${row.turnId}\n${row.id}`;
 
-/** The older page joined before what the record holds: each row once, oldest first. */
+/**
+ * The older page joined before what the record holds: each row once, oldest first. Turns go by
+ * the messages that started them; one whose message is older than all held stays first.
+ */
 export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
+  const messages = [
+    ...missing(record.messages, page.messages, (row) => row.id),
+    ...record.messages,
+  ];
+  const ordinal = new Map(messages.map((message) => [message.id, message.ordinal]));
+  const at = (turn: Turn) => ordinal.get(turn.messageId) ?? Number.MIN_SAFE_INTEGER;
   return {
     ...record,
-    messages: [...missing(record.messages, page.messages, (row) => row.id), ...record.messages],
-    turns: [...missing(record.turns, page.turns, (row) => row.id), ...record.turns],
+    messages,
+    turns: [...missing(record.turns, page.turns, (row) => row.id), ...record.turns].sort(
+      (a, b) => at(a) - at(b),
+    ),
     items: [...missing(record.items, page.items, ofTurn), ...record.items],
     requests: [...missing(record.requests, page.requests, ofTurn), ...record.requests],
     earlier: page.earlier,

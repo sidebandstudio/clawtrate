@@ -4,6 +4,7 @@
 import {
   createStore,
   initialState,
+  MAX_HISTORY_ITEMS,
   randomId,
   type ClawtrateState,
   type ConnectionSettings,
@@ -336,10 +337,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (ready) send(followFrame(taskId));
     },
     async loadEarlier(taskId) {
-      const oldest = records.get(taskId)?.messages[0];
-      if (!ready || records.get(taskId)?.earlier !== true || oldest === undefined) return;
+      const shown = records.get(taskId);
+      const oldest = shown?.messages[0];
+      // A transcript keeps at most `MAX_HISTORY_ITEMS` messages: past them nothing is read.
+      const room = MAX_HISTORY_ITEMS - (shown?.messages.length ?? 0);
+      if (!ready || shown?.earlier !== true || oldest === undefined || room <= 0) return;
       const before = oldest.id;
-      const page = (await client.read("task.history", { taskId, before })) as EarlierPage;
+      const page = (await client.read("task.history", {
+        taskId,
+        before,
+        limit: room,
+      })) as EarlierPage;
       // Joined once, and only to the record it was read before.
       const held = records.get(taskId);
       if (held?.messages[0]?.id === before) setRecord(taskId, withEarlier(held, page));
