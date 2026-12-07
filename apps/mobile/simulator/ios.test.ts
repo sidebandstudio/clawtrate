@@ -5950,23 +5950,52 @@ describe("the iOS app", () => {
     ).toContain("high");
     const writes: unknown[] = [];
     let waitingForUpgrade: string | undefined;
+    let reads = 0;
+    // The methods whose next frame is held, in order, and what lets each held frame go.
+    let hold: string[] = [];
+    const held: (() => void)[] = [];
+    let refuse = false;
     const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
       fromPhone(frame) {
+        if (frame.method === "config.get") reads += 1;
         if (frame.method === "config.patch")
           writes.push(JSON.parse((frame as { params: { raw: string } }).params.raw));
         if (frame.method === "device.scopes.waitUpgrade")
           waitingForUpgrade = (frame.params as { requestId: string } | undefined)?.requestId;
-        return null;
+        if (refuse && frame.method === "config.patch" && frame.id) {
+          refuse = false;
+          // The gateway's refusal of a patch to a config that changed since the phone read it.
+          return {
+            type: "res",
+            id: frame.id,
+            ok: false,
+            error: {
+              code: "INVALID_REQUEST",
+              message: "config changed since last load; re-run config.get and retry",
+            },
+          };
+        }
+        if (frame.method !== hold[0]) return null;
+        hold.shift();
+        // Each frame passes on within the phone's 60 s request timeout.
+        return new Promise((resolve) => {
+          const timer = setTimeout(() => resolve(null), 50_000);
+          held.push(() => {
+            clearTimeout(timer);
+            resolve(null);
+          });
+        });
       },
     });
     const value = (text: string) => ({ id: "profile-effort-value", text });
     const change = { id: "profile-change-effort" };
     const high = { id: "profile-effort-choice", text: "High" };
     // The model is already in the roster. Scrolling to Change while settings load can
-    // carry the model above the fixed header before the change button appears.
+    // carry the model above the fixed header before the change button appears. The row shows
+    // the catalogue's name, or the model's own id, never the provider with it (#1943).
     const showModel = {
       scrollUntilVisible: {
-        element: { text: lit(modelRef) },
+        element: { id: "profile-model-value" },
         direction: "DOWN",
         timeout: 30_000,
         centerElement: true,
@@ -6008,12 +6037,36 @@ describe("the iOS app", () => {
         waitFor(change),
       ]);
       await shoot("profile-effort-admin");
-      await steps("effort-choices", [tap(change), scrollTo(high, "DOWN"), still]);
-      await shoot("profile-effort-choices");
+      await steps("effort-choices", [
+        tap(change),
+        { scrollUntilVisible: { element: high, direction: "DOWN", centerElement: true } },
+        still,
+      ]);
+      await shootPostures("profile-effort-choices");
       const retryRead = { id: "profile-effort-retry", text: "Try again" };
       const recovery = "Read the effort again after the gateway did not answer";
+      const sent = writes.length;
+      // Up to the top of the profile and past it, a pull to refresh: the settings are read again.
+      const pull = { swipe: { start: "50%,20%", end: "50%,90%", duration: 600 } };
+      // The save reads the config, then patches it, each held up to 50 s: 100 s under way at least.
+      hold = ["config.get", "config.patch"];
+      let readsFrom = reads;
+      const disabledHigh = { ...high, enabled: false };
+      await steps("effort-saving", [
+        ...tapUntilShown(high, disabledHigh, "Save High effort"),
+        pull,
+        pull,
+        // Scrolling past the effort card while it reloads leaves it above the search.
+        showModel,
+        waitFor(value("Low")),
+        scrollTo({ text: "Saving effort…" }, "DOWN", 90_000),
+        see(disabledHigh),
+      ]);
+      expect(reads - readsFrom, "the save's config read and the pull's").toBeGreaterThan(1);
+      await shootPostures("profile-effort-saving");
+      hold = [];
+      for (const release of held) release();
       const changed = await steps("effort-changed", [
-        tap(high),
         scrollTo({ id: "profile-effort-(value|retry)", text: "High|Try again" }, "UP", 120_000),
         {
           runFlow: {
@@ -6022,7 +6075,16 @@ describe("the iOS app", () => {
           },
         },
         waitFor(value("High"), 120_000),
-      ]);
+      ]).catch((error: unknown) => {
+        // Tells a change the phone never sent from one whose outcome the screen lost (#1967).
+        const patches = writes.slice(sent);
+        const effort = patches.some((patch) => JSON.stringify(patch).includes('"thinkingDefault"'));
+        const values = JSON.stringify(patches);
+        throw new Error(
+          `${error instanceof Error ? error.message : String(error)}\nSince the tap the phone sent ${patches.length} config.patch frame(s), ${effort ? "one or more" : "none"} with thinkingDefault: ${values.length > 400 ? `${values.slice(0, 400)}…` : values}`,
+          { cause: error },
+        );
+      });
       if (changed.includes(`${recovery}... COMPLETED`))
         await annotate("The first effort read failed. One tap on Try again read High.", "notice");
       const after = (await config()).config.agents.entries[agentId];
@@ -6041,7 +6103,28 @@ describe("the iOS app", () => {
         waitFor(change),
       ]);
       await shoot("profile-effort-saved");
-      expect(writes).toEqual([{ agents: { entries: { [agentId]: { thinkingDefault: "high" } } } }]);
+      const refusal = { id: "profile-effort-error", text: ".*config changed since last load.*" };
+      const low = { id: "profile-effort-choice", text: "Low" };
+      refuse = true;
+      readsFrom = reads;
+      await steps("effort-refused", [
+        tap(change),
+        { scrollUntilVisible: { element: low, direction: "DOWN", centerElement: true } },
+        tap(low),
+        scrollTo(refusal, "DOWN"),
+        pull,
+        pull,
+        showModel,
+        waitFor(value("High")),
+        scrollTo(refusal, "DOWN", 120_000),
+        see(low),
+      ]);
+      expect(reads - readsFrom, "the save's config read and the pull's").toBeGreaterThan(1);
+      await shootPostures("profile-effort-refused");
+      const effort = (level: string) => ({
+        agents: { entries: { [agentId]: { thinkingDefault: level } } },
+      });
+      expect(writes).toEqual([effort("high"), effort("low")]);
     } finally {
       await front.close();
     }

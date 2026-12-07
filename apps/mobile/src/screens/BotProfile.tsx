@@ -19,7 +19,7 @@ import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
-import { ProfileEffort } from "../components/ProfileEffort.tsx";
+import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
@@ -40,6 +40,8 @@ import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Usage } from "./Usage.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
+
+const IDLE_EFFORT: EffortSave = { busy: false, problem: null };
 
 type Readers = ReturnType<typeof createProfileReader>;
 type Detail =
@@ -242,6 +244,14 @@ export function BotProfile({
   const [detail, setDetail] = useState<Detail | null>(null);
   const [reveal, setReveal] = useState<BackReveal | null>(null);
   const [pull, setPull] = useState(false);
+  // The effort choices remount on each settings read. A save under way and its refusal outlive
+  // that, and the read after a save never joins one that started before it landed (#1967). They
+  // belong to the model they were for: another model's choices start closed.
+  const [effortSave, setEffortSave] = useState<{ model: string | null; save: EffortSave }>({
+    model: bot.model,
+    save: IDLE_EFFORT,
+  });
+  const [effortSaves, setEffortSaves] = useState(0);
   const at = profileConnection(state, stamp, bot.id);
   const scope = at === null ? null : JSON.stringify([stamp.target, stamp.gatewayId, at, bot.id]);
   const current = () => at !== null && profileConnection(client.store.get(), stamp, bot.id) === at;
@@ -252,7 +262,11 @@ export function BotProfile({
   );
   const settingsKey = scope === null ? null : JSON.stringify([scope, bot.model]);
   const [settings, retrySettings] = useKeyedRead(settingsKey, () =>
-    ask("settings", () => client.readProfileSettings(bot.id, stamp), settingsKey!),
+    ask(
+      "settings",
+      () => client.readProfileSettings(bot.id, stamp),
+      JSON.stringify([settingsKey, effortSaves]),
+    ),
   );
   const [agents, retryAgents] = useKeyedRead(scope, () =>
     ask("agents", () => client.readProfileInstruction(bot.id, stamp, "AGENTS.md")),
@@ -518,7 +532,12 @@ export function BotProfile({
                                   : details
                               }
                               retry={retryDetails}
-                              reread={retrySettings}
+                              save={effortSave.model === bot.model ? effortSave.save : IDLE_EFFORT}
+                              setSave={(save) => setEffortSave({ model: bot.model, save })}
+                              reread={() => {
+                                setEffortSaves((n) => n + 1);
+                                retrySettings();
+                              }}
                             />
                           )}
                         </>

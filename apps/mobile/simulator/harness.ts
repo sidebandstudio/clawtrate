@@ -3434,7 +3434,7 @@ export async function protectedFront(
   }: {
     trust?: boolean;
     redirectUpgrade?: string;
-    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>;
     fromGateway?: (frame: RelayFrame) => void;
   } = {},
 ): Promise<Omit<Front, "port"> & { url: string }> {
@@ -3509,7 +3509,7 @@ export async function serveFront(
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = () => "",
   redirectUpgrade?: string,
-  fromPhone?: (frame: RelayFrame) => RelayFrame | null,
+  fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>,
   fromGateway?: (frame: RelayFrame) => void,
 ): Promise<Front> {
   const requests: FrontRequest[] = [];
@@ -3591,7 +3591,8 @@ export async function serveFront(
       gateway.on("open", () => {
         for (const data of waiting.splice(0)) gateway.send(data);
       });
-      phone.on("message", (data) => {
+      // A frame `fromPhone` holds passes on when its promise settles; later frames don't wait.
+      phone.on("message", async (data) => {
         const text = String(data);
         record.trace.request(text);
         try {
@@ -3599,7 +3600,7 @@ export async function serveFront(
             params?: { auth?: { bootstrapToken?: unknown } };
           };
           if (typeof frame.params?.auth?.bootstrapToken === "string") bootstrapFrames += 1;
-          const reply = fromPhone?.(frame as RelayFrame);
+          const reply = await fromPhone?.(frame as RelayFrame);
           if (reply) {
             const response = JSON.stringify(reply);
             record.trace.reply(response);
