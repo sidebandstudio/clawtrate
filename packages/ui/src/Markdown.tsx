@@ -1,6 +1,7 @@
 import { Component, lazy, memo, Suspense, useEffect, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import { parseThreadLink } from "@clawtrate/core";
+import type { Root } from "mdast";
 import remarkGfm from "remark-gfm";
 import { ReplyCodeBlock } from "./work/CodeBlock.tsx";
 import { formOfSelection, plainOfSelection } from "./rich-copy.ts";
@@ -171,13 +172,28 @@ function useCleanCopy() {
 /** A thread's link as written; any other address as react-markdown's own rule leaves it. */
 const keepThreadLinks = (url: string) => (parseThreadLink(url) ? url : defaultUrlTransform(url));
 
-/** Model output rendered as GitHub-flavored markdown. Raw HTML is not rendered. */
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+/** A parser that gives back `tree`, a text's Markdown parsed already, off the page's thread. */
+function parsedAlready(this: { parser?: unknown }, tree: Root) {
+  this.parser = () => tree;
+}
+
+/**
+ * Model output rendered as GitHub-flavored markdown. Raw HTML is not rendered. With `tree`, the
+ * text's own Markdown parsed off the page's thread (`markdown-preview.ts`), it is drawn from that
+ * tree and the text is not parsed again.
+ */
+export const Markdown = memo(function Markdown({
+  text,
+  tree,
+}: {
+  text: string;
+  tree?: Root | undefined;
+}) {
   useCleanCopy();
   return (
     <div className="md" data-markdown="">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={tree ? [[parsedAlready, tree]] : [remarkGfm]}
         rehypePlugins={[numberDiagrams]}
         components={components}
         urlTransform={keepThreadLinks}

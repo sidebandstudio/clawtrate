@@ -176,6 +176,7 @@ import {
   SEED_ANSWER_MS,
   SEED_CAPS,
   SEED_SCOPES,
+  examplesToSeed,
   offeredInAnswer,
   seedExampleExplained,
   seedExamples,
@@ -196,7 +197,6 @@ import type { PluginOutcome } from "../../../packages/core/src/plugin-install.ts
 import {
   MESSAGING_PAIR,
   messagingPartner,
-  SCENARIO_EXAMPLES,
   SEED_BOTS,
   SHELL_BOT,
   sessionKeyFor,
@@ -519,6 +519,12 @@ export type StartOptions = {
    */
   skillReview?: boolean;
   /**
+   * No stand-in coding agent: no `mcp.servers.coder`, and no seeded example that calls it. The
+   * gateway starts that server for each task's first turn, three processes and about 270 MB, and
+   * the turn waits for it, up to 30 s on a loaded runner; the iPhone checks never call it (#1479).
+   */
+  noCodingAgent?: boolean;
+  /**
    * The stand-in for T3 Code's tool server (t3-code-mcp.ts) as `mcp.servers.t3code`, its tools
    * offered to every bot; named instances only. The coding agent stays as it is beside it.
    */
@@ -733,12 +739,16 @@ export function devConfig(
       // port after its own, which an instance's port block keeps free.
       apps: { enabled: true },
       servers: {
-        [CODING_AGENT_SERVER]: {
-          transport: "stdio",
-          command: process.execPath,
-          args: [CODING_AGENT_SCRIPT],
-          cwd: stateDir,
-        },
+        ...(options.noCodingAgent
+          ? {}
+          : {
+              [CODING_AGENT_SERVER]: {
+                transport: "stdio",
+                command: process.execPath,
+                args: [CODING_AGENT_SCRIPT],
+                cwd: stateDir,
+              },
+            }),
         ...(options.t3Code
           ? {
               [T3_CODE_SERVER]: {
@@ -1060,6 +1070,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "computer" &&
         key !== "httpApi" &&
         key !== "skillReview" &&
+        key !== "noCodingAgent" &&
         key !== "t3Code" &&
         key !== "t3CodeSignIn" &&
         key !== "browser" &&
@@ -1077,6 +1088,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).computer) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).httpApi) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).noCodingAgent) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3Code) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3CodeSignIn) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).browser) ||
@@ -1620,6 +1632,8 @@ export async function start(
     httpApi?: boolean;
     /** The background skill review (`StartOptions.skillReview`). */
     skillReview?: boolean;
+    /** No stand-in coding agent (`StartOptions.noCodingAgent`). */
+    noCodingAgent?: boolean;
     /** The stand-in for T3 Code's tool server (`StartOptions.t3Code`). */
     t3Code?: boolean;
     /** T3 Code's tools with the app's own entry (`StartOptions.t3CodeSignIn`). */
@@ -1720,6 +1734,7 @@ export async function start(
     ...(options.computer ? { computer: true } : {}),
     ...(options.httpApi ? { httpApi: true } : {}),
     ...(options.skillReview ? { skillReview: true } : {}),
+    ...(options.noCodingAgent ? { noCodingAgent: true } : {}),
     ...(options.t3Code ? { t3Code: true } : {}),
     ...(options.t3CodeSignIn ? { t3CodeSignIn: true } : {}),
     ...(options.browser ? { browser: true } : {}),
@@ -3565,7 +3580,7 @@ async function seedScenarioExamples(
     return offeredInAnswer(answer.status, await answer.json(), session);
   };
   try {
-    await seedExamples(op, SCENARIO_EXAMPLES, {
+    await seedExamples(op, examplesToSeed(recordedStartOptions(inst)), {
       seeded: (example, key) => keys.get(example.botId)?.has(key) === true,
       seed: (example) => seedExampleExplained(op, example, console.log, offeredTools),
       log: console.log,
@@ -4075,7 +4090,7 @@ export async function restartGateway(inst: DevInstance, account?: string): Promi
 
 const USAGE =
   "usage: pnpm dev-gateway setup   (OpenClaw 2026.10.6 for this tool; start does it when needed)\n" +
-  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-computer] [--with-http-api] [--with-skill-review] [--with-t3-code] [--with-browser] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>] [--desktop account|password|none]\n" +
+  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-computer] [--with-http-api] [--with-skill-review] [--no-coding-agent] [--with-t3-code] [--with-browser] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>] [--desktop account|password|none]\n" +
   "       pnpm dev-gateway lock --instance <name> --agent <bot> --provider <provider> <profileId>\n" +
   "       pnpm dev-gateway unlock --instance <name> --agent <bot> --provider <provider>\n" +
   "       pnpm dev-gateway install-plugin --instance <name> <plugin>   (on a running instance; resumes an attempt it left)\n" +
@@ -4113,6 +4128,7 @@ export async function main(
       "with-computer": { type: "boolean", default: false },
       "with-http-api": { type: "boolean", default: false },
       "with-skill-review": { type: "boolean", default: false },
+      "no-coding-agent": { type: "boolean", default: false },
       "with-t3-code": { type: "boolean", default: false },
       "with-t3-code-sign-in": { type: "boolean", default: false },
       "ios-t3-proof-ca": { type: "string" },
@@ -4138,6 +4154,7 @@ export async function main(
       "with-computer",
       "with-http-api",
       "with-skill-review",
+      "no-coding-agent",
       "with-t3-code",
       "with-t3-code-sign-in",
       "ios-t3-proof-ca",
@@ -4231,6 +4248,7 @@ export async function main(
         computer: values["with-computer"],
         httpApi: values["with-http-api"],
         skillReview: values["with-skill-review"],
+        noCodingAgent: values["no-coding-agent"],
         t3Code: values["with-t3-code"],
         t3CodeSignIn: values["with-t3-code-sign-in"],
         ...(values["ios-t3-proof-ca"] ? { iosT3ProofCa: values["ios-t3-proof-ca"] } : {}),
