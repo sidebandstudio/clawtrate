@@ -105,6 +105,21 @@
           "repoPath": "packages/agents/test/recordings/turn_interrupt/codex_transcript.ndjson",
           "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
           "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/plan_questions/codex_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/plan_questions/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/provider_thread_resume/codex_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/provider_thread_resume/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders, its client name by this app's, and its one git origin, commit and branch cleared to null)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/message_steering/codex_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
+          "shipsIn": []
         }
       ]
     },
@@ -166,6 +181,39 @@
           "repoPath": "apps/mobile/src/screens/Chat.tsx",
           "upstream": "apps/mobile/src/native/glass-header-options.ts (transparent header above scrolling content)",
           "shipsIn": ["mobile"]
+        }
+      ]
+    },
+    {
+      "id": "cross-spawn",
+      "name": "cross-spawn",
+      "sourceUrl": "https://github.com/moxystudio/node-cross-spawn",
+      "version": "v7.0.6",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2018 Made With MOXY Lda",
+      "shipsIn": [],
+      "files": [
+        {
+          "repoPath": "packages/agents/src/codex/launch.ts",
+          "upstream": "lib/util/escape.js, lib/parse.js (quoting a .cmd's arguments for cmd.exe, v7.0.6)",
+          "shipsIn": []
+        }
+      ]
+    },
+    {
+      "id": "openai-codex",
+      "name": "OpenAI Codex app-server protocol types",
+      "sourceUrl": "https://github.com/openai/codex",
+      "version": "tag rust-v0.171.0",
+      "license": "Apache-2.0",
+      "copyright": "Copyright 2025 OpenAI",
+      "note": "packages/agents/src/codex/protocol holds TypeScript types that Codex generates for its app-server protocol, copied unchanged from codex-rs/app-server-protocol/schema/typescript at tag rust-v0.171.0, with a first line naming the tag. Codex's LICENSE (Apache License 2.0) and NOTICE are copied beside them. They are types only: nothing of them is in a built app.",
+      "shipsIn": [],
+      "files": [
+        {
+          "repoPath": "packages/agents/src/codex/protocol",
+          "upstream": "codex-rs/app-server-protocol/schema/typescript (tag rust-v0.171.0, the files the Codex adapter uses and what they import)",
+          "shipsIn": []
         }
       ]
     },

@@ -2,7 +2,8 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2024"],
-    "types": []
+    // The Codex adapter runs Codex as a child process.
+    "types": ["node"]
   },
   "include": ["src/**/*.ts"]
 }

@@ -15,3 +15,5 @@ export {
   type ReplayOptions,
   type ReplayPlayer,
 } from "./replay/player.ts";
+export { CodexAdapter, type CodexAdapterOptions } from "./codex/adapter.ts";
+export { readCodexAccount, type CodexAccount } from "./codex/account.ts";

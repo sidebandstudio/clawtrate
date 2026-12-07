@@ -14,6 +14,10 @@ describe("a recording", () => {
     expect(recording.entries.some((entry) => entry.type === "emit_inbound")).toBe(true);
   });
 
+  it.each(RECORDINGS)("%s carries no other project's git details", (name) => {
+    expect(readRecording(name)).not.toMatch(/"gitInfo":\{/);
+  });
+
   it("keeps the header and each kind of entry", () => {
     const recording = parseRecording(
       [

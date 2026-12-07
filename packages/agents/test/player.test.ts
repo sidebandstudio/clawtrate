@@ -42,7 +42,9 @@ async function echo(
       expect(received.at(-1)).toEqual(entry.frame);
     } else {
       expect(await next(exits)).toEqual(
-        entry.error === undefined ? { status: entry.status } : entry,
+        entry.error === undefined
+          ? { status: entry.status }
+          : { status: entry.status, error: entry.error },
       );
     }
   }
@@ -164,6 +166,29 @@ describe("the replay player", () => {
     };
     expect(sendAll).toThrow(/sent .* while simple line 3 \(initialize\) is still undelivered/);
     expect(() => player.finish()).toThrow(ReplayError);
+  });
+
+  it("fails through finish when a frame handler sends a wrong frame", async () => {
+    const unhandled: unknown[] = [];
+    const collect = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", collect);
+    try {
+      const player = playRecording(
+        parse([
+          { type: "expect_outbound", frame: { id: 1 } },
+          { type: "emit_inbound", frame: { id: 1, result: {} } },
+          { type: "expect_outbound", frame: { id: 2 } },
+        ]),
+      );
+      player.transport.onFrame(() => player.transport.send({ id: 3 }));
+      player.transport.send({ id: 1 });
+      await settled();
+      await settled();
+      expect(() => player.finish()).toThrow(/wrong frame at s line 4/);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", collect);
+    }
   });
 
   it("fails at the end while a frame or the exit is undelivered", async () => {

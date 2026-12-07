@@ -113,8 +113,17 @@ export function playRecording(recording: Recording, options: ReplayOptions = {})
       flushing = false;
       while (deliverable()) {
         const next = queue.shift()!;
-        if ("frame" in next) for (const listener of [...frameListeners]) listener(next.frame);
-        else for (const listener of [...exitListeners]) listener(next.exit);
+        // What a listener throws (a wrong frame it sends, among others) fails the test at finish().
+        try {
+          if ("frame" in next) for (const listener of [...frameListeners]) listener(next.frame);
+          else for (const listener of [...exitListeners]) listener(next.exit);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          failure ??=
+            error instanceof ReplayError
+              ? error
+              : new ReplayError(`a listener threw at ${where(next.at)}: ${message}`);
+        }
       }
     });
   };
