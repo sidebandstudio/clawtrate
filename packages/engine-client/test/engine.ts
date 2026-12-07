@@ -48,6 +48,7 @@ export async function engine(turns: (readonly ScriptStep[])[]) {
     home: join(tempDir("engine-client-"), "home"),
     ownerSecret: SECRET,
     agents: new Map([["codex", new ScriptedAgent({ turns })]]),
+    env: {},
     clock: manualClock(),
   });
   onTestFinished(() => started.close());

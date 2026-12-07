@@ -14,6 +14,10 @@ const task = {
   status: "running",
   waitingFor: null,
   agentSessionId: null,
+  titleSource: "person",
+  pinned: false,
+  unread: false,
+  archivedAt: null,
   createdAt: 1,
   updatedAt: 2,
   lastSequence: 3,
@@ -27,6 +31,7 @@ const empty = fromSnapshot({
   turns: [],
   items: [],
   requests: [],
+  earlier: false,
 });
 
 let sequence = 0;
@@ -130,7 +135,7 @@ describe("the shell and the connection", () => {
   const shell = (title: string): Extract<ServerFrame, { t: "shell" }> => ({
     t: "shell",
     sequence: 4,
-    tasks: [{ ...task, title }],
+    tasks: [{ ...task, title, lastMessageAt: 5, preview: "Hi" }],
     bots: [
       {
         id: "ada",

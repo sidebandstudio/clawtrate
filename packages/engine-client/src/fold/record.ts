@@ -22,6 +22,8 @@ export interface TaskRecord {
   turns: readonly Turn[];
   items: readonly WorkItem[];
   requests: readonly AgentRequest[];
+  /** Older messages were left out of the snapshot. */
+  earlier: boolean;
   /** A reply's text while it streams, by message id, until the stored message is whole. */
   live: Readonly<Record<string, LivePiece>>;
 }
@@ -30,8 +32,9 @@ type Snapshot = Extract<ServerFrame, { t: "task.snapshot" }>;
 
 /** A record from a snapshot; what streamed of a message that is still not whole is kept. */
 export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
-  const { sequence, task, messages, turns, items, requests } = frame;
-  return settleLive({ sequence, task, messages, turns, items, requests, live: held?.live ?? {} });
+  const { sequence, task, messages, turns, items, requests, earlier } = frame;
+  const live = held?.live ?? {};
+  return settleLive({ sequence, task, messages, turns, items, requests, earlier, live });
 }
 
 /** Events at or before the record's sequence are already in it: nothing is applied twice. */

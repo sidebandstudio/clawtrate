@@ -8,7 +8,7 @@ import type {
   Task,
   TaskStatus,
 } from "@clawtrate/core";
-import type { Shell, ShellBot, Task as EngineTask } from "@clawtrate/engine/wire";
+import type { Shell, ShellBot, ShellTask } from "@clawtrate/engine/wire";
 
 const TASK_STATUS: Record<string, TaskStatus> = {
   idle: "idle",
@@ -32,17 +32,19 @@ export function botOf(bot: ShellBot): Bot {
   };
 }
 
-export function taskOf(task: EngineTask): Task {
+export function taskOf(task: ShellTask): Task {
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
   return {
     key: task.id,
     botId: task.botId,
     sessionId: null,
     title: task.title,
-    preview: null,
-    updatedAt: task.updatedAt,
+    preview: task.preview === "" ? null : task.preview,
+    // The list goes by a task's last message, as the engine orders it.
+    updatedAt: task.lastMessageAt ?? task.updatedAt,
     status: TASK_STATUS[task.status] ?? "idle",
-    unread: false,
+    unread: task.unread,
+    ...(task.pinned ? { pinned: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
   };
 }

@@ -109,7 +109,7 @@ export function transcriptOf(key: string, record: TaskRecord, loadedAt: number |
     status: record.task === null ? "error" : "ready",
     items: shown,
     error: record.task === null ? NO_SUCH_TASK : null,
-    hasMore: false,
+    hasMore: record.earlier,
     live: active === undefined ? null : { runId: active.id, text: active.text },
     linkedRuns: {},
     interSession: [],
