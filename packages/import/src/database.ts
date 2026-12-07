@@ -1,0 +1,124 @@
+// Opening an OpenClaw database without changing it. Every open, the first and each later page's,
+// runs the same checks: no link on the way, a journal state the reader can read, real tables
+// under every name it queries, and a schema it knows.
+//
+// What a read touches:
+// - No `-wal` beside the database (OpenClaw is not running, or closed it cleanly): it is opened
+//   read-only and immutable. SQLite then takes no lock and creates no file; nothing is written.
+// - A `-wal` and a `-shm` beside it (OpenClaw has it open): an ordinary read-only connection,
+//   the way SQLite lets a second program read a database in use. It writes nothing to the
+//   database or the `-wal`; it marks its read in the `-shm`, OpenClaw's shared-memory scratch
+//   file, as every reader does. Each connection reads one page of rows and is closed.
+// - A `-wal` with no `-shm`, or a `-journal` with content: OpenClaw stopped mid-write. Reading it
+//   would mean SQLite repairing it, so it is skipped.
+import { statSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+import { WHY, findInside, isFile } from "./files.ts";
+
+/** The newest schemas the reader knows: OpenClaw's OPENCLAW_STATE_SCHEMA_VERSION and OPENCLAW_AGENT_SCHEMA_VERSION. */
+export const KNOWN_SCHEMA = { state: 42, agent: 47 } as const;
+
+/** Every name the reader queries in each database. */
+const NAMES = {
+  state: ["schema_meta", "config_machine_state", "cron_jobs"],
+  agent: ["schema_meta", "session_nodes", "session_windows", "transcript_events"],
+} as const;
+
+export type DatabaseKind = keyof typeof KNOWN_SCHEMA;
+
+export type Opened = { db: DatabaseSync; path: string } | { why: string };
+
+const size = (path: string) => statSync(path, { throwIfNoEntry: false })?.size;
+
+/** Opens `rel` inside `root` for one short read, or says why it can't. */
+export function openDatabase(root: string, rel: string, kind: DatabaseKind): Opened {
+  const found = findInside(root, rel);
+  if (!isFile(found)) return { why: "why" in found ? found.why : WHY.notFile };
+  const wal = size(`${found.path}-wal`);
+  const shm = size(`${found.path}-shm`);
+  if ((size(`${found.path}-journal`) ?? 0) > 0) return { why: WHY.notClosed };
+  // An empty `-wal` holds no rows, so it reads like none at all.
+  const live = wal !== undefined && shm !== undefined;
+  if (!live && (wal ?? 0) > 0) return { why: WHY.notClosed };
+  let db: DatabaseSync;
+  try {
+    db = live
+      ? new DatabaseSync(found.path, { readOnly: true })
+      : new DatabaseSync(`${pathToFileURL(found.path).href}?mode=ro&immutable=1`, {
+          readOnly: true,
+        });
+  } catch {
+    return { why: live ? WHY.notClosed : WHY.unreadable };
+  }
+  try {
+    if (!onlyTables(db, NAMES[kind])) {
+      db.close();
+      return { why: WHY.notTables };
+    }
+    if (schemaVersion(db, kind) > KNOWN_SCHEMA[kind]) {
+      db.close();
+      return { why: WHY.newer };
+    }
+    return { db, path: found.path };
+  } catch {
+    db.close();
+    return { why: live ? WHY.notClosed : WHY.unreadable };
+  }
+}
+
+/** Runs `read` on a short connection, closed when it returns; a query that fails is a reason, never a throw. */
+export function withDatabase<T>(
+  root: string,
+  rel: string,
+  kind: DatabaseKind,
+  read: (db: DatabaseSync, path: string) => T,
+): T | { why: string } {
+  const opened = openDatabase(root, rel, kind);
+  if ("why" in opened) return opened;
+  try {
+    return read(opened.db, opened.path);
+  } catch {
+    return { why: WHY.unreadable };
+  } finally {
+    opened.db.close();
+  }
+}
+
+/** True when each of `names` that exists is a table, and no trigger is on any of them. */
+function onlyTables(db: DatabaseSync, names: readonly string[]): boolean {
+  const marks = names.map(() => "?").join(", ");
+  const rows = db
+    .prepare(
+      `SELECT type, name, tbl_name FROM sqlite_master WHERE name IN (${marks}) OR tbl_name IN (${marks})`,
+    )
+    .all(...names, ...names);
+  return rows.every((row) =>
+    names.includes(String(row.name))
+      ? row.type === "table"
+      : row.type !== "trigger" && row.type !== "view",
+  );
+}
+
+/** The writer's schema: the greatest of the header, the ownership row and, for shared state, its content version. */
+function schemaVersion(db: DatabaseSync, kind: DatabaseKind): number {
+  const versions = [Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0)];
+  const has = (name: string) =>
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
+    undefined;
+  if (has("schema_meta")) {
+    const row = db
+      .prepare("SELECT schema_version FROM schema_meta WHERE meta_key = 'primary'")
+      .get();
+    versions.push(Number(row?.schema_version ?? 0));
+  }
+  if (kind === "state" && has("config_machine_state")) {
+    const row = db
+      .prepare(
+        "SELECT value_json FROM config_machine_state WHERE state_key = 'state.schema.contentVersion'",
+      )
+      .get();
+    versions.push(Number(row?.value_json ?? 0));
+  }
+  return Math.max(...versions.map((each) => (Number.isFinite(each) ? each : 0)));
+}
