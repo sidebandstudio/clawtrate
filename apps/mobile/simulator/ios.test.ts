@@ -7469,18 +7469,18 @@ describe("the iOS app", () => {
     /** Pip asks: the card comes, and its title is brought into view. */
     const ask = (directive: string): Step[] => [
       typeInto("composer-field", directive),
-      // Send leaves the keyboard up, which lifts the card above the middle of the screen. Each
-      // later scroll to it then has to swipe the keyboard away first, and on a hosted runner that
-      // swipe and its settle took 21 s of the scroll's 30 s (#1954). Maestro drags from the
-      // middle of the screen to put it away, so it goes before Send: once the card is there, that
-      // drag can land in the card's own field and open the keyboard again.
-      "hideKeyboard",
       tap({ id: "send" }),
       // A loaded hosted runner can take more than three minutes to deliver the question.
       waitFor({ id: "question-card" }, 300_000),
+      // Send keeps the field focused, so the keyboard stays up and lifts the card, and each later
+      // scroll to it has to swipe the keyboard away first: on a hosted runner that swipe and its
+      // settle took 21 s of the scroll's 30 s (#1954). A short drag at the transcript's right
+      // edge, beside the card, puts it away; hideKeyboard drags from the middle of the screen,
+      // which is the card's own answer field.
+      { swipe: { start: "98%,35%", end: "98%,40%", duration: 800 } },
       scrollTo({ id: "question-title" }, "UP"),
       still,
-      // The keyboard's own key: the card came with the keyboard down, where it stays.
+      // The keyboard's own key.
       notSee({ id: "delete" }),
     ];
     try {
