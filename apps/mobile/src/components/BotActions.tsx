@@ -334,6 +334,17 @@ export function useBotActions({
     setEditing(null);
     if (!groups.length) return;
     const save = async () => {
+      // Done while a same-gateway reconnect asks who it is saves once it answers (#2015).
+      await new Promise<void>((resolve) => {
+        const named = () => {
+          const now = client.store.get().connection;
+          if (now.gatewayId === null && stillOn(offer.at, now)) return;
+          off();
+          resolve();
+        };
+        const off = client.store.subscribe(named);
+        named();
+      });
       const { at, local, layout } = orderContext(offer);
       for (const { section, from } of groups) {
         const bots =

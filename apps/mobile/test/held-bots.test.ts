@@ -256,6 +256,30 @@ async function phone(
   return { client, ...made };
 }
 
+/**
+ * Drop the connection and hold the reconnect's `gateway.identity.get`, so Home draws with
+ * `gatewayId: null`. Calling what it returns lets the gateway answer.
+ */
+async function reconnectUnnamed(made: Awaited<ReturnType<typeof phone>>) {
+  const hellosBefore = made.client.state.connection.hello;
+  const identity = made.gateway.handlers["gateway.identity.get"]!;
+  let releaseIdentity!: () => void;
+  made.gateway.handlers["gateway.identity.get"] = (params) =>
+    new Promise((resolve) => {
+      releaseIdentity = () => {
+        made.gateway.handlers["gateway.identity.get"] = identity;
+        resolve(identity(params));
+      };
+    });
+  made.gateway.dropAll();
+  await settle(
+    () =>
+      made.client.state.connection.hello > hellosBefore &&
+      made.client.state.connection.gatewayId === null,
+  );
+  return releaseIdentity;
+}
+
 /** A key and value store, as the phone's settings are. */
 function settings() {
   const data = new Map<string, string>();
@@ -1013,23 +1037,7 @@ describe("moving bots on Home", () => {
     const drawn = await draw(made.client);
     await editOrder(drawn);
     await adjust(drawn, "pip", "decrement");
-    const hellosBefore = made.client.state.connection.hello;
-    // Hold the identity reply briefly so the render with `gatewayId: null` definitely runs.
-    const identity = made.gateway.handlers["gateway.identity.get"]!;
-    let releaseIdentity!: () => void;
-    made.gateway.handlers["gateway.identity.get"] = (params) =>
-      new Promise((resolve) => {
-        releaseIdentity = () => {
-          made.gateway.handlers["gateway.identity.get"] = identity;
-          resolve(identity(params));
-        };
-      });
-    made.gateway.dropAll();
-    await settle(
-      () =>
-        made.client.state.connection.hello > hellosBefore &&
-        made.client.state.connection.gatewayId === null,
-    );
+    const releaseIdentity = await reconnectUnnamed(made);
     expect(has(drawn, "order-editor")).toBe(true);
     await act(async () => releaseIdentity());
     await settle(() => made.client.state.connection.gatewayId === "gateway-a");
@@ -1048,27 +1056,28 @@ describe("moving bots on Home", () => {
     expect(has(drawn, "order-editor")).toBe(false);
   });
 
+  it("F-417: Done pressed while a same-gateway reconnect asks who it is saves once the gateway answers", async () => {
+    const made = await phone({ prefs: { order: ["otto", "pip"] } });
+    const drawn = await draw(made.client);
+    await editOrder(drawn);
+    await adjust(drawn, "pip", "decrement");
+    const releaseIdentity = await reconnectUnnamed(made);
+    await press(one(drawn, "order-done"));
+    expect(has(drawn, "order-editor")).toBe(false);
+    expect(drawn.commands.filter((command) => command.type === "changeSidebar")).toEqual([]);
+    await act(async () => releaseIdentity());
+    await settle(() => made.client.state.sidebar?.prefs?.rev === 1);
+    expect(where(drawn).rows).toEqual(["pip", "otto"]);
+    expect(made.kept.prefs).toMatchObject({ order: ["pip", "otto"], rev: 1 });
+    expect(has(drawn, "task-notice-text")).toBe(false);
+  });
+
   it("F-016: Move to section stays open across a same-gateway reconnect and closes when another gateway answers", async () => {
     const made = await phone({ prefs: { sections: [{ name: "Planning", bots: [] }] } });
     const drawn = await draw(made.client);
     await choose((await hold(drawn, "bot-otto"))!, "Move to…");
     expect(has(drawn, "section-name")).toBe(true);
-    const hellosBefore = made.client.state.connection.hello;
-    const identity = made.gateway.handlers["gateway.identity.get"]!;
-    let releaseIdentity!: () => void;
-    made.gateway.handlers["gateway.identity.get"] = (params) =>
-      new Promise((resolve) => {
-        releaseIdentity = () => {
-          made.gateway.handlers["gateway.identity.get"] = identity;
-          resolve(identity(params));
-        };
-      });
-    made.gateway.dropAll();
-    await settle(
-      () =>
-        made.client.state.connection.hello > hellosBefore &&
-        made.client.state.connection.gatewayId === null,
-    );
+    const releaseIdentity = await reconnectUnnamed(made);
     expect(has(drawn, "section-name")).toBe(true);
     await act(async () => releaseIdentity());
     await settle(() => made.client.state.connection.gatewayId === "gateway-a");
