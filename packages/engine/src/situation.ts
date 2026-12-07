@@ -46,7 +46,7 @@ export interface SituationFacts extends Told {
   readonly tools?: string;
 }
 
-/** The engine's part of a session's start text stays under this many bytes. */
+/** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
 export const SITUATION_MAX_BYTES = 4000;
 /** At most this many other bots are named; the rest are counted. */
 export const OTHERS_SHOWN = 8;
