@@ -90,7 +90,10 @@ function findHomes(from: ImportFrom): FoundHome[] {
 
 function readHome(found: FoundHome, from: ImportFrom): OpenClawHome {
   if (found.product === "openclaw") return readOpenClawHome(found.dir, { home: from.home });
-  return readHermesHome(found.dir, found.profile === undefined ? {} : { activeProfile: found.profile });
+  return readHermesHome(
+    found.dir,
+    found.profile === undefined ? {} : { activeProfile: found.profile },
+  );
 }
 
 const botSource = (product: Product, home: OpenClawHome, bot: OpenClawBot): string =>
@@ -156,7 +159,8 @@ export function importReaders(options: {
         const { files, skills, schedules, chats, left } = counts.find(
           (each) => each.id === bot.id,
         ) as (typeof counts)[number];
-        const picture = bot.picture === undefined ? "none" : bot.picture.kind === "file" ? "file" : "address";
+        const picture =
+          bot.picture === undefined ? "none" : bot.picture.kind === "file" ? "file" : "address";
         const since = record.view((state) => {
           const botId = state.botOfSource(source);
           if (botId === undefined) return undefined;
@@ -189,7 +193,10 @@ export function importReaders(options: {
 
     "import.result"(payload) {
       const { importId } = payload;
-      const row = typeof importId === "string" ? record.view((state) => state.importRow(importId)) : undefined;
+      const row =
+        typeof importId === "string"
+          ? record.view((state) => state.importRow(importId))
+          : undefined;
       if (row === undefined) return { refused: "No such import." };
       const { id, product, status, failure, startedAt, endedAt, progress, bots } = row;
       return { value: { id, product, status, failure, startedAt, endedAt, progress, bots } };
@@ -208,7 +215,10 @@ type Read = Uint8Array | "missing" | "too-large" | "unreadable";
 /** A plain file's bytes, read through a stream and never past `max`; a link is never followed. */
 async function readSource(path: string, max: number): Promise<Read> {
   try {
-    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
     try {
       if (!(await handle.stat()).isFile()) return "unreadable";
       const parts: Buffer[] = [];
@@ -293,7 +303,11 @@ export function importEffectHandlers(options: {
 
   return {
     async "import.run"(effect): Promise<EffectReport> {
-      const { importId, home: homeId, agent } = effect.payload as {
+      const {
+        importId,
+        home: homeId,
+        agent,
+      } = effect.payload as {
         importId: string;
         home: string;
         agent: string;
@@ -346,13 +360,13 @@ export function importEffectHandlers(options: {
 
       const pictureOf = async (bot: OpenClawBot, left: Counts): Promise<Payload | null> => {
         if (bot.picture === undefined) return null;
-        if (bot.picture.kind !== "file") return add(left, "pictureAddress"), null;
+        if (bot.picture.kind !== "file") return (add(left, "pictureAddress"), null);
         const read = await readSource(bot.picture.path, PICTURE_MAX_BYTES);
-        if (typeof read === "string") return add(left, `picture-${read}`), null;
+        if (typeof read === "string") return (add(left, `picture-${read}`), null);
         try {
           checkPicture({ bytes: read });
         } catch {
-          return add(left, "pictureNotImage"), null;
+          return (add(left, "pictureNotImage"), null);
         }
         return { bytes: Buffer.from(read).toString("base64") };
       };
@@ -371,7 +385,10 @@ export function importEffectHandlers(options: {
           try {
             here = readBotFile(botsRoot, botId, file.name);
           } catch (error) {
-            add(left, error instanceof BotError && error.code === "invalid" ? "fileNames" : "filesKept");
+            add(
+              left,
+              error instanceof BotError && error.code === "invalid" ? "fileNames" : "filesKept",
+            );
             continue;
           }
           const before = copied[file.name];
@@ -392,7 +409,12 @@ export function importEffectHandlers(options: {
           try {
             writeBotFile(botsRoot, botId, file.name, read, here.hash);
           } catch (error) {
-            add(left, error instanceof BotError && error.code === "changed" ? "filesKept" : "filesUnwritten");
+            add(
+              left,
+              error instanceof BotError && error.code === "changed"
+                ? "filesKept"
+                : "filesUnwritten",
+            );
             continue;
           }
           hashes[file.name] = hashText(read);
@@ -446,7 +468,12 @@ export function importEffectHandlers(options: {
       };
 
       /** One chat as a finished task: its messages written a page at a time, as the reader gives them. */
-      const copyChat = async (chat: OpenClawChat, source: string, botId: string, result: ImportedBot) => {
+      const copyChat = async (
+        chat: OpenClawChat,
+        source: string,
+        botId: string,
+        result: ImportedBot,
+      ) => {
         const { came, left } = result;
         const task = commit("import.task", `task:${hash(source)}`, {
           botId,
@@ -466,7 +493,10 @@ export function importEffectHandlers(options: {
           bytes = 0;
           // A page the task already has is not written again.
           if (record.view((state) => newEntries(state, taskId, entries)).length === 0) return;
-          const written = commit("import.messages", hash(`${source}\n${first}`), { taskId, entries });
+          const written = commit("import.messages", hash(`${source}\n${first}`), {
+            taskId,
+            entries,
+          });
           const payload = written.events[0]?.payload ?? {};
           const messages = (payload.messages as unknown[] | undefined)?.length ?? 0;
           add(came, "messages", messages);
@@ -489,7 +519,10 @@ export function importEffectHandlers(options: {
           if (entries.length === 0) continue;
           if (page.length === 0) first = messageSource(next.value);
           page.push(...entries);
-          bytes += entries.reduce((total, entry) => total + ("text" in entry ? entry.text.length : 0), 0);
+          bytes += entries.reduce(
+            (total, entry) => total + ("text" in entry ? entry.text.length : 0),
+            0,
+          );
           if (page.length >= CHAT_BATCH_MESSAGES || bytes >= CHAT_BATCH_BYTES) flush();
         }
         flush();
@@ -520,7 +553,10 @@ export function importEffectHandlers(options: {
         }
       };
 
-      const found = importFrom === undefined ? undefined : findHomes(importFrom).find((each) => each.id === homeId);
+      const found =
+        importFrom === undefined
+          ? undefined
+          : findHomes(importFrom).find((each) => each.id === homeId);
       if (importFrom === undefined || found === undefined) return end("failed", "homeNotFound");
       let home: OpenClawHome;
       try {
@@ -542,7 +578,8 @@ export function importEffectHandlers(options: {
           } finally {
             // What the reader left behind, counted once its chats have been read.
             const counts = summarize(home).each.find((each) => each.id === bot.id);
-            for (const [reason, count] of Object.entries(counts?.left ?? {})) add(result.left, reason, count);
+            for (const [reason, count] of Object.entries(counts?.left ?? {}))
+              add(result.left, reason, count);
             // Schedules wait for check-ins.
             add(result.left, "schedulesWaiting", counts?.schedules ?? 0);
           }

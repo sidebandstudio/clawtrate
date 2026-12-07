@@ -287,7 +287,16 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
         if (person || turn === undefined) turn = startTurn(id, entry.at);
         const { source, role, text, at } = entry;
         const status = person ? "sent" : "whole";
-        messages.push({ id, source, role, text, at, status, ordinal: ++ordinal, turnId: person ? null : turn });
+        messages.push({
+          id,
+          source,
+          role,
+          text,
+          at,
+          status,
+          ordinal: ++ordinal,
+          turnId: person ? null : turn,
+        });
       } else if (entry.type === "call") {
         turn ??= startTurn(newId(), entry.at);
         itemTurns.set(entry.id, turn);
@@ -427,7 +436,13 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
          (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?))`,
     );
     for (const each of items ?? []) {
-      item.run(String(each.turnId), String(each.id), taskId, String(each.title), String(each.turnId));
+      item.run(
+        String(each.turnId),
+        String(each.id),
+        taskId,
+        String(each.title),
+        String(each.turnId),
+      );
       ended.run(Number(each.at), String(each.turnId));
       last = Math.max(last, Number(each.at));
     }
@@ -435,7 +450,12 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
       "UPDATE items SET status = ?, detail_json = ? WHERE turn_id = ? AND id = ?",
     );
     for (const each of results ?? []) {
-      result.run(String(each.status), JSON.stringify(each.text), String(each.turnId), String(each.id));
+      result.run(
+        String(each.status),
+        JSON.stringify(each.text),
+        String(each.turnId),
+        String(each.id),
+      );
       ended.run(Number(each.at), String(each.turnId));
       last = Math.max(last, Number(each.at));
     }

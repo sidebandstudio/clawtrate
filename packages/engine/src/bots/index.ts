@@ -444,7 +444,12 @@ export function writeBotFile(
  * Adds a file under the bot's `skills/` folder, making the folders on the way. Every part is a
  * plain name. A file already there is left as it is: returns false then.
  */
-export function addSkillFile(root: string, id: string, parts: string[], bytes: Uint8Array): boolean {
+export function addSkillFile(
+  root: string,
+  id: string,
+  parts: string[],
+  bytes: Uint8Array,
+): boolean {
   return guard(label(id), () => {
     const { folder } = openBot(root, id);
     const plain = parts.every((part) => SEGMENT.test(part) && !isDeviceName(part));
