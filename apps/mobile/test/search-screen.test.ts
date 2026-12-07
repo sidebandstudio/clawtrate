@@ -390,8 +390,8 @@ describe("the search screen", () => {
       (node) => String(node.type) === "Text" && textOf(node) === "Disk almost full",
     );
     const match = title.find((node) => String(node.type) === "Text" && textOf(node) === "full");
-    expect(Object.assign({}, ...title.props.style).fontFamily).toBe(FONTS.strong);
-    expect(Object.assign({}, ...match.props.style).fontFamily).toBe(FONTS.bold);
+    expect(Object.assign({}, ...title.props.style).fontFamily).toBe(FONTS.medium);
+    expect(Object.assign({}, ...match.props.style).fontFamily).toBe(FONTS.strong);
   });
 
   it("Bots asks the gateway nothing, and shows only bots", async () => {

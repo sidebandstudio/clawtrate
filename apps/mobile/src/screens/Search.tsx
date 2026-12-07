@@ -552,7 +552,6 @@ function Row({
   const { c } = useTheme();
   const { redact } = useRuntime();
   const bot = row.botId === null ? undefined : state.bots.find((each) => each.id === row.botId);
-  const taskTitle = row.kind === "task" || row.kind === "message";
   const time = row.time ? (
     <Txt size={S["text-xs"]} color="text-faint" numberOfLines={stack ? undefined : 1}>
       {` · ${row.time}`}
@@ -564,11 +563,7 @@ function Row({
     ) : (
       <>
         {row.first.slice(0, row.mark[0])}
-        <Txt
-          size={TOUCH.bodyText}
-          weight={row.kind === "task" ? "bold" : taskTitle ? "strong" : "medium"}
-          color="text"
-        >
+        <Txt size={TOUCH.bodyText} weight={row.kind === "task" ? "strong" : "medium"} color="text">
           {row.first.slice(row.mark[0], row.mark[1])}
         </Txt>
         {row.first.slice(row.mark[1])}
@@ -583,7 +578,13 @@ function Row({
   const name = (
     <Txt
       size={row.kind === "action" ? S["text-base"] : TOUCH.bodyText}
-      weight={taskTitle ? "strong" : row.kind === "action" ? "medium" : "regular"}
+      weight={
+        row.kind === "message"
+          ? "strong"
+          : row.kind === "task" || row.kind === "action"
+            ? "medium"
+            : "regular"
+      }
       color={row.mark === null ? "text" : "text-muted"}
       numberOfLines={stack ? undefined : 1}
     >
