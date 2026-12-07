@@ -414,6 +414,7 @@ export function WorkPanel({
               onPathChange={onFilePath}
               wide={wide}
               onWide={onWide}
+              creature={<Avatar bot={bot} />}
             />
           ) : (
             <p className="work-note">Pick one of {name}'s tasks to see its files.</p>

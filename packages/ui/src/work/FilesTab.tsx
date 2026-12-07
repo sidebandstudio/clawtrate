@@ -19,6 +19,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { clockTime } from "../format.ts";
 import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from "../icons.tsx";
@@ -143,7 +144,10 @@ export function FilesTab({
   onPathChange,
   wide = false,
   onWide = () => {},
+  creature = null,
 }: {
+  /** The bot's creature, for the reading view's title pill. */
+  creature?: ReactNode;
   bridge: ClawtrateBridge;
   botId: string;
   bot: string;
@@ -480,6 +484,8 @@ export function FilesTab({
           wide={wide}
           onWide={onWide}
           others={others}
+          creature={creature}
+          stepper={place ? { place, onStep: (to) => step(place, to) } : null}
           steps={
             place && (
               <ReaderSteps place={place} onStep={(to) => step(place, to)} focusRef={stepFocus} />
