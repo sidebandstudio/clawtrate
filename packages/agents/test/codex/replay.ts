@@ -5,6 +5,7 @@ import {
   playRecording,
   type AgentEvent,
   type AgentSession,
+  type Clock,
   type OpenSessionInput,
   type Recording,
   type RecordingEntry,
@@ -59,12 +60,14 @@ export function forOurClient(recording: Recording): Recording {
 
 /**
  * Applied to the recorded and the sent frame alike before they are compared. Only these fields
- * are dropped:
+ * are dropped, and the test "builds the fields the comparison leaves out" checks each one as this
+ * client sends it:
  * - `initialize`: `clientInfo.version` (this app's version); `capabilities.extensions` (the recorded
  *   client showed MCP app pages, which this one does not); `capabilities.requestAttestation`
  *   (required by the protocol at rust-v0.171.0, absent from the 0.156.1 recordings).
- * - `turn/start`: `collaborationMode` (the recorded client's plan mode; not in the protocol at
- *   rust-v0.171.0).
+ * - `turn/start`: `collaborationMode` when it is Codex's default mode, which is what Codex uses
+ *   when none is sent (the field is not in the protocol at rust-v0.171.0). Plan mode is never
+ *   dropped here.
  * - `turn/steer`: `clientUserMessageId` (an id the recorded client made for its own messages).
  * - Text input: `text_elements` (required at rust-v0.171.0, absent from the 0.156.1 recordings).
  * - `thread/start` and `thread/resume`: `developerInstructions` (the recordings had none; the
@@ -79,7 +82,9 @@ export function normalize(frame: unknown): unknown {
     delete params.capabilities!.extensions;
     delete params.capabilities!.requestAttestation;
   }
-  if (copy.method === "turn/start") delete params.collaborationMode;
+  if (copy.method === "turn/start" && params.collaborationMode?.mode === "default") {
+    delete params.collaborationMode;
+  }
   if (copy.method === "turn/steer") delete params.clientUserMessageId;
   if (copy.method === "thread/start" || copy.method === "thread/resume") {
     delete params.developerInstructions;
@@ -124,7 +129,18 @@ export const ended = (event: AgentEvent) => event.type === "turn_ended";
 export const closed = (event: AgentEvent) => event.type === "session" && event.status === "closed";
 
 /** A recording played against the adapter, with what the adapter sent and how it started Codex. */
-export function playCodex(name: string, options: Omit<ReplayOptions, "clock"> = {}) {
+/** A clock whose waits end only when the test says so: no deadline passes unless a test lets it. */
+export function heldClock() {
+  const waiting: (() => void)[] = [];
+  const clock: Clock = { sleep: () => new Promise<void>((wake) => waiting.push(wake)) };
+  return { clock, passAll: () => waiting.splice(0).forEach((wake) => wake()) };
+}
+
+export function playCodex(
+  name: string,
+  options: Omit<ReplayOptions, "clock"> = {},
+  clock: Clock = heldClock().clock,
+) {
   const recording = forOurClient(loadRecording(`${name}/codex_transcript.ndjson`));
   const player = playRecording(recording, { normalize, ...options });
   const sent: { method?: string; params?: Record<string, unknown> }[] = [];
@@ -132,6 +148,7 @@ export function playCodex(name: string, options: Omit<ReplayOptions, "clock"> = 
   let stops = 0;
   const adapter = new CodexAdapter({
     version: "1.2.3",
+    clock,
     start(launch) {
       launches.push(launch);
       const transport = {

@@ -82,6 +82,11 @@ describe("the Codex adapter", () => {
     play.player.release("turn/started");
     expect(await play.events.until(ended)).toMatchObject({ outcome: "stopped" });
     expect(play.sent.at(-1)?.method).toBe("turn/interrupt");
+    // What the comparison left out, as this adapter sent it: the default mode's policies.
+    expect(play.sent.find((frame) => frame.method === "turn/start")?.params).toMatchObject({
+      approvalPolicy: "never",
+      sandboxPolicy: { type: "dangerFullAccess" },
+    });
     await play.events.until(closed);
     play.player.finish();
   });
@@ -101,8 +106,16 @@ describe("the Codex adapter", () => {
     play.player.finish();
   });
 
-  it("asks the person Codex's question and sends the chosen option", async () => {
-    const play = playCodex("plan_questions");
+  it("answers Codex's question, proven only against a plan-mode turn it did not cause", async () => {
+    // The one recording with a question comes from a turn in Codex's plan mode, which this adapter
+    // never starts (the protocol at rust-v0.171.0 has no field for it). So this shows the question
+    // and its answer handled as Codex sends them; it does not show Codex asking outside plan mode.
+    const withoutPlanMode = (frame: unknown) => {
+      const copy = normalize(frame) as { method?: string; params?: Record<string, unknown> };
+      if (copy.method === "turn/start") delete copy.params!.collaborationMode;
+      return copy;
+    };
+    const play = playCodex("plan_questions", { normalize: withoutPlanMode });
     const session = await play.open({ permissionMode: "read-only" });
     await session.startTurn(turn(recordedText(play.recording, "turn/start")));
     const question = (await play.events.until(asked)) as RequestEvent;
@@ -126,13 +139,17 @@ describe("the Codex adapter", () => {
 
   it("resumes a conversation by Codex's session id in a new process", async () => {
     const play = playCodex("provider_thread_resume");
-    const first = await play.open();
+    const first = await play.open({ instructions: "Answer briefly." });
     const { agentSessionId } = play.events.list[0] as { agentSessionId: string };
     await first.startTurn(turn(recordedText(play.recording, "turn/start", 1)));
     await play.events.until(closed);
 
-    const second = await play.open({ resumeSessionId: agentSessionId });
+    const second = await play.open({ resumeSessionId: agentSessionId, instructions: "Again." });
     expect(play.launches).toHaveLength(2);
+    expect(play.sent.find((frame) => frame.method === "thread/resume")?.params).toMatchObject({
+      threadId: agentSessionId,
+      developerInstructions: "Again.",
+    });
     await second.startTurn({
       ...turn(recordedText(play.recording, "turn/start", 2)),
       turnId: "turn-2",
@@ -219,6 +236,8 @@ describe("the Codex adapter", () => {
         'mcp_servers.clawtrate.url="http://127.0.0.1:4100/mcp"',
         "-c",
         `mcp_servers.clawtrate.bearer_token_env_var="${TOOL_SERVER_TOKEN_VARIABLE}"`,
+        "-c",
+        `shell_environment_policy.set.${TOOL_SERVER_TOKEN_VARIABLE}=""`,
       ],
       cwd: "<workspace>",
       env: { PATH: "/usr/bin", [TOOL_SERVER_TOKEN_VARIABLE]: token },
