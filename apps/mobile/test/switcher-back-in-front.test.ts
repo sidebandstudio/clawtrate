@@ -5,6 +5,7 @@
 // written to a folder of the test's own. So is what F-063 does when the app comes back from
 // Safari as a new process (#1109): on #1084 and #1096 it was on Home, not in the chat it left.
 // With no crash report, both say why the device's own log says the process ended (#1213).
+// So is the line a failed step gains when Maestro says the app crashed in it (#1957).
 
 import {
   chmodSync,
@@ -19,8 +20,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
+  activate,
   backInFront,
   backWhereItWas,
+  crashedWords,
   simctlRead,
   type AppProcess,
   type SimctlResult,
@@ -639,6 +642,60 @@ describe("backInFront", () => {
       SHOWED,
       `notice: Home showed after one more launch, but whether iOS ended the app while it was away isn't known: the device's process list couldn't be read when it left (${UNREAD}).`,
     ]);
+  });
+});
+
+describe("a step Maestro says the app crashed in (#1957)", () => {
+  beforeEach(() => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", DEVICE);
+    vi.stubEnv("CLAWTRATE_IOS_BUNDLE", BUNDLE);
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  const CRASHED_IN = "Assert that id: welcome is visible... FAILED\nApp crashed (SIGBUS)";
+  const NAMED = `\nIts crash report since it was launched: ${CRASH_WORDS}.`;
+
+  it("names the app's crash report written since it was launched", async () => {
+    const dir = reports({ name: "Clawtrate.ips", text: report() });
+    expect(await crashedWords(CRASHED_IN, { since: SINCE, reports: [dir], waitMs: 0 })).toBe(NAMED);
+  });
+
+  it("finds a report written a moment after Maestro said the app crashed", async () => {
+    const dir = reports();
+    setTimeout(() => writeFileSync(join(dir, "Clawtrate-late.ips"), report()), 200);
+    expect(await crashedWords(CRASHED_IN, { since: SINCE, reports: [dir] })).toBe(NAMED);
+  });
+
+  it("says when no report was written since it was launched, though an older one was", async () => {
+    const dir = reports({ name: "Clawtrate-older.ips", text: report(), at: SINCE - 1_000 });
+    expect(await crashedWords(CRASHED_IN, { since: SINCE, reports: [dir], waitMs: 0 })).toBe(
+      "\nNo crash report for it was found since it was launched.",
+    );
+  });
+
+  it("names the crash after the app was brought back, not an earlier death's report", async () => {
+    const dir = reports({ name: "Clawtrate-earlier.ips", text: report() });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    activate({ run: () => answer("") });
+    const signal = {
+      type: "EXC_BAD_ACCESS",
+      signal: "SIGBUS",
+      codes: "0x0, 0x0",
+      rawCodes: [0, 0],
+    };
+    setTimeout(
+      () =>
+        writeFileSync(join(dir, "Clawtrate-later.ips"), report({ body: { exception: signal } })),
+      200,
+    );
+    const said = await crashedWords(CRASHED_IN, { reports: [dir] });
+    expect(said).toContain("EXC_BAD_ACCESS (SIGBUS)");
+    expect(said).not.toContain("SIGABRT");
+  });
+
+  it("adds nothing to steps Maestro doesn't say the app crashed in", async () => {
+    const dir = reports({ name: "Clawtrate.ips", text: report() });
+    expect(await crashedWords(MISSED, { since: SINCE, reports: [dir], waitMs: 0 })).toBe("");
   });
 });
 

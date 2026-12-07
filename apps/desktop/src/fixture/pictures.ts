@@ -15,6 +15,7 @@ import {
   type EngineContext,
 } from "@clawtrate/core";
 import { OPEN_TASK } from "./data.ts";
+import { DRAWN_TABLE_HEIGHT, DRAWN_TABLE_WIDTH, drawnTable } from "./drawn-table.ts";
 
 export const PICTURE_SCENES = [
   "pictures",
@@ -24,6 +25,7 @@ export const PICTURE_SCENES = [
   "pictures-sent-back",
   "pictures-looked",
   "pictures-looked-odd",
+  "pictures-drawn",
 ] as const;
 export type PictureScene = (typeof PICTURE_SCENES)[number];
 
@@ -253,6 +255,40 @@ function lookedRows(start: number, odd = false) {
   ];
 }
 
+/**
+ * `pictures-drawn`: a table the bot drew with code as a PNG, as the guide says, and handed over
+ * with a last line `MEDIA:./table.png`. The gateway takes the line out of the text and writes an
+ * `image` block for the file into the row, named after it.
+ */
+function drawnRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "That table is confusing. Can you make it an image or something?",
+      timestamp: start,
+      __openclaw: { id: "row-1", seq: 1 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here it is as a picture." },
+        {
+          type: "image",
+          artifactId: "artifact_managed_image_7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f",
+          // Never loaded: the picture comes only through the download the gateway issues.
+          url: "/api/chat/media/outgoing/agent%3Aotto%3Adisk-space/7c1d2e3f/full",
+          alt: "table.png",
+          mimeType: "image/png",
+          width: DRAWN_TABLE_WIDTH,
+          height: DRAWN_TABLE_HEIGHT,
+        },
+      ],
+      timestamp: start + 30 * SECOND,
+      __openclaw: { id: "row-2", seq: 2, runId: "drawn-1" },
+    },
+  ];
+}
+
 /** A picture the fixture's person sent (#451): made here, 240 × 160. */
 const SENT_PICTURE =
   "iVBORw0KGgoAAAANSUhEUgAAAPAAAACgCAIAAAC9uXYyAAACNklEQVR42u3csQ2EMBBFQRdGQFnU5DacuAiKcOKcAoi9wstIP3/SMtJd5HJet1maFScwoM2ANgPaDGgD2gxoM6DNgDYD2oA2A9oMaDOgzYA2oM2ANgPaDGgzoA1oM6DNgDYD2gxoA9oMaDOgzYA2A9qANtsAdO/NLM2Atoyg5xzB09VdMaB1gXZoXaB9YF2gdXWB1gXaoXWBdmhdoH1gXaB1dYHWBdqhdYF2aF2gfWBdoHV1gdYF2qF1gXZoXaB1dYHW1QVaF2iH1gXaoXWB1tUFWlcXaF2gHVoXaIfWBVpXF2hd3TdoM+9Dm3kf+hs/haMeYfOXw39ooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaO9Dm3kf2sz70Lr+Qzu0LtAOrQu0ri7QurpA6wLt0LpAO7Qu0Lq6QOsC7dC6QDu0LtA+sC7QurpA6wLt0LpAO7Qu0D6wLtC6ukDrAu3QukA7tC7QurpA6+oCrQu0Q+sC7dC6QOvqAq2rC7Tun0CbeR/azPvQfoJ1/YfW1QVaF2iH1gXaoXWB9oF1gdbVBVoXaIfWBdqhdYHW1QVaVxdoXaAdWhdoh9YFWlcXaF1doHWBdmhdoB1aF2hdXaB1dYHWBdqhdYF2aF2gdXWB1tUFWhdoh9YF2qF1g/YAenFpZ9y1lUgAAAAASUVORK5CYII=";
@@ -355,7 +391,9 @@ export function pictureScene(base: ClawtrateState, now: number, name: string): C
           ? sentBackRows(start)
           : name === "pictures-looked" || name === "pictures-looked-odd"
             ? lookedRows(start, name === "pictures-looked-odd")
-            : rows(start);
+            : name === "pictures-drawn"
+              ? drawnRows(start)
+              : rows(start);
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
   return {
@@ -414,6 +452,16 @@ export function pictureAnswers(name: string) {
   let oddFailed = false;
   return (artifactId?: string): ChatPictureRead => {
     reads += 1;
+    if (name === "pictures-drawn") {
+      const table = drawnTable();
+      return {
+        status: "content",
+        kind: "image",
+        mimeType: "image/png",
+        bytes: table.bytes,
+        transfer: { id: null, chunks: 1, data: table.data },
+      };
+    }
     if (name === "pictures-failed" && reads === 1)
       return { status: "failed", message: "The gateway refused this picture's download ticket." };
     // The third looked-at picture's first read times out (F-682).

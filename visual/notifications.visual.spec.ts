@@ -65,7 +65,8 @@ test.describe("a bot's Notifications switch", () => {
   }) => {
     await openFixture(page, `${PANE}&notify=on`);
     const tab = page.getByTestId("bot-settings");
-    await expect(tab.getByRole("heading", { name: "Notifications", level: 3 })).toBeVisible();
+    // One row that carries the card's name: no label above it (rule 14).
+    await expect(tab.getByRole("heading", { name: "Notifications", level: 3 })).toHaveCount(0);
     const toggle = tab.getByRole("switch", { name: "Notifications" });
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await expect(toggle).toHaveAccessibleDescription("Kept on this device.");

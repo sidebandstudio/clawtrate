@@ -997,6 +997,7 @@ const bot = flagged<Bot>()({
   model: NAME,
   isDefault: FLAG,
   ownerless: FLAG,
+  createdAt: NUMBER,
 });
 const nameLine = object<NameLine>()({
   botId: ID,

@@ -3,19 +3,24 @@
 // folder and file this person's own and writable by no one else); the installer is fetched and
 // written whole; then, in one turn of the queue every look at Claude Code takes
 // (`ClaudeCodeLooks`), the page, the gateway's proof and the stamp must hold before the look and
-// again after it, the existing check must find no Claude Code, and with no wait after that the
-// start record shared by every copy of the app is reserved for this attempt and `lockf` starts the
-// attempt's script under the lock every copy shares (`setup/claude-code-install.ts`).
+// again after it, the existing check must find no Claude Code, the lock must still be usable (a
+// folder that became writable by others during the download starts nothing), and with no wait
+// after that the start record shared by every copy of the app is reserved for this attempt and
+// `lockf` starts the attempt's script under the lock every copy shares
+// (`setup/claude-code-install.ts`).
 //
 // The install is the one thing allowed to outlive its card: nothing here ends it, not the page
 // going, nor the gateway, nor quit, nor any time. What the card says comes from what the app saw:
-// - Its start ended normally (an exit code other than 70 and 75): the attempt's script and its
-//   own record go, and Try again is offered, once the check finds no Claude Code, the shared
-//   record is free and the new start takes the lock.
-// - An end the app can't tell apart from `lockf`'s own (70, 75), a signal, or no code: it fails
-//   closed. The record and the script stay; the card says installing for ten minutes from the
-//   record's start, as the app can't tell, then that the install didn't finish, with Check again
-//   and Claude Code's own page, never Try again.
+// - Its start ended normally (an exit code other than 70, 71 and 75): the attempt's script and
+//   its own record go, and Try again is offered while the lock is usable, once the check finds no
+//   Claude Code, the shared record is free and the new start takes the lock. `lockf`'s 73 (it
+//   couldn't create the lock file) started nothing, and the card says the installer wasn't
+//   allowed to start. Its 1 for a shell it couldn't start is the installer's own 1 too, so that
+//   reads as an ordinary end.
+// - An end the app can't tell apart from `lockf`'s own (70, 75, and 71, which can follow the
+//   start), a signal, or no code: it fails closed. The record and the script stay; the card says
+//   installing for ten minutes from the record's start, as the app can't tell, then that the
+//   install didn't finish, with Check again and Claude Code's own page, never Try again.
 // - A start record no run of this app saw end, whoever's, readable or not: the same.
 // - `lockf` couldn't be started at all (`ENOENT`, `EACCES`): no usable lock, today's words.
 // The record goes when the check finds Claude Code. Ten minutes alone permits nothing.
@@ -32,6 +37,8 @@ import {
 import type { ClaudeCodeFound } from "../setup/claude-code.ts";
 import {
   LOCK_BUSY,
+  LOCK_CANT_CREATE,
+  LOCK_SYSTEM,
   NOT_NORMAL,
   type ClaudeCodeInstallChild,
   type InstallEnd,
@@ -78,8 +85,8 @@ export type ClaudeCodeSetUpHost = {
   find: (() => Promise<ClaudeCodeFound>) | null;
   looks: ClaudeCodeLooks;
   client: Pick<ClaudeCodeClient, "state" | "gatewayOnThisMac">;
-  /** Whether the lock may be used here: without it, nothing starts. */
-  lockUsable: () => Promise<boolean>;
+  /** Whether the lock may be used here, asked again right before the start: without it, nothing starts. */
+  lockUsable: () => boolean;
   /** Anthropic's installer, fetched: its bytes. */
   fetch: () => Promise<Uint8Array>;
   /** The installer: it prepares an attempt and starts only one it prepared, once. */
@@ -160,7 +167,7 @@ export class ClaudeCodeSetUps {
     };
     try {
       // No lock, no install; and closed is closed.
-      if (this.unusable || !(await host.lockUsable())) return release();
+      if (this.unusable || !host.lockUsable()) return release();
       if (this.seen?.normal === false || host.record.read() !== null) return release();
       let bytes: Uint8Array;
       try {
@@ -185,8 +192,9 @@ export class ClaudeCodeSetUps {
         if (!here() || host.record.read() !== null) return null;
         const found = await find().catch(() => null);
         // Right before the start, with no wait after it: still this page and gateway, proved, a
-        // fresh look that finds no Claude Code, and the shared record reserved for this attempt.
-        if (!here() || found?.check.status !== "not-found") return null;
+        // fresh look that finds no Claude Code, the lock still usable, and the shared record
+        // reserved for this attempt.
+        if (!here() || found?.check.status !== "not-found" || !host.lockUsable()) return null;
         const mine = host.record.reserve(now());
         if (!mine) return null;
         attempt.reservation = mine;
@@ -226,8 +234,7 @@ export class ClaudeCodeSetUps {
     } else if (
       end.signal !== null ||
       end.code === null ||
-      end.code === NOT_NORMAL ||
-      end.code === LOCK_BUSY
+      [NOT_NORMAL, LOCK_SYSTEM, LOCK_BUSY].includes(end.code)
     ) {
       // An end the app can't tell from `lockf`'s own, or not normal: its writer may still run.
       // The record and the script stay; it fails closed.
@@ -235,8 +242,12 @@ export class ClaudeCodeSetUps {
     } else {
       removeFolder();
       release();
-      // An end with an error says no more than the card's title: no cause line.
-      this.seen = { normal: true, cause: null };
+      // `lockf` couldn't create the lock file, so nothing ran: said. Any other end with an error
+      // says no more than the card's title: no cause line.
+      this.seen = {
+        normal: true,
+        cause: end.code === LOCK_CANT_CREATE ? { kind: "refused" } : null,
+      };
     }
   }
 
@@ -264,8 +275,10 @@ export class ClaudeCodeSetUps {
         ? { phase: "installing" }
         : { phase: "unfinished", retry: false, cause: null };
     }
-    if (this.seen) return { phase: "unfinished", retry: true, cause: this.seen.cause };
-    return { phase: "none", available: !this.unusable && (await host.lockUsable()) };
+    const usable = !this.unusable && host.lockUsable();
+    // Try again only while a press could start: the lock may have gone unusable since.
+    if (this.seen) return { phase: "unfinished", retry: usable, cause: this.seen.cause };
+    return { phase: "none", available: usable };
   }
 }
 

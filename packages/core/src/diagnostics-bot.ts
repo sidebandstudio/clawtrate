@@ -340,6 +340,13 @@ export function modelCheck(facts: BotFacts): HelpCheck {
   );
 }
 
+export const ATTEMPT_FAILURE_WORDS: Readonly<Record<FailureReason, string>> = {
+  auth: "The provider refused the last attempt's sign-in.",
+  billing: "The provider refused the last attempt for billing.",
+  "rate-limit": "The provider limited the last attempt's requests.",
+  timeout: "The last attempt timed out.",
+};
+
 /** Check 10: the last attempt's typed result, where the gateway gave one. */
 export function attemptCheck(attempt: AttemptFacts, secrets: readonly string[] = []): HelpCheck {
   const words = gatewayWords(attempt.words, secrets);
@@ -357,23 +364,27 @@ export function attemptCheck(attempt: AttemptFacts, secrets: readonly string[] =
   if (reason === "auth")
     return said(
       "problem",
-      "The provider refused the last attempt's sign-in.",
+      ATTEMPT_FAILURE_WORDS["auth"],
       "The gateway classified the failure as the account's sign-in being refused.",
     );
   if (reason === "billing")
     return said(
       "problem",
-      "The provider refused the last attempt for billing.",
+      ATTEMPT_FAILURE_WORDS["billing"],
       "The gateway classified the failure as billing. The account's balance or limits are with the provider; Clawtrate can't see them.",
     );
   if (reason === "rate-limit")
     return said(
       "waiting",
-      "The provider limited the last attempt's requests.",
+      ATTEMPT_FAILURE_WORDS["rate-limit"],
       "The gateway classified the failure as a rate limit. It usually clears by itself.",
     );
   if (reason === "timeout" || attempt.timedOut)
-    return said("problem", "The last attempt timed out.", "The gateway ended it at a time limit.");
+    return said(
+      "problem",
+      ATTEMPT_FAILURE_WORDS["timeout"],
+      "The gateway ended it at a time limit.",
+    );
   if (attempt.state === "stopped")
     return said("note", "The last attempt was stopped.", "It was stopped before it answered.");
   if (
