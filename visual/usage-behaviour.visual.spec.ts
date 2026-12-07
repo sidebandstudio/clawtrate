@@ -55,26 +55,38 @@ test("F-232: a period with a missing price shows the cost as Partial, never a co
   );
 });
 
-test("F-232: cost unavailable is a state, not a zero, on the row and the page (fixture)", async ({
+test("the Usage row's one grey line: the budget when there is one, else the week's use; the cost and the time on the page (fixture)", async ({
+  page,
+}) => {
+  const line = page.getByTestId("usage-row").locator(".c-stack-value");
+  await openFixture(page, PANE, "light");
+  await expect(line).toHaveText("1.64M of 2.5M tokens this week");
+  await openFixture(page, `${PANE}&budget=none`, "light");
+  await expect(line).toHaveText("1.64M tokens this week");
+  await expect(page.getByTestId("usage-row")).not.toContainText("$");
+  await expect(page.getByTestId("usage-row")).not.toContainText(/as of|PM|AM/);
+});
+
+test("F-232: cost unavailable is a state, not a zero, on the page; the row says only the tokens (fixture)", async ({
   page,
 }) => {
   await openFixture(page, `${PANE}&usage=nocost`, "light");
-  await expect(page.getByTestId("usage-row")).toContainText("cost unavailable");
+  // The row's one grey line is the week's tokens; the cost lives on the Usage page.
+  await expect(page.getByTestId("usage-row")).toContainText("tokens this week");
   await expect(page.getByTestId("usage-row")).not.toContainText("$");
   await page.getByTestId("usage-row").click();
   await expect(page.getByTestId("usage-cost")).toHaveText("Unavailable");
   await expect(page.getByTestId("usage-cost-hint")).toHaveText(
     /^Cost unavailable: the gateway has no price configured for what was used, as of /,
   );
-  // A figure read again for the same period, and the read failed: the row keeps its figure
-  // and says the refresh failed.
+  // A figure read again for the same period, and the read failed: the row keeps its figure (the
+  // Usage page says the refresh failed).
   await openFixture(page, `${PANE}&usage=computing`, "light");
-  await expect(page.getByTestId("usage-row")).toContainText("This week: 1,640,000 tokens so far");
+  const line = page.getByTestId("usage-row").locator(".c-stack-value");
+  // The bot's budget, as its one grey line (the product desk's design).
+  await expect(line).toHaveText("1.64M of 2.5M tokens this week so far");
   await answerReadsWith(page, "fail");
-  await expect(page.getByTestId("usage-row")).toContainText(
-    "This week: 1,640,000 tokens so far · about $3.29 so far, still being counted · Couldn't read it again",
-    { timeout: 15_000 },
-  );
+  await expect(line).toHaveText("1.64M of 2.5M tokens this week so far");
 });
 
 test("F-232: a figure still being counted says so, with its total marked so far (fixture)", async ({
@@ -1006,7 +1018,9 @@ test("F-237: a period whose figures couldn't be read says so, and never shows an
   await expect(settings.getByTestId("usage-all")).toHaveCount(0);
 });
 
-test("the Usage row's value wraps rather than shortening at phone width", async ({ browser }) => {
+test("the Usage row carries one grey line, the budget, whole on one line at phone width", async ({
+  browser,
+}) => {
   const context = await browser.newContext(
     contextFor({ name: "phone", width: 390, height: 844, phone: true }, "light"),
   );
@@ -1014,9 +1028,9 @@ test("the Usage row's value wraps rather than shortening at phone width", async 
   await openFixture(page, `${PANE}&budget=warn`, "light");
   await settle(page);
   const value = page.getByTestId("usage-row").locator(".c-stack-value");
-  await expect(value).toHaveText(
-    "Budget 1,640,000 of 2,000,000 tokens this week · This week: 1,640,000 tokens · about $3.29, as of 5:39 PM",
-  );
+  // The budget when there is one (the product desk's design); the cost and the time are on the
+  // Usage page.
+  await expect(value).toHaveText("1.64M of 2M tokens this week");
   const cut = await value.evaluate((element) => element.scrollWidth > element.clientWidth);
   expect(cut).toBe(false);
   // It wraps onto lines of its own, every one of them shown: no clamp hides the end.
@@ -1026,7 +1040,7 @@ test("the Usage row's value wraps rather than shortening at phone width", async 
     const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
     return { lines, hidden: element.scrollHeight - element.clientHeight };
   });
-  expect(shape.lines).toBeGreaterThan(1);
+  expect(shape.lines).toBe(1);
   expect(shape.hidden).toBeLessThanOrEqual(0);
   await context.close();
 });

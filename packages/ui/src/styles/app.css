@@ -3115,17 +3115,6 @@ button.thread-link:hover {
   padding: 14px 18px;
 }
 
-/* The default model's value is shown whole: it wraps, beside its line, rather than being cut. */
-.b-settings .settings-new-bots .b-open-value {
-  max-width: 50%;
-  text-align: right;
-}
-
-.b-settings .settings-new-bots .b-open-value > span {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
 .settings-account-main {
   display: flex;
   flex: 1;

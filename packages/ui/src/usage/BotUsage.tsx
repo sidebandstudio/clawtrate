@@ -15,13 +15,11 @@ import { Bars, PeriodChoice, useNow, useUsageReport } from "./parts.tsx";
 import {
   botUsageError,
   botUsageLoading,
-  budgetLine,
   budgetOf,
   CONTEXT_HINT,
   contextValue,
   costHint,
   costValue,
-  figureLine,
   full,
   moreTasks,
   refreshFailed,
@@ -31,6 +29,7 @@ import {
   USAGE_COUNTING,
   TOKEN_PARTS,
   TASKS_CAPPED,
+  usageRowLine,
 } from "./words.ts";
 import "./usage.css";
 
@@ -40,19 +39,19 @@ function UsageRow({ bot, onOpen, visible }: { bot: Bot; onOpen: () => void; visi
   const now = useNow();
   const own = budgetOf(state.usage, bot.id, now);
   const report = useUsageReport(bot.id, "week", false, visible, own?.count?.asOf ?? null);
-  const week =
-    report.status === "error" && !report.report
+  // One grey line (the product desk's design): the budget, else the week's use; the cost, the time
+  // and a read that failed again are on the Usage page.
+  const value =
+    usageRowLine(own, report.report?.figure ?? null) ??
+    (report.status === "error"
       ? "Couldn't load"
-      : report.report
-        ? `This week: ${figureLine(report.report.figure)}${report.status === "error" ? " · Couldn't read it again" : report.status === "loading" && report.waiting ? " · Waiting to read again" : ""}`
-        : report.status === "loading" && report.waiting
-          ? "Waiting…"
-          : "Loading…";
-  const value = own ? `Budget ${budgetLine(own.budget, own.count)} · ${week}` : week;
+      : report.status === "loading" && report.waiting
+        ? "Waiting…"
+        : "Loading…");
   return (
     <>
-      <h3 className="b-tabgroup">Usage</h3>
-      <dl className="facts">
+      {/* One row that carries the card's name: no label above it (rule 14). */}
+      <dl className="facts b-solo">
         <div>
           <button
             type="button"

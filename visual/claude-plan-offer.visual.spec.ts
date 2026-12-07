@@ -505,19 +505,27 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     expect(await sentOf(page, "useClaudeCode")).toEqual([]);
   });
 
-  test("F-644: a bot's Connect page moves that bot, with Undo and no Message (its conversation is beside it)", async ({
+  test("F-644: a bot's Connect page moves that bot: its first line, then a filled Message and Undo, and no grey sentence (the plan was checked)", async ({
     page,
   }) => {
     await PLACES[2]!.open(page, "plan");
     await offer(page).getByRole("button", { name: W.useFound, exact: true }).click();
     await expect(done(page).getByRole("status")).toHaveText(W.setToRun("Otto", "max"));
-    await expect(done(page)).toContainText(W.tryIt);
+    // The pane's card matches the one where nothing was checked: Message says how to try it.
+    await expect(done(page)).not.toContainText(W.tryIt);
+    await expect(done(page).locator("p.b-hint")).toHaveCount(0);
     expect(await sentOf(page, "useClaudeCode")).toEqual([
       expect.objectContaining({ botId: "otto" }),
     ]);
     expect(await sentOf(page, "createClaudeCodeBot")).toEqual([]);
-    await expect(done(page).getByRole("button", { name: W.message("Otto") })).toHaveCount(0);
-    await expect(done(page).getByRole("button", { name: W.undo })).toBeVisible();
+    await expect(done(page).locator(".b-actions").getByRole("button")).toHaveText([
+      W.message("Otto"),
+      W.undo,
+    ]);
+    await expect(done(page).locator('button[data-variant="primary"]')).toHaveText([
+      W.message("Otto"),
+    ]);
+    await picture(page, "plan-moved-local-dark-1440.png");
   });
 
   test("F-644: leaving a bot's Connect page and coming back draws Undo from the host's list alone", async ({
@@ -562,7 +570,11 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await PLACES[1]!.open(page, "plan");
     await chooseAndCreate(page);
     await done(page).getByRole("button", { name: W.undo }).click();
-    await expect(done(page).getByRole("status")).toHaveText(W.undoneMade("Viral"));
+    await expect(done(page)).toContainText(W.undoneMade("Viral"));
+    // Read out once: by one live region, the sheet's announcer, not again by the card.
+    await expect(
+      page.locator('[role="status"], [aria-live]').filter({ hasText: W.undoneMade("Viral") }),
+    ).toHaveCount(1);
     // Never "as before": a bot made here never ran any other way.
     await expect(done(page)).not.toContainText(W.undone("Viral", RESTORED));
     // Undo itself removes nothing: nothing of a delete was sent.
@@ -591,7 +603,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await PLACES[1]!.open(page, "viadefault");
     await chooseAndCreate(page);
     await done(page).getByRole("button", { name: W.undo }).click();
-    await expect(done(page).getByRole("status")).toHaveText(W.undoneMadeDefault("Viral"));
+    await expect(done(page)).toContainText(W.undoneMadeDefault("Viral"));
     await expect(done(page).getByRole("button", { name: W.connectAccount })).toHaveCount(0);
   });
 
@@ -954,7 +966,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await offer(page).getByRole("button", { name: W.useFound, exact: true }).focus();
     await page.keyboard.press("Enter");
     await expect(done(page).getByRole("status")).toHaveText(W.setToRun("Otto", "max"));
-    // Checked here, the pane's card has no Message (the conversation is beside it): Undo.
-    await expect(done(page).getByRole("button", { name: W.undo })).toBeFocused();
+    // The pane's card leads with Message, checked here or not.
+    await expect(done(page).getByRole("button", { name: W.message("Otto") })).toBeFocused();
   });
 });
