@@ -80,7 +80,15 @@ import {
   type CreatedBot,
   isCertainRefusal,
 } from "./accounts-engine.ts";
-import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY, type RunStepFacts } from "./bot-names.ts";
+import {
+  BotNames,
+  CLAIM_DELAY_MS,
+  MAX_NAME_CARDS,
+  NAME_RECORD_KEY,
+  nestedCalls,
+  type NestedCall,
+  type RunStepFacts,
+} from "./bot-names.ts";
 import {
   judgedRun,
   judgeNewBot,
@@ -2126,6 +2134,11 @@ export class ClawtrateClient {
    */
   private selfId: string | null = null;
   private rows = new Map<string, RawRecord>();
+  /**
+   * Each task's calls Code Mode cells made, from its last read of history (`nestedCalls`): what the
+   * rename reads of a run, and nothing else. At most `MAX_NAME_CARDS` tasks, the newest read.
+   */
+  private nestedCalls = new Map<string, NestedCall[]>();
   /** Which tasks wait for the person, across every bot (`waiting.ts`), for the rail. */
   private readonly waiting = new WaitingIndex();
   /** What history said of a marked failure of a task this client does not follow (#680). */
@@ -11248,10 +11261,17 @@ export class ClawtrateClient {
   private runFactsOf(
     sessionKey: string,
     runId: string,
-  ): { steps: RunStepFacts[] | null; steered: boolean; owner: boolean } {
+  ): {
+    steps: RunStepFacts[] | null;
+    steered: boolean;
+    owner: boolean;
+    workspaceRoot: string | null;
+    nested: NestedCall[];
+  } {
     const transcript = this.state.transcripts[sessionKey];
     const run = transcript?.runs.find((each) => each.id === runId);
-    if (!transcript || !run) return { steps: null, steered: false, owner: false };
+    if (!transcript || !run)
+      return { steps: null, steered: false, owner: false, workspaceRoot: null, nested: [] };
     const anchor = run.anchorItemId
       ? transcript.items.findIndex((item) => item.id === run.anchorItemId)
       : -1;
@@ -11274,10 +11294,13 @@ export class ClawtrateClient {
               toolName: step.toolName,
               args: step.argsText?.text ?? null,
               ok: step.status === "done",
+              id: step.toolCallId,
             }))
           : null,
       steered,
       owner,
+      workspaceRoot: transcript.workspaceRoot ?? null,
+      nested: (this.nestedCalls.get(sessionKey) ?? []).filter((each) => each.run === runId),
     };
   }
 
@@ -16221,6 +16244,10 @@ export class ClawtrateClient {
         this.state.transcripts[key]?.queueAliases ?? {},
       );
       const rawInFlightId = typeof inFlight?.runId === "string" ? inFlight.runId : null;
+      this.nestedCalls.delete(key);
+      this.nestedCalls.set(key, nestedCalls(messages));
+      if (this.nestedCalls.size > MAX_NAME_CARDS)
+        this.nestedCalls.delete(this.nestedCalls.keys().next().value!);
       const ctx = this.context(key);
       // History is built aside; only the steps the merge takes from it bring their raw payloads.
       const scratch = new RawTable();
