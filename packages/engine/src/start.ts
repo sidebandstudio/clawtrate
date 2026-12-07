@@ -10,6 +10,7 @@ import {
 import { openHomeRecord, prepareHome } from "./home.ts";
 import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
+import { createSituation, systemTimeZone, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
 import { Live } from "./turns/live.ts";
 import {
@@ -35,6 +36,8 @@ export interface StartEngineOptions {
   /** The environment an agent's program is started with: nothing else reaches it. */
   env: Readonly<Record<string, string>>;
   clock?: TurnClock;
+  /** The computer the engine runs on, which each bot is told; left out when unknown. */
+  computer?: Computer;
 }
 
 export interface Engine {
@@ -50,6 +53,9 @@ const SYSTEM_CLOCK: TurnClock = {
     const timer = setTimeout(fn, ms);
     timer.unref();
     return () => clearTimeout(timer);
+  },
+  get timeZone() {
+    return systemTimeZone();
   },
 };
 
@@ -123,7 +129,17 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
     const resolveBot = createBotResolver({ record, botsRoot, rules: ENGINE_RULES });
-    runner = createTurnRunner({ record, agents, resolveBot, live, clock, env: { ...env } });
+    const { computer } = options;
+    const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
+    runner = createTurnRunner({
+      record,
+      agents,
+      resolveBot,
+      live,
+      clock,
+      env: { ...env },
+      situation,
+    });
     worker = record.startWorker({
       handlers: { ...runner.handlers, ...botEffectHandlers(botsRoot) },
       now: clock.now,

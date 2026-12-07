@@ -3,11 +3,13 @@
 // Standard output carries one line, `{"port":…,"engineId":…}`, once it listens; the engine closes
 // when its standard input ends or it is asked to stop.
 import { createReadStream } from "node:fs";
+import { arch, hostname, release, type } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
 import { ClaudeAdapter, CodexAdapter, type AgentAdapter } from "@clawtrate/agents";
 import engine from "../package.json" with { type: "json" };
+import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
 
 /** The owner's secret is refused past this many bytes. */
@@ -84,6 +86,7 @@ export interface RunEngineOptions {
   env: Readonly<Record<string, string>>;
   stdin: Readable;
   stdout: Writable;
+  computer?: Computer;
 }
 
 export interface RunningEngine {
@@ -96,8 +99,8 @@ export interface RunningEngine {
 export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
-  const { agents, env, stdin } = options;
-  const engine = await startEngine({ home, ownerSecret, agents, env });
+  const { agents, env, stdin, computer } = options;
+  const engine = await startEngine({ home, ownerSecret, agents, env, ...(computer && { computer }) });
   const { port, engineId } = engine;
   options.stdout.write(`${JSON.stringify({ port, engineId })}\n`);
   const closed = new Promise<void>((resolve, reject) => {
@@ -114,6 +117,15 @@ export const ownEnvironment = (env: NodeJS.ProcessEnv): Record<string, string> =
   Object.fromEntries(
     Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );
+
+const SYSTEM_NAMES: Readonly<Record<string, string>> = { Darwin: "macOS", Windows_NT: "Windows" };
+
+/** This computer: its host name, operating system with its version, and processor architecture. */
+export function thisComputer(): Computer {
+  const kernel = `${type()} ${release()}`;
+  const name = SYSTEM_NAMES[type()];
+  return { host: hostname(), os: name === undefined ? kernel : `${name} (${kernel})`, arch: arch() };
+}
 
 async function main(): Promise<void> {
   const fail = (error: unknown): never => {
@@ -137,6 +149,7 @@ async function main(): Promise<void> {
     env: ownEnvironment(process.env),
     stdin: process.stdin,
     stdout: process.stdout,
+    computer: thisComputer(),
   }));
   const { closed } = await running.catch(fail);
   await closed.catch(fail);

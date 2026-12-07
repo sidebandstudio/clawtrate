@@ -124,7 +124,7 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
 
 /**
  * Answers how a ready bot runs, or undefined when the bot is not ready. Its instructions are the
- * bot's start-of-turn text followed by `rules`, the engine's own.
+ * text of its own files; `rules`, the engine's own, go with them.
  */
 export function createBotResolver(options: {
   record: EngineRecord;
@@ -148,7 +148,8 @@ export function createBotResolver(options: {
       ...(bot.model === null ? {} : { model: bot.model }),
       ...(bot.effort === null ? {} : { effort: bot.effort }),
       permissions: bot.permissions === "full" ? "full-access" : "ask",
-      instructions: rules === "" ? instructions : `${instructions}\n${rules}`,
+      instructions,
+      ...(rules === "" ? {} : { rules }),
     };
   };
 }

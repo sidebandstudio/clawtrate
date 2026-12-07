@@ -10,6 +10,7 @@ import type {
   TurnInput,
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
+import { withContext } from "../context.ts";
 import { OpenWork } from "../settle.ts";
 import type { ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
@@ -91,7 +92,7 @@ export class CodexSession implements AgentSession {
     try {
       const response = await this.#rpc.request<TurnStartResponse>("turn/start", {
         threadId: this.#threadId,
-        input: turnInput(input.text, input.files),
+        input: turnInput(withContext(input), input.files),
         cwd,
         ...permissionPolicy(permissionMode),
         approvalsReviewer: "user",

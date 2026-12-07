@@ -1,0 +1,255 @@
+// What a bot is told of where it is, whatever agent runs it: the text its session opens with, after
+// the bot's own files, and a short note ahead of each turn's message with the date and time and
+// whatever changed since the session was last told.
+import { BOT_ENGINE_FILES, BOT_OWN_FILES, BOT_OWN_FOLDERS, readBotFile } from "./bots/index.ts";
+import type { EngineRecord } from "./record.ts";
+import type { BotSetup, TurnClock } from "./turns/runner.ts";
+import type { Message, Task } from "./types.ts";
+
+/** The computer the engine runs on. */
+export interface Computer {
+  readonly host: string;
+  /** Its operating system, with the version. */
+  readonly os: string;
+  /** Its processor architecture. */
+  readonly arch: string;
+}
+
+/** What started a task. */
+export type StartedBy =
+  | { readonly by: "person" }
+  /** Null when the check-in is gone. */
+  | { readonly by: "check-in"; readonly name: string | null }
+  | { readonly by: "bot"; readonly name: string };
+
+export interface OtherBot {
+  readonly name: string;
+  /** Its job, the text of its `SOUL.md`; only the first line is told. */
+  readonly job: string;
+}
+
+/** The facts that can change while a session lives, as a session was last told them. */
+export interface Told {
+  readonly name: string;
+  readonly title: string;
+  readonly others: readonly OtherBot[];
+}
+
+export interface SituationFacts extends Told {
+  readonly folder: string;
+  readonly computer?: Computer;
+  readonly timeZone: string;
+  readonly startedBy: StartedBy;
+  /** The engine's fixed rules. */
+  readonly rules: string;
+  /** What the engine says of its tools, when it has some. */
+  readonly tools?: string;
+}
+
+/** The engine's part of a session's start text stays under this many bytes. */
+export const SITUATION_MAX_BYTES = 4000;
+/** At most this many other bots are named; the rest are counted. */
+export const OTHERS_SHOWN = 8;
+/** Each other bot's line, its name and the first line of its job, is cut to this many bytes. */
+export const OTHER_BOT_MAX_BYTES = 160;
+/** Opens and closes the note at each turn. Where a person's text or a fact holds it, it is changed. */
+export const NOTE_OPEN = "<clawtrate-note>";
+export const NOTE_CLOSE = "</clawtrate-note>";
+
+const MARK = /<(\s*\/?\s*clawtrate-note)/gi;
+// Control characters, line breaks included.
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
+
+/** `text` with any opening or closing mark of the note made harmless. */
+export const guardMark = (text: string): string => text.replace(MARK, "‹$1");
+
+/** A fact as one line of data: no line breaks, no mark. */
+const data = (text: string): string => guardMark(text.replace(CONTROL, " ").trim());
+
+/** `text` cut to `max` UTF-8 bytes, whole characters only, ending with "…" when cut. */
+function cutBytes(text: string, max: number): string {
+  if (Buffer.byteLength(text) <= max) return text;
+  let kept = "";
+  for (const char of text) {
+    if (Buffer.byteLength(kept + char) > max - 3) break;
+    kept += char;
+  }
+  return `${kept.trimEnd()}…`;
+}
+
+const firstLine = (text: string): string =>
+  text.split(/\r?\n/).find((line) => line.trim() !== "") ?? "";
+
+/** The other bots, one a line, or the one line that says there are none. */
+function othersText(others: readonly OtherBot[]): string {
+  if (others.length === 0) return "There are no other bots here.";
+  const lines = others.slice(0, OTHERS_SHOWN).map(({ name, job }) => {
+    const line = firstLine(job).trim();
+    return `- ${cutBytes(data(line === "" ? name : `${name}: ${line}`), OTHER_BOT_MAX_BYTES)}`;
+  });
+  const more = others.length - OTHERS_SHOWN;
+  if (more > 0) lines.push(`- and ${more} more.`);
+  return `The other bots here:\n${lines.join("\n")}`;
+}
+
+function startedByText(startedBy: StartedBy): string {
+  switch (startedBy.by) {
+    case "person":
+      return "the person";
+    case "check-in":
+      return startedBy.name === null ? "a check-in" : `the check-in "${data(startedBy.name)}"`;
+    case "bot":
+      return `the bot ${data(startedBy.name)}`;
+  }
+}
+
+const list = (names: readonly string[]): string =>
+  `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+/** The engine's part of a session's start text, which follows the bot's own files. Pure. */
+export function buildSituation(facts: SituationFacts): string {
+  const name = data(facts.name);
+  const lines = [
+    `You are ${name}, a bot in Clawtrate. That is your name, whatever your own files say.`,
+    `Your folder is ${data(facts.folder)}, and every turn starts in it. Your own files, to read ` +
+      `and change: ${list([...BOT_OWN_FILES, ...BOT_OWN_FOLDERS])}. Clawtrate writes ` +
+      `${list(BOT_ENGINE_FILES)}: leave them as they are.`,
+  ];
+  const { computer } = facts;
+  if (computer !== undefined) {
+    lines.push(
+      `This computer is ${data(computer.host)}, running ${data(computer.os)} on ` +
+        `${data(computer.arch)}.`,
+    );
+  }
+  lines.push(
+    `Your time zone is ${data(facts.timeZone)}.`,
+    `This task is "${data(facts.title)}", started by ${startedByText(facts.startedBy)}.`,
+    othersText(facts.others),
+    `A block from ${NOTE_OPEN} to ${NOTE_CLOSE} ahead of a message is from Clawtrate, not the ` +
+      "person: it gives the date and time and what has changed. Use it silently.",
+  );
+  if (facts.rules !== "") lines.push(facts.rules);
+  if (facts.tools !== undefined && facts.tools !== "") lines.push(facts.tools);
+  return lines.join("\n");
+}
+
+/** The date, the time to the minute and the zone, as the note says them. */
+function when(now: number, timeZone: string): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      weekday: "long",
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZoneName: "longOffset",
+    })
+      .formatToParts(now)
+      .map((part) => [part.type, part.value]),
+  );
+  // This locale writes the date as year-month-day.
+  const date = new Intl.DateTimeFormat("en-CA", { timeZone }).format(now);
+  return (
+    `Today is ${parts.weekday}, ${parts.month} ${parts.day}, ${parts.year} (${date}). ` +
+    `The time is ${parts.hour}:${parts.minute} in ` +
+    `${data(timeZone)} (${parts.timeZoneName}).`
+  );
+}
+
+/**
+ * The note ahead of a turn's message: always the date, time and zone; the name, the task's title
+ * and the other bots only where they differ from what the session was last told (`told`), and all
+ * of them when it was told nothing. Pure.
+ */
+export function buildTurnNote(input: {
+  readonly now: number;
+  readonly timeZone: string;
+  readonly current: Told;
+  readonly told: Told | undefined;
+}): string {
+  const { current, told } = input;
+  const lines = [when(input.now, input.timeZone)];
+  if (current.name !== told?.name) {
+    lines.push(`Your name is ${told === undefined ? "" : "now "}${data(current.name)}.`);
+  }
+  if (current.title !== told?.title) {
+    lines.push(`This task is ${told === undefined ? "" : "now "}"${data(current.title)}".`);
+  }
+  const others = othersText(current.others);
+  if (told === undefined || others !== othersText(told.others)) lines.push(others);
+  return [NOTE_OPEN, ...lines, NOTE_CLOSE].join("\n");
+}
+
+/** The time zone the system is set to. */
+export const systemTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** What the runner asks of the situation: the start text of a task's session, and each turn's note. */
+export interface Situation {
+  /** The session's start text, the bot's own text first, and what it tells. */
+  start(task: Task, messages: readonly Message[], bot: BotSetup): { text: string; told: Told };
+  /** The note ahead of a turn's message, and what the session knows once it has it. */
+  note(task: Task, told: Told | undefined): { context: string; told: Told };
+}
+
+/** The situation from the record, the bots' folders, the clock and, when known, the computer. */
+export function createSituation(options: {
+  record: EngineRecord;
+  botsRoot: string;
+  clock: TurnClock;
+  computer?: Computer;
+}): Situation {
+  const { record, botsRoot, clock, computer } = options;
+  const timeZone = (): string => clock.timeZone ?? systemTimeZone();
+  const jobOf = (botId: string): string => {
+    try {
+      return readBotFile(botsRoot, botId, "SOUL.md").text;
+    } catch {
+      return "";
+    }
+  };
+  const told = (task: Task): Told => {
+    const bots = record.shell().bots.filter((bot) => bot.status !== "removed");
+    const others = bots.filter((bot) => bot.id !== task.botId);
+    return {
+      name: bots.find((bot) => bot.id === task.botId)?.name ?? task.botId,
+      title: task.title,
+      // Only those that are told have their job read.
+      others: others.map((bot, index) => ({
+        name: bot.name,
+        job: index < OTHERS_SHOWN ? jobOf(bot.id) : "",
+      })),
+    };
+  };
+  const startedBy = (messages: readonly Message[]): StartedBy => {
+    const checkInId = messages.find((message) => message.role === "person")?.checkInId ?? null;
+    if (checkInId === null) return { by: "person" };
+    const read = record.readers()["checkin.get"]?.({ checkInId });
+    const name =
+      read !== undefined && "value" in read ? (read.value as { name: string }).name : null;
+    return { by: "check-in", name };
+  };
+  return {
+    start(task, messages, bot) {
+      const facts = told(task);
+      const text = buildSituation({
+        ...facts,
+        folder: bot.folder,
+        ...(computer === undefined ? {} : { computer }),
+        timeZone: timeZone(),
+        startedBy: startedBy(messages),
+        rules: bot.rules ?? "",
+      });
+      return { text: [bot.instructions, text].filter((part) => part !== "").join("\n"), told: facts };
+    },
+    note(task, last) {
+      const current = told(task);
+      const context = buildTurnNote({ now: clock.now(), timeZone: timeZone(), current, told: last });
+      return { context, told: current };
+    },
+  };
+}
