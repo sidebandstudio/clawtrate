@@ -168,8 +168,9 @@ describe("F-690: Get help's check", () => {
 
   it("F-690: one fixed sentence: has something, has nothing, or not known", () => {
     const none = { connected: 0, away: 0 };
+    const one = { connected: 1, away: 0 };
     const unset = { configured: false, available: false, error: null };
-    const yes = desktopCheck({ nodes: { connected: 1, away: 0 }, own: null });
+    const yes = desktopCheck({ nodes: one, own: unset });
     expect([yes.outcome, yes.line]).toEqual([
       "ok",
       "Your gateway has something that can see and control a computer's screen.",
@@ -187,20 +188,23 @@ describe("F-690: Get help's check", () => {
       /paired with your gateway, but isn't connected now/,
     );
     // The gateway's own desktop is set up but couldn't start: its words, scrubbed, go behind the "i".
+    // OpenClaw checks the gateway's own provider first and never tries a machine while one is set up.
     const broken = desktopCheck({
-      nodes: none,
+      nodes: one,
       own: { configured: true, available: false, error: REFUSED },
     });
     expect(broken.outcome).toBe("problem");
     expect(broken.words).toMatch(/the Gateway desktop provider is unavailable$/);
     const notKnown =
       "Clawtrate couldn't tell whether your gateway can see and control a computer's screen.";
-    // Set up but not running, with no reason: only the bot's next use would tell.
+    // Set up but not running, with no reason: only the bot's next use would tell, even with a machine.
     const idle = desktopCheck({
-      nodes: none,
+      nodes: one,
       own: { configured: true, available: false, error: null },
     });
     expect([idle.outcome, idle.line]).toEqual(["unknown", notKnown]);
+    // Without computer.status, a connected machine can't say yes: the gateway may have its own set up.
+    expect(outcome({ nodes: one, own: null })).toBe("unknown");
     expect(outcome({ nodes: null, own: unset })).toBe("unknown");
     expect(outcome({ nodes: none, own: null })).toBe("unknown");
   });

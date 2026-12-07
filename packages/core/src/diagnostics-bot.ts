@@ -519,8 +519,6 @@ export function desktopCheck(facts: DesktopFacts, secrets: readonly string[] = [
   const steps = "The Computer tab says how to turn it on.";
   const own = facts.own;
   if (own?.available) return said("ok", yes, "The gateway's own desktop is set up and running.");
-  if ((facts.nodes?.connected ?? 0) > 0)
-    return said("ok", yes, "A machine connected to your gateway offers screen control.");
   if (own?.configured && own.error)
     return said(
       "problem",
@@ -540,6 +538,8 @@ export function desktopCheck(facts: DesktopFacts, secrets: readonly string[] = [
       unknown,
       "The gateway didn't answer one of the two reads that would tell.",
     );
+  if (facts.nodes.connected > 0)
+    return said("ok", yes, "A machine connected to your gateway offers screen control.");
   return said(
     "problem",
     no,
