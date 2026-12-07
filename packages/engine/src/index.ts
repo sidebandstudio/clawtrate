@@ -34,6 +34,7 @@ export {
   decodeClientFrame,
   ENGINE_PROTOCOL,
   MalformedFrameError,
+  MAX_ANSWER_BYTES,
   MAX_CLIENT_FRAME_BYTES,
   type ClientFrame,
   type RefusedReason,
@@ -41,7 +42,9 @@ export {
   type ServerFrame,
   type StreamName,
 } from "./wire/protocol.ts";
-export { COMMAND_SCOPES, FOLLOW_SCOPE } from "./wire/scopes.ts";
+export { COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
+export { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/commands.ts";
+export { DEFAULT_PAGE, EXCERPT_CHARS, MAX_PAGE, PREVIEW_MAX_CHARS } from "./tasks/state.ts";
 export {
   createTurnRunner,
   FRESH_CONVERSATION_LINE,

@@ -15,7 +15,7 @@ type Row = Record<string, unknown>;
 const orNull = <T>(value: unknown, as: (value: unknown) => T): T | null =>
   value === null || value === undefined ? null : as(value);
 
-const toTurn = (row: Row): Turn => ({
+export const toTurn = (row: Row): Turn => ({
   id: String(row.id),
   taskId: String(row.task_id),
   messageId: String(row.message_id),
@@ -30,7 +30,7 @@ const toTurn = (row: Row): Turn => ({
   resetsAt: orNull(row.resets_at, Number),
 });
 
-const toItem = (row: Row): WorkItem => ({
+export const toItem = (row: Row): WorkItem => ({
   id: String(row.id),
   turnId: String(row.turn_id),
   taskId: String(row.task_id),
@@ -41,7 +41,7 @@ const toItem = (row: Row): WorkItem => ({
   ordinal: Number(row.ordinal),
 });
 
-const toRequest = (row: Row): AgentRequest => ({
+export const toRequest = (row: Row): AgentRequest => ({
   id: String(row.id),
   turnId: String(row.turn_id),
   taskId: String(row.task_id),
@@ -64,7 +64,7 @@ export const requestsOf = (db: DatabaseSync, taskId: string): AgentRequest[] =>
 
 type TurnView = Pick<
   StateView,
-  "turn" | "runningTurn" | "turnOfMessage" | "request" | "unfinishedTurns"
+  "turn" | "runningTurn" | "activeTurns" | "turnOfMessage" | "request" | "unfinishedTurns"
 >;
 
 export function turnView(db: DatabaseSync): TurnView {
@@ -76,6 +76,13 @@ export function turnView(db: DatabaseSync): TurnView {
     turn: (id) => turn("SELECT * FROM turns WHERE id = ?", id),
     runningTurn: (taskId) =>
       turn("SELECT * FROM turns WHERE task_id = ? AND status = 'running' LIMIT 1", taskId),
+    activeTurns: (taskId) =>
+      db
+        .prepare(
+          "SELECT * FROM turns WHERE task_id = ? AND status IN ('queued', 'running') ORDER BY rowid",
+        )
+        .all(taskId)
+        .map(toTurn),
     turnOfMessage: (messageId) => turn("SELECT * FROM turns WHERE message_id = ?", messageId),
     request(turnId, id) {
       const row = db.prepare("SELECT * FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id);

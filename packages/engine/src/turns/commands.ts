@@ -1,3 +1,4 @@
+import { titleEvents } from "../tasks/commands.ts";
 import type {
   AgentRequest,
   Command,
@@ -35,14 +36,15 @@ function queueTurn(taskId: string, messageId: string, newId: () => string): Deci
   };
 }
 
-/** A person's message to the task, and the turn it starts, in one event. */
+/** A person's message to the task and the turn it starts, in one event; the task's name if it has none. */
 function sendToTask(state: StateView, taskId: string, body: string, newId: () => string): Decided {
   const messageId = newId();
   const ordinal = nextOrdinal(state, taskId);
   const { effects, events } = queueTurn(taskId, messageId, newId);
   const startsTurn = events[0]?.payload.turnId;
   const sent = { messageId, role: "person", text: body, ordinal, startsTurn };
-  return { events: [{ kind: "message.sent", taskId, payload: sent }], effects };
+  const named = titleEvents(state.task(taskId), body);
+  return { events: [{ kind: "message.sent", taskId, payload: sent }, ...named], effects };
 }
 
 /** The answer to a question whose turn has ended, sent as a new message: questions never expire. */

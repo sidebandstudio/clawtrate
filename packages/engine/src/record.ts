@@ -4,7 +4,9 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction } from "./schema.ts";
-import { listTasks, PROJECTORS, stateView } from "./state.ts";
+import { READERS } from "./reads.ts";
+import { PROJECTORS, stateView } from "./state.ts";
+import { shellTasks } from "./tasks/state.ts";
 import type {
   Command,
   CommitResult,
@@ -12,7 +14,9 @@ import type {
   FollowCursor,
   FollowResult,
   NewEvent,
+  Payload,
   Projector,
+  Reader,
   Receipt,
   Shell,
   Snapshot,
@@ -80,16 +84,24 @@ export class EngineRecord {
     return log.eventsAfter(this.#db, sequence, options);
   }
 
-  snapshot(taskId: string): Snapshot {
-    return transaction(this.#db, () => log.snapshot(this.#db, taskId), "DEFERRED");
+  /** The task whole, or with only its newest `limit` messages. */
+  snapshot(taskId: string, limit?: number): Snapshot {
+    return transaction(this.#db, () => log.snapshot(this.#db, taskId, limit), "DEFERRED");
   }
 
   shell(): Shell {
     return transaction(
       this.#db,
-      () => ({ sequence: log.headSequence(this.#db), tasks: listTasks(this.#db) }),
+      () => ({ sequence: log.headSequence(this.#db), tasks: shellTasks(this.#db) }),
       "DEFERRED",
     );
+  }
+
+  /** Answers a read kind; undefined when there is no such kind. */
+  read(kind: string, payload: Payload): ReturnType<Reader> | undefined {
+    const reader = Object.hasOwn(READERS, kind) ? READERS[kind] : undefined;
+    if (reader === undefined) return undefined;
+    return transaction(this.#db, () => reader(this.#db, payload), "DEFERRED");
   }
 
   follow(cursor: FollowCursor): FollowResult {

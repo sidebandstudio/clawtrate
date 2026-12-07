@@ -5,17 +5,18 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import engine from "../package.json" with { type: "json" };
 import type { EngineRecord } from "./record.ts";
 import type { Live } from "./turns/live.ts";
-import type { FollowResult } from "./types.ts";
+import type { FollowResult, StoredEvent } from "./types.ts";
 import {
   decodeClientFrame,
   ENGINE_PROTOCOL,
+  MAX_ANSWER_BYTES,
   MAX_CLIENT_FRAME_BYTES,
   type ClientFrame,
   type RefusedReason,
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
-import { commandScope, credentialScopes, FOLLOW_SCOPE } from "./wire/scopes.ts";
+import { commandScope, credentialScopes, FOLLOW_SCOPE, readScope } from "./wire/scopes.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
 /**
@@ -211,6 +212,25 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  const read = (scopes: readonly Scope[], frame: ClientFrame & { t: "read" }): string => {
+    const { id, kind, payload } = frame;
+    const refused = (reason: string) => JSON.stringify({ t: "answer", id, ok: false, reason });
+    const needs = readScope(kind);
+    if (needs === undefined) return refused("unknown read");
+    if (!scopes.includes(needs)) return refused("not allowed");
+    let text: string;
+    try {
+      const answer = record.read(kind, payload);
+      if (answer === undefined) return refused("unknown read");
+      if ("refused" in answer) return refused(answer.refused);
+      text = JSON.stringify({ t: "answer", id, ok: true, value: answer.value });
+    } catch (error) {
+      lastError = error;
+      return refused("failed");
+    }
+    return Buffer.byteLength(text) > MAX_ANSWER_BYTES ? refused("too large") : text;
+  };
+
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
@@ -228,8 +248,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // A client that holds nothing of the task gets it whole.
     const result: FollowResult =
       frame.after === undefined
-        ? { mode: "snapshot", snapshot: record.snapshot(taskId) }
-        : record.follow({ taskId, after: frame.after });
+        ? { mode: "snapshot", snapshot: record.snapshot(taskId, frame.limit) }
+        : record.follow({
+            taskId,
+            after: frame.after,
+            ...(frame.limit === undefined ? {} : { limit: frame.limit }),
+          });
     if (result.mode === "events") {
       const { events } = result;
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
@@ -283,6 +307,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return refuse(connection, "malformed");
       case "command":
         return send(connection, command(scopes, frame));
+      case "read":
+        return sendText(connection, read(scopes, frame));
       case "follow":
         if (!scopes.includes(FOLLOW_SCOPE)) return refuse(connection, "credential");
         return follow(connection, frame);
@@ -375,8 +401,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const address = http.address();
   if (address === null || typeof address === "string") throw new Error("The server has no port.");
 
+  /** A bot's whole message or an open request, in a task no socket follows, leaves it unread. */
+  const markUnread = (event: StoredEvent): void => {
+    const { taskId } = event;
+    const arrived =
+      (event.kind === "bot.message" && event.payload.status === "whole") ||
+      (event.kind === "request.changed" && event.payload.status === "open");
+    if (!arrived || taskId === null) return;
+    if ([...connections].some((connection) => connection.tasks.has(taskId))) return;
+    try {
+      record.commit({
+        id: `${REPORT_ID_PREFIX}unread:${event.eventId}`,
+        kind: "task.mark",
+        payload: { taskId, unread: true },
+        at: clock.now(),
+      });
+    } catch (error) {
+      lastError = error;
+    }
+  };
+
   const unsubscribe = record.subscribe((event) => {
     queueShell();
+    markUnread(event);
     if (event.taskId === null) return;
     let text: string | undefined;
     for (const connection of connections) {
