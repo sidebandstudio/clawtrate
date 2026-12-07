@@ -69,3 +69,6 @@ export {
   createBotResolver,
   type DirectRequest,
 } from "./bots/work.ts";
+export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
+export { HomeInUseError, LOCK_FILE, LOCK_HEARTBEAT_MS, LOCK_STALE_MS } from "./home.ts";
+export { ENGINE_RULES } from "./rules.ts";
