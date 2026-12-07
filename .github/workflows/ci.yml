@@ -85,6 +85,7 @@ jobs:
             apps/desktop/src/preload/**
             apps/desktop/src/setup/**
             apps/desktop/src/host/runtime.ts
+            apps/desktop/src/host/engine-runtime.ts
             apps/desktop/src/web-host/setup-look.ts
             apps/desktop/packaging/**
             apps/desktop/resources/**
@@ -243,6 +244,9 @@ jobs:
       # This runner's list; the last one also runs every spec file that no list names.
       - run: node e2e/shards.ts ${{ matrix.shard }} | tee "$RUNNER_TEMP/e2e-shard.txt"
       - run: xvfb-run --auto-servernum pnpm e2e --test-list "$RUNNER_TEMP/e2e-shard.txt"
+      # The specs on the engine, which the web host runs itself: no gateway.
+      - if: matrix.shard == 1 && !cancelled()
+        run: pnpm e2e:engine
       # What a failed check saw: traces and error contexts, kept for a few days.
       - if: failure()
         uses: actions/upload-artifact@v7

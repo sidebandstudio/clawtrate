@@ -1,0 +1,42 @@
+// What a spec needs made before its page opens, made by the engine itself: a viewer of the web host,
+// whose engine client is the owner, sends the command a screen sends.
+
+import type { BridgeServerMessage, ClawtrateState } from "../packages/core/src/index.ts";
+
+/** One command over the bridge of the host at `url` (its startup link), with the host's state. */
+function command<T>(url: string, make: (state: ClawtrateState) => object): Promise<T> {
+  const { host, search } = new URL(url);
+  const socket = new WebSocket(`ws://${host}/bridge${search}`);
+  let sent = false;
+  return new Promise<T>((resolve, reject) => {
+    socket.onmessage = ({ data }) => {
+      const message = JSON.parse(String(data)) as BridgeServerMessage;
+      // Sent once the host's client is on its engine, which a host just started may not be yet.
+      if (message.type !== "result") {
+        if (sent || message.state.connection.status !== "connected") return;
+        sent = true;
+        socket.send(JSON.stringify({ type: "command", id: "seed", command: make(message.state) }));
+      } else if (message.id === "seed") {
+        if (message.ok) resolve(message.value as T);
+        else reject(new Error(message.error));
+      }
+    };
+    socket.onerror = () => reject(new Error("the host's bridge refused the socket"));
+  }).finally(() => socket.close());
+}
+
+/** A bot named `name`, made as New bot makes one. */
+export async function seedBot(url: string, name: string): Promise<string> {
+  const { botId } = await command<{ botId: string }>(url, ({ connection }) => ({
+    type: "createBot",
+    name,
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: "gpt-5",
+    effort: null,
+    job: "Looks after the garden.",
+    stamp: { gatewayId: connection.gatewayId, target: connection.target },
+  }));
+  return botId;
+}
