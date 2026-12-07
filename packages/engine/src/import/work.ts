@@ -110,6 +110,10 @@ const add = (counts: Counts, code: string, by = 1): void => {
   if (by !== 0) counts[code] = (counts[code] ?? 0) + by;
 };
 
+/** `too-large` as `TooLarge`, to end a reason code. */
+const upper = (word: string): string =>
+  word.replace(/(^|-)(.)/g, (_, _dash: string, letter: string) => letter.toUpperCase());
+
 const cut = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
@@ -362,7 +366,7 @@ export function importEffectHandlers(options: {
         if (bot.picture === undefined) return null;
         if (bot.picture.kind !== "file") return (add(left, "pictureAddress"), null);
         const read = await readSource(bot.picture.path, PICTURE_MAX_BYTES);
-        if (typeof read === "string") return (add(left, `picture-${read}`), null);
+        if (typeof read === "string") return (add(left, `picture${upper(read)}`), null);
         try {
           checkPicture({ bytes: read });
         } catch {
@@ -541,7 +545,8 @@ export function importEffectHandlers(options: {
           if (botId === undefined) return add(result.left, "botsRefused");
         }
         const row = await settled(botId);
-        if (row?.status !== "ready") return add(result.left, `bots-${row?.status ?? "missing"}`);
+        if (row?.status !== "ready")
+          return add(result.left, `bot${upper(row?.status ?? "missing")}`);
         result.botId = botId;
         await copyFiles(bot, botId, result);
         await copySkills(bot, botId, result);
