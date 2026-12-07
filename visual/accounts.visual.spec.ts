@@ -378,6 +378,9 @@ const SCENES: Scene[] = [
     name: "signin-label-clash",
     query: `${ADMIN}&signin=connected`,
     ready: signIn("OpenAI", "Use a device code", async (page) => {
+      // The step moves focus to its card a frame after it opens; typed into before that, Label
+      // loses its focus again (#1953).
+      await expect(page.getByTestId("connect-done").locator(".b-connect-head")).toBeFocused();
       await page.getByRole("textbox", { name: "Label" }).fill("work");
       await expect(
         page.getByText("Another OpenAI account is called Work. Choose a different label."),
