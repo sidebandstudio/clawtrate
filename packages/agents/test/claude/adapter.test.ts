@@ -278,7 +278,11 @@ describe("the Claude Code adapter, against recordings", () => {
   it("reports no limits from an event that names no window", async () => {
     const played = play("simple/claude_transcript.ndjson");
     const watched = await open(played);
-    await watched.session.startTurn({ turnId: "t1", text: prompts(played.recording)[0]!, files: [] });
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
     await watched.closed();
     played.player.finish();
     expect(of(watched.events, "limits")).toEqual([]);

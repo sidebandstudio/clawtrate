@@ -39,7 +39,9 @@ export function codexLimits(limits: RateLimitSnapshot): AgentLimits {
     windows.push({
       id,
       usedPercent: window.usedPercent,
-      ...(window.resetsAt == null ? {} : { resetsAt: new Date(window.resetsAt * 1000).toISOString() }),
+      ...(window.resetsAt == null
+        ? {}
+        : { resetsAt: new Date(window.resetsAt * 1000).toISOString() }),
       ...(window.windowDurationMins == null ? {} : { windowMinutes: window.windowDurationMins }),
     });
   }
