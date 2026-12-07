@@ -5,9 +5,10 @@
 // set the bot's model to an Anthropic one. The answers below are what a development gateway of
 // each version sent, up to the paste step; past it, they follow the source
 // (`setup-inference-credentials-*.mjs`, `setup-model-selection-*.mjs`).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { AccountsEngine } from "../src/accounts-engine.ts";
+import { HELP_READ_MS } from "../src/diagnostics.ts";
 import {
   initialAccountsState,
   setupTokenMethods,
@@ -17,7 +18,7 @@ import {
   type SignInState,
 } from "../src/accounts.ts";
 import { accountsClient, AccountsGateway } from "./accounts-fake.ts";
-import { until } from "./fake-gateway.ts";
+import { deferred, sleep, until } from "./fake-gateway.ts";
 
 type Json = Record<string, unknown>;
 
@@ -738,6 +739,50 @@ describe("a Claude plan's setup token (#932)", () => {
     await client.answerSignIn(TOKEN);
     await until(() => accounts().signIn?.result != null);
     expect(accounts().signIn?.stage).toBe("failed");
+    expect(anthropic).toEqual([]);
+    client.stop();
+  });
+
+  it("#1738: a repair reconnect with a setup sign-in in progress sends no wizard.cancel or account reads; the next ordinary reconnect ends it and removes its saved token", async () => {
+    const { fake, anthropic } = setupGateway();
+    const { client, accounts } = await accountsClient({ setupTokenSignIn: true, gateway: fake });
+    const gateway = fake.gateway;
+    await client.startSignIn(SETUP_TOKEN_METHOD, null);
+    const id = accounts().signIn!.id;
+    // As if the token was taken and saved just before the repair reconnected.
+    anthropic.push({ id: SAVED, status: "static" });
+    const hang = deferred<unknown>();
+    const identity = gateway.handlers["gateway.identity.get"]!;
+    gateway.handlers["gateway.identity.get"] = () => hang.promise;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const first = client.checkHelp();
+      await vi.advanceTimersByTimeAsync(HELP_READ_MS);
+      await first;
+    } finally {
+      vi.useRealTimers();
+    }
+    gateway.handlers["gateway.identity.get"] = identity;
+    const before = gateway.requests.length;
+    await client.repairHelp();
+    expect(client.state.help).toMatchObject({ repair: "restored" });
+    await until(() => gateway.requests.slice(before).some((each) => each.method === "cron.status"));
+    await sleep(200);
+    const sent = gateway.requests.slice(before).map((each) => each.method);
+    for (const method of ["wizard.cancel", "models.authStatus", "models.list", "models.authLogout"])
+      expect(sent, method).not.toContain(method);
+    expect(accounts().signIn).toMatchObject({ id, stage: "ended", result: null });
+    expect(anthropic.map((profile) => profile.id)).toEqual([SAVED]);
+    // The next ordinary reconnect cancels the setup session and cleans up its saved token.
+    const was = client.state.connection.connectedAt;
+    gateway.dropAll();
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.connectedAt !== was,
+    );
+    await until(() => accounts().signIn?.result !== null);
+    expect(gateway.calls("wizard.cancel")).toContainEqual({ sessionId: id });
     expect(anthropic).toEqual([]);
     client.stop();
   });

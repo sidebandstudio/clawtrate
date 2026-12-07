@@ -16,7 +16,7 @@ import {
 } from "../src/diagnostics.ts";
 import { initialSetupState, type SetupLook, type SetupState } from "../src/setup.ts";
 import { initialState, type ConnectionState } from "../src/types.ts";
-import { accountsClient } from "./accounts-fake.ts";
+import { accountsClient, CHOICES } from "./accounts-fake.ts";
 import { openTask } from "./client-harness.ts";
 import { deferred, sleep, until } from "./fake-gateway.ts";
 
@@ -552,6 +552,53 @@ describe("F-653: through the client", () => {
     );
     await until(() => gateway.requests.slice(after).some((each) => each.method === "models.list"));
     await until(() => keepGuides.mock.calls.length > 0);
+    client.stop();
+  });
+
+  it("#1738: a repair reconnect with a sign-in in progress ends it locally without confirming it; the next ordinary reconnect confirms it", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    const gateway = fake.gateway;
+    await client.startSignIn(CHOICES.device, null);
+    expect(accounts().signIn).toMatchObject({ stage: "waiting", result: null });
+    // Open, but the check's read gets no answer: the repair opens the same route again.
+    const hang = deferred<unknown>();
+    const identity = gateway.handlers["gateway.identity.get"]!;
+    gateway.handlers["gateway.identity.get"] = () => hang.promise;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const first = client.checkHelp();
+    await vi.advanceTimersByTimeAsync(HELP_READ_MS);
+    await first;
+    vi.useRealTimers();
+    gateway.handlers["gateway.identity.get"] = identity;
+    const before = gateway.requests.length;
+    const connects = gateway.connects.length;
+    await client.repairHelp();
+    expect(gateway.connects.length).toBe(connects + 1);
+    expect(client.state.help).toMatchObject({ repair: "restored" });
+    await until(() => gateway.requests.slice(before).some((each) => each.method === "cron.status"));
+    await sleep(200);
+    const sent = gateway.requests.slice(before).map((each) => each.method);
+    for (const method of ["models.authStatus", "models.list", "wizard.cancel"])
+      expect(sent, method).not.toContain(method);
+    expect(accounts().signIn).toMatchObject({ stage: "ended", result: null });
+    // The next ordinary reconnect confirms the ended sign-in.
+    fake.shared.push({ id: "acme:travel", provider: "acme", type: "oauth" });
+    const after = gateway.requests.length;
+    const was = client.state.connection.connectedAt;
+    gateway.dropAll();
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.connectedAt !== was,
+    );
+    await until(() => accounts().signIn?.result !== null);
+    expect(accounts().signIn).toMatchObject({
+      stage: "ended",
+      result: { added: ["acme:travel"], landed: "shared", readFailed: false },
+    });
+    const ordinary = gateway.requests.slice(after).map((each) => each.method);
+    expect(ordinary).toContain("models.authStatus");
+    expect(ordinary).toContain("models.list");
     client.stop();
   });
 
