@@ -101,10 +101,15 @@ export function gatewayRowName(connection: {
  * has none yet, and a line saying so would read as an error. "about" marks a
  * count the gateway says is from before the latest run.
  */
-export function contextWords(
+export function contextValue(
   context: { used: number; window: number; fresh: boolean } | undefined,
 ): string | null {
   if (!context) return null;
   const n = (value: number) => value.toLocaleString(undefined);
-  return `Context: ${context.fresh ? "" : "about "}${n(context.used)} of ${n(context.window)} tokens`;
+  return `${context.fresh ? "" : "about "}${n(context.used)} of ${n(context.window)} tokens`;
+}
+
+export function contextWords(context: Parameters<typeof contextValue>[0]): string | null {
+  const value = contextValue(context);
+  return value === null ? null : `Context: ${value}`;
 }

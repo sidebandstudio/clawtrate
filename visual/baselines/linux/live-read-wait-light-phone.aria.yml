@@ -63,9 +63,7 @@
       - code: du
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
-    - paragraph:
-      - text: Otto is waiting for an approval or an answer. This device can't see it on a read-only connection.
-      - button "Request access"
+    - paragraph: Otto is waiting for an approval or an answer. This device can't see it on a read-only connection.
     - 'group "Otto, thinking: Waiting for an answer."': Waiting for an answer
     - status
   - region "Access":

@@ -459,7 +459,13 @@ test("F-237: usage by bot and source agrees with the gateway for the selected pe
   );
   expect(parts.reduce((sum, each) => sum + each, 0)).toBe((await gatewayTotal(null, "week")).total);
   // The development gateway reports no provider's limits, and says when.
-  await expect(settings.getByTestId("limits-none")).toHaveText(/^No limits reported, as of /);
+  await expect(settings.getByTestId("limits-none")).toHaveAccessibleName(
+    /^No limits reported, as of /,
+  );
+  // And the time is drawn in the row, not only said.
+  await expect(settings.getByTestId("limits-none").locator(".c-limit-figures")).toHaveText(
+    /^as of /,
+  );
   await shot(page, "settings-usage");
   await page.keyboard.press("Escape");
 });

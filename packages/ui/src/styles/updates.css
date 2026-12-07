@@ -145,3 +145,11 @@
     flex-basis: 100%;
   }
 }
+/* A failed check's small triangle, before its sentence: no tint and no amber. */
+.update-failed-mark {
+  width: 12px;
+  height: 12px;
+  margin-inline-end: 6px;
+  vertical-align: -1px;
+  color: var(--text-muted);
+}

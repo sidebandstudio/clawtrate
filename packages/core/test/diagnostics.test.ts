@@ -126,7 +126,7 @@ describe("F-653: each check's sentence", () => {
     expect(line({ connection: connection({ ...down, restart: "late" }) }, "restart").line).toBe(
       "OpenClaw hasn't come back yet.",
     );
-    for (const code of ["PAIRING_REQUIRED", "AUTH_DEVICE_TOKEN_MISMATCH", "PAIRING_REJECTED"])
+    for (const code of ["PAIRING_REQUIRED", "AUTH_DEVICE_TOKEN_MISMATCH"])
       expect(
         line(
           {

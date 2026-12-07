@@ -5,7 +5,8 @@
 // Opened from a bot's failure (step 2, F-654), it adds that bot's account, sign-in, model, last
 // attempt and routine, each with the app's own repair opened for the person: Change model, Change
 // account, Connect an account (the gateway's own sign-in), or reading the accounts again. Its
-// AI prompt (#1756, F-677) shows exactly what it would copy, then copies it.
+// AI prompt (#1756, F-677) shows exactly what it would copy, then copies it. The recent failed
+// attempts to connect (F-688) are one step away, with their codes.
 
 import type { HelpCheck, HelpFix, HelpState, HelpSubject } from "@clawtrate/core";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -13,6 +14,8 @@ import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { copyText, selectContents } from "./clipboard.ts";
 import {
+  ATTEMPT_WORDS,
+  attemptDetails,
   helpPrompt,
   OUTCOME_WORDS,
   REPAIR_WORDS,
@@ -20,7 +23,8 @@ import {
   type HelpPromptFacts,
 } from "./help-prompt.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
-import { CloseIcon } from "./icons.tsx";
+import { stampTime } from "./format.ts";
+import { ChevronIcon, CloseIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 
 /** Opens Get help, about a bot's failure when given one; null outside the app (a page that can't). */
@@ -119,6 +123,9 @@ function CheckRow({
       )}
       <InfoCard id={`${id}-why`} block>
         <p>{check.reason}</p>
+        {check.causes && (
+          <p className="help-causes">Possible causes, not confirmed: {check.causes}</p>
+        )}
         <p className="help-source">From: {check.source}</p>
         {check.words !== null && (
           <p className="help-words" data-testid={`${id}-words`}>
@@ -241,7 +248,7 @@ export function HelpSheet({
       </header>
       <div className="b-body">
         <p className="help-lead">
-          {botId === null
+          {botId === null || help?.subject?.desktop
             ? "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
             : "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else."}
         </p>
@@ -255,6 +262,23 @@ export function HelpSheet({
               />
             ))}
           </ul>
+        )}
+        {help && help.attempts.length > 0 && (
+          <details className="b-disclosure help-attempts" data-testid="help-attempts">
+            <summary>
+              <ChevronIcon />
+              Recent attempts to connect
+            </summary>
+            <ol className="b-disclosure-body help-attempt-list">
+              {help.attempts.map((each, index) => (
+                <li key={index} className="help-attempt">
+                  <span className="help-attempt-kind">{ATTEMPT_WORDS[each.kind]}</span>
+                  <time dateTime={new Date(each.at).toISOString()}>{stampTime(each.at)}</time>
+                  <span className="help-attempt-details">{attemptDetails(each)}</span>
+                </li>
+              ))}
+            </ol>
+          </details>
         )}
         <p className="help-status" role="status" aria-live="polite" data-testid="help-status">
           {said}

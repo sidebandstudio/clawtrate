@@ -816,6 +816,7 @@ async function checkProfileEffort(available: boolean) {
         provider: "demo",
         id: "one",
         available,
+        ...(available ? { name: "Demo One" } : {}),
         thinkingLevels: [{ id: "low" }, { id: "high" }, "high"],
       },
       { provider: "demo", id: "two", thinkingLevels: ["medium"] },
@@ -862,6 +863,7 @@ async function checkProfileEffort(available: boolean) {
     const hosts = (id: string) =>
       view!.root.findAll((n) => typeof n.type === "string" && n.props.testID === id);
     const change = () => hosts("profile-change-effort");
+    const modelName = () => hosts("profile-model-value")[0]?.props.children;
     const choices = () => hosts("profile-effort-choice");
     const press = async (n: ReactTestInstance) =>
       act(async () => n.props.onPress({ nativeEvent: {} }));
@@ -897,6 +899,7 @@ async function checkProfileEffort(available: boolean) {
     await press(change()[0]!);
     const before = await client.readProfileSettings(botId, stamp);
     expect(before.model.text).toBe(boundModel);
+    expect(modelName()).toBe(available ? "Demo One" : "one");
     expect(before.effort.text).toBe("low");
     const reads = gateway.calls("config.get").length;
     // An acknowledged write alone doesn't establish the displayed value.
@@ -984,3 +987,132 @@ async function checkProfileEffort(available: boolean) {
     client.stop();
   }
 }
+
+it.each([true, false])(
+  "F-043: an effort save keeps its outcome while the profile reads its settings again, saved=%s",
+  async (saved) => {
+    const { gateway, client, open } = fixture(true);
+    const entry = { model: "demo/one", thinkingDefault: "low" };
+    const write = deferred<void>();
+    const reading = deferred<void>();
+    let hold = false;
+    gateway.handlers["config.get"] = async () => {
+      const answer = { hash: "revision", config: { agents: { entries: { pip: { ...entry } } } } };
+      if (hold) {
+        hold = false;
+        await reading.promise;
+      }
+      return answer;
+    };
+    gateway.handlers["config.patch"] = async (params) => {
+      await write.promise;
+      if (!saved) throw new GatewayError({ code: "INVALID_REQUEST", message: "Config refused." });
+      Object.assign(entry, JSON.parse((params as { raw: string }).raw).agents.entries.pip);
+      return { ok: true };
+    };
+    gateway.handlers["models.list"] = () => ({
+      models: [
+        { provider: "demo", id: "one", thinkingLevels: ["low", "high"] },
+        { provider: "demo", id: "two", thinkingLevels: ["low", "high"] },
+      ],
+    });
+    const session = createBridgeSession(client);
+    runtime.mockReturnValue({
+      client,
+      send: session.apply.bind(session),
+      redact: (s: string) => s,
+      redactExcerpt: (s: string) => s,
+    });
+    let view: ReactTestRenderer | undefined;
+    try {
+      const stamp = await open();
+      const read = createProfileReader();
+      function Live() {
+        const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+        return createElement(BotProfile, {
+          bot: state.bots[0]!,
+          state,
+          stamp,
+          left: 0,
+          reader: read,
+          visible: true,
+          preview: null,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+        });
+      }
+      await act(async () => {
+        view = create(
+          createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
+        );
+      });
+      const hosts = (id: string) =>
+        view!.root.findAll((n) => typeof n.type === "string" && n.props.testID === id);
+      const press = async (n: ReactTestInstance) =>
+        act(async () => n.props.onPress({ nativeEvent: {} }));
+      const saving = () =>
+        view!.root.findAll(
+          (n) => typeof n.type === "string" && n.props.children === "Saving effort…",
+        );
+      const refresh = () =>
+        act(async () =>
+          view!.root
+            .find((n) => typeof n.type === "string" && !!n.props.refreshControl)
+            .props.refreshControl.props.onRefresh(),
+        );
+      await press(hosts("profile-change-effort")[0]!);
+      await press(hosts("profile-effort-choice")[1]!);
+      expect(gateway.calls("config.patch")).toHaveLength(1);
+
+      // Read again before the write lands: the save is still under way and takes no second choice.
+      await refresh();
+      expect(hosts("profile-effort-value")[0]!.props.children).toBe("Low");
+      expect(saving()).toHaveLength(1);
+      expect(
+        hosts("profile-effort-choice").map((n) => n.props.accessibilityState.disabled),
+      ).toEqual([true, true]);
+      await press(hosts("profile-effort-choice")[0]!);
+      expect(gateway.calls("config.patch")).toHaveLength(1);
+
+      // Read again, still unanswered when the write lands.
+      hold = true;
+      await refresh();
+      expect(hosts("profile-effort-choice")).toHaveLength(0);
+      await act(async () => write.resolve());
+      await act(async () => reading.resolve());
+      if (saved) {
+        await act(() => until(() => hosts("profile-effort-value")[0]?.props.children === "High"));
+        expect(hosts("profile-change-effort")).toHaveLength(1);
+      } else {
+        expect(hosts("profile-effort-value")[0]!.props.children).toBe("Low");
+        expect(hosts("profile-effort-error")[0]!.props.children).toContain("Config refused.");
+        expect(saving()).toHaveLength(0);
+
+        // Closing the choices on the level that is set ends the refusal: a later read keeps them closed.
+        await press(hosts("profile-effort-choice")[0]!);
+        await refresh();
+        await act(() => until(() => hosts("profile-change-effort").length === 1));
+        expect(hosts("profile-effort-error")).toHaveLength(0);
+
+        // A refusal for one model doesn't open the next model's choices.
+        await press(hosts("profile-change-effort")[0]!);
+        await press(hosts("profile-effort-choice")[1]!);
+        await act(() => until(() => hosts("profile-effort-error").length === 1));
+        entry.model = "demo/two";
+        await act(async () =>
+          client.store.update((state) => ({
+            ...state,
+            bots: state.bots.map((row) => ({ ...row, model: "demo/two" })),
+          })),
+        );
+        await act(() => until(() => hosts("profile-change-effort").length === 1));
+        expect(hosts("profile-effort-error")).toHaveLength(0);
+      }
+    } finally {
+      if (view) await act(async () => view!.unmount());
+      client.stop();
+    }
+  },
+);

@@ -39,6 +39,7 @@ const helpFor = (
   repair: "not-restored",
   checkedAt: Date.UTC(2026, 11, 5, 12, 0),
   subject: null,
+  attempts: [],
 });
 const facts = (over: Partial<HelpPromptFacts> = {}): HelpPromptFacts => ({
   info,
@@ -129,10 +130,60 @@ function planted(marker: string): HelpPromptFacts {
         run: { key: `agent:${MARKERS.botId}:main`, runId: MARKERS.runId },
         routine: MARKERS.routine,
       },
-      checks: help.checks.map((each) => ({ ...each, line: `${each.line} ${text}`, words: text })),
+      checks: help.checks.map((each) => ({
+        ...each,
+        line: `${each.line} ${text}`,
+        words: text,
+        causes: text,
+      })),
+      attempts: [{ at: 1, stage: "socket", kind: "not-listening", code: text, close: 1006 }],
     },
   };
 }
+
+describe("F-688: the recent failed attempts in the AI prompt", () => {
+  it("F-688: drops a code-shaped secret from an attempt in the prompt", () => {
+    const code = ["CERT", "FAKE", "PASSWORD", "5521"].join("_");
+    const help: HelpState = {
+      ...helpFor(down, initialSetupState),
+      attempts: [{ at: 1, stage: "socket", kind: "unknown", code, close: 1006 }],
+    };
+    const prompt = helpPrompt(facts({ help }));
+    expect(prompt).toContain("Cause not reported (Opening the connection · close 1006)");
+    expect(prompt).not.toContain(code);
+  });
+
+  it("F-688: lists each attempt, newest first, with its time, kind, stage and codes, and nothing when none is kept", () => {
+    const help: HelpState = {
+      ...helpFor(down, initialSetupState),
+      attempts: [
+        {
+          at: Date.UTC(2026, 11, 5, 11, 59),
+          stage: "socket",
+          kind: "not-listening",
+          code: "ECONNREFUSED",
+          close: 1006,
+        },
+        {
+          at: Date.UTC(2026, 11, 4, 9, 0),
+          stage: "asked",
+          kind: "approval",
+          code: "PAIRING_REQUIRED",
+          close: 1000,
+        },
+      ],
+    };
+    const prompt = helpPrompt(facts({ help }));
+    expect(prompt).toContain(
+      [
+        "## Recent failed attempts to connect, newest first",
+        "- 2026-12-05T11:59:00.000Z: Nothing listening at the address (Opening the connection · ECONNREFUSED · close 1006)",
+        "- 2026-12-04T09:00:00.000Z: Waiting for approval (Asked to connect · PAIRING_REQUIRED · close 1000)",
+      ].join("\n"),
+    );
+    expect(helpPrompt(facts())).not.toContain("Recent failed attempts");
+  });
+});
 
 describe("F-677: the AI troubleshooting prompt", () => {
   it("F-677: says the versions, the connection as far as known, the stage, the code, each check in the panel's words, the repair and public links", () => {
@@ -257,5 +308,20 @@ describe("F-677: the AI troubleshooting prompt", () => {
     expect(systemName({ userAgentData: { platform: "Windows" } })).toBe("Windows");
     expect(systemName({ platform: "Linux x86_64" })).toBe("Linux");
     expect(systemName({ platform: "something else" })).toBeNull();
+  });
+
+  it("F-690: a refused computer action is described in fixed words, not as a message that couldn't run", () => {
+    for (const desktop of [true, "node"] as const) {
+      const prompt = helpPrompt(
+        facts({
+          help: { ...helpFor(down, initialSetupState), subject: { botId: "otto", desktop } },
+        }),
+      );
+      expect(prompt).toContain(
+        "- Get help was opened from one bot's computer action the gateway refused. The bot isn't named here.",
+      );
+      expect(prompt).not.toContain("message the gateway couldn't run");
+      expect(prompt).not.toContain("otto");
+    }
   });
 });

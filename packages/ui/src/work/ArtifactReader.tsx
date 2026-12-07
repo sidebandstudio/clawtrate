@@ -966,7 +966,7 @@ export function ArtifactView({
           </InfoCard>
           <div className="reader-source-row">
             <p className="reader-source">
-              <button type="button" className="link-button" onClick={onShowInChat}>
+              <button type="button" className="button" data-size="sm" onClick={onShowInChat}>
                 Show in chat
               </button>
             </p>

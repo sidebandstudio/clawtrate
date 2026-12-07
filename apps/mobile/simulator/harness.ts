@@ -241,8 +241,11 @@ export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
 export const waitGone = (selector: Selector | string, ms = 60_000): Step => ({
   extendedWaitUntil: { notVisible: selector, timeout: ms },
 });
-/** The label of each tap a `tapUntilGone` makes, in order, as Maestro's output names it. */
-const tapLabels = new WeakMap<Step[], string[]>();
+/**
+ * The label of each press a `tapUntilGone`, `tapUntilShown` or `holdUntilShown` makes, in order,
+ * as Maestro's output names it, and whether it taps or holds.
+ */
+const tapLabels = new WeakMap<Step[], { labels: string[]; word: "tap" | "hold" }>();
 
 /**
  * Tap `target` until `gone` has gone, as a person taps again when a tap doesn't take: the tap,
@@ -275,8 +278,22 @@ export function tapUntilShown(
 }
 
 /**
- * The taps and waits of `tapUntilGone` and `tapUntilShown`: each tap after the first only while
- * `what` isn't yet `until`.
+ * Hold `target` until `shown` shows, as `tapUntilShown` taps until something shows: a long press,
+ * then a wait of up to `ms` for it, at most `tries` times, and only while it isn't there. The last
+ * wait is the check's: not there then, the steps fail. `tapsTaken` tells which hold took.
+ */
+export function holdUntilShown(
+  target: Selector,
+  shown: Selector | string,
+  label: string,
+  { tries = 3, ms = 10_000 }: { tries?: number; ms?: number } = {},
+): Step[] {
+  return tapUntil(target, "visible", shown, label, tries, ms, "longPressOn");
+}
+
+/**
+ * The presses and waits of `tapUntilGone`, `tapUntilShown` and `holdUntilShown`: each press after
+ * the first only while `what` isn't yet `until`.
  */
 function tapUntil(
   target: Selector,
@@ -285,29 +302,32 @@ function tapUntil(
   label: string,
   tries: number,
   ms: number,
+  command: "tapOn" | "longPressOn" = "tapOn",
 ): Step[] {
   const labels = Array.from({ length: tries }, (_, at) => `${label} (${at + 1} of ${tries})`);
-  const tapAt = (each: number): Step => ({ tapOn: { ...target, label: labels[each - 1] } });
+  const pressAt = (each: number): Step => ({ [command]: { ...target, label: labels[each - 1] } });
   const wait = (last: boolean): Step => ({
     extendedWaitUntil: { [until]: what, timeout: ms, ...(last ? {} : { optional: true }) },
   });
   const yet = until === "visible" ? "notVisible" : "visible";
-  const commands: Step[] = [tapAt(1), wait(tries === 1)];
+  const commands: Step[] = [pressAt(1), wait(tries === 1)];
   for (let each = 2; each <= tries; each += 1)
     commands.push({
-      runFlow: { when: { [yet]: what }, commands: [tapAt(each), wait(each === tries)] },
+      runFlow: { when: { [yet]: what }, commands: [pressAt(each), wait(each === tries)] },
     });
-  tapLabels.set(commands, labels);
+  tapLabels.set(commands, { labels, word: command === "longPressOn" ? "hold" : "tap" });
   return commands;
 }
 
 /**
- * How many of a `tapUntilGone`'s or `tapUntilShown`'s taps ran, read from Maestro's output, which
- * names each tap that ran as "<label>... COMPLETED". Null when the output doesn't tell, because it
- * names a tap without the tap before it.
+ * How many of a `tapUntilGone`'s, `tapUntilShown`'s or `holdUntilShown`'s presses ran, read from
+ * Maestro's output, which names each press that ran as "<label>... COMPLETED". Null when the
+ * output doesn't tell, because it names a press without the one before it.
  */
 function tapsRan(taps: Step[], output: string): number | null {
-  const ran = (tapLabels.get(taps) ?? []).map((label) => output.includes(`${label}... COMPLETED`));
+  const ran = (tapLabels.get(taps)?.labels ?? []).map((label) =>
+    output.includes(`${label}... COMPLETED`),
+  );
   const count = ran.includes(false) ? ran.indexOf(false) : ran.length;
   return ran.slice(count).includes(true) ? null : count;
 }
@@ -316,10 +336,10 @@ function tapsRan(taps: Step[], output: string): number | null {
 export type ReportLine = { message: string; type: "notice" | "warning" };
 
 /**
- * Which of a `tapUntilGone`'s taps closed `what` (or a `tapUntilShown`'s opened it, as `done`
- * says), for the run's report, read from Maestro's output of steps that passed with them. Steps
- * that passed ended on the last tap that ran. When the output doesn't tell, because it names no
- * tap, or names one without the tap before it, a warning says so.
+ * Which of a `tapUntilGone`'s taps closed `what` (or a `tapUntilShown`'s or `holdUntilShown`'s
+ * opened it, as `done` says), for the run's report, read from Maestro's output of steps that
+ * passed with them. Steps that passed ended on the last press that ran. When the output doesn't
+ * tell, because it names no press, or names one without the one before it, a warning says so.
  */
 export function tapsTaken(
   taps: Step[],
@@ -327,11 +347,16 @@ export function tapsTaken(
   what: string,
   done: "closed" | "opened" = "closed",
 ): ReportLine {
+  const entry = tapLabels.get(taps);
+  const word = entry?.word ?? "tap";
   const count = tapsRan(taps, output);
   if (!count)
-    return { message: `Maestro's output didn't say which tap ${done} ${what}`, type: "warning" };
-  const of = count === 1 ? "" : ` of ${tapLabels.get(taps)!.length}`;
-  return { message: `${what} ${done} on tap ${count}${of}`, type: "notice" };
+    return {
+      message: `Maestro's output didn't say which ${word} ${done} ${what}`,
+      type: "warning",
+    };
+  const of = count === 1 ? "" : ` of ${entry!.labels.length}`;
+  return { message: `${what} ${done} on ${word} ${count}${of}`, type: "notice" };
 }
 
 /** A view controller as UIKit's log names one: its class and address, or `<private>`. */
@@ -373,7 +398,7 @@ export async function viewerFailure(
   const maestro = error instanceof Error ? error.message : String(error);
   const count = tapsRan(taps, maestro);
   const tapped = count
-    ? `${count} of ${tapLabels.get(taps)!.length}`
+    ? `${count} of ${tapLabels.get(taps)!.labels.length}`
     : "Maestro's output didn't say";
   const read = await within(log, ms);
   const lines = read.ok ? presentationLines(read.value) : [];
@@ -3409,7 +3434,7 @@ export async function protectedFront(
   }: {
     trust?: boolean;
     redirectUpgrade?: string;
-    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>;
     fromGateway?: (frame: RelayFrame) => void;
   } = {},
 ): Promise<Omit<Front, "port"> & { url: string }> {
@@ -3484,7 +3509,7 @@ export async function serveFront(
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = () => "",
   redirectUpgrade?: string,
-  fromPhone?: (frame: RelayFrame) => RelayFrame | null,
+  fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>,
   fromGateway?: (frame: RelayFrame) => void,
 ): Promise<Front> {
   const requests: FrontRequest[] = [];
@@ -3566,7 +3591,8 @@ export async function serveFront(
       gateway.on("open", () => {
         for (const data of waiting.splice(0)) gateway.send(data);
       });
-      phone.on("message", (data) => {
+      // A frame `fromPhone` holds passes on when its promise settles; later frames don't wait.
+      phone.on("message", async (data) => {
         const text = String(data);
         record.trace.request(text);
         try {
@@ -3574,7 +3600,7 @@ export async function serveFront(
             params?: { auth?: { bootstrapToken?: unknown } };
           };
           if (typeof frame.params?.auth?.bootstrapToken === "string") bootstrapFrames += 1;
-          const reply = fromPhone?.(frame as RelayFrame);
+          const reply = await fromPhone?.(frame as RelayFrame);
           if (reply) {
             const response = JSON.stringify(reply);
             record.trace.reply(response);

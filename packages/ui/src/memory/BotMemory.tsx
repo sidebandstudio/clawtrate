@@ -21,8 +21,8 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 export function MemoryRow({ onOpen }: { onOpen: () => void }) {
   return (
     <>
-      <h3 className="b-tabgroup">Memory</h3>
-      <dl className="facts">
+      {/* One row that carries the card's name: no label above it (rule 14). */}
+      <dl className="facts b-solo">
         <div>
           <button type="button" className="b-open" data-bs="memory" onClick={onOpen}>
             <span>Memory</span>
@@ -235,6 +235,19 @@ export function MemoryView({
     const items = load?.file
       ? memoryItems(load.file.content).map((item) => ({ file: load.file!, item }))
       : [];
+    const addButton = canEdit && !draft && load?.file && (
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        aria-label={add}
+        onClick={() => on.add(path)}
+      >
+        Add
+      </button>
+    );
+    // Nothing in it yet: one card row, its state and its Add (rule 12).
+    const empty = !load?.error && items.length === 0 && !more;
     return (
       <section key={path}>
         <h4 className="b-group">{heading}</h4>
@@ -249,24 +262,17 @@ export function MemoryView({
         ) : items.length > 0 ? (
           <MemoryList rows={items.map((entry) => row(entry, true))} />
         ) : (
-          !more && <p className="b-hint">{NOTHING_SAVED}</p>
+          empty && (
+            <div className="facts m-empty">
+              <div>
+                <span>{NOTHING_SAVED}</span>
+                {!(draft && !draft.item && draft.path === path) && addButton}
+              </div>
+            </div>
+          )
         )}
         {extra}
-        {draft && !draft.item && draft.path === path
-          ? form(draft)
-          : canEdit &&
-            !draft &&
-            load?.file && (
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                aria-label={add}
-                onClick={() => on.add(path)}
-              >
-                Add
-              </button>
-            )}
+        {draft && !draft.item && draft.path === path ? form(draft) : !empty && addButton}
       </section>
     );
   };

@@ -688,7 +688,7 @@ function ControlBar(props: ScreenViewProps & { phone: boolean }) {
               {button(
                 "Give back control",
                 () => props.onRelease(null),
-                question && !control.questionGone && canAnswer ? "quiet" : "primary",
+                question && !control.questionGone && canAnswer ? undefined : "primary",
                 "release",
               )}
             </>,

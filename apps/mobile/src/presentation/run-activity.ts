@@ -140,6 +140,7 @@ export function withRunActivity(
   const positions = new Map<string, number>();
   const pending = new Set<string>();
   const approvalRuns = new Set<string>();
+  const approvalCards = new Set<string>();
   for (const approval of transcript.approvals) {
     if (approval.status !== "pending") continue;
     if (approval.runId && !approval.runEnded) approvalRuns.add(approval.runId);
@@ -201,6 +202,12 @@ export function withRunActivity(
       at,
     });
     if (detail.kind === "action") {
+      if (
+        detail.calls.some(
+          (call) => pending.has(call.id) && call.status === "waiting" && call.readOnly,
+        )
+      )
+        approvalCards.add(target.row.id);
       target.calls.push(...detail.calls);
       const waiting = detail.calls.filter((call) => pending.has(call.id));
       if (waiting.length > 0) {
@@ -365,7 +372,10 @@ export function withRunActivity(
     // Only a disclosure takes the prompt or reply as its anchor. A status without
     // activity stays at the end, where someone following a long reply can see it.
     if (target.row.finished || target.details.length || needsApproval) target.at = start;
-    if (needsApproval) kept.push({ row: { kind: "approval", id: run.id }, at: target.at });
+    // The lifecycle can arrive before the gateway links the action. Until then the notice
+    // is the only place that says it is waiting.
+    if (needsApproval && !approvalCards.has(run.id))
+      kept.push({ row: { kind: "approval", id: run.id }, at: target.at });
   }
 
   const visible: Placed<ConversationRow>[] = [];

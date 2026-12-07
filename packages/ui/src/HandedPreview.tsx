@@ -250,7 +250,8 @@ function OpenInPane({
   return (
     <button
       type="button"
-      className="link-button"
+      className="button"
+      data-size="sm"
       aria-label={`Open ${file.name} in the Work pane`}
       onClick={() => open({ taskKey, file, sentAt, shown, rowId: blockId })}
     >

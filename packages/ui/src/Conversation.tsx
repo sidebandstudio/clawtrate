@@ -1132,12 +1132,7 @@ export function buildLive(
           <span className="glyph" data-state="blocked" aria-hidden="true" />
           <p>
             {bot.name} is waiting for an approval or an answer. This device can't see it on a
-            read-only connection.{" "}
-            {options.onRequestAccess && (
-              <button type="button" className="link-button" onClick={options.onRequestAccess}>
-                Request access
-              </button>
-            )}
+            read-only connection.
           </p>
         </div>,
       );
