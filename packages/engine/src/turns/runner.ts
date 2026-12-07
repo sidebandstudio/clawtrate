@@ -139,28 +139,57 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const { record, agents, resolveBot, live, clock, env = {} } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
-  /** Each session being opened, until it is open (or, after a close began, closed again). */
+  /**
+   * Each session being opened, until it is open (or, after a close began or its task was deleted,
+   * closed again).
+   */
   const opening = new Set<Promise<void>>();
+  /** Each session closing, until it has closed: `close()` waits for them. */
+  const ending = new Set<Promise<void>>();
   let closing = false;
+  /** Tasks deleted while this process runs: nothing more is reported of them. */
+  const deleted = new Set<string>();
 
-  /** Internal commands carry the worker's report prefix, which no client may send. */
-  const commitAs = (id: string, kind: string, payload: Payload): CommitResult | undefined => {
+  /**
+   * Internal commands carry the worker's report prefix, which no client may send. One about a
+   * deleted task is dropped before anything is written.
+   */
+  const commitAs = (
+    taskId: string,
+    id: string,
+    kind: string,
+    payload: Payload,
+  ): CommitResult | undefined => {
+    if (deleted.has(taskId)) return undefined;
     try {
       return record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
     } catch {
       return undefined; // The record is closed: this process is ending.
     }
   };
-  /** For work that is not done until it is written: a failure, the engine closing included, is the handler's. */
-  const mustCommit = (id: string, kind: string, payload: Payload): CommitResult =>
-    record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
+  /**
+   * For work that is not done until it is written: a failure, the engine closing included, is the
+   * handler's. One about a deleted task is dropped, like a report.
+   */
+  const mustCommit = (
+    taskId: string,
+    id: string,
+    kind: string,
+    payload: Payload,
+  ): CommitResult | undefined =>
+    deleted.has(taskId)
+      ? undefined
+      : record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
   const report = (turn: Running, kind: string, payload: Payload) =>
-    commitAs(`${turn.id}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
+    commitAs(turn.taskId, `${turn.id}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
 
   const closeSession = (taskId: string, held: Held): Promise<void> => {
     if (sessions.get(taskId) === held) sessions.delete(taskId);
     held.closeIdle?.();
-    return held.session.close().catch(() => {});
+    const ended = held.session.close().catch(() => {});
+    ending.add(ended);
+    void ended.finally(() => ending.delete(ended));
+    return ended;
   };
 
   const finish = (
@@ -215,9 +244,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const id = event.agentSessionId;
     if (id === undefined || id === held.sessionId) return;
     held.sessionId = id;
-    commitAs(`session:${taskId}:${id}`, "turn.session", { taskId, agentSessionId: id });
+    commitAs(taskId, `session:${taskId}:${id}`, "turn.session", { taskId, agentSessionId: id });
     if (event.conversationGone) {
-      commitAs(`fresh:${taskId}:${id}`, "turn.line", { taskId, text: FRESH_CONVERSATION_LINE });
+      commitAs(taskId, `fresh:${taskId}:${id}`, "turn.line", {
+        taskId,
+        text: FRESH_CONVERSATION_LINE,
+      });
     }
   };
 
@@ -273,18 +305,25 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
       ...(bot.secrets === undefined ? {} : { secrets: bot.secrets }),
     });
+    // Held the moment it opens, so a close or a delete from then on closes it with the others.
+    let held: Held | undefined;
     const settled = opened.then(
-      (session) => (closing ? session.close().catch(() => {}) : undefined),
+      (session) => {
+        if (closing || deleted.has(task.id)) return session.close().catch(() => {});
+        const kept: Held = { session, key, sessionId: task.agentSessionId };
+        held = kept;
+        sessions.set(task.id, kept);
+        session.subscribe((event) => onEvent(task.id, kept, event));
+      },
       () => {},
     );
     opening.add(settled);
     void settled.finally(() => opening.delete(settled));
-    const session = await opened;
-    // Closed already, by `settled`: the turn waits for the next start.
+    await opened;
+    // Closed already: the turn waits for the next start.
     if (closing) throw new EngineClosingError();
-    const held: Held = { session, key, sessionId: task.agentSessionId };
-    sessions.set(task.id, held);
-    session.subscribe((event) => onEvent(task.id, held, event));
+    // Its task was deleted: the delete ended the turn.
+    if (held === undefined || deleted.has(task.id)) throw new Error("This task was deleted.");
     return held;
   };
 
@@ -306,11 +345,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
     const { canSteer } = adapter.capabilities();
-    const begun = mustCommit(`${turn.id}:${++turn.count}`, "turn.begin", {
+    const begun = mustCommit(turn.taskId, `${turn.id}:${++turn.count}`, "turn.begin", {
       turnId: turn.id,
       canSteer,
     });
-    if (!begun.events.length) return;
+    if (!begun?.events.length) return;
     active.set(turn.taskId, turn);
     try {
       turn.session = await sessionFor(task, bot, adapter);
@@ -373,7 +412,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           // The agent would not take it: the message gets a turn of its own.
         }
       }
-      mustCommit(`${messageId}:requeue`, "message.requeue", { messageId });
+      mustCommit(String(effect.payload.taskId), `${messageId}:requeue`, "message.requeue", {
+        messageId,
+      });
       return undefined;
     },
 
@@ -394,10 +435,25 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         }
       }
       // An answer goes to the task as a new message; a skip needs none.
-      mustCommit(`${turnId}:${requestId}:forward`, "request.forward", { turnId, requestId });
+      const taskId = String(effect.payload.taskId);
+      mustCommit(taskId, `${turnId}:${requestId}:forward`, "request.forward", {
+        turnId,
+        requestId,
+      });
       return undefined;
     },
   };
+
+  // A deleted task's turn ends here and its session closes at once.
+  const unsubscribe = record.subscribe((event) => {
+    if (event.kind !== "task.deleted" || event.taskId === null) return;
+    const { taskId } = event;
+    deleted.add(taskId);
+    const turn = active.get(taskId);
+    if (turn !== undefined) finish(turn, "stopped");
+    const held = sessions.get(taskId);
+    if (held !== undefined) void closeSession(taskId, held);
+  });
 
   record.commit({
     id: `${REPORT_ID_PREFIX}recover:${randomUUID()}`,
@@ -410,11 +466,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     handlers,
     async close() {
       closing = true;
+      unsubscribe();
       let cancel = () => {};
       const giveUp = new Promise<void>(
         (resolve) => (cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve)),
       );
-      await Promise.all([...sessions].map(([taskId, held]) => closeSession(taskId, held)));
+      // A session a delete closed is closing already: it is waited for, not closed again.
+      for (const [taskId, held] of [...sessions]) void closeSession(taskId, held);
+      await Promise.all(ending);
       await Promise.race([Promise.all(opening), giveUp]);
       cancel();
     },

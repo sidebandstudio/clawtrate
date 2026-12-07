@@ -1,6 +1,6 @@
 export { openRecord, EngineRecord, type EventListener, type RecordOptions } from "./record.ts";
 export { RecordTooNewError, SCHEMA_VERSION } from "./schema.ts";
-export { EVENT_RETENTION_MS, FOLLOW_MAX_BYTES, FOLLOW_MAX_EVENTS } from "./log.ts";
+export { EVENT_RETENTION_MS, FOLLOW_MAX_BYTES, FOLLOW_MAX_EVENTS, FOLLOW_PAGE } from "./log.ts";
 export { MAX_ATTEMPTS, RETRY_BASE_MS } from "./effects.ts";
 export {
   EngineClosingError,
@@ -42,6 +42,14 @@ export {
   type StreamName,
 } from "./wire/protocol.ts";
 export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
+export { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/commands.ts";
+export {
+  DEFAULT_PAGE,
+  EXCERPT_CHARS,
+  MAX_PAGE,
+  PREVIEW_MAX_CHARS,
+  SEARCH_SCAN_ROWS,
+} from "./tasks/state.ts";
 export {
   createTurnRunner,
   FRESH_CONVERSATION_LINE,
