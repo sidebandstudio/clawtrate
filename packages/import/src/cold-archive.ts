@@ -50,13 +50,17 @@ export type Archive = {
 
 export type ArchiveTables = { archives: boolean; chunks: boolean };
 
-/** Which of the archive tables the database has: none before agent schema 20, no chunks before 37. */
+/**
+ * Which of the archive tables the database has: none before agent schema 20, no chunks before 37.
+ * Names match as SQLite resolves them, ignoring letter case; `openDatabase` has already refused
+ * anything under them that is not one ordinary table.
+ */
 export function archiveTables(db: DatabaseSync): ArchiveTables {
   const names = new Set(
     db
       .prepare(
-        `SELECT name FROM sqlite_master WHERE type = 'table'
-           AND name IN ('session_transcript_cold_archives', 'session_transcript_cold_archive_chunks')`,
+        `SELECT lower(name) AS name FROM sqlite_master WHERE type = 'table'
+           AND lower(name) IN ('session_transcript_cold_archives', 'session_transcript_cold_archive_chunks')`,
       )
       .all()
       .map((row) => String(row.name)),

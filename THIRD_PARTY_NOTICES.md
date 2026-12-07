@@ -25,6 +25,8 @@ Source: https://github.com/openclaw/openclaw, versions 2026.10.6 and 2026.11.13.
 | `packages/import/src/session-key.ts`                               | `src/routing/session-key.ts, packages/session-url-contract/src/session-key.ts, src/config/sessions/paths.ts (chat keys and session ids, commit 82cdef4)`          |
 | `packages/import/src/file-chats.ts`                                | `src/config/sessions/paths.ts, legacy-store-inspection.ts, transcript-file-names.ts (older chat files, commit 82cdef4)`                                           |
 | `packages/import/test/openclaw-tables.ts`                          | `src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)`                                                    |
+| `packages/import/src/hermes/homes.ts`                              | `extensions/migrate-hermes/source.ts (where a Hermes home is, HERMES_HOME and the Windows folder, commit 82cdef4)`                                                |
+| `packages/import/src/hermes/home.ts`                               | `extensions/migrate-hermes/source.ts (which profile is active, commit 82cdef4)`                                                                                   |
 
 ```text
 MIT License
@@ -196,6 +198,44 @@ Source: https://github.com/haskell-cryptography/cacophony, commit 8ee9d41e. Lice
 | `packages/relay-protocol/test/vectors/cacophony-ik.json` | `vectors/cacophony.txt (commit 8ee9d41e)` |
 
 packages/relay-protocol/test/vectors/cacophony-ik.json holds the Noise_IK_25519_ChaChaPoly_SHA256 vectors from vectors/cacophony.txt. Cacophony is released into the public domain under the Unlicense; no notice is required, and the source is named as a courtesy.
+
+### Hermes Agent
+
+Source: https://github.com/NousResearch/hermes-agent, commit 8f4d72f. Licence: MIT.
+
+| File in this repository                        | Ported from                                                                                                                                                                  |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/import/src/hermes/home.ts`           | `hermes_cli/profiles.py (the export allow-list, commit 8f4d72f)`                                                                                                             |
+| `packages/import/src/hermes/secrets.ts`        | `hermes_cli/profiles.py, hermes_cli/home_data_layout.py, hermes_cli/profiles_export_scrub.py, agent/file_safety.py (the credential stores and their copies, commit 8f4d72f)` |
+| `packages/import/src/hermes/settings.ts`       | `hermes_cli/profiles.py, agent/skill_utils.py (profile.yaml names, skills.disabled and external_dirs, commit 8f4d72f)`                                                       |
+| `packages/import/src/hermes/skills.ts`         | `agent/skill_utils.py (EXCLUDED_SKILL_DIRS, commit 8f4d72f)`                                                                                                                 |
+| `packages/import/src/hermes/schedules.ts`      | `cron/jobs.py (jobs.json shapes, schedule kinds, when a job is on, commit 8f4d72f)`                                                                                          |
+| `packages/import/src/hermes/chats.ts`          | `persistence/sqlite/conversation/_store/messages.py, timeline.py, compaction_display.py (content decoding, the rows shown and their order, commit 8f4d72f)`                  |
+| `packages/import/test/hermes/hermes-tables.ts` | `persistence/sqlite/_schema_ddl.py (table definitions, commit 8f4d72f)`                                                                                                      |
+
+```text
+MIT License
+
+Copyright (c) 2025 Nous Research
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Third-party logos
 
