@@ -22,6 +22,7 @@ import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src
 import {
   accountGroups,
   accountLine,
+  accountParts,
   defaultRef,
   firstNewBotAccount,
   GATEWAY_CHOICE,
@@ -45,7 +46,6 @@ import { useOpenedOn } from "../gateway-read.ts";
 import {
   accountPlan,
   drawBotPicture,
-  newBotAccountParts,
   newBotFoot,
   newBotSetup,
   NO_ACCOUNTS_POINTER,
@@ -418,7 +418,7 @@ function NewBot({
                         {group.title}
                       </Txt>
                       {group.accounts.map((account) => {
-                        const { label, id } = newBotAccountParts(account, shared, accounts.labels);
+                        const { label, id } = accountParts(account, accounts);
                         const line = accountLine(account, accounts, bots, Date.now());
                         return radio(
                           account.id,

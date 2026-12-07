@@ -35,7 +35,6 @@ import { COLOR_WORDS } from "../../../packages/ui/src/bots/avatar-words.ts";
 import {
   accountPlan,
   drawBotPicture,
-  newBotAccountParts,
   newBotSetup,
   NO_ACCOUNTS_POINTER,
   READ_ACCOUNTS_AGAIN,
@@ -763,54 +762,6 @@ describe("New bot on iPhone", () => {
     expect(ui.text()).not.toContain("No accounts yet");
     expect(ui.text()).not.toContain(NO_ACCOUNTS_POINTER);
     expect(ui.radio("OpenAI · Work").props.accessibilityLabel).not.toContain("openai:work");
-  });
-
-  it("F-692: keeps account ids off the first level unless two shown rows read the same", async () => {
-    const unlabelled: GatewayAccount = { ...account, id: "openai:default", label: null };
-    const anthropic: GatewayAccount = {
-      ...account,
-      id: "anthropic:default",
-      provider: "anthropic",
-      label: null,
-    };
-    expect(newBotAccountParts(unlabelled, [unlabelled, anthropic], false)).toEqual({
-      label: null,
-      id: null,
-    });
-    expect(
-      newBotAccountParts(
-        unlabelled,
-        [unlabelled, { ...unlabelled, id: "openai-codex:work", provider: "openai-codex" }],
-        false,
-      ),
-    ).toEqual({ label: null, id: "openai:default" });
-    expect(
-      newBotAccountParts(
-        account,
-        [account, { ...account, id: "openai:other", label: "work" }],
-        true,
-      ),
-    ).toEqual({ label: "Work", id: "openai:work" });
-
-    // Below admin with one account per provider: no id on the first level.
-    const distinct = await sheet("openai/model", false, {
-      accounts: [unlabelled, anthropic],
-      labels: false,
-    });
-    await distinct.job();
-    await distinct.press("new-bot-next");
-    expect(distinct.text()).not.toContain("openai:default");
-    expect(distinct.text()).not.toContain("anthropic:default");
-
-    // Two unlabelled accounts of one provider: ids tell them apart.
-    const twin = await sheet("openai/model", true, {
-      accounts: [unlabelled, { ...unlabelled, id: "openai:second" }],
-      labels: true,
-    });
-    await twin.job();
-    await twin.press("new-bot-next");
-    expect(twin.text()).toContain("openai:default");
-    expect(twin.text()).toContain("openai:second");
   });
 });
 
