@@ -135,7 +135,7 @@ export function createSampleBots(now = Date.now, rowProof = false) {
             ...state.tasksByBot,
             [botId]: state.tasksByBot[botId]!.map((task) =>
               task.key === key ? { ...task, ...listedAs } : task,
-            ).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)),
+            ).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.key.localeCompare(b.key)),
           },
           transcripts: { ...state.transcripts, [key]: { ...transcript, items, listedAs } },
         }));

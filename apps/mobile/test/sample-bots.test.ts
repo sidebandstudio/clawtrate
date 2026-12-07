@@ -66,9 +66,16 @@ describe("sample bots", () => {
     expect({ ...unchanged, items: was.items, listedAs: was.listedAs }).toEqual(was);
     expect({
       ...after,
-      tasksByBot: { ...after.tasksByBot, otto: before.tasksByBot.otto! },
       transcripts: { ...after.transcripts, [key]: was },
-    }).toEqual(before);
+    }).toEqual({
+      ...before,
+      tasksByBot: {
+        ...before.tasksByBot,
+        otto: before.tasksByBot.otto!.map((task) =>
+          task.key === key ? { ...task, ...listedAs } : task,
+        ),
+      },
+    });
     await expect(
       sample.send({ type: "createTask", botId: "otto", text: "New", label: null }),
     ).rejects.toThrow(SAMPLE_READ_ONLY);
@@ -96,6 +103,22 @@ describe("sample bots", () => {
     expect(home()[0]!.bot.id).toBe("pip");
     const [first] = taskRows(sample.client.state.tasksByBot.pip!, {}, clock);
     expect(first).toMatchObject({ title: "Saturday errands", time: after.time });
+  });
+
+  it("F-675: breaks equal-time task ties by key, matching groupTasks", async () => {
+    const clock = new Date(2026, 11, 6, 9, 0).getTime();
+    const sample = createSampleBots(() => clock);
+    const byTitle = (title: string) =>
+      sample.client.state.tasksByBot.pip!.find((task) => task.title === title)!;
+    const picnic = byTitle("Plan a picnic");
+    const errands = byTitle("Saturday errands");
+    await sendText(sample, picnic.key, "Pack napkins.");
+    await sendText(sample, errands.key, "Add the post office.");
+    expect(sample.client.state.tasksByBot.pip!.map((task) => task.key)).toEqual([
+      errands.key,
+      picnic.key,
+      byTitle("Pip").key,
+    ]);
   });
 
   it("F-675: drops sent and unsent messages on exit and keeps no saved gateway", async () => {
