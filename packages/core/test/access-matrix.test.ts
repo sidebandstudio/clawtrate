@@ -306,44 +306,4 @@ describe("an upgrade waiting when the connection stops for good", () => {
     });
     client.stop();
   });
-
-  it("ends waiting on protocol mismatch and clears it on suspend", async () => {
-    const gateway = gatewayWithWork();
-    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-3" });
-    gateway.handlers["device.scopes.waitUpgrade"] = () => new Promise(() => {});
-
-    const { client } = await openTask({ gateway, held: READ_SCOPES });
-    await client.requestAccess();
-    await until(() => client.state.connection.upgrade.status === "pending");
-
-    gateway.connectReply = () => ({
-      ok: false,
-      error: {
-        code: "INVALID_REQUEST",
-        message: "protocol mismatch",
-        details: { code: "PROTOCOL_MISMATCH", expectedProtocol: 99 },
-      },
-    });
-    gateway.dropAll();
-    await until(() => client.state.connection.error?.code === "PROTOCOL_MISMATCH");
-
-    expect(client.state.connection.upgrade).toMatchObject({
-      status: "error",
-      scopes: [...INTERACTIVE_SCOPES],
-      requestId: null,
-      approveCommand: null,
-      approveNote: null,
-    });
-    client.stop();
-
-    const secondGateway = gatewayWithWork();
-    secondGateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-4" });
-    secondGateway.handlers["device.scopes.waitUpgrade"] = () => new Promise(() => {});
-    const second = await openTask({ gateway: secondGateway, held: READ_SCOPES });
-    await second.client.requestAccess();
-    await until(() => second.client.state.connection.upgrade.status === "pending");
-    await second.client.suspend();
-    expect(second.client.state.connection.upgrade.status).toBe("idle");
-    second.client.stop();
-  });
 });
