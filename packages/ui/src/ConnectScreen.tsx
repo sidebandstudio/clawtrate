@@ -8,11 +8,12 @@ import type {
   SetupState,
 } from "@clawtrate/core";
 import {
-  CLIENT_CONNECT_CODES,
+  CONNECT_REFUSED,
   connectRefusalLine,
   gatewayWords,
   GENERIC_CONNECT_REFUSAL,
   LOCAL_ROUTE_ONLY,
+  NAMED_CONNECT_CODES,
   plainRemoteGatewayUrl,
   protectedGatewayUrl,
   SETUP_PAIRING_APPEARED,
@@ -258,7 +259,14 @@ export function connectErrorView(
   secrets: readonly string[] = [],
 ): ConnectErrorView {
   const title = failureTitle(error.code);
-  if (CLIENT_CONNECT_CODES.has(error.code)) {
+  // Only a refusal (a code the pinned protocol names, or core's own for any other) and a stopped
+  // reconnect carry the gateway's words; every other code is Clawtrate's. A protocol mismatch has
+  // its own notice and words.
+  const gatewaySaid =
+    error.code === CONNECT_REFUSED ||
+    error.code === "STOPPED" ||
+    (NAMED_CONNECT_CODES.has(error.code) && error.code !== "PROTOCOL_MISMATCH");
+  if (!gatewaySaid) {
     return {
       title,
       line: [error.message, error.hint].filter(Boolean).join(" "),

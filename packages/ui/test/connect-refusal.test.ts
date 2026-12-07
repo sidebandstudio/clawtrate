@@ -85,7 +85,7 @@ function cardHtml(html: string, id: string): string | null {
   );
 }
 
-describe("#1738: Connect shows fixed refusal sentences and puts scrubbed gateway words behind the info tip", () => {
+describe("F-009: Connect shows fixed refusal sentences and puts scrubbed gateway words behind the info tip", () => {
   it("known refusal codes show their fixed Clawtrate sentence, with none of the planted markers in Connect's visible text, and scrubbed gateway words behind the info tip", () => {
     const html = renderScreen({
       code: "AUTH_TOKEN_MISMATCH",
@@ -143,11 +143,15 @@ describe("#1738: Connect shows fixed refusal sentences and puts scrubbed gateway
     expect(card).toContain("held [removed]");
   });
 
-  it("unknown refusal codes show the generic sentence, with scrubbed gateway words behind the info tip", () => {
-    for (const code of ["CONNECT_REFUSED", "UNKNOWN_FUTURE_CODE"]) {
+  it("unknown refusal codes and a stopped reconnect show fixed sentences, with scrubbed gateway words behind the info tip", () => {
+    // Core publishes any code the pinned protocol doesn't name as its own CONNECT_REFUSED.
+    for (const [code, line] of [
+      ["CONNECT_REFUSED", GENERIC_CONNECT_REFUSAL],
+      ["STOPPED", "The connection stopped."],
+    ] as const) {
       const html = renderScreen({ code, message: FORGED, hint: null });
       const visible = alertHtml(html);
-      expect(visible, code).toContain(GENERIC_CONNECT_REFUSAL);
+      expect(visible, code).toContain(line);
       expect(visible, code).not.toContain("refused:");
       for (const marker of MARKERS) expect(html, `${code}: ${marker}`).not.toContain(marker);
       const card = cardHtml(html, "connect-error-words");
@@ -206,6 +210,15 @@ describe("#1738: Connect shows fixed refusal sentences and puts scrubbed gateway
       "This device is paired for This computer. Choose This computer to connect to it.",
     );
     expect(localOnly).not.toContain("connect-error-words-i");
+
+    // A code of Clawtrate's own is never taken for the gateway's, whether or not a list names it.
+    const own = renderScreen({
+      code: "SETUP_NEXT_STEP",
+      message: "The client wrote these words.",
+      hint: null,
+    });
+    expect(alertHtml(own)).toContain("The client wrote these words.");
+    expect(own).not.toContain("connect-error-words-i");
   });
 
   it("covers every named protocol refusal code with a fixed sentence that does not repeat the title", () => {

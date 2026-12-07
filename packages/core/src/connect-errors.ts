@@ -55,8 +55,8 @@ const DEVICE_AUTH_REFUSAL = "The gateway couldn't verify this device's identity.
 const VERSION_MISMATCH_REFUSAL = "This build of Clawtrate doesn't match what the gateway expects.";
 
 /**
- * Fixed sentences shown on Connect for each refusal code Clawtrate knows (`ConnectErrorDetailCodes`
- * and `STOPPED`, #1738). State first, then what to do; the gateway's own scrubbed words sit behind
+ * Fixed sentences shown on Connect for each refusal code the pinned protocol names
+ * (`ConnectErrorDetailCodes`) and for a stopped reconnect (`STOPPED`), #1738. State first, then what to do; the gateway's own scrubbed words sit behind
  * the info button.
  */
 export const CONNECT_REFUSAL_WORDS: Readonly<Record<string, string>> = {
@@ -112,30 +112,6 @@ export const CONNECT_REFUSAL_WORDS: Readonly<Record<string, string>> = {
   [ConnectErrorDetailCodes.CLIENT_VERSION_MISMATCH]: VERSION_MISMATCH_REFUSAL,
   STOPPED: "The connection stopped.",
 };
-
-/**
- * Error codes whose `message` and `hint` were written by Clawtrate itself rather than the gateway.
- * Any other code on Connect is treated as a gateway refusal: Connect renders `connectRefusalLine`
- * and puts the gateway's scrubbed words behind its info button.
- */
-export const CLIENT_CONNECT_CODES: ReadonlySet<string> = new Set([
-  "UNREACHABLE",
-  "ECONNREFUSED",
-  "PAIRING_ENDED",
-  "PROTOCOL_MISMATCH",
-  "RECONNECT_FAILED",
-  "GATEWAY_NOT_ALLOWED",
-  "LOCAL_UNVERIFIED",
-  "LOCAL_ROUTE_ONLY",
-  "ROUTE_IDENTITY_CHANGED",
-  "HOST_UNREACHABLE",
-  "SETUP_GRANT_REFUSED",
-  "SETUP_ENDPOINT_CHANGED",
-  "SETUP_PAIRING_GONE",
-  "SETUP_PAIRING_APPEARED",
-  "SETUP_PAIRING_UNSAVED",
-  "SETUP_CONNECT_REFUSED",
-]);
 
 /** Fixed Clawtrate sentence for a gateway refusal code, or the generic refusal for any other. */
 export function connectRefusalLine(code: string | null | undefined): string {

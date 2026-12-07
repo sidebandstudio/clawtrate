@@ -123,7 +123,7 @@ test("F-009: unreachable, and a pairing request that was rejected or expired, ea
   expect(await sent(page)).toContain("retry");
 });
 
-test("#1738: Connect shows fixed refusal sentences and puts the gateway's scrubbed words behind the info tip", async ({
+test("F-009: Connect shows fixed refusal sentences and puts the gateway's scrubbed words behind the info tip", async ({
   page,
 }) => {
   await openFixture(page, "scene=connect-error", "dark");
