@@ -22,6 +22,7 @@ import { memoryStorage, testHost, until } from "./fake-gateway.ts";
 // check never reads a literal that looks like a real one.
 const HELD = ["typed", "gateway", "token", "5521"].join("-");
 const SECRET = ["sk", "live", "7c1d9e3b5a2f4c6d"].join("-");
+const CODE_SHAPED_SECRET = ["CERT", "FAKE", "PASSWORD", "5521"].join("_");
 const ADDRESS = ["192", "0", "2", "61"].join(".");
 const HOST = ["gw", "pipkin", "example"].join(".");
 const FORGED = `refused from ${ADDRESS} (${HOST}): token=${SECRET}; held ${HELD}`;
@@ -50,6 +51,7 @@ describe("F-688: how a failed attempt is classified", () => {
     expect(socket("ERR_TLS_CERT_ALTNAME_INVALID").kind).toBe("secure");
     // A code the classifier doesn't know is kept, and said as not known.
     expect(socket("EHOSTUNREACH")).toMatchObject({ kind: "unknown", code: "EHOSTUNREACH" });
+    expect(socket(CODE_SHAPED_SECRET)).toMatchObject({ kind: "unknown", code: null });
     // No report from the host: the kind is unknown, whatever the close code.
     expect(socket(undefined)).toMatchObject({ kind: "unknown", code: null, close: 1006 });
     expect(socket(null, 1015)).toMatchObject({ kind: "unknown", code: null, close: 1015 });
@@ -138,15 +140,18 @@ describe("F-688: the attempts kept", () => {
         { ...attempt(NOW - 2), kind: FORGED },
         { ...attempt(NOW - 3), stage: "anywhere" },
         { ...attempt(NOW - 4), close: FORGED },
+        { ...attempt(NOW - 5), code: CODE_SHAPED_SECRET },
       ],
     });
     const kept = keptAttempts(planted, "gw-1", NOW);
     expect(kept).toEqual([
       { at: NOW - 1, stage: "socket", kind: "not-listening", code: null, close: 1006 },
       { at: NOW - 4, stage: "socket", kind: "not-listening", code: "ECONNREFUSED", close: null },
+      { at: NOW - 5, stage: "socket", kind: "not-listening", code: null, close: 1006 },
     ]);
     const stored = withAttempt(planted, "gw-1", attempt(NOW), NOW);
-    for (const marker of [FORGED, HOST, SECRET]) expect(stored, marker).not.toContain(marker);
+    for (const marker of [FORGED, HOST, SECRET, CODE_SHAPED_SECRET])
+      expect(stored, marker).not.toContain(marker);
   });
 });
 

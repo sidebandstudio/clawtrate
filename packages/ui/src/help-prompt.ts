@@ -5,6 +5,7 @@
 // as evidence. No address, name or id of the gateway, this device or a bot reaches it.
 
 import {
+  connectAttemptCode,
   gatewayWords,
   shownVersion,
   type ConnectAttempt,
@@ -58,7 +59,7 @@ export const STAGE_WORDS: Record<ConnectStage, string> = {
 
 /** An attempt's technical details, one level down: how far it got, its code and close code. */
 export function attemptDetails(attempt: ConnectAttempt): string {
-  const code = fixed(attempt.code, CODE);
+  const code = connectAttemptCode(attempt.code);
   return [
     STAGE_WORDS[attempt.stage],
     ...(code ? [code] : []),

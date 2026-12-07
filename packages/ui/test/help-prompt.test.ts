@@ -142,6 +142,17 @@ function planted(marker: string): HelpPromptFacts {
 }
 
 describe("F-688: the recent failed attempts in the AI prompt", () => {
+  it("F-688: drops a code-shaped secret from an attempt in the prompt", () => {
+    const code = ["CERT", "FAKE", "PASSWORD", "5521"].join("_");
+    const help: HelpState = {
+      ...helpFor(down, initialSetupState),
+      attempts: [{ at: 1, stage: "socket", kind: "unknown", code, close: 1006 }],
+    };
+    const prompt = helpPrompt(facts({ help }));
+    expect(prompt).toContain("Cause not reported (Opening the connection · close 1006)");
+    expect(prompt).not.toContain(code);
+  });
+
   it("F-688: lists each attempt, newest first, with its time, kind, stage and codes, and nothing when none is kept", () => {
     const help: HelpState = {
       ...helpFor(down, initialSetupState),

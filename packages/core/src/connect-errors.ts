@@ -99,18 +99,46 @@ const KINDS: readonly ConnectFailureKind[] = [
   "refused",
   "unknown",
 ];
-const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
 const APPROVAL = /^(?:PAIRING_(?:REQUIRED|EXPIRED|REJECTED)|DEVICE_IDENTITY_REQUIRED)$/;
 const CREDENTIALS =
   /^(?:AUTH_(?:(?:DEVICE_)?TOKEN|PASSWORD|BOOTSTRAP_TOKEN)_(?:MISMATCH|MISSING|INVALID)|AUTH_(?:UNAUTHORIZED|REQUIRED)|DEVICE_AUTH_[A-Z_]+)$/;
-const TLS =
-  /^(?:CERT_|ERR_TLS_|ERR_SSL_|UNABLE_TO_)|^(?:DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|HOSTNAME_MISMATCH)$/;
+const SYSTEM_CONNECT_CODES = new Map<string, ConnectFailureKind>([
+  ["ECONNREFUSED", "not-listening"],
+  ["ETIMEDOUT", "no-answer"],
+  ["UND_ERR_CONNECT_TIMEOUT", "no-answer"],
+  ["ENOTFOUND", "name"],
+  ["EAI_AGAIN", "name"],
+  ["EAI_FAIL", "name"],
+  ["EAI_NONAME", "name"],
+  ["CERT_HAS_EXPIRED", "secure"],
+  ["CERT_NOT_YET_VALID", "secure"],
+  ["CERT_REJECTED", "secure"],
+  ["CERT_REVOKED", "secure"],
+  ["CERT_SIGNATURE_FAILURE", "secure"],
+  ["CERT_UNTRUSTED", "secure"],
+  ["DEPTH_ZERO_SELF_SIGNED_CERT", "secure"],
+  ["ERR_SSL_CERTIFICATE_VERIFY_FAILED", "secure"],
+  ["ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE", "secure"],
+  ["ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION", "secure"],
+  ["ERR_SSL_WRONG_VERSION_NUMBER", "secure"],
+  ["ERR_TLS_CERT_ALTNAME_INVALID", "secure"],
+  ["ERR_TLS_HANDSHAKE_TIMEOUT", "secure"],
+  ["HOSTNAME_MISMATCH", "secure"],
+  ["SELF_SIGNED_CERT_IN_CHAIN", "secure"],
+  ["UNABLE_TO_GET_ISSUER_CERT", "secure"],
+  ["UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "secure"],
+  ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "secure"],
+  ["ECONNRESET", "unknown"],
+  ["EHOSTUNREACH", "unknown"],
+  ["ENETUNREACH", "unknown"],
+  ["UND_ERR_SOCKET", "unknown"],
+]);
 
-function systemKind(code: string): ConnectFailureKind {
-  if (code === "ECONNREFUSED") return "not-listening";
-  if (code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT") return "no-answer";
-  if (/^(?:ENOTFOUND|EAI_AGAIN|EAI_FAIL|EAI_NONAME)$/.test(code)) return "name";
-  return TLS.test(code) ? "secure" : "unknown";
+export function connectAttemptCode(value: unknown): string | null {
+  return typeof value === "string" &&
+    (NAMED_CONNECT_CODES.has(value) || SYSTEM_CONNECT_CODES.has(value))
+    ? value
+    : null;
 }
 
 const closeCode = (value: unknown) =>
@@ -154,10 +182,12 @@ export function failedAttempt(
   )
     return { at, stage, kind: "no-answer", code: null, close };
   const code =
-    stage === "socket" && typeof report.failure === "string" && CODE.test(report.failure)
+    stage === "socket" &&
+    typeof report.failure === "string" &&
+    SYSTEM_CONNECT_CODES.has(report.failure)
       ? report.failure
       : null;
-  return { at, stage, kind: code ? systemKind(code) : "unknown", code, close };
+  return { at, stage, kind: (code && SYSTEM_CONNECT_CODES.get(code)) || "unknown", code, close };
 }
 
 function attemptOf(value: unknown): ConnectAttempt | null {
@@ -170,12 +200,11 @@ function attemptOf(value: unknown): ConnectAttempt | null {
     !KINDS.includes(record!.kind as ConnectFailureKind)
   )
     return null;
-  const code = record!.code;
   return {
     at,
     stage: record!.stage as ConnectStage,
     kind: record!.kind as ConnectFailureKind,
-    code: typeof code === "string" && CODE.test(code) ? code : null,
+    code: connectAttemptCode(record!.code),
     close: closeCode(record!.close),
   };
 }
