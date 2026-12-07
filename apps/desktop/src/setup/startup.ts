@@ -55,18 +55,20 @@ export function desktopStartup(
 /**
  * A fresh private temporary folder for a start that named none, removed once process `pid` has
  * ended, whether it quit or crashed. Nothing in it is read again: the next such start makes its
- * own. Chromium writes its profile there until the end of its shutdown, after Node's own `exit`,
- * so the removal waits outside the app, in a shell that outlives it and doesn't hold up its quit.
+ * own. Chromium writes its profile (`Local State`, `Preferences`, `Network Persistent State`,
+ * `Session Storage`) there until the end of its shutdown, after Node's own `exit`, so the removal
+ * waits outside the app in a shell that outlives it and retries briefly if a helper is still
+ * closing files.
  */
 export function privateDataFolder(pid: number): string {
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-refused-"));
-  // shortcut: Windows keeps the folder, having no /bin/sh; give it a PowerShell wait if that start matters.
+  // On Windows there is no /bin/sh; automated Windows starts pass --user-data-dir.
   if (process.platform !== "win32") {
     spawn(
       "/bin/sh",
       [
         "-c",
-        'while kill -0 "$1" 2>/dev/null; do sleep 1; done; rm -rf -- "$2"',
+        'while kill -0 "$1" 2>/dev/null; do sleep 1; done; i=0; while [ -e "$2" ] && [ "$i" -lt 10 ]; do rm -rf -- "$2" 2>/dev/null && break; sleep 0.2; i=$((i + 1)); done',
         "sh",
         `${pid}`,
         dir,

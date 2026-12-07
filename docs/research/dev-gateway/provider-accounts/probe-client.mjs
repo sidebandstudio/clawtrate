@@ -37,11 +37,31 @@ export async function startRecorders(specs) {
     child.stderrText = () => stderr;
     return child;
   });
+  let stopped = false;
   const stop = () => {
-    for (const child of children) if (child.pid && child.exitCode === null) process.kill(child.pid, "SIGTERM");
+    if (stopped) return;
+    stopped = true;
+    process.off("exit", stop);
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    for (const child of children) {
+      if (child.pid && child.exitCode === null) {
+        try {
+          process.kill(child.pid, "SIGTERM");
+        } catch {
+          // Already exited.
+        }
+      }
+    }
     rmSync(logDir, { recursive: true, force: true });
   };
+  const onSignal = (signal) => {
+    stop();
+    process.kill(process.pid, signal);
+  };
   process.on("exit", stop);
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
   for (const [i, { port }] of specs.entries()) {
     for (let tries = 0; !(await portOpen(port)); tries += 1) {
       if (children[i].exitCode !== null || tries > 50) {

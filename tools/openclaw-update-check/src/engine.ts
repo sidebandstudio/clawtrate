@@ -273,7 +273,14 @@ async function until(
 
 // The client's key and stored device token stay out of the uploaded folder, and go when the check ends.
 const dataDir = mkdtempSync(join(tmpdir(), "clawtrate-engine-"));
-process.once("exit", () => rmSync(dataDir, { recursive: true, force: true }));
+const removeDataDir = () => rmSync(dataDir, { recursive: true, force: true });
+process.once("exit", removeDataDir);
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => {
+    removeDataDir();
+    process.kill(process.pid, signal);
+  });
+}
 let { client, bridge, unsubscribe } = makeClient(dataDir);
 let noticeRead: "ready" | "error" | "timeout" | null = null;
 const state = () => client.state;

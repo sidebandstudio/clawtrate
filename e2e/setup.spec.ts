@@ -266,7 +266,7 @@ test("a refused launch that names no data folder leaves no temporary folder once
   const app = await _electron.launch({
     executablePath: ELECTRON!,
     args,
-    env: { ...appEnv(), TMPDIR: temp },
+    env: { ...appEnv(), TMPDIR: temp, TMP: temp, TEMP: temp },
     cwd: temp,
   });
   running.add(app);

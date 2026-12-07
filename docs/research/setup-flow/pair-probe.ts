@@ -154,9 +154,20 @@ function summary(client: ClawtrateClient) {
   };
 }
 
+function removeOnExit(dir: string) {
+  const remove = () => rmSync(dir, { recursive: true, force: true });
+  process.once("exit", remove);
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => {
+      remove();
+      process.kill(process.pid, signal);
+    });
+  }
+}
+
 async function pair() {
   const dataDir = values.data ?? mkdtempSync(join(tmpdir(), "su-pair-"));
-  if (!values.data) process.on("exit", () => rmSync(dataDir, { recursive: true, force: true }));
+  if (!values.data) removeOnExit(dataDir);
   const client = coreClient(dataDir);
   await client.start();
   say("connect", url, "with the shared token, data", dataDir);
@@ -305,7 +316,7 @@ async function proxy() {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const proxyPort = (server.address() as { port: number }).port;
   const dataDir = mkdtempSync(join(tmpdir(), "su-proxy-"));
-  process.on("exit", () => rmSync(dataDir, { recursive: true, force: true }));
+  removeOnExit(dataDir);
   const client = coreClient(dataDir);
   await client.start();
   say("connect through a header-adding proxy on", proxyPort);

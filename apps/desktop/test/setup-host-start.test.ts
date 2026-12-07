@@ -200,7 +200,7 @@ describe("a sandboxed host's start", () => {
     "a refused start's private data folder goes once the app has ended, and not before",
     async () => {
       const parent = tempDir("clawtrate-private-");
-      vi.stubEnv("TMPDIR", parent);
+      for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, parent);
       // Stands in for the app: the folder's owner, alive until it is killed.
       const app = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
         stdio: "ignore",
