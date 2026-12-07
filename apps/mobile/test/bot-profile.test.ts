@@ -1008,7 +1008,10 @@ it.each([true, false])(
       return { ok: true };
     };
     gateway.handlers["models.list"] = () => ({
-      models: [{ provider: "demo", id: "one", thinkingLevels: ["low", "high"] }],
+      models: [
+        { provider: "demo", id: "one", thinkingLevels: ["low", "high"] },
+        { provider: "demo", id: "two", thinkingLevels: ["low", "high"] },
+      ],
     });
     const session = createBridgeSession(client);
     runtime.mockReturnValue({
@@ -1083,6 +1086,26 @@ it.each([true, false])(
         expect(hosts("profile-effort-value")[0]!.props.children).toBe("Low");
         expect(hosts("profile-effort-error")[0]!.props.children).toContain("Config refused.");
         expect(saving()).toHaveLength(0);
+
+        // Closing the choices on the level that is set ends the refusal: a later read keeps them closed.
+        await press(hosts("profile-effort-choice")[0]!);
+        await refresh();
+        await act(() => until(() => hosts("profile-change-effort").length === 1));
+        expect(hosts("profile-effort-error")).toHaveLength(0);
+
+        // A refusal for one model doesn't open the next model's choices.
+        await press(hosts("profile-change-effort")[0]!);
+        await press(hosts("profile-effort-choice")[1]!);
+        await act(() => until(() => hosts("profile-effort-error").length === 1));
+        entry.model = "demo/two";
+        await act(async () =>
+          client.store.update((state) => ({
+            ...state,
+            bots: state.bots.map((row) => ({ ...row, model: "demo/two" })),
+          })),
+        );
+        await act(() => until(() => hosts("profile-change-effort").length === 1));
+        expect(hosts("profile-effort-error")).toHaveLength(0);
       }
     } finally {
       if (view) await act(async () => view!.unmount());

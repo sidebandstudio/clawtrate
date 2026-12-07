@@ -55,6 +55,7 @@ export function ProfileEffort({
       return;
     if (level === effort) {
       setOpen(false);
+      setSave({ busy: false, problem: null });
       return;
     }
     pressing.current = true;

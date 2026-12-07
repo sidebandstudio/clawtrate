@@ -39,6 +39,8 @@ import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Usage } from "./Usage.tsx";
 
+const IDLE_EFFORT: EffortSave = { busy: false, problem: null };
+
 type Readers = ReturnType<typeof createProfileReader>;
 type Detail =
   | { kind: "instruction"; name: InstructionFile }
@@ -224,8 +226,12 @@ export function BotProfile({
   const [reveal, setReveal] = useState<BackReveal | null>(null);
   const [pull, setPull] = useState(false);
   // The effort choices remount on each settings read. A save under way and its refusal outlive
-  // that, and the read after a save never joins one that started before it landed (#1967).
-  const [effortSave, setEffortSave] = useState<EffortSave>({ busy: false, problem: null });
+  // that, and the read after a save never joins one that started before it landed (#1967). They
+  // belong to the model they were for: another model's choices start closed.
+  const [effortSave, setEffortSave] = useState<{ model: string | null; save: EffortSave }>({
+    model: bot.model,
+    save: IDLE_EFFORT,
+  });
   const [effortSaves, setEffortSaves] = useState(0);
   const at = profileConnection(state, stamp, bot.id);
   const scope = at === null ? null : JSON.stringify([stamp.target, stamp.gatewayId, at, bot.id]);
@@ -498,8 +504,8 @@ export function BotProfile({
                                   : details
                               }
                               retry={retryDetails}
-                              save={effortSave}
-                              setSave={setEffortSave}
+                              save={effortSave.model === bot.model ? effortSave.save : IDLE_EFFORT}
+                              setSave={(save) => setEffortSave({ model: bot.model, save })}
                               reread={() => {
                                 setEffortSaves((n) => n + 1);
                                 retrySettings();
