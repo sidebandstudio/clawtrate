@@ -108,7 +108,6 @@
     - paragraph: reviews-draft.pdf 1 KB
     - group "Otto, thinking.": Thinking
     - status
-  - 'button "Jump to latest: Thinking"': Thinking
   - button "Attach files"
   - textbox "Message Otto"
   - button "Stop Otto"

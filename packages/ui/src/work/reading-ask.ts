@@ -14,9 +14,14 @@ export type ReadingAsk = {
   page: number | null;
   /** The page's chip, until the person removes it. */
   chip: boolean;
+  /** The file as the composer checks a chosen file against what a message may carry. */
+  file: { name: string; type: string; bytes: number };
   /** Hands the file to the host as the composer hands a chosen file: its attachment. */
   attach: () => Promise<AttachmentInfo>;
-  /** After the message went: the view gives way to the file beside its conversation. */
+  /**
+   * After the message went: the view gives way to the file beside its conversation, or, where
+   * nothing stands beside it, to the conversation alone.
+   */
   onSent: () => void;
   /** Where the conversation's own composer floats, over the view (its conversation is inert). */
   slot: HTMLElement | null;
@@ -53,6 +58,38 @@ export function useReadingAsk(gatewayId: string | null, taskKey: string): Readin
     () => null,
   );
   return ask && ask.taskKey === taskKey && ask.gatewayId === gatewayId ? ask : null;
+}
+
+const sentListeners = new Set<(taskKey: string) => void>();
+
+/** A question about the file went to this conversation: it shows its latest message. */
+export function readingSent(taskKey: string): void {
+  sentListeners.forEach((listener) => listener(taskKey));
+}
+
+/** Called with the conversation's key each time a question about a file goes to it. */
+export function onReadingSent(listener: (taskKey: string) => void): () => void {
+  sentListeners.add(listener);
+  return () => sentListeners.delete(listener);
+}
+
+/**
+ * The message as it goes from the reading view: the page's line first, as its own paragraph. A
+ * message that begins with a skill (or a command of a kind not known) keeps that first, alone on
+ * its line, as quotes do, so the gateway still runs it; the page's line comes after it. One of the
+ * gateway's own commands reads only its first line, so it goes without the page's line.
+ */
+export function pagedText(
+  composed: string,
+  page: string,
+  lead: { line: string; kind: string } | null,
+): string {
+  if (!lead) return `${page}\n\n${composed}`;
+  if (lead.kind === "command") return composed;
+  const line = lead.line.trim();
+  // Built with that line first; were it not, the page's line would go before the command.
+  if (!composed.startsWith(line)) return composed;
+  return [line, page, composed.slice(line.length).trim()].filter(Boolean).join("\n\n");
 }
 
 /** The page's chip's words: "Page 3". */

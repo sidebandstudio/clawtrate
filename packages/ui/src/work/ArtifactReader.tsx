@@ -338,7 +338,8 @@ export function ArtifactReader({
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   wide: boolean;
-  onWide: (wide: boolean) => void;
+  /** `asked` when a question about the file was just sent from the reading view. */
+  onWide: (wide: boolean, asked?: boolean) => void;
   steps?: ReactNode;
   /** The other text files handed over in this task, to compare this one with (F-638). */
   others?: readonly Handed[];
@@ -516,13 +517,18 @@ export function ArtifactReader({
       taskKey,
       page: paged ? page + 1 : null,
       chip: now && now.taskKey === taskKey ? now.chip : true,
+      file: {
+        name: file.name,
+        type: file.mimeType ?? "application/octet-stream",
+        bytes: content.data.byteLength,
+      },
       attach: () =>
         bridge.attach({
           name: file.name,
           type: file.mimeType ?? "application/octet-stream",
           data: content.data.slice().buffer,
         }),
-      onSent: () => onWide(false),
+      onSent: () => onWide(false, true),
       slot: composerSlot,
     });
   }, [wide, content, paged, page, taskKey, openedOn.gatewayId, bridge, file, onWide, composerSlot]);

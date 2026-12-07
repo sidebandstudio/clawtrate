@@ -128,9 +128,12 @@ export function WorkPanel({
   /** "Show in chat" on a handed-over file: its row in the conversation. */
   onShowArtifact?: (rowId: string) => void;
   onFilePath: (path: string | null) => void;
-  /** The pane has the whole window, and the way to give it back. */
+  /**
+   * The pane has the whole window, and the way to give it back; `asked` when a question about
+   * the file was just sent from it.
+   */
   wide?: boolean;
-  onWide?: (wide: boolean) => void;
+  onWide?: (wide: boolean, asked?: boolean) => void;
   computer: ComputerState | undefined;
   connection: ConnectionState;
   interactive: boolean;

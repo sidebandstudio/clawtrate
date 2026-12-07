@@ -74,7 +74,14 @@ import {
   useQuotes,
 } from "./quotes.ts";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
-import { askAboutFile, dropReadingChip, pageChip, useReadingAsk } from "./work/reading-ask.ts";
+import {
+  askAboutFile,
+  dropReadingChip,
+  pageChip,
+  pagedText,
+  readingSent,
+  useReadingAsk,
+} from "./work/reading-ask.ts";
 import { ThreadChipFace, ThreadLinksContext } from "./ThreadLink.tsx";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -421,17 +428,30 @@ export function Composer({
   // a command chip's text in front, and each file as the request names it.
   const refusalOf = (file: Attached) =>
     file.error ?? refusalFor({ size: file.bytes, type: file.mimeType, name: file.name }, ceilings);
+  // The reading view's file goes with the message as a chosen file does, and is checked as one.
+  const readingFile = reading?.file ?? null;
+  const readingRefused = readingFile
+    ? refusalFor(
+        { size: readingFile.bytes, type: readingFile.type, name: readingFile.name },
+        ceilings,
+      )
+    : null;
   const whole = messageRefusal(
     {
       sessionKey: taskKey,
       text: composedText(tokens, quotes, withThreadLinks(text, linked)),
       idempotencyKey: "x".repeat(36),
       queueMode: view.mode === "steer" ? "steer" : "followup",
-      files: files.map((file) => ({
-        fileName: file.name,
-        mimeType: file.mimeType,
-        bytes: file.bytes,
-      })),
+      files: [
+        ...files.map((file) => ({
+          fileName: file.name,
+          mimeType: file.mimeType,
+          bytes: file.bytes,
+        })),
+        ...(readingFile
+          ? [{ fileName: readingFile.name, mimeType: readingFile.type, bytes: readingFile.bytes }]
+          : []),
+      ],
     },
     ceilings,
   );
@@ -442,7 +462,10 @@ export function Composer({
     quotesRefusal(tokens, quotes, withThreadLinks(text, linked), slashRows) ??
     tasksRefusal(tokens, linked.length, text, slashRows);
   const refused =
-    files.some((file) => refusalOf(file) !== null) || tooMuch || quotesRefused !== null;
+    files.some((file) => refusalOf(file) !== null) ||
+    readingRefused !== null ||
+    tooMuch ||
+    quotesRefused !== null;
   // A file the limits admit is on its way to the host until the host holds it.
   const pending = (file: Attached) => !file.info && refusalOf(file) === null;
   // A picture is a tile: its thumbnail, with its name and size read, not printed. One refused says
@@ -460,7 +483,7 @@ export function Composer({
     linked.length > 0;
   const canSend = hasContent && !refused && !uploading && !attaching;
   const refusalReason = refused
-    ? (quotesRefused ?? whole ?? "Remove the files that are too large to send.")
+    ? (quotesRefused ?? readingRefused ?? whole ?? "Remove the files that are too large to send.")
     : null;
 
   const stop = useCallback(
@@ -544,12 +567,15 @@ export function Composer({
         return;
       }
       // A command typed by hand whose kind isn't known yet: the "/" menu's rows are read first, so
-      // quotes and tasks never go behind one of the gateway's own commands, which would drop them.
+      // quotes and tasks never go behind one of the gateway's own commands, which would drop them,
+      // and a page's line goes with a skill and not with one of those.
+      const paging = how !== "new-task" && reading?.chip === true && reading.page !== null;
+      let rows = slashRows;
       if (
-        (quotes.length > 0 || linked.length > 0) &&
+        (quotes.length > 0 || linked.length > 0 || paging) &&
         leadingCommand(tokens, text, slashRows)?.kind === "unknown"
       ) {
-        const rows = await bridge
+        rows = await bridge
           .invoke({ type: "readComposerMenu", key: taskKey, trigger: "/" })
           .catch(() => null);
         const refusal =
@@ -590,7 +616,8 @@ export function Composer({
         return;
       }
       const sentKeys = sent.map(({ link }) => link.key);
-      const composed = composedText(chips, send.quotes, withThreadLinks(words, sent));
+      const linkedWords = withThreadLinks(words, sent);
+      const composed = composedText(chips, send.quotes, linkedWords);
       // Over the reading view: the file goes with it, as a chosen file does, and its page first.
       const asking = how === "new-task" ? null : reading;
       const asked = asking ? await asking.attach().catch(() => null) : null;
@@ -599,12 +626,14 @@ export function Composer({
         send.settle(false);
         onNotice({
           title: "Couldn't send this message.",
-          reason: "The file couldn't be attached. Send it again.",
+          reason: "The file couldn't be attached. Your message is still here. Send it again.",
         });
         return;
       }
       const body =
-        asking?.chip && asking.page !== null ? `${pageChip(asking.page)}\n\n${composed}` : composed;
+        asking?.chip && asking.page !== null
+          ? pagedText(composed, pageChip(asking.page), leadingCommand(chips, linkedWords, rows))
+          : composed;
       const taken = files;
       const attachmentIds = [
         ...taken.flatMap((file) => (file.info ? [file.info.id] : [])),
@@ -635,8 +664,12 @@ export function Composer({
           mode: how === "queue" ? "queue" : "auto",
           attachmentIds,
         });
-        // The reading view gives way to the file beside this conversation, where the reply comes.
-        asking?.onSent();
+        // The reading view gives way to this conversation, at its latest message, where the reply
+        // comes, with the composer's focus there.
+        if (asking) {
+          readingSent(taskKey);
+          asking.onSent();
+        }
         // A pending question holds every message, however it was sent.
         if (view.mode === "hold") onAnnounce("Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Queued");
@@ -1586,6 +1619,7 @@ export function Composer({
               {tooMuch && <p className="attachments-note">{refusalReason}</p>}
             </div>
           )}
+          {readingRefused && <p className="attachments-note">{readingRefused}</p>}
           <div className="composer-row">
             <button
               type="button"

@@ -1321,6 +1321,13 @@ button.thread-link:hover {
   overflow-wrap: anywhere;
 }
 
+/* Where the composer stands in the conversation, and its own element, which moves into the
+   reading view and back (`Conversation`): neither is a box of its own. */
+.composer-place,
+.composer-host {
+  display: contents;
+}
+
 /* Composer: one pill. new */
 
 .composer {

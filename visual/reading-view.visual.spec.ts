@@ -91,8 +91,22 @@ for (const size of [WIDE, PHONE])
       await field(page).fill("What changed on this page?");
       await page.keyboard.press("Enter");
       await expect(bar(page)).toHaveCount(0);
-      await expect(reader(page)).toBeVisible();
       await expect(page.locator(".shell")).not.toHaveAttribute("data-wide", /./);
+      // Wide, the file beside the conversation; narrow, where nothing stands beside it, the
+      // conversation alone, the file one press away on the message's own card.
+      if (size.phone) {
+        await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+        await expect(reader(page)).toBeHidden();
+        await expect(
+          page.locator(".transcript").getByText(PDF, { exact: true }).last(),
+        ).toBeInViewport();
+      } else await expect(reader(page)).toBeVisible();
+      // The conversation at its latest message, the question just asked in view, and the
+      // composer with focus.
+      await expect(
+        page.locator(".transcript").getByText("What changed on this page?"),
+      ).toBeInViewport();
+      await expect(page.locator(".composer-input")).toBeFocused();
       const sent = await sentOf(page, "sendMessage");
       expect(sent).toHaveLength(1);
       expect(sent[0]).toMatchObject({
@@ -241,6 +255,131 @@ test.describe("the reading view's rules", () => {
     const last = await reader(page).locator(".reader-preview > :last-child").boundingBox();
     const composer = await page.locator(".reading-composer .composer-box").boundingBox();
     expect(last!.y + last!.height).toBeLessThanOrEqual(composer!.y);
+  });
+
+  test("F-307: the composer is the conversation's own, moved and never rebuilt: a file attached stays through opening the view, a step and closing it", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write`, "dark");
+    await page.locator('.composer input[type="file"]').setInputFiles({
+      name: "tide-notes.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("High water at six."),
+    });
+    const attached = (where: string) =>
+      page.locator(where).getByText("tide-notes.txt", { exact: true });
+    await expect(attached(".composer")).toBeVisible();
+    const row = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("disk-report.md", { exact: true }) })
+      .locator(".bot-file-open");
+    await row.scrollIntoViewIfNeeded();
+    await row.click();
+    await expect(reader(page)).toHaveAttribute("data-state", "content");
+    await page.getByTestId("artifact-wide").click();
+    await expect(attached(".reading-composer")).toBeVisible();
+    await page.keyboard.press("Alt+ControlOrMeta+ArrowRight");
+    await expect(page.getByTestId("reading-pill")).toHaveAttribute("title", "disk_sizes.py");
+    await expect(attached(".reading-composer")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(bar(page)).toHaveCount(0);
+    await expect(attached(".composer")).toBeVisible();
+  });
+
+  test("F-307: a send that fails after the view closed puts its words back in the composer on screen", async ({
+    page,
+  }) => {
+    await reading(page);
+    // The gateway's answer waits, then refuses.
+    await page.evaluate(() => {
+      type Fixture = { invoke: (command: { type: string }) => Promise<unknown> };
+      const host = window as unknown as { clawtrateFixture: Fixture; failSend?: () => void };
+      const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+      host.clawtrateFixture.invoke = (command) =>
+        command.type === "sendMessage"
+          ? new Promise((_, reject) => {
+              host.failSend = () => reject(new Error("The gateway refused the message."));
+            })
+          : invoke(command);
+    });
+    await field(page).fill("What changed on this page?");
+    await page.keyboard.press("Enter");
+    await expect(field(page)).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(bar(page)).toHaveCount(0);
+    await page.evaluate(() => (window as unknown as { failSend: () => void }).failSend());
+    await expect(page.locator(".composer-input")).toHaveCount(1);
+    await expect(page.locator(".composer-input")).toHaveValue("What changed on this page?");
+    await expect(page.locator(".composer-input")).toBeVisible();
+  });
+
+  test("F-307: the page's line goes after a skill named first, and not at all with one of the gateway's own commands", async ({
+    page,
+  }) => {
+    await reading(page);
+    await field(page).fill("/weather Boston");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => sentOf(page, "sendMessage")).toHaveLength(1);
+    expect((await sentOf(page, "sendMessage"))[0]).toMatchObject({
+      text: "/weather Boston\n\nPage 1",
+    });
+    await reading(page);
+    await field(page).fill("/status");
+    // Enter first takes the command from the "/" menu, then sends it.
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".reading-composer .chips")).toContainText("/status");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => sentOf(page, "sendMessage")).toHaveLength(1);
+    expect((await sentOf(page, "sendMessage"))[0]).toMatchObject({ text: "/status" });
+  });
+
+  test("F-307: an Escape an input method took leaves the view open", async ({ page }) => {
+    await reading(page);
+    await field(page).focus();
+    for (const init of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }])
+      await field(page).evaluate((element, init) => {
+        const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, ...init });
+        if ("keyCode" in init) Object.defineProperty(event, "keyCode", { value: init.keyCode });
+        element.dispatchEvent(event);
+      }, init);
+    await expect(bar(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(bar(page)).toHaveCount(0);
+  });
+
+  test("F-307: a file over what a message may carry holds Send, with the composer's words for a file too large", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write`, "dark");
+    await page.evaluate(() => {
+      type State = { connection: { sendLimits: Record<string, number> } };
+      (
+        window as unknown as {
+          clawtrateFixture: { setState: (change: (state: State) => State) => void };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          sendLimits: { ...state.connection.sendLimits, fileBytes: 500 },
+        },
+      }));
+    });
+    const row = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText(PDF, { exact: true }) })
+      .locator(".bot-file-open");
+    await row.scrollIntoViewIfNeeded();
+    await row.click();
+    await expect(reader(page)).toHaveAttribute("data-state", "content");
+    await page.getByTestId("artifact-wide").click();
+    await field(page).fill("What changed on this page?");
+    await expect(page.locator(".reading-composer").getByTestId("send")).toBeDisabled();
+    await expect(page.locator(".reading-composer .attachments-note")).toHaveText(
+      "861 bytes. Files can be up to 500 bytes.",
+    );
+    await page.keyboard.press("Enter");
+    expect(await sentOf(page, "sendMessage")).toHaveLength(0);
   });
 
   test("F-307: on a read-only connection there is no composer, as in the chat", async ({

@@ -2,6 +2,7 @@
 // and its keys. The view itself is checked in visual/reading-view.visual.spec.ts.
 import { describe, expect, it } from "vitest";
 import { pillMenu, selectAllKey, stepKey } from "../src/work/ReadingBar.tsx";
+import { pagedText } from "../src/work/reading-ask.ts";
 
 const facts: Array<[string, string]> = [
   ["Name", "reviews-draft.pdf"],
@@ -59,5 +60,30 @@ describe("F-307: the reading view's title pill", () => {
     expect(stepKey(key("ArrowUp"))).toBeNull();
     expect(selectAllKey({ key: "a", metaKey: true, ctrlKey: false, altKey: false })).toBe(true);
     expect(selectAllKey({ key: "a", metaKey: false, ctrlKey: false, altKey: false })).toBe(false);
+  });
+});
+
+describe("the page's line in a question about a file (F-307)", () => {
+  it("goes first in plain words", () => {
+    expect(pagedText("What changed?", "Page 3", null)).toBe("Page 3\n\nWhat changed?");
+  });
+
+  it("goes after a skill named first, which stays alone on its line, as quotes do", () => {
+    expect(pagedText("/weather Boston", "Page 3", { line: "/weather Boston", kind: "skill" })).toBe(
+      "/weather Boston\n\nPage 3",
+    );
+    expect(
+      pagedText("/skill s_tide summarise it", "Page 3", {
+        line: "/skill s_tide",
+        kind: "your-skill",
+      }),
+    ).toBe("/skill s_tide\n\nPage 3\n\nsummarise it");
+    expect(pagedText("/odd one", "Page 3", { line: "/odd one", kind: "unknown" })).toBe(
+      "/odd one\n\nPage 3",
+    );
+  });
+
+  it("is left out with one of the gateway's own commands, which reads only its first line", () => {
+    expect(pagedText("/status", "Page 3", { line: "/status", kind: "command" })).toBe("/status");
   });
 });
