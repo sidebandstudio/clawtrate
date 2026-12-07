@@ -537,6 +537,25 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
   });
 }
 
+/**
+ * A plain file anywhere in the bot's folder, by its path there with `/` between parts: read as the
+ * bot's own files are, never through a link, never a file with a name elsewhere too, never past
+ * `max` bytes. A path that leaves the folder is refused.
+ */
+export function readBotBytes(root: string, id: string, path: string, max: number): Uint8Array {
+  return guard(label(id), () => {
+    const parts = path.split("/");
+    const inside =
+      !/[\\\0:]/.test(path) &&
+      parts.every((part) => part !== "" && part !== "." && part !== ".." && !isDeviceName(part));
+    if (!inside) throw new BotError("invalid", "not a path inside the bot's folder");
+    const folders = walk(openBot(root, id).folder, parts.slice(0, -1), false);
+    const read = folders && readBytes(folders, parts.at(-1) as string, max);
+    if (read === undefined) throw new BotError("not-found", "no such file");
+    return read.bytes;
+  });
+}
+
 /** The bot's picture file and its bytes, or undefined when it has none. */
 export function readBotPicture(
   root: string,

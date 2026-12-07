@@ -22,6 +22,7 @@ import {
   startEngine,
   VALUE_MAX_BYTES,
   type SituationFacts,
+  TOOLS_RULES,
 } from "../src/index.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
@@ -452,7 +453,10 @@ describe("a bot through the engine", () => {
     ]) {
       expect(instructions).toContain(fact);
     }
-    expect(instructions.endsWith(ENGINE_RULES)).toBe(true);
+    // In order and last: where it is, the engine's rules, then what its tools are for.
+    const where = instructions.indexOf("You are Ada, a bot in Clawtrate.");
+    expect(where).toBeLessThan(instructions.indexOf(ENGINE_RULES));
+    expect(instructions.endsWith(`${ENGINE_RULES}\n${TOOLS_RULES}`)).toBe(true);
     const [first] = e.agent.started;
     expect(first?.text).toBe("Hi");
     expect(inside(first?.context)).toEqual([

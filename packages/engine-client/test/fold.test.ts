@@ -20,6 +20,7 @@ const task = {
   pinned: false,
   unread: false,
   archivedAt: null,
+  startedBy: null,
   createdAt: 1,
   updatedAt: 2,
   lastSequence: 3,
@@ -326,6 +327,9 @@ describe("the shell and the connection", () => {
         permissions: "full",
         status: "ready",
         failure: null,
+        nameBy: null,
+        previousName: null,
+        renameId: null,
       },
     ],
   });

@@ -19,6 +19,8 @@ import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
+import { TOOLS_RULES } from "./tools/index.ts";
+import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { Live } from "./turns/live.ts";
 import {
   createTurnRunner,
@@ -94,11 +96,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let runner: TurnRunner | undefined;
   let worker: Worker | undefined;
   let server: EngineServer | undefined;
+  let tools: ToolEndpoint | undefined;
 
   const shutDown = async (): Promise<void> => {
     try {
       // All begin at once, so nothing new starts once the close has begun.
       const serverClosed = server?.close();
+      // Every token ends with the engine.
+      tools?.close();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
       // The work in hand ends with its agent's session; work that would not end is given up on.
@@ -123,6 +128,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       importFrom === undefined ? { deciders: IMPORT_UNAVAILABLE.deciders } : {},
     );
     const live = new Live();
+    // The agents' tools, on the socket's listener; handed-over files are kept in the home.
+    tools = createToolEndpoint({ record, botsRoot, home: folder, clock });
     server = await startEngineServer({
       record,
       ownerSecret,
@@ -132,6 +139,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       readers: {
         ...botReaders({ record, botsRoot }),
+        ...tools.readers(),
         ...(importFrom === undefined
           ? IMPORT_UNAVAILABLE.readers
           : importReaders({ record, importFrom })),
@@ -139,12 +147,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       callers: botCallers({ record, botsRoot }),
       clock,
       live,
+      tools,
     });
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
     // An import left running by a process that ended has stopped, whether or not this one imports.
     checkImports({ record, at: clock.now() });
-    const resolveBot = createBotResolver({ record, botsRoot, rules: ENGINE_RULES });
+    const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
+    const resolveBot = createBotResolver({ record, botsRoot, rules });
     const { computer } = options;
     const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
     runner = createTurnRunner({
@@ -155,6 +165,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
       env: { ...env },
       situation,
+      tools,
     });
     worker = record.startWorker({
       handlers: {

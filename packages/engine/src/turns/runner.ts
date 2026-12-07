@@ -7,12 +7,14 @@ import type {
   PermissionMode,
   RequestAnswer,
   SessionEvent,
+  ToolServer,
   TurnFailure,
 } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
+import { fromBotText } from "../tools/record.ts";
 import type { Live } from "./live.ts";
 
 /** A task's agent session is closed after this long without a turn. */
@@ -63,6 +65,19 @@ export interface TurnRunnerOptions {
   env?: Readonly<Record<string, string>>;
   /** Tells each session where its bot is; without it a session gets the bot's text and rules only. */
   situation?: Situation;
+  /** The engine's tools for agents; without it a session is opened with none. */
+  tools?: ToolGrants;
+}
+
+/** What the runner asks of the engine's tool endpoint. */
+export interface ToolGrants {
+  /**
+   * A new token for one agent session of the bot's task, with the endpoint's address; undefined
+   * when the endpoint has no address. `revoke` ends it.
+   */
+  grant(botId: string, taskId: string): { toolServer: ToolServer; revoke(): void } | undefined;
+  /** Gives a person's answer to a tool call waiting on that request; false when none waits. */
+  answer(turnId: string, requestId: string, answer: RequestAnswer): boolean;
 }
 
 export interface TurnRunner {
@@ -90,10 +105,13 @@ interface Held {
   readonly session: AgentSession;
   /** The bot's setup it was opened with; a change opens a new one. */
   readonly key: string;
+  readonly botId: string;
   sessionId: string | null;
   closeIdle?: (() => void) | undefined;
   /** What the session was last told of what can change; nothing yet when it resumed a conversation. */
   told?: Told | undefined;
+  /** Ends the session's tool token. */
+  revoke?: () => void;
 }
 
 /** A turn its handler is running. */
@@ -148,7 +166,7 @@ function newRunning(id: string, taskId: string): Running {
  * as it goes. At creation it stops what the last process left running.
  */
 export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
-  const { record, agents, resolveBot, live, clock, env = {}, situation } = options;
+  const { record, agents, resolveBot, live, clock, env = {}, situation, tools } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
   /**
@@ -161,6 +179,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   let closing = false;
   /** Tasks deleted while this process runs: nothing more is reported of them. */
   const deleted = new Set<string>();
+  /** Bots purged while this process runs: a session of theirs still opening is closed. */
+  const purged = new Set<string>();
 
   /**
    * Internal commands carry the worker's report prefix, which no client may send. One about a
@@ -198,6 +218,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const closeSession = (taskId: string, held: Held): Promise<void> => {
     if (sessions.get(taskId) === held) sessions.delete(taskId);
     held.closeIdle?.();
+    held.revoke?.();
     const ended = held.session.close().catch(() => {});
     ending.add(ended);
     void ended.finally(() => ending.delete(ended));
@@ -315,6 +336,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const resume = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
     const start = situation?.start(task, messages, bot);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
+    // The token is made here and lives only as long as this session.
+    const granted = tools?.grant(task.botId, task.id);
+    const secrets = [...(bot.secrets ?? []), ...(granted ? [granted.toolServer.bearerToken] : [])];
     const opened = adapter.openSession({
       cwd: bot.folder,
       instructions: start?.text ?? ownAndRules.join("\n"),
@@ -323,21 +347,27 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.model === undefined ? {} : { model: bot.model }),
       ...(bot.effort === undefined ? {} : { effort: bot.effort }),
       ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
-      ...(bot.secrets === undefined ? {} : { secrets: bot.secrets }),
+      ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
+      ...(secrets.length === 0 ? {} : { secrets }),
     });
+    const gone = () => closing || deleted.has(task.id) || purged.has(task.botId);
     // Held the moment it opens, so a close or a delete from then on closes it with the others.
     let held: Held | undefined;
     const settled = opened.then(
       (session) => {
-        if (closing || deleted.has(task.id)) return session.close().catch(() => {});
-        const kept: Held = { session, key, sessionId: task.agentSessionId };
+        if (gone()) {
+          granted?.revoke();
+          return session.close().catch(() => {});
+        }
+        const kept: Held = { session, key, botId: task.botId, sessionId: task.agentSessionId };
+        if (granted !== undefined) kept.revoke = granted.revoke;
         // A resumed conversation keeps what it was told when it began: it is told everything again.
         if (!resume) kept.told = start?.told;
         held = kept;
         sessions.set(task.id, kept);
         session.subscribe((event) => onEvent(task.id, kept, event));
       },
-      () => {},
+      () => granted?.revoke(),
     );
     opening.add(settled);
     void settled.finally(() => opening.delete(settled));
@@ -345,7 +375,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Closed already: the turn waits for the next start.
     if (closing) throw new EngineClosingError();
     // Its task was deleted: the delete ended the turn.
-    if (held === undefined || deleted.has(task.id)) throw new Error("This task was deleted.");
+    if (held === undefined || gone()) throw new Error("This task was deleted.");
     return held;
   };
 
@@ -378,9 +408,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn.stopRequested) return finish(turn, "stopped");
       const note = situation?.note(task, held.told);
       if (note !== undefined) turn.told = note.told;
+      // A message another bot's agent sent says whose it is, even once that bot is gone.
+      const from = record.shell().bots.find((each) => each.id === message.fromBot);
+      const body = guardMark(message.text);
       await held.session.startTurn({
         turnId: turn.id,
-        text: guardMark(message.text),
+        text: message.fromBot ? fromBotText(from?.name, body) : body,
         files: [],
         ...(note === undefined ? {} : { context: note.context }),
       });
@@ -453,6 +486,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         requestId: string;
         answer: RequestAnswer;
       };
+      // A tool call that asked takes the answer itself.
+      if (tools?.answer(turnId, requestId, answer) === true) return undefined;
       const turn = runningFor(effect.payload);
       const held = turn?.asking.has(requestId) ? turn.session : undefined;
       if (held !== undefined) {
@@ -473,8 +508,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     },
   };
 
-  // A deleted task's turn ends here and its session closes at once.
+  // A deleted task's turn ends here and its session closes at once; a purged bot's sessions too.
   const unsubscribe = record.subscribe((event) => {
+    if (event.kind === "bot.purged") {
+      const botId = String(event.payload.botId);
+      purged.add(botId);
+      for (const [taskId, held] of [...sessions]) {
+        if (held.botId === botId) void closeSession(taskId, held);
+      }
+      return;
+    }
     if (event.kind !== "task.deleted" || event.taskId === null) return;
     const { taskId } = event;
     deleted.add(taskId);
