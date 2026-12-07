@@ -5830,7 +5830,11 @@ describe("the iOS app", () => {
         waitFor(change),
       ]);
       await shoot("profile-effort-admin");
-      await steps("effort-choices", [tap(change), scrollTo(high, "DOWN"), still]);
+      await steps("effort-choices", [
+        tap(change),
+        { scrollUntilVisible: { element: high, direction: "DOWN", centerElement: true } },
+        still,
+      ]);
       await shoot("profile-effort-choices");
       const retryRead = { id: "profile-effort-retry", text: "Try again" };
       const recovery = "Read the effort again after the gateway did not answer";
@@ -5840,12 +5844,16 @@ describe("the iOS app", () => {
       // The save reads the config, then patches it, each held up to 50 s: 100 s under way at least.
       hold = ["config.get", "config.patch"];
       let readsFrom = reads;
+      const disabledHigh = { ...high, enabled: false };
       await steps("effort-saving", [
-        tap(high),
+        ...tapUntilShown(high, disabledHigh, "Save High effort"),
         pull,
         pull,
+        // Scrolling past the effort card while it reloads leaves it above the search.
+        showModel,
+        waitFor(value("Low")),
         scrollTo({ text: "Saving effort…" }, "DOWN", 90_000),
-        see({ ...high, enabled: false }),
+        see(disabledHigh),
       ]);
       expect(reads - readsFrom, "the save's config read and the pull's").toBeGreaterThan(1);
       await shoot("profile-effort-saving");
@@ -5894,11 +5902,13 @@ describe("the iOS app", () => {
       readsFrom = reads;
       await steps("effort-refused", [
         tap(change),
-        scrollTo(low, "DOWN"),
+        { scrollUntilVisible: { element: low, direction: "DOWN", centerElement: true } },
         tap(low),
         scrollTo(refusal, "DOWN"),
         pull,
         pull,
+        showModel,
+        waitFor(value("High")),
         scrollTo(refusal, "DOWN", 120_000),
         see(low),
       ]);
