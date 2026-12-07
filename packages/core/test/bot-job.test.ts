@@ -15,6 +15,7 @@ import {
   writeJob,
 } from "../src/bot-job.ts";
 import { instructionOf } from "../src/instructions.ts";
+import type { OutgoingMessage } from "../src/runs.ts";
 import { createBridgeSession } from "../src/bridge.ts";
 import { GUIDES_SECTION, withSection } from "../src/guides.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
@@ -266,10 +267,80 @@ describe("F-627: the ask of an offer a job set in Settings makes, under its own 
     const first = viewer.apply(ask);
     await until(() => setup()[0]?.status === "held");
     client.cancelQueued(KEY, "setup-1");
-    await expect(first).rejects.toThrow("wasn't sent");
+    await expect(first).resolves.toEqual({ messageId: "setup-1", sent: false });
     await client.dismissQuestion(KEY, "ask_1");
     await expect(viewer.apply(ask)).resolves.toEqual({ messageId: "setup-1" });
     expect(setup()).toHaveLength(1);
+    expect(keys(gateway)).toEqual(["setup-1"]);
+    client.stop();
+  });
+
+  /** The outbox's row for the ask, changed as the gateway's answers would leave it. */
+  const leave = (
+    client: Awaited<ReturnType<typeof asking>>["client"],
+    change: Partial<OutgoingMessage>,
+  ) =>
+    client.store.update((state) => {
+      const transcript = state.transcripts[KEY]!;
+      return {
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [KEY]: {
+            ...transcript,
+            outbox: transcript.outbox.map((message) =>
+              message.id === "setup-1" ? { ...message, ...change } : message,
+            ),
+          },
+        },
+      };
+    });
+
+  it("F-627: a withdrawn steer goes again under a new id, answered with that id, and no later press sends it again", async () => {
+    const { client, gateway, viewer, ask, setup } = await asking();
+    const first = viewer.apply(ask);
+    await until(() => setup()[0]?.status === "held");
+    leave(client, { status: "not-sent", steer: "withdrawn" });
+    await expect(first).resolves.toEqual({ messageId: "setup-1", sent: false });
+    await client.dismissQuestion(KEY, "ask_1");
+    const again = await viewer.apply(ask);
+    expect(again.messageId).not.toBe("setup-1");
+    expect(keys(gateway)).toEqual([again.messageId]);
+    // A press under either id, from a window whose offer kept the old one or this one.
+    await expect(viewer.apply(ask)).resolves.toEqual({ messageId: "setup-1" });
+    await expect(viewer.apply({ ...ask, id: again.messageId })).resolves.toEqual({
+      messageId: again.messageId,
+    });
+    expect(keys(gateway)).toEqual([again.messageId]);
+    client.stop();
+  });
+
+  it("F-627: a delivery left unknown is refused, and the next press sends it under the same id", async () => {
+    const { client, gateway, viewer, ask, setup } = await asking();
+    const first = viewer.apply(ask);
+    await until(() => setup()[0]?.status === "held");
+    leave(client, { status: "unknown" });
+    await expect(first).resolves.toEqual({ messageId: "setup-1", sent: false });
+    await client.dismissQuestion(KEY, "ask_1");
+    await expect(viewer.apply(ask)).resolves.toEqual({ messageId: "setup-1" });
+    expect(keys(gateway)).toEqual(["setup-1"]);
+    client.stop();
+  });
+
+  it("F-627: once taken, a press the loaded history no longer shows sends nothing", async () => {
+    const { client, gateway, viewer, ask } = await asking();
+    const first = viewer.apply(ask);
+    await client.dismissQuestion(KEY, "ask_1");
+    await expect(first).resolves.toEqual({ messageId: "setup-1" });
+    // Older than the page the task holds, and gone from its outbox.
+    client.store.update((state) => ({
+      ...state,
+      transcripts: {
+        ...state.transcripts,
+        [KEY]: { ...state.transcripts[KEY]!, items: [], outbox: [] },
+      },
+    }));
+    await expect(viewer.apply(ask)).resolves.toEqual({ messageId: "setup-1" });
     expect(keys(gateway)).toEqual(["setup-1"]);
     client.stop();
   });

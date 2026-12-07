@@ -160,16 +160,19 @@ export function SetupOffer({
   canAsk,
   onAsk,
   onDecline,
+  noted = true,
 }: {
   bot: Pick<Bot, "name">;
   state: OfferState;
   canAsk: boolean;
   onAsk: () => void;
   onDecline: () => void;
+  /** Whether it says a refusal itself: false where its place is already titled by it. */
+  noted?: boolean;
 }) {
   return (
     <span className="b-job-offer" data-testid="setup-offer">
-      {state === "failed" && (
+      {state === "failed" && noted && (
         <span className="b-job-offer-note" role="status">
           {notSentWords(bot.name)}
         </span>

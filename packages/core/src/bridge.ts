@@ -1198,7 +1198,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   disconnectAccount: void;
   createBot: CreatedBot;
   dismissBotCreation: void;
-  sendSetupMessage: { messageId: string };
+  sendSetupMessage: { messageId: string; sent?: false };
   undoNewBot: void;
   dismissNewBot: void;
   readBotJob: { job: string | null; stamp: GatewayStamp };

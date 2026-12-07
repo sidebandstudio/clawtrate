@@ -138,7 +138,10 @@ export type AccountParams = {
    * Open and Undo), `written` (made, and written to since), or `refused` (from a routine's run).
    */
   newbot: string | null;
-  /** `refused`: New bot's first message is refused, so the conversation says it wasn't sent. */
+  /**
+   * `refused`: New bot's first message is refused, so the conversation says it wasn't sent.
+   * `waits`: it is never answered, as one held behind a question is, so an offer's ask waits.
+   */
   firstmsg: string | null;
   /** Claude Code on the gateway's Mac and the host's moves onto it (#1657, `claude-code.ts`). */
   claude: string | null;

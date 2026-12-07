@@ -87,7 +87,13 @@ import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
-import { askAnswered, askGoing, keepSetupOffers, offerScope } from "./bots/setup-offers.ts";
+import {
+  askAnswered,
+  askGoing,
+  dropTakenOffers,
+  keepSetupOffers,
+  offerScope,
+} from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
 import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
@@ -442,6 +448,10 @@ export function Shell({
     const scope = offerScope(botsRead);
     if (scope && state.bots.length < MAX_BOTS) keepSetupOffers(scope, state.bots);
   }, [botsRead, state.bots]);
+  const offersOn = offerScope(state.connection);
+  useEffect(() => {
+    if (offersOn) dropTakenOffers(offersOn, state.transcripts);
+  }, [offersOn, state.transcripts]);
   const {
     target: firstTarget,
     connectedAt: firstHello,

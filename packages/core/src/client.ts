@@ -955,6 +955,8 @@ export const MAX_BOT_DELETES = 8;
 const deleteKey = (gatewayId: string, botId: string) => `${gatewayId}\u0000${botId}`;
 /** Bot copies under way at once, whichever viewer asks: one per gateway and name. */
 export const MAX_BOT_COPIES = 4;
+/** Offer asks the gateway took, by message id, the newest kept; the oldest goes past this. */
+export const MAX_SETUPS_TAKEN = 32;
 export { MAX_COPIES_MADE } from "./bot-copy.ts";
 /**
  * Approval outcomes the gateway reported, kept by id apart from the visible
@@ -2149,6 +2151,11 @@ export class ClawtrateClient {
   private botsRefresh: { generation: number; again: boolean } | null = null;
   /** Deletes under way, by gateway and bot: a second one waits for no answer, it is refused. */
   private readonly botDeletes = new Set<string>();
+  /**
+   * Offer asks the gateway took, by every id they were pressed or sent under (#1750): a later press
+   * of one is answered at once and queues nothing, even when history no longer shows it.
+   */
+  private readonly setupsTaken = new Set<string>();
   /** Copies under way, by gateway and the copy's name as its id would be: at most `MAX_BOT_COPIES`. */
   private readonly botCopies = new Set<string>();
   /**
@@ -10159,40 +10166,58 @@ export class ClawtrateClient {
    * With `id`, the ask of an offer a job set in Settings makes (#1750): the same id for every
    * press of that offer, in any window and after a restart. A press already in the outbox or in
    * history under it is that message, sent no second time; a failed or stopped one goes again
-   * under it. It answers only once the gateway took the message, and is refused once it can't go
-   * as it stands, so the offer is kept until then.
+   * under it. It answers only once the gateway took the message, or once it can't go as it
+   * stands: then with `sent: false` and the id its next press goes under, which is a new one
+   * where the gateway keeps the old as a withdrawn steer's. The offer is kept until then.
    */
   async sendSetupMessage(
     key: string,
     text: string,
     stamp: GatewayStamp,
     id?: string,
-  ): Promise<{ messageId: string }> {
+  ): Promise<{ messageId: string; sent?: false }> {
     await this.requireSameGateway(stamp);
     if (!this.state.connection.canWrite)
       throw new Error("Sending to a bot needs write access, so it wasn't asked.");
     if (id === undefined) return { messageId: this.sendMessage(key, text, { mode: "auto" }) };
+    if (this.setupsTaken.has(id)) return { messageId: id };
     const transcript = this.state.transcripts[key];
     const earlier = transcript?.outbox.find((message) => message.id === id);
+    let sentAs = id;
     if (transcript?.items.some((item) => item.idempotencyKey === `${id}:user`)) {
       // In history already: nothing more goes.
-    } else if (earlier?.status === "failed" || earlier?.status === "not-sent") {
+    } else if (
+      earlier?.status === "failed" ||
+      earlier?.status === "not-sent" ||
+      earlier?.status === "unknown"
+    ) {
+      // A withdrawn steer goes again under a new key, in the same place on the shelf.
+      const at = transcript!.outbox.indexOf(earlier);
       this.retryMessage(key, id);
+      sentAs = this.state.transcripts[key]?.outbox[at]?.id ?? id;
     } else if (!earlier || earlier.status === "cancelled") {
       if (earlier) this.deleteMessage(key, id);
       this.queueMessage(key, text, { mode: "auto" }, undefined, undefined, undefined, id);
     }
-    await this.setupTaken(key, id);
-    return { messageId: id };
+    if (!(await this.setupTaken(key, sentAs))) return { messageId: sentAs, sent: false };
+    for (const each of [id, sentAs]) {
+      this.setupsTaken.delete(each);
+      this.setupsTaken.add(each);
+    }
+    for (const each of this.setupsTaken) {
+      if (this.setupsTaken.size <= MAX_SETUPS_TAKEN) break;
+      this.setupsTaken.delete(each);
+    }
+    return { messageId: sentAs };
   }
 
   /**
-   * Settles once the gateway took message `id` of task `key` (history holds it, or the gateway
-   * accepted its send), and is refused once it can't go as it stands: failed, cancelled, stopped
-   * before it left, or gone from the outbox (taken back, deleted, its task let go) unsent.
+   * True once the gateway took message `id` of task `key` (history holds it, or the gateway
+   * accepted its send); false once it can't go as it stands: failed, cancelled, stopped before it
+   * left, its delivery unknown, or gone from the outbox (taken back, deleted, its task let go) unsent.
    */
-  private setupTaken(key: string, id: string): Promise<void> {
-    return new Promise((resolve, reject) => {
+  private setupTaken(key: string, id: string): Promise<boolean> {
+    return new Promise((resolve) => {
       const settled = () => {
         const transcript = this.state.transcripts[key];
         const status = transcript?.outbox.find((message) => message.id === id)?.status;
@@ -10203,15 +10228,16 @@ export class ClawtrateClient {
           status === "handled"
         ) {
           unsubscribe();
-          resolve();
+          resolve(true);
         } else if (
           status === undefined ||
           status === "failed" ||
           status === "cancelled" ||
-          status === "not-sent"
+          status === "not-sent" ||
+          status === "unknown"
         ) {
           unsubscribe();
-          reject(new Error("The message wasn't sent, so the bot wasn't asked."));
+          resolve(false);
         }
       };
       const unsubscribe = this.store.subscribe(settled);

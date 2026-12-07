@@ -8,7 +8,7 @@
 // An offer is for the bot the gateway made (its creation record), so one deleted and remade under
 // the same id has none, and it goes once a list read on that gateway no longer holds the bot (#1750).
 
-import { randomId, type Bot, type GatewayStamp } from "@clawtrate/core";
+import { randomId, type Bot, type GatewayStamp, type Transcript } from "@clawtrate/core";
 import type { SetupAsk } from "./setup-ask.ts";
 import { useSyncExternalStore } from "react";
 import { readPreference, writePreference } from "../preferences.ts";
@@ -194,7 +194,49 @@ export function askAnswered(ask: SetupAsk, next: SetupAsk | null): SetupAsk | nu
       read(scope).filter((each) => each.bot !== ask.botId),
     );
     asking.delete(askingKey(scope, ask.botId));
-  } else asking.set(askingKey(scope, ask.botId), "failed");
+  } else {
+    // A withdrawn steer goes again under a new id: the offer's next press is that message.
+    const moved = next.id;
+    if (moved && moved !== ask.id)
+      write(
+        scope,
+        read(scope).map((each) =>
+          each.bot === ask.botId && each.id === ask.id ? { ...each, id: moved } : each,
+        ),
+      );
+    asking.set(askingKey(scope, ask.botId), "failed");
+  }
   changed();
   return null;
+}
+
+/**
+ * Offers whose ask the gateway took, as a task this window holds shows it: in history, or sent,
+ * unconfirmed or handled in the outbox. They go, whichever window pressed them, and one whose
+ * window closed before the answer came is not offered again.
+ */
+export function dropTakenOffers(
+  scope: string,
+  transcripts: Readonly<Record<string, Pick<Transcript, "items" | "outbox">>>,
+): void {
+  const offers = read(scope);
+  if (!offers.some((each) => each.id)) return;
+  const tasks = Object.values(transcripts);
+  const taken = (id: string) =>
+    tasks.some(
+      (task) =>
+        task.items.some((item) => item.idempotencyKey === `${id}:user`) ||
+        task.outbox.some(
+          (message) =>
+            message.id === id &&
+            (message.status === "sent" ||
+              message.status === "unconfirmed" ||
+              message.status === "handled"),
+        ),
+    );
+  const kept = offers.filter((each) => !each.id || !taken(each.id));
+  if (kept.length === offers.length) return;
+  write(scope, kept);
+  for (const each of offers) if (!kept.includes(each)) asking.delete(askingKey(scope, each.bot));
+  changed();
 }

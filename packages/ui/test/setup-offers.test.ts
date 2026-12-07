@@ -22,6 +22,7 @@ import {
   askAnswered,
   askGoing,
   declineSetup,
+  dropTakenOffers,
   jobDigest,
   keepSetupOffers,
   MAX_SETUP_OFFERS,
@@ -197,6 +198,41 @@ describe("#1743: Ask sends the first message once", () => {
     expect(askAnswered(going, next)).toBeNull();
     expect(setupOffer(A, PIP, JOB)).toBe("failed");
     expect(stored()).toEqual([{ bot: "pip", job: jobDigest(JOB), id: going.id }]);
+  });
+
+  it("F-627: not taken under a new id (a withdrawn steer sent again): the offer's next press is that id", async () => {
+    offerSetup(A, PIP, JOB);
+    const going = askGoing(offerAsk("pip", JOB))!;
+    const next = await sendSetup(going, "agent:pip:main", null, async () => ({
+      messageId: "setup-2",
+      sent: false,
+    }));
+    expect(next).toMatchObject({ state: "unasked", id: "setup-2" });
+    expect(askAnswered(going, next)).toBeNull();
+    expect(setupOffer(A, PIP, JOB)).toBe("failed");
+    expect(stored()).toEqual([{ bot: "pip", job: jobDigest(JOB), id: "setup-2" }]);
+    expect(askGoing(offerAsk("pip", JOB))!.id).toBe("setup-2");
+  });
+
+  it("F-627: an ask a task shows the gateway took goes, though the window that pressed it closed first", () => {
+    const empty = { items: [], outbox: [] };
+    const shows = [
+      (id: string) => ({ ...empty, items: [{ idempotencyKey: `${id}:user` }] }),
+      (id: string) => ({ ...empty, outbox: [{ id, status: "unconfirmed" }] }),
+    ];
+    offerSetup(A, { id: "otto" }, JOB);
+    for (const task of shows) {
+      offerSetup(A, PIP, JOB);
+      const { id } = askGoing(offerAsk("pip", JOB))!;
+      // Still held here: not taken yet.
+      dropTakenOffers(A, {
+        "agent:pip:main": { ...empty, outbox: [{ id, status: "held" }] } as never,
+      });
+      expect(setupOffer(A, PIP, JOB)).toBe("sending");
+      dropTakenOffers(A, { "agent:pip:main": task(id!) as never });
+      expect(setupOffer(A, PIP, JOB)).toBeNull();
+      expect(setupOffer(A, { id: "otto" }, JOB)).toBe("offered");
+    }
   });
 
   it("F-627: New bot's first message is kept by the shell as before", () => {

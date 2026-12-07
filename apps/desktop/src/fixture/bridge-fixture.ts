@@ -1526,6 +1526,7 @@ export function createFixtureBridge(
         !sameStamp(command.stamp, gatewayStamp(state.connection))
       )
         throw new Error("This change was made for another gateway, so nothing was sent.");
+      if (accountParams.firstmsg === "waits") return new Promise<never>(() => {});
       return apply({
         type: "sendMessage",
         key: command.key,

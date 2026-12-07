@@ -94,14 +94,15 @@ export async function sendSetup(
   const stamp = ask.state === "send" ? ask.stamp : now;
   if (!stamp || stamp.gatewayId === null) return unasked;
   try {
-    await invoke({
+    const receipt = (await invoke({
       type: "sendSetupMessage",
       key,
       text: ask.text,
       stamp,
       ...(ask.id ? { id: ask.id } : {}),
-    });
-    return null;
+    })) as { messageId: string; sent?: false } | undefined;
+    // An offer's ask the gateway didn't take: its next press goes under the id this one ended on.
+    return receipt?.sent === false ? { ...unasked, id: receipt.messageId } : null;
   } catch {
     return unasked;
   }

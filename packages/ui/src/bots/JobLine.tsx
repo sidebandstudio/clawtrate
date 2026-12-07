@@ -24,7 +24,7 @@ import {
   setupAskFor,
   useSavedJob,
 } from "./setup-ask.ts";
-import { declineSetup, offerScope, useSetupOffer } from "./setup-offers.ts";
+import { declineSetup, notSentWords, offerScope, useSetupOffer } from "./setup-offers.ts";
 
 /** The bots whose line was closed, the latest last: a few, until the app quits. */
 const CLOSED = "job-lines-closed";
@@ -80,11 +80,15 @@ export function JobLine({
           aria-label={`Setting ${bot.name} up`}
           data-testid="setup-line"
         >
-          <p className="name-line-words">{notAskedWords(bot.name)}</p>
+          {/* Refused, the line is titled by that, which its note would only repeat (rule 16). */}
+          <p className="name-line-words" role={offer === "failed" ? "status" : undefined}>
+            {offer === "failed" ? notSentWords(bot.name) : notAskedWords(bot.name)}
+          </p>
           <div className="name-line-actions">
             <SetupOffer
               bot={bot}
               state={offer}
+              noted={false}
               canAsk={canAsk(connection, readOnly)}
               onAsk={() => {
                 const made = setupAskFor(bot.id, current, shown.stamp);
