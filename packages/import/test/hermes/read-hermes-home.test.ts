@@ -292,7 +292,7 @@ describe("finding Hermes homes", () => {
       env: { HERMES_HOME: join(made.dir, "profiles/coder") },
     });
     expect(candidate).toEqual({ dir: made.dir, from: "hermes-home", profile: "coder" });
-    const home = readHermesHome(made.dir, { activeProfile: candidate?.profile });
+    const home = readHermesHome(made.dir, { activeProfile: candidate?.profile ?? "missing" });
     expect(home.bots.filter((bot) => bot.active).map((bot) => bot.id)).toEqual(["coder"]);
   });
 });
