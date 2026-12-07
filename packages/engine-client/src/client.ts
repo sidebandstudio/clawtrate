@@ -66,6 +66,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let shellSequence = 0;
   const reaching = new Set<{ sequence: number; done(): void; fail(error: Error): void }>();
   let address: string | null = null;
+  /** The engine this client last spoke to: what it holds is that engine's. */
+  let engineId: string | null = null;
   let socket: EngineSocket | null = null;
   let ready = false;
   let attempt = 0;
@@ -103,6 +105,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       case "welcome": {
         ready = true;
         attempt = 0;
+        if (engineId !== null && frame.engineId !== engineId) forgetEngine();
+        engineId = frame.engineId;
         update((state) => ({
           ...state,
           connection: welcomed(state.connection, frame, clock.now()),
@@ -193,6 +197,21 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     reaching.clear();
   };
 
+  /** Another engine at the same address: nothing held of the old one stays, or is sent to it. */
+  const forgetEngine = () => {
+    requests.forget();
+    for (const wait of reaching) wait.fail(new OutcomeUnknownError());
+    reaching.clear();
+    records.clear();
+    bots = [];
+    shellSequence = 0;
+    update((state) => ({
+      ...initialState,
+      transcripts: openTranscripts(),
+      connection: state.connection,
+    }));
+  };
+
   /** A command's answer once the shell shows what it did: a stream's frame comes on its own. */
   const reached = (committed: Committed): Promise<Committed> =>
     committed.sequence <= shellSequence
@@ -230,6 +249,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         records.clear();
         bots = [];
         shellSequence = 0;
+        engineId = null;
       }
       address = url;
       attempt = 0;
@@ -263,6 +283,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       records.clear();
       bots = [];
       shellSequence = 0;
+      engineId = null;
       const { target } = store.get().connection;
       update(() => ({
         ...initialState,

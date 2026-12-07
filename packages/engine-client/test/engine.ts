@@ -43,17 +43,25 @@ export function manualClock(): EngineClock & { advance(ms: number): void } {
   };
 }
 
-/** An engine whose bots' `codex` plays `turns`, one script a turn of each task. */
-export async function engine(turns: (readonly ScriptStep[])[]) {
+/**
+ * An engine whose bots' `codex` plays `turns`, one script a turn of each task. `home` and `port`
+ * start one again where another was: the same engine with the same home, another with a new one.
+ */
+export async function engine(
+  turns: (readonly ScriptStep[])[],
+  options: { home?: string; port?: number } = {},
+) {
+  const home = options.home ?? join(tempDir("engine-client-"), "home");
   const started = await startEngine({
-    home: join(tempDir("engine-client-"), "home"),
+    home,
     ownerSecret: SECRET,
     agents: new Map([["codex", new ScriptedAgent({ turns })]]),
     env: {},
     clock: manualClock(),
+    ...(options.port === undefined ? {} : { port: options.port }),
   });
   onTestFinished(() => started.close());
-  return { ...started, address: `ws://127.0.0.1:${started.port}/ws` };
+  return { ...started, home, address: `ws://127.0.0.1:${started.port}/ws` };
 }
 
 export interface Peer {

@@ -97,6 +97,65 @@ describe("the task record", () => {
   });
 });
 
+describe("streamed text after a drop", () => {
+  it("gives way to a snapshot that holds more of the message, and goes when its turn ends", () => {
+    const queued = event("message.sent", {
+      messageId: "m1",
+      role: "person",
+      text: "Hi",
+      ordinal: 1,
+      startsTurn: "u3",
+    });
+    const began = event("turn.began", { turnId: "u3", canSteer: false });
+    const held = applyLive(applyEvents(empty, [queued, began]), {
+      taskId: "t1",
+      turnId: "u3",
+      messageId: "b3",
+      text: "Hel",
+    });
+    const after = applyEvents(empty, [
+      queued,
+      began,
+      event("bot.message", {
+        messageId: "b3",
+        turnId: "u3",
+        text: "Hello wor",
+        status: "streaming",
+        ordinal: 2,
+      }),
+    ]);
+    const snapshot = fromSnapshot(
+      {
+        t: "task.snapshot",
+        taskId: "t1",
+        sequence: after.sequence,
+        task,
+        messages: [...after.messages],
+        turns: [...after.turns],
+        items: [],
+        requests: [],
+        earlier: false,
+      },
+      held,
+    );
+    expect(snapshot.live).toEqual({});
+    expect(transcriptOf("t1", snapshot, 1).live?.text).toBe("Hello wor");
+
+    const streaming = applyLive(snapshot, {
+      taskId: "t1",
+      turnId: "u3",
+      messageId: "b3",
+      text: "Hello world, and",
+    });
+    expect(transcriptOf("t1", streaming, 1).live?.text).toBe("Hello world, and");
+    const ended = applyEvents(streaming, [
+      event("turn.ended", { turnId: "u3", status: "stopped" }),
+    ]);
+    expect(ended.live).toEqual({});
+    expect(transcriptOf("t1", ended, 1).live).toBeNull();
+  });
+});
+
 describe("the transcript", () => {
   it("draws an open question as a pending card and its run as waiting", () => {
     const record = applyEvents(empty, [

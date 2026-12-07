@@ -30,7 +30,7 @@ export interface TaskRecord {
 
 type Snapshot = Extract<ServerFrame, { t: "task.snapshot" }>;
 
-/** A record from a snapshot; what streamed of a message that is still not whole is kept. */
+/** A record from a snapshot; streamed text the snapshot does not hold yet is kept. */
 export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
   const { sequence, task, messages, turns, items, requests, earlier } = frame;
   const live = held?.live ?? {};
@@ -47,21 +47,30 @@ export function applyEvents(record: TaskRecord, events: readonly StoredEvent[]):
   return next === record ? record : settleLive(next);
 }
 
-/** A streaming reply's text so far; dropped for a message already stored whole. */
-export function applyLive(record: TaskRecord, piece: LivePiece): TaskRecord {
+/**
+ * Whether streamed text is behind what the record holds: its message is stored whole or at least
+ * as long, or its turn has ended. Nothing of an ended turn stays streamed.
+ */
+function stale(record: TaskRecord, piece: LivePiece): boolean {
   const stored = record.messages.find((message) => message.id === piece.messageId);
-  if (stored?.status === "whole" || record.live[piece.messageId]?.text === piece.text) {
-    return record;
-  }
+  const turn = record.turns.find((each) => each.id === piece.turnId);
+  return (
+    stored?.status === "whole" ||
+    (stored !== undefined && stored.text.length >= piece.text.length) ||
+    (turn !== undefined && turn.status !== "queued" && turn.status !== "running")
+  );
+}
+
+/** A streaming reply's text so far, while it is ahead of what is stored. */
+export function applyLive(record: TaskRecord, piece: LivePiece): TaskRecord {
+  if (stale(record, piece) || record.live[piece.messageId]?.text === piece.text) return record;
   return { ...record, live: { ...record.live, [piece.messageId]: piece } };
 }
 
 function settleLive(record: TaskRecord): TaskRecord {
-  const whole = Object.keys(record.live).filter((id) =>
-    record.messages.some((message) => message.id === id && message.status === "whole"),
-  );
-  if (whole.length === 0) return record;
+  const behind = Object.values(record.live).filter((piece) => stale(record, piece));
+  if (behind.length === 0) return record;
   const live = { ...record.live };
-  for (const id of whole) delete live[id];
+  for (const piece of behind) delete live[piece.messageId];
   return { ...record, live };
 }

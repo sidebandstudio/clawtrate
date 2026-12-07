@@ -70,6 +70,11 @@ export function createRequests(prefix: string) {
     dropped: () => fail((entry) => entry.sends < (entry.frame.t === "call" ? 1 : 2)),
     /** The connection ended for good. */
     fail: () => fail(),
+    /** Another engine answers: nothing meant for the old one is sent, whether it went or not. */
+    forget() {
+      for (const entry of pending.values()) entry.reject(new OutcomeUnknownError());
+      pending.clear();
+    },
     settle(frame: Extract<ServerFrame, { t: "result" | "answer" }>) {
       const entry = pending.get(frame.id);
       if (entry === undefined) return;
