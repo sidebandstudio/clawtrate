@@ -228,7 +228,7 @@ function wordsFor(
               ? "The request didn't go through."
               : "Couldn't send the request.",
           rest: connection.upgrade.error ? ` ${connection.upgrade.error}` : "",
-          action: ACCESS_WORDS.tryAgain,
+          action: connection.status === "error" ? null : ACCESS_WORDS.tryAgain,
         };
       // Fixed words: the gateway's own can carry what this line must not show.
       return {
@@ -239,7 +239,7 @@ function wordsFor(
               ? " The connection stopped."
               : " Pair this device again."
             : " This device can still read.",
-        action: ACCESS_WORDS.tryAgain,
+        action: connection.status === "error" ? null : ACCESS_WORDS.tryAgain,
       };
     case "granted-less":
       if (need === "admin")

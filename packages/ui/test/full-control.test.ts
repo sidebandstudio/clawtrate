@@ -230,6 +230,8 @@ describe("the admin and device bars of a full pairing", () => {
       expect(html).toContain("Pair this device again.");
       expect(html).not.toContain("Waiting for the gateway");
       expect(html).not.toContain("Couldn&#x27;t send the request.");
+      expect(html).not.toContain("Try again");
+      expect(html).not.toContain("Request again");
       expect(html).not.toContain("<button");
     }
   });
