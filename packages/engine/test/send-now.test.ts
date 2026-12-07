@@ -1,0 +1,189 @@
+// A queued message sent ahead of its turn, and what a follower of its task sees of it.
+import { randomUUID } from "node:crypto";
+import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished } from "vitest";
+import {
+  createTurnRunner,
+  Live,
+  type BotSetup,
+  type EngineRecord,
+  type StoredEvent,
+} from "../src/index.ts";
+import { recordPath, testRecord } from "./helpers.ts";
+import { manualClock, owner, serve, type Frame } from "./socket.ts";
+
+const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
+
+let commands = 0;
+const command = (record: EngineRecord, kind: string, payload: Record<string, unknown>) =>
+  record.commit({ id: `person-${++commands}`, kind, payload, at: 5000 });
+
+/** A record whose turns wait until `run` starts its runner and worker. */
+function engine(options: { canSteer: boolean }) {
+  const record = testRecord(recordPath(), { newId: randomUUID });
+  const clock = manualClock();
+  clock.advance(10_000);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  // The first turn waits until `release`; the others say what they were sent.
+  const first: ScriptStep[] = [{ type: "pause", ms: 1 }];
+  const agent = new ScriptedAgent({
+    turns: [first, ...Array.from({ length: 4 }, () => [])],
+    clock: { sleep: () => held },
+    capabilities: { canSteer: options.canSteer },
+  });
+  const taskId = taskOf(command(record, "task.create", { botId: "bot-1" }));
+  const send = (text: string) => {
+    const sent = command(record, "message.send", { taskId, text }).events[0]?.payload;
+    return { messageId: String(sent?.messageId), turnId: String(sent?.startsTurn) };
+  };
+  const run = () => {
+    const runner = createTurnRunner({
+      record,
+      agents: new Map([["scripted", agent]]),
+      resolveBot: async () => BOT,
+      live: new Live(),
+      clock,
+    });
+    onTestFinished(() => runner.close());
+    return record.startWorker({ handlers: runner.handlers, now: clock.now });
+  };
+  return { record, clock, agent, taskId, send, run, release };
+}
+
+const taskOf = (result: { events: StoredEvent[] }) => String(result.events[0]?.taskId);
+
+const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
+  new Promise<StoredEvent>((resolve) => {
+    const stop = record.subscribe((event) => {
+      if (!match(event)) return;
+      stop();
+      resolve(event);
+    });
+  });
+
+/** Presses send now from a socket that follows the task; gives its result and its task frames. */
+async function pressFollowing(e: ReturnType<typeof engine>, messageId: string) {
+  const { record, taskId, clock } = e;
+  const server = await serve(record, { clock });
+  const peer = await owner(server.port);
+  const after = record.snapshot(taskId).sequence;
+  peer.send({ t: "follow", stream: "task", taskId, after });
+  expect(await peer.next()).toEqual({ t: "task.events", taskId, events: [] });
+  peer.send({ t: "command", id: "now-1", kind: "queued.send-now", payload: { messageId } });
+  const frames: Frame[] = [await peer.next(), await peer.next()];
+  const result = frames.find((frame) => frame.t === "result");
+  const events = frames.filter((frame) => frame.t === "task.events");
+  return { result, events };
+}
+
+describe("queued.send-now", () => {
+  it("gives a queued message to the running turn that can take it, in one frame", async () => {
+    const e = engine({ canSteer: true });
+    const first = e.send("Plan the release");
+    const second = e.send("Also check the changelog");
+    const began = until(e.record, (event) => event.kind === "turn.began");
+    const worker = e.run();
+    await began;
+
+    const { result, events } = await pressFollowing(e, second.messageId);
+    expect(result).toMatchObject({ ok: true, committed: true });
+    // One frame: the message is never both waiting and given to the turn.
+    expect(events).toHaveLength(1);
+    expect((events[0]?.events as StoredEvent[]).map((event) => event.kind)).toEqual([
+      "message.steered",
+    ]);
+    const { messages, turns } = e.record.snapshot(e.taskId);
+    expect(turns.map((turn) => [turn.id, turn.status])).toEqual([[first.turnId, "running"]]);
+    expect(messages.map(({ id, status, turnId }) => [id, status, turnId])).toEqual([
+      [first.messageId, "sent", null],
+      [second.messageId, "steered", first.turnId],
+    ]);
+
+    // A second press finds nothing waiting.
+    const again = command(e.record, "queued.send-now", { messageId: second.messageId });
+    expect(again.receipt).toMatchObject({
+      status: "refused",
+      error: "That message is not waiting.",
+    });
+
+    e.release();
+    await worker.drain();
+    expect(e.agent.steered).toEqual(["Also check the changelog"]);
+    expect(e.record.snapshot(e.taskId).turns).toHaveLength(1);
+  });
+
+  it("makes a queued message's turn the next to start when none is running", async () => {
+    const e = engine({ canSteer: true });
+    const first = e.send("One");
+    const second = e.send("Two");
+    const third = e.send("Three");
+
+    const { result, events } = await pressFollowing(e, third.messageId);
+    expect(result).toMatchObject({ ok: true, committed: true });
+    expect(events).toHaveLength(1);
+    const [requeued] = events[0]?.events as StoredEvent[];
+    expect(requeued?.kind).toBe("turns.requeued");
+    const moved = requeued?.payload.requeued as { messageId: string }[];
+    expect(moved.map((each) => each.messageId)).toEqual([first.messageId, second.messageId]);
+    // Waiting in the order they will start; each message keeps its place.
+    const { messages, turns } = e.record.snapshot(e.taskId);
+    expect(turns.map((turn) => [turn.messageId, turn.status])).toEqual([
+      [third.messageId, "queued"],
+      [first.messageId, "queued"],
+      [second.messageId, "queued"],
+    ]);
+    expect(turns[0]?.id).toBe(third.turnId);
+    expect(messages.map((message) => message.text)).toEqual(["One", "Two", "Three"]);
+
+    const started: string[] = [];
+    e.record.subscribe((event) => {
+      if (event.kind !== "turn.began") return;
+      const turn = e.record.snapshot(e.taskId).turns.find((t) => t.id === event.payload.turnId);
+      started.push(String(turn?.messageId));
+    });
+    e.release();
+    await e.run().drain();
+    expect(started).toEqual([third.messageId, first.messageId, second.messageId]);
+    expect(e.record.snapshot(e.taskId).turns.map((turn) => turn.status)).toEqual([
+      "finished",
+      "finished",
+      "finished",
+    ]);
+  });
+
+  it("refuses while a turn runs that cannot take a message", async () => {
+    const e = engine({ canSteer: false });
+    e.send("One");
+    const second = e.send("Two");
+    const began = until(e.record, (event) => event.kind === "turn.began");
+    const worker = e.run();
+    await began;
+    const pressed = command(e.record, "queued.send-now", { messageId: second.messageId });
+    expect(pressed.receipt).toMatchObject({
+      status: "refused",
+      error: "The running turn can't take a message now. This one waits for it.",
+    });
+    e.release();
+    await worker.drain();
+  });
+
+  it("refuses a check-in's queued message", () => {
+    const { record } = engine({ canSteer: true });
+    const created = command(record, "checkin.create", {
+      botId: "bot-1",
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 10_000_000 },
+    });
+    const checkInId = (created.events[0]?.payload.checkIn as { id: string }).id;
+    const ran = command(record, "checkin.run", { checkInId });
+    const sent = ran.events.find((event) => event.kind === "message.sent");
+    expect(sent?.payload.checkInId).toBe(checkInId);
+    const pressed = command(record, "queued.send-now", { messageId: sent?.payload.messageId });
+    expect(pressed.receipt).toMatchObject({
+      status: "refused",
+      error: "Only a message you wrote can be sent now.",
+    });
+  });
+});

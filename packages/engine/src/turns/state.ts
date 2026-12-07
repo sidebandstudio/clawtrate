@@ -217,6 +217,24 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
     db.prepare("DELETE FROM messages WHERE id = ?").run(value(event, "messageId"));
   },
+  "message.steered"(db, event) {
+    db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "queuedTurnId"));
+    db.prepare("UPDATE messages SET status = 'steered', turn_id = ? WHERE id = ?").run(
+      value(event, "turnId"),
+      value(event, "messageId"),
+    );
+  },
+  "turns.requeued"(db, event) {
+    const requeued = event.payload.requeued as {
+      turnId: string;
+      newTurnId: string;
+      messageId: string;
+    }[];
+    for (const { turnId, newTurnId, messageId } of requeued) {
+      db.prepare("DELETE FROM turns WHERE id = ?").run(turnId);
+      queueTurn(db, event, newTurnId, messageId);
+    }
+  },
   "agent.session"(db, event) {
     db.prepare("UPDATE tasks SET agent_session_id = ? WHERE id = ?").run(
       value(event, "agentSessionId"),

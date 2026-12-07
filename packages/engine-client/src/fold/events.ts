@@ -147,6 +147,26 @@ export const PROJECT: Record<string, Projector> = {
       messages: record.messages.filter((message) => message.id !== messageId),
     };
   },
+  "message.steered"(record, event) {
+    const { payload } = event;
+    const messageId = text(payload, "messageId");
+    return {
+      ...record,
+      turns: record.turns.filter((turn) => turn.id !== text(payload, "queuedTurnId")),
+      messages: change(
+        record.messages,
+        (message) => message.id === messageId,
+        (message) => ({ ...message, status: "steered", turnId: text(payload, "turnId") }),
+      ),
+    };
+  },
+  "turns.requeued"(record, event) {
+    const requeued = (event.payload.requeued ?? []) as Payload[];
+    return requeued.reduce((next, each) => {
+      const turns = next.turns.filter((turn) => turn.id !== text(each, "turnId"));
+      return queue({ ...next, turns }, event, text(each, "newTurnId"), text(each, "messageId"));
+    }, record);
+  },
   "bot.message"(record, event) {
     const { payload } = event;
     const id = text(payload, "messageId");

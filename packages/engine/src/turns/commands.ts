@@ -180,6 +180,53 @@ const PERSON: Record<string, Decider> = {
     return { events: [{ kind: "turn.cancelled", taskId: turn.taskId, payload }], effects: [] };
   },
 
+  /**
+   * A queued message of the person's own, sent ahead of its turn: to the running turn when it can
+   * take it, or, with none running, as the next turn to start.
+   */
+  "queued.send-now"(state, command, newId) {
+    const turn = state.turnOfMessage(text(command, "messageId") ?? "");
+    const message = turn === undefined ? undefined : state.message(turn.messageId);
+    if (turn?.status !== "queued" || message === undefined) {
+      return { refused: "That message is not waiting." };
+    }
+    if (message.role !== "person" || message.checkInId !== null) {
+      return { refused: "Only a message you wrote can be sent now." };
+    }
+    const { taskId } = turn;
+    const running = state.runningTurn(taskId);
+    if (running !== undefined) {
+      if (!running.canSteer || running.stopRequested) {
+        return { refused: "The running turn can't take a message now. This one waits for it." };
+      }
+      const payload = { messageId: message.id, queuedTurnId: turn.id, turnId: running.id };
+      return {
+        events: [{ kind: "message.steered", taskId, payload }],
+        effects: [
+          {
+            kind: "turn.steer",
+            payload: { taskId, turnId: running.id, messageId: message.id, text: message.text },
+          },
+        ],
+      };
+    }
+    // A task's turns start in the order they were queued: each other waiting turn is queued
+    // again, behind this one, under a new id. What was to start the old one finds it gone.
+    const others = state.activeTurns(taskId).filter((each) => each.status === "queued");
+    if (others[0]?.id === turn.id) return NOTHING;
+    const requeued: { turnId: string; newTurnId: unknown; messageId: string }[] = [];
+    const effects: NewEffect[] = [];
+    for (const other of others) {
+      if (other.id === turn.id) continue;
+      const queued = queueTurn(taskId, other.messageId, newId);
+      const newTurnId = queued.events[0]?.payload.turnId;
+      requeued.push({ turnId: other.id, newTurnId, messageId: other.messageId });
+      effects.push(...queued.effects);
+    }
+    // One event, so a follower never sees the turns half reordered.
+    return { events: [{ kind: "turns.requeued", taskId, payload: { requeued } }], effects };
+  },
+
   "request.answer"(state, command, newId) {
     const request = requestOf(state, command);
     if (request === undefined) return { refused: "That question does not exist." };

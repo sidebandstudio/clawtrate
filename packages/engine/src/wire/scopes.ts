@@ -10,6 +10,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "message.send": "operate",
   "turn.stop": "operate",
   "queued.cancel": "operate",
+  "queued.send-now": "operate",
   "request.answer": "operate",
   "request.skip": "operate",
   "task.rename": "operate",

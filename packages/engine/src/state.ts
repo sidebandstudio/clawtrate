@@ -61,6 +61,8 @@ function touchTask(db: DatabaseSync, event: StoredEvent): void {
 const PERSON_TURN_EVENTS = [
   "turn.stopping",
   "turn.cancelled",
+  "message.steered",
+  "turns.requeued",
   "request.answered",
   "request.skipped",
 ];
