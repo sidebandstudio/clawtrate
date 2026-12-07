@@ -341,7 +341,9 @@ export function T3CodeConnect({
               label={TITLE}
               value={shortStatus}
               valueID="t3-code-state"
-              valueDot={isConnecting ? "connecting" : !failed && shown === "connected" ? "connected" : "off"}
+              valueDot={
+                isConnecting ? "connecting" : !failed && shown === "connected" ? "connected" : "off"
+              }
             />
           </View>
           <Button
@@ -360,7 +362,9 @@ export function T3CodeConnect({
           valueID="t3-code-state"
           label={action === "read" ? labels.read : action ? `${labels[action]} T3 Code` : TITLE}
           value={shortStatus}
-          valueDot={isConnecting ? "connecting" : !failed && shown === "connected" ? "connected" : "off"}
+          valueDot={
+            isConnecting ? "connecting" : !failed && shown === "connected" ? "connected" : "off"
+          }
           onPress={() => (action ? act() : setShowStatus(true))}
           disabled={disabled || busy !== null || isConnecting}
           busy={busy !== null || isConnecting}
