@@ -1,28 +1,17 @@
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { findOpenClawHomes, readOpenClawHome, type OpenClawHome } from "../src/index.ts";
-import { DECOY, makeAgentDatabase, makeHome, makeStateDatabase, write } from "./make-home.ts";
-
-/** Every entry under `dir` with its kind and, for a file, its bytes' hash; a link with its target. */
-function treeHash(dir: string): string[] {
-  const out: string[] = [];
-  const walk = (path: string) => {
-    for (const name of readdirSync(path).sort()) {
-      const each = join(path, name);
-      const stat = lstatSync(each);
-      if (stat.isSymbolicLink()) out.push(`${each} -> ${readlinkSync(each)}`);
-      else if (stat.isDirectory()) {
-        out.push(`${each}/`);
-        walk(each);
-      } else out.push(`${each} ${createHash("sha256").update(readFileSync(each)).digest("hex")}`);
-    }
-  };
-  walk(dir);
-  return out;
-}
+import {
+  DECOY,
+  makeAgentDatabase,
+  makeHome,
+  makeStateDatabase,
+  treeHash,
+  write,
+} from "./make-home.ts";
 
 const why = (home: OpenClawHome, where: string) =>
   home.skipped.filter((each) => each.where.endsWith(where)).map((each) => each.why);

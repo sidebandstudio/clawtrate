@@ -2,7 +2,15 @@
 // every kind, a bot database with plain, compressed and archived messages, and decoys that must
 // never come over.
 import { createHash } from "node:crypto";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { zstdCompressSync } from "node:zlib";
@@ -22,6 +30,24 @@ export type MadeHome = {
 export function write(path: string, content: string | Uint8Array): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
+}
+
+/** Every entry under `dir` with its kind and, for a file, its bytes' hash; a link with its target. */
+export function treeHash(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (path: string) => {
+    for (const name of readdirSync(path).sort()) {
+      const each = join(path, name);
+      const stat = lstatSync(each);
+      if (stat.isSymbolicLink()) out.push(`${each} -> ${readlinkSync(each)}`);
+      else if (stat.isDirectory()) {
+        out.push(`${each}/`);
+        walk(each);
+      } else out.push(`${each} ${createHash("sha256").update(readFileSync(each)).digest("hex")}`);
+    }
+  };
+  walk(dir);
+  return out;
 }
 
 const skill = (name: string, description: string) =>
