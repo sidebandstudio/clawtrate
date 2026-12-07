@@ -17,57 +17,14 @@ import {
   type Payload,
   type ShellBot,
 } from "@clawtrate/engine/wire";
+import { retryWait, SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
 import { refusal, welcomed } from "./fold/connection.ts";
 import { applyEvents, applyLive, fromSnapshot, type TaskRecord } from "./fold/record.ts";
 import { foldShell } from "./fold/shell.ts";
 import { loadingTranscript, transcriptOf } from "./fold/transcript.ts";
-import { NotAvailable, OutcomeUnknownError } from "./errors.ts";
 import type { HostClient } from "./host.ts";
+import { createRequests, type Committed } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
-
-/** The time and the timers the client uses; tests pass one they move by hand. */
-export interface EngineClock {
-  now(): number;
-  /** Calls `fn` after `ms`; what it returns cancels that. */
-  after(ms: number, fn: () => void): () => void;
-}
-
-const SYSTEM_CLOCK: EngineClock = {
-  now: () => Date.now(),
-  after(ms, fn) {
-    const timer = setTimeout(fn, ms);
-    return () => clearTimeout(timer);
-  },
-};
-
-/** The first wait before a reconnect; each failed one doubles it, up to `RETRY_MAX_MS`. */
-export const RETRY_FIRST_MS = 500;
-export const RETRY_MAX_MS = 30_000;
-export const NOT_CONNECTED = "Not connected to the engine.";
-
-/** The engine refused a command, a read or a call, in its own words. */
-export class EngineRefusal extends Error {
-  readonly reason: string;
-
-  constructor(reason: string) {
-    super(reason);
-    this.name = "EngineRefusal";
-    this.reason = reason;
-  }
-}
-
-/** A command the engine took: the sequence it reached and the ids it made, in order. */
-export type Committed = { sequence: number; made: string[] };
-
-type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
-
-interface Pending {
-  frame: Request;
-  /** How many times it went out. */
-  sends: number;
-  resolve(value: unknown): void;
-  reject(error: unknown): void;
-}
 
 export interface EngineClientOptions {
   /** A socket with the browser's shape, open on `url`. */
@@ -100,11 +57,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const { open, clock = SYSTEM_CLOCK } = options;
   let credential = options.credential;
   const store = createStore<ClawtrateState>(initialState);
-  const pending = new Map<string, Pending>();
+  const requests = createRequests(randomId());
   const follows = new Map<string, number>();
   const records = new Map<string, TaskRecord>();
-  const prefix = randomId();
-  let count = 0;
   let bots: readonly ShellBot[] = [];
   let address: string | null = null;
   let socket: EngineSocket | null = null;
@@ -137,15 +92,6 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       : { t: "follow", stream: "task", taskId, after: held.sequence };
   };
 
-  /** Every request still waiting fails: one that went out may have taken effect. */
-  const failPending = (keep: (entry: Pending) => boolean = () => false) => {
-    for (const [id, entry] of pending) {
-      if (keep(entry)) continue;
-      pending.delete(id);
-      entry.reject(entry.sends > 0 ? new OutcomeUnknownError() : new Error(NOT_CONNECTED));
-    }
-  };
-
   const receive = (data: unknown) => {
     const frame = decodeServerFrame(data);
     if (frame === undefined) return;
@@ -156,28 +102,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         connection({ ...welcomed(store.get().connection, frame, clock.now()) });
         send({ t: "follow", stream: "shell" });
         for (const taskId of follows.keys()) send(followFrame(taskId));
-        for (const entry of pending.values()) {
-          send(entry.frame);
-          entry.sends += 1;
-        }
-        return;
+        return requests.resend(send);
       }
       case "refused":
         address = null;
         connection({ status: "error", error: refusal(frame.reason), retryAt: null });
-        return failPending();
+        return requests.fail();
       case "result":
-      case "answer": {
-        const entry = pending.get(frame.id);
-        if (entry === undefined) return;
-        pending.delete(frame.id);
-        if (!frame.ok) {
-          const unknown = frame.reason === `unknown ${entry.frame.t}`;
-          return entry.reject(unknown ? new NotAvailable() : new EngineRefusal(frame.reason));
-        }
-        if (frame.t === "answer") return entry.resolve(frame.value);
-        return entry.resolve({ sequence: frame.sequence, made: frame.made });
-      }
+      case "answer":
+        return requests.settle(frame);
       case "shell": {
         bots = frame.bots;
         const { gatewayId, target, connectedAt } = store.get().connection;
@@ -205,9 +138,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     socket = null;
     ready = false;
     if (address === null) return;
-    // Sent twice, or a call (which writes outside the record): its outcome is not known.
-    failPending((entry) => entry.sends < (entry.frame.t === "call" ? 1 : 2));
-    const wait = Math.min(RETRY_FIRST_MS * 2 ** attempt, RETRY_MAX_MS);
+    requests.dropped();
+    const wait = retryWait(attempt);
     attempt += 1;
     connection({ status: "reconnecting", retryAt: clock.now() + wait });
     cancelRetry = clock.after(wait, () => {
@@ -238,19 +170,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     socket = null;
     ready = false;
     closing?.close();
-    failPending();
+    requests.fail();
   };
 
-  const request = (t: Request["t"], kind: string, payload: Payload) =>
-    new Promise<unknown>((resolve, reject) => {
-      if (address === null) return reject(new Error(NOT_CONNECTED));
-      const frame = { t, id: `${prefix}:${++count}`, kind, payload };
-      const entry: Pending = { frame, sends: 0, resolve, reject };
-      pending.set(frame.id, entry);
-      if (!ready || socket?.readyState !== OPEN) return;
-      send(frame);
-      entry.sends = 1;
-    });
+  /** The socket a request goes out on now, or null when there is no engine to send it to. */
+  const sender = () =>
+    address === null
+      ? null
+      : (frame: ClientFrame) => {
+          if (!ready || socket?.readyState !== OPEN) return false;
+          send(frame);
+          return true;
+        };
 
   const client: EngineClient = {
     store,
@@ -308,9 +239,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       close();
       address = null;
     },
-    command: (kind, payload) => request("command", kind, payload) as Promise<Committed>,
-    read: (kind, payload) => request("read", kind, payload),
-    call: (kind, payload) => request("call", kind, payload),
+    command: (kind, payload) =>
+      requests.add("command", kind, payload, sender()) as Promise<Committed>,
+    read: (kind, payload) => requests.add("read", kind, payload, sender()),
+    call: (kind, payload) => requests.add("call", kind, payload, sender()),
     follow(taskId) {
       const openers = follows.get(taskId) ?? 0;
       follows.set(taskId, openers + 1);

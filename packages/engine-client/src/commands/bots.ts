@@ -11,7 +11,8 @@ import {
   type MemoryFile,
 } from "@clawtrate/core";
 import { AGENTS, type BotAgent, type ShellBot } from "@clawtrate/engine/wire";
-import { EngineRefusal, type EngineClient } from "../client.ts";
+import type { EngineClient } from "../client.ts";
+import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 
 /** A write refused because the file changed since it was read, in the words screens look for. */
