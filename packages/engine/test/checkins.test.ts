@@ -520,3 +520,123 @@ describe("check-ins across daylight-saving changes", () => {
     ]);
   });
 });
+
+describe("a check-in's next run, its limits and its pages", () => {
+  it("a once moved while its bot was removed fires once, at its new time", async () => {
+    const e = engine();
+    const id = create(e, { kind: "once", at: T0 + HOUR });
+    e.bot("remove");
+    e.command("checkin.update", { checkInId: id, schedule: { kind: "once", at: T0 + 3 * HOUR } });
+    e.clock.set(T0 + 2 * HOUR);
+    e.bot("restore");
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 3 * HOUR);
+    await live(e, T0 + 2 * HOUR, T0 + 5 * HOUR);
+    expect(runs(e.record, id).map((run) => [run.slot, run.status])).toEqual([
+      [T0 + 3 * HOUR, "sent"],
+    ]);
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, nextRunAt: null });
+    // Turned on again, a once that has run at its time stays off.
+    const again = e.command("checkin.enable", { checkInId: id });
+    expect(again.receipt.status).toBe("refused");
+  });
+
+  it("a cron back after a long removal runs next from then, with nothing missed", () => {
+    const e = engine();
+    const id = create(e, { kind: "cron", expression: "0 8 * * *", timeZone: "UTC" });
+    e.bot("remove");
+    e.clock.set(T0 + 3 * 24 * HOUR);
+    e.bot("restore");
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 3 * 24 * HOUR + 23 * HOUR);
+    expect(e.scheduler.tick()).toBe(0);
+    expect(runs(e.record, id)).toEqual([]);
+    expect(messagesOf(e.record, id)).toEqual([]);
+  });
+
+  it("a slot that comes back after the clock went back is stepped over, not replayed for ever", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
+    e.clock.set(T0 + HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    await e.worker.drain();
+    // The clock goes back half an hour, and the check-in is turned off and on.
+    e.clock.set(T0 + 0.5 * HOUR);
+    e.command("checkin.disable", { checkInId: id });
+    e.command("checkin.enable", { checkInId: id });
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + HOUR);
+    e.clock.set(T0 + HOUR);
+    expect(e.scheduler.tick()).toBe(0);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 2 * HOUR);
+    e.clock.set(T0 + 2 * HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    expect(sent(e.record, id)).toHaveLength(2);
+  });
+
+  it("limits a name and a text, and lists a page at a time with the text cut", () => {
+    const e = engine();
+    const schedule = { kind: "every", ms: HOUR, anchor: T0 };
+    const long = (field: string, value: string) =>
+      e.command("checkin.create", {
+        botId: "bot-1",
+        name: "Morning",
+        text: "Plan the day.",
+        schedule,
+        [field]: value,
+      }).receipt.error;
+    expect(long("name", "n".repeat(81))).toBe("That name is too long.");
+    expect(long("text", "t".repeat(64 * 1024 + 1))).toBe("That text is too long.");
+    const id = create(e, schedule, { text: `${"word ".repeat(12_000)}end` });
+    const update = e.command("checkin.update", { checkInId: id, name: "n".repeat(81) });
+    expect(update.receipt.error).toBe("That name is too long.");
+
+    e.clock.set(T0 + MINUTE);
+    create(e, schedule, { name: "Second" });
+    e.clock.set(T0 + 2 * MINUTE);
+    create(e, schedule, { name: "Third" });
+    const first = page<{ checkIns: ListedCheckIn[]; next: unknown }>(e.record, "checkins.list", {
+      limit: 2,
+    });
+    expect(first.checkIns.map((one) => one.name)).toEqual(["Morning", "Second"]);
+    expect(first.checkIns[0]?.preview.length).toBeLessThanOrEqual(120);
+    expect(first.checkIns[0]).not.toHaveProperty("text");
+    const rest = page<{ checkIns: ListedCheckIn[]; next: unknown }>(e.record, "checkins.list", {
+      limit: 2,
+      after: first.next,
+    });
+    expect(rest).toMatchObject({ checkIns: [{ name: "Third" }], next: null });
+    expect(checkIn(e.record, id)?.text).toBe(`${"word ".repeat(12_000)}end`);
+  });
+
+  it("pages runs by cursor and refuses a cursor that is not one of the check-in's runs", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
+    const other = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { name: "Other" });
+    for (const hour of [1, 2, 3]) {
+      e.clock.set(T0 + hour * HOUR);
+      e.command("checkin.run", { checkInId: id });
+    }
+    e.command("checkin.run", { checkInId: other });
+    const first = page<{ runs: CheckInRun[]; next: { at: number; id: string } }>(
+      e.record,
+      "checkin.runs",
+      { checkInId: id, limit: 2 },
+    );
+    expect(first.runs.map((run) => run.slot)).toEqual([T0 + 3 * HOUR, T0 + 2 * HOUR]);
+    const rest = page<{ runs: CheckInRun[]; next: unknown }>(e.record, "checkin.runs", {
+      checkInId: id,
+      limit: 2,
+      after: first.next,
+    });
+    expect(rest.runs.map((run) => run.slot)).toEqual([T0 + HOUR]);
+    expect(rest.next).toBeNull();
+
+    const foreign = runs(e.record, other)[0] as CheckInRun;
+    for (const after of [
+      { at: first.next.at, id: "no-such-run" },
+      { at: foreign.firedAt, id: foreign.id },
+    ]) {
+      expect(read(e.record, "checkin.runs", { checkInId: id, after })).toEqual({
+        refused: "That run is not in the check-in.",
+      });
+    }
+  });
+});
