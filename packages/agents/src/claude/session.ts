@@ -1,0 +1,378 @@
+// One conversation with Claude Code: one `query` in streaming input mode, each turn a user message
+// pushed into its input, a steer another one. Every user message carries a uuid this adapter makes,
+// and Claude Code stamps the frames and results that answer it with that uuid, so output is bound
+// to the turn that sent the message, and never to a later one.
+
+import type {
+  SDKControlInterruptResponse,
+  SDKMessage,
+  SDKRateLimitInfo,
+  SDKResultMessage,
+  SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import type {
+  AgentEvent,
+  AgentSession,
+  OpenSessionInput,
+  RequestAnswer,
+  SessionEvent,
+  TurnEndedEvent,
+  TurnInput,
+} from "../adapter.ts";
+import { Secrets } from "../codex/scrub.ts";
+import { OpenWork } from "../settle.ts";
+import { Asks } from "./asks.ts";
+import { failureOf, stampOf, Translator } from "./events.ts";
+import { queryOptions, TOOL_SERVER_NAME, type QueryLike, type RunQuery } from "./launch.ts";
+import { AsyncQueue } from "./queue.ts";
+
+/** What Claude Code writes to standard error when a conversation to resume is gone. */
+const NOT_FOUND = "No conversation found with session ID:";
+/** How much of standard error is kept, only to look for known texts in. */
+const STDERR_TAIL = 4096;
+
+type Ending =
+  | { readonly outcome: "finished" | "stopped" }
+  | Pick<Extract<TurnEndedEvent, { outcome: "failed" }>, "outcome" | "failure">;
+
+interface Turn {
+  readonly id: string;
+  /** The user messages pushed this turn, to push again into a fresh conversation. */
+  readonly messages: SDKUserMessage[];
+  /** Uuids of this turn's messages that no result has answered yet, in the order sent. */
+  outstanding: string[];
+  /** Claude Code has taken this turn's prompt, so a stop now reaches the turn. */
+  begun: boolean;
+  stopping: boolean;
+  readonly ended: Promise<void>;
+  readonly end: () => void;
+}
+
+export interface SessionDeps {
+  readonly executable: string;
+  readonly run: RunQuery;
+  readonly log: (line: string) => void;
+  readonly newUuid: () => string;
+}
+
+export class ClaudeSession implements AgentSession {
+  readonly #input: OpenSessionInput;
+  readonly #deps: SessionDeps;
+  readonly #listeners = new Set<(event: AgentEvent) => void>();
+  readonly #open = new OpenWork();
+  readonly #asks: Asks;
+  readonly #secrets: Secrets;
+  #state: SessionEvent;
+  #query: QueryLike | null = null;
+  #prompts = new AsyncQueue<SDKUserMessage>();
+  #translator: Translator;
+  #limit: SDKRateLimitInfo | undefined;
+  #turn: Turn | null = null;
+  /** Uuids of messages sent by turns that have ended: what answers them is dropped. */
+  readonly #endedUuids = new Set<string>();
+  /** Whose output the frames are now, by the last stamp: the running turn, or an ended one. */
+  #answering: Turn | "ended" | null = null;
+  #stderr = "";
+  /** Opened on a stored conversation that Claude Code has not yet confirmed. */
+  #resuming: boolean;
+  #missing = false;
+
+  constructor(input: OpenSessionInput, deps: SessionDeps) {
+    this.#input = input;
+    this.#deps = deps;
+    this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
+    this.#translator = new Translator(this.#secrets);
+    this.#asks = new Asks((event) => this.#emit(event), input.permissionMode === "ask");
+    const resumed = input.resumeSessionId;
+    this.#resuming = resumed !== undefined;
+    this.#state = {
+      type: "session",
+      status: "ready",
+      ...(resumed ? { agentSessionId: resumed } : {}),
+    };
+    this.#start(resumed);
+  }
+
+  subscribe(listener: (event: AgentEvent) => void): () => void {
+    this.#listeners.add(listener);
+    listener(this.#state);
+    return () => this.#listeners.delete(listener);
+  }
+
+  async startTurn(input: TurnInput): Promise<void> {
+    if (this.#state.status === "closed") throw new Error("the session is closed");
+    if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
+    let end = () => {};
+    const ended = new Promise<void>((resolve) => (end = resolve));
+    const turn: Turn = {
+      id: input.turnId,
+      messages: [],
+      outstanding: [],
+      begun: false,
+      stopping: false,
+      ended,
+      end,
+    };
+    this.#turn = turn;
+    this.#limit = undefined;
+    this.#translator.lastError = undefined;
+    this.#emit({ type: "turn_started", turnId: turn.id });
+    this.#push(turn, this.#message(input.text));
+  }
+
+  async steerTurn(input: { readonly text: string }): Promise<void> {
+    const turn = this.#turn;
+    if (!turn) throw new Error("no turn is running");
+    this.#push(turn, { ...this.#message(input.text), priority: "next" });
+  }
+
+  /**
+   * Resolves once the turn has ended. A stop asked before Claude Code has taken the turn's prompt
+   * waits until it has, then is sent.
+   */
+  async interruptTurn(): Promise<void> {
+    const turn = this.#turn;
+    if (!turn) return;
+    if (!turn.stopping) {
+      turn.stopping = true;
+      if (turn.begun) this.#interrupt();
+    }
+    await turn.ended;
+  }
+
+  async respond(input: {
+    readonly requestId: string;
+    readonly answer: RequestAnswer;
+  }): Promise<void> {
+    this.#asks.answer(input.requestId, input.answer);
+  }
+
+  async close(): Promise<void> {
+    if (this.#state.status === "closed") return;
+    if (this.#turn) this.#endTurn(this.#turn, { outcome: "stopped" });
+    const query = this.#query;
+    this.#query = null;
+    this.#prompts.end();
+    query?.close();
+    this.#emit({ type: "session", status: "closed" });
+  }
+
+  #start(resumeSessionId: string | undefined) {
+    const { resumeSessionId: _stored, ...fresh } = this.#input;
+    const input = resumeSessionId === undefined ? fresh : { ...fresh, resumeSessionId };
+    const options = queryOptions(input, this.#deps.executable, {
+      canUseTool: (toolName, toolInput, options) =>
+        this.#asks.decide(this.#turn?.id ?? null, toolName, toolInput, options),
+      stderr: (data) => (this.#stderr = (this.#stderr + data).slice(-STDERR_TAIL)),
+    });
+    this.#prompts = new AsyncQueue<SDKUserMessage>();
+    this.#translator = new Translator(this.#secrets);
+    this.#answering = null;
+    this.#stderr = "";
+    const query = this.#deps.run({ prompt: this.#prompts, options });
+    this.#query = query;
+    void this.#read(query);
+  }
+
+  async #read(query: QueryLike) {
+    try {
+      for await (const message of query) {
+        if (this.#query !== query) return;
+        this.#handle(message);
+      }
+    } catch {
+      // The SDK's error carries standard error's tail, which is never passed on.
+    }
+    if (this.#query === query) this.#ended();
+  }
+
+  #handle(message: SDKMessage) {
+    const stamp = stampOf(message);
+    if (stamp.length > 0) this.#answering = this.#owner(stamp);
+    const turn = this.#turn;
+    if (turn && !turn.begun && this.#took(turn, message)) {
+      turn.begun = true;
+      if (turn.stopping) this.#interrupt();
+    }
+    if (message.type === "system" && message.subtype === "init") {
+      this.#resuming = false;
+      const server = message.mcp_servers.find((entry) => entry.name === TOOL_SERVER_NAME);
+      if (server?.status === "failed") {
+        this.#deps.log(`Claude Code could not reach tool server "${TOOL_SERVER_NAME}"`);
+      }
+      if (message.session_id !== this.#state.agentSessionId) {
+        this.#emit({ type: "session", status: "ready", agentSessionId: message.session_id });
+      }
+      return;
+    }
+    if (message.type === "rate_limit_event") {
+      this.#limit = message.rate_limit_info;
+      return;
+    }
+    if (message.type === "result") return this.#result(message, stamp);
+    if (turn && this.#answering !== "ended") {
+      for (const event of this.#translator.events(message, turn.id)) this.#emit(event);
+    }
+  }
+
+  /** The turn a stamp's uuids belong to; a stamp naming none of the running turn's is not its. */
+  #owner(stamp: readonly string[]): Turn | "ended" {
+    const turn = this.#turn;
+    if (turn && stamp.some((uuid) => turn.outstanding.includes(uuid))) return turn;
+    return "ended";
+  }
+
+  /**
+   * Whether this frame shows Claude Code has taken the turn's prompt: a frame stamped with one of
+   * its uuids, or, from a Claude Code that stamps nothing, the first reply from the model. A hook's
+   * message or what is left of an earlier turn shows nothing.
+   */
+  #took(turn: Turn, message: SDKMessage): boolean {
+    if (this.#answering === turn) return true;
+    if (this.#answering !== null) return false;
+    return message.type === "assistant" || message.type === "stream_event";
+  }
+
+  /**
+   * A turn ends when the results have answered every message it sent. A result names the
+   * messages it answers in `user_message_uuids` (by the SDK's types: every message the turn
+   * consumed, a steer folded in between tool rounds included), but leaves them out on a zeroed or
+   * failed-delivery result and from older Claude Codes. Such a result, with several messages
+   * outstanding, is counted for one only when it is `error_during_execution`, the result of a
+   * turn cut short, after which the next message runs as a turn of its own with its own result.
+   * Any other kind ends the turn: a steer folded into a turn gets no result of its own, and
+   * waiting for one would wait for ever.
+   */
+  #result(result: SDKResultMessage, stamp: readonly string[]) {
+    if (this.#resuming && isNotFound(result)) {
+      // Claude Code ends this query; `#ended` starts a fresh one.
+      this.#missing = true;
+      return;
+    }
+    const answering = this.#answering;
+    this.#answering = null;
+    const turn = this.#turn;
+    if (!turn) return;
+    // The result of a message of an ended turn, such as a steer that ran after a stop.
+    if (stamp.length > 0 ? answering !== turn : answering === "ended") return;
+    if (turn.stopping) return this.#endTurn(turn, { outcome: "stopped" });
+    if (stamp.length > 0) {
+      turn.outstanding = turn.outstanding.filter((uuid) => !stamp.includes(uuid));
+    } else if (result.subtype === "error_during_execution" && turn.outstanding.length > 1) {
+      turn.outstanding.shift();
+    } else {
+      turn.outstanding = [];
+    }
+    if (turn.outstanding.length > 0) return;
+    if (result.subtype === "success" && !result.is_error) {
+      return this.#endTurn(turn, { outcome: "finished" });
+    }
+    const failure = failureOf(result, this.#translator.lastError, this.#limit);
+    this.#endTurn(turn, { outcome: "failed", failure });
+  }
+
+  /** The query ended: Claude Code's program is gone. */
+  #ended() {
+    this.#query = null;
+    const turn = this.#turn;
+    if (this.#missing || (this.#resuming && this.#stderr.includes(NOT_FOUND))) {
+      this.#missing = false;
+      this.#resuming = false;
+      this.#emit({ type: "session", status: "ready", conversationGone: true });
+      this.#prompts.end();
+      this.#start(undefined);
+      if (turn) {
+        turn.begun = false;
+        turn.outstanding = [];
+        const messages = turn.messages.splice(0);
+        for (const message of messages) this.#push(turn, message);
+      }
+      return;
+    }
+    this.#prompts.end();
+    if (turn) {
+      this.#endTurn(
+        turn,
+        turn.stopping
+          ? { outcome: "stopped" }
+          : { outcome: "failed", failure: { kind: "process_ended" } },
+      );
+    }
+    this.#emit({ type: "session", status: "closed" });
+  }
+
+  #message(text: string): SDKUserMessage {
+    const uuid = this.#deps.newUuid() as NonNullable<SDKUserMessage["uuid"]>;
+    return {
+      type: "user",
+      message: { role: "user", content: text },
+      parent_tool_use_id: null,
+      uuid,
+    };
+  }
+
+  #push(turn: Turn, message: SDKUserMessage) {
+    turn.messages.push(message);
+    turn.outstanding.push(message.uuid!);
+    this.#prompts.push(message);
+  }
+
+  /**
+   * Stops the running turn and cancels what is queued behind it, so a steer sent before the stop
+   * never runs after it. A Claude Code that cannot cancel with the stop lists what survives in its
+   * receipt; this session's survivors are then cancelled one by one, and whatever still runs
+   * answers a message of an ended turn, so its output is dropped. The stop waits until the SDK has
+   * taken every message pushed, so a steer sent just before it reaches Claude Code ahead of it.
+   */
+  #interrupt() {
+    const query = this.#query;
+    if (!query) return;
+    void this.#prompts.handled().then(() => {
+      if (this.#query === query) this.#stop(query);
+    });
+  }
+
+  #stop(query: QueryLike) {
+    const survivors = (receipt: SDKControlInterruptResponse | undefined) => {
+      for (const uuid of receipt?.still_queued ?? []) {
+        if (!this.#sent(uuid)) continue;
+        void query.cancelAsyncMessage?.(uuid).catch(() => false);
+      }
+    };
+    query.interrupt({ cancelQueued: true }).then(survivors, () => {});
+  }
+
+  #sent(uuid: string): boolean {
+    return (
+      this.#endedUuids.has(uuid) || (this.#turn?.messages.some((m) => m.uuid === uuid) ?? false)
+    );
+  }
+
+  #endTurn(turn: Turn, ending: Ending) {
+    if (this.#turn !== turn) return;
+    this.#turn = null;
+    for (const message of turn.messages) this.#endedUuids.add(message.uuid!);
+    if (this.#answering === turn) this.#answering = "ended";
+    this.#asks.forget(turn.id);
+    for (const event of this.#open.settle(turn.id)) this.#emit(event);
+    this.#emit({ type: "turn_ended", turnId: turn.id, ...ending } as TurnEndedEvent);
+    turn.end();
+  }
+
+  /** Every string a person reads has the secrets taken out. Nothing follows the closed event. */
+  #emit(raw: AgentEvent) {
+    if (this.#state.status === "closed") return;
+    const event = this.#secrets.value(raw);
+    this.#open.track(event);
+    if (event.type === "session") this.#state = event;
+    for (const listener of [...this.#listeners]) listener(event);
+  }
+}
+
+function isNotFound(result: SDKResultMessage): boolean {
+  if (result.subtype === "success") return false;
+  return (
+    result.startup_failure_reason === "resume_target_not_found" ||
+    result.errors.some((error) => error.startsWith(NOT_FOUND))
+  );
+}
