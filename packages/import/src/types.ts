@@ -22,13 +22,16 @@ export type OpenClawPicture =
 /** A workspace file: its path, size and SHA-256, never its contents. */
 export type OpenClawFile = { name: string; path: string; size: number; sha256: string };
 
-export type OpenClawSkillSource = "workspace" | "project" | "agent" | "home";
+/** `profile`: a Hermes profile's own `skills/` folder. */
+export type OpenClawSkillSource = "workspace" | "project" | "agent" | "home" | "profile";
 
 export type OpenClawSkill = {
   name: string;
   dir: string;
   from: OpenClawSkillSource;
   description?: string;
+  /** Turned off in the source's settings (Hermes's `skills.disabled`). */
+  disabled?: boolean;
 };
 
 export type OpenClawScheduleWhen =
@@ -68,6 +71,14 @@ export type OpenClawChat = {
   title?: string;
   startedAt?: number;
   updatedAt?: number;
+  /** When the chat ended (Hermes). */
+  endedAt?: number;
+  /** Where the chat took place (Hermes): the app or channel, and its kind of chat. */
+  origin?: { source: string; chatType?: string };
+  /** The chat this one continues (Hermes's `parent_session_id`). */
+  parentKey?: string;
+  /** Archived by the person (Hermes). */
+  archived?: boolean;
   /** Reads the chat's messages in order, a page at a time. */
   messages(): Generator<OpenClawMessage>;
   /** Rows the iterator could not read, added as it reaches them. */
@@ -81,8 +92,13 @@ export type OpenClawBot = {
   emoji?: string;
   theme?: string;
   picture?: OpenClawPicture;
+  /** The bot's folder: an OpenClaw workspace, or a Hermes profile. */
   workspace: string;
   agentDir?: string;
+  /** The profile Hermes had active (Hermes). */
+  active?: boolean;
+  /** Names the bot had before (Hermes's `previous_names`). */
+  previousNames?: string[];
   files: OpenClawFile[];
   skills: OpenClawSkill[];
   chats: OpenClawChat[];
@@ -96,4 +112,17 @@ export type OpenClawHome = {
   bots: OpenClawBot[];
   schedules: OpenClawSchedule[];
   skipped: Skipped[];
+};
+
+export type HermesHomeCandidate = {
+  dir: string;
+  /** `hermes-home` is the folder `HERMES_HOME` names; `local-app-data` is Windows's `%LOCALAPPDATA%\hermes`. */
+  from: "hermes-home" | "default" | "local-app-data";
+};
+
+/** How much a read found and what stayed behind, as numbers. */
+export type HomeSummary = {
+  bots: { id: string; files: number; skills: number; schedules: number; chats: number }[];
+  /** Items left behind, by reason. */
+  skipped: Record<string, number>;
 };

@@ -235,6 +235,10 @@ importers:
         version: 8.18.2
 
   packages/import:
+    dependencies:
+      js-yaml:
+        specifier: 5.5.0
+        version: 5.5.0
     devDependencies:
       '@types/node':
         specifier: 26.6.11

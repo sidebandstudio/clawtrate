@@ -16,14 +16,24 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { WHY, findInside, isFile } from "./files.ts";
 
-/** The newest schemas the reader knows: OpenClaw's OPENCLAW_STATE_SCHEMA_VERSION and OPENCLAW_AGENT_SCHEMA_VERSION. */
-export const KNOWN_SCHEMA = { state: 42, agent: 47 } as const;
+/**
+ * The newest schemas the reader knows: OpenClaw's OPENCLAW_STATE_SCHEMA_VERSION and
+ * OPENCLAW_AGENT_SCHEMA_VERSION, and Hermes's SCHEMA_VERSION for a profile's `state.db`.
+ */
+export const KNOWN_SCHEMA = { state: 42, agent: 47, hermes: 35 } as const;
 
 /** Every name the reader queries in each database. */
 const NAMES = {
   state: ["schema_meta", "config_machine_state", "cron_jobs"],
   agent: ["schema_meta", "session_nodes", "session_windows", "transcript_events"],
+  hermes: ["schema_version", "sessions", "messages"],
 } as const;
+
+/**
+ * Hermes keeps its search index and counters current with triggers on `sessions` and `messages`.
+ * A read-only connection never fires one, so on those tables they are allowed.
+ */
+const TRIGGERS_ON_TABLES = new Set<DatabaseKind>(["hermes"]);
 
 export type DatabaseKind = keyof typeof KNOWN_SCHEMA;
 
@@ -52,7 +62,7 @@ export function openDatabase(root: string, rel: string, kind: DatabaseKind): Ope
     return { why: live ? WHY.notClosed : WHY.unreadable };
   }
   try {
-    if (!onlyTables(db, NAMES[kind])) {
+    if (!onlyTables(db, NAMES[kind], TRIGGERS_ON_TABLES.has(kind))) {
       db.close();
       return { why: WHY.notTables };
     }
@@ -85,8 +95,8 @@ export function withDatabase<T>(
   }
 }
 
-/** True when each of `names` that exists is a table, and no trigger is on any of them. */
-function onlyTables(db: DatabaseSync, names: readonly string[]): boolean {
+/** True when each of `names` that exists is a table, and, unless `triggers`, no trigger is on any of them. */
+function onlyTables(db: DatabaseSync, names: readonly string[], triggers: boolean): boolean {
   const marks = names.map(() => "?").join(", ");
   const rows = db
     .prepare(
@@ -96,7 +106,7 @@ function onlyTables(db: DatabaseSync, names: readonly string[]): boolean {
   return rows.every((row) =>
     names.includes(String(row.name))
       ? row.type === "table"
-      : row.type !== "trigger" && row.type !== "view",
+      : (triggers || row.type !== "trigger") && row.type !== "view",
   );
 }
 
@@ -111,6 +121,10 @@ function schemaVersion(db: DatabaseSync, kind: DatabaseKind): number {
       .prepare("SELECT schema_version FROM schema_meta WHERE meta_key = 'primary'")
       .get();
     versions.push(Number(row?.schema_version ?? 0));
+  }
+  if (kind === "hermes" && has("schema_version")) {
+    const row = db.prepare("SELECT max(version) AS version FROM schema_version").get();
+    versions.push(Number(row?.version ?? 0));
   }
   if (kind === "state" && has("config_machine_state")) {
     const row = db
