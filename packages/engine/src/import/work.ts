@@ -3,7 +3,7 @@
 // return is read, and nothing is ever written into the other product's home.
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
   findHermesHomes,
@@ -18,12 +18,17 @@ import {
 } from "@clawtrate/import";
 import { checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
 import { BotError, codeOf, hashText } from "../bots/files.ts";
-import { addSkillFile, BOT_FILE_MAX_BYTES, readBotFile, writeBotFile } from "../bots/index.ts";
+import { addSkillFile, BOT_FILE_MAX_BYTES, readBotFileBytes, writeBotFile } from "../bots/index.ts";
 import type { BotRow } from "../bots/record.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import type { EngineRecord } from "../record.ts";
-import type { CommitResult, Payload } from "../types.ts";
-import { REPORT_ID_PREFIX, type EffectHandler, type EffectReport } from "../worker.ts";
+import type { CommitResult, Decider, Payload } from "../types.ts";
+import {
+  EngineClosingError,
+  REPORT_ID_PREFIX,
+  type EffectHandler,
+  type EffectReport,
+} from "../worker.ts";
 import {
   newEntries,
   type ChatEntry,
@@ -117,20 +122,34 @@ const upper = (word: string): string =>
 const cut = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
-/** The reads of the homes on this computer. Without `importFrom`, importing is not set up. */
+const NOT_AVAILABLE = "Importing is not available.";
+
+/** For an engine given nowhere to look: the import's reads and commands, each refused. */
+export const IMPORT_UNAVAILABLE: {
+  readers: Record<string, DirectRequest>;
+  deciders: Record<string, Decider>;
+} = {
+  readers: Object.fromEntries(
+    ["import.homes", "import.preview", "import.result"].map((kind) => [
+      kind,
+      () => ({ refused: NOT_AVAILABLE }),
+    ]),
+  ),
+  deciders: Object.fromEntries(
+    ["import.start", "import.stop"].map((kind) => [kind, () => ({ refused: NOT_AVAILABLE })]),
+  ),
+};
+
+/** The reads of the homes found under `importFrom`. */
 export function importReaders(options: {
   record: EngineRecord;
-  importFrom?: ImportFrom;
+  importFrom: ImportFrom;
 }): Record<string, DirectRequest> {
   const { record, importFrom } = options;
-  const notSetUp = { value: { setUp: false } };
   const lookup = (payload: Payload) =>
-    importFrom === undefined
-      ? undefined
-      : findHomes(importFrom).find((found) => found.id === payload.home);
+    findHomes(importFrom).find((found) => found.id === payload.home);
   return {
     "import.homes"() {
-      if (importFrom === undefined) return notSetUp;
       const homes = findHomes(importFrom).map((found) => {
         let readable = true;
         try {
@@ -140,11 +159,10 @@ export function importReaders(options: {
         }
         return { id: found.id, product: found.product, name: basename(found.dir), readable };
       });
-      return { value: { setUp: true, homes } };
+      return { value: { homes } };
     },
 
     "import.preview"(payload) {
-      if (importFrom === undefined) return notSetUp;
       const found = lookup(payload);
       if (found === undefined) return { refused: "No such home." };
       const after = payload.after ?? 0;
@@ -214,32 +232,42 @@ export function checkImports(options: { record: EngineRecord; at?: number }): vo
   record.commit({ id: `imports-check:${randomUUID()}`, kind: "import.check", payload: {}, at });
 }
 
-type Read = Uint8Array | "missing" | "too-large" | "unreadable";
+type Read = Uint8Array | "missing" | "too-large" | "unreadable" | "not-plain";
 
-/** A plain file's bytes, read through a stream and never past `max`; a link is never followed. */
+/**
+ * Every file the import copies is read here: opened without following a link, refused unless the
+ * open descriptor is a plain file with one name and at most `max` bytes, and streamed from it.
+ */
 async function readSource(path: string, max: number): Promise<Read> {
+  let handle: FileHandle;
   try {
-    const handle = await open(
-      path,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
-    try {
-      if (!(await handle.stat()).isFile()) return "unreadable";
-      const parts: Buffer[] = [];
-      let size = 0;
-      for await (const chunk of handle.createReadStream({ autoClose: false })) {
-        size += (chunk as Buffer).length;
-        if (size > max) return "too-large";
-        parts.push(chunk as Buffer);
-      }
-      return Buffer.concat(parts);
-    } finally {
-      await handle.close();
-    }
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    return codeOf(error) === "ENOENT" ? "missing" : "unreadable";
+    const code = codeOf(error);
+    return code === "ENOENT" ? "missing" : code === "ELOOP" ? "not-plain" : "unreadable";
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.nlink !== 1) return "not-plain";
+    if (stat.size > max) return "too-large";
+    const parts: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of handle.createReadStream({ autoClose: false })) {
+      size += (chunk as Buffer).length;
+      if (size > max) return "too-large";
+      parts.push(chunk as Buffer);
+    }
+    return Buffer.concat(parts);
+  } catch {
+    return "unreadable";
+  } finally {
+    await handle.close();
   }
 }
+
+/** The reason code for a file of `what` that `read` refused. */
+const notRead = (what: string, read: Exclude<Read, Uint8Array>): string =>
+  read === "missing" || read === "unreadable" ? `${what}Vanished` : `${what}${upper(read)}`;
 
 /** A skill folder's plain files, by their parts under the folder; what is not copied is counted. */
 function skillFiles(dir: string, left: Counts): { parts: string[]; path: string; size: number }[] {
@@ -300,13 +328,13 @@ class Stopped extends Error {}
 export function importEffectHandlers(options: {
   record: EngineRecord;
   botsRoot: string;
-  importFrom?: ImportFrom;
+  importFrom: ImportFrom;
   now?: () => number;
 }): Record<string, EffectHandler> {
   const { record, botsRoot, importFrom, now = Date.now } = options;
 
   return {
-    async "import.run"(effect): Promise<EffectReport> {
+    async "import.run"(effect): Promise<EffectReport | undefined> {
       const {
         importId,
         home: homeId,
@@ -385,9 +413,9 @@ export function importEffectHandlers(options: {
             add(left, "filesTooLarge");
             continue;
           }
-          let here: { text: string; hash: string | null };
+          let here: { bytes: Uint8Array | null; hash: string | null };
           try {
-            here = readBotFile(botsRoot, botId, file.name);
+            here = readBotFileBytes(botsRoot, botId, file.name);
           } catch (error) {
             add(
               left,
@@ -396,20 +424,24 @@ export function importEffectHandlers(options: {
             continue;
           }
           const before = copied[file.name];
-          if (here.hash === file.sha256) {
+          // Bytes against bytes: the file here, as copied, and in the source.
+          const bytesHere = here.bytes === null ? null : hashText(here.bytes);
+          if (bytesHere === file.sha256) {
             if (before !== file.sha256) hashes[file.name] = file.sha256;
             continue;
           }
           // Untouched: the empty file a new bot starts with, or the file as it was copied.
-          const untouched = before === undefined ? here.text === "" : here.hash === before;
+          const untouched =
+            before === undefined ? (here.bytes?.length ?? 0) === 0 : bytesHere === before;
           if (!untouched) {
             add(left, "filesKept");
             continue;
           }
           const read = await readSource(file.path, BOT_FILE_MAX_BYTES);
-          if (read === "too-large") add(left, "filesTooLarge");
-          if (read === "missing" || read === "unreadable") add(left, "filesVanished");
-          if (typeof read === "string") continue;
+          if (typeof read === "string") {
+            add(left, notRead("files", read));
+            continue;
+          }
           try {
             writeBotFile(botsRoot, botId, file.name, read, here.hash);
           } catch (error) {
@@ -457,8 +489,16 @@ export function importEffectHandlers(options: {
           }
           for (const file of files) {
             const read = await readSource(file.path, SKILL_MAX_BYTES);
-            if (typeof read === "string") add(left, "skillFilesVanished");
-            else addSkillFile(botsRoot, botId, ["skills", name, ...file.parts], read);
+            if (typeof read === "string") {
+              add(left, notRead("skillFiles", read));
+              continue;
+            }
+            try {
+              addSkillFile(botsRoot, botId, ["skills", name, ...file.parts], read);
+            } catch (error) {
+              if (!(error instanceof BotError)) throw error;
+              add(left, "skillFilesUnwritten");
+            }
           }
           added[`skills/${name}`] = "skill";
           add(came, "skills");
@@ -558,11 +598,12 @@ export function importEffectHandlers(options: {
         }
       };
 
-      const found =
-        importFrom === undefined
-          ? undefined
-          : findHomes(importFrom).find((each) => each.id === homeId);
-      if (importFrom === undefined || found === undefined) return end("failed", "homeNotFound");
+      // Work queued for an import that is no longer the running one (a restart stopped it) does nothing.
+      const row = record.view((state) => state.runningImport());
+      if (row?.id !== importId) return undefined;
+      if (row.stopRequested) return end("stopped");
+      const found = findHomes(importFrom).find((each) => each.id === homeId);
+      if (found === undefined) return end("failed", "homeNotFound");
       let home: OpenClawHome;
       try {
         home = readHome(found, importFrom);
@@ -580,6 +621,10 @@ export function importEffectHandlers(options: {
           results.push(result);
           try {
             await copyBot(bot, source, result);
+          } catch (error) {
+            // A bot that cannot be made or written is counted, and the import goes on.
+            if (!(error instanceof BotError)) throw error;
+            add(result.left, "botsFailed");
           } finally {
             // What the reader left behind, counted once its chats have been read.
             const counts = summarize(home).each.find((each) => each.id === bot.id);
@@ -593,6 +638,8 @@ export function importEffectHandlers(options: {
         }
       } catch (error) {
         if (error instanceof Stopped) return end("stopped");
+        // The engine closing: the next start marks the import stopped.
+        if (error instanceof EngineClosingError) throw error;
         return end("failed", "interrupted");
       }
       return end("done");

@@ -408,6 +408,27 @@ export function readBotFile(root: string, id: string, name: string): BotFile {
 }
 
 /**
+ * As `readBotFile`, the file's bytes as they are, or null when it is not there; `hash` is still
+ * what a write of it must name.
+ */
+export function readBotFileBytes(
+  root: string,
+  id: string,
+  name: string,
+): { bytes: Uint8Array | null; hash: string | null } {
+  return guard(label(id), () => {
+    const parts = ownFile(name);
+    const folders = walk(openBot(root, id).folder, parts.slice(0, -1), false);
+    const read =
+      folders === undefined
+        ? undefined
+        : readBytes(folders, parts.at(-1) as string, BOT_FILE_MAX_BYTES);
+    if (read === undefined) return { bytes: null, hash: null };
+    return { bytes: read.bytes, hash: hashText(new TextDecoder().decode(read.bytes)) };
+  });
+}
+
+/**
  * Writes one of the bot's own files, from text or as bytes. `hash` is what the caller's read
  * returned: when the file changed since, the write is refused, so two editors never silently
  * overwrite each other. Returns the new hash.

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { linkSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -22,6 +22,7 @@ import {
   Live,
   openRecord,
   readBotFile,
+  startEngine,
   writeBotFile,
   type EngineRecord,
   type ImportFrom,
@@ -29,7 +30,7 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
-import { connect, owner, SECRET, serve, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 // A caller without `manage`, for the one test that needs one.
 const scopes = vi.hoisted(() => ({ withoutManage: false }));
@@ -44,8 +45,13 @@ vi.mock("../src/wire/scopes.ts", async (importOriginal) => {
   };
 });
 
-// Counts the messages each chat's reader has given, to see that pages are taken one at a time.
-const pulled = vi.hoisted(() => ({ byChat: new Map<string, number>() }));
+// Counts the messages each chat's reader has given, to see that pages are taken one at a time;
+// `hold` makes a chat's reader wait before its `at`th message.
+const pulled = vi.hoisted(() => ({
+  byChat: new Map<string, number>(),
+  hold: undefined as
+    { chat: string; at: number; reached: () => void; until: Promise<void> } | undefined,
+}));
 vi.mock("@clawtrate/import", async (importOriginal) => {
   const original = await importOriginal<typeof Import>();
   const counted = <T extends Import.OpenClawHome>(home: T): T => {
@@ -54,7 +60,14 @@ vi.mock("@clawtrate/import", async (importOriginal) => {
         const messages = chat.messages;
         chat.messages = async function* () {
           for await (const message of messages()) {
-            pulled.byChat.set(chat.key, (pulled.byChat.get(chat.key) ?? 0) + 1);
+            const count = (pulled.byChat.get(chat.key) ?? 0) + 1;
+            pulled.byChat.set(chat.key, count);
+            const hold = pulled.hold;
+            if (hold?.chat === chat.key && hold.at === count) {
+              pulled.hold = undefined;
+              hold.reached();
+              await hold.until;
+            }
             yield message;
           }
         };
@@ -484,11 +497,280 @@ describe("bringing bots over", () => {
     });
   });
 
-  it("answers that importing is not set up when the engine was given nowhere to look", async () => {
+  it("copies no file with more than one name, from a skill or from memory", async () => {
+    const made = makeHome();
+    const secret = join(made.dir, "credentials/whatsapp/creds.json");
+    linkSync(secret, join(made.mainWorkspace, "skills/brew/ref.md"));
+    linkSync(secret, join(made.mainWorkspace, "memory/hard.md"));
+    const before = treeHash(made.root);
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+      homes: { id: string }[];
+    };
+    const preview = (await ask(e.peer, "read", "import.preview", { home: homes[0]?.id })) as {
+      bots: { files: number; left: Record<string, number> }[];
+    };
+    const row = await importAll(e);
+    expect(row.status).toBe("done");
+    expect(treeHash(made.root)).toEqual(before);
+    expectNoDecoy(e);
+    const pebble = row.bots[0];
+    expect(pebble?.left).toMatchObject({ skillFilesNotPlain: 1 });
+    // The reader refuses the one under memory/, so the preview counts what is copied.
+    expect(pebble?.came.files).toBe(preview.bots[0]?.files);
+    expect(pebble?.left.linkedFiles).toBe(preview.bots[0]?.left.linkedFiles);
+    expect(readdirSync(join(e.botsRoot, pebble?.botId as string, "memory"))).not.toContain(
+      "hard.md",
+    );
+  });
+
+  it("brings a chat over once when the source writes copies of its rows, and adds what is new after them", async () => {
+    const made = makeHermesHome();
+    const e = await engine({ home: made.root, env: {} });
+    await importAll(e);
+    const first = tasksOf(e);
+    const compacted = first.find((task) => task.title === "Compacted")?.messages ?? [];
+    const columns = `session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp,
+      reasoning, active, compacted, display_metadata, display_order, display_identity, message_uid`;
+    const db = new DatabaseSync(join(made.dir, "state.db"));
+    // A chat read row by row, and one read by display slot: a copy of one row of each.
+    db.exec(`INSERT INTO messages (${columns}) SELECT ${columns} FROM messages
+      WHERE (session_id = 's-plain' AND content = 'line 10')
+         OR (session_id = 's-compact' AND content = 'Enjoy the sun.')`);
+    db.close();
+    expect((await importAll(e)).status).toBe("done");
+    expect(tasksOf(e)).toEqual(first);
+
+    const more = new DatabaseSync(join(made.dir, "state.db"));
+    more
+      .prepare(
+        "INSERT INTO messages (session_id, role, content, timestamp) VALUES ('s-plain', 'user', 'line 250', ?)",
+      )
+      .run(T0 + 250);
+    more
+      .prepare(
+        `INSERT INTO messages (session_id, role, content, timestamp, display_order, display_identity)
+         VALUES ('s-compact', 'user', 'More sun?', ?, 7, ?)`,
+      )
+      .run(T0 + 2006, new Uint8Array([7]));
+    more.close();
+    await importAll(e);
+    const tasks = tasksOf(e);
+    const long = tasks.find((task) => task.title === "Long chat")?.messages;
+    expect(long).toHaveLength(251);
+    expect(long?.at(-1)).toBe("person: line 250");
+    expect(tasks.find((task) => task.title === "Compacted")?.messages).toEqual([
+      ...compacted,
+      "person: More sun?",
+    ]);
+  });
+
+  it("keeps two calls apart that share an id in two turns of a chat", async () => {
+    const made = makeHermesHome();
+    const db = new DatabaseSync(join(made.dir, "state.db"));
+    db.prepare(
+      "INSERT INTO sessions (id, source, started_at, title, archived) VALUES ('s-twice', 'cli', ?, 'Twice', 0)",
+    ).run(T0 + 3000);
+    const insert = db.prepare(
+      `INSERT INTO messages (session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp)
+       VALUES ('s-twice', ?, ?, ?, ?, ?, ?)`,
+    );
+    const call = (name: string) =>
+      JSON.stringify([{ id: "call_0", type: "function", function: { name, arguments: "{}" } }]);
+    insert.run("user", "First?", null, null, null, T0 + 3001);
+    insert.run("assistant", "", null, call("alpha"), null, T0 + 3002);
+    insert.run("tool", "A", "call_0", null, "alpha", T0 + 3003);
+    insert.run("user", "Second?", null, null, null, T0 + 3004);
+    insert.run("assistant", "", null, call("beta"), null, T0 + 3005);
+    insert.run("tool", "B", "call_0", null, "beta", T0 + 3006);
+    db.close();
+    const e = await engine({ home: made.root, env: {} });
+    await importAll(e);
+    const twice = tasksOf(e).find((task) => task.title === "Twice");
+    expect(twice?.items).toEqual(["alpha completed: A", "beta completed: B"]);
+    expect(twice?.turns).toEqual(["finished", "finished"]);
+    await importAll(e);
+    expect(tasksOf(e).find((task) => task.title === "Twice")).toEqual(twice);
+  });
+
+  it("counts a skill file it cannot write and goes on to the next bot", async () => {
+    const made = makeHome();
+    // A name Windows keeps for a device.
+    write(join(made.mainWorkspace, "skills/brew/nul.md"), "Not a device here.\n");
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect(row.status).toBe("done");
+    expect(row.bots[0]?.left).toMatchObject({ skillFilesUnwritten: 1 });
+    expect(e.record.shell().bots.map((bot) => bot.name)).toEqual(["Pebble", "Scout"]);
+    const pebble = row.bots[0]?.botId as string;
+    expect(readdirSync(join(e.botsRoot, pebble, "skills/brew"))).toEqual(["SKILL.md"]);
+  });
+
+  it("updates a file that starts with a byte-order mark or is not UTF-8, and keeps it once changed here", async () => {
+    const made = makeHermesHome();
+    const bom = (text: string) =>
+      Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text)]);
+    const soul = join(made.dir, "SOUL.md");
+    const agents = join(made.dir, "AGENTS.md");
+    write(soul, bom("# Soul\n"));
+    write(agents, Buffer.from([0x23, 0xff, 0x0a]));
+    const e = await engine({ home: made.root, env: {} });
+    await importAll(e);
+    const atlas = e.record.shell().bots[0]?.id as string;
+    const here = (name: string) => readFileSync(join(e.botsRoot, atlas, name));
+    expect(here("SOUL.md")).toEqual(bom("# Soul\n"));
+
+    write(soul, bom("# Soul, changed in the source\n"));
+    write(agents, Buffer.from([0x23, 0xfe, 0x0a]));
+    const again = await importAll(e);
+    expect(again.bots[0]?.came).toMatchObject({ filesUpdated: 2 });
+    expect(again.bots[0]?.left.filesKept).toBeUndefined();
+    expect(here("SOUL.md")).toEqual(bom("# Soul, changed in the source\n"));
+    expect(here("AGENTS.md")).toEqual(Buffer.from([0x23, 0xfe, 0x0a]));
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+      homes: { id: string }[];
+    };
+    const preview = (await ask(e.peer, "read", "import.preview", { home: homes[0]?.id })) as {
+      bots: { new: { files: number } }[];
+    };
+    expect(preview.bots[0]?.new.files).toBe(0);
+
+    // Changed here and in the source: the one here is kept.
+    const read = readBotFile(e.botsRoot, atlas, "SOUL.md");
+    writeBotFile(e.botsRoot, atlas, "SOUL.md", bom("# Soul, changed here\n"), read.hash);
+    write(soul, bom("# Soul, changed again\n"));
+    const third = await importAll(e);
+    expect(third.bots[0]?.left).toMatchObject({ filesKept: 1 });
+    expect(here("SOUL.md")).toEqual(bom("# Soul, changed here\n"));
+  });
+
+  it("runs no import queued before a restart, and a stop reaches an import not begun", async () => {
+    const made = makeHermesHome();
+    const from = { home: made.root, env: {} };
+    const look = await engine(from);
+    const { homes } = (await ask(look.peer, "read", "import.homes", {})) as {
+      homes: { id: string }[];
+    };
+    const preview = (await ask(look.peer, "read", "import.preview", {
+      home: homes[0]?.id,
+    })) as Preview;
+    const start = {
+      home: homes[0]?.id,
+      bots: preview.bots.map((bot) => bot.source),
+      agent: "codex",
+    };
+
+    // Queued, and the process ended before its work began.
+    const home = tempDir("engine-");
+    const queued = openRecord(join(home, "record.sqlite"));
+    const started = queued.commit({ id: "start-1", kind: "import.start", payload: start, at: 1 });
+    queued.close();
+    const after = await engine(from, home);
+    await after.worker.drain();
+    const first = started.receipt.made[0] as string;
+    expect(after.record.view((state) => state.importRow(first))?.status).toBe("stopped");
+    expect(after.record.shell().bots).toEqual([]);
+    expect((await importAll(after)).status).toBe("done");
+    expect(after.record.shell().bots).toHaveLength(3);
+
+    // A stop asked for before the work begins: nothing is brought over.
     const record = openRecord(join(tempDir("engine-"), "record.sqlite"));
     onTestFinished(() => record.close());
-    const reads = importReaders({ record });
-    expect(reads["import.homes"]?.({})).toEqual({ value: { setUp: false } });
+    const botsRoot = join(tempDir("engine-"), "bots");
+    mkdirSync(botsRoot);
+    const begun = record.commit({ id: "start-2", kind: "import.start", payload: start, at: 1 });
+    const importId = begun.receipt.made[0] as string;
+    record.commit({ id: "stop-2", kind: "import.stop", payload: { importId }, at: 2 });
+    const worker = record.startWorker({
+      handlers: {
+        ...botEffectHandlers(botsRoot),
+        ...importEffectHandlers({ record, botsRoot, importFrom: from }),
+      },
+    });
+    await worker.drain();
+    expect(record.view((state) => state.importRow(importId))?.status).toBe("stopped");
+    expect(record.shell().bots).toEqual([]);
+  });
+
+  it("is joined to the engine's start: a restart stops the running import, and the next finishes it once", async () => {
+    const made = makeHermesHome();
+    const before = treeHash(made.root);
+    const importFrom = { home: made.root, env: {} };
+    const whole = await engine(importFrom);
+    await importAll(whole);
+    const expected = sorted(tasksOf(whole));
+
+    const home = join(tempDir("engine-start-"), "home");
+    const options = {
+      home,
+      ownerSecret: SECRET,
+      agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+      env: {},
+      importFrom,
+    };
+    const first = await startEngine(options);
+    onTestFinished(() => first.close());
+    let peer = await owner(first.port);
+    const { homes } = (await ask(peer, "read", "import.homes", {})) as { homes: { id: string }[] };
+    const preview = (await ask(peer, "read", "import.preview", { home: homes[0]?.id })) as Preview;
+    const start = {
+      home: homes[0]?.id,
+      bots: preview.bots.map((bot) => bot.source),
+      agent: "codex",
+    };
+    // The long chat's reader waits after its first page, and the engine closes then.
+    let release = () => {};
+    pulled.byChat.clear();
+    const reached = new Promise<void>((resolve) => {
+      const until = new Promise<void>((resume) => (release = resume));
+      pulled.hold = { chat: "s-plain", at: CHAT_BATCH_MESSAGES + 1, reached: resolve, until };
+    });
+    const [importId] = (await ask(peer, "command", "import.start", start)) as string[];
+    await reached;
+    const closed = first.close();
+    release();
+    await closed;
+
+    const second = await startEngine(options);
+    onTestFinished(() => second.close());
+    peer = await owner(second.port);
+    expect(await ask(peer, "read", "import.result", { importId })).toMatchObject({
+      status: "stopped",
+    });
+    peer.send({ t: "follow", stream: "shell" });
+    const [again] = (await ask(peer, "command", "import.start", start)) as string[];
+    for (;;) {
+      const result = (await ask(peer, "read", "import.result", { importId: again })) as Frame;
+      if (result.status !== "running") {
+        expect(result.status).toBe("done");
+        break;
+      }
+      while ((await peer.next()).t !== "shell");
+    }
+    await second.close();
+    const record = openRecord(join(home, "record.sqlite"));
+    onTestFinished(() => record.close());
+    expect(record.shell().bots).toHaveLength(3);
+    expect(sorted(tasksOf({ record } as Engine))).toEqual(expected);
+    expect(treeHash(made.root)).toEqual(before);
+  });
+
+  it("refuses the import's reads and commands when the engine was given nowhere to look", async () => {
+    const engine = await startEngine({
+      home: join(tempDir("engine-start-"), "home"),
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+    });
+    onTestFinished(() => engine.close());
+    const peer = await owner(engine.port);
+    const refused = { refused: "Importing is not available." };
+    for (const kind of ["import.homes", "import.preview", "import.result"]) {
+      expect(await ask(peer, "read", kind, {})).toEqual(refused);
+    }
+    const start = { home: "hermes-0123456789abcdef", bots: ["x"], agent: "codex" };
+    expect(await ask(peer, "command", "import.start", start)).toEqual(refused);
+    expect(await ask(peer, "command", "import.stop", { importId: "x" })).toEqual(refused);
   });
 });
 

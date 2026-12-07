@@ -157,7 +157,10 @@ function readFiles(dir: string, skipped: Skipped[]): OpenClawFile[] {
   const files: OpenClawFile[] = [];
   for (const [rel, name] of FILES) {
     const found = findInside(dir, rel);
-    if (isFile(found)) files.push(fileFacts(name, found.path));
+    const facts = isFile(found) ? fileFacts(name, found.path) : undefined;
+    if (facts !== undefined && !("why" in facts)) files.push(facts);
+    else if (facts !== undefined)
+      skipped.push({ what: "file", where: join(dir, rel), why: facts.why });
     else
       skipUnlessMissing(
         skipped,

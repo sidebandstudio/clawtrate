@@ -67,12 +67,12 @@ export interface ImportView {
   taskOfSource(source: string): string | undefined;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
-  /** Which of `sources` the task already has. */
-  knownMessages(taskId: string, sources: readonly string[]): Set<string>;
+  /** Each of `sources` the task already has, with the turn its message belongs to or starts. */
+  knownMessages(taskId: string, sources: readonly string[]): Map<string, string | undefined>;
   lastOrdinal(taskId: string): number;
   lastTurn(taskId: string): string | undefined;
-  /** The turn of the task's work item `id`, and whether it has its result. */
-  itemOf(taskId: string, id: string): { turnId: string; done: boolean } | undefined;
+  /** The work item `id` of the turn, and whether it has its result. */
+  itemOf(turnId: string, id: string): { done: boolean } | undefined;
 }
 
 type Row = Record<string, unknown>;
@@ -119,9 +119,15 @@ export function importView(db: DatabaseSync): ImportView {
       return Object.fromEntries(rows.map((row) => [String(row.name), String(row.hash)]));
     },
     knownMessages(taskId, sources) {
-      const known = new Set<string>();
-      const find = db.prepare("SELECT 1 FROM messages WHERE task_id = ? AND source = ?");
-      for (const source of sources) if (find.get(taskId, source) !== undefined) known.add(source);
+      const known = new Map<string, string | undefined>();
+      const find = db.prepare(
+        `SELECT COALESCE(m.turn_id, (SELECT t.id FROM turns t WHERE t.message_id = m.id)) AS turn
+           FROM messages m WHERE m.task_id = ? AND m.source = ?`,
+      );
+      for (const source of sources) {
+        const row = find.get(taskId, source);
+        if (row !== undefined) known.set(source, row.turn === null ? undefined : String(row.turn));
+      }
       return known;
     },
     lastOrdinal: (taskId) =>
@@ -129,14 +135,9 @@ export function importView(db: DatabaseSync): ImportView {
     lastTurn: (taskId) =>
       one("SELECT id FROM turns WHERE task_id = ? ORDER BY rowid DESC LIMIT 1", taskId)
         ?.id as string,
-    itemOf(taskId, id) {
-      const row = one(
-        "SELECT turn_id, detail_json FROM items WHERE task_id = ? AND id = ? ORDER BY rowid DESC",
-        taskId,
-        id,
-      );
-      if (row === undefined) return undefined;
-      return { turnId: String(row.turn_id), done: row.detail_json !== "null" };
+    itemOf(turnId, id) {
+      const row = one("SELECT detail_json FROM items WHERE turn_id = ? AND id = ?", turnId, id);
+      return row === undefined ? undefined : { done: row.detail_json !== "null" };
     },
   };
 }
@@ -160,21 +161,57 @@ const textOf = (payload: Payload, key: string): string => {
   return value;
 };
 
-/** The entries not in the task yet, in order; a call already there, or a result already given, is left out. */
-export function newEntries(view: ImportView, taskId: string, entries: readonly ChatEntry[]) {
+/** A turn a page starts, by the index of the entry that starts it; never a turn id in the record. */
+const NEW_TURN = "+";
+
+/** An entry not in the task yet, with its turn: one in the record, or `+<index>` for one the page starts. */
+export interface PlacedEntry {
+  entry: ChatEntry;
+  turn: string;
+}
+
+/**
+ * The entries not in the task yet, in order, each with the turn it belongs to: a person's message
+ * starts one, and what follows belongs to it. A call is known by its turn and its id together, so
+ * a call already there, or a result already given, is left out, and an id used again in a later
+ * turn is another call.
+ */
+export function newEntries(
+  view: ImportView,
+  taskId: string,
+  entries: readonly ChatEntry[],
+): PlacedEntry[] {
   const sources = entries.flatMap((entry) => (entry.type === "message" ? [entry.source] : []));
   const known = view.knownMessages(taskId, sources);
+  const placed: PlacedEntry[] = [];
   const calls = new Set<string>();
-  return entries.filter((entry) => {
-    if (entry.type === "message") return !known.has(entry.source);
-    const item = view.itemOf(taskId, entry.id);
-    if (entry.type === "call") {
-      if (item !== undefined || calls.has(entry.id)) return false;
-      calls.add(entry.id);
-      return true;
+  const results = new Set<string>();
+  let turn: string | undefined;
+  entries.forEach((entry, index) => {
+    const fresh = `${NEW_TURN}${index}`;
+    if (entry.type === "message") {
+      if (known.has(entry.source)) {
+        turn = known.get(entry.source) ?? turn;
+        return;
+      }
+      if (entry.role === "person") turn = fresh;
+      else turn ??= view.lastTurn(taskId) ?? fresh;
+      placed.push({ entry, turn });
+      return;
     }
-    return item?.done !== true;
+    turn ??= view.lastTurn(taskId) ?? fresh;
+    const key = `${turn}\n${entry.id}`;
+    const item = turn.startsWith(NEW_TURN) ? undefined : view.itemOf(turn, entry.id);
+    if (entry.type === "call") {
+      if (item !== undefined || calls.has(key)) return;
+      calls.add(key);
+    } else {
+      if (item?.done === true || results.has(key)) return;
+      results.add(key);
+    }
+    placed.push({ entry, turn });
   });
+  return placed;
 }
 
 /** The wire's import commands. */
@@ -266,25 +303,32 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.messages"(state, command, newId) {
     const taskId = textOf(command.payload, "taskId");
     if (state.task(taskId) === undefined) return { refused: "That task does not exist." };
-    const entries = newEntries(state, taskId, command.payload.entries as ChatEntry[]);
-    if (entries.length === 0) return NOTHING;
+    const placed = newEntries(state, taskId, command.payload.entries as ChatEntry[]);
+    if (placed.length === 0) return NOTHING;
     const turns: Payload[] = [];
     const messages: Payload[] = [];
     const items: Payload[] = [];
     const results: Payload[] = [];
     let ordinal = state.lastOrdinal(taskId);
-    let turn = state.lastTurn(taskId);
-    const itemTurns = new Map<string, string>();
-    const startTurn = (messageId: string, at: number): string => {
-      const id = newId();
-      turns.push({ id, messageId, at });
+    /** The turns this page starts, by their place's name. */
+    const started = new Map<string, string>();
+    /** The calls of this page, by turn and id. */
+    const called = new Set<string>();
+    const turnOf = (place: string, at: number, messageId = newId()): string => {
+      if (!place.startsWith(NEW_TURN)) return place;
+      let id = started.get(place);
+      if (id === undefined) {
+        id = newId();
+        started.set(place, id);
+        turns.push({ id, messageId, at });
+      }
       return id;
     };
-    for (const entry of entries) {
+    for (const { entry, turn: place } of placed) {
       if (entry.type === "message") {
         const id = newId();
         const person = entry.role === "person";
-        if (person || turn === undefined) turn = startTurn(id, entry.at);
+        const turn = turnOf(place, entry.at, id);
         const { source, role, text, at } = entry;
         const status = person ? "sent" : "whole";
         messages.push({
@@ -297,22 +341,23 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
           ordinal: ++ordinal,
           turnId: person ? null : turn,
         });
-      } else if (entry.type === "call") {
-        turn ??= startTurn(newId(), entry.at);
-        itemTurns.set(entry.id, turn);
-        items.push({ turnId: turn, id: entry.id, title: entry.title, at: entry.at });
-      } else {
-        const itemTurn = itemTurns.get(entry.id) ?? state.itemOf(taskId, entry.id)?.turnId;
-        const status = entry.failed ? "failed" : "completed";
-        if (itemTurn !== undefined) {
-          results.push({ turnId: itemTurn, id: entry.id, text: entry.text, status, at: entry.at });
-          continue;
-        }
-        turn ??= startTurn(newId(), entry.at);
-        itemTurns.set(entry.id, turn);
-        items.push({ turnId: turn, id: entry.id, title: entry.title, at: entry.at });
-        results.push({ turnId: turn, id: entry.id, text: entry.text, status, at: entry.at });
+        continue;
       }
+      const turnId = turnOf(place, entry.at);
+      const key = `${turnId}\n${entry.id}`;
+      const item = { turnId, id: entry.id, title: entry.title, at: entry.at };
+      if (entry.type === "call") {
+        called.add(key);
+        items.push(item);
+        continue;
+      }
+      const status = entry.failed ? "failed" : "completed";
+      // A result whose call is not in its turn comes over as a call of its own.
+      if (!called.has(key) && state.itemOf(turnId, entry.id) === undefined) {
+        called.add(key);
+        items.push(item);
+      }
+      results.push({ turnId, id: entry.id, text: entry.text, status, at: entry.at });
     }
     const payload = { turns, messages, items, results };
     return { events: [{ kind: "import.messages", taskId, payload }], effects: [] };
