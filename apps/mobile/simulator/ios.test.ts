@@ -4773,7 +4773,8 @@ describe("the iOS app", () => {
       await shoot("long-tasks-largest");
       const routineRow = { id: `routine-${lit(routine.id)}` };
       await steps("long-routine-largest", [
-        scrollTo({ id: "bot-routines" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        // Routines is in the list's header, above the tasks.
+        scrollTo({ id: "bot-routines" }, "UP", LARGEST_TEXT_SCROLL_MS),
         tap({ id: "bot-routines" }),
         waitFor(routineRow, 60_000),
       ]);
