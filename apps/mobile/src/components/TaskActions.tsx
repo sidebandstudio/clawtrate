@@ -185,7 +185,7 @@ export function useTaskActions({
     };
   }, []);
   // The list is no longer on the gateway it was opened on: an open sheet goes.
-  const onItsGateway = sameStamp(opened, gatewayStamp(state.connection));
+  const onItsGateway = stillOn(opened, state.connection);
   useEffect(() => {
     if (!onItsGateway) dismiss();
   }, [onItsGateway]);
