@@ -937,7 +937,7 @@ function screenshot(file: string): Display | null {
 
 /** What `launch` last started the app with. */
 let launchArgs: string[] = [];
-/** When `launch` last started the app: a crash report since then is its own (#1957). */
+/** When `launch` or `activate` last started the app: a crash report since then is its own (#1957). */
 let launchedAt = Date.now();
 
 /**
@@ -993,6 +993,8 @@ export function activate({
 }: { checked?: boolean; run?: SimctlRunner } = {}): boolean {
   const args = ["launch", env.device, env.bundle, ...launchArgs];
   const limit = simctlLimit(args);
+  // A launch here can start a new process, so a report from before it is an earlier death's.
+  launchedAt = Date.now();
   const result = run(args, limit);
   if (checked && foundNoProcess(result)) return true;
   simctlOutput(args, result, limit);

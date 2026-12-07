@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
+  activate,
   backInFront,
   backWhereItWas,
   crashedWords,
@@ -670,6 +671,26 @@ describe("a step Maestro says the app crashed in (#1957)", () => {
     expect(await crashedWords(CRASHED_IN, { since: SINCE, reports: [dir], waitMs: 0 })).toBe(
       "\nNo crash report for it was found since it was launched.",
     );
+  });
+
+  it("names the crash after the app was brought back, not an earlier death's report", async () => {
+    const dir = reports({ name: "Clawtrate-earlier.ips", text: report() });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    activate({ run: () => answer("") });
+    const signal = {
+      type: "EXC_BAD_ACCESS",
+      signal: "SIGBUS",
+      codes: "0x0, 0x0",
+      rawCodes: [0, 0],
+    };
+    setTimeout(
+      () =>
+        writeFileSync(join(dir, "Clawtrate-later.ips"), report({ body: { exception: signal } })),
+      200,
+    );
+    const said = await crashedWords(CRASHED_IN, { reports: [dir] });
+    expect(said).toContain("EXC_BAD_ACCESS (SIGBUS)");
+    expect(said).not.toContain("SIGABRT");
   });
 
   it("adds nothing to steps Maestro doesn't say the app crashed in", async () => {
