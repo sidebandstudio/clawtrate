@@ -230,6 +230,9 @@ importers:
       '@clawtrate/agents':
         specifier: workspace:*
         version: link:../agents
+      '@clawtrate/import':
+        specifier: workspace:*
+        version: link:../import
       croner:
         specifier: 10.0.1
         version: 10.0.1
