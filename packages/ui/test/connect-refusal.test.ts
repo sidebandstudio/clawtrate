@@ -17,7 +17,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { ConnectForm, ConnectScreen, connectErrorView } from "../src/ConnectScreen.tsx";
+import { ConnectForm, ConnectScreen } from "../src/ConnectScreen.tsx";
 
 const URL = "wss://gateway.example.invalid";
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null };
@@ -213,13 +213,15 @@ describe("#1738: Connect shows fixed refusal sentences and puts scrubbed gateway
       expect(CONNECT_REFUSAL_WORDS[code], code).toBeTruthy();
       expect(CONNECT_REFUSAL_WORDS[code], code).not.toMatch(/could not connect/i);
     }
-    expect(
-      connectErrorView({ code: "PAIRING_REJECTED", message: "rejected by owner", hint: null }),
-    ).toEqual({
-      title: "Could not connect",
-      line: "The gateway rejected this device's pairing.",
+    const rejected = renderScreen({
       code: "PAIRING_REJECTED",
-      gateway: { message: "rejected by owner", hint: null },
+      message: "rejected by owner",
+      hint: null,
     });
+    expect(alertHtml(rejected)).toContain("The gateway rejected this device&#x27;s pairing.");
+    expect(alertHtml(rejected)).not.toContain("rejected by owner");
+    expect(cardHtml(rejected, "connect-error-words")).toContain(
+      "What the gateway said: “rejected by owner”",
+    );
   });
 });
