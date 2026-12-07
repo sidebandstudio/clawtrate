@@ -158,7 +158,7 @@ describe("the section", () => {
     expect(GUIDES_SECTION.split(VOICE_GUIDE)).toHaveLength(2);
     expect(GUIDES_SECTION.split(WHERE_GUIDE)).toHaveLength(2);
     // It is in every run's prompt: bounded.
-    expect(GUIDES_SIZE).toBe(6_268);
+    expect(GUIDES_SIZE).toBe(6_298);
     // Version 5's paragraph on making a bot took it past 4,100 (#1444), version 6's on drafts
     // past 4,900, version 7's on a linked task past 5,000, version 8's on asking past 5,600, and
     // version 9's on pictures past 6,200.
@@ -1587,13 +1587,17 @@ describe("the sections earlier builds wrote", () => {
     expect(inner(v8).replace(paragraph, "")).toBe(inner(v7));
   });
 
-  it("version 9 adds only the paragraph on pictures, beside Drafts: make one, and send it with a MEDIA: line", () => {
+  it("version 9 adds only the paragraph on pictures, beside Drafts: make one as a PNG, and send it with a bare MEDIA: line", () => {
     const v8 = PUBLISHED_SECTIONS.find((each) => each.version === 8)!.section;
     const paragraph =
-      "**Pictures.** When your person asks for a picture, an image, a diagram or a chart, make one and send it. Don't answer with text instead. For anything with exact words or numbers, like a table, a timeline or a map of how things connect, draw it with code as a PNG or SVG so every word comes out right. Use image generation only for pictures that need no exact words. If you can't make one, say why in one line. To send it, save the file in your folder and end your reply with a line `MEDIA:` followed by its path, like `MEDIA:./table.png`, so it shows in the chat as a picture.\n\n";
+      "**Pictures.** When your person asks for a picture, an image, a diagram or a chart, make one and send it. Don't answer with text instead. For anything with exact words or numbers, like a table, a timeline or a map of how things connect, draw it with code as a PNG so every word comes out right. Use image generation only for pictures that need no exact words. To send a picture you drew, save it in your folder and make the last line of your reply MEDIA: followed by its path, such as MEDIA:./table.png, with nothing else on that line and no formatting around it. If you can't make one, say why in one line.\n\n";
     expect(WHERE_GUIDE).toContain(
       `End draft\`, with blank lines between. Keep your own words outside the block.\n\n${paragraph}**Asking your person.**`,
     );
+    // OpenClaw reads the line only when it is bare: no backtick, bold or quote around it, so a bot
+    // copying the guide can't wrap it (the desk's ruling).
+    expect(paragraph).toContain(" MEDIA:./table.png, ");
+    expect(paragraph).not.toMatch(/[`*"]MEDIA:|MEDIA:[^ ,]*[`*"]/);
     const inner = (section: string) => section.split("\n").slice(1).join("\n");
     expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v8));
   });
