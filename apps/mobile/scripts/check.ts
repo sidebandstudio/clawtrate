@@ -358,6 +358,8 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
           record.instance,
           "--run-id",
           run,
+          // No check calls the coding agent, and its start held turns up to 30 s each (#1479).
+          "--no-coding-agent",
           ...group.flags,
           ...(t3Tls && t3Approval
             ? [
