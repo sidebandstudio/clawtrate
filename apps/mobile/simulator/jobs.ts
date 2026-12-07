@@ -109,6 +109,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-673:",
     "F-674:",
     "F-090 F-102:", // new, not timed yet, with the status line check's pairing
+    "F-688:", // new, not timed yet, pairs through a relay that answers usage.status
   ],
 ];
 
@@ -142,6 +143,7 @@ export const OWN_START: readonly string[] = [
   "F-685:", // pairs with write for New bot and a waiting task
   "F-686:", // pairs with write to show both bot actions
   "F-687:", // opens a picture through an unprotected connection
+  "F-688:", // pairs read-only through a relay that answers usage.status
   "F-678:", // opens setup before pairing with its own gateway
   "F-684:", // visits sample bots before pairing with its own gateway
   "F-675:", // launches fresh and stays offline
