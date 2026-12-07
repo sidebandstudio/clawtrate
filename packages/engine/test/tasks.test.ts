@@ -11,6 +11,7 @@ import {
   type ShellTask,
   type StoredEvent,
 } from "../src/index.ts";
+import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, type Peer } from "./socket.ts";
 
@@ -18,7 +19,7 @@ const READER = "reader-secret-only-reads-0c2d-4e7a-91b3";
 
 // The engine knows one credential, the owner's; this one only reads.
 vi.mock("../src/wire/scopes.ts", async (original) => {
-  const real = await original<typeof import("../src/wire/scopes.ts")>();
+  const real = await original<typeof Scopes>();
   return {
     ...real,
     credentialScopes: (credential: string, ownerSecret: string) =>
@@ -215,8 +216,12 @@ describe("archiving and deleting", () => {
       items: count("SELECT COUNT(*) AS n FROM items WHERE task_id = ?"),
       requests: count("SELECT COUNT(*) AS n FROM requests WHERE task_id = ?"),
       queued: count("SELECT COUNT(*) AS n FROM effects WHERE task_id = ? AND status = 'pending'"),
-      events: count("SELECT COUNT(*) AS n FROM events WHERE task_id = ? AND kind <> 'task.deleted'"),
-      session: count("SELECT COUNT(*) AS n FROM tasks WHERE agent_session_id IS NOT NULL AND id = ?"),
+      events: count(
+        "SELECT COUNT(*) AS n FROM events WHERE task_id = ? AND kind <> 'task.deleted'",
+      ),
+      session: count(
+        "SELECT COUNT(*) AS n FROM tasks WHERE agent_session_id IS NOT NULL AND id = ?",
+      ),
     });
     expect(rows()).toEqual({
       task: 1,
@@ -307,7 +312,12 @@ describe("reads", () => {
     const reader = await connect(port);
     reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: READER });
     expect(await reader.next()).toMatchObject({ t: "welcome", scopes: ["read"] });
-    reader.send({ t: "command", id: "rename-1", kind: "task.rename", payload: { taskId, title: "X" } });
+    reader.send({
+      t: "command",
+      id: "rename-1",
+      kind: "task.rename",
+      payload: { taskId, title: "X" },
+    });
     expect(await reader.next()).toEqual({
       t: "result",
       id: "rename-1",

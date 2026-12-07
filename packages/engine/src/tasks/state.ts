@@ -47,7 +47,8 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
     .map((row) => ({
       ...toTask(row),
       lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
-      preview: row.last_text === null ? "" : cutAtWord(oneLine(String(row.last_text)), PREVIEW_MAX_CHARS),
+      preview:
+        row.last_text === null ? "" : cutAtWord(oneLine(String(row.last_text)), PREVIEW_MAX_CHARS),
     }));
 }
 

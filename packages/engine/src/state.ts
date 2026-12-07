@@ -51,7 +51,12 @@ function touchTask(db: DatabaseSync, event: StoredEvent): void {
 }
 
 /** Turn events only a person's command makes: the task they touch is read. */
-const PERSON_TURN_EVENTS = ["turn.stopping", "turn.cancelled", "request.answered", "request.skipped"];
+const PERSON_TURN_EVENTS = [
+  "turn.stopping",
+  "turn.cancelled",
+  "request.answered",
+  "request.skipped",
+];
 
 /** Built-in projectors, one an event kind. */
 export const PROJECTORS: Record<string, Projector> = {

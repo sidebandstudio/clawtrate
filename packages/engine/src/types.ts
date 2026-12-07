@@ -212,7 +212,10 @@ export interface FollowCursor {
 }
 
 /** Answers one read kind from the state rows. */
-export type Reader = (db: DatabaseSync, payload: Payload) => { value: unknown } | { refused: string };
+export type Reader = (
+  db: DatabaseSync,
+  payload: Payload,
+) => { value: unknown } | { refused: string };
 
 export type FollowResult =
   { mode: "events"; events: StoredEvent[] } | { mode: "snapshot"; snapshot: Snapshot };
