@@ -10,7 +10,7 @@ import {
   noDesktop,
   computerWords as words,
   pictureAge,
-  screenControlRefused,
+  screenControlRefusalOf,
   stopProgress,
   type Bot,
   type ClawtrateBridge,
@@ -313,7 +313,8 @@ export function ComputerTab(props: ComputerTabProps) {
   // On the gateway's own computer, with a helper that serves this app: the bot's hands here.
   const thisMac = (computer?.thisMac.status ?? "unavailable") !== "unavailable";
   // The task's newest `computer` call was refused for want of a screen driver (#1780).
-  const refused = screenControlRefused(transcript);
+  const refusal = screenControlRefusalOf(transcript);
+  const refused = refusal !== null;
 
   return (
     <div className="computer" data-testid="computer">
@@ -337,7 +338,7 @@ export function ComputerTab(props: ComputerTabProps) {
       {held}
       {banner}
       {stuck}
-      {refused && <NoScreenControl botId={bot.id} />}
+      {refusal && <NoScreenControl botId={bot.id} fromNode={refusal === "node"} />}
       {noPlugin ? (
         <NoPluginScreen name={name} transcript={transcript} />
       ) : (desktop || thisMac || refused) && !use.used ? null : (
@@ -612,7 +613,7 @@ function Failure({
  * The task's newest `computer` call was refused because the gateway's screen driver can't run
  * (#1780): that, with Get help on it, and the steps OpenClaw documents for turning it on.
  */
-function NoScreenControl({ botId }: { botId: string }) {
+function NoScreenControl({ botId, fromNode }: { botId: string; fromNode: boolean }) {
   return (
     <section
       className="work-section computer-section"
@@ -621,7 +622,7 @@ function NoScreenControl({ botId }: { botId: string }) {
     >
       <p className="files-alert" role="alert">
         <span>{words.noScreenControlLine}</span>
-        <GetHelpButton subject={{ botId, desktop: true }} quiet={false} />
+        <GetHelpButton subject={{ botId, desktop: fromNode ? "node" : true }} quiet={false} />
       </p>
       <p className="computer-steps-lead">{words.screenControlLead}</p>
       <ol className="b-steps">

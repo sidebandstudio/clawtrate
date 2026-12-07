@@ -21,9 +21,10 @@ export type HelpSubject = {
   routine?: string;
   /**
    * A refused attempt at a computer's screen: Help checks for screen control instead of the
-   * bot's account, sign-in and model, which the refusal says nothing about.
+   * bot's account, sign-in and model, which the refusal says nothing about. `"node"` when the
+   * refusal arrived wrapped from a connected machine, so `node.list` alone can't say yes.
    */
-  desktop?: true;
+  desktop?: true | "node";
 };
 
 /** The failed run as the client holds it, in facts the checks read. */
@@ -478,6 +479,8 @@ export function routineCheck(routine: RoutineFacts, secrets: readonly string[] =
 export type DesktopFacts = {
   nodes: { connected: number; away: number } | null;
   own: { configured: boolean; available: boolean; error: string | null } | null;
+  /** True when Help was opened from a machine's wrapped refusal, so `node.list` alone can't say yes. */
+  fromNode?: boolean;
 };
 
 /** `node.list` and `computer.status` as they settled, read into `DesktopFacts`. */
@@ -539,7 +542,13 @@ export function desktopCheck(facts: DesktopFacts, secrets: readonly string[] = [
       "The gateway didn't answer one of the two reads that would tell.",
     );
   if (facts.nodes.connected > 0)
-    return said("ok", yes, "A machine connected to your gateway offers screen control.");
+    return facts.fromNode
+      ? said(
+          "unknown",
+          unknown,
+          `A machine connected to your gateway lists screen control, but a machine just refused the call because its screen driver couldn't run. ${steps}`,
+        )
+      : said("ok", yes, "A machine connected to your gateway offers screen control.");
   return said(
     "problem",
     no,

@@ -11,6 +11,7 @@ import {
   noScreenControl,
   parseBridgeCommand,
   readDesktopFacts,
+  screenControlRefusal,
   screenControlRefused,
   type ActionCall,
   type DesktopFacts,
@@ -50,7 +51,10 @@ describe("F-690: the refused call's card", () => {
     expect(lineOf(call({ details: null, fromHistory: true })).detail).toBe(plain);
     // A node's refusal comes wrapped in the gateway's own code and the error's name.
     const node = adapted(`INVALID_REQUEST: Error: ${REFUSED}`);
-    expect(lineOf(call({ details: node, text: JSON.stringify(node) })).detail).toBe(plain);
+    const nodeCall = call({ details: node, text: JSON.stringify(node) });
+    expect(lineOf(nodeCall).detail).toBe(plain);
+    expect(screenControlRefusal(call())).toBe("gateway");
+    expect(screenControlRefusal(nodeCall)).toBe("node");
   });
 
   it("F-690: keeps the gateway's reason for another code, for words without the code, and for another tool", () => {
@@ -205,6 +209,10 @@ describe("F-690: Get help's check", () => {
     expect([idle.outcome, idle.line]).toEqual(["unknown", notKnown]);
     // Without computer.status, a connected machine can't say yes: the gateway may have its own set up.
     expect(outcome({ nodes: one, own: null })).toBe("unknown");
+    // Under a machine's wrapped refusal, one connected machine can't say yes from node.list alone.
+    const fromNode = desktopCheck({ nodes: one, own: unset, fromNode: true });
+    expect([fromNode.outcome, fromNode.line]).toEqual(["unknown", notKnown]);
+    expect(fromNode.reason).toMatch(/refused the call/);
     expect(outcome({ nodes: null, own: unset })).toBe("unknown");
     expect(outcome({ nodes: none, own: null })).toBe("unknown");
   });
@@ -223,6 +231,22 @@ describe("F-690: Get help's check", () => {
     expect(
       parseBridgeCommand({ type: "helpCheck", subject: { botId: "otto", desktop: true } }),
     ).toEqual({ type: "helpCheck", subject: { botId: "otto", desktop: true } });
+    expect(
+      parseBridgeCommand({ type: "helpCheck", subject: { botId: "otto", desktop: "node" } }),
+    ).toEqual({ type: "helpCheck", subject: { botId: "otto", desktop: "node" } });
+  });
+
+  it("F-690: under a machine's wrapped refusal with one connected machine, Help says couldn't tell", async () => {
+    const { client, gateway } = await openTask();
+    gateway.handlers["node.list"] = () => ({ nodes: [node({ connected: true })] });
+    gateway.handlers["computer.status"] = () => ({ configured: false, available: false });
+    await client.checkHelp({ botId: "otto", desktop: "node" });
+    const check = client.state.help?.checks.find((each) => each.id === "desktop");
+    expect(check?.outcome).toBe("unknown");
+    expect(check?.line).toBe(
+      "Clawtrate couldn't tell whether your gateway can see and control a computer's screen.",
+    );
+    client.stop();
   });
 
   it("F-690: the client reads the machines and the gateway's own desktop without preparing it, and nothing for other subjects", async () => {

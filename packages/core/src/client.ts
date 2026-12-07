@@ -3907,7 +3907,12 @@ export class ClawtrateClient {
         setup: this.state.setup,
         secrets: this.secrets(),
         ...(subject?.desktop
-          ? { desktop: desktop ?? { nodes: null, own: null } }
+          ? {
+              desktop: {
+                ...(desktop ?? { nodes: null, own: null }),
+                ...(subject.desktop === "node" ? { fromNode: true } : {}),
+              },
+            }
           : subject
             ? { bot: this.botFacts(subject) }
             : {}),

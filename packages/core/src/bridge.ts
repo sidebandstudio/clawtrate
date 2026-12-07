@@ -1563,7 +1563,7 @@ function helpSubjectOf(value: unknown): HelpSubject {
     botId: id(subject.botId, "bot id"),
     ...(run ? { run: { key: sessionKey(run.key), runId: id(run.runId, "run id") } } : {}),
     ...(subject.routine === undefined ? {} : { routine: id(subject.routine, "routine id") }),
-    ...(subject.desktop === true ? { desktop: true as const } : {}),
+    ...(subject.desktop === true || subject.desktop === "node" ? { desktop: subject.desktop } : {}),
   };
 }
 

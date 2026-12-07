@@ -11,8 +11,8 @@ import {
   foldLineOf,
   isOpenOutcome,
   lineOf,
-  noScreenControl,
   readableOf,
+  screenControlRefusal,
   tookOf,
   type ActionCall,
   type ActionLine,
@@ -203,12 +203,16 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const view = readableOf(call, env.ctx);
   const truncated = env.stepOf(call.id)?.step.truncated ? "text" : undefined;
   // The line says the gateway can't control a screen (#1780); Help checks what it has that could.
-  const botId = noScreenControl(call) ? botIdFromSessionKey(env.sessionKey) : null;
+  const refused = screenControlRefusal(call);
+  const botId = refused ? botIdFromSessionKey(env.sessionKey) : null;
   return (
     <>
       {botId && (
         <p className="action-help">
-          <GetHelpButton subject={{ botId, desktop: true }} quiet={false} />
+          <GetHelpButton
+            subject={{ botId, desktop: refused === "node" ? "node" : true }}
+            quiet={false}
+          />
         </p>
       )}
       <Fields

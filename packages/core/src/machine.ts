@@ -7,7 +7,7 @@
 // transcript.
 
 import { callFromStep } from "./action-feed.ts";
-import { noScreenControl } from "./actions.ts";
+import { screenControlRefusal } from "./actions.ts";
 import { readCommandPlace, readNodes, type CommandPlace } from "./machines.ts";
 import { asRecord } from "./mapping.ts";
 import type { Run, Step } from "./runs.ts";
@@ -215,10 +215,12 @@ export function browserFailure(
 
 /**
  * Whether the task's newest finished `computer` call is one the gateway refused because the
- * screen driver it chose can't run (`noScreenControl`, #1780). A later call that did anything
- * else ends it.
+ * screen driver it chose can't run (`screenControlRefusal`, #1780). A later call that did
+ * anything else ends it.
  */
-export function screenControlRefused(transcript: Pick<Transcript, "runs"> | undefined): boolean {
+export function screenControlRefusalOf(
+  transcript: Pick<Transcript, "runs"> | undefined,
+): "gateway" | "node" | null {
   let newest: { step: Step; run: Run; at: number } | null = null;
   for (const run of transcript?.runs ?? [])
     for (const step of run.steps) {
@@ -227,7 +229,11 @@ export function screenControlRefused(transcript: Pick<Transcript, "runs"> | unde
       const at = step.endedAt ?? step.startedAt ?? 0;
       if (!newest || at >= newest.at) newest = { step, run, at };
     }
-  return newest !== null && noScreenControl(callFromStep(newest.step, newest.run));
+  return newest ? screenControlRefusal(callFromStep(newest.step, newest.run)) : null;
+}
+
+export function screenControlRefused(transcript: Pick<Transcript, "runs"> | undefined): boolean {
+  return screenControlRefusalOf(transcript) !== null;
 }
 
 export type CommandRow = {
