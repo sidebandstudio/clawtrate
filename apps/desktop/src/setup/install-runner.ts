@@ -16,10 +16,19 @@ import {
   KEEPER_ASKS,
   KEEPER_GONE_CHECK_MS,
   KEEPER_GONE_CHECKS,
+  KEEPER_LET_GO_MS,
   openShared,
   startKeeper,
+  testLock,
   type HeldLock,
 } from "./attempt-lock.ts";
+
+/**
+ * A command that may run only under its keeper waits in this shell for one line, written once the
+ * keeper holds the lock, and then becomes the program in the same process group. An app that ends
+ * first closes the line unwritten, and the program never starts.
+ */
+const PARKED = 'read -r go || exit 75; exec "$@"';
 
 export type InstallRequest = {
   program: string;
@@ -31,6 +40,11 @@ export type InstallRequest = {
   maxBytes: number;
   /** Each whole line of standard output as it arrives; `"stop"` ends the program. */
   onLine?: (line: string) => "stop" | void;
+  /**
+   * Its first line of standard output, answered: the program reads `yes` on its input when this
+   * says so, and otherwise its input closes unanswered. `pid` is the program's process.
+   */
+  confirm?: (line: string, pid: number) => boolean;
 };
 
 export type InstallResult = {
@@ -182,6 +196,11 @@ export class InstallRunner {
     lock?: string,
     /** Called at once, while the command runs, when it has a lock but no keeper holds it. */
     unwatched?: () => void,
+    /**
+     * Whether the command may run only once its keeper holds `lock`: without a lock or a keeper
+     * it never starts, rather than running unwatched.
+     */
+    keeperFirst = false,
   ): Promise<InstallResult> {
     checkShape(request);
     check(request);
@@ -195,14 +214,14 @@ export class InstallRunner {
       lingering: false,
     };
     // Once the app quits, nothing more starts.
-    if (this.closed) return Promise.resolve(notStarted);
+    if (this.closed || (keeperFirst && !lock)) return Promise.resolve(notStarted);
     // A clean-up holds the lock whole: nothing starts beside it. One that can't be opened at all
     // starts unwatched rather than not at all; the look holds where the lock can't be trusted.
     // Linux: a flock of the app's holds it shared from before the command starts.
     const asked = Date.now();
     if (lock && this.platform === "linux")
       return holdShared(lock, this.platform).then((pre) =>
-        pre === "held" || this.closed
+        pre === "held" || this.closed || (keeperFirst && typeof pre !== "object")
           ? (typeof pre === "object" && void pre.release(), notStarted)
           : this.start(
               request,
@@ -212,10 +231,12 @@ export class InstallRunner {
               notStarted,
               asked,
               unwatched,
+              keeperFirst,
             ),
       );
     const shared = lock ? openShared(lock, this.platform) : null;
-    if (shared === "held") return Promise.resolve(notStarted);
+    if (shared === "held" || (keeperFirst && typeof shared !== "number"))
+      return Promise.resolve(notStarted);
     return this.start(
       request,
       lock,
@@ -224,6 +245,7 @@ export class InstallRunner {
       notStarted,
       asked,
       unwatched,
+      keeperFirst,
     );
   }
 
@@ -239,7 +261,8 @@ export class InstallRunner {
     pre: HeldLock | null,
     notStarted: InstallResult,
     asked: number,
-    unwatched?: () => void,
+    unwatched: (() => void) | undefined,
+    keeperFirst: boolean,
   ): Promise<InstallResult> {
     const beforeMs = Date.now() - asked;
     let afterMs = 0;
@@ -263,14 +286,26 @@ export class InstallRunner {
     return new Promise((resolve) => {
       let child: ChildProcess;
       try {
-        child = this.spawnImpl(request.program, [...request.args], {
-          env: { ...request.env },
-          cwd: request.cwd,
-          shell: false,
-          // Its own process group: the group id is its PID.
-          detached: true,
-          stdio: ["ignore", "pipe", "pipe"],
-        });
+        child = keeperFirst
+          ? this.spawnImpl(
+              "/bin/sh",
+              ["-c", PARKED, "clawtrate-parked", request.program, ...request.args],
+              {
+                env: { ...request.env },
+                cwd: request.cwd,
+                shell: false,
+                detached: true,
+                stdio: ["pipe", "pipe", "pipe"],
+              },
+            )
+          : this.spawnImpl(request.program, [...request.args], {
+              env: { ...request.env },
+              cwd: request.cwd,
+              shell: false,
+              // Its own process group: the group id is its PID.
+              detached: true,
+              stdio: [request.confirm ? "pipe" : "ignore", "pipe", "pipe"],
+            });
       } catch {
         void giveUp().then(() => resolve(notStarted));
         return;
@@ -284,9 +319,38 @@ export class InstallRunner {
       let keeper: ChildProcess | null = null;
       let keeperExit: Promise<boolean> | null = null;
       let told = false;
-      /** Says once that no keeper holds the lock for this command: it runs unwatched. */
+      let parked = keeperFirst;
+      let dispatched = false;
+      /** A parked command's line: written once its keeper holds the lock, or closed unwritten. */
+      const dispatch = (go: boolean) => {
+        if (!parked) return;
+        parked = false;
+        dispatched = go;
+        // One that asks for an answer keeps its input open for it.
+        if (go && request.confirm) child.stdin?.write("go\n");
+        else child.stdin?.end(go ? "go\n" : undefined);
+      };
+      child.stdin?.on("error", () => {});
+      /**
+       * Lets a parked command go once the lock is held with the app's own hold given up: then only
+       * the keeper holds it (Linux's starts waiting for it, macOS's has it from its start).
+       */
+      const whenKept = async () => {
+        const own = pre;
+        pre = null;
+        await own?.release();
+        for (const until = Date.now() + KEEPER_LET_GO_MS; parked && Date.now() < until;) {
+          if ((await testLock(lock!, this.platform)) === "held") return dispatch(true);
+          await pause(KEEPER_GONE_CHECK_MS);
+        }
+        dispatch(false);
+      };
+      /**
+       * Says once that no keeper holds the lock for this command: it runs unwatched. A keeper-first
+       * one never runs without its keeper, so there is nothing to say.
+       */
       const noKeeper = () => {
-        if (told || watched || !lock) return;
+        if (told || watched || !lock || keeperFirst) return;
         told = true;
         unwatched?.();
       };
@@ -300,6 +364,7 @@ export class InstallRunner {
           keeper.once("spawn", () => {
             watched = true;
             handOver();
+            if (keeperFirst) void whenKept();
           });
           const started = keeper;
           keeperExit = new Promise<boolean>((done) => {
@@ -320,6 +385,7 @@ export class InstallRunner {
             });
             started.once("error", () => {
               noKeeper();
+              dispatch(false);
               done(true);
             });
           });
@@ -327,7 +393,10 @@ export class InstallRunner {
           // No keeper: the app keeps its own copy until the group has ended.
         }
       }
-      if (!keeper) noKeeper();
+      if (!keeper) {
+        noKeeper();
+        dispatch(false);
+      }
       let ended: Promise<boolean> | null = null;
       /** Ends the whole group once, and remembers the wait. */
       const end = () => (ended ??= endGroup(pgid, this.timing));
@@ -386,9 +455,15 @@ export class InstallRunner {
       let tooLarge = false;
       let stopped = false;
       let settled = false;
+      let answered = false;
       let code: number | null = null;
       const line = (text: string) => {
         if (stopped || tooLarge) return;
+        if (request.confirm && !answered) {
+          answered = true;
+          child.stdin?.end(request.confirm(text, pgid) ? "yes\n" : undefined);
+          return;
+        }
         kept.push(text);
         let stop: "stop" | void;
         try {
@@ -408,6 +483,7 @@ export class InstallRunner {
         clearTimeout(timer);
         if (partial) line(partial);
         partial = "";
+        child.stdin?.destroy();
         child.stdout?.destroy();
         child.stderr?.destroy();
         // Resolved only once nothing of the group is left.
@@ -476,11 +552,11 @@ export class InstallRunner {
         code = exitCode;
         markExited();
         // A descendant that keeps the pipes open doesn't keep the install waiting: the group's end does.
-        void drained.then(() => finish(false));
+        void drained.then(() => finish(keeperFirst && !dispatched));
       });
       child.once("close", (exitCode) => {
         if (!exited) code = exitCode;
-        finish(false);
+        finish(keeperFirst && !dispatched);
       });
     });
   }
