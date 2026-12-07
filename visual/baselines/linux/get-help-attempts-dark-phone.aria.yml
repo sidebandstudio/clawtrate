@@ -31,9 +31,9 @@
         - time: Today 5:39 PM
         - text: Opening the connection · ECONNREFUSED · close 1006
       - listitem:
-        - text: Nothing listening at the address
+        - text: Refused by the gateway
         - time: Today 5:37 PM
-        - text: Opening the connection · ECONNREFUSED · close 1006
+        - text: Asked to connect · PAIRING_REJECTED · close 1000
       - listitem:
         - text: No answer in time
         - time: Yesterday 3:40 PM
