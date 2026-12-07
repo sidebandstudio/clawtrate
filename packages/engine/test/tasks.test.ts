@@ -4,6 +4,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   createTurnRunner,
   ENGINE_PROTOCOL,
+  FOLLOW_PAGE,
   Live,
   TITLE_MAX_CHARS,
   UNTITLED,
@@ -264,6 +265,84 @@ describe("archiving and deleting", () => {
   });
 });
 
+describe("a long task", () => {
+  it("is followed a page at a time, whatever limit is asked", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    for (let n = 1; n <= FOLLOW_PAGE + 5; n++) say(record, taskId, `Message ${n}`);
+    const peer = await owner((await serve(record)).port);
+    for (const limit of [undefined, 10_000]) {
+      peer.send({ t: "follow", stream: "task", taskId, ...(limit ? { limit } : {}) });
+      const snapshot = await peer.next();
+      expect(snapshot).toMatchObject({ t: "task.snapshot", earlier: true });
+      const messages = snapshot.messages as { text: string }[];
+      expect(messages).toHaveLength(FOLLOW_PAGE);
+      expect(messages.at(-1)?.text).toBe(`Message ${FOLLOW_PAGE + 5}`);
+    }
+  });
+
+  it("always carries the turns at work, open requests and their items, whatever the page", async () => {
+    const record = testRecord();
+    const request = (turnId: string, requestId: string, kind: string) =>
+      run(record, "turn.request", {
+        turnId,
+        requestId,
+        kind,
+        prompt: "Go on?",
+        options: [{ id: "yes", label: "Yes" }],
+        status: "open",
+      });
+    // An approval of a running turn, and two messages queued behind it.
+    const working = newTask(record);
+    const turnId = String(say(record, working, "Do it").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.item", {
+      turnId,
+      itemId: "w1",
+      kind: "command",
+      status: "running",
+      title: "ls",
+    });
+    request(turnId, "a1", "approval");
+    say(record, working, "Then this");
+    say(record, working, "And this");
+    // A question left open by a turn that ended, then a later turn that finished.
+    const asking = newTask(record);
+    const earlier = String(say(record, asking, "Ask me").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId: earlier, canSteer: false });
+    request(earlier, "q1", "question");
+    run(record, "turn.end", { turnId: earlier, status: "finished" });
+    const later = String(say(record, asking, "Next").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId: later, canSteer: false });
+    run(record, "turn.message", { turnId: later, messageId: "r1", text: "Done", whole: true });
+    run(record, "turn.end", { turnId: later, status: "finished" });
+
+    const peer = await owner((await serve(record)).port);
+    peer.send({ t: "follow", stream: "task", taskId: working, limit: 1 });
+    const shown = await peer.next();
+    expect(shown).toMatchObject({ task: { status: "waiting", waitingFor: "approval" } });
+    expect((shown.messages as { text: string }[]).map((message) => message.text)).toEqual([
+      "And this",
+    ]);
+    expect((shown.turns as { status: string }[]).map((turn) => turn.status)).toEqual([
+      "running",
+      "queued",
+      "queued",
+    ]);
+    expect(shown.requests).toMatchObject([{ id: "a1", status: "open" }]);
+    expect(shown.items).toMatchObject([{ id: "w1", turnId }]);
+
+    peer.send({ t: "follow", stream: "task", taskId: asking, limit: 1 });
+    const question = await peer.next();
+    expect(question).toMatchObject({ task: { status: "waiting", waitingFor: "question" } });
+    expect((question.messages as { text: string }[]).map((message) => message.text)).toEqual([
+      "Done",
+    ]);
+    expect((question.turns as { id: string }[]).map((turn) => turn.id)).toEqual([earlier, later]);
+    expect(question.requests).toMatchObject([{ id: "q1", turnId: earlier, status: "open" }]);
+  });
+});
+
 describe("reads", () => {
   it("searches every bot's messages, archived tasks too, case-insensitive, a page at a time", async () => {
     const path = recordPath();
@@ -309,7 +388,8 @@ describe("reads", () => {
       (frame.messages as { text: string }[]).map((message) => message.text);
     expect(snapshot).toMatchObject({ t: "task.snapshot", earlier: true });
     expect(texts(snapshot)).toEqual(["Message 4", "Message 5"]);
-    expect(snapshot.turns).toHaveLength(2);
+    // Every turn is still queued, so each is in it, whatever page its message is on.
+    expect(snapshot.turns).toHaveLength(5);
 
     const oldest = (snapshot.messages as { id: string }[])[0]?.id;
     const before = await ask(peer, "task.history", { taskId, before: oldest, limit: 2 });

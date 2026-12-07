@@ -47,7 +47,8 @@ export type ClientFrame =
   | { t: "call"; id: string; kind: string; payload: Payload }
   /**
    * `after` is a sequence the client already holds, of a task stream; the shell is sent whole. A
-   * snapshot of a task followed with `limit` has only its newest that many messages.
+   * task's snapshot has its newest `limit` messages, `FOLLOW_PAGE` at most and when none is asked,
+   * and always its turns at work and its open requests.
    */
   | { t: "follow"; stream: "shell" }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }

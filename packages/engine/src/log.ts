@@ -7,6 +7,8 @@ import type { FollowCursor, FollowResult, Snapshot, StoredEvent } from "./types.
 /** A follower this far behind gets a snapshot instead of the events. */
 export const FOLLOW_MAX_EVENTS = 128;
 export const FOLLOW_MAX_BYTES = 1024 * 1024;
+/** A task is followed with at most this many of its messages, and this many when none is asked. */
+export const FOLLOW_PAGE = 100;
 /** Events are kept at least this long. */
 export const EVENT_RETENTION_MS = 24 * 60 * 60 * 1000;
 
@@ -53,13 +55,16 @@ type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlie
 
 /**
  * The newest `limit` messages of the task before the message at ordinal `before` (or the newest of
- * all), oldest first, with the turns they belong to and those turns' items and requests.
+ * all), oldest first, with the turns they belong to and those turns' items and requests. With
+ * `atWork`, also every turn queued or running and every turn with an open request, whatever page
+ * their messages are on.
  */
 export function page(
   db: DatabaseSync,
   taskId: string,
-  { limit, before = Number.MAX_SAFE_INTEGER }: { limit: number; before?: number },
+  options: { limit: number; before?: number; atWork?: boolean },
 ): Page {
+  const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false } = options;
   const rows = db
     .prepare(
       "SELECT * FROM messages WHERE task_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT ?",
@@ -71,9 +76,12 @@ export function page(
   const turns = db
     .prepare(
       `SELECT * FROM turns WHERE task_id = ? AND (message_id IN (SELECT value FROM json_each(?))
-         OR id IN (SELECT value FROM json_each(?))) ORDER BY rowid`,
+         OR id IN (SELECT value FROM json_each(?))
+         OR (? AND (status IN ('queued', 'running') OR id IN
+           (SELECT turn_id FROM requests WHERE task_id = turns.task_id AND status = 'open'))))
+       ORDER BY rowid`,
     )
-    .all(taskId, ids, turnIds)
+    .all(taskId, ids, turnIds, atWork ? 1 : 0)
     .map(toTurn);
   const ofTurns = (table: string) =>
     db
@@ -90,7 +98,10 @@ export function page(
   };
 }
 
-/** The task whole, or with only its newest `limit` messages and what belongs to them. */
+/**
+ * The task whole, or with only its newest `limit` messages and what belongs to them, and always
+ * what is at work or waiting on the person.
+ */
 export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snapshot {
   const view = stateView(db);
   const rest: Page =
@@ -102,7 +113,7 @@ export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snap
           requests: requestsOf(db, taskId),
           earlier: false,
         }
-      : page(db, taskId, { limit });
+      : page(db, taskId, { limit, atWork: true });
   return { sequence: headSequence(db), task: view.task(taskId), ...rest };
 }
 

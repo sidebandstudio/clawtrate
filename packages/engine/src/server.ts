@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import engine from "../package.json" with { type: "json" };
 import type { DirectRequest } from "./bots/work.ts";
+import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import type { Live } from "./turns/live.ts";
 import type { FollowResult, StoredEvent } from "./types.ts";
@@ -271,15 +272,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       });
       connection.live.set(taskId, unfollow);
     }
-    // A client that holds nothing of the task gets it whole.
+    // A client that holds nothing of the task gets its newest page; a long task is never sent whole.
+    const limit = Math.min(frame.limit ?? FOLLOW_PAGE, FOLLOW_PAGE);
     const result: FollowResult =
       frame.after === undefined
-        ? { mode: "snapshot", snapshot: record.snapshot(taskId, frame.limit) }
-        : record.follow({
-            taskId,
-            after: frame.after,
-            ...(frame.limit === undefined ? {} : { limit: frame.limit }),
-          });
+        ? { mode: "snapshot", snapshot: record.snapshot(taskId, limit) }
+        : record.follow({ taskId, after: frame.after, limit });
     if (result.mode === "events") {
       const { events } = result;
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);

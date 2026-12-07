@@ -3,6 +3,7 @@ import type { WebSocket } from "ws";
 import {
   ENGINE_PROTOCOL,
   FOLLOW_MAX_EVENTS,
+  FOLLOW_PAGE,
   MAX_BUFFERED_BYTES,
   MAX_CLIENT_FRAME_BYTES,
   MAX_HELLO_BYTES,
@@ -127,7 +128,8 @@ describe("the engine's server", () => {
       sequence: head,
       task: { id: taskId },
     });
-    expect(large.messages).toHaveLength(FOLLOW_MAX_EVENTS + 4);
+    // The newest page of them: a long task is never sent whole.
+    expect(large.messages).toHaveLength(Math.min(FOLLOW_MAX_EVENTS + 4, FOLLOW_PAGE));
 
     sendMessage(record, taskId, "live-1");
     sendMessage(record, taskId, "live-2");
