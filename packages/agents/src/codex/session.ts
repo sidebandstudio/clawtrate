@@ -13,26 +13,18 @@ import type { Clock } from "../clock.ts";
 import { OpenWork } from "../settle.ts";
 import type { ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
+import { openConversation } from "./conversation.ts";
 import { mergeLimits, turnFailure } from "./failure.ts";
 import { textInput, turnInput } from "./items.ts";
 import { permissionPolicy } from "./permissions.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
-import type { ThreadStartResponse } from "./protocol/v2/ThreadStartResponse.ts";
 import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import { describeAsk } from "./requests.ts";
-import { handshake, NoAnswerError, Rpc, RpcError, type RpcId } from "./rpc.ts";
+import { handshake, NoAnswerError, Rpc, type RpcId } from "./rpc.ts";
 import { Secrets } from "./scrub.ts";
 import { notificationEffect } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
 import { newTurn, type Turn } from "./turn.ts";
-
-/** Codex settings every conversation gets, as the recordings show them. */
-const THREAD_CONFIG = {
-  "tools.update_plan.enabled": true,
-  // Gives slow-starting tool servers time before the first model request.
-  mcp_optional_startup_grace_ms: 10_000,
-  "features.concurrent_reasoning_summaries": true,
-};
 
 export class CodexSession implements AgentSession {
   readonly #process: CodexProcess;
@@ -72,31 +64,10 @@ export class CodexSession implements AgentSession {
   async open(version: string): Promise<void> {
     try {
       await handshake(this.#rpc, version);
-      const { cwd, model, instructions, resumeSessionId } = this.#input;
-      const params = {
-        config: THREAD_CONFIG,
-        cwd,
-        ...(model ? { model } : {}),
-        ...(instructions ? { developerInstructions: instructions } : {}),
-      };
-      let resumed: ThreadStartResponse | null = null;
-      if (resumeSessionId) {
-        resumed = await this.#rpc
-          .request<ThreadStartResponse>("thread/resume", {
-            ...params,
-            threadId: resumeSessionId,
-            excludeTurns: true,
-          })
-          .catch((error: unknown) => {
-            if (conversationGone(error)) return null;
-            throw error;
-          });
-      }
-      const { thread } =
-        resumed ?? (await this.#rpc.request<ThreadStartResponse>("thread/start", params));
-      this.#threadId = thread.id;
-      const gone = resumeSessionId && !resumed ? { conversationGone: true as const } : {};
-      this.#emit({ type: "session", status: "ready", agentSessionId: thread.id, ...gone });
+      const { threadId, gone } = await openConversation(this.#rpc, this.#input);
+      this.#threadId = threadId;
+      const said = gone ? { conversationGone: true as const } : {};
+      this.#emit({ type: "session", status: "ready", agentSessionId: threadId, ...said });
     } catch (error) {
       await this.close();
       throw this.#error(error);
@@ -276,13 +247,4 @@ export class CodexSession implements AgentSession {
     if (shown.type === "session") this.#state = shown;
     for (const listener of [...this.#listeners]) listener(shown);
   }
-}
-
-/** Codex's answer when the conversation to resume no longer exists. */
-function conversationGone(error: unknown): boolean {
-  return (
-    error instanceof RpcError &&
-    error.code === -32600 &&
-    /^thread not found|no rollout found/i.test(error.message)
-  );
 }
