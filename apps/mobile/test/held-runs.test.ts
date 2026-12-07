@@ -89,6 +89,15 @@ describe("a run a check holds open", () => {
     });
   });
 
+  it("F-020: reopened in the task, waits for its history before scrolling six screens to the working line", () => {
+    const flow = f020.second.held.reopened!;
+    expect(flow.at(-3)).toHaveProperty("tapOn");
+    expect(flow.slice(-2)).toEqual([
+      { extendedWaitUntil: { visible: { id: "turn-bot" }, timeout: LOAD_WAIT_MS } },
+      { scrollUntilVisible: { element: { id: "running" }, direction: "DOWN", timeout: 180_000 } },
+    ]);
+  });
+
   it.each(HELD_RUNS.map((run) => [run.name, run] as const))(
     "%s: its --timeout covers its flows' limits while held and after release",
     (_, run) => {

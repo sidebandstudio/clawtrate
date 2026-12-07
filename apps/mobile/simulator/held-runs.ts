@@ -279,9 +279,10 @@ export function f020Runs(key: string, title: string) {
           ...openBotTasks("marlow"),
           waitFor({ id: task, text: `${lit(title)}, working` }, 30_000),
           tap({ id: task }),
-          {
-            scrollUntilVisible: { element: { id: "running" }, direction: "DOWN", timeout: 60_000 },
-          },
+          // The first run's reply and this one's text fill six screens above the working line, so
+          // it waits for the history and gets the same scroll budget as reconnect-during-run (#1711).
+          waitFor({ id: "turn-bot" }, LOAD_WAIT_MS),
+          scrollTo({ id: "running" }, "DOWN", 180_000),
         ],
       },
       released: {
