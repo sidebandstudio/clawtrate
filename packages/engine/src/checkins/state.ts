@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Payload, Projector, StoredEvent } from "../types.ts";
+import type { BotCheckIns } from "../wire/frames.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
 
 export type CheckInTarget = "new-task" | "one-task";
@@ -46,11 +47,7 @@ export interface CheckInRun {
 /** A check-in as `checkins.list` gives it: its text cut to a preview; `checkin.get` has it whole. */
 export type ListedCheckIn = Omit<CheckIn, "text"> & { preview: string };
 
-/** What the shell carries beside a bot: how many check-ins it has on, and when the next one is. */
-export interface BotCheckIns {
-  checkIns: number;
-  nextCheckInAt: number | null;
-}
+export type { BotCheckIns };
 
 type Row = Record<string, unknown>;
 

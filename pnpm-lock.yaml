@@ -244,6 +244,43 @@ importers:
         specifier: 8.18.2
         version: 8.18.2
 
+  packages/engine-client:
+    dependencies:
+      '@clawtrate/core':
+        specifier: workspace:*
+        version: link:../core
+      '@clawtrate/engine':
+        specifier: workspace:*
+        version: link:../engine
+    devDependencies:
+      '@clawtrate/agents':
+        specifier: workspace:*
+        version: link:../agents
+      '@clawtrate/ui':
+        specifier: workspace:*
+        version: link:../ui
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.3)
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+      ws:
+        specifier: 8.23.0
+        version: 8.23.0
+
   packages/import:
     dependencies:
       js-yaml:
@@ -5525,7 +5562,7 @@ snapshots:
       fs-extra: 10.1.0
       isbinaryfile: 4.0.10
       minimist: 1.2.8
-      plist: 3.1.0
+      plist: 3.1.1
     transitivePeerDependencies:
       - supports-color
 
@@ -5548,7 +5585,7 @@ snapshots:
       dir-compare: 4.2.0
       fs-extra: 11.4.1
       minimatch: 11.0.9
-      plist: 3.1.0
+      plist: 3.1.1
     transitivePeerDependencies:
       - supports-color
 
@@ -7854,7 +7891,7 @@ snapshots:
       es6-error: 4.1.1
       matcher: 3.0.0
       roarr: 2.15.4
-      semver: 7.7.4
+      semver: 7.8.6
       serialize-error: 7.0.1
     optional: true
 
@@ -9060,11 +9097,11 @@ snapshots:
 
   node-abi@4.43.0:
     dependencies:
-      semver: 7.7.4
+      semver: 7.8.6
 
   node-api-version@0.2.1:
     dependencies:
-      semver: 7.7.4
+      semver: 7.8.6
 
   node-forge@1.4.3: {}
 
@@ -9075,7 +9112,7 @@ snapshots:
       graceful-fs: 4.2.12
       nopt: 9.0.0
       proc-log: 6.1.0
-      semver: 7.7.4
+      semver: 7.8.6
       tar: 7.5.24
       tinyglobby: 0.2.17
       undici: 6.29.1

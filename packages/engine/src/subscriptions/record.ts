@@ -7,6 +7,7 @@ import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { AGENTS, type BotAgent } from "../bots/bot.ts";
 import type { Command, Decider, Decision, Payload, Projector } from "../types.ts";
+import type { ShellSubscription, SubscriptionLimits } from "../wire/frames.ts";
 
 export const DEFAULT_SUBSCRIPTION_NAME = "Default";
 export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
@@ -19,35 +20,6 @@ export interface Subscription {
   /** Null for a default one: the program uses its own. */
   home: string | null;
   isDefault: boolean;
-}
-
-/** One window of a limit, as the program gave it. */
-export interface LimitWindow {
-  id: string;
-  usedPercent?: number;
-  /** An ISO 8601 time. */
-  resetsAt?: string;
-  windowMinutes?: number;
-}
-
-/** The latest limits a program reported for a subscription, and when they were seen. */
-export interface SubscriptionLimits {
-  windows: LimitWindow[];
-  plan?: string;
-  seenAt: number;
-}
-
-/** What the shell carries of a subscription. */
-export interface ShellSubscription {
-  id: string;
-  agent: BotAgent;
-  name: string;
-  home?: string;
-  isDefault: boolean;
-  /** Null until a session on it has reported them. */
-  limits: SubscriptionLimits | null;
-  /** Set while a turn on it last stopped on a usage limit; `until` when that limit resets. */
-  out: { until: number | null } | null;
 }
 
 export interface SubscriptionState {

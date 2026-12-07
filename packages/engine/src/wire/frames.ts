@@ -1,0 +1,372 @@
+// The engine's wire: JSON text frames, each an object with a string `t`.
+//
+//   client -> server  hello (first, once), command, read, call, follow, unfollow, ping
+//   server -> client  welcome or refused (then the socket closes), result, answer, shell,
+//                     task.events, task.snapshot, task.live, pong
+//
+// `task.live` carries a reply's text so far while it streams, to sockets following its task; it is
+// never stored and a piece may be dropped. A client drops what it holds from `task.live` for a
+// message when the stored message arrives whole (by `task.events` or `task.snapshot`).
+//
+// The decoder takes only what a client may send: a missing field, an extra field or a wrong type
+// is malformed.
+//
+// This file imports nothing, so an app can take the frames and what they carry without Node.
+
+export type Payload = Record<string, unknown>;
+
+export interface StoredEvent {
+  sequence: number;
+  eventId: string;
+  commandId: string;
+  taskId: string | null;
+  kind: string;
+  occurredAt: number;
+  payload: Payload;
+}
+
+export interface Task {
+  id: string;
+  botId: string;
+  title: string;
+  /** As a person sees it: idle, queued, running, waiting, done, failed or stopped. */
+  status: string;
+  /** While waiting: what for, a question or an approval. */
+  waitingFor: string | null;
+  /** The agent's own id of the conversation, so the next turn resumes it. */
+  agentSessionId: string | null;
+  /** The subscription that conversation was made under: it resumes only under that one. */
+  agentSubscription: string | null;
+  /** Where the title came from: first-message, person or agent; null until it has one. */
+  titleSource: string | null;
+  pinned: boolean;
+  unread: boolean;
+  /** When it was archived; null while it is in the list. */
+  archivedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  lastSequence: number;
+}
+
+export interface Message {
+  id: string;
+  taskId: string;
+  /** person, bot or system. */
+  role: string;
+  text: string;
+  /** A person's: sent, or steered (given to the running turn). A bot's: streaming or whole. */
+  status: string;
+  /** A bot's reply's turn, or the running turn a person's message steered. */
+  turnId: string | null;
+  /** The check-in that sent it, or whose missed run it tells of. */
+  checkInId: string | null;
+  createdAt: number;
+  ordinal: number;
+}
+
+export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
+export type FailureKind =
+  "usage-limit" | "not-signed-in" | "process-ended" | "engine-restarted" | "other";
+
+export interface Turn {
+  id: string;
+  taskId: string;
+  /** The message that started it. */
+  messageId: string;
+  status: TurnStatus;
+  canSteer: boolean;
+  stopRequested: boolean;
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  failureKind: FailureKind | null;
+  failureMessage: string | null;
+  /** When a usage limit resets, in milliseconds since the epoch. */
+  resetsAt: number | null;
+}
+
+export interface WorkItem {
+  id: string;
+  turnId: string;
+  taskId: string;
+  kind: string;
+  /** running, completed, failed, or interrupted when its turn ended first. */
+  status: string;
+  title: string;
+  detail: unknown;
+  ordinal: number;
+}
+
+export interface AgentRequest {
+  id: string;
+  turnId: string;
+  taskId: string;
+  kind: "question" | "approval";
+  prompt: string;
+  options: { id: string; label: string }[];
+  /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
+  status: string;
+  answer: unknown;
+  createdAt: number;
+}
+
+export const AGENTS = ["codex", "claude"] as const;
+export type BotAgent = (typeof AGENTS)[number];
+/** `full`: the bot never asks. `ask`: it asks before acting. */
+export const PERMISSIONS = ["full", "ask"] as const;
+export type BotPermissions = (typeof PERMISSIONS)[number];
+
+export const PICTURE_FILES = ["picture.png", "picture.jpg", "picture.webp"] as const;
+export type PictureFile = (typeof PICTURE_FILES)[number];
+/** What the app draws a picture from when the bot has no picture file. */
+export interface PictureDescription {
+  creature: string;
+  colour: string;
+}
+export type BotPicture = PictureFile | PictureDescription;
+
+export type BotErrorCode =
+  "invalid" | "not-found" | "exists" | "changed" | "too-large" | "unavailable";
+export type BotStatus = "creating" | "ready" | "failed" | "removed";
+
+/**
+ * Why the last work on a bot's folder or `bot.json` failed: the file work's own code, `missing`
+ * when its folder was gone at start, or `interrupted` when the engine stopped before a create made
+ * the folder.
+ */
+export type BotFailure = BotErrorCode | "missing" | "interrupted";
+
+/** What the shell carries of a bot. */
+export interface ShellBot {
+  id: string;
+  name: string;
+  picture: BotPicture | null;
+  agent: BotAgent;
+  model: string | null;
+  effort: string | null;
+  permissions: BotPermissions;
+  /** The subscription it runs on; its agent's default (whose id is the agent) unless one is named. */
+  subscription: string;
+  /** When it was made, from its `bot.json`: a bot made again under the same id has another. */
+  createdAt: number;
+  status: BotStatus;
+  /** Null once a piece of work succeeds. */
+  failure: BotFailure | null;
+}
+
+/** What the shell carries beside a bot: how many check-ins it has on, and when the next one is. */
+export interface BotCheckIns {
+  checkIns: number;
+  nextCheckInAt: number | null;
+}
+
+/** One window of a limit, as the agent's program gave it. */
+export interface LimitWindow {
+  /** Stable for the window, such as the five-hour or the weekly one. */
+  id: string;
+  usedPercent?: number;
+  /** An ISO 8601 time. */
+  resetsAt?: string;
+  windowMinutes?: number;
+}
+
+/** The latest limits a program reported for a subscription, and when they were seen. */
+export interface SubscriptionLimits {
+  windows: LimitWindow[];
+  plan?: string;
+  seenAt: number;
+}
+
+/**
+ * What the shell carries of a subscription: an agent's program with a home of its own, or, with
+ * `isDefault`, on its own default home.
+ */
+export interface ShellSubscription {
+  /** The agent kind for a default one. */
+  id: string;
+  agent: BotAgent;
+  name: string;
+  /** None for a default one. */
+  home?: string;
+  isDefault: boolean;
+  /** Null until a session on it has reported them. */
+  limits: SubscriptionLimits | null;
+  /** Set while a turn on it last stopped on a usage limit; `until` when that limit resets. */
+  out: { until: number | null } | null;
+}
+
+/** A task as the list shows it. */
+export interface ShellTask extends Task {
+  /** When its last message was stored; null when it has none. */
+  lastMessageAt: number | null;
+  /** Its last message on one line, cut. */
+  preview: string;
+}
+
+/**
+ * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
+ * message first, without their messages; and the bots.
+ */
+export interface Shell {
+  /** The last event sequence this state reflects. */
+  sequence: number;
+  tasks: ShellTask[];
+  /** Each with how many check-ins it has on and when the next one is. */
+  bots: (ShellBot & BotCheckIns)[];
+  /** Every subscription, the defaults first, with the limits each last reported. */
+  subscriptions: ShellSubscription[];
+}
+
+/** A reply while it streams: its whole text so far. It is not stored; the whole message follows. */
+export interface LivePiece {
+  taskId: string;
+  turnId: string;
+  messageId: string;
+  text: string;
+}
+
+export const ENGINE_PROTOCOL = 1;
+const MAX_NAME_CHARS = 256;
+
+export type Scope = "read" | "operate" | "manage";
+
+export type StreamName = { stream: "shell" } | { stream: "task"; taskId: string };
+
+export type ClientFrame =
+  | { t: "hello"; protocol: number; credential: string }
+  | { t: "command"; id: string; kind: string; payload: Payload }
+  /** Answered by `answer`; it never changes anything. */
+  | { t: "read"; id: string; kind: string; payload: Payload }
+  /** Answered by `answer`, at once; it changes something outside the record. */
+  | { t: "call"; id: string; kind: string; payload: Payload }
+  /**
+   * `after` is a sequence the client already holds, of a task stream; the shell is sent whole. A
+   * task's snapshot has its newest `limit` messages, `FOLLOW_PAGE` at most and when none is asked,
+   * and always its turns at work and its open requests.
+   */
+  | { t: "follow"; stream: "shell" }
+  | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
+  | ({ t: "unfollow" } & StreamName)
+  | { t: "ping" };
+
+export type RefusedReason = "protocol" | "credential" | "malformed";
+
+export type ServerFrame =
+  | {
+      t: "welcome";
+      protocol: number;
+      engineId: string;
+      startId: string;
+      version: string;
+      scopes: Scope[];
+    }
+  | { t: "refused"; reason: RefusedReason }
+  | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
+  | { t: "result"; id: string; ok: false; reason: string }
+  | { t: "answer"; id: string; ok: true; value: unknown }
+  | { t: "answer"; id: string; ok: false; reason: string }
+  | ({ t: "shell" } & Shell)
+  | { t: "task.events"; taskId: string; events: StoredEvent[] }
+  | {
+      t: "task.snapshot";
+      taskId: string;
+      sequence: number;
+      task: Task | null;
+      messages: Message[];
+      turns: Turn[];
+      items: WorkItem[];
+      requests: AgentRequest[];
+      earlier: boolean;
+    }
+  | ({ t: "task.live" } & LivePiece)
+  | { t: "pong" };
+
+export class MalformedFrameError extends Error {
+  override readonly name = "MalformedFrameError";
+}
+
+type Members = Record<string, unknown>;
+
+export function decodeClientFrame(text: string): ClientFrame {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return bad("The frame is not JSON.");
+  }
+  if (!isObject(parsed)) return bad("A frame is an object.");
+  const frame = parsed;
+  switch (frame.t) {
+    case "hello":
+      exactKeys(frame, ["t", "protocol", "credential"]);
+      if (typeof frame.protocol !== "number") return bad("Bad protocol.");
+      return { t: "hello", protocol: frame.protocol, credential: string(frame.credential) };
+    case "command":
+    case "read":
+    case "call":
+      exactKeys(frame, ["t", "id", "kind", "payload"]);
+      if (!isObject(frame.payload)) return bad("A payload is an object.");
+      return { t: frame.t, id: name(frame.id), kind: name(frame.kind), payload: frame.payload };
+    case "follow": {
+      if (frame.stream === "shell") {
+        exactKeys(frame, ["t", "stream"]);
+        return { t: "follow", stream: "shell" };
+      }
+      const optional = ["after", "limit"].filter((key) => key in frame);
+      exactKeys(frame, ["t", "stream", "taskId", ...optional]);
+      const followed: ClientFrame = {
+        t: "follow",
+        stream: taskStream(frame),
+        taskId: name(frame.taskId),
+      };
+      if ("after" in frame) followed.after = count(frame.after, 0, "Bad after.");
+      if ("limit" in frame) followed.limit = count(frame.limit, 1, "Bad limit.");
+      return followed;
+    }
+    case "unfollow":
+      if (frame.stream === "shell") {
+        exactKeys(frame, ["t", "stream"]);
+        return { t: "unfollow", stream: "shell" };
+      }
+      exactKeys(frame, ["t", "stream", "taskId"]);
+      return { t: "unfollow", stream: taskStream(frame), taskId: name(frame.taskId) };
+    case "ping":
+      exactKeys(frame, ["t"]);
+      return { t: "ping" };
+    default:
+      return bad("Unknown frame.");
+  }
+}
+
+function isObject(value: unknown): value is Members {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function exactKeys(frame: Members, keys: readonly string[]): void {
+  const present = Object.keys(frame);
+  if (present.length !== keys.length || !keys.every((key) => Object.hasOwn(frame, key))) {
+    bad("The frame has missing or extra fields.");
+  }
+}
+
+function taskStream(frame: Members): "task" {
+  return frame.stream === "task" ? "task" : bad("Unknown stream.");
+}
+
+function count(value: unknown, min: number, message: string): number {
+  return Number.isSafeInteger(value) && (value as number) >= min ? (value as number) : bad(message);
+}
+
+function string(value: unknown): string {
+  return typeof value === "string" ? value : bad("Expected text.");
+}
+
+/** An id or a kind: text, not empty, not long. */
+function name(value: unknown): string {
+  const text = string(value);
+  return text !== "" && text.length <= MAX_NAME_CHARS ? text : bad("Bad id or kind.");
+}
+
+function bad(message: string): never {
+  throw new MalformedFrameError(message);
+}

@@ -1,0 +1,116 @@
+// One viewer's side of the engine (a window, a tab, the phone): the same `BridgeSession` a host
+// gets from core, answered by the engine. What this slice answers is the one table `ANSWERED`;
+// every other command is refused with `NotAvailable`.
+import {
+  MAX_VIEWER_OPEN_TASKS,
+  MAX_VIEWER_PENDING_COMMANDS,
+  NOT_OPEN_IN_VIEW,
+  type BridgeCommand,
+  type BridgePolicy,
+  type BridgeResultFor,
+  type BridgeSession,
+} from "@clawtrate/core";
+import type { EngineClient } from "./client.ts";
+import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
+import { BOT_COMMANDS } from "./commands/bots.ts";
+import { TASK_COMMANDS } from "./commands/tasks.ts";
+import { NotAvailable } from "./errors.ts";
+
+const BUSY = "Too many requests are waiting; try again when they finish.";
+
+export type Kind = BridgeCommand["type"];
+type Of<K extends Kind> = Extract<BridgeCommand, { type: K }>;
+
+/** What a command's handler may use of its viewer. */
+export interface Viewer {
+  client: EngineClient;
+  policy: BridgePolicy;
+  /** The key of a task this viewer has open; any other throws. */
+  mine(key: string): string;
+  /** Opens a task for this viewer, within its limit. */
+  open(key: string): void;
+  close(key: string): void;
+  /** A task this viewer creates counts against its limit from the start, and is open once made. */
+  created(make: () => Promise<string>): Promise<{ key: string }>;
+}
+
+export type Handlers = {
+  [K in Kind]?: (command: Of<K>, viewer: Viewer) => Promise<BridgeResultFor<Of<K>>>;
+};
+
+/** Every command this slice answers. */
+export const ANSWERED: Handlers = { ...TASK_COMMANDS, ...BOT_COMMANDS, ...BOT_ADMIN_COMMANDS };
+
+export function createEngineSession(
+  client: EngineClient,
+  policy: BridgePolicy = {},
+): BridgeSession {
+  const opened = new Set<string>();
+  const limit = Math.min(policy.maxOpenTasks ?? MAX_VIEWER_OPEN_TASKS, MAX_VIEWER_OPEN_TASKS);
+  let creating = 0;
+  let inFlight = 0;
+  let disposed = false;
+
+  const checkRoom = () => {
+    if (opened.size + creating >= limit) {
+      throw new Error(`A view can hold ${limit} tasks open at once.`);
+    }
+  };
+  const viewer: Viewer = {
+    client,
+    policy,
+    mine(key) {
+      if (!opened.has(key)) throw new Error(NOT_OPEN_IN_VIEW);
+      return key;
+    },
+    open(key) {
+      if (opened.has(key)) return;
+      checkRoom();
+      opened.add(key);
+      client.follow(key);
+    },
+    close(key) {
+      if (!opened.delete(key)) return;
+      client.unfollow(key);
+    },
+    async created(make) {
+      checkRoom();
+      creating += 1;
+      let key: string;
+      try {
+        key = await make();
+      } finally {
+        creating -= 1;
+      }
+      if (!disposed && !opened.has(key)) {
+        opened.add(key);
+        client.follow(key);
+      }
+      return { key };
+    },
+  };
+
+  return {
+    apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
+      if (disposed) return Promise.reject(new Error("this viewer has disconnected"));
+      const handler = ANSWERED[command.type] as
+        ((command: C, viewer: Viewer) => Promise<BridgeResultFor<C>>) | undefined;
+      if (handler === undefined) return Promise.reject(new NotAvailable());
+      if (inFlight >= MAX_VIEWER_PENDING_COMMANDS) return Promise.reject(new Error(BUSY));
+      inFlight += 1;
+      return Promise.resolve()
+        .then(() => handler(command, viewer))
+        .finally(() => {
+          inFlight -= 1;
+        });
+    },
+    openTasks: () => new Set(opened),
+    computerViewer: () => null,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const key of opened) client.unfollow(key);
+      opened.clear();
+    },
+  };
+}

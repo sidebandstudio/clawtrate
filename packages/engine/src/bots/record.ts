@@ -31,16 +31,10 @@ import {
   type BotPicture,
   type PictureInput,
 } from "./bot.ts";
-import { BotError, isDeviceName, type BotErrorCode } from "./files.ts";
+import type { BotFailure, BotStatus, ShellBot } from "../wire/frames.ts";
+import { BotError, isDeviceName } from "./files.ts";
 
-export type BotStatus = "creating" | "ready" | "failed" | "removed";
-
-/**
- * Why the last work on a bot's folder or `bot.json` failed: the file work's own code, `missing`
- * when its folder was gone at start, or `interrupted` when the engine stopped before a create made
- * the folder.
- */
-export type BotFailure = BotErrorCode | "missing" | "interrupted";
+export type { BotFailure, BotStatus, ShellBot };
 
 export interface BotRow {
   id: string;
@@ -61,21 +55,6 @@ export interface BotRow {
   /** Changes to `bot.json` asked for whose file work has not settled yet. */
   pending: number;
 }
-
-/** What the shell carries of a bot. */
-export type ShellBot = Pick<
-  BotRow,
-  | "id"
-  | "name"
-  | "picture"
-  | "agent"
-  | "model"
-  | "effort"
-  | "permissions"
-  | "subscription"
-  | "status"
-  | "failure"
->;
 
 export interface BotView {
   bot(id: string): BotRow | undefined;
@@ -110,9 +89,21 @@ export function listBotRows(db: DatabaseSync): BotRow[] {
 }
 
 export const toShellBot = (row: BotRow): ShellBot => {
-  const { id, name, picture, agent, model, effort, permissions, subscription, status, failure } =
-    row;
-  return { id, name, picture, agent, model, effort, permissions, subscription, status, failure };
+  const { id, name, picture, agent, model, effort, permissions, subscription, createdAt } = row;
+  const { status, failure } = row;
+  return {
+    id,
+    name,
+    picture,
+    agent,
+    model,
+    effort,
+    permissions,
+    subscription,
+    createdAt,
+    status,
+    failure,
+  };
 };
 
 export function botView(db: DatabaseSync): BotView {

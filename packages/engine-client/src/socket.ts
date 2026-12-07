@@ -1,0 +1,77 @@
+// The socket the client is handed, and what it takes from the engine. The client only sets the
+// handlers, so any socket with the browser's shape fits: a browser's, React Native's, or `ws`.
+import type { ServerFrame } from "@clawtrate/engine/wire";
+
+/** A handler the client sets; each socket calls it with its own event. */
+type Handler = ((event: never) => void) | null;
+
+export interface EngineSocket {
+  readonly readyState: number;
+  send(data: string): void;
+  close(code?: number): void;
+  onopen: Handler;
+  onmessage: Handler;
+  onclose: Handler;
+  onerror: Handler;
+}
+
+/** `WebSocket.OPEN` everywhere. */
+export const OPEN = 1;
+
+type Members = Record<string, unknown>;
+
+const isObject = (value: unknown): value is Members =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const strings = (frame: Members, keys: readonly string[]) =>
+  keys.every((key) => typeof frame[key] === "string");
+const numbers = (frame: Members, keys: readonly string[]) =>
+  keys.every((key) => Number.isSafeInteger(frame[key]));
+const arrays = (frame: Members, keys: readonly string[]) =>
+  keys.every((key) => Array.isArray(frame[key]) && (frame[key] as unknown[]).every(isObject));
+
+/** What each frame must hold for the client to fold it. */
+const CHECKS: Record<string, (frame: Members) => boolean> = {
+  welcome: (f) =>
+    strings(f, ["engineId", "startId", "version"]) &&
+    numbers(f, ["protocol"]) &&
+    Array.isArray(f.scopes) &&
+    f.scopes.every((scope) => typeof scope === "string"),
+  refused: (f) => f.reason === "protocol" || f.reason === "credential" || f.reason === "malformed",
+  result: (f) =>
+    strings(f, ["id"]) &&
+    (f.ok === true
+      ? numbers(f, ["sequence"]) && Array.isArray(f.made)
+      : f.ok === false && strings(f, ["reason"])),
+  answer: (f) =>
+    strings(f, ["id"]) && (f.ok === true || (f.ok === false && strings(f, ["reason"]))),
+  shell: (f) => numbers(f, ["sequence"]) && arrays(f, ["tasks", "bots"]),
+  "task.events": (f) =>
+    strings(f, ["taskId"]) &&
+    arrays(f, ["events"]) &&
+    (f.events as Members[]).every(
+      (event) => numbers(event, ["sequence"]) && isObject(event.payload),
+    ),
+  "task.snapshot": (f) =>
+    strings(f, ["taskId"]) &&
+    numbers(f, ["sequence"]) &&
+    (f.task === null || isObject(f.task)) &&
+    arrays(f, ["messages", "turns", "items", "requests"]),
+  "task.live": (f) => strings(f, ["taskId", "turnId", "messageId", "text"]),
+  pong: () => true,
+};
+
+/** A frame the engine sent, or undefined for anything the client cannot fold. */
+export function decodeServerFrame(data: unknown): ServerFrame | undefined {
+  if (typeof data !== "string") return undefined;
+  let frame: unknown;
+  try {
+    frame = JSON.parse(data);
+  } catch {
+    return undefined;
+  }
+  if (!isObject(frame) || typeof frame.t !== "string" || !Object.hasOwn(CHECKS, frame.t)) {
+    return undefined;
+  }
+  return CHECKS[frame.t]!(frame) ? (frame as ServerFrame) : undefined;
+}

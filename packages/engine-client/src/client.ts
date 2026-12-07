@@ -1,0 +1,343 @@
+// The one owner of the connection to an engine: it says hello, follows the shell and the open
+// tasks, folds what comes into the state, and after a drop reconnects and follows again from the
+// sequences it holds. Every command carries an id, so one whose answer was lost is sent again once.
+import {
+  createStore,
+  initialState,
+  randomId,
+  type ClawtrateState,
+  type ConnectionSettings,
+  type ConnectOptions,
+  type Store,
+  type Transcript,
+} from "@clawtrate/core";
+import {
+  ENGINE_PROTOCOL,
+  type ClientFrame,
+  type Payload,
+  type ShellBot,
+} from "@clawtrate/engine/wire";
+import { retryWait, SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
+import { refusal, welcomed } from "./fold/connection.ts";
+import { applyEvents, applyLive, fromSnapshot, type TaskRecord } from "./fold/record.ts";
+import { foldShell } from "./fold/shell.ts";
+import { loadingTranscript, transcriptOf } from "./fold/transcript.ts";
+import type { HostClient } from "./host.ts";
+import { OutcomeUnknownError } from "./errors.ts";
+import { createRequests, type Committed } from "./requests.ts";
+import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
+
+export interface EngineClientOptions {
+  /** A socket with the browser's shape, open on `url`. */
+  open(url: string): EngineSocket;
+  credential: string;
+  clock?: EngineClock;
+}
+
+export interface EngineClient extends HostClient {
+  readonly store: Store<ClawtrateState>;
+  suspend(): void;
+  retry(): void;
+  disconnect(): void;
+  command(kind: string, payload: Payload): Promise<Committed>;
+  read(kind: string, payload: Payload): Promise<unknown>;
+  call(kind: string, payload: Payload): Promise<unknown>;
+  /** Follows a task for one more opener; the first one asks the engine for it. */
+  follow(taskId: string): void;
+  /** One opener less; the last one stops following it and drops its transcript. */
+  unfollow(taskId: string): void;
+  /** Reads a followed task again, whole. */
+  reload(taskId: string): void;
+  /** What the client holds of a followed task. */
+  record(taskId: string): TaskRecord | undefined;
+  /** A bot as the engine's latest shell has it, whatever its status. */
+  bot(botId: string): ShellBot | undefined;
+  /** Called after each shell is folded in; what it returns stops that. */
+  onShell(listener: () => void): () => void;
+}
+
+export function createEngineClient(options: EngineClientOptions): EngineClient {
+  const { open, clock = SYSTEM_CLOCK } = options;
+  let credential = options.credential;
+  const store = createStore<ClawtrateState>(initialState);
+  const requests = createRequests(randomId());
+  const follows = new Map<string, number>();
+  const records = new Map<string, TaskRecord>();
+  let bots: readonly ShellBot[] = [];
+  /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
+  let shellSequence = 0;
+  const shellListeners = new Set<() => void>();
+  const reaching = new Set<{ sequence: number; done(): void; fail(error: Error): void }>();
+  let address: string | null = null;
+  /** The engine this client last spoke to: what it holds is that engine's. */
+  let engineId: string | null = null;
+  let socket: EngineSocket | null = null;
+  let ready = false;
+  let attempt = 0;
+  let cancelRetry: (() => void) | null = null;
+
+  const update = (change: (state: ClawtrateState) => ClawtrateState) => store.update(change);
+  const connection = (change: Partial<ClawtrateState["connection"]>) =>
+    update((state) => ({ ...state, connection: { ...state.connection, ...change } }));
+  const send = (frame: ClientFrame) => socket?.send(JSON.stringify(frame));
+
+  const setTranscript = (taskId: string, transcript: Transcript | undefined) =>
+    update((state) => {
+      const transcripts = { ...state.transcripts };
+      if (transcript === undefined) delete transcripts[taskId];
+      else transcripts[taskId] = transcript;
+      return { ...state, transcripts };
+    });
+  const setRecord = (taskId: string, record: TaskRecord) => {
+    if (records.get(taskId) === record) return;
+    records.set(taskId, record);
+    setTranscript(taskId, transcriptOf(taskId, record, clock.now()));
+  };
+
+  const followFrame = (taskId: string): ClientFrame => {
+    const held = records.get(taskId);
+    return held === undefined
+      ? { t: "follow", stream: "task", taskId }
+      : { t: "follow", stream: "task", taskId, after: held.sequence };
+  };
+
+  const receive = (data: unknown) => {
+    const frame = decodeServerFrame(data);
+    if (frame === undefined) return;
+    switch (frame.t) {
+      case "welcome": {
+        ready = true;
+        attempt = 0;
+        if (engineId !== null && frame.engineId !== engineId) forgetEngine();
+        engineId = frame.engineId;
+        update((state) => ({
+          ...state,
+          connection: welcomed(state.connection, frame, clock.now()),
+        }));
+        send({ t: "follow", stream: "shell" });
+        for (const taskId of follows.keys()) send(followFrame(taskId));
+        return requests.resend(send);
+      }
+      case "refused":
+        address = null;
+        connection({ status: "error", error: refusal(frame.reason), retryAt: null });
+        return failAll();
+      case "result":
+      case "answer":
+        return requests.settle(frame);
+      case "shell": {
+        bots = frame.bots;
+        shellSequence = frame.sequence;
+        for (const wait of reaching) {
+          if (wait.sequence > frame.sequence) continue;
+          reaching.delete(wait);
+          wait.done();
+        }
+        const { gatewayId, target, connectedAt } = store.get().connection;
+        update((state) => foldShell(state, frame, { gatewayId, target, connectedAt }));
+        for (const listener of [...shellListeners]) listener();
+        return;
+      }
+      case "task.snapshot":
+        if (follows.has(frame.taskId))
+          setRecord(frame.taskId, fromSnapshot(frame, records.get(frame.taskId)));
+        return;
+      case "task.events":
+      case "task.live": {
+        const held = records.get(frame.taskId);
+        if (held === undefined || !follows.has(frame.taskId)) return;
+        setRecord(
+          frame.taskId,
+          frame.t === "task.live" ? applyLive(held, frame) : applyEvents(held, frame.events),
+        );
+        return;
+      }
+    }
+  };
+
+  const dropped = (from: EngineSocket) => {
+    if (from !== socket) return;
+    socket = null;
+    ready = false;
+    if (address === null) return;
+    requests.dropped();
+    const wait = retryWait(attempt);
+    attempt += 1;
+    connection({ status: "reconnecting", retryAt: clock.now() + wait });
+    cancelRetry = clock.after(wait, () => {
+      cancelRetry = null;
+      openSocket();
+    });
+  };
+
+  const openSocket = () => {
+    if (address === null) return;
+    const opened = open(address);
+    socket = opened;
+    opened.onopen = () => {
+      if (opened === socket) send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+    };
+    opened.onmessage = (event: { data: unknown }) => {
+      if (opened === socket) receive(event.data);
+    };
+    opened.onclose = () => dropped(opened);
+    opened.onerror = () => {};
+  };
+
+  /** Closes the socket this client chose to close: nothing reconnects by itself. */
+  const close = () => {
+    cancelRetry?.();
+    cancelRetry = null;
+    const closing = socket;
+    socket = null;
+    ready = false;
+    closing?.close();
+    failAll();
+  };
+
+  /** The connection ended for good: what waits on an answer, or on the shell, will never know. */
+  const failAll = () => {
+    requests.fail();
+    for (const wait of reaching) wait.fail(new OutcomeUnknownError());
+    reaching.clear();
+  };
+
+  /** Another engine at the same address: nothing held of the old one stays, or is sent to it. */
+  const forgetEngine = () => {
+    requests.forget();
+    for (const wait of reaching) wait.fail(new OutcomeUnknownError());
+    reaching.clear();
+    records.clear();
+    bots = [];
+    shellSequence = 0;
+    update((state) => ({
+      ...initialState,
+      transcripts: openTranscripts(),
+      connection: state.connection,
+    }));
+  };
+
+  /** A command's answer once the shell shows what it did: a stream's frame comes on its own. */
+  const reached = (committed: Committed): Promise<Committed> =>
+    committed.sequence <= shellSequence
+      ? Promise.resolve(committed)
+      : new Promise((resolve, reject) => {
+          const done = () => resolve(committed);
+          reaching.add({ sequence: committed.sequence, done, fail: reject });
+        });
+
+  /** The socket a request goes out on now, or null when there is no engine to send it to. */
+  const sender = () =>
+    address === null
+      ? null
+      : (frame: ClientFrame) => {
+          if (!ready || socket?.readyState !== OPEN) return false;
+          send(frame);
+          return true;
+        };
+
+  const client: EngineClient = {
+    store,
+    get state() {
+      return store.get();
+    },
+    async start() {},
+    async savedSettings(): Promise<ConnectionSettings | null> {
+      return address === null ? null : { url: address, token: null };
+    },
+    async connect({ url, token }: ConnectOptions) {
+      close();
+      if (token) credential = token;
+      const target = store.get().connection.target + 1;
+      const fresh = url !== store.get().connection.gatewayUrl;
+      if (fresh) {
+        records.clear();
+        bots = [];
+        shellSequence = 0;
+        engineId = null;
+      }
+      address = url;
+      attempt = 0;
+      update((state) => ({
+        ...(fresh ? { ...initialState, transcripts: openTranscripts() } : state),
+        connection: {
+          ...(fresh ? initialState : state).connection,
+          status: "connecting",
+          gatewayUrl: url,
+          target,
+          error: null,
+          retryAt: null,
+        },
+      }));
+      openSocket();
+    },
+    suspend() {
+      close();
+      connection({ status: "disconnected", retryAt: null });
+    },
+    retry() {
+      if (address === null || socket !== null) return;
+      cancelRetry?.();
+      cancelRetry = null;
+      connection({ status: "connecting", retryAt: null });
+      openSocket();
+    },
+    disconnect() {
+      close();
+      address = null;
+      records.clear();
+      bots = [];
+      shellSequence = 0;
+      engineId = null;
+      const { target } = store.get().connection;
+      update(() => ({
+        ...initialState,
+        transcripts: openTranscripts(),
+        connection: { ...initialState.connection, status: "disconnected", target: target + 1 },
+      }));
+    },
+    stop() {
+      close();
+      address = null;
+    },
+    command: (kind, payload) =>
+      (requests.add("command", kind, payload, sender()) as Promise<Committed>).then(reached),
+    read: (kind, payload) => requests.add("read", kind, payload, sender()),
+    call: (kind, payload) => requests.add("call", kind, payload, sender()),
+    follow(taskId) {
+      const openers = follows.get(taskId) ?? 0;
+      follows.set(taskId, openers + 1);
+      if (openers > 0) return;
+      setTranscript(taskId, loadingTranscript(taskId));
+      if (ready) send(followFrame(taskId));
+    },
+    unfollow(taskId) {
+      const openers = follows.get(taskId) ?? 0;
+      if (openers > 1) return void follows.set(taskId, openers - 1);
+      if (openers === 0) return;
+      follows.delete(taskId);
+      records.delete(taskId);
+      if (ready) send({ t: "unfollow", stream: "task", taskId });
+      setTranscript(taskId, undefined);
+    },
+    reload(taskId) {
+      if (!follows.has(taskId)) return;
+      records.delete(taskId);
+      setTranscript(taskId, loadingTranscript(taskId));
+      if (ready) send(followFrame(taskId));
+    },
+    record: (taskId) => records.get(taskId),
+    bot: (botId) => bots.find((bot) => bot.id === botId),
+    onShell(listener) {
+      shellListeners.add(listener);
+      return () => shellListeners.delete(listener);
+    },
+  };
+
+  /** Each followed task starts again as loading, as on another engine. */
+  function openTranscripts(): Record<string, Transcript> {
+    return Object.fromEntries([...follows.keys()].map((key) => [key, loadingTranscript(key)]));
+  }
+
+  return client;
+}
