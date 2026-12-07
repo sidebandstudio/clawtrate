@@ -31,6 +31,8 @@ import {
   closeWithin,
   describeFrontRequests,
   endUpstreams,
+  formatSetupHandshake,
+  gatewayHandshakePhase,
   gatewayLog,
   passToGateway,
   pictureFailure,
@@ -38,6 +40,8 @@ import {
   saveDevLogs,
   screenText,
   serveFront,
+  SETUP_HANDSHAKE_FILE,
+  setupHandshakeFailure,
   trackAnswer,
   type FrontRequest,
   KILLED_MS,
@@ -1208,5 +1212,228 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
     const maestro = new Error(MAESTRO);
     expect(await pictureFailure(maestro, reads({ screen: async () => "{}" }))).toBe(maestro);
     expect(out.spy).not.toHaveBeenCalled();
+  });
+});
+
+describe("F-507 F-509: confirm-code failure captures front counts and gateway handshake phase", () => {
+  const folders: string[] = [];
+  afterEach(() => {
+    for (const dir of folders.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+  const tempDir = () => {
+    const dir = mkdtempSync(join(tmpdir(), "clawtrate-setup-handshake-"));
+    folders.push(dir);
+    return dir;
+  };
+
+  it("writes the uploaded hierarchy artifact and appends counts, closer and port-matched phase to the failure", async () => {
+    const dir = tempDir();
+    const logFile = join(dir, "gateway.log");
+    const artifact = join(dir, "confirm-code", "screen-hierarchy", "setup-handshake.json");
+    const gateway = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await once(gateway, "listening");
+    const gwPort = (gateway.address() as { port: number }).port;
+    const front = await serveFront(createServer(), "127.0.0.1", gwPort, undefined, () =>
+      gatewayLog(logFile),
+    );
+    const bootstrapSecret = "bootstrap-token-secret-never-logged";
+    const deviceId = "device-id-never-logged";
+    const requestId = "request-id-never-logged";
+    const started = Date.now();
+    try {
+      const incoming = once(gateway, "connection");
+      const phone = new WebSocket(`ws://127.0.0.1:${front.port}`);
+      await once(phone, "open");
+      const [upstream, req] = (await incoming) as [WebSocket, { socket: { remotePort?: number } }];
+      const upstreamPort = req.socket.remotePort!;
+      const gotConnect = once(upstream, "message");
+      phone.send(
+        JSON.stringify({
+          type: "req",
+          id: "1:connect",
+          method: "connect",
+          params: { auth: { bootstrapToken: bootstrapSecret } },
+        }),
+      );
+      await gotConnect;
+      const phoneClosed = once(phone, "close");
+      upstream.terminate();
+      await phoneClosed;
+
+      const tsEarlier = new Date(started - 5_000).toISOString();
+      const tsOther = new Date(started + 100).toISOString();
+      const tsTimeout = new Date(started + 200).toISOString();
+      const tsClosed = new Date(started + 300).toISOString();
+      writeFileSync(
+        logFile,
+        [
+          `${tsEarlier} [ws] closed before connect conn=old peer=127.0.0.1:${upstreamPort}->127.0.0.1:${gwPort} code=1008 phase=auth_validated handshake=failed remotePort=${upstreamPort}`,
+          `${tsOther} [ws] closed before connect conn=other peer=127.0.0.1:65500->127.0.0.1:${gwPort} code=1008 phase=auth_validated cause=pairing-required handshake=failed remotePort=65500 deviceId=${deviceId}`,
+          `${tsTimeout} [ws] handshake timeout conn=mine peer=127.0.0.1:${upstreamPort}->127.0.0.1:${gwPort} remote=127.0.0.1 phase=auth_credentials_received`,
+          `${tsClosed} [ws] closed before connect conn=mine peer=127.0.0.1:${upstreamPort}->127.0.0.1:${gwPort} remote=127.0.0.1 code=1006 reason=n/a phase=auth_credentials_received cause=handshake-timeout durationMs=16434 handshake=failed phase=auth_credentials_received remotePort=${upstreamPort} deviceId=${deviceId} requestId=${requestId} handshakeMs=15741`,
+        ].join("\n"),
+      );
+
+      const maestro = new Error('Steps "confirm-code" failed: pairing-device-code not visible');
+      const thrown = setupHandshakeFailure(maestro, () => front.setupHandshake(started), artifact);
+      expect(thrown.cause).toBe(maestro);
+      expect(thrown.message).toBe(
+        [
+          maestro.message,
+          "Setup handshake capture: upgrades=1, bootstrapFrames=1, firstClose=gateway (code=1006), gateway phase=auth_credentials_received, handshake=failed, cause=handshake-timeout, code=1006, durationMs=16434, handshakeMs=15741 (matched by port)",
+        ].join("\n"),
+      );
+      const written = readFileSync(artifact, "utf8");
+      expect(JSON.parse(written)).toEqual({
+        upgrades: 1,
+        bootstrapFrames: 1,
+        sockets: [
+          expect.objectContaining({
+            upstreamPort,
+            firstClose: "gateway",
+            firstCloseCode: 1006,
+          }),
+        ],
+        gateway: {
+          phase: "auth_credentials_received",
+          handshake: "failed",
+          cause: "handshake-timeout",
+          code: 1006,
+          durationMs: 16434,
+          handshakeMs: 15741,
+          matchedBy: "port",
+        },
+      });
+      for (const secret of [bootstrapSecret, deviceId, requestId]) {
+        expect(thrown.message).not.toContain(secret);
+        expect(written).not.toContain(secret);
+      }
+    } finally {
+      await front.close();
+      await new Promise<void>((resolve) => gateway.close(() => resolve()));
+    }
+  });
+
+  it("distinguishes a phone-initiated close and avoids matching gateway lines when no upgrade happened", async () => {
+    const dir = tempDir();
+    const logFile = join(dir, "gateway.log");
+    const gateway = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await once(gateway, "listening");
+    const gwPort = (gateway.address() as { port: number }).port;
+    const front = await serveFront(createServer(), "127.0.0.1", gwPort, undefined, () =>
+      gatewayLog(logFile),
+    );
+    const started = Date.now();
+    try {
+      const ts = new Date(started + 50).toISOString();
+      writeFileSync(
+        logFile,
+        `${ts} [ws] closed before connect conn=other peer=127.0.0.1:65432->127.0.0.1:${gwPort} code=1006 reason=n/a phase=ws_upgrade_started cause=n/a handshake=pending remotePort=65432`,
+      );
+      // Before any phone upgrade, unrelated gateway closes stay unmatched.
+      expect(front.setupHandshake(started)).toEqual({
+        upgrades: 0,
+        bootstrapFrames: 0,
+        sockets: [],
+        gateway: {
+          phase: null,
+          handshake: null,
+          cause: null,
+          code: null,
+          durationMs: null,
+          handshakeMs: null,
+          matchedBy: "none",
+        },
+      });
+
+      const incoming = once(gateway, "connection");
+      const phone = new WebSocket(`ws://127.0.0.1:${front.port}`);
+      await once(phone, "open");
+      const [upstream] = (await incoming) as [WebSocket];
+      const upstreamClosed = once(upstream, "close");
+      phone.close(1000);
+      await upstreamClosed;
+
+      const captured = front.setupHandshake(started);
+      expect(captured.upgrades).toBe(1);
+      expect(captured.bootstrapFrames).toBe(0);
+      expect(captured.sockets[0]?.firstClose).toBe("phone");
+      expect(captured.sockets[0]?.firstCloseCode).toBe(1000);
+      // Without a port match, falls back to the latest post-start `[ws]` phase and ignores `n/a`.
+      expect(captured.gateway).toEqual({
+        phase: "ws_upgrade_started",
+        handshake: "pending",
+        cause: null,
+        code: 1006,
+        durationMs: null,
+        handshakeMs: null,
+        matchedBy: "latest",
+      });
+    } finally {
+      await front.close();
+      await new Promise<void>((resolve) => gateway.close(() => resolve()));
+    }
+  });
+
+  it("handles unreadable logs, write failures, and targets the workflow's uploaded screen-hierarchy path", () => {
+    expect(SETUP_HANDSHAKE_FILE.replaceAll("\\", "/")).toMatch(
+      /\/apps\/mobile\/build\/maestro\/confirm-code\/screen-hierarchy\/setup-handshake\.json$/,
+    );
+    expect(gatewayHandshakePhase(null)).toEqual({
+      phase: null,
+      handshake: null,
+      cause: null,
+      code: null,
+      durationMs: null,
+      handshakeMs: null,
+      matchedBy: "unreadable",
+    });
+    expect(
+      formatSetupHandshake({
+        upgrades: 1,
+        bootstrapFrames: 0,
+        sockets: [
+          {
+            openedAt: 1,
+            closedAt: null,
+            upstreamPort: null,
+            firstClose: null,
+            firstCloseCode: null,
+          },
+        ],
+        gateway: gatewayHandshakePhase(null),
+      }),
+    ).toBe(
+      "Setup handshake capture: upgrades=1, bootstrapFrames=0, firstClose=none (still open), gateway phase=(log unreadable)",
+    );
+
+    const maestro = new Error('Steps "confirm-code" failed');
+    // Unwritable path (target is an existing directory): message still carries the capture.
+    const dir = tempDir();
+    const withWriteError = setupHandshakeFailure(
+      maestro,
+      () => ({
+        upgrades: 0,
+        bootstrapFrames: 0,
+        sockets: [],
+        gateway: gatewayHandshakePhase(""),
+      }),
+      dir,
+    );
+    expect(withWriteError.cause).toBe(maestro);
+    expect(withWriteError.message).toContain(
+      "Setup handshake capture: upgrades=0, bootstrapFrames=0, gateway phase=(none)",
+    );
+
+    // If capture itself throws, Maestro's original error is returned unchanged.
+    expect(
+      setupHandshakeFailure(
+        maestro,
+        () => {
+          throw new Error("boom");
+        },
+        join(dir, "unused.json"),
+      ),
+    ).toBe(maestro);
   });
 });

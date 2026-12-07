@@ -192,6 +192,7 @@ import {
   pictureFailure,
   pictureReasons,
   setPasteboard,
+  setupHandshakeFailure,
   simctlOnce,
   protectedFront,
   protocolFiveGateway,
@@ -2714,11 +2715,16 @@ describe("the iOS app", () => {
     expect(
       (await devices()).pending.map((entry) => entry.requestId).filter((id) => !before.has(id)),
     ).toEqual([]);
-    await steps("confirm-code", [
-      tap({ id: "connect-setup-code" }),
-      waitFor({ id: "pairing-device-code" }, 90_000),
-      see(lit(CONNECT_WORDS.waitingStep)),
-    ]);
+    const confirmStarted = Date.now();
+    try {
+      await steps("confirm-code", [
+        tap({ id: "connect-setup-code" }),
+        waitFor({ id: "pairing-device-code" }, 90_000),
+        see(lit(CONNECT_WORDS.waitingStep)),
+      ]);
+    } catch (error) {
+      throw setupHandshakeFailure(error, () => front.setupHandshake(confirmStarted));
+    }
     const request = await until("the phone's setup-code pairing request", async () =>
       (await devices()).pending.find((entry) => entry.requestId && !before.has(entry.requestId)),
     );

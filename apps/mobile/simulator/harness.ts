@@ -31,7 +31,7 @@ import {
 import { createServer as createHttpsServer } from "node:https";
 import { createServer, Socket, type Server } from "node:net";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
 import { DESKTOP_OBSERVE_PATH, INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
@@ -2923,6 +2923,168 @@ const GATEWAY_TAGS = new Set([
 const GATEWAY_LINE =
   /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:Z|[+-]\d{2}:\d{2})) \[([^\]]*)\]/;
 
+/** The gateway's last logged handshake state for a WebSocket connection, in fixed safe tokens. */
+export type GatewayHandshake = {
+  phase: string | null;
+  handshake: string | null;
+  cause: string | null;
+  code: number | null;
+  durationMs: number | null;
+  handshakeMs: number | null;
+  matchedBy: "port" | "latest" | "none" | "unreadable";
+};
+
+/** One upgraded WebSocket relayed by the front, recording its upstream port and first closer. */
+export type SetupHandshakeSocket = {
+  openedAt: number;
+  closedAt: number | null;
+  upstreamPort: number | null;
+  firstClose: "phone" | "gateway" | null;
+  firstCloseCode: number | null;
+};
+
+/** What the front and gateway log recorded during a setup-code connection attempt. */
+export type SetupHandshakeCapture = {
+  upgrades: number;
+  bootstrapFrames: number;
+  sockets: SetupHandshakeSocket[];
+  gateway: GatewayHandshake;
+};
+
+/** Where a failed `confirm-code` writes its handshake capture so `.github/workflows/ios.yml` uploads it. */
+export const SETUP_HANDSHAKE_FILE = join(
+  OUTPUT,
+  "confirm-code",
+  "screen-hierarchy",
+  "setup-handshake.json",
+);
+
+const tokenField = (line: string, name: string): string | null => {
+  const pattern = new RegExp(`(?:^|\\s)${name}=([A-Za-z0-9_-]+)(?=\\s|$)`, "g");
+  let last: string | null = null;
+  for (const match of line.matchAll(pattern)) last = match[1]!;
+  return last;
+};
+
+const numberField = (line: string, name: string): number | null => {
+  const match = new RegExp(`(?:^|\\s)${name}=(\\d+)(?=\\s|$)`).exec(line);
+  return match ? Number(match[1]) : null;
+};
+
+const gatewayWsPort = (line: string): number | null => {
+  const remote = numberField(line, "remotePort");
+  if (remote !== null) return remote;
+  const peer = /(?:^|\s)peer=(?:127\.0\.0\.1|\[::1\]):(\d+)->/.exec(line);
+  return peer ? Number(peer[1]) : null;
+};
+
+/**
+ * The gateway's last `[ws]` handshake line for a front connection, from `gateway.log`: matched by
+ * upstream loopback port first, or else the latest `[ws]` handshake line since `since` when
+ * `allowLatest` is true. Only fixed safe tokens and numeric timings are extracted.
+ */
+export function gatewayHandshakePhase(
+  log: string | null,
+  {
+    ports = [],
+    since,
+    allowLatest = true,
+  }: { ports?: readonly number[]; since?: number | undefined; allowLatest?: boolean } = {},
+): GatewayHandshake {
+  const empty = (matchedBy: GatewayHandshake["matchedBy"]): GatewayHandshake => ({
+    phase: null,
+    handshake: null,
+    cause: null,
+    code: null,
+    durationMs: null,
+    handshakeMs: null,
+    matchedBy,
+  });
+  if (log === null) return empty("unreadable");
+  const candidates: { line: string; port: number | null; phase: string }[] = [];
+  for (const line of log.split(/\r?\n/)) {
+    const found = GATEWAY_LINE.exec(line);
+    if (!found || found[2] !== "ws") continue;
+    const time = Date.parse(found[1]!);
+    if (since !== undefined && !(time >= since)) continue;
+    const phase = tokenField(line, "phase");
+    if (!phase) continue;
+    candidates.push({ line, port: gatewayWsPort(line), phase });
+  }
+  const wanted = new Set(ports.filter((port) => Number.isInteger(port) && port > 0));
+  const byPort =
+    wanted.size > 0
+      ? candidates.findLast((entry) => entry.port !== null && wanted.has(entry.port))
+      : undefined;
+  const chosen = byPort ?? (allowLatest ? candidates.at(-1) : undefined);
+  if (!chosen) return empty("none");
+  const code = numberField(chosen.line, "code");
+  return {
+    phase: chosen.phase,
+    handshake: tokenField(chosen.line, "handshake"),
+    cause: tokenField(chosen.line, "cause"),
+    code: code !== null && code >= 100 && code <= 9999 ? code : null,
+    durationMs: numberField(chosen.line, "durationMs"),
+    handshakeMs: numberField(chosen.line, "handshakeMs"),
+    matchedBy: byPort ? "port" : "latest",
+  };
+}
+
+/** A one-line summary of `capture` for a check's failure message, with no addresses or tokens. */
+export function formatSetupHandshake(capture: SetupHandshakeCapture): string {
+  const parts = [`upgrades=${capture.upgrades}`, `bootstrapFrames=${capture.bootstrapFrames}`];
+  const last = capture.sockets.at(-1);
+  if (last) {
+    parts.push(
+      last.firstClose
+        ? `firstClose=${last.firstClose}${last.firstCloseCode !== null ? ` (code=${last.firstCloseCode})` : ""}`
+        : "firstClose=none (still open)",
+    );
+  }
+  const gw = capture.gateway;
+  if (gw.matchedBy === "unreadable") {
+    parts.push("gateway phase=(log unreadable)");
+  } else if (gw.phase === null) {
+    parts.push("gateway phase=(none)");
+  } else {
+    const details = [
+      `gateway phase=${gw.phase}`,
+      ...(gw.handshake ? [`handshake=${gw.handshake}`] : []),
+      ...(gw.cause ? [`cause=${gw.cause}`] : []),
+      ...(gw.code !== null ? [`code=${gw.code}`] : []),
+      ...(gw.durationMs !== null ? [`durationMs=${gw.durationMs}`] : []),
+      ...(gw.handshakeMs !== null ? [`handshakeMs=${gw.handshakeMs}`] : []),
+    ];
+    parts.push(`${details.join(", ")} (matched by ${gw.matchedBy})`);
+  }
+  return `Setup handshake capture: ${parts.join(", ")}`;
+}
+
+/**
+ * What F-507 F-509 throws when `confirm-code` fails: captures the front's upgrade and bootstrap
+ * counts alongside the gateway's last handshake phase, writes them to `file` for artifact upload,
+ * and appends a summary to `error`'s message without masking `error`.
+ */
+export function setupHandshakeFailure(
+  error: unknown,
+  capture: () => SetupHandshakeCapture,
+  file = SETUP_HANDSHAKE_FILE,
+): Error {
+  try {
+    const report = capture();
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
+    } catch {
+      // A write failure never hides the counts from the failure message.
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return new Error(`${message}\n${formatSetupHandshake(report)}`, { cause: error });
+  } catch {
+    return error instanceof Error ? error : new Error(String(error), { cause: error });
+  }
+}
+
 /**
  * The gateway log's lines from `from` to `to` (times as `Date.now()` gives them), for a request's
  * line: each by when it was written, from the front's opening `opened` and as a UTC time, and by
@@ -3470,6 +3632,11 @@ export type Front = {
   requests: FrontRequest[];
   /** Counts for the setup check. The payload of a credential is never recorded here. */
   setupTraffic(): { upgrades: number; bootstrapFrames: number };
+  /**
+   * Setup traffic counts, each upgraded socket's close side, and the gateway's last handshake
+   * phase for those connections, read from `readGatewayLog` (`since` filters earlier lines).
+   */
+  setupHandshake(since?: number): SetupHandshakeCapture;
   desktopObservers(): number;
   /** Drops the picture streams while the phone stays connected to the gateway. */
   closeDesktopObservers(): number;
@@ -3545,6 +3712,7 @@ export async function serveFront(
     closedAt: number | null;
     trace: ReturnType<typeof gatewayRpcTrace>;
   }[] = [];
+  const setupSockets: SetupHandshakeSocket[] = [];
   const phones = new WebSocketServer({ noServer: true });
   server.on("upgrade", (req, socket: Socket, head: Buffer) => {
     upgrades += 1;
@@ -3582,6 +3750,34 @@ export async function serveFront(
       };
       rpcSockets.push(record);
       if (rpcSockets.length > 3) rpcSockets.shift();
+      const setupSocket: SetupHandshakeSocket = {
+        openedAt: record.openedAt,
+        closedAt: null,
+        upstreamPort: null,
+        firstClose: null,
+        firstCloseCode: null,
+      };
+      setupSockets.push(setupSocket);
+      const readUpstreamPort = () => {
+        if (setupSocket.upstreamPort !== null) return;
+        const ws = gateway as unknown as {
+          _socket?: Socket;
+          _req?: { socket?: Socket | null };
+        };
+        const localPort = ws._socket?.localPort ?? ws._req?.socket?.localPort;
+        if (typeof localPort === "number") setupSocket.upstreamPort = localPort;
+      };
+      const markClosed = (side: "phone" | "gateway", code: number | null) => {
+        readUpstreamPort();
+        if (setupSocket.firstClose !== null) return;
+        setupSocket.firstClose = side;
+        setupSocket.firstCloseCode = code;
+        setupSocket.closedAt = Date.now();
+      };
+      gateway.once("upgrade", (res) => {
+        if (typeof res.socket.localPort === "number")
+          setupSocket.upstreamPort = res.socket.localPort;
+      });
       phone.once("close", () => (record.closedAt = Date.now()));
       const waiting: string[] = [];
       for (const each of [phone, gateway]) {
@@ -3589,6 +3785,7 @@ export async function serveFront(
         each.on("close", () => relays.delete(each));
       }
       gateway.on("open", () => {
+        readUpstreamPort();
         for (const data of waiting.splice(0)) gateway.send(data);
       });
       // A frame `fromPhone` holds passes on when its promise settles; later frames don't wait.
@@ -3626,10 +3823,22 @@ export async function serveFront(
         }
         if (phone.readyState === WebSocket.OPEN) phone.send(text);
       });
-      gateway.on("close", () => phone.close());
-      gateway.on("error", () => phone.terminate());
-      phone.on("close", () => gateway.terminate());
-      phone.on("error", () => gateway.terminate());
+      gateway.on("close", (code) => {
+        markClosed("gateway", code);
+        phone.close();
+      });
+      gateway.on("error", () => {
+        markClosed("gateway", null);
+        phone.terminate();
+      });
+      phone.on("close", (code) => {
+        markClosed("phone", code);
+        gateway.terminate();
+      });
+      phone.on("error", () => {
+        markClosed("phone", null);
+        gateway.terminate();
+      });
     });
   });
   server.on("connection", (socket: Socket) => {
@@ -3651,6 +3860,21 @@ export async function serveFront(
     port,
     requests,
     setupTraffic: () => ({ upgrades, bootstrapFrames }),
+    setupHandshake: (since) => {
+      const ports = setupSockets
+        .map((entry) => entry.upstreamPort)
+        .filter((localPort): localPort is number => localPort !== null);
+      return {
+        upgrades,
+        bootstrapFrames,
+        sockets: setupSockets.map((entry) => ({ ...entry })),
+        gateway: gatewayHandshakePhase(readGatewayLog(), {
+          ports,
+          since,
+          allowLatest: upgrades > 0,
+        }),
+      };
+    },
     desktopObservers: () => desktop.size,
     closeDesktopObservers: () => {
       const observers = [...desktop];
