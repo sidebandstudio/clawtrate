@@ -92,6 +92,19 @@ const SCENES: Scene[] = [
       await expect(page.getByTestId("limit-note")).toBeVisible();
     },
   },
+  // Windows the gateway names "168h", "5h", "Week" and "Opus", said in the app's words.
+  {
+    name: "limit-words-note",
+    query: `scene=main&${OTTO_DISK}&access=write&plimit=words`,
+    ready: async (page) => {
+      await expect(page.getByTestId("limit-note").first()).toBeVisible();
+    },
+  },
+  {
+    name: "limit-words-usage",
+    query: `scene=main&${OTTO_DISK}&access=write&plimit=words`,
+    ready: settingsUsage,
+  },
 ];
 
 for (const size of SIZES) {
