@@ -1,5 +1,5 @@
 // One viewer's side of the engine (a window, a tab, the phone): the same `BridgeSession` a host
-// gets from core, answered by the engine. What this slice answers is the one table `ANSWERED`;
+// gets from core, answered by the engine. What it answers is the one table `ANSWERED`;
 // every other command is refused with `NotAvailable`.
 import {
   MAX_VIEWER_OPEN_TASKS,
@@ -13,6 +13,7 @@ import {
 import type { EngineClient } from "./client.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
+import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
 import { NotAvailable } from "./errors.ts";
 
@@ -39,7 +40,12 @@ export type Handlers = {
 };
 
 /** Every command this slice answers. */
-export const ANSWERED: Handlers = { ...TASK_COMMANDS, ...BOT_COMMANDS, ...BOT_ADMIN_COMMANDS };
+export const ANSWERED: Handlers = {
+  ...TASK_COMMANDS,
+  ...TASK_LIST_COMMANDS,
+  ...BOT_COMMANDS,
+  ...BOT_ADMIN_COMMANDS,
+};
 
 export function createEngineSession(
   client: EngineClient,

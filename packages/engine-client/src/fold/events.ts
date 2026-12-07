@@ -232,6 +232,17 @@ export const PROJECT: Record<string, Projector> = {
         ? { ...request, status: "closed" }
         : request,
     ),
+  /** The task and all it held are gone from the engine. */
+  "task.deleted": (record) => ({
+    ...record,
+    task: null,
+    messages: [],
+    turns: [],
+    items: [],
+    requests: [],
+    earlier: false,
+    live: {},
+  }),
   "request.skipped": (record, event) =>
     editRequest(record, event.payload, (request) => ({ ...request, status: "skipped" })),
 };
