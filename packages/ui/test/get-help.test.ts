@@ -3,9 +3,11 @@
 // fine; and "Get help" beside a connection failure's Try again.
 import {
   botChecks,
+  createBridgeSession,
   helpChecks,
   initialAccountsState,
   initialState,
+  type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -15,9 +17,11 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { accountsClient } from "../../core/test/accounts-fake.ts";
+import { deferred } from "../../core/test/fake-gateway.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ConnectScreen } from "../src/ConnectScreen.tsx";
-import { HelpProvider, HelpSheet, repairOffered } from "../src/GetHelp.tsx";
+import { HelpProvider, HelpSheet, readHelpAgain, repairOffered } from "../src/GetHelp.tsx";
 
 const URL = "ws://127.0.0.1:19940";
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null };
@@ -237,5 +241,107 @@ describe("F-654: Get help on a bot's failure", () => {
     const html = render(createElement(HelpSheet, { onClose: () => {} }), menu);
     expect(html).not.toContain('data-testid="help-sign-in-fix"');
     expect(html).toContain("They use no bot and no account");
+  });
+
+  it("#1761: closing Get help before Read again resolves leaves Help closed so the next failure starts clean", async () => {
+    const { client, fake } = await accountsClient({ read: true });
+    try {
+      const session = createBridgeSession(client);
+      const sent: BridgeCommand[] = [];
+      const bridge = {
+        // Structured-clone the snapshot as Electron IPC does, so checks cannot rely on identity.
+        getState: () => structuredClone(client.state),
+        send: async (command: BridgeCommand) => {
+          sent.push(command);
+          await session.apply(command);
+        },
+      };
+      await bridge.send({ type: "helpCheck", subject: { botId: "otto" } });
+      const started = bridge.getState().help!;
+      expect(started.subject).toEqual({ botId: "otto" });
+
+      const hold = deferred<void>();
+      const answer = fake.gateway.handlers["models.authStatus"]!;
+      fake.gateway.handlers["models.authStatus"] = async (params) => {
+        await hold.promise;
+        return answer(params);
+      };
+
+      let open = true;
+      const reading = readHelpAgain(bridge, started, () => open);
+      open = false;
+      await bridge.send({ type: "helpClose" });
+      expect(client.state.help).toBeNull();
+
+      hold.resolve();
+      await reading;
+      // Help stays closed with no rebuilt panel state, and no late helpCheck was sent.
+      expect(client.state.help).toBeNull();
+      expect(sent.filter((each) => each.type === "helpCheck")).toHaveLength(1);
+
+      // The next failure opens clean with its own subject instead of inheriting an empty one.
+      fake.gateway.handlers["models.authStatus"] = answer;
+      await bridge.send({ type: "helpCheck", subject: { botId: "fern" } });
+      expect(client.state.help?.subject).toEqual({ botId: "fern" });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1761: Read again drops a late answer after another check starts, and re-checks while the same check stays open", async () => {
+    const { client, fake } = await accountsClient({ read: true });
+    try {
+      const session = createBridgeSession(client);
+      const sent: BridgeCommand[] = [];
+      const bridge = {
+        getState: () => structuredClone(client.state),
+        send: async (command: BridgeCommand) => {
+          sent.push(command);
+          await session.apply(command);
+        },
+      };
+      await bridge.send({ type: "helpCheck", subject: { botId: "otto" } });
+      const first = bridge.getState().help!;
+
+      const answer = fake.gateway.handlers["models.authStatus"]!;
+      const holdFirst = deferred<void>();
+      fake.gateway.handlers["models.authStatus"] = async (params) => {
+        await holdFirst.promise;
+        return answer(params);
+      };
+
+      let turn = 1;
+      const stale = readHelpAgain(bridge, first, () => turn === 1);
+      // Starting Check again supersedes the earlier Read again even while Help stays open.
+      turn = 2;
+      await bridge.send({ type: "helpCheck" });
+      holdFirst.resolve();
+      await stale;
+      expect(sent.filter((each) => each.type === "helpCheck")).toHaveLength(2);
+
+      // Closing Help via the bridge alone (even before a component unmounts) also drops it.
+      const beforeClose = bridge.getState().help!;
+      const holdClosed = deferred<void>();
+      fake.gateway.handlers["models.authStatus"] = async (params) => {
+        await holdClosed.promise;
+        return answer(params);
+      };
+      const afterClose = readHelpAgain(bridge, beforeClose);
+      await bridge.send({ type: "helpClose" });
+      holdClosed.resolve();
+      await afterClose;
+      expect(client.state.help).toBeNull();
+      expect(sent.filter((each) => each.type === "helpCheck")).toHaveLength(2);
+
+      // Still open on the current check: Read again finishes by checking the same subject again.
+      fake.gateway.handlers["models.authStatus"] = answer;
+      await bridge.send({ type: "helpCheck", subject: { botId: "otto" } });
+      const current = bridge.getState().help!;
+      await readHelpAgain(bridge, current, () => true);
+      expect(sent.filter((each) => each.type === "helpCheck")).toHaveLength(4);
+      expect(client.state.help?.subject).toEqual({ botId: "otto" });
+    } finally {
+      client.stop();
+    }
   });
 });
