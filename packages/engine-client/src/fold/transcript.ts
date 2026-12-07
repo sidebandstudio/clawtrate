@@ -1,6 +1,7 @@
 // A followed task's record as the transcript an open task draws.
 import {
   emptyActivity,
+  MAX_HISTORY_ITEMS,
   type OutgoingMessage,
   type Transcript,
   type TranscriptItem,
@@ -110,6 +111,10 @@ export function transcriptOf(key: string, record: TaskRecord, loadedAt: number |
     items: shown,
     error: record.task === null ? NO_SUCH_TASK : null,
     hasMore: record.earlier,
+    // Older messages there are, but no room to keep them: the screen stops asking and says so.
+    ...(record.earlier && record.messages.length >= MAX_HISTORY_ITEMS
+      ? { earlierLimit: true as const }
+      : {}),
     live: active === undefined ? null : { runId: active.id, text: active.text },
     linkedRuns: {},
     interSession: [],
