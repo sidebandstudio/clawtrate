@@ -273,6 +273,7 @@ describe("bringing bots over", () => {
     expect(effectsOf(e, "turn.start")).toBe(0);
     expect(e.opened).toEqual([]);
     expect(e.record.view((state) => state.unfinishedTurns())).toEqual([]);
+    expect(e.record.shell().tasks.map((task) => task.unread)).toEqual([false, false]);
     expect(e.record.shell().import).toBeUndefined();
     expectNoDecoy(e);
     expect(e.peer.texts.join("\n")).not.toContain(DECOY);
