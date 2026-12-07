@@ -261,13 +261,16 @@ function toMessage(row: Row, source: SourceId): OpenClawMessage {
   if (role === "toolResult") {
     const toolName = text(row.tool_name);
     out.toolResult = {
-      toolCallId: String(row.tool_call_id ?? ""),
+      toolCallId: name(row.tool_call_id),
       ...(toolName === undefined ? {} : { toolName }),
       isError: false,
     };
   }
   return out;
 }
+
+/** A string the source wrote, or empty: no other value is turned into text. */
+const name = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** `tool_calls`: a JSON list of calls, each `{id, function: {name, arguments}}` or flat. */
 function toolCalls(raw: unknown): OpenClawToolCall[] {
@@ -289,6 +292,6 @@ function toolCalls(raw: unknown): OpenClawToolCall[] {
         // Arguments that aren't JSON stay as the text the model wrote.
       }
     }
-    return { id: String(call.id ?? ""), name: String(fn.name ?? call.name ?? ""), arguments: args };
+    return { id: name(call.id), name: name(fn.name ?? call.name), arguments: args };
   });
 }

@@ -8,6 +8,8 @@ import type { Skipped } from "../types.ts";
 import { record, text } from "./why.ts";
 
 const MAX_YAML_BYTES = 4 * 1024 * 1024;
+/** Enough for a file Hermes writes; a file of aliases built to grow is refused. */
+const MAX_ALIASES = 16;
 /** Hermes's own manual: never turned off (agent/skill_utils.py ESSENTIAL_SKILLS). */
 const ESSENTIAL_SKILLS = new Set(["hermes-agent"]);
 
@@ -21,15 +23,19 @@ function readYaml(profile: string, rel: string, skipped: Skipped[]): Record<stri
   }
   try {
     if (found.stat.size > MAX_YAML_BYTES) throw new Error("too large");
-    return record(load(readFileSync(found.path, "utf8").replace(/^\uFEFF/, "")));
+    const body = readFileSync(found.path, "utf8").replace(/^\uFEFF/, "");
+    return record(load(body, { maxAliases: MAX_ALIASES }));
   } catch {
     skipped.push({ what: "settings", where, why: WHY.unreadable });
     return {};
   }
 }
 
-/** A list setting, which Hermes also accepts as one name or as a JSON list in a string. */
-function names(value: unknown): string[] {
+/**
+ * A list of names, which Hermes also accepts as one name or as a JSON list in a string. Only
+ * strings are names: any other entry is left out and counted in `skipped`.
+ */
+function names(value: unknown, field: string, where: string, skipped: Skipped[]): string[] {
   let list = value;
   if (typeof value === "string") {
     try {
@@ -38,13 +44,17 @@ function names(value: unknown): string[] {
       list = [value];
     }
   }
-  return Array.isArray(list)
-    ? [
-        ...new Set(
-          list.map((each) => text(String(each ?? ""))).filter((each) => each !== undefined),
-        ),
-      ]
-    : [];
+  if (value === undefined || value === null) return [];
+  const entries = Array.isArray(list) ? list : [list];
+  const kept = entries.filter((each): each is string => typeof each === "string");
+  const dropped = entries.length - kept.length;
+  if (dropped > 0)
+    skipped.push({
+      what: `${dropped} ${dropped === 1 ? "entry" : "entries"} of ${field}`,
+      where,
+      why: "not a name",
+    });
+  return [...new Set(kept.map((each) => text(each)).filter((each) => each !== undefined))];
 }
 
 export type ProfileMeta = { name?: string; previousNames: string[] };
@@ -54,7 +64,9 @@ export function readProfileMeta(profile: string, skipped: Skipped[]): ProfileMet
   const data = readYaml(profile, "profile.yaml", skipped);
   const title = text(record(record(data.ui_meta)["hermes-bots"]).title);
   const name = text(data.display_name) ?? title;
-  return { ...(name === undefined ? {} : { name }), previousNames: names(data.previous_names) };
+  const where = join(profile, "profile.yaml");
+  const previousNames = names(data.previous_names, "previous_names", where, skipped);
+  return { ...(name === undefined ? {} : { name }), previousNames };
 }
 
 export type SkillSettings = { disabled: Set<string>; externalDirs: number };
@@ -62,6 +74,11 @@ export type SkillSettings = { disabled: Set<string>; externalDirs: number };
 /** `config.yaml`'s `skills.disabled`, and how many folders `skills.external_dirs` names. */
 export function readSkillSettings(profile: string, skipped: Skipped[]): SkillSettings {
   const skills = record(readYaml(profile, "config.yaml", skipped).skills);
-  const disabled = names(skills.disabled).filter((name) => !ESSENTIAL_SKILLS.has(name));
-  return { disabled: new Set(disabled), externalDirs: names(skills.external_dirs).length };
+  const where = join(profile, "config.yaml");
+  const disabled = names(skills.disabled, "skills.disabled", where, skipped);
+  const external = names(skills.external_dirs, "skills.external_dirs", where, skipped);
+  return {
+    disabled: new Set(disabled.filter((name) => !ESSENTIAL_SKILLS.has(name))),
+    externalDirs: external.length,
+  };
 }

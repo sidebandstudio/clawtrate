@@ -275,9 +275,103 @@ describe("finding Hermes homes", () => {
         platform: "win32",
       }),
     ).toEqual([
-      { dir: join(home, "elsewhere"), from: "hermes-home" },
+      { dir: join(home, "elsewhere"), from: "hermes-home", profile: "work" },
       { dir: join(home, "Local/hermes"), from: "local-app-data" },
       { dir: join(home, ".hermes"), from: "default" },
     ]);
+    // A profile that is not there gives nothing, not the folder above it.
+    expect(findHermesHomes({ home, env: { HERMES_HOME: "elsewhere/profiles/gone" } })).toEqual([
+      { dir: join(home, ".hermes"), from: "default" },
+    ]);
+  });
+
+  it("marks the profile HERMES_HOME names active, whatever active_profile says", () => {
+    const made = makeHermesHome();
+    const [candidate] = findHermesHomes({
+      home: made.root,
+      env: { HERMES_HOME: join(made.dir, "profiles/coder") },
+    });
+    expect(candidate).toEqual({ dir: made.dir, from: "hermes-home", profile: "coder" });
+    const home = readHermesHome(made.dir, { activeProfile: candidate?.profile });
+    expect(home.bots.filter((bot) => bot.active).map((bot) => bot.id)).toEqual(["coder"]);
+  });
+});
+
+describe("a one-off job that already ran", () => {
+  it("comes back finished and off, so it never runs again", () => {
+    const dir = tempDir("hermes-jobs-");
+    const once = (run_at: string) => ({ kind: "once", run_at });
+    const job = (id: string, extra: object) => ({
+      id,
+      name: id,
+      prompt: "Hello",
+      enabled: true,
+      ...extra,
+    });
+    write(
+      join(dir, "cron/jobs.json"),
+      JSON.stringify({
+        jobs: [
+          job("completed", { schedule: once("2099-01-01T09:00:00+00:00"), state: "completed" }),
+          job("failed", { schedule: once("2099-01-01T09:00:00+00:00"), state: "error" }),
+          job("ran", {
+            schedule: once("2020-01-01T09:00:00+00:00"),
+            last_run_at: "2020-01-01T09:00:05+00:00",
+          }),
+          job("waiting", { schedule: once("2099-01-01T09:00:00+00:00") }),
+          job("recurring", { schedule: { kind: "interval", minutes: 5 }, state: "error" }),
+        ],
+      }),
+    );
+    expect(
+      readHermesHome(dir).schedules.map(({ name, enabled, finished }) => [name, enabled, finished]),
+    ).toEqual([
+      ["completed", false, true],
+      ["failed", false, true],
+      ["ran", false, true],
+      ["waiting", true, undefined],
+      ["recurring", true, undefined],
+    ]);
+  });
+});
+
+describe("a file built to make the reader hang or throw", () => {
+  /** Nine levels, each a list of nine aliases of the one before: billions of names once expanded. */
+  const aliasBomb = (key: string) => {
+    const lines = ['a0: &a0 ["x"]'];
+    for (let n = 1; n < 9; n += 1)
+      lines.push(`a${n}: &a${n} [${Array.from({ length: 9 }, () => `*a${n - 1}`).join(", ")}]`);
+    return `${lines.join("\n")}\n${key}: [*a8, *a8, *a8, *a8, *a8, *a8, *a8, *a8, *a8]\n`;
+  };
+
+  it("is skipped, quickly, and nothing it holds is thrown", () => {
+    const dir = tempDir("hermes-hostile-");
+    write(join(dir, "profile.yaml"), aliasBomb("previous_names"));
+    write(join(dir, "config.yaml"), `skills:\n${aliasBomb("disabled").replace(/^/gm, "  ")}`);
+    write(join(dir, "profiles/odd/profile.yaml"), "previous_names: [helper, {toString: 123}, 7]\n");
+    write(join(dir, "profiles/odd/config.yaml"), "skills:\n  external_dirs: [{toString: 123}]\n");
+    const db = hermesDatabase(join(dir, "state.db"), 35);
+    db.exec(`INSERT INTO sessions (id, source, started_at) VALUES ('s', 'cli', 1);
+      INSERT INTO messages (session_id, role, content, tool_calls, tool_call_id, timestamp)
+      VALUES ('s', 'assistant', '', '[{"id": {"toString": 1}, "function": {"name": {"toString": 1}}}]', NULL, 1);`);
+    db.close();
+    const started = performance.now();
+    const home = readHermesHome(dir);
+    const messages = home.bots.flatMap((bot) => bot.chats.flatMap((chat) => [...chat.messages()]));
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(why(home, join(dir, "profile.yaml"))).toEqual(["could not be read"]);
+    expect(why(home, join(dir, "config.yaml"))).toEqual(["could not be read"]);
+    expect(home.bots[1]?.previousNames).toEqual(["helper"]);
+    expect(home.skipped).toContainEqual({
+      what: "2 entries of previous_names",
+      where: join(dir, "profiles/odd/profile.yaml"),
+      why: "not a name",
+    });
+    expect(home.skipped).toContainEqual({
+      what: "1 entry of skills.external_dirs",
+      where: join(dir, "profiles/odd/config.yaml"),
+      why: "not a name",
+    });
+    expect(messages[0]?.toolCalls).toEqual([{ id: "", name: "", arguments: {} }]);
   });
 });

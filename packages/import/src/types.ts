@@ -45,6 +45,8 @@ export type OpenClawSchedule = {
   name: string;
   description?: string;
   enabled: boolean;
+  /** A one-off job that already ran (Hermes): it never runs again. */
+  finished?: boolean;
   when: OpenClawScheduleWhen;
   /** The message the job sends the bot. */
   message: string;
@@ -118,6 +120,8 @@ export type HermesHomeCandidate = {
   dir: string;
   /** `hermes-home` is the folder `HERMES_HOME` names; `local-app-data` is Windows's `%LOCALAPPDATA%\hermes`. */
   from: "hermes-home" | "default" | "local-app-data";
+  /** The profile `HERMES_HOME` names: Hermes runs it whatever `active_profile` says. */
+  profile?: string;
 };
 
 /** How much a read found and what stayed behind, as numbers. */

@@ -6,8 +6,8 @@ import type { HermesHomeCandidate } from "../types.ts";
  * The folders that may be Hermes homes: the folder `HERMES_HOME` names (absolute, `~/`, or
  * relative to `home`), on Windows `%LOCALAPPDATA%\hermes`, and `.hermes` under `home`. A
  * `HERMES_HOME` naming one profile (`<root>/profiles/<name>`) gives its root, since every profile
- * is read. Nothing inside them is opened. The places follow OpenClaw's Hermes importer
- * (extensions/migrate-hermes/source.ts).
+ * is read, and that profile, which `readHermesHome` marks active. Nothing inside them is opened.
+ * The places follow OpenClaw's Hermes importer (extensions/migrate-hermes/source.ts).
  */
 export function findHermesHomes({
   home,
@@ -19,9 +19,10 @@ export function findHermesHomes({
   platform?: NodeJS.Platform;
 }): HermesHomeCandidate[] {
   const found: HermesHomeCandidate[] = [];
-  const add = (dir: string, from: HermesHomeCandidate["from"]) => {
-    if (found.some((each) => each.dir === dir)) return;
-    if (statSync(dir, { throwIfNoEntry: false })?.isDirectory()) found.push({ dir, from });
+  const isDir = (dir: string) => statSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
+  const add = (dir: string, from: HermesHomeCandidate["from"], profile?: string) => {
+    if (found.some((each) => each.dir === dir) || !isDir(dir)) return;
+    found.push({ dir, from, ...(profile === undefined ? {} : { profile }) });
   };
   const configured = env.HERMES_HOME?.trim();
   if (configured) {
@@ -31,7 +32,9 @@ export function findHermesHomes({
         : isAbsolute(configured)
           ? resolve(configured)
           : resolve(home, configured);
-    add(basename(dirname(dir)) === "profiles" ? dirname(dirname(dir)) : dir, "hermes-home");
+    // Hermes runs the profile it names (hermes_cli/main.py); one that is not there gives nothing.
+    if (basename(dirname(dir)) !== "profiles") add(dir, "hermes-home");
+    else if (isDir(dir)) add(dirname(dirname(dir)), "hermes-home", basename(dir));
   }
   if (platform === "win32") {
     const local = env.LOCALAPPDATA?.trim() || join(home, "AppData", "Local");

@@ -79,12 +79,21 @@ function scheduleOf(
   if (typeof schedule === "string") return schedule;
   if (typeof job.prompt !== "string" || !job.prompt.trim()) return HERMES_WHY.noPrompt;
   // Hermes runs a job when `enabled` (on unless set) is truthy and the job is not paused.
-  const paused = text(job.state) === "paused" || Boolean(job.paused_at);
+  const state = text(job.state);
+  const paused = state === "paused" || Boolean(job.paused_at);
+  // A one-off is done when Hermes marked it `completed` (or `error`: only a recurring job recovers
+  // from that), or when it has run and its time is past.
+  const once = schedule.kind === "at";
+  const finished =
+    state === "completed" ||
+    (once && state === "error") ||
+    (once && Boolean(job.last_run_at) && Date.parse(schedule.at) <= Date.now());
   return {
     source: { home: owner.home, agent: owner.agent, job: id },
     agentId: owner.agent,
     name: text(job.name) ?? id,
-    enabled: (job.enabled === undefined || Boolean(job.enabled)) && !paused,
+    enabled: (job.enabled === undefined || Boolean(job.enabled)) && !paused && !finished,
+    ...(finished ? { finished } : {}),
     when: schedule,
     message: job.prompt,
   };

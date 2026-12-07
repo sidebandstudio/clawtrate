@@ -96,13 +96,18 @@ const SECRETS = new Set([
   "home",
 ]);
 
+export type HermesReadOptions = {
+  /** The profile `HERMES_HOME` names (a candidate's `profile`): active whatever `active_profile` says. */
+  activeProfile?: string;
+};
+
 type Context = { homeId: string; skipped: Skipped[]; schedules: OpenClawSchedule[] };
 
 /**
  * Reads the Hermes home at `dir` without changing it: every profile as a bot, with its files,
  * skills and past chats, and its schedules, with everything it left behind in `skipped`.
  */
-export function readHermesHome(dir: string): OpenClawHome {
+export function readHermesHome(dir: string, options: HermesReadOptions = {}): OpenClawHome {
   const homeId = createHash("sha256").update(realpathSync(dir)).digest("hex").slice(0, 16);
   const context: Context = { homeId, skipped: [], schedules: [] };
   const profiles: [string, string][] = [[DEFAULT, dir]];
@@ -119,7 +124,11 @@ export function readHermesHome(dir: string): OpenClawHome {
       else profiles.push([entry.name, path]);
     }
   } else skipUnlessMissing(context.skipped, "profiles", join(dir, "profiles"), folder);
-  const named = readText(dir, "active_profile", 1024)?.trim();
+  const named =
+    options.activeProfile ??
+    readText(dir, "active_profile", 1024)
+      ?.replace(/^\uFEFF/, "")
+      .trim();
   const active = profiles.some(([name]) => name === named) ? named : DEFAULT;
   const bots = profiles.map(([name, path]) => readProfile(context, name, path, name === active));
   return { dir, id: homeId, bots, schedules: context.schedules, skipped: context.skipped };
