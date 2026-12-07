@@ -1,0 +1,119 @@
+// A task's turns as the runs its conversation draws, and each turn's work items as its steps.
+import type {
+  CardCloseReason,
+  ClosedCard,
+  PendingCard,
+  Run,
+  RunState,
+  Step,
+} from "@clawtrate/core";
+import type { AgentRequest, Turn, WorkItem } from "@clawtrate/engine/wire";
+import { cardId } from "./cards.ts";
+
+const ENDED: Record<string, RunState> = {
+  finished: "completed",
+  stopped: "stopped",
+  failed: "failed",
+};
+
+function runState(turn: Turn, asking: boolean): RunState {
+  if (turn.status === "queued") return "queued";
+  if (turn.status !== "running") return ENDED[turn.status] ?? "completed";
+  if (turn.stopRequested) return "stopping";
+  return asking ? "waiting" : "running";
+}
+
+const STEP_STATUS: Record<string, Step["status"]> = {
+  running: "running",
+  completed: "done",
+  failed: "failed",
+  interrupted: "unknown",
+};
+
+export function stepOf(item: WorkItem): Step {
+  const reasoning = item.kind === "thinking";
+  const detail = typeof item.detail === "string" && item.detail !== "" ? item.detail : null;
+  return {
+    id: `${reasoning ? "reasoning" : "tool"}:${item.id}`,
+    kind: reasoning ? "reasoning" : "tool",
+    title: item.title,
+    toolName: null,
+    toolCallId: reasoning ? null : item.id,
+    status: STEP_STATUS[item.status] ?? "unknown",
+    startedAt: null,
+    endedAt: null,
+    argsText: null,
+    output: detail === null ? null : { text: detail, totalChars: detail.length },
+    result: null,
+    error: null,
+    approvalId: null,
+    failureKind: null,
+    truncated: false,
+    replaceable: false,
+    correction: 0,
+    continuation: null,
+    raw: null,
+    rawSize: null,
+  };
+}
+
+const CLOSED: Record<string, CardCloseReason> = { answered: "answered", skipped: "dismissed" };
+
+function card(request: AgentRequest): PendingCard {
+  return { id: cardId(request), kind: request.kind, since: request.createdAt };
+}
+
+function closedCard(request: AgentRequest, turn: Turn): ClosedCard {
+  const ended = turn.status === "failed" ? "run-failed" : "run-ended";
+  return { ...card(request), reason: CLOSED[request.status] ?? ended };
+}
+
+/** One turn as a run: `text` is the reply it is writing, "" when none. */
+export function runOf(
+  turn: Turn,
+  items: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+  text: { messageId: string; text: string } | null,
+): Run {
+  const open = requests.filter((request) => request.status === "open");
+  const ended = turn.status !== "queued" && turn.status !== "running";
+  return {
+    id: turn.id,
+    bound: true,
+    state: runState(turn, open.length > 0),
+    origin: "gateway",
+    messageId: null,
+    anchorItemId: turn.messageId,
+    anchorKeyed: true,
+    phase: null,
+    model: null,
+    text: text?.text ?? "",
+    textSource: text === null ? null : "agent",
+    textItemId: text?.messageId ?? null,
+    textComplete: ended,
+    steps: items.map(stepOf),
+    pendingCards: open.map(card),
+    suspendedCards: [],
+    closedCards: requests
+      .filter((request) => request.status !== "open")
+      .map((r) => closedCard(r, turn)),
+    startedAt: turn.startedAt,
+    reportedStartAt: turn.startedAt,
+    endedAt: turn.endedAt,
+    error:
+      turn.status === "failed"
+        ? { message: turn.failureMessage ?? "", kind: turn.failureKind }
+        : null,
+    stopRequestedAt: null,
+    finishedBeforeStop: false,
+    stopError: null,
+    lastSeq: null,
+    ending: null,
+    outcomeKnown: true,
+    attemptErrors: [],
+    omittedSteps: 0,
+    reasoningAnchor: null,
+    nextReasoning: 0,
+    reasoningRevision: 0,
+  };
+}

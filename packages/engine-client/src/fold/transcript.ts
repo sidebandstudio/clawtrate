@@ -1,0 +1,136 @@
+// A followed task's record as the transcript an open task draws.
+import {
+  emptyActivity,
+  type OutgoingMessage,
+  type Transcript,
+  type TranscriptItem,
+} from "@clawtrate/core";
+import type { Message, Turn } from "@clawtrate/engine/wire";
+import { approvalCard, questionCard } from "./cards.ts";
+import type { TaskRecord } from "./record.ts";
+import { runOf } from "./runs.ts";
+
+/** The words a transcript has for a task the engine does not have. */
+export const NO_SUCH_TASK = "This task no longer exists.";
+
+const ROLES: Record<string, TranscriptItem["role"]> = {
+  person: "user",
+  bot: "assistant",
+  system: "system",
+};
+
+/** One item a stored message: the same message object always gives the same item. */
+const items = new WeakMap<Message, TranscriptItem>();
+
+function itemOf(message: Message): TranscriptItem {
+  const known = items.get(message);
+  if (known !== undefined) return known;
+  const role = ROLES[message.role] ?? "system";
+  const bot = role === "assistant";
+  const item: TranscriptItem = {
+    id: message.id,
+    role,
+    timestamp: message.createdAt,
+    blocks: [
+      bot
+        ? { kind: "text", text: message.text, messageId: message.id }
+        : { kind: "text", text: message.text },
+    ],
+    model: null,
+    messageId: message.id,
+    ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
+    ...(message.status === "steered" ? { steered: true } : {}),
+  };
+  items.set(message, item);
+  return item;
+}
+
+/** A person's message waiting for the turn before it to end: it can still be taken back. */
+function outgoing(message: Message, turn: Turn): OutgoingMessage {
+  return {
+    id: message.id,
+    text: message.text,
+    mode: "queue",
+    status: "queued",
+    runId: turn.id,
+    messageSeq: null,
+    leftAt: message.createdAt,
+    createdAt: message.createdAt,
+    error: null,
+    attachments: [],
+  };
+}
+
+/** What the turn is writing now: its latest streamed text, else its stored part of a reply. */
+function writing(record: TaskRecord, turn: Turn): { messageId: string; text: string } | null {
+  const live = Object.values(record.live).filter((piece) => piece.turnId === turn.id);
+  const piece = live.at(-1);
+  if (piece !== undefined) return { messageId: piece.messageId, text: piece.text };
+  const stored = record.messages.findLast(
+    (message) =>
+      message.turnId === turn.id && message.role === "bot" && message.status === "streaming",
+  );
+  return stored === undefined ? null : { messageId: stored.id, text: stored.text };
+}
+
+export function transcriptOf(key: string, record: TaskRecord, loadedAt: number | null): Transcript {
+  const running = record.turns.some((turn) => turn.status === "running");
+  const waiting = new Map<string, Turn>();
+  for (const turn of record.turns) {
+    if (running && turn.status === "queued") waiting.set(turn.messageId, turn);
+  }
+  const outbox: OutgoingMessage[] = [];
+  const shown: TranscriptItem[] = [];
+  for (const message of record.messages) {
+    const turn = waiting.get(message.id);
+    if (turn !== undefined) outbox.push(outgoing(message, turn));
+    else if (message.role !== "bot" || message.status !== "streaming") shown.push(itemOf(message));
+  }
+  const runs = record.turns.map((turn) =>
+    runOf(
+      turn,
+      record.items.filter((item) => item.turnId === turn.id).sort((a, b) => a.ordinal - b.ordinal),
+      record.requests.filter((request) => request.turnId === turn.id),
+      writing(record, turn),
+    ),
+  );
+  const active = runs.find((run) => run.text !== "" && !run.textComplete);
+  const botId = record.task?.botId ?? null;
+  const requests = (kind: string) => record.requests.filter((request) => request.kind === kind);
+  return {
+    ...emptyActivity,
+    runs,
+    outbox,
+    questions: requests("question").map(questionCard),
+    approvals: requests("approval").map((request) => approvalCard(request, botId)),
+    approvalAccess: "ready",
+    approvalSources: { exec: "ready", plugin: "ready", "system-agent": "ready" },
+    sessionKey: key,
+    status: record.task === null ? "error" : "ready",
+    items: shown,
+    error: record.task === null ? NO_SUCH_TASK : null,
+    hasMore: false,
+    live: active === undefined ? null : { runId: active.id, text: active.text },
+    linkedRuns: {},
+    interSession: [],
+    mcpTools: {},
+    loadedAt,
+  };
+}
+
+/** What an open task shows before its record arrives. */
+export function loadingTranscript(key: string): Transcript {
+  return {
+    ...emptyActivity,
+    sessionKey: key,
+    status: "loading",
+    items: [],
+    error: null,
+    hasMore: false,
+    live: null,
+    linkedRuns: {},
+    interSession: [],
+    mcpTools: {},
+    loadedAt: null,
+  };
+}

@@ -1,0 +1,129 @@
+// The connection, tasks and chat: each command as the engine's own.
+import type { QuestionAnswer } from "@clawtrate/core";
+import type { AgentRequest } from "@clawtrate/engine/wire";
+import type { EngineClient } from "../client.ts";
+import { ANSWER, cardId, optionFor } from "../fold/cards.ts";
+import type { Handlers } from "../session.ts";
+
+/** The words a screen already shows for a file this host cannot send. */
+export const NO_FILES = "This host does not take files.";
+export const NOT_OPEN_QUESTION = "That question is no longer open.";
+export const NO_SUCH_DECISION = "This approval doesn't offer that choice.";
+
+/** The open task's request a card was drawn from. */
+function requestOf(client: EngineClient, key: string, id: string, kind: AgentRequest["kind"]) {
+  const request = client.record(key)?.requests.find((each) => cardId(each) === id);
+  if (request?.kind !== kind) throw new Error(NOT_OPEN_QUESTION);
+  return request;
+}
+
+/** One answer as the engine takes it: a shown option by its id, or the words typed. */
+function answerOf(request: AgentRequest, given: QuestionAnswer | { text: string } | undefined) {
+  if (given === undefined) throw new Error("A question needs an answer.");
+  if (typeof given === "string") return { text: given };
+  if ("text" in given) return { text: given.text };
+  const option = request.options[given.option];
+  if (option === undefined) throw new Error("That option is no longer offered.");
+  return { optionId: option.id };
+}
+
+/** The first message of a new task, or of an empty one. */
+async function send(client: EngineClient, taskId: string, text: string): Promise<string> {
+  const { made } = await client.command("message.send", { taskId, text });
+  return made[0]!;
+}
+
+async function newTask(client: EngineClient, botId: string, label: string | null) {
+  const { made } = await client.command("task.create", { botId, title: label ?? "" });
+  return made[0]!;
+}
+
+export const TASK_COMMANDS = {
+  async connect(command, { client }) {
+    await client.connect({ url: command.url, token: command.token ?? null });
+  },
+  async disconnect(_command, { client }) {
+    client.disconnect();
+  },
+  async suspend(_command, { client }) {
+    client.suspend();
+  },
+  async retry(_command, { client }) {
+    client.retry();
+  },
+
+  async openSession(command, viewer) {
+    viewer.open(command.key);
+  },
+  async closeSession(command, viewer) {
+    viewer.close(command.key);
+  },
+  async reloadSession(command, { client, mine }) {
+    const key = mine(command.key);
+    if (command.failed !== undefined && client.state.transcripts[key]?.error !== command.failed) {
+      return;
+    }
+    client.reload(key);
+  },
+
+  createTask: (command, { client, created }) =>
+    created(async () => {
+      const key = await newTask(client, command.botId, command.label);
+      if (command.text !== "") await send(client, key, command.text);
+      return key;
+    }),
+  async newTask(command, { client }) {
+    return { key: await newTask(client, command.botId, command.label) };
+  },
+  async sendMessage(command, { client, mine }) {
+    const key = mine(command.key);
+    if (command.attachmentIds.length > 0) throw new Error(NO_FILES);
+    return { messageId: await send(client, key, command.text) };
+  },
+  async stopRun(command, { client, mine }) {
+    mine(command.key);
+    await client.command("turn.stop", { turnId: command.runId });
+  },
+  async cancelQueued(command, { client, mine }) {
+    mine(command.key);
+    await client.command("queued.cancel", { messageId: command.messageId });
+  },
+
+  async answerQuestion(command, { client, mine }) {
+    const request = requestOf(client, mine(command.key), command.questionId, "question");
+    const answer = answerOf(request, command.answers[ANSWER]?.[0]);
+    await client.command("request.answer", {
+      turnId: request.turnId,
+      requestId: request.id,
+      answer,
+    });
+  },
+  async dismissQuestion(command, { client, mine }) {
+    const request = requestOf(client, mine(command.key), command.questionId, "question");
+    await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
+  },
+  async answerLateQuestion(command, { client, mine }) {
+    const id = cardId({ turnId: command.runId, id: command.toolCallId });
+    const request = requestOf(client, mine(command.key), id, "question");
+    const ids = { turnId: request.turnId, requestId: request.id };
+    const { made } =
+      command.choice === "skip"
+        ? await client.command("request.skip", ids)
+        : await client.command("request.answer", {
+            ...ids,
+            answer: answerOf(request, command.choice.answers[0]),
+          });
+    // The message the answer became; an answer the running turn took is the request's own.
+    return { messageId: made[0] ?? id };
+  },
+  async resolveApproval(command, { client, mine }) {
+    const request = requestOf(client, mine(command.key), command.approvalId, "approval");
+    const optionId = optionFor(request, command.decision);
+    if (optionId === undefined) throw new Error(NO_SUCH_DECISION);
+    await client.command("request.answer", {
+      turnId: request.turnId,
+      requestId: request.id,
+      answer: { optionId },
+    });
+  },
+} satisfies Handlers;

@@ -1,0 +1,188 @@
+// A bot's settings and its own files, as the engine keeps them: its record (`bot.*` commands) and
+// its folder (`bot.files`, `bot.file`, `bot.file.write`).
+import {
+  GATEWAY_CHANGED_MESSAGE,
+  gatewayStamp,
+  ROOT_MEMORY,
+  sameStamp,
+  type GatewayStamp,
+  type InstructionFile,
+  type InstructionRead,
+  type MemoryFile,
+} from "@clawtrate/core";
+import { AGENTS, type BotAgent, type ShellBot } from "@clawtrate/engine/wire";
+import { EngineRefusal, type EngineClient } from "../client.ts";
+import type { Handlers } from "../session.ts";
+
+/** A write refused because the file changed since it was read, in the words screens look for. */
+export const CHANGED_SINCE_READ = "This file changed since it was read.";
+/** The engine's reason for that refusal. */
+const STALE = "stale";
+const JOB = "SOUL.md";
+
+type BotFile = { text: string; hash: string | null };
+type FileEntry = { name: string; size: number; hash: string | null };
+
+/** Nothing is sent to an engine other than the one the screen was read from. */
+function heldTo(client: EngineClient, stamp: GatewayStamp): void {
+  if (!sameStamp(stamp, gatewayStamp(client.state.connection))) {
+    throw new Error(GATEWAY_CHANGED_MESSAGE);
+  }
+}
+
+function agentOf(provider: string): BotAgent {
+  const agent = AGENTS.find((each) => each === provider);
+  if (agent === undefined) throw new Error(`Bots here run on ${AGENTS.join(" or ")}.`);
+  return agent;
+}
+
+/** A PNG, JPEG or WebP data URL's base64, as the engine takes a picture's bytes. */
+function pictureOf(avatar: string | null): { bytes: string } | null {
+  const bytes = avatar?.match(/^data:image\/[a-z]+;base64,([A-Za-z0-9+/]+={0,2})$/)?.[1];
+  return bytes === undefined ? null : { bytes };
+}
+
+/** Resolves once the engine has made the bot, or failed to. */
+function made(client: EngineClient, botId: string): Promise<ShellBot> {
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      const bot = client.bot(botId);
+      if (bot !== undefined && bot.status === "creating") return;
+      stop();
+      if (bot?.status === "ready") resolve(bot);
+      else
+        reject(
+          new Error(
+            bot === undefined ? "The bot was not made." : `The bot was not made (${bot.failure}).`,
+          ),
+        );
+    };
+    const stop = client.store.subscribe(check);
+    check();
+  });
+}
+
+const readFile = (client: EngineClient, botId: string, name: string) =>
+  client.read("bot.file", { botId, name }) as Promise<BotFile>;
+
+/** Writes a file held to the hash it was read with; a stale write is refused with nothing written. */
+async function writeFile(
+  client: EngineClient,
+  botId: string,
+  name: string,
+  text: string,
+  hash: string | null,
+): Promise<"written" | "changed"> {
+  try {
+    await client.call("bot.file.write", { botId, name, text, hash });
+    return "written";
+  } catch (error) {
+    if (error instanceof EngineRefusal && error.reason === STALE) return "changed";
+    throw error;
+  }
+}
+
+async function instruction(client: EngineClient, botId: string, name: InstructionFile) {
+  const { text, hash } = await readFile(client, botId, name);
+  const read: InstructionRead = {
+    name,
+    missing: hash === null,
+    hash,
+    guide: "",
+    text,
+    tooLong: false,
+    lines: text === "" ? 0 : text.split("\n").length,
+    updatedAt: null,
+  };
+  return read;
+}
+
+const isMemory = (name: string) =>
+  ROOT_MEMORY.some((root) => root === name) || name.startsWith("memory/");
+
+export const BOT_COMMANDS = {
+  async createBot(command, { client }) {
+    heldTo(client, command.stamp);
+    const { made: ids } = await client.command("bot.create", {
+      name: command.name,
+      job: command.job ?? "",
+      agent: agentOf(command.provider),
+      model: command.model,
+      effort: command.effort,
+      picture: pictureOf(command.avatar),
+    });
+    const botId = ids[0]!;
+    await made(client, botId);
+    return { botId, missing: [] };
+  },
+  async renameBot(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.rename", { botId: command.botId, name: command.name });
+  },
+  async setBotModel(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, model, effort } = command;
+    await client.command("bot.update", { botId, model, effort });
+  },
+  async setBotEffort(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.update", { botId: command.botId, effort: command.effort });
+  },
+  async changeBotAccount(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, model, effort } = command;
+    await client.command("bot.update", { botId, agent: agentOf(command.provider), model, effort });
+  },
+
+  async readBotInstructions(command, { client }) {
+    heldTo(client, command.stamp);
+    return [
+      await instruction(client, command.botId, "AGENTS.md"),
+      await instruction(client, command.botId, "SOUL.md"),
+    ];
+  },
+  async writeBotInstruction(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, name, content, expectedHash } = command;
+    const outcome = await writeFile(client, botId, name, content, expectedHash);
+    const file = await instruction(client, botId, name);
+    return outcome === "written" ? { outcome, file, at: Date.now() } : { outcome, file };
+  },
+
+  async listMemory(command, { client }) {
+    const { files } = (await client.read("bot.files", { botId: command.botId })) as {
+      files: FileEntry[];
+    };
+    const memory: MemoryFile[] = files
+      .filter((file) => isMemory(file.name))
+      .map((file) => ({ path: file.name, hash: file.hash, modifiedAt: null }));
+    return { files: memory, notesError: null, truncated: false };
+  },
+  async readMemory(command, { client }) {
+    const { text, hash } = await readFile(client, command.botId, command.path);
+    return { path: command.path, hash, modifiedAt: null, content: text };
+  },
+  async writeMemory(command, { client }) {
+    heldTo(client, command.stamp);
+    if (command.content === null) throw new Error("A memory file can only be edited here.");
+    const { botId, path, content, expectedHash } = command;
+    if ((await writeFile(client, botId, path, content, expectedHash)) === "changed") {
+      throw new Error(CHANGED_SINCE_READ);
+    }
+  },
+
+  async readBotJob(command, { client }) {
+    const { text, hash } = await readFile(client, command.botId, JOB);
+    return { job: hash === null ? null : text, stamp: gatewayStamp(client.state.connection) };
+  },
+  async setBotJob(command, { client }) {
+    heldTo(client, command.stamp);
+    const { text, hash } = await readFile(client, command.botId, JOB);
+    const shown = hash === null ? null : text;
+    const changed =
+      (command.expected !== undefined && command.expected !== shown) ||
+      (await writeFile(client, command.botId, JOB, command.job, hash)) === "changed";
+    if (changed) throw new Error(CHANGED_SINCE_READ);
+    return { job: command.job };
+  },
+} satisfies Handlers;
