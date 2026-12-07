@@ -185,6 +185,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE messages ADD COLUMN check_in_id TEXT;
     `,
   },
+  {
+    version: 10,
+    // A bot has at most one main task; the engine's start gives one to each bot without.
+    sql: `
+      ALTER TABLE tasks ADD COLUMN main INTEGER NOT NULL DEFAULT 0;
+      CREATE UNIQUE INDEX tasks_one_main ON tasks (bot_id) WHERE main = 1;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

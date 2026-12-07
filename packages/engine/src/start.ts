@@ -11,6 +11,7 @@ import { openHomeRecord, prepareHome } from "./home.ts";
 import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
+import { checkMainTasks } from "./tasks/main.ts";
 import { Live } from "./turns/live.ts";
 import {
   createTurnRunner,
@@ -122,6 +123,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
+    checkMainTasks(record, clock.now());
     const resolveBot = createBotResolver({ record, botsRoot, rules: ENGINE_RULES });
     runner = createTurnRunner({ record, agents, resolveBot, live, clock, env: { ...env } });
     worker = record.startWorker({

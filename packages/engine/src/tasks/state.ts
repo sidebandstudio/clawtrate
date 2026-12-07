@@ -27,6 +27,7 @@ export const toTask = (row: Row): Task => ({
   pinned: row.pinned === 1,
   unread: row.unread === 1,
   archivedAt: row.archived_at === null ? null : Number(row.archived_at),
+  isMain: row.main === 1,
   createdAt: Number(row.created_at),
   updatedAt: Number(row.updated_at),
   lastSequence: Number(row.last_sequence),
@@ -94,6 +95,10 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
   },
   "task.restored"(db, event) {
     setTask(db, event, { archived_at: null, unread: 0 });
+  },
+  /** No longer the bot's main task: an ordinary one, with all it had. */
+  "task.demoted"(db, event) {
+    setTask(db, event, { main: 0 });
   },
   /**
    * The task and all of it: its rows, its events before this one, and its work not done, with or

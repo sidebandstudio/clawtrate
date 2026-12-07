@@ -20,6 +20,7 @@ const task = {
   pinned: false,
   unread: false,
   archivedAt: null,
+  isMain: false,
   createdAt: 1,
   updatedAt: 2,
   lastSequence: 3,

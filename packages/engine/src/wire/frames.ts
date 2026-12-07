@@ -41,6 +41,8 @@ export interface Task {
   unread: boolean;
   /** When it was archived; null while it is in the list. */
   archivedAt: number | null;
+  /** The bot's main conversation: each bot has exactly one. */
+  isMain: boolean;
   createdAt: number;
   updatedAt: number;
   lastSequence: number;

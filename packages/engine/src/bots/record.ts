@@ -5,6 +5,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { botChanged } from "../checkins/state.ts";
 import { cancelTaskEffects } from "../effects.ts";
+import { mainTaskCreated } from "../tasks/main.ts";
 import type {
   Command,
   Decider,
@@ -204,7 +205,7 @@ function settled(payload: Payload): Decision {
 const WORKING = "That bot is working on a task. Stop it first.";
 
 export const BOT_DECIDERS: Record<string, Decider> = {
-  "bot.create": (state, command) =>
+  "bot.create": (state, command, newId) =>
     decide(() => {
       const { payload } = command;
       const name = checkName(payload.name);
@@ -225,7 +226,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       };
       const work = { ...bot, botId: bot.id, job: payload.job, picture: stored };
       return {
-        events: [{ kind: "bot.reserved", payload: { bot } }],
+        events: [{ kind: "bot.reserved", payload: { bot } }, mainTaskCreated(bot.id, newId())],
         effects: [{ kind: "bot.create", payload: work }],
         made: [bot.id],
       };
@@ -332,7 +333,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
    * the rows. A row whose work is still queued is left to it. A folder with the id of a removed
    * bot is moved to a new id and adopted, so both can be had. Nothing is deleted.
    */
-  "bot.check"(state, command) {
+  "bot.check"(state, command, newId) {
     const found = command.payload.found as Bot[];
     const present = new Set(command.payload.present as string[]);
     const unknown = new Map(found.map((bot) => [bot.id, bot]));
@@ -350,6 +351,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         const id = freeId(taken, row.id);
         reserved.add(id);
         events.push({ kind: "bot.reserved", payload: { bot: { ...bot, id } } });
+        events.push(mainTaskCreated(id, newId()));
         effects.push({ kind: "bot.move", payload: { botId: id, from: row.id } });
         continue;
       }
@@ -368,7 +370,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         });
       }
     }
-    for (const bot of unknown.values()) events.push({ kind: "bot.adopted", payload: { bot } });
+    for (const bot of unknown.values()) {
+      events.push({ kind: "bot.adopted", payload: { bot } }, mainTaskCreated(bot.id, newId()));
+    }
     return { events, effects };
   },
 };

@@ -18,6 +18,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "task.archive": "operate",
   "task.restore": "operate",
   "task.delete": "operate",
+  "task.main.new": "operate",
   "bot.create": "manage",
   "bot.rename": "manage",
   "bot.update": "manage",

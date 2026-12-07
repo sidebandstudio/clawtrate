@@ -110,7 +110,7 @@ describe("the UI's screens on the engine's state", () => {
     const list = renderToStaticMarkup(
       createElement(BridgeProvider, { bridge, children: createElement(TaskList) }),
     );
-    expect(list).toContain('aria-label="Ada, waiting for you, 1 task"');
+    expect(list).toContain('aria-label="Ada, waiting for you, 2 tasks"');
     expect(list).toContain("Tidy up");
 
     const transcript = state.transcripts[key]!;

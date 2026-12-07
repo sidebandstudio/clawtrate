@@ -217,7 +217,7 @@ describe("starting the engine", () => {
     peer.send({ t: "follow", stream: "shell" });
     const shell = await until(peer, (frame) => frame.t === "shell");
     expect(shell.bots).toMatchObject([{ id: botId, status: "ready" }]);
-    expect(shell.tasks).toMatchObject([{ id: taskId }]);
+    expect(shell.tasks).toMatchObject([{ id: taskId }, { isMain: true }]);
     expect((await snapshot(peer, taskId)).messages.at(-1)?.text).toBe("Hello there");
     await sent(peer, taskId, "Still there?");
     await eventOf(peer, "turn.ended");
