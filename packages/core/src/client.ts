@@ -10909,6 +10909,32 @@ export class ClawtrateClient {
     return loadCheckIns(this.checkInsContext(), botId);
   }
 
+  /** A check-ins read the gateway's events asked for, while one is out: one more after it. */
+  private checkInsReread: Promise<unknown> | null = null;
+  private checkInsRereadAgain = false;
+
+  /**
+   * Check-ins read already on this connection are read again when the scheduler says a job ran
+   * or changed (`cron`) and when the gateway's settings change: an attempt that finished moves the
+   * next one, and another client can change a cadence. One read at a time, never a first read.
+   */
+  private rereadCheckIns(): void {
+    if (!this.state.checkIns?.stamp) return;
+    if (this.checkInsReread) {
+      this.checkInsRereadAgain = true;
+      return;
+    }
+    this.checkInsReread = this.refreshCheckIns()
+      .catch(() => null)
+      .finally(() => {
+        this.checkInsReread = null;
+        if (this.checkInsRereadAgain) {
+          this.checkInsRereadAgain = false;
+          this.rereadCheckIns();
+        }
+      });
+  }
+
   /** Save one bot's check-ins; the outcome is `checkIns.save` with this `saveId`. */
   async saveCheckIn(
     saveId: string,
@@ -16613,6 +16639,7 @@ export class ClawtrateClient {
         if (this.discoveryRead) this.discoveryRead.botsChanged = true;
         else void this.refreshBotsOnChange(generation);
         this.t3.configChanged();
+        this.rereadCheckIns();
         return;
       case "plugins.changed":
         // Tool-server tools come from the gateway's bundle-mcp plugin: read each task's map again.
@@ -16657,6 +16684,7 @@ export class ClawtrateClient {
       }
       case "cron":
         this.routines.onEvent(event.payload);
+        this.rereadCheckIns();
         return;
       case "session.reaction": {
         // Someone, here or elsewhere, added or removed a reaction: the message's reactions now.

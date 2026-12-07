@@ -131,17 +131,20 @@ export function BotUsagePage({
   const budget = (
     <>
       <h4 className="b-group">Budget</h4>
-      <BudgetPart
-        name={name}
-        target={{ botId: bot.id, routineId: null, routineName: null }}
-        budget={own?.budget ?? null}
-        count={own?.count ?? null}
-        usage={state.usage}
-        canSet={canSet}
-        announce={announce}
-        form={form}
-        onForm={setForm}
-      />
+      {/* The budget's state and its action sit in one card (rule 12). */}
+      <div className="c-budget-card">
+        <BudgetPart
+          name={name}
+          target={{ botId: bot.id, routineId: null, routineName: null }}
+          budget={own?.budget ?? null}
+          count={own?.count ?? null}
+          usage={state.usage}
+          canSet={canSet}
+          announce={announce}
+          form={form}
+          onForm={setForm}
+        />
+      </div>
     </>
   );
   // The period choice stays while a period is read, and after its read failed.
