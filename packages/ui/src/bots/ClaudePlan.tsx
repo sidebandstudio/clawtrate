@@ -290,7 +290,8 @@ export function ClaudePlan({
       )}
       {undone && !pointing && undone.id !== shown?.id && (
         <Note testId="claude-plan-done">
-          <p role="status">{W.undone(undone.name, undone.undo)}</p>
+          {/* Said once, by the page's announcer when Undo answered: not a second live region. */}
+          <p>{W.undone(undone.name, undone.undo)}</p>
         </Note>
       )}
       {shown && !pointing && moved(shown)}

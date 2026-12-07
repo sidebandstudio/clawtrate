@@ -9,7 +9,7 @@
       - button "About Provider limits"
       - text: as of 5:38 PM
     - text: OpenAI · Weekly 62% used Resets Nov 17.
-    - 'meter "OpenAI''s Weekly limit: 62% used, as of 5:38 PM"'
+    - 'meter "OpenAI''s weekly limit: 62% used, as of 5:38 PM"'
     - text: xAI No limits reported
     - heading "Every bot · This week as of 5:39 PM" [level=4]
     - radiogroup "Period":

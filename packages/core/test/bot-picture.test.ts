@@ -8,13 +8,20 @@ import { gatewayStamp } from "../src/types.ts";
 import { avatarFor, pictureWithChoice } from "../src/avatar.ts";
 import { PICTURE_METHOD, PICTURE_REFUSED, pictureDigest } from "../src/bot-picture.ts";
 import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
-import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
+import { AccountsGateway, accountsClient as anyClient } from "./accounts-fake.ts";
 import { PictureSaveRefused } from "../src/accounts-engine.ts";
 import { GatewayError, deferred, tokenKey, until } from "./fake-gateway.ts";
 import { stampOn, URL_A, URL_B } from "./client-harness.ts";
 import { SLOW_CREATE_MS } from "../src/accounts.ts";
 
 type Json = Record<string, unknown>;
+
+/** A client of a gateway whose hello lists the bots plugin's method, as these tests' gateways do. */
+const accountsClient = (options: Parameters<typeof anyClient>[0] = {}) => {
+  const gateway = options.gateway ?? new AccountsGateway();
+  gateway.methods = [...gateway.methods, PICTURE_METHOD];
+  return anyClient({ ...options, gateway });
+};
 
 /** A 2×2 PNG, a person's own picture. */
 const PLAIN =
@@ -392,6 +399,152 @@ describe("F-037: changing a bot's picture", () => {
     expect(fake.gateway.calls("agents.create")).toEqual([
       { name: "Viral", model: "acme/dev-1@acme:home" },
     ]);
+    client.stop();
+  });
+});
+
+describe("F-037: a bot's picture on a gateway without the bots plugin", () => {
+  type Viewer = ReturnType<typeof createBridgeSession>;
+  type Client = Awaited<ReturnType<typeof anyClient>>["client"];
+  const open = (viewer: Viewer, client: Client, botId = "otto") =>
+    viewer.apply({ type: "readBotPicture", botId, stamp: stampOn("gateway-a", client) });
+  const save = (
+    viewer: Viewer,
+    client: Client,
+    read: string | null,
+    { botId = "otto", expected = null as string | null } = {},
+  ) =>
+    viewer.apply({
+      type: "setBotPicture",
+      botId,
+      avatar: PICTURE,
+      expected,
+      stamp: stampOn("gateway-a", client),
+      read,
+    });
+  /** Every write a picture could go out as, by method. */
+  const writes = (fake: AccountsGateway) =>
+    ["config.patch", "agents.update", PICTURE_METHOD, "agents.files.set"].flatMap((method) =>
+      fake.gateway.calls(method).map((params) => ({ method, params })),
+    );
+  /** A picture other than the one Edit picture showed (none). */
+  const OTHER = pictureWithChoice(PLAIN, { family: "shellfolk", shell: "turret", color: "blue" })!;
+
+  it("is saved with one config.patch of only its identity.avatar, under the hash read as Edit picture opened", async () => {
+    const { client, fake } = await anyClient();
+    const viewer = createBridgeSession(client);
+    const { read } = await open(viewer, client);
+    expect(read).toBe(`h${fake.revision}`);
+    expect(await save(viewer, client, read)).toEqual({ confirmed: true });
+    // One press, one write: nothing else in the patch, no agents.update, no plugin, no file.
+    expect(writes(fake)).toEqual([
+      {
+        method: "config.patch",
+        params: {
+          raw: JSON.stringify({ agents: { entries: { otto: { identity: { avatar: PICTURE } } } } }),
+          baseHash: read,
+        },
+      },
+    ]);
+    expect(client.state.bots.find((bot) => bot.id === "otto")!.avatarUrl).toBe(PICTURE);
+    client.stop();
+  });
+
+  it("goes through the plugin as before where the hello lists its method, with no settings read", async () => {
+    const gateway = new AccountsGateway();
+    gateway.methods = [PICTURE_METHOD];
+    const { client, fake } = await anyClient({ gateway });
+    const viewer = createBridgeSession(client);
+    const reads = fake.gateway.calls("config.get").length;
+    expect(await open(viewer, client)).toEqual({ read: null });
+    expect(fake.gateway.calls("config.get")).toHaveLength(reads);
+    expect(await save(viewer, client, null)).toEqual({ confirmed: true });
+    expect(writes(fake)).toEqual([
+      { method: PICTURE_METHOD, params: { bot: "otto", expected: null, avatar: PICTURE } },
+    ]);
+    client.stop();
+  });
+
+  it("says a picture changed since Edit picture opened, and writes nothing", async () => {
+    const { client, fake } = await anyClient();
+    const entries = (fake.config.agents as Json).entries as Record<string, Json>;
+    entries.otto = { ...entries.otto, identity: { avatar: OTHER } };
+    const viewer = createBridgeSession(client);
+    const { read } = await open(viewer, client);
+    // Edit picture showed none; the settings it opened on hold another.
+    await expect(save(viewer, client, read)).rejects.toThrow(PICTURE_REFUSED["picture-changed"]);
+    expect(writes(fake)).toEqual([]);
+    client.stop();
+  });
+
+  it("says the settings changed while it was saved when they moved since it opened, and nothing is written", async () => {
+    const { client, fake } = await anyClient();
+    const viewer = createBridgeSession(client);
+    const { read } = await open(viewer, client);
+    fake.revision += 1;
+    await expect(save(viewer, client, read)).rejects.toThrow(PICTURE_REFUSED["config-changed"]);
+    expect(fake.gateway.calls("config.patch")).toHaveLength(1);
+    expect(((fake.config.agents as Json).entries as Record<string, Json>).otto!.identity).toBe(
+      undefined,
+    );
+    // Opened again on the new settings, it saves.
+    const again = await open(viewer, client);
+    expect(await save(viewer, client, again.read)).toEqual({ confirmed: true });
+    client.stop();
+  });
+
+  it("says the gateway's default bot isn't in its settings, and sends nothing for it", async () => {
+    const gateway = new AccountsGateway();
+    gateway.bots.push({ id: "quill", name: "Quill" });
+    const { client, fake } = await anyClient({ gateway });
+    const viewer = createBridgeSession(client);
+    const { read } = await open(viewer, client, "quill");
+    await expect(save(viewer, client, read, { botId: "quill" })).rejects.toThrow(
+      PICTURE_REFUSED.bot,
+    );
+    expect(writes(fake)).toEqual([]);
+    client.stop();
+  });
+
+  it("tells a caller that opens on no settings read, as the iPhone does, that a picture can't be changed here, and sends nothing", async () => {
+    const { client, fake } = await anyClient();
+    const viewer = createBridgeSession(client);
+    await expect(
+      viewer.apply({
+        type: "setBotPicture",
+        botId: "otto",
+        avatar: PICTURE,
+        expected: null,
+        stamp: stampOn("gateway-a", client),
+      }),
+    ).rejects.toThrow(PICTURE_REFUSED.missing);
+    expect(writes(fake)).toEqual([]);
+    client.stop();
+  });
+
+  for (const [kind, value] of [
+    ["a list", ["kept", { identity: { name: "Otto" } }]],
+    ["a string", "inherit"],
+  ] as const)
+    it(`says a bot whose entry is ${kind} isn't in the settings, and sends no config.patch`, async () => {
+      const gateway = new AccountsGateway();
+      ((gateway.config.agents as Json).entries as Record<string, unknown>).otto = value;
+      const { client, fake } = await anyClient({ gateway });
+      const viewer = createBridgeSession(client);
+      const { read } = await open(viewer, client);
+      await expect(save(viewer, client, read)).rejects.toThrow(PICTURE_REFUSED.bot);
+      expect(writes(fake)).toEqual([]);
+      expect(((fake.config.agents as Json).entries as Record<string, unknown>).otto).toEqual(value);
+      client.stop();
+    });
+
+  it("refuses a save with no settings read, or one from another opening, before anything is sent", async () => {
+    const { client, fake } = await anyClient();
+    const viewer = createBridgeSession(client);
+    await expect(save(viewer, client, null)).rejects.toThrow(PICTURE_REFUSED["config-changed"]);
+    await open(viewer, client);
+    await expect(save(viewer, client, "h0")).rejects.toThrow(PICTURE_REFUSED["config-changed"]);
+    expect(writes(fake)).toEqual([]);
     client.stop();
   });
 });

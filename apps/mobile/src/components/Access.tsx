@@ -36,6 +36,7 @@ export function Access({
   stamp,
   disabled = false,
   briefReadOnly = false,
+  adminSummary,
 }: {
   connection: ConnectionState;
   botName?: string;
@@ -51,6 +52,7 @@ export function Access({
   stamp?: GatewayStamp;
   disabled?: boolean;
   briefReadOnly?: boolean;
+  adminSummary?: string;
 }) {
   const { c } = useTheme();
   const { send, redact } = useRuntime();
@@ -58,7 +60,9 @@ export function Access({
   const words =
     briefReadOnly && described && need === "write" && phoneAccess(connection) === "reads"
       ? { ...described, lead: "Read-only", rest: "" }
-      : described;
+      : adminSummary && described && need === "admin" && phoneAccess(connection, need) === "reads"
+        ? { ...described, lead: `${W.adminNeeded}.`, rest: ` ${adminSummary}` }
+        : described;
   if (!words) return null;
   const upgrade = connection.upgrade;
   const showStatus = !compact || phoneAccess(connection, need) !== "reads";

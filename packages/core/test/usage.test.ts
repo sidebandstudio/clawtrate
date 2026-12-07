@@ -44,6 +44,7 @@ import {
   tasksOf,
   type BudgetInput,
   type UsageState,
+  limitName,
 } from "../src/usage.ts";
 import { INTERACTIVE_SCOPES, READ_SCOPES } from "../src/scopes.ts";
 import { FAST, grantingGateway, URL_A, URL_B } from "./client-harness.ts";
@@ -2015,5 +2016,29 @@ describe("a budget write through the client", () => {
     await expect(elsewhere).rejects.toThrow("Switched to another gateway.");
     expect(switched.gateway.calls("users.prefs.set")).toEqual([]);
     switched.client.stop();
+  });
+});
+
+describe("a limit window in the app's words", () => {
+  it("F-235: a label that is wholly a length is the word for it; anything else is as given", () => {
+    const named = (label: string) => limitName(label);
+    for (const label of ["168h", "Week", "Weekly", "168H", " week "])
+      expect(named(label)).toEqual({ title: "Weekly", word: "weekly" });
+    for (const label of ["24h", "Day", "Daily"])
+      expect(named(label)).toEqual({ title: "Daily", word: "daily" });
+    for (const label of ["Month", "Monthly"])
+      expect(named(label)).toEqual({ title: "Monthly", word: "monthly" });
+    expect(named("5h")).toEqual({ title: "5-hour", word: "5-hour" });
+    expect(named("72h")).toEqual({ title: "3-day", word: "3-day" });
+    expect(named("36h")).toEqual({ title: "36-hour", word: "36-hour" });
+    expect(named("30m")).toEqual({ title: "30-minute", word: "30-minute" });
+    // Not wholly a length: as given, its capitals kept.
+    expect(named("Opus")).toEqual({ title: "Opus", word: "Opus" });
+    expect(named("Extra usage")).toEqual({ title: "Extra usage", word: "Extra usage" });
+    expect(named("0h")).toEqual({ title: "0h", word: "0h" });
+    expect(named("5h30m")).toEqual({ title: "5h30m", word: "5h30m" });
+    // No name of its own: the stand-in, and no word in a sentence.
+    expect(named("")).toEqual({ title: "Limit", word: null });
+    expect(named("Limit")).toEqual({ title: "Limit", word: null });
   });
 });

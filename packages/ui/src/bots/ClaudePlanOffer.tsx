@@ -243,15 +243,17 @@ function Offer({
         undoError={undoError}
         undoing={undoing}
         onUndo={() => void undo(move)}
-        // Checked here and still proven, the card says to send a message, and the conversation is
-        // beside it; otherwise Message takes the person there (at phone width the pane covers it).
-        onMessage={move.onThisMac && check.shown?.mode === "local" ? null : onMessage}
+        // Message takes the person to the chat (at phone width the pane covers it), checked here
+        // or not; the button says what "Send a message to try it." said (the desk's ruling).
+        onMessage={onMessage}
+        tryIt={false}
       />
     );
   else if (undone && bot)
     body = (
       <Note testId="claude-plan-done">
-        <p role="status">{W.undone(bot.name, undone)}</p>
+        {/* Said once, by the page's announcer when Undo answered: not a second live region. */}
+        <p>{W.undone(bot.name, undone)}</p>
       </Note>
     );
   else if (failed !== null)
@@ -563,7 +565,8 @@ function MadeCard({
   if (undone)
     return (
       <Note testId="claude-plan-done">
-        <p role="status">{madeUndoneWords(name, undone, checked)}</p>
+        {/* Said once, by the sheet's announcer when Undo answered: not a second live region. */}
+        <p>{madeUndoneWords(name, undone, checked)}</p>
         {/* Still routed through Claude Code by the gateway's default: no account is missing. */}
         {!undone.throughProgram && undone.kept.length === 0 && nextSteps}
       </Note>

@@ -146,8 +146,11 @@ import {
   PICTURE_READ_MS,
   PICTURE_READS,
   PICTURE_REFUSED,
+  pictureRead,
   pictureRefusal,
+  type PictureSettingsRead,
 } from "./bot-picture.ts";
+import { entryPatch, settingsChanged } from "./bot-name-write.ts";
 import { answerLost } from "./task-actions.ts";
 import {
   allowAddition,
@@ -435,6 +438,9 @@ function activationProblem(status: unknown): string {
       return "Claude Code on the gateway's computer didn't answer the gateway's test.";
   }
 }
+/** Where a bot's Edit picture read is kept: the gateway its stamp names, and the bot. */
+const pictureSlot = (binding: WriteBinding | undefined, botId: string) =>
+  `${binding?.gatewayId ?? ""}\u0000${botId.toLowerCase()}`;
 const entryOf = (config: RawRecord | null, botId: string) =>
   asRecord(asRecord(asRecord(asRecord(config?.config)?.agents)?.entries)?.[botId]);
 const providerOf = (entry: RawRecord | null) =>
@@ -477,6 +483,8 @@ export const DEFAULTS_NOT_SENT = "Nothing reached OpenClaw, so nothing changed. 
 export class AccountsEngine {
   /** How each account was made, from Clawtrate's own record of the sign-ins it started. */
   private readonly kinds = new Map<string, KindRecord>();
+  /** Each bot's settings as its Edit picture opened on them, on a gateway without the plugin. */
+  private readonly pictureReads = new Map<string, PictureSettingsRead>();
   /** What Clawtrate set for each bot it created or changed. */
   private readonly intents = new Map<string, BindingIntent>();
   /** Bots created here whose empty fallback list did not land. */
@@ -3763,12 +3771,13 @@ export class AccountsEngine {
     avatar: string,
     expected: string | null,
     binding?: WriteBinding,
+    read?: string | null,
   ): Promise<{ confirmed: boolean }> {
     let dispatched = false;
     try {
       return await this.boundTo(
         binding,
-        (ctx) => this.writePicture(ctx, botId, avatar, expected),
+        (ctx) => this.writePicture(ctx, botId, avatar, expected, pictureSlot(binding, botId), read),
         () => {
           dispatched = true;
         },
@@ -3779,17 +3788,63 @@ export class AccountsEngine {
     }
   }
 
+  /**
+   * Read the settings for Edit picture as it opens, on a gateway whose hello doesn't list the
+   * plugin's method: `read` is their hash, which its Save sends back to be written under. Null
+   * where the plugin saves, or without admin, where nothing is saved.
+   */
+  async readBotPicture(botId: string, binding?: WriteBinding): Promise<{ read: string | null }> {
+    const slot = pictureSlot(binding, botId);
+    this.pictureReads.delete(slot);
+    if (this.ctx.offers(PICTURE_METHOD) || !this.ctx.admin()) return { read: null };
+    return this.boundTo(binding, async (ctx) => {
+      const read = pictureRead(await ctx.request("config.get", {}), botId);
+      if (read === null) return { read: null };
+      this.remember(this.pictureReads, slot, read, MAX_ACCOUNTS);
+      return { read: read.hash };
+    });
+  }
+
   private async writePicture(
     ctx: AccountsContext,
     botId: string,
     avatar: string,
     expected: string | null,
+    slot: string,
+    read: string | null | undefined,
   ): Promise<{ confirmed: boolean }> {
     this.requireAdmin("Changing a bot's picture");
     if (!isKeepablePicture(avatar)) throw new Error("That picture can't be kept.");
+    const refused = (reason: keyof typeof PICTURE_REFUSED, cause?: unknown) =>
+      new PictureSaveRefused(new Error(PICTURE_REFUSED[reason], { cause }));
+    // No plugin: the settings write, held to the read Edit picture opened on (`readBotPicture`).
+    const held = ctx.offers(PICTURE_METHOD) ? undefined : this.pictureReads.get(slot);
+    if (!ctx.offers(PICTURE_METHOD)) {
+      // A caller that opens on no settings read (the iPhone) is told, as before, and sends nothing.
+      if (read === undefined) throw refused("missing");
+      if (held === undefined || read === null || held.hash !== read)
+        throw refused("config-changed");
+      if (held.key === null) throw refused("bot");
+      if (!held.uploads) throw refused("uploads-disabled");
+      if (held.elsewhere) throw refused("picture-elsewhere");
+      if (held.picture !== expected) {
+        // The list read again, so the pane shows the picture it was changed to.
+        await ctx.refreshBots().catch(() => null);
+        throw refused("picture-changed");
+      }
+    }
     try {
-      await ctx.request(PICTURE_METHOD, { bot: botId, expected, avatar });
+      if (held === undefined) await ctx.request(PICTURE_METHOD, { bot: botId, expected, avatar });
+      else
+        await ctx.request("config.patch", {
+          raw: entryPatch(held.key!, { identity: { avatar } }),
+          baseHash: held.hash,
+        });
     } catch (error) {
+      if (held !== undefined && settingsChanged(error)) {
+        this.pictureReads.delete(slot);
+        throw refused("config-changed", error);
+      }
       // Each of these is a refusal before anything is written: the plugin's own (its reason said
       // in the person's words), a gateway without the method, a missing scope, or never sent.
       const said = pictureRefusal(error);
@@ -3808,6 +3863,8 @@ export class AccountsEngine {
       // Sent and unanswered: it may be saved, so the list read below says whether it shows it.
       if (error instanceof WriteRetired || !answerLost(error)) throw error;
     }
+    // Written under that hash: the read is spent, and the next Edit picture reads again.
+    this.pictureReads.delete(slot);
     // The gateway took the picture. A list that can't be read now leaves it unconfirmed, not unsaved.
     // Each OpenClaw after 2026.10.6 applies its written settings up to a second or two later, so
     // a list that doesn't show the picture yet is read again a few times before it is unconfirmed.
@@ -5600,6 +5657,7 @@ export class AccountsEngine {
     this.pickerRead = null;
     this.unwritten.clear();
     this.bindingRevisions.clear();
+    this.pictureReads.clear();
     if (this.slowTimer) clearTimeout(this.slowTimer);
     this.slowTimer = null;
   }

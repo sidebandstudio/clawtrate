@@ -4,7 +4,7 @@
 import { AVATAR_COLORS, choiceFromPicture, defaultAvatar } from "../packages/core/src/avatar.ts";
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateBridge } from "../packages/core/src/bridge.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
@@ -1097,3 +1097,70 @@ test("F-035: a bot made black is sent black, and drawn black in the bot list", a
   await expect(creature.locator('[data-part="body"]')).toHaveAttribute("fill", AVATAR_COLORS.black);
   await expect(creature.locator('[data-part="edge"]')).toHaveCount(1);
 });
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`Edit picture on a gateway without the bots plugin, ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    const choose = async (dialog: ReturnType<Page["getByTestId"]>) => {
+      await dialog.getByRole("radio", { name: "Shellfolk" }).click();
+      await dialog.getByRole("radio", { name: "Turret" }).click();
+      await dialog.getByRole("radio", { name: "Pink" }).click();
+    };
+
+    test("F-037: Save writes it under the settings read as Edit picture opened, and the bot is drawn anew", async ({
+      page,
+    }) => {
+      const dialog = await openEdit(page, "");
+      await choose(dialog);
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect(dialog).toHaveCount(0);
+      const commands = await sent(page);
+      expect(commands.filter((each) => each.type === "readBotPicture")).toHaveLength(1);
+      const saves = commands.filter((each) => each.type === "setBotPicture");
+      expect(saves.map((each) => each.read)).toEqual(["fixture-settings-1"]);
+      await expect(page.locator('.work-hero svg.creature[data-family="shellfolk"]')).toBeVisible();
+      if (!size.phone)
+        await expect(
+          row(page, "Otto").locator('svg.creature[data-family="shellfolk"]'),
+        ).toBeVisible();
+      await picture(page, `edit-picture-saved-dark-${size.name}.png`);
+    });
+
+    test("F-037: a picture changed since is said in its own words, and Save stays on", async ({
+      page,
+    }) => {
+      const dialog = await openEdit(page, "&picturesave=changed");
+      await choose(dialog);
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "This bot's picture changed since you opened it. Look at it again, then choose.",
+      );
+      await expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
+      await picture(page, `edit-picture-changed-dark-${size.name}.png`);
+    });
+
+    test("F-037: a refusal that would come again turns Save off until the choice changes", async ({
+      page,
+    }) => {
+      const dialog = await openEdit(page, "&picturesave=nobot");
+      await choose(dialog);
+      const save = dialog.getByRole("button", { name: "Save" });
+      await save.click();
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "This bot isn't in the gateway's settings, so its picture can't be set here.",
+      );
+      await expect(save).toBeDisabled();
+      await picture(page, `edit-picture-refused-dark-${size.name}.png`);
+      const pressed = (await sent(page)).filter((each) => each.type === "setBotPicture").length;
+      await save.click({ force: true });
+      expect((await sent(page)).filter((each) => each.type === "setBotPicture")).toHaveLength(
+        pressed,
+      );
+      // Another choice: the sentence goes and Save is back.
+      await dialog.getByRole("radio", { name: "Blue" }).click();
+      await expect(dialog.getByRole("alert")).toHaveCount(0);
+      await expect(save).toBeEnabled();
+    });
+  });
+}

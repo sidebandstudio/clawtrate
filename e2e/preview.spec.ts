@@ -1812,7 +1812,7 @@ test("F-074 F-285: a file chosen with + reaches the gateway; one over the gatewa
   await expect.poll(() => gatewayIdle(key), { timeout: 30_000 }).toBe(true);
 });
 
-test("F-301: a turn the gateway fails offers Copy request ID, which copies the id Raw shows beside the gateway's error event", async ({
+test("F-301: a turn the gateway fails offers Copy request ID, which copies the id Details shows beside the gateway's error event", async ({
   page,
 }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -1822,7 +1822,7 @@ test("F-301: a turn the gateway fails offers Copy request ID, which copies the i
   await page.keyboard.press("Enter");
   const card = page.getByTestId("turn-error");
   await expect(card).toBeVisible({ timeout: 60_000 });
-  await card.getByRole("button", { name: "Raw" }).click();
+  await card.getByRole("button", { name: "Details" }).click();
   const shown = ((await card.getByTestId("request-id").textContent()) ?? "").trim();
   // The protocol client's own id for the frame, as it set it ("<n>:<uuid>").
   expect(shown).toMatch(/^\S{8,}$/);

@@ -77,12 +77,13 @@ export function JobRow({
   const canEdit = canChangeJob(connection, info.readOnly) && shown !== null;
   const value = shown?.job ?? null;
   const scope = offerScope(shown?.stamp);
-  const offer = useSetupOffer(scope, bot.id, value);
+  const offer = useSetupOffer(scope, bot, value);
   return (
     <dl className="facts b-job-fact" data-testid="bot-job">
       <div>
         <dt>{JOB_ROW}</dt>
-        <dd>
+        {/* A job longer than the row goes under its name, left-aligned (rule 6). */}
+        <dd className="b-wrap-value">
           {editing && shown ? (
             <InPlaceField
               value={value ?? ""}
@@ -99,9 +100,9 @@ export function JobRow({
                   stamp: shown.stamp,
                 });
                 // A first job is offered; an offer still standing follows the job's new text.
-                if (scope && offeredAfterSave(shown.job, offer)) offerSetup(scope, bot.id, job);
+                if (scope && offeredAfterSave(shown.job, offer)) offerSetup(scope, bot, job);
                 setRead({ ...shown, job });
-                noteJobSaved(bot.id, job);
+                noteJobSaved(scope, bot.id, job);
                 announce("Saved");
               }}
               onDone={() => setEditing(false)}
@@ -160,16 +161,19 @@ export function SetupOffer({
   canAsk,
   onAsk,
   onDecline,
+  noted = true,
 }: {
   bot: Pick<Bot, "name">;
   state: OfferState;
   canAsk: boolean;
   onAsk: () => void;
   onDecline: () => void;
+  /** Whether it says a refusal itself: false where its place is already titled by it. */
+  noted?: boolean;
 }) {
   return (
     <span className="b-job-offer" data-testid="setup-offer">
-      {state === "failed" && (
+      {state === "failed" && noted && (
         <span className="b-job-offer-note" role="status">
           {notSentWords(bot.name)}
         </span>

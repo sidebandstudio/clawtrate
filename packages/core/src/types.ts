@@ -227,6 +227,11 @@ export type Bot = {
    * first bot, which is the person's like any other, not the gateway's own (F-562).
    */
   ownerless?: boolean;
+  /**
+   * When the gateway made the bot (`agents.list` `createdAt`), absent where it keeps no record: a
+   * bot remade under the same id has another.
+   */
+  createdAt?: number;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
