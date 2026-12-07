@@ -614,7 +614,10 @@ export function PdfPageList({
               style={{
                 minWidth: layout.width,
                 ...(reading
-                  ? { gap: spacing.gap, padding: `${spacing.gap}px ${spacing.side}px` }
+                  ? {
+                      gap: spacing.gap,
+                      padding: `${spacing.gap}px ${spacing.side}px ${READING_FOOT}px`,
+                    }
                   : {}),
               }}
             >
@@ -686,6 +689,9 @@ function selectedIn(range: Range, layer: Element): string {
 }
 
 /** Whether a scroll that can move is at its end. */
+/** Room under the last page in the reading view, to read it past the composer floating over it. */
+const READING_FOOT = 96;
+
 const atEnd = (scroller: HTMLElement): boolean =>
   scroller.scrollHeight > scroller.clientHeight + 1 &&
   scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;

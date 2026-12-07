@@ -212,6 +212,33 @@ test.describe("the reading view's rules", () => {
     expect(sent).toEqual([expect.objectContaining({ text: "Summarise it" })]);
   });
 
+  test("F-307: a long file scrolls under the bar, which stays; its end reads clear of the composer, 32 px from each side", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-outline&${OTTO_DISK}&panel=closed&access=write`, "dark");
+    const row = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("plant-index.md", { exact: true }) })
+      .locator(".bot-file-open");
+    await row.scrollIntoViewIfNeeded();
+    await row.click();
+    await expect(reader(page)).toHaveAttribute("data-state", "content");
+    await page.getByTestId("artifact-wide").click();
+    await expect(bar(page)).toBeVisible();
+    const preview = await reader(page).locator(".reader-preview").boundingBox();
+    expect(Math.round(preview!.x)).toBe(32);
+    expect(Math.round(preview!.width)).toBe(WIDE.width - 64);
+    await page.locator(".work-sections").evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    expect(Math.round((await bar(page).boundingBox())!.y)).toBe(
+      Math.round((await page.locator(".work-sections").boundingBox())!.y),
+    );
+    const last = await reader(page).locator(".reader-preview > :last-child").boundingBox();
+    const composer = await page.locator(".reading-composer .composer-box").boundingBox();
+    expect(last!.y + last!.height).toBeLessThanOrEqual(composer!.y);
+  });
+
   test("F-307: on a read-only connection there is no composer, as in the chat", async ({
     page,
   }) => {

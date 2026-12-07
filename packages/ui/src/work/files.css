@@ -1670,6 +1670,16 @@
   padding: 0;
 }
 
+/* Any kind but a PDF (whose pages keep their own): 32 px either side, as a page has, and room at
+   its foot to read past the composer floating over it. The bar stays at the top as it scrolls. */
+.shell[data-wide="true"] .artifact-reader:not([data-body="pdf"]) {
+  padding: 0 32px 96px;
+}
+
+.shell[data-wide="true"] .artifact-reader:not([data-body="pdf"]) > .reading-bar {
+  margin: 0 -32px;
+}
+
 /* One bar, the chat's 56 px band: the title pill in the middle of the display, the tools right. */
 .reading-bar {
   position: relative;
@@ -1680,6 +1690,13 @@
   height: 56px;
   padding: 0 16px;
   user-select: none;
+}
+
+.shell[data-wide="true"] .reading-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
 }
 
 .reading-pill {
@@ -1749,6 +1766,7 @@
   max-width: none;
 }
 
+.shell[data-wide="true"] .artifact-reader:focus-visible,
 .shell[data-wide="true"] .artifact-reader .reader-body:focus-visible,
 .shell[data-wide="true"] .pdf-scroll:focus-visible {
   outline: none;

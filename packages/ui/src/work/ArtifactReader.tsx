@@ -373,6 +373,7 @@ export function ArtifactReader({
 
   const [actionNote, setActionNote] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const content = phase.status === "content" ? phase : null;
   // A Markdown file's clean form for Copy, built off the page's thread once it is open.
   const copyForm = useCopyForm(content?.body === "markdown" ? content.text : null);
@@ -527,11 +528,13 @@ export function ArtifactReader({
   }, [wide, content, paged, page, taskKey, openedOn.gatewayId, bridge, file, onWide, composerSlot]);
   useEffect(() => () => setReadingAsk(null), []);
   // The view's file has focus when it shows with none (its opener has gone, and a step to the next
-  // file is a new reader), so its keys, Escape among them, work at once.
+  // file is a new reader), so its keys, Escape among them, work at once: the reader while the file
+  // loads, then the file.
   useEffect(() => {
     if (!wide) return;
     const at = document.activeElement;
-    if (!at || at === document.body) bodyRef.current?.focus({ preventScroll: true });
+    if (!at || at === document.body || at === rootRef.current)
+      (bodyRef.current ?? rootRef.current)?.focus({ preventScroll: true });
   }, [wide, content]);
   // Closing the view returns to the pane, with focus on what opened it.
   const wasWide = useRef(wide);
@@ -584,7 +587,9 @@ export function ArtifactReader({
   return (
     <AskCells.Provider value={cells}>
       <div
+        ref={rootRef}
         className="reader artifact-reader"
+        tabIndex={wide ? -1 : undefined}
         data-testid="artifact-reader"
         data-state={phase.status}
         data-body={content?.body}
