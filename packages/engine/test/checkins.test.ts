@@ -390,3 +390,133 @@ describe("check-ins", () => {
     expect(sent(e.record, id).map((message) => message.taskId)).toEqual([third]);
   });
 });
+
+/**
+ * Ticks every five minutes from `from` to `to`, letting each turn finish; the clock jumps over
+ * `asleep`. After each tick, every next run is later than the time.
+ */
+async function live(e: Engine, from: number, to: number, asleep?: [number, number]) {
+  for (let at = from; at <= to; at += 5 * MINUTE) {
+    if (asleep !== undefined && at > asleep[0] && at < asleep[1]) continue;
+    e.clock.set(at);
+    e.scheduler.tick();
+    await e.worker.drain();
+    for (const { nextRunAt } of list(e.record)) expect(nextRunAt ?? at + 1).toBeGreaterThan(at);
+  }
+}
+
+const utc = (iso: string) => Date.parse(`${iso}Z`);
+/** The check-in's runs, oldest first, as [slot, status] with the slot in UTC. */
+const timeline = (e: Engine, id: string) =>
+  runs(e.record, id)
+    .reverse()
+    .map((run) => [new Date(run.slot).toISOString().slice(0, 16), run.status]);
+
+describe("check-ins across daylight-saving changes", () => {
+  const cron = (expression: string, timeZone: string) => ({ kind: "cron", expression, timeZone });
+
+  it("a daily run in the hour New York repeats fires once that day, and once after a sleep through it", async () => {
+    const e = engine();
+    e.clock.set(utc("2026-10-31T12:00"));
+    const id = create(e, cron("30 1 * * *", "America/New_York"));
+    await live(e, utc("2026-10-31T12:00"), utc("2026-11-02T12:00"));
+    // 01:30 comes twice on 1 November: the first time only.
+    expect(timeline(e, id)).toEqual([
+      ["2026-11-01T05:30", "sent"],
+      ["2026-11-02T06:30", "sent"],
+    ]);
+
+    // Asleep through the first 01:30, awake in the second: missed, and the next run is tomorrow.
+    const slept = engine();
+    slept.clock.set(utc("2026-10-31T12:00"));
+    const other = create(slept, cron("30 1 * * *", "America/New_York"));
+    await live(slept, utc("2026-11-01T05:20"), utc("2026-11-02T12:00"), [
+      utc("2026-11-01T05:20"),
+      utc("2026-11-01T06:05"),
+    ]);
+    expect(timeline(slept, other)).toEqual([
+      ["2026-11-01T05:30", "skipped-missed"],
+      ["2026-11-02T06:30", "sent"],
+    ]);
+  });
+
+  it("a quarter-hourly run in New York's repeated hour never moves back, and a sleep in it is skipped, not fired late", async () => {
+    const e = engine();
+    e.clock.set(utc("2026-11-01T04:50"));
+    const id = create(e, cron("*/15 * * * *", "America/New_York"));
+    await live(e, utc("2026-11-01T04:50"), utc("2026-11-01T07:20"), [
+      utc("2026-11-01T05:45"),
+      utc("2026-11-01T06:20"),
+    ]);
+    // 01:00 to 01:45 before the change, then 02:00 after it; the wake at 01:20 (second time) is
+    // past the grace of the 01:45 run, and nothing older fires.
+    expect(timeline(e, id)).toEqual([
+      ["2026-11-01T05:00", "sent"],
+      ["2026-11-01T05:15", "sent"],
+      ["2026-11-01T05:30", "sent"],
+      ["2026-11-01T05:45", "sent"],
+      ["2026-11-01T07:00", "sent"],
+      ["2026-11-01T07:15", "sent"],
+    ]);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(utc("2026-11-01T07:30"));
+  });
+
+  it("a quarter-hourly run asleep across New York's repeated hour is missed once, then moves on", async () => {
+    const e = engine();
+    e.clock.set(utc("2026-11-01T05:40"));
+    const id = create(e, cron("*/15 * * * *", "America/New_York"));
+    // Asleep from before 01:45 (first time) until 01:20 (second time).
+    e.clock.set(utc("2026-11-01T06:20"));
+    expect(e.scheduler.tick()).toBe(0);
+    expect(timeline(e, id)).toEqual([["2026-11-01T05:45", "skipped-missed"]]);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(utc("2026-11-01T07:00"));
+    await live(e, utc("2026-11-01T06:25"), utc("2026-11-01T07:00"));
+    expect(timeline(e, id).at(-1)).toEqual(["2026-11-01T07:00", "sent"]);
+  });
+
+  it("in London's repeated hour a daily run fires once, asleep or not", async () => {
+    const e = engine();
+    e.clock.set(utc("2026-10-24T12:00"));
+    const id = create(e, cron("30 1 * * *", "Europe/London"));
+    // Awake until 01:20 (first time), asleep until 01:05 (second time).
+    await live(e, utc("2026-10-25T00:00"), utc("2026-10-26T02:00"), [
+      utc("2026-10-25T00:20"),
+      utc("2026-10-25T01:05"),
+    ]);
+    expect(timeline(e, id)).toEqual([
+      ["2026-10-25T00:30", "skipped-missed"],
+      ["2026-10-26T01:30", "sent"],
+    ]);
+  });
+
+  it("in the hour the clock skips, a daily run fires once, an hour later, in London and New York", async () => {
+    for (const [timeZone, expression, day, expected] of [
+      ["Europe/London", "30 1 * * *", "2026-03-29", ["2026-03-29T01:30", "2026-03-30T00:30"]],
+      ["America/New_York", "30 2 * * *", "2026-03-08", ["2026-03-08T07:30", "2026-03-09T06:30"]],
+    ] as const) {
+      const e = engine();
+      const start = utc(`${day}T00:00`) - 12 * HOUR;
+      e.clock.set(start);
+      const id = create(e, cron(expression, timeZone));
+      await live(e, start, start + 48 * HOUR);
+      expect(timeline(e, id)).toEqual(expected.map((slot) => [slot, "sent"]));
+    }
+  });
+
+  it("a quarter-hourly run across the hour New York skips fires at each time the clock shows", async () => {
+    const e = engine();
+    e.clock.set(utc("2026-03-08T06:20"));
+    const id = create(e, cron("*/15 * * * *", "America/New_York"));
+    // Asleep across the change, from 01:35 to 03:05 (06:35 to 07:05 UTC).
+    await live(e, utc("2026-03-08T06:20"), utc("2026-03-08T07:30"), [
+      utc("2026-03-08T06:35"),
+      utc("2026-03-08T07:05"),
+    ]);
+    expect(timeline(e, id)).toEqual([
+      ["2026-03-08T06:30", "sent"],
+      ["2026-03-08T07:00", "sent"],
+      ["2026-03-08T07:15", "sent"],
+      ["2026-03-08T07:30", "sent"],
+    ]);
+  });
+});
