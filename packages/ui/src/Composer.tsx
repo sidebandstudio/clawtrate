@@ -74,6 +74,7 @@ import {
   useQuotes,
 } from "./quotes.ts";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
+import { askAboutFile, dropReadingChip, pageChip, useReadingAsk } from "./work/reading-ask.ts";
 import { ThreadChipFace, ThreadLinksContext } from "./ThreadLink.tsx";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -281,6 +282,9 @@ export function Composer({
   // Once the gateway confirms the session, the passages kept for this task are that session's.
   useEffect(() => bindQuotes(place), [place]);
   const quotes = useQuotes(place);
+  // A file open in the reading view over this conversation: the field asks about it (its page as a
+  // chip), and a message takes the file with it.
+  const reading = useReadingAsk(gatewayId, taskKey);
   // A passage just added here: the field takes focus, once the pane has given the window back.
   useEffect(
     () =>
@@ -586,9 +590,26 @@ export function Composer({
         return;
       }
       const sentKeys = sent.map(({ link }) => link.key);
-      const body = composedText(chips, send.quotes, withThreadLinks(words, sent));
+      const composed = composedText(chips, send.quotes, withThreadLinks(words, sent));
+      // Over the reading view: the file goes with it, as a chosen file does, and its page first.
+      const asking = how === "new-task" ? null : reading;
+      const asked = asking ? await asking.attach().catch(() => null) : null;
+      if (asking && !asked) {
+        submitting.current = false;
+        send.settle(false);
+        onNotice({
+          title: "Couldn't send this message.",
+          reason: "The file couldn't be attached. Send it again.",
+        });
+        return;
+      }
+      const body =
+        asking?.chip && asking.page !== null ? `${pageChip(asking.page)}\n\n${composed}` : composed;
       const taken = files;
-      const attachmentIds = taken.flatMap((file) => (file.info ? [file.info.id] : []));
+      const attachmentIds = [
+        ...taken.flatMap((file) => (file.info ? [file.info.id] : [])),
+        ...(asked ? [asked.id] : []),
+      ];
       setText("");
       setFiles([]);
       setTokens([]);
@@ -614,6 +635,8 @@ export function Composer({
           mode: how === "queue" ? "queue" : "auto",
           attachmentIds,
         });
+        // The reading view gives way to the file beside this conversation, where the reply comes.
+        asking?.onSent();
         // A pending question holds every message, however it was sent.
         if (view.mode === "hold") onAnnounce("Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Queued");
@@ -640,6 +663,7 @@ export function Composer({
       }
     },
     [
+      reading,
       canSend,
       hasContent,
       uploading,
@@ -1587,8 +1611,8 @@ export function Composer({
               className="composer-input"
               rows={1}
               value={text}
-              placeholder={view.placeholder}
-              aria-label={view.placeholder}
+              placeholder={reading ? askAboutFile(bot.name) : view.placeholder}
+              aria-label={reading ? askAboutFile(bot.name) : view.placeholder}
               data-testid="composer-input"
               onChange={(event) => {
                 setText(event.target.value);
@@ -1613,6 +1637,22 @@ export function Composer({
               onKeyDown={onFieldKey}
               onPaste={onPaste}
             />
+            {reading?.chip && reading.page !== null && (
+              <span className="chip page-chip" data-testid="page-chip">
+                {pageChip(reading.page)}
+                <button
+                  type="button"
+                  className="chip-remove"
+                  aria-label={`Remove ${pageChip(reading.page)}`}
+                  onClick={() => {
+                    dropReadingChip();
+                    focusRef.current?.focus();
+                  }}
+                >
+                  <CloseIcon />
+                </button>
+              </span>
+            )}
             {showMode && (
               <button
                 ref={modeRef}

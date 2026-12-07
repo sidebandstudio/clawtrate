@@ -44,9 +44,11 @@ import {
   drawAfter,
   drawBudget,
   drawStart,
+  FIT_WIDEST,
   fitScale,
   indicatorPlace,
-  PAGE_GAP,
+  PANE_SPACING,
+  READING_SPACING,
   askedNote,
   pageAsked,
   pageAt,
@@ -56,7 +58,6 @@ import {
   pinchScale,
   scaleOf,
   scrollKeeping,
-  stripShown,
   textLayerTransform,
   zoomAnchor,
   zoomIn,
@@ -99,8 +100,13 @@ export type PdfZoom = {
   place?: { where: PlaceWhere; version: string } | null;
   /** The reader's Find, whose bar the viewer draws over its pages. */
   find?: PdfFindControl | null;
-  /** The reader is in the whole window: a strip of the pages shows beside them, room allowing. */
-  strip?: boolean;
+  /**
+   * The reading view (a file in the whole window): the page at its full width, the page count in
+   * the bar as a button that opens the strip of pages, closed at first.
+   */
+  reading?: { stripOpen: boolean; onCount: () => void } | null;
+  /** The page on screen, from 0, as it changes: the reading view's composer chip says it. */
+  onPage?: (page: number) => void;
   /**
    * Where the viewer puts its page field, and with it the zoom: in the head when it is wide enough
    * (the head then holds both), else in the bar under the pages.
@@ -218,7 +224,8 @@ export function PdfPageList({
     slot = null,
     place = null,
     find = null,
-    strip: wholeWindow = false,
+    reading = null,
+    onPage,
     onPlace,
   } = OWN_ZOOM,
 }: {
@@ -237,16 +244,6 @@ export function PdfPageList({
   const viewerRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   useFillHeight(viewerRef);
-  // The viewer's own width, strip and pages together: whether the strip of pages has room.
-  const [viewerWidth, setViewerWidth] = useState(0);
-  useLayoutEffect(() => {
-    const viewer = viewerRef.current;
-    if (!viewer) return;
-    const observer = new ResizeObserver(() => setViewerWidth(viewer.clientWidth));
-    observer.observe(viewer);
-    return () => observer.disconnect();
-  }, []);
-
   // What the scroll shows: where it is, and how much room the pages have.
   const [view, setView] = useState({ top: 0, height: 0, width: 0, end: false });
   useLayoutEffect(() => {
@@ -273,10 +270,12 @@ export function PdfPageList({
     return () => observer.disconnect();
   }, []);
 
-  const fit = fitScale(pages, view.width - 2 * PAGE_GAP);
+  // In the reading view the page opens at its full width, 32 px from each side, 16 px apart.
+  const spacing = reading ? READING_SPACING : PANE_SPACING;
+  const fit = fitScale(pages, view.width - 2 * spacing.side, reading ? Infinity : FIT_WIDEST);
   const scale = scaleOf(zoom, fit);
   useEffect(() => onScale(scale), [scale, onScale]);
-  const layout = useMemo(() => pageLayout(pages, scale), [pages, scale]);
+  const layout = useMemo(() => pageLayout(pages, scale, spacing), [pages, scale, spacing]);
   // The pages are drawn again at a new width or zoom once it has held a moment; the first width
   // measured is drawn at once.
   const [drawn, setDrawn] = useState({ layout, measured: view.width > 0 });
@@ -401,6 +400,7 @@ export function PdfPageList({
   // to count for it can't scroll up any further.
   const seen = view.end ? shown - 1 : pageAt(layout, view.top, view.height);
   const current = asked ?? seen;
+  useEffect(() => onPage?.(current), [current, onPage]);
   const near =
     view.height > 0 && drawn.measured ? pagesNear(drawn.layout, view.top, view.height) : null;
   // The pixels of every drawn page together stay within one budget; the page being read keeps
@@ -581,8 +581,23 @@ export function PdfPageList({
           <PdfFind file={file} pages={shown} control={find} scrollerRef={scrollerRef} onGo={go} />
         )}
         <div className="pdf-body">
-          {stripShown(wholeWindow, viewerWidth) && (
-            <PdfStrip file={file} sizes={pages} current={current} onGo={go} />
+          {reading?.stripOpen && (
+            <PdfStrip
+              file={file}
+              sizes={pages}
+              current={current}
+              onGo={go}
+              head={
+                <PageWhere
+                  current={current}
+                  shown={shown}
+                  total={total}
+                  onGo={go}
+                  prefix="Page"
+                  count={false}
+                />
+              }
+            />
           )}
           <div
             className="pdf-scroll"
@@ -593,7 +608,15 @@ export function PdfPageList({
             onKeyDown={onKeyDown}
             data-testid="pdf-scroll"
           >
-            <ol className="pdf-pages" style={{ minWidth: layout.width }}>
+            <ol
+              className="pdf-pages"
+              style={{
+                minWidth: layout.width,
+                ...(reading
+                  ? { gap: spacing.gap, padding: `${spacing.gap}px ${spacing.side}px` }
+                  : {}),
+              }}
+            >
               {pages.map((_, index) => (
                 <PdfPage
                   key={index}
@@ -614,7 +637,23 @@ export function PdfPageList({
         </div>
         {/* The page you are on never covers a page: in the head when it has room, else in a bar
             here under the pages, with the zoom beside it, where both act (never folded into More). */}
-        {where === "head" && slot ? (
+        {reading ? (
+          slot &&
+          createPortal(
+            <button
+              type="button"
+              className="reading-count"
+              aria-expanded={reading.stripOpen}
+              aria-label={`Page ${current + 1} of ${shown}`}
+              title="Pages"
+              onClick={reading.onCount}
+              data-testid="reading-count"
+            >
+              <b>{current + 1}</b> / {shown}
+            </button>,
+            slot,
+          )
+        ) : where === "head" && slot ? (
           createPortal(<PageWhere current={current} shown={shown} total={total} onGo={go} />, slot)
         ) : (
           <div className="pdf-where-row" data-testid="pdf-where-row">
@@ -653,15 +692,15 @@ const atEnd = (scroller: HTMLElement): boolean =>
 /** The page at the top of the view and how far into it, as a share of it with its gap. */
 function pageShare(layout: Layout, scrollTop: number): Top {
   const at = pageAt(layout, scrollTop, 0);
-  const from = (layout.tops[at] ?? PAGE_GAP) - PAGE_GAP;
-  const span = (layout.heights[at] ?? 1) + PAGE_GAP;
+  const from = (layout.tops[at] ?? layout.gap) - layout.gap;
+  const span = (layout.heights[at] ?? 1) + layout.gap;
   return { at, within: Math.min(1, Math.max(0, (scrollTop - from) / span)) };
 }
 
 /** Where the view scrolls to show `page` at its top again. */
 function topOf(layout: Layout, page: Top): number {
-  const from = (layout.tops[page.at] ?? PAGE_GAP) - PAGE_GAP;
-  return Math.max(0, from + page.within * ((layout.heights[page.at] ?? 0) + PAGE_GAP));
+  const from = (layout.tops[page.at] ?? layout.gap) - layout.gap;
+  return Math.max(0, from + page.within * ((layout.heights[page.at] ?? 0) + layout.gap));
 }
 
 /**
@@ -677,7 +716,13 @@ export function PageWhere({
   onGo,
   label = "Go to page",
   noun = "page",
+  prefix = null,
+  count = true,
 }: {
+  /** A word before the field ("Page", in the reading view's strip). */
+  prefix?: string | null;
+  /** "of 12" after it; the strip's field says none. */
+  count?: boolean;
   current: number;
   shown: number;
   /**
@@ -703,12 +748,13 @@ export function PageWhere({
   };
   return (
     <span className="pdf-where">
+      {prefix && <span className="pdf-where-prefix">{prefix}</span>}
       <input
         className="pdf-page-input"
         type="text"
         inputMode="numeric"
         aria-label={label}
-        aria-describedby={countId}
+        aria-describedby={count ? countId : undefined}
         value={draft ?? String(current + 1)}
         size={Math.max(1, String(shown).length)}
         onFocus={(event) => event.currentTarget.select()}
@@ -730,9 +776,11 @@ export function PageWhere({
         }}
         data-testid="pdf-page-input"
       />
-      <span className="pdf-of" id={countId}>
-        of {shown}
-      </span>
+      {count && (
+        <span className="pdf-of" id={countId}>
+          of {shown}
+        </span>
+      )}
       <span className="pdf-where-note" role="status" data-testid="pdf-where-note">
         {note}
       </span>

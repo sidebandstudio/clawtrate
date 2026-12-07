@@ -1651,3 +1651,185 @@
   background: var(--bg-raised);
   font-size: var(--text-sm);
 }
+
+/* The reading view (a handed-over file in the whole window): the file alone, with one bar. The
+   pane's own chrome is put away (`.work-chrome`), and nothing of the bar is text to select. */
+.work-chrome {
+  display: contents;
+}
+
+.work-chrome[hidden] {
+  display: none;
+}
+
+.shell[data-wide="true"] .work-panel {
+  background: var(--bg);
+}
+
+.shell[data-wide="true"] .work-sections {
+  padding: 0;
+}
+
+/* One bar, the chat's 56 px band: the title pill in the middle of the display, the tools right. */
+.reading-bar {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 56px;
+  padding: 0 16px;
+  user-select: none;
+}
+
+.reading-pill {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+  max-width: calc(100% - 2 * 340px);
+}
+
+.reading-pill .title-pill {
+  cursor: pointer;
+}
+
+.reading-tools {
+  position: absolute;
+  top: 0;
+  right: 16px;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.reading-divider {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 6px;
+  background: var(--border-strong);
+}
+
+.reading-zoom {
+  display: contents;
+}
+
+.reading-count {
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  font: inherit;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.reading-count b {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.reading-count:hover,
+.reading-count[aria-expanded="true"] {
+  background: var(--bg-raised);
+}
+
+/* The page at its full width on the app's background; focus shows on the control that has it,
+   never as an outline round the whole viewer. */
+.shell[data-wide="true"] .pdf-scroll {
+  background: var(--bg);
+}
+
+.shell[data-wide="true"] .pdf-pages {
+  max-width: none;
+}
+
+.shell[data-wide="true"] .artifact-reader .reader-body:focus-visible,
+.shell[data-wide="true"] .pdf-scroll:focus-visible {
+  outline: none;
+}
+
+/* The strip's page field, at its top: "Page 3". */
+.pdf-strip .pdf-where {
+  justify-content: center;
+  margin: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+}
+
+.pdf-where-prefix {
+  margin-right: 6px;
+  color: var(--text-muted);
+}
+
+.pdf-strip {
+  user-select: none;
+}
+
+/* The chat's composer, floating at the foot of the view, at most 720 px wide, with its shadow. */
+.reading-composer {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  z-index: 13;
+  width: min(720px, calc(100% - 32px));
+  transform: translateX(-50%);
+}
+
+.reading-composer .composer {
+  padding: 0;
+}
+
+.reading-composer .composer-inner {
+  max-width: none;
+}
+
+.reading-composer .composer-box {
+  box-shadow:
+    inset 0 0 0 1px var(--border-strong),
+    var(--shadow-pop);
+}
+
+.reading-composer .chip,
+.reading-composer .composer-shelf {
+  user-select: none;
+}
+
+.page-chip {
+  flex: none;
+  align-self: center;
+}
+
+/* A narrow window: the pill from the left edge, taking what room is left; the bar keeps the page
+   count, Find, Download and Close, and zoom is by pinch and ⌘+ / ⌘−. */
+@container app (max-width: 687px) {
+  .reading-bar {
+    justify-content: flex-start;
+    gap: 8px;
+  }
+
+  .reading-pill {
+    flex: 1;
+    justify-content: flex-start;
+    max-width: none;
+  }
+
+  .reading-tools {
+    position: static;
+    flex: none;
+  }
+
+  .reading-zoom,
+  .reading-divider {
+    display: none;
+  }
+
+  /* The file's title stays in the pill, cut at its end, where the chat's pill drops the task. */
+  .reading-pill .title-pill-task {
+    display: block;
+  }
+}

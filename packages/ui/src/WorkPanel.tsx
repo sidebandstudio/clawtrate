@@ -271,74 +271,77 @@ export function WorkPanel({
       aria-modal={drawer ? true : undefined}
     >
       {edge}
-      <button
-        type="button"
-        className="icon-button work-close"
-        ref={closeRef}
-        onClick={onClose}
-        aria-label="Close work panel"
-        title="Close (Esc)"
-      >
-        <CloseIcon />
-      </button>
-      {bot && (
-        <div className="work-hero" ref={heroRef}>
-          {canEditPicture ? (
-            <button
-              type="button"
-              className="work-picture"
-              aria-label={`Change ${bot.name}'s picture`}
-              title="Change picture"
-              onClick={() =>
-                setPictureSession({
-                  token: ++tokens.current,
-                  botId: bot.id,
-                  gateway: gatewayKey,
-                  connectedAt,
-                })
-              }
-            >
+      {/* The reading view is the file alone: the pane's own chrome is put away while it shows. */}
+      <div className="work-chrome" hidden={wide} data-testid="work-chrome">
+        <button
+          type="button"
+          className="icon-button work-close"
+          ref={closeRef}
+          onClick={onClose}
+          aria-label="Close work panel"
+          title="Close (Esc)"
+        >
+          <CloseIcon />
+        </button>
+        {bot && (
+          <div className="work-hero" ref={heroRef}>
+            {canEditPicture ? (
+              <button
+                type="button"
+                className="work-picture"
+                aria-label={`Change ${bot.name}'s picture`}
+                title="Change picture"
+                onClick={() =>
+                  setPictureSession({
+                    token: ++tokens.current,
+                    botId: bot.id,
+                    gateway: gatewayKey,
+                    connectedAt,
+                  })
+                }
+              >
+                <Avatar bot={bot} />
+              </button>
+            ) : (
               <Avatar bot={bot} />
-            </button>
-          ) : (
-            <Avatar bot={bot} />
-          )}
-          {editing && (
-            <EditPicture
-              key={pictureSession.token}
+            )}
+            {editing && (
+              <EditPicture
+                key={pictureSession.token}
+                bot={bot}
+                stamp={gatewayStamp(connection)}
+                canSave={canEditPicture}
+                onClose={() => {
+                  const token = pictureSession.token;
+                  setPictureSession((open) => (open?.token === token ? null : open));
+                }}
+                onSaved={() => {
+                  if (current.current === pictureSession.token) announce("Picture saved");
+                }}
+              />
+            )}
+            <HeroText
               bot={bot}
-              stamp={gatewayStamp(connection)}
-              canSave={canEditPicture}
-              onClose={() => {
-                const token = pictureSession.token;
-                setPictureSession((open) => (open?.token === token ? null : open));
-              }}
-              onSaved={() => {
-                if (current.current === pictureSession.token) announce("Picture saved");
-              }}
+              canEdit={canEditHero}
+              explain={online && botsShown !== null && !canEditHero}
+              editing={heroEditing ? heroEdit.field : null}
+              seen={heroEditing ? heroEdit.seen : null}
+              onOpen={openHeroEdit}
+              onSave={(text) => (heroEditing ? saveHero(heroEdit, text) : Promise.resolve())}
+              onDone={endHeroEdit}
             />
-          )}
-          <HeroText
-            bot={bot}
-            canEdit={canEditHero}
-            explain={online && botsShown !== null && !canEditHero}
-            editing={heroEditing ? heroEdit.field : null}
-            seen={heroEditing ? heroEdit.seen : null}
-            onOpen={openHeroEdit}
-            onSave={(text) => (heroEditing ? saveHero(heroEdit, text) : Promise.resolve())}
-            onDone={endHeroEdit}
-          />
-        </div>
-      )}
-      <TabBar
-        tabs={WORK_TABS.map((each) =>
-          each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
+          </div>
         )}
-        selected={tab}
-        onSelect={onTab}
-        idPrefix="work-tab"
-        label="Work"
-      />
+        <TabBar
+          tabs={WORK_TABS.map((each) =>
+            each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
+          )}
+          selected={tab}
+          onSelect={onTab}
+          idPrefix="work-tab"
+          label="Work"
+        />
+      </div>
       <div className="work-sections">
         <div
           role="tabpanel"

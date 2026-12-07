@@ -44,7 +44,9 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { AccessBar } from "./AccessBar.tsx";
+import { useReadingAsk } from "./work/reading-ask.ts";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
 import { NewBotLines } from "./bots/NewBotLine.tsx";
@@ -1278,6 +1280,8 @@ export function Conversation({
   // The computer button: once the task used the browser tool; its dot while a call runs (F-139).
   const computerUse = browserUse(transcript);
   const sectionRef = useRef<HTMLElement>(null);
+  // A file of this task in the reading view: its composer floats over the view (rule 6).
+  const readingSlot = useReadingAsk(connection.gatewayId, task?.key ?? "")?.slot ?? null;
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   // Each notice belongs to the task it was raised in, and shows only there.
   const [notices, setNotices] = useState<Array<Notice & { task: string }>>([]);
@@ -1701,45 +1705,92 @@ export function Conversation({
         <JobLine bot={bot} connection={connection} readOnly={info.readOnly} />
       )}
       {task?.isMain === true && !firstRun && bot && <NewBotLines bot={bot} />}
-      {task && !firstRun && bot && interactive && (
-        <Composer
-          key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
-          bot={bot}
-          gateway={connection.gatewayUrl}
-          gatewayId={connection.gatewayId}
-          taskKey={task.key}
-          transcript={transcript}
-          connected={online}
-          limits={connection.sendLimits}
-          notices={[
-            ...stopNotices.map((notice) => ({
-              ...notice,
-              retry: () => {
-                const run = transcript?.runs.find((each) => notice.id.startsWith(`${each.id}:`));
-                if (run && task) void send({ type: "stopRun", key: task.key, runId: run.id });
-              },
-            })),
-            ...notices.filter((notice) => notice.task === task.key),
-          ]}
-          needsYou={needsYouOf(bot, transcript, { canApprove, canAnswer })}
-          onReview={review}
-          onNotice={addNotice}
-          onDismissNotice={(id) => {
-            setNotices((current) => current.filter((notice) => notice.id !== id));
-            setDismissedStops((current) => new Set(current).add(id));
-          }}
-          onClearNotices={() => {
-            setNotices((current) => current.filter((notice) => notice.task !== task.key));
-            setDismissedStops((current) => {
-              const next = new Set(current);
-              for (const notice of stopNotices) next.add(notice.id);
-              return next;
-            });
-          }}
-          onAnnounce={onAnnounce}
-          focusRef={fieldRef}
-        />
-      )}
+      {task &&
+        !firstRun &&
+        bot &&
+        interactive &&
+        (readingSlot ? (
+          createPortal(
+            <Composer
+              key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
+              bot={bot}
+              gateway={connection.gatewayUrl}
+              gatewayId={connection.gatewayId}
+              taskKey={task.key}
+              transcript={transcript}
+              connected={online}
+              limits={connection.sendLimits}
+              notices={[
+                ...stopNotices.map((notice) => ({
+                  ...notice,
+                  retry: () => {
+                    const run = transcript?.runs.find((each) =>
+                      notice.id.startsWith(`${each.id}:`),
+                    );
+                    if (run && task) void send({ type: "stopRun", key: task.key, runId: run.id });
+                  },
+                })),
+                ...notices.filter((notice) => notice.task === task.key),
+              ]}
+              needsYou={needsYouOf(bot, transcript, { canApprove, canAnswer })}
+              onReview={review}
+              onNotice={addNotice}
+              onDismissNotice={(id) => {
+                setNotices((current) => current.filter((notice) => notice.id !== id));
+                setDismissedStops((current) => new Set(current).add(id));
+              }}
+              onClearNotices={() => {
+                setNotices((current) => current.filter((notice) => notice.task !== task.key));
+                setDismissedStops((current) => {
+                  const next = new Set(current);
+                  for (const notice of stopNotices) next.add(notice.id);
+                  return next;
+                });
+              }}
+              onAnnounce={onAnnounce}
+              focusRef={fieldRef}
+            />,
+            readingSlot,
+          )
+        ) : (
+          <Composer
+            key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
+            bot={bot}
+            gateway={connection.gatewayUrl}
+            gatewayId={connection.gatewayId}
+            taskKey={task.key}
+            transcript={transcript}
+            connected={online}
+            limits={connection.sendLimits}
+            notices={[
+              ...stopNotices.map((notice) => ({
+                ...notice,
+                retry: () => {
+                  const run = transcript?.runs.find((each) => notice.id.startsWith(`${each.id}:`));
+                  if (run && task) void send({ type: "stopRun", key: task.key, runId: run.id });
+                },
+              })),
+              ...notices.filter((notice) => notice.task === task.key),
+            ]}
+            needsYou={needsYouOf(bot, transcript, { canApprove, canAnswer })}
+            onReview={review}
+            onNotice={addNotice}
+            onDismissNotice={(id) => {
+              setNotices((current) => current.filter((notice) => notice.id !== id));
+              setDismissedStops((current) => new Set(current).add(id));
+            }}
+            onClearNotices={() => {
+              setNotices((current) => current.filter((notice) => notice.task !== task.key));
+              setDismissedStops((current) => {
+                const next = new Set(current);
+                for (const notice of stopNotices) next.add(notice.id);
+                return next;
+              });
+            }}
+            onAnnounce={onAnnounce}
+            focusRef={fieldRef}
+          />
+        ))}
       {task && !firstRun && bot && !interactive && (
         <AccessBar bot={bot.name} connection={connection} info={info} />
       )}
