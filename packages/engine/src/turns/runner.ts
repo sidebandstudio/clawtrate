@@ -30,6 +30,8 @@ export interface BotSetup {
   readonly effort?: string;
   readonly permissions?: PermissionMode;
   readonly instructions: string;
+  /** Values no event may show. */
+  readonly secrets?: readonly string[];
 }
 
 /** The time and the timers the runner uses; tests pass one they move by hand. */
@@ -61,6 +63,7 @@ const FAILURE_KINDS: Record<TurnFailure["kind"], FailureKind> = {
   usage_limit: "usage-limit",
   not_signed_in: "not-signed-in",
   process_ended: "process-ended",
+  no_answer: "other",
   other: "other",
 };
 
@@ -194,7 +197,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (id === undefined || id === held.sessionId) return;
     held.sessionId = id;
     commitAs(`session:${taskId}:${id}`, "turn.session", { taskId, agentSessionId: id });
-    if (event.resumedSessionMissing) {
+    if (event.conversationGone) {
       commitAs(`fresh:${taskId}:${id}`, "turn.line", { taskId, text: FRESH_CONVERSATION_LINE });
     }
   };
@@ -248,6 +251,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.model === undefined ? {} : { model: bot.model }),
       ...(bot.effort === undefined ? {} : { effort: bot.effort }),
       ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
+      ...(bot.secrets === undefined ? {} : { secrets: bot.secrets }),
     });
     const held: Held = { session, key, sessionId: task.agentSessionId };
     sessions.set(task.id, held);

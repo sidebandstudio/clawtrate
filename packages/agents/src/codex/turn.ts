@@ -1,0 +1,45 @@
+// What the session knows about its running turn.
+
+import type { TurnError } from "./protocol/v2/TurnError.ts";
+
+export interface Turn {
+  /** Ours, from the turn's input. */
+  readonly id: string;
+  codexId: string | null;
+  /** Codex has said `turn/started`; a stop sent before that can be ignored. */
+  started: boolean;
+  stopWanted: boolean;
+  /** Each streaming message's text so far, by Codex's item id. */
+  readonly messages: Map<string, string>;
+  /** The last error Codex said it will not retry. */
+  lastError: TurnError | null;
+  /** Codex's id for the turn, once known; fails when the turn ends first. */
+  readonly known: Promise<string>;
+  learn(codexId: string): void;
+  forget(): void;
+}
+
+export function newTurn(id: string): Turn {
+  let learn = (_codexId: string) => {};
+  let forget = () => {};
+  const known = new Promise<string>((resolve, reject) => {
+    learn = resolve;
+    forget = () => reject(new Error("the turn has ended"));
+  });
+  known.catch(() => {});
+  const turn: Turn = {
+    id,
+    codexId: null,
+    started: false,
+    stopWanted: false,
+    messages: new Map(),
+    lastError: null,
+    known,
+    learn(codexId) {
+      turn.codexId ??= codexId;
+      learn(turn.codexId);
+    },
+    forget,
+  };
+  return turn;
+}

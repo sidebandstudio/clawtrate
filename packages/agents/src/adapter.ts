@@ -31,6 +31,8 @@ export interface OpenSessionInput {
   readonly model?: string;
   readonly effort?: string;
   readonly permissionMode?: PermissionMode;
+  /** Values no event may show, as the caller names them; a tool server's token is always one. */
+  readonly secrets?: readonly string[];
 }
 
 export interface AgentAdapter {
@@ -72,8 +74,8 @@ export interface SessionEvent {
   readonly agentSessionId?: string;
   /** Only when the agent's protocol reports which startup step it is on; never guessed. */
   readonly startupPhase?: string;
-  /** The conversation to resume no longer exists; a new one was started in its place. */
-  readonly resumedSessionMissing?: true;
+  /** The conversation asked to resume no longer exists, so a new one was started in its place. */
+  readonly conversationGone?: true;
 }
 
 export interface TurnStartedEvent {
@@ -126,7 +128,9 @@ export interface RequestEvent {
 export type TurnFailure =
   /** `resetsAt` is an ISO 8601 time, when the agent gives one. */
   | { readonly kind: "usage_limit"; readonly resetsAt?: string; readonly message?: string }
-  | { readonly kind: "not_signed_in" | "process_ended" | "other"; readonly message?: string };
+  | { readonly kind: "not_signed_in" | "process_ended" | "other"; readonly message?: string }
+  /** The agent did not answer this step of the protocol in time. */
+  | { readonly kind: "no_answer"; readonly step: string; readonly message?: string };
 
 export type TurnEndedEvent =
   | {

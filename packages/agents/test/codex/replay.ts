@@ -1,0 +1,206 @@
+// Plays the Codex recordings against the Codex adapter.
+
+import {
+  CodexAdapter,
+  playRecording,
+  type AgentEvent,
+  type AgentSession,
+  type Clock,
+  type OpenSessionInput,
+  type Recording,
+  type RecordingEntry,
+  type ReplayOptions,
+} from "../../src/index.ts";
+import type { CodexLaunch } from "../../src/codex/launch.ts";
+import { loadRecording } from "../recordings.ts";
+
+/** What the recording's client asked that this one rightly does not. */
+const NOT_OURS = new Set(["config/read", "thread/name/set"]);
+
+/**
+ * The recording as this client takes part in it. The recorded client read Codex's configuration
+ * before each conversation and turn (`config/read`, to find the person's own tool servers) and
+ * named its conversations (`thread/name/set`); this one does neither. Those exchanges, their
+ * answers and the rename notice are left out, and the requests that remain are numbered as this
+ * client numbers them, from 1 again in each new process. Nothing else in the recording changes.
+ */
+export function forOurClient(recording: Recording): Recording {
+  const dropped = new Set<unknown>();
+  const renumbered = new Map<unknown, number>();
+  let next = 1;
+  const entries: RecordingEntry[] = [];
+  for (const entry of recording.entries) {
+    if (entry.type === "runtime_exit") {
+      [dropped, renumbered].forEach((ids) => ids.clear());
+      next = 1;
+      entries.push(entry);
+      continue;
+    }
+    const frame = entry.frame as { id?: unknown; method?: unknown };
+    if (entry.type === "expect_outbound" && typeof frame.method === "string" && "id" in frame) {
+      if (NOT_OURS.has(frame.method)) dropped.add(frame.id);
+      else {
+        renumbered.set(frame.id, next);
+        entries.push({ ...entry, frame: { ...frame, id: next++ } });
+      }
+      continue;
+    }
+    if (entry.type === "emit_inbound" && frame.method === undefined && "id" in frame) {
+      const id = renumbered.get(frame.id);
+      if (!dropped.has(frame.id)) {
+        entries.push(id === undefined ? entry : { ...entry, frame: { ...frame, id } });
+      }
+      continue;
+    }
+    if (entry.type === "emit_inbound" && frame.method === "thread/name/updated") continue;
+    entries.push(entry);
+  }
+  return { ...recording, entries };
+}
+
+/**
+ * Applied to the recorded and the sent frame alike before they are compared. Only these fields
+ * are dropped, and the test "builds the fields the comparison leaves out" checks each one as this
+ * client sends it:
+ * - `initialize`: `clientInfo.version` (this app's version); `capabilities.extensions` (the recorded
+ *   client showed MCP app pages, which this one does not); `capabilities.requestAttestation`
+ *   (required by the protocol at rust-v0.171.0, absent from the 0.156.1 recordings).
+ * - `turn/start`: `collaborationMode` when it is Codex's default mode, which is what Codex uses
+ *   when none is sent (the field is not in the protocol at rust-v0.171.0). Plan mode is never
+ *   dropped here.
+ * - `turn/steer`: `clientUserMessageId` (an id the recorded client made for its own messages).
+ * - Text input: `text_elements` (required at rust-v0.171.0, absent from the 0.156.1 recordings).
+ * - `thread/start` and `thread/resume`: `developerInstructions` (the recordings had none; the
+ *   tests check what is sent separately).
+ */
+export function normalize(frame: unknown): unknown {
+  const copy = structuredClone(frame) as { method?: string; params?: Record<string, unknown> };
+  const params = copy.params as Record<string, Record<string, unknown>> | undefined;
+  if (!params) return copy;
+  if (copy.method === "initialize") {
+    delete params.clientInfo!.version;
+    delete params.capabilities!.extensions;
+    delete params.capabilities!.requestAttestation;
+  }
+  if (copy.method === "turn/start" && params.collaborationMode?.mode === "default") {
+    delete params.collaborationMode;
+  }
+  if (copy.method === "turn/steer") delete params.clientUserMessageId;
+  if (copy.method === "thread/start" || copy.method === "thread/resume") {
+    delete params.developerInstructions;
+  }
+  const input = params.input as unknown as Record<string, unknown>[] | undefined;
+  for (const item of input ?? []) delete item.text_elements;
+  return copy;
+}
+
+/** The events a session gave, and a way to wait for one. */
+export class Events {
+  readonly list: AgentEvent[] = [];
+  readonly #waiting: { match(event: AgentEvent): boolean; found(event: AgentEvent): void }[] = [];
+
+  record(session: AgentSession): AgentSession {
+    session.subscribe((event) => {
+      this.list.push(event);
+      for (const waiter of [...this.#waiting]) {
+        if (!waiter.match(event)) continue;
+        this.#waiting.splice(this.#waiting.indexOf(waiter), 1);
+        waiter.found(event);
+      }
+    });
+    return session;
+  }
+
+  until(match: (event: AgentEvent) => boolean): Promise<AgentEvent> {
+    const seen = this.list.find(match);
+    if (seen) return Promise.resolve(seen);
+    return new Promise((found) => this.#waiting.push({ match, found }));
+  }
+
+  of<Type extends AgentEvent["type"]>(type: Type): Extract<AgentEvent, { type: Type }>[] {
+    return this.list.filter((event) => event.type === type) as Extract<
+      AgentEvent,
+      { type: Type }
+    >[];
+  }
+}
+
+export const ended = (event: AgentEvent) => event.type === "turn_ended";
+export const closed = (event: AgentEvent) => event.type === "session" && event.status === "closed";
+
+/** A recording played against the adapter, with what the adapter sent and how it started Codex. */
+/** A clock whose waits end only when the test says so: no deadline passes unless a test lets it. */
+export function heldClock() {
+  const waiting: (() => void)[] = [];
+  const clock: Clock = { sleep: () => new Promise<void>((wake) => waiting.push(wake)) };
+  return { clock, passAll: () => waiting.splice(0).forEach((wake) => wake()) };
+}
+
+export function playCodex(
+  name: string,
+  options: Omit<ReplayOptions, "clock"> = {},
+  clock: Clock = heldClock().clock,
+) {
+  const recording = forOurClient(loadRecording(`${name}/codex_transcript.ndjson`));
+  const player = playRecording(recording, { normalize, ...options });
+  const sent: { method?: string; params?: Record<string, unknown> }[] = [];
+  const launches: CodexLaunch[] = [];
+  let stops = 0;
+  const adapter = new CodexAdapter({
+    version: "1.2.3",
+    clock,
+    start(launch) {
+      launches.push(launch);
+      const transport = {
+        ...player.transport,
+        send(frame: unknown) {
+          sent.push(frame as (typeof sent)[number]);
+          player.transport.send(frame);
+        },
+      };
+      return { transport, stop: () => void stops++ };
+    },
+  });
+  const events = new Events();
+  const open = async (input: Partial<OpenSessionInput> = {}) =>
+    events.record(
+      await adapter.openSession({
+        cwd: "<workspace>",
+        instructions: "",
+        env: {},
+        model: String(recording.metadata?.model),
+        ...input,
+      }),
+    );
+  return { recording, player, sent, launches, stops: () => stops, events, open };
+}
+
+/** The text of the recording's turn/start (or turn/steer) at that position, as the person typed it. */
+export function recordedText(recording: Recording, method: string, occurrence = 1): string {
+  const frames = recording.entries
+    .filter((entry) => entry.type === "expect_outbound")
+    .map((entry) => entry.frame as { method?: string; params?: { input?: { text: string }[] } })
+    .filter((frame) => frame.method === method);
+  return frames[occurrence - 1]!.params!.input![0]!.text;
+}
+
+/** Every message, work item and request of a turn is closed by the time that turn ends. */
+export function openAtTurnEnd(events: readonly AgentEvent[]): string[] {
+  const last = new Map<string, AgentEvent>();
+  const open: string[] = [];
+  for (const event of events) {
+    if (event.type === "message" || event.type === "work_item" || event.type === "request") {
+      last.set(`${event.turnId} ${event.type} ${event.id}`, event);
+    }
+    if (event.type !== "turn_ended") continue;
+    for (const [key, item] of last) {
+      if (!key.startsWith(`${event.turnId} `)) continue;
+      const stillOpen =
+        (item.type === "message" && item.streaming) ||
+        (item.type === "work_item" && item.status === "running") ||
+        (item.type === "request" && item.status === "open");
+      if (stillOpen) open.push(key);
+    }
+  }
+  return open;
+}
