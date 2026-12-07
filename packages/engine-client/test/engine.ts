@@ -16,6 +16,7 @@ import {
   createEngineSession,
   type EngineClient,
   type EngineClock,
+  type EngineSocket,
 } from "../src/index.ts";
 
 export const SECRET = "owner-secret-8d2e-41a7-b9c3-0f6e-5a1d";
@@ -66,6 +67,38 @@ export interface Peer {
   apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
 }
 
+type Handler = ((event: unknown) => void) | null;
+
+/**
+ * The socket as the client sees it, each event it receives handed over on a turn of the event
+ * loop of its own: nothing may count on two frames arriving together.
+ */
+function apart(socket: WebSocket): EngineSocket {
+  const handlers: Record<"onopen" | "onmessage" | "onclose" | "onerror", Handler> = {
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+  };
+  for (const name of Object.keys(handlers) as (keyof typeof handlers)[]) {
+    socket[name] = ((event: unknown) => setImmediate(() => handlers[name]?.(event))) as never;
+  }
+  const shown = {
+    get readyState() {
+      return socket.readyState;
+    },
+    send: (data: string) => socket.send(data),
+    close: (code?: number) => socket.close(code),
+  };
+  for (const name of Object.keys(handlers) as (keyof typeof handlers)[]) {
+    Object.defineProperty(shown, name, {
+      get: () => handlers[name],
+      set: (handler: Handler) => (handlers[name] = handler),
+    });
+  }
+  return shown as unknown as EngineSocket;
+}
+
 /** A client connected to `address` with a session of its own; `rewrite` changes what it sends. */
 export async function peer(
   address: string,
@@ -93,7 +126,7 @@ export async function peer(
           socket.terminate();
         }
       }) as typeof socket.send;
-      return socket;
+      return apart(socket);
     },
   });
   onTestFinished(() => client.stop());

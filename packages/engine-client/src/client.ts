@@ -23,6 +23,7 @@ import { applyEvents, applyLive, fromSnapshot, type TaskRecord } from "./fold/re
 import { foldShell } from "./fold/shell.ts";
 import { loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
+import { OutcomeUnknownError } from "./errors.ts";
 import { createRequests, type Committed } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
 
@@ -61,6 +62,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const follows = new Map<string, number>();
   const records = new Map<string, TaskRecord>();
   let bots: readonly ShellBot[] = [];
+  /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
+  let shellSequence = 0;
+  const reaching = new Set<{ sequence: number; done(): void; fail(error: Error): void }>();
   let address: string | null = null;
   let socket: EngineSocket | null = null;
   let ready = false;
@@ -110,12 +114,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       case "refused":
         address = null;
         connection({ status: "error", error: refusal(frame.reason), retryAt: null });
-        return requests.fail();
+        return failAll();
       case "result":
       case "answer":
         return requests.settle(frame);
       case "shell": {
         bots = frame.bots;
+        shellSequence = frame.sequence;
+        for (const wait of reaching) {
+          if (wait.sequence > frame.sequence) continue;
+          reaching.delete(wait);
+          wait.done();
+        }
         const { gatewayId, target, connectedAt } = store.get().connection;
         return update((state) => foldShell(state, frame, { gatewayId, target, connectedAt }));
       }
@@ -173,8 +183,24 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     socket = null;
     ready = false;
     closing?.close();
-    requests.fail();
+    failAll();
   };
+
+  /** The connection ended for good: what waits on an answer, or on the shell, will never know. */
+  const failAll = () => {
+    requests.fail();
+    for (const wait of reaching) wait.fail(new OutcomeUnknownError());
+    reaching.clear();
+  };
+
+  /** A command's answer once the shell shows what it did: a stream's frame comes on its own. */
+  const reached = (committed: Committed): Promise<Committed> =>
+    committed.sequence <= shellSequence
+      ? Promise.resolve(committed)
+      : new Promise((resolve, reject) => {
+          const done = () => resolve(committed);
+          reaching.add({ sequence: committed.sequence, done, fail: reject });
+        });
 
   /** The socket a request goes out on now, or null when there is no engine to send it to. */
   const sender = () =>
@@ -203,6 +229,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (fresh) {
         records.clear();
         bots = [];
+        shellSequence = 0;
       }
       address = url;
       attempt = 0;
@@ -235,6 +262,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       address = null;
       records.clear();
       bots = [];
+      shellSequence = 0;
       const { target } = store.get().connection;
       update(() => ({
         ...initialState,
@@ -247,7 +275,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       address = null;
     },
     command: (kind, payload) =>
-      requests.add("command", kind, payload, sender()) as Promise<Committed>,
+      (requests.add("command", kind, payload, sender()) as Promise<Committed>).then(reached),
     read: (kind, payload) => requests.add("read", kind, payload, sender()),
     call: (kind, payload) => requests.add("call", kind, payload, sender()),
     follow(taskId) {

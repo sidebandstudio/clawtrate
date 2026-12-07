@@ -36,9 +36,11 @@ describe("chat on the engine", () => {
     // Before it was stored whole, the reply was text being written, not an item.
     const writing = seen.find((state) => state.transcripts[key]?.live?.text === "Hello");
     expect(writing?.transcripts[key]?.items.map((item) => item.role)).toEqual(["user"]);
-    expect(
-      me.client.state.tasksByBot[botId]?.map((task) => [task.key, task.title, task.status]),
-    ).toEqual([[key, "Garden", "done"]]);
+    // The list hears of the end on its own stream, maybe after the task's.
+    const listed = await until(me.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.status === "done"),
+    );
+    expect([listed.key, listed.title]).toEqual([key, "Garden"]);
   });
 
   it("answers a question and an approval from their cards, and a stopped turn shows stopped", async () => {
@@ -124,7 +126,7 @@ describe("chat on the engine", () => {
     const first = (await me.apply({ type: "createTask", botId, text: "One", label: null })).key;
     const second = (await me.apply({ type: "createTask", botId, text: "Two", label: null })).key;
     await until(me.client, (state) =>
-      [first, second].every((key) => reply(state.transcripts[key], "Done.").length === 1),
+      [first, second].every((key) => state.transcripts[key]?.runs[0]?.state === "completed"),
     );
 
     const before = me.client.state;
@@ -135,7 +137,7 @@ describe("chat on the engine", () => {
       mode: "auto",
       attachmentIds: [],
     });
-    await until(me.client, (state) => reply(state.transcripts[first], "Again.").length === 1);
+    await until(me.client, (state) => state.transcripts[first]?.runs[1]?.state === "completed");
     const after = me.client.state;
     expect(after.transcripts[first]).not.toBe(before.transcripts[first]);
     expect(after.bots).toBe(before.bots);
