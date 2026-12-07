@@ -39,8 +39,15 @@ export function KeyboardPadding({ style, onLayout, ...props }: ViewProps) {
       Animated.timing(bottom, {
         toValue: next,
         duration: event.duration,
-        // iOS's keyboard curve, fitted to the keyboard's motion over its event's duration on iOS 27.
-        easing: event.easing === "keyboard" ? Easing.bezier(0.3, 0.95, 0.3, 0.95) : Easing.linear,
+        // iOS's keyboard curve over its event's duration, fitted to the keyboard's motion on iOS 27.
+        // The keyboard starts a little before its event as it rises and a little after as it falls:
+        // each curve keeps the view on the keyboard, never under it.
+        easing:
+          event.easing !== "keyboard"
+            ? Easing.linear
+            : up
+              ? Easing.bezier(0.3, 0.95, 0.3, 0.95)
+              : Easing.bezier(0.3, 0.55, 0.1, 1),
         useNativeDriver: false,
       }).start();
     };

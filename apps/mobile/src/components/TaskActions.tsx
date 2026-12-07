@@ -85,7 +85,7 @@ import {
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { sheetAnimation, useReduceMotion } from "./motion.ts";
+import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Button, Name, Txt } from "./ui.tsx";
 
@@ -808,7 +808,7 @@ function RenameSheet({
   onSave: (label: string) => string | null;
 }) {
   const { c, scheme } = useTheme();
-  const reduce = useReduceMotion(true);
+  const sheet = useSheetAnimation();
   const [value, setValue] = useState(title);
   const [error, setError] = useState<string | null>(null);
   // Sent once: a second press before the sheet has gone sends nothing more.
@@ -829,12 +829,7 @@ function RenameSheet({
     } else sent.current = true;
   };
   return (
-    <Modal
-      visible
-      animationType={sheetAnimation(reduce)}
-      presentationStyle="pageSheet"
-      onRequestClose={onCancel}
-    >
+    <Modal visible animationType={sheet} presentationStyle="pageSheet" onRequestClose={onCancel}>
       <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
         <ClockRow
           testID="rename-header"

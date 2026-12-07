@@ -1,7 +1,7 @@
 // Whether something on screen may move: iOS's Reduce Motion, and whether the app is in front.
 // Each asks iOS only while it is needed, and until iOS has answered holds still.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState } from "react-native";
 
 /**
@@ -34,9 +34,62 @@ export function useReduceMotion(animate: boolean): boolean {
   return reduce ?? true;
 }
 
+/**
+ * iOS's Reduce Motion for sheets, asked while anything listens and null until iOS has said. A sheet
+ * takes its motion as it appears, before an answer asked for then could come, so the app listens
+ * from its start (`keepSheetMotion`) and every sheet knows it at once.
+ */
+const sheetMotion = (() => {
+  let reduce: boolean | null = null;
+  let stop: (() => void) | null = null;
+  const listeners = new Set<() => void>();
+  const set = (value: boolean) => {
+    reduce = value;
+    for (const listener of listeners) listener();
+  };
+  const start = () => {
+    let live = true;
+    let changed = false;
+    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
+      changed = true;
+      set(value);
+    });
+    void AccessibilityInfo.isReduceMotionEnabled().then(
+      (value) => {
+        if (live && !changed) set(value);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+      subscription.remove();
+      reduce = null;
+    };
+  };
+  return {
+    get: () => reduce,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      stop ??= start();
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size > 0) return;
+        stop?.();
+        stop = null;
+      };
+    },
+  };
+})();
+
+/** Listen for Reduce Motion from the app's start, for its sheets; returns the end of listening. */
+export function keepSheetMotion(): () => void {
+  return sheetMotion.subscribe(() => {});
+}
+
 /** How a sheet comes and goes: under Reduce Motion, or until iOS has said, a short fade; else a slide. */
-export function sheetAnimation(reduce: boolean): "fade" | "slide" {
-  return reduce ? "fade" : "slide";
+export function useSheetAnimation(): "fade" | "slide" {
+  const reduce = useSyncExternalStore(sheetMotion.subscribe, sheetMotion.get);
+  return reduce === false ? "slide" : "fade";
 }
 
 /** Whether the app is in front. Asked only while `active`; until then, not. */

@@ -10,7 +10,7 @@ import * as Clipboard from "expo-clipboard";
 import { useState } from "react";
 import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-native";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
-import { sheetAnimation, useReduceMotion } from "../components/motion.ts";
+import { useSheetAnimation } from "../components/motion.ts";
 import { CloseIcon } from "../components/icons.tsx";
 import { Button, lineHeight, RoundButton, Txt } from "../components/ui.tsx";
 import { MESSAGE_ACTION_WORDS as W, selectedText } from "../presentation/message-actions.ts";
@@ -57,7 +57,7 @@ export function SelectText({
   onClose: () => void;
 }) {
   const { c, scheme } = useTheme();
-  const reduce = useReduceMotion(true);
+  const sheet = useSheetAnimation();
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const field = result && (
     <TextInput
@@ -79,12 +79,7 @@ export function SelectText({
     />
   );
   return (
-    <Modal
-      visible
-      animationType={sheetAnimation(reduce)}
-      presentationStyle="pageSheet"
-      onRequestClose={onClose}
-    >
+    <Modal visible animationType={sheet} presentationStyle="pageSheet" onRequestClose={onClose}>
       <ScreenFrame
         testID="select-text-frame"
         top={false}

@@ -15,7 +15,7 @@ import {
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Modal, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
-import { sheetAnimation, useReduceMotion } from "./motion.ts";
+import { useSheetAnimation } from "./motion.ts";
 import type Svg from "react-native-svg";
 import { editStamp, sameShown, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { drawBotPicture, PICTURE_FAILED } from "../presentation/new-bot.ts";
@@ -107,7 +107,7 @@ function Editor({
   const { bot, field, name, shown } = opened;
   const { client, send, redact, profilePictures } = useRuntime();
   const { c, scheme } = useTheme();
-  const reduce = useReduceMotion(true);
+  const sheet = useSheetAnimation();
   const stackTitle = stacked(useWindowDimensions().fontScale);
   const [original] = useState(() => avatarFor(bot));
   const initialChoice = original.kind === "creature" ? original.choice : defaultAvatar(bot.id);
@@ -251,7 +251,7 @@ function Editor({
   return (
     <Modal
       visible
-      animationType={sheetAnimation(reduce)}
+      animationType={sheet}
       presentationStyle="pageSheet"
       onRequestClose={() => {
         if (!pending.current) close();

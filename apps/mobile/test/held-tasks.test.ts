@@ -1633,6 +1633,8 @@ describe("at the largest text size, in dark, and with Reduce Motion", () => {
     await choose((await hold(still, DISK))!, "Rename");
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(still.renderer.root.findByType("Modal" as never).props.animationType).toBe("fade");
+    // Closed, nothing listens for Reduce Motion: the next sheet asks iOS again.
+    act(() => still.renderer.unmount());
     native.reduceMotion = false;
     const moving = await draw(client);
     await choose((await hold(moving, DISK))!, "Rename");

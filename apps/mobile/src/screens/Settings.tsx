@@ -66,7 +66,7 @@ import { useRuntime } from "../runtime.ts";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
-import { sheetAnimation, useReduceMotion } from "../components/motion.ts";
+import { useReduceMotion, useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, stacked, type BubblePreference, useTheme } from "../theme/index.ts";
 
 const LICENSES_TITLE = "Licenses";
@@ -374,6 +374,7 @@ export function Settings({
   const [progress] = useState(() => new Animated.Value(1));
   const [direction, setDirection] = useState(1);
   const reduceMotion = useReduceMotion(visible);
+  const sheet = useSheetAnimation();
   const vertical = useVerticalBar();
   const inline = fullScreen || vertical;
   const indexUsesBar = vertical && layout?.kind !== "split";
@@ -837,7 +838,7 @@ export function Settings({
   return (
     <Modal
       visible={visible}
-      animationType={sheetAnimation(reduceMotion)}
+      animationType={sheet}
       presentationStyle="pageSheet"
       allowSwipeDismissal
       onRequestClose={close}

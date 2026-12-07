@@ -10,7 +10,7 @@ import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
 import { BOT_ACTION_WORDS as W } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { sheetAnimation, useReduceMotion } from "./motion.ts";
+import { useSheetAnimation } from "./motion.ts";
 import { Button, Txt } from "./ui.tsx";
 
 export type SectionChoice = { kind: "existing" | "new" | "remove"; name: string };
@@ -30,7 +30,7 @@ export function BotSectionSheet({
 }) {
   const { redact } = useRuntime();
   const { c, scheme } = useTheme();
-  const reduce = useReduceMotion(true);
+  const sheet = useSheetAnimation();
   const [name, setName] = useState("");
   const chosen = useRef(false);
   const current = sections.find((section) => section.bots.includes(bot.id));
@@ -64,12 +64,7 @@ export function BotSectionSheet({
     </ClockRow>
   );
   return (
-    <Modal
-      visible
-      presentationStyle="pageSheet"
-      animationType={sheetAnimation(reduce)}
-      onRequestClose={onCancel}
-    >
+    <Modal visible presentationStyle="pageSheet" animationType={sheet} onRequestClose={onCancel}>
       <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
         {(sideIndicators) => (
           <>

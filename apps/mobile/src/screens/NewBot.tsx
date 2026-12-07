@@ -34,7 +34,7 @@ import { Access } from "../components/Access.tsx";
 import { BotJobInput } from "../components/BotJobInput.tsx";
 import { useKeyboardHeight } from "../components/ComposerMenu.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
-import { sheetAnimation, useReduceMotion } from "../components/motion.ts";
+import { useSheetAnimation } from "../components/motion.ts";
 import { Creature } from "../components/Creature.tsx";
 import {
   capturePicture,
@@ -103,7 +103,7 @@ function NewBot({
   onCreated: (botId: string, ask?: SetupAsk) => void;
 }) {
   const { c, scheme } = useTheme();
-  const reduce = useReduceMotion(true);
+  const sheet = useSheetAnimation();
   const { fontScale, width, height } = useWindowDimensions();
   const wide = width > height;
   const keyboard = useKeyboardHeight(wide);
@@ -347,12 +347,7 @@ function NewBot({
         : foot.note;
   return (
     // Keep the React Native root in the window to receive system appearance changes.
-    <Modal
-      presentationStyle="overFullScreen"
-      visible
-      animationType={sheetAnimation(reduce)}
-      onRequestClose={close}
-    >
+    <Modal presentationStyle="overFullScreen" visible animationType={sheet} onRequestClose={close}>
       <ScreenFrame
         testID="new-bot"
         accessibilityViewIsModal
