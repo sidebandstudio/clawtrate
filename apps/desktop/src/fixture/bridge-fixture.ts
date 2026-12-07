@@ -142,6 +142,7 @@ import {
   SETUP_STATES,
   SETUP_STEPS,
 } from "./setup.ts";
+import { removalFixture, type RemovalParam } from "./removal.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands } from "./memory.ts";
 import { voiceCommands, type VoiceParams } from "./voice.ts";
@@ -981,6 +982,8 @@ export function createFixtureBridge(
     code?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
     gatewayName?: string | null;
+    /** The OpenClaw Clawtrate set up on this Mac, and how removing it goes (`?removal=`, `removal.ts`). */
+    removal?: RemovalParam | null;
     /**
      * "Show the gateway's own bot" (F-562). Off, as a person starts, so the gateway's own bot
      * `main` is out of view beside Juniper, the Main Bot; `gatewaybot=on` shows it.
@@ -1378,6 +1381,14 @@ export function createFixtureBridge(
   const searchCommand = searchCommands(search, deferred);
   const later = (ms: number, change: (state: ClawtrateState) => ClawtrateState) =>
     deferred(() => set(change(state)), ms);
+  const removal = options.removal
+    ? removalFixture(
+        options.removal,
+        () => state,
+        set,
+        (ms, run) => deferred(run, ms),
+      )
+    : null;
   const approval = (key: string, id: string): ApprovalCard | undefined =>
     state.transcripts[key]?.approvals.find((each) => each.id === id);
 
@@ -1774,6 +1785,7 @@ export function createFixtureBridge(
       if (!computer) throw new Error("Not connected to the gateway.");
       return computer.machine(command.key, command.probe, command.nodes);
     }
+    if (removal?.command(command)) return;
     if (
       command.type === "connect" ||
       command.type === "connectDevGateway" ||
@@ -2459,6 +2471,8 @@ export function createFixtureBridge(
               : { kind: "read", use: { used: false } };
         return read as unknown as BridgeResultFor<C>;
       }
+      case "setupInstalled":
+        return (removal?.installed() ?? null) as BridgeResultFor<C>;
       case "setupReadCode": {
         // Recorded without its text: what was pasted is kept nowhere.
         sent.push({ type: "setupReadCode", text: "" });
@@ -2550,17 +2564,23 @@ export function createFixtureBridge(
         }
       : setupName
         ? setupInfo(FIXTURE_INFO, setupName)
-        : name === "access-pinned"
-          ? { ...FIXTURE_INFO, readOnly: true }
-          : name === "connect-full" ||
-              name === "pairing-full" ||
-              name === "access-narrowed" ||
-              name === "access-offer" ||
-              name === "access-plain" ||
-              name === "access-plain-tailscale" ||
-              options.fullPairing
-            ? { ...FIXTURE_INFO, fullControl: true }
-            : FIXTURE_INFO,
+        : options.removal
+          ? {
+              ...FIXTURE_INFO,
+              kind: "desktop",
+              setup: { look: true, pair: true, platform: "darwin", local: true, install: true },
+            }
+          : name === "access-pinned"
+            ? { ...FIXTURE_INFO, readOnly: true }
+            : name === "connect-full" ||
+                name === "pairing-full" ||
+                name === "access-narrowed" ||
+                name === "access-offer" ||
+                name === "access-plain" ||
+                name === "access-plain-tailscale" ||
+                options.fullPairing
+              ? { ...FIXTURE_INFO, fullControl: true }
+              : FIXTURE_INFO,
     getState: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);

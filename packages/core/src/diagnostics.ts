@@ -130,6 +130,52 @@ export const CHECKED_OPENCLAW_VERSIONS: readonly string[] = [
 export const shownVersion = (value: string | null) =>
   value !== null && /^\d{4}\.\d{1,2}\.\d{1,3}$/.test(value) ? value : null;
 
+/** What the gateway's mask keeps of a stretch it hides: its first and last characters. */
+const MASK_KEEPS_START = 6;
+const MASK_KEEPS_END = 4;
+
+/**
+ * `text` with each of `secrets` replaced by `mark`, whole and as the gateway shortens it. The
+ * gateway's redaction keeps only the first 6 and last 4 characters of a stretch that looks like
+ * a vendor key, around "…" (`maskToken`, OpenClaw 2026.10.6), and that stretch can start inside
+ * a credential or run past its end (#1944). So a piece of a secret's start just before an "…"
+ * goes, and a piece of its end just after it; the "…" goes too when it stands inside the secret,
+ * between the two, and stays otherwise, as it may mark where an excerpt was cut. Every match is
+ * found in `text` as given, and matches that overlap or touch become one `mark`, so taking out
+ * one secret, whole or a piece, never hides another. `more`: other [start, end) spans of `text`
+ * to take out with them.
+ */
+export function scrubHeld(
+  text: string,
+  secrets: readonly string[],
+  mark: string,
+  more: readonly (readonly [number, number])[] = [],
+): string {
+  const spans = [...more];
+  for (const secret of secrets)
+    for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + 1))
+      spans.push([at, at + secret.length]);
+  for (let at = text.indexOf("…"); at >= 0; at = text.indexOf("…", at + 1))
+    for (const secret of secrets) {
+      let head = Math.min(at, secret.length - 1);
+      while (head >= MASK_KEEPS_START && !text.endsWith(secret.slice(0, head), at)) head -= 1;
+      let tail = secret.length - 1;
+      while (tail >= MASK_KEEPS_END && !text.startsWith(secret.slice(-tail), at + 1)) tail -= 1;
+      if (head >= MASK_KEEPS_START && tail >= MASK_KEEPS_END)
+        spans.push([at - head, at + 1 + tail]);
+      else if (head >= MASK_KEEPS_START) spans.push([at - head, at]);
+      else if (tail >= MASK_KEEPS_END) spans.push([at + 1, at + 1 + tail]);
+    }
+  let out = "";
+  let end = -1;
+  for (const [from, to] of spans.sort((a, b) => a[0] - b[0]))
+    if (from > end) {
+      out += text.slice(Math.max(end, 0), from) + mark;
+      end = to;
+    } else end = Math.max(end, to);
+  return out + text.slice(Math.max(end, 0));
+}
+
 /**
  * Text the gateway sent, made safe to show behind the information button: control characters
  * and runs of space folded, anything that looks like a credential or a token (a known key
@@ -149,8 +195,11 @@ export function gatewayWords(
   addresses?: { known: readonly string[] },
 ): string | null {
   if (typeof text !== "string") return null;
-  let out = text;
-  for (const secret of secrets) if (secret.length >= 8) out = out.split(secret).join("[removed]");
+  let out = scrubHeld(
+    text,
+    secrets.filter((secret) => secret.length >= 8),
+    "[removed]",
+  );
   if (addresses) out = withoutAddresses(out, addresses.known);
   out = out
     // eslint-disable-next-line no-control-regex

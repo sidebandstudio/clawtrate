@@ -3,9 +3,10 @@
 // reads them, and scrubbed from every string the host logs or a screen shows,
 // whatever the gateway sent back: a gateway that received a token can echo it in
 // an error, a hint or a message. Each is matched as written and as JSON text writes
-// it, a quote, backslash or control character escaped, longest first.
+// it, a quote, backslash or control character escaped, and also as the gateway's own
+// redaction shortens it around "…" (`scrubHeld`).
 
-import type { KeyValueStore } from "@clawtrate/core";
+import { scrubHeld, type KeyValueStore } from "@clawtrate/core";
 
 export const REDACTED = "•••";
 
@@ -68,16 +69,11 @@ const TRAIL = /(?:…|\.\.\.)?\s*$/u;
 export function createSecrets(): Secrets {
   const known = new Set<string>();
   let generation = 0;
-  /** Each credential as written and as JSON text writes it, longest first. */
-  const forms = () =>
-    [
-      ...new Set([...known].flatMap((secret) => [secret, JSON.stringify(secret).slice(1, -1)])),
-    ].sort((a, b) => b.length - a.length);
-  const redact = (text: string) => {
-    let out = text;
-    for (const form of forms()) if (out.includes(form)) out = out.split(form).join(REDACTED);
-    return out;
-  };
+  /** Each credential as written and as JSON text writes it. */
+  const forms = () => [
+    ...new Set([...known].flatMap((secret) => [secret, JSON.stringify(secret).slice(1, -1)])),
+  ];
+  const redact = (text: string) => scrubHeld(text, forms(), REDACTED);
   /** The longest piece of a credential, at least `PIECE_CHARS` long, that `fits` the edge. */
   const piece = (fits: (form: string, length: number) => boolean) => {
     let longest = 0;
@@ -87,28 +83,29 @@ export function createSecrets(): Secrets {
     return longest;
   };
   const excerpt = (text: string) => {
-    const out = redact(text);
-    const lead = LEAD.exec(out)![0];
-    const trail = TRAIL.exec(out.slice(lead.length))![0];
-    let body = out.slice(lead.length, out.length - trail.length);
-    // The end of a credential where the excerpt starts, and its start where the excerpt ends. The
-    // gateway's marker stands apart by a space (" … "), so a piece is looked for past the white
-    // space first, then with it, as a credential with a space in it may have been cut there.
-    for (const space of new Set([/^\s*/u.exec(body)![0], ""])) {
-      const rest = body.slice(space.length);
-      const start = piece((form, length) => rest.startsWith(form.slice(form.length - length)));
+    const lead = LEAD.exec(text)![0].length;
+    const body = text.slice(lead, text.length - TRAIL.exec(text.slice(lead))![0].length);
+    // The end of a credential where the excerpt starts, and its start where the excerpt ends,
+    // found in the text as sent, beside `redact`'s own matches. The gateway's marker stands apart
+    // by a space (" … "), so a piece is looked for past the white space first, then with it, as a
+    // credential with a space in it may have been cut there.
+    const edges: [number, number][] = [];
+    for (const space of new Set([/^\s*/u.exec(body)![0].length, 0])) {
+      const start = piece((form, length) =>
+        body.startsWith(form.slice(form.length - length), space),
+      );
       if (!start) continue;
-      body = space + REDACTED + rest.slice(start);
+      edges.push([lead + space, lead + space + start]);
       break;
     }
-    for (const space of new Set([/\s*$/u.exec(body)![0], ""])) {
-      const rest = body.slice(0, body.length - space.length);
-      const end = piece((form, length) => rest.endsWith(form.slice(0, length)));
+    for (const space of new Set([/\s*$/u.exec(body)![0].length, 0])) {
+      const stop = body.length - space;
+      const end = piece((form, length) => body.endsWith(form.slice(0, length), stop));
       if (!end) continue;
-      body = rest.slice(0, rest.length - end) + REDACTED + space;
+      edges.push([lead + stop - end, lead + stop]);
       break;
     }
-    return lead + body + trail;
+    return scrubHeld(text, forms(), REDACTED, edges);
   };
   generations.set(redact, () => generation);
   return {
