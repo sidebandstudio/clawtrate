@@ -56,16 +56,26 @@ export const OTHER_BOT_MAX_BYTES = 160;
 export const NOTE_OPEN = "<clawtrate-note>";
 export const NOTE_CLOSE = "</clawtrate-note>";
 
-const MARK = /<(\s*\/?\s*clawtrate-note)/gi;
-// Control characters, line breaks included.
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
+// What a reader may not see or may skip between a mark's characters: control and format
+// characters (zero-width ones, joiners, the direction overrides and isolates) and spaces.
+const IGNORED = "[\\p{Cc}\\p{Cf}\\s]*";
+/** The `<` of an opening or closing mark, whatever is ignored between its characters, in any case. */
+const MARK = new RegExp(
+  `<(?=${IGNORED}(?:/${IGNORED})?${[..."clawtrate-note"].join(IGNORED)})`,
+  "giu",
+);
 
-/** `text` with any opening or closing mark of the note made harmless. */
-export const guardMark = (text: string): string => text.replace(MARK, "‹$1");
+/** `text` with only the `<` of anything that reads as the note's mark changed, so it is no mark. */
+export const guardMark = (text: string): string => text.replace(MARK, "‹");
 
-/** A fact as one line of data: no line breaks, no mark. */
-const data = (text: string): string => guardMark(text.replace(CONTROL, " ").trim());
+/** A fact as one line of data: spaces for line breaks, no control or format character, no mark. */
+const data = (text: string): string =>
+  guardMark(
+    text
+      .replace(/\s+/gu, " ")
+      .replace(/[\p{Cc}\p{Cf}]/gu, "")
+      .trim(),
+  );
 
 /** `text` cut to `max` UTF-8 bytes, whole characters only, ending with "…" when cut. */
 function cutBytes(text: string, max: number): string {
