@@ -119,7 +119,7 @@
       - text: Model
       - button "About this task's model"
     - term: Model
-    - definition: scripted/dev-1
+    - definition: dev-1
     - term: Effort
     - definition: Medium
     - text: Fast mode

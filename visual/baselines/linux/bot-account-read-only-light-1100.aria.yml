@@ -122,11 +122,7 @@
     - definition: Subscription
     - term: State
     - definition: Connected
-    - paragraph: "Locked. Otto's ordinary runs use OpenAI openai:work only: if it fails, the run fails and says why, and the gateway doesn't try another account. A run started with another account named still goes round it."
-    - status: Checked with the gateway at 5:40 PM.
-    - button "Check now"
-    - group: Unlock
-    - group: What a lock doesn't cover
+    - 'button "Only this account: Locked. Open."': Only this account Locked
     - region "Access":
       - text: Read-only. Changing Otto's settings needs admin access.
       - button "Request admin access"

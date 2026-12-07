@@ -1941,7 +1941,7 @@ test.describe("errors and resync", () => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await open(page, "run-failed");
     const card = page.getByTestId("turn-error");
-    const raw = card.getByRole("button", { name: "Raw" });
+    const raw = card.getByRole("button", { name: "Details" });
     await expect(raw).toHaveAttribute("aria-expanded", "false");
     await raw.click();
     await expect(raw).toHaveAttribute("aria-expanded", "true");
@@ -1979,7 +1979,7 @@ test.describe("errors and resync", () => {
     await expect(page.getByTestId("card-announcer")).toHaveText(
       "Couldn't copy. The text is selected.",
     );
-    await expect(card.getByRole("button", { name: "Raw" })).toHaveAttribute(
+    await expect(card.getByRole("button", { name: "Details" })).toHaveAttribute(
       "aria-expanded",
       "true",
     );

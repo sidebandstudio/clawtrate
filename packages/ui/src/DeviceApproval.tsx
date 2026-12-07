@@ -833,7 +833,9 @@ function DeviceRequestRows({ onOpen }: { onOpen: (requestId: string) => void }) 
   if (requests.length === 0 && !error) return null;
   return (
     <section className="device-requests" aria-labelledby="device-requests-title">
-      <h4 id="device-requests-title">Devices asking</h4>
+      <h4 className="b-group" id="device-requests-title">
+        Devices asking
+      </h4>
       <ul>
         {requests.map((request) => (
           <li key={request.requestId}>

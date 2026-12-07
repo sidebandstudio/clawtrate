@@ -139,6 +139,13 @@ export function InfoTip({
     setDismissed(false);
     setOpenId(id);
   };
+  // A card opened by a press or by focus is brought into view in whatever scrolls around it: a
+  // card in a scrolling dialog body may open below its fold, under the dialog's buttons. Not on
+  // hover, which would move the "i" from under the pointer.
+  const reveal = () =>
+    requestAnimationFrame(() =>
+      document.getElementById(id)?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+    );
   const exit = (event: ReactPointerEvent) => {
     if (event.pointerType !== "mouse") return;
     if (leave.current) clearTimeout(leave.current);
@@ -177,6 +184,7 @@ export function InfoTip({
       onFocus={() => {
         setFocused(true);
         setOpenId(id);
+        reveal();
       }}
       onBlur={(event) => {
         if (!document.getElementById(id)?.contains(event.relatedTarget)) blur();
@@ -189,6 +197,7 @@ export function InfoTip({
           setPinned(true);
           setDismissed(false);
           setOpenId(id);
+          reveal();
         }
       }}
     >

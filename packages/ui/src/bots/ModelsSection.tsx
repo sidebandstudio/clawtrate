@@ -347,127 +347,129 @@ export function useModelsSection({
       ) : (
         <>
           <h4 className="b-group">For every bot</h4>
-          <div className="b-field">
-            <span>
-              <span id="models-default-label">Default model</span>
-              <InfoTip id="models-default-note" about="Default model" />
-            </span>
-            <select
-              className="input"
-              aria-labelledby="models-default-label"
-              aria-describedby="models-default-note"
-              value={defaults.primary ?? ""}
-              disabled={disabled}
-              onChange={(event) => void set({ primary: event.target.value })}
-            >
-              {defaults.primary === null && <option value="">None</option>}
-              {options(defaults.primary)}
-            </select>
+          {/* One card, three rows: each setting's name, and its control at the right (rule 12). */}
+          <div className="b-models-every">
+            <div className="b-models-row">
+              <span className="b-models-row-name">
+                <span id="models-default-label">Default model</span>
+                <InfoTip id="models-default-note" about="Default model" />
+              </span>
+              <select
+                className="input"
+                aria-labelledby="models-default-label"
+                aria-describedby="models-default-note"
+                value={defaults.primary ?? ""}
+                disabled={disabled}
+                onChange={(event) => void set({ primary: event.target.value })}
+              >
+                {defaults.primary === null && <option value="">None</option>}
+                {options(defaults.primary)}
+              </select>
+            </div>
             <InfoCard id="models-default-note">
               What a bot uses unless it has a model of its own.
             </InfoCard>
-          </div>
-          <div className="b-field">
-            <span>
-              <span id="b-models-backups">If it can't answer</span>
-              <InfoTip id="models-backups-note" about="If it can't answer" />
-            </span>
-            <InfoCard id="models-backups-note">
-              Bots that use the default model try these in order using their own accounts.
-            </InfoCard>
-            {longBackups && (
-              <span className="b-hint">
-                Lists with more than 16 backup models can't be edited here.
+            <div className="b-models-row">
+              <span className="b-models-row-name">
+                <span id="b-models-backups">If it can't answer</span>
+                <InfoTip id="models-backups-note" about="If it can't answer" />
               </span>
-            )}
-            {backupsFrom && (
-              <span className="b-hint">
-                {backupsFromWords(backupsFrom.kind)}
-                {backupsFrom.from !== null && (
-                  <InfoTip
-                    id="models-backups-from"
-                    about="where these backups come from"
-                    describes={false}
-                  />
-                )}
-              </span>
-            )}
-            {backupsFrom?.from != null && (
-              <InfoCard id="models-backups-from">
-                {backupsFrom.kind === "file" ? "Included file: " : "Variable: "}
-                {backupsFrom.from}
-              </InfoCard>
-            )}
-            <ul
-              className="b-models-backups"
-              aria-labelledby="b-models-backups"
-              aria-describedby="models-backups-note"
-            >
-              {fallbacks.map((ref, index) => (
-                <li key={`${index}:${ref}`}>
-                  <span>{modelWords(ref, accounts, true)}</span>
-                  {admin && !fixedBackups && ref.length <= MAX_OPAQUE_ID_CHARS && (
-                    <button
-                      type="button"
-                      className="button"
-                      data-variant="quiet"
-                      data-size="sm"
-                      disabled={disabled}
-                      aria-label={`Remove ${modelWords(ref, accounts, true)} from the backups`}
-                      onClick={() => void set({}, { operation: "remove", model: ref })}
-                    >
-                      Remove
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {!fixedBackups && (
-              <select
-                className="input"
-                aria-label="Add a backup model"
-                value=""
-                disabled={disabled || fallbacks.length >= MAX_FALLBACKS}
-                onChange={(event) =>
-                  event.target.value &&
-                  void set({}, { operation: "add", model: event.target.value })
-                }
-              >
-                <option value="">
-                  {fallbacks.length === 0 ? "Add a backup model" : "Add another"}
-                </option>
-                {backupChoiceModels.map((model) => {
-                  const ref = `${model.provider}/${model.id}`;
-                  return (
-                    <option key={ref} value={ref}>
-                      {model.name ?? model.id} · {providerName(model.provider)}
-                    </option>
-                  );
-                })}
-              </select>
-            )}
-          </div>
-          {(levels.length > 0 || defaults.thinking !== null) && (
-            <label className="b-field">
-              <span>Thinking</span>
-              <select
-                className="input"
-                value={defaults.thinking ?? ""}
-                disabled={disabled}
-                onChange={(event) => void set({ thinking: event.target.value || null })}
-              >
-                <option value="">The model's own</option>
-                {defaults.thinking !== null && !levels.includes(defaults.thinking) && (
-                  <option value={defaults.thinking}>{defaults.thinking}</option>
-                )}
-                {levels.map((level) => (
-                  <option key={level} value={level}>
-                    {level}
+              {!fixedBackups && (
+                <select
+                  className="input"
+                  aria-label="Add a backup model"
+                  value=""
+                  disabled={disabled || fallbacks.length >= MAX_FALLBACKS}
+                  onChange={(event) =>
+                    event.target.value &&
+                    void set({}, { operation: "add", model: event.target.value })
+                  }
+                >
+                  <option value="">
+                    {fallbacks.length === 0 ? "Add a backup model" : "Add another"}
                   </option>
+                  {backupChoiceModels.map((model) => {
+                    const ref = `${model.provider}/${model.id}`;
+                    return (
+                      <option key={ref} value={ref}>
+                        {model.name ?? model.id} · {providerName(model.provider)}
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
+              <InfoCard id="models-backups-note">
+                Bots that use the default model try these in order using their own accounts.
+              </InfoCard>
+              {longBackups && (
+                <span className="b-hint">
+                  Lists with more than 16 backup models can't be edited here.
+                </span>
+              )}
+              {backupsFrom && (
+                <span className="b-hint">
+                  {backupsFromWords(backupsFrom.kind)}
+                  {backupsFrom.from !== null && (
+                    <InfoTip
+                      id="models-backups-from"
+                      about="where these backups come from"
+                      describes={false}
+                    />
+                  )}
+                </span>
+              )}
+              {backupsFrom?.from != null && (
+                <InfoCard id="models-backups-from">
+                  {backupsFrom.kind === "file" ? "Included file: " : "Variable: "}
+                  {backupsFrom.from}
+                </InfoCard>
+              )}
+              <ul
+                className="b-models-backups"
+                aria-labelledby="b-models-backups"
+                aria-describedby="models-backups-note"
+              >
+                {fallbacks.map((ref, index) => (
+                  <li key={`${index}:${ref}`}>
+                    <span>{modelWords(ref, accounts, true)}</span>
+                    {admin && !fixedBackups && ref.length <= MAX_OPAQUE_ID_CHARS && (
+                      <button
+                        type="button"
+                        className="button"
+                        data-size="sm"
+                        disabled={disabled}
+                        aria-label={`Remove ${modelWords(ref, accounts, true)} from the backups`}
+                        onClick={() => void set({}, { operation: "remove", model: ref })}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </li>
                 ))}
-              </select>
-            </label>
-          )}
+              </ul>
+            </div>
+            {(levels.length > 0 || defaults.thinking !== null) && (
+              <label className="b-models-row">
+                <span className="b-models-row-name">Thinking</span>
+                <select
+                  className="input"
+                  value={defaults.thinking ?? ""}
+                  disabled={disabled}
+                  onChange={(event) => void set({ thinking: event.target.value || null })}
+                >
+                  <option value="">The model's own</option>
+                  {defaults.thinking !== null && !levels.includes(defaults.thinking) && (
+                    <option value={defaults.thinking}>{defaults.thinking}</option>
+                  )}
+                  {levels.map((level) => (
+                    <option key={level} value={level}>
+                      {level}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
           {line}
           <h4 className="b-group">Each bot</h4>
           <ul className="facts b-models-bots">
