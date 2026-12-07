@@ -234,9 +234,9 @@ function signInCandidates(
   const usable = (each: GatewayAccount) => each.keptBy === null || each.keptBy === facts.botId;
   if (binding.mode === "account" && binding.account !== null) {
     return {
-      accounts: binding.accountMissing
-        ? []
-        : facts.accounts.accounts.filter((each) => each.id === binding.account && usable(each)),
+      accounts: facts.accounts.accounts.filter(
+        (each) => each.id === binding.account && usable(each),
+      ),
       orderIncomplete: false,
     };
   }
