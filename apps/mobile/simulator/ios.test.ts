@@ -175,6 +175,7 @@ import {
   gatewayLines,
   gatewayLog,
   holdStreamCompletion,
+  holdUntilShown,
   infoPlist,
   inject,
   keepAppWarnings,
@@ -2950,13 +2951,26 @@ describe("the iOS app", () => {
       expect(value).toEqual({ ...seeded, hidden, rev });
     };
     const row = (bot: string) => ({ id: `bot-${bot}` });
-    const hide = (bot: string): Step[] => [
-      { longPressOn: row(bot) },
-      waitFor("Hide from sidebar"),
-      notSee("This device only"),
-      tap("Hide from sidebar"),
-      waitGone(row(bot)),
-    ];
+    const botName = (bot: string) =>
+      bot === MAIN_BOT ? "Juniper" : `${bot[0]!.toUpperCase()}${bot.slice(1)}`;
+    // `ActionSheetIOS` calls back before iOS finishes closing the sheet, so the row leaves while
+    // iOS can still ignore touches on Home (#1974). Wait for the sheet to go first, and hold again
+    // as a person would if a hold doesn't open it.
+    const hide = (bot: string) => {
+      const name = botName(bot);
+      const open = holdUntilShown(row(bot), "Hide from sidebar", `Hold ${name}`);
+      return {
+        name,
+        open,
+        steps: [
+          ...open,
+          notSee("This device only"),
+          tap("Hide from sidebar"),
+          waitGone("Hide from sidebar"),
+          waitGone(row(bot)),
+        ],
+      };
+    };
     const toggle = { id: "hidden-toggle" };
     const unhide = { id: "unhide-marlow", text: "Unhide Marlow" };
     const working = { ...row("marlow"), text: "Marlow, working, .*" };
@@ -2978,12 +2992,20 @@ describe("the iOS app", () => {
         "Marlow's run before hiding",
         async () => (await history()).inFlightRun?.runId === runId,
       );
-      await steps("hidden-folded", [
+      const hideMarlow = hide("marlow");
+      const folded = await steps("hidden-folded", [
         waitFor(working, 90_000),
-        ...hide("marlow"),
+        ...hideMarlow.steps,
         waitFor({ ...toggle, text: "Hidden bots, 1" }),
         notSee(unhide),
       ]);
+      const marlowSheet = tapsTaken(
+        hideMarlow.open,
+        folded,
+        `${hideMarlow.name}'s sheet`,
+        "opened",
+      );
+      await annotate(marlowSheet.message, marlowSheet.type);
       await expectKept(["marlow"], seeded.rev + 1);
       await shoot("hidden-folded");
       await steps("hidden-working", [tap(toggle), waitFor(working), see(unhide)]);
@@ -3021,14 +3043,19 @@ describe("the iOS app", () => {
         "notice",
       );
 
-      await steps("hidden-all-folded", [
+      const hides = others.map(hide);
+      const allFolded = await steps("hidden-all-folded", [
         tap(toggle),
         waitGone(unhide),
         notSee(row("marlow")),
-        ...others.flatMap(hide),
+        ...hides.flatMap((each) => each.steps),
         waitFor({ ...toggle, text: "Show hidden bots, 4" }),
         ...seeded.order.map((bot) => notSee(row(bot))),
       ]);
+      for (const each of hides) {
+        const opened = tapsTaken(each.open, allFolded, `${each.name}'s sheet`, "opened");
+        await annotate(opened.message, opened.type);
+      }
       await expectKept(seeded.order, seeded.rev + 4);
       await shoot("hidden-all-folded");
       await steps("hidden-all-open", [
