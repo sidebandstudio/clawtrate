@@ -39,3 +39,4 @@ export {
   type StreamName,
 } from "./wire/protocol.ts";
 export { COMMAND_SCOPES, FOLLOW_SCOPE } from "./wire/scopes.ts";
+export * from "./bots/index.ts";
