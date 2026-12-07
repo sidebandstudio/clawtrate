@@ -1,4 +1,5 @@
 // A bot's own files through the session: its instructions and its memory.
+import { JOB_CHANGED, jobDigest } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { CHANGED_SINCE_READ } from "../src/index.ts";
 import { bot, engine, peer, stamp } from "./engine.ts";
@@ -17,6 +18,26 @@ describe("a bot's files on the engine", () => {
       job: "Helps with the garden.",
       stamp: at,
     });
+
+    // The job is held to the digest of what its field opened with, as the phone sends it.
+    const opened = jobDigest("Helps with the garden.");
+    await expect(
+      me.apply({
+        type: "setBotJob",
+        botId,
+        job: "Weeds.",
+        stamp: at,
+        expected: jobDigest("Other."),
+      }),
+    ).rejects.toThrow(JOB_CHANGED);
+    await me.apply({
+      type: "setBotJob",
+      botId,
+      job: "Weeds the beds.",
+      stamp: at,
+      expected: opened,
+    });
+    expect((await me.apply({ type: "readBotJob", botId })).job).toBe("Weeds the beds.");
 
     const memory = await me.apply({ type: "readMemory", botId, path: "MEMORY.md" });
     const write = { type: "writeMemory", botId, path: "MEMORY.md", stamp: at } as const;

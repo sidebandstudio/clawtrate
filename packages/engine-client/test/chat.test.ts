@@ -1,6 +1,7 @@
 // Bots, tasks and chat through the session, against a real engine in this process.
 import type { ClawtrateState, Transcript } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { ONE_ANSWER } from "../src/commands/tasks.ts";
 import { bot, engine, peer, until } from "./engine.ts";
 
 const reply = (transcript: Transcript | undefined, text: string) =>
@@ -83,6 +84,15 @@ describe("chat on the engine", () => {
     expect(question.questions[0]?.question).toBe("Which bed?");
     expect(question.status).toBe("pending");
     expect(me.client.state.transcripts[key]?.runs[0]?.state).toBe("waiting");
+    // The card has one question: a second answer, or another question's, is refused, not dropped.
+    for (const answers of [
+      { answer: [{ option: 0 }, "South"] },
+      { answer: ["North"], other: ["x"] },
+    ]) {
+      const given = { type: "answerQuestion", key, questionId: question.id, answers } as const;
+      await expect(me.apply(given)).rejects.toThrow(ONE_ANSWER);
+    }
+    expect(me.client.state.transcripts[key]?.questions[0]?.status).toBe("pending");
     await me.apply({
       type: "answerQuestion",
       key,

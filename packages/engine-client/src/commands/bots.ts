@@ -1,7 +1,11 @@
 // A bot's settings and its own files, as the engine keeps them: its record (`bot.*` commands) and
 // its folder (`bot.files`, `bot.file`, `bot.file.write`).
 import {
+  cleanJob,
   GATEWAY_CHANGED_MESSAGE,
+  JOB_CHANGED,
+  jobDigest,
+  NEEDS_A_JOB,
   gatewayStamp,
   ROOT_MEMORY,
   sameStamp,
@@ -187,13 +191,19 @@ export const BOT_COMMANDS = {
   },
   async setBotJob(command, { client }) {
     heldTo(client, command.stamp);
+    const job = cleanJob(command.job);
+    if (job === "") throw new Error(NEEDS_A_JOB);
     const { text, hash } = await readFile(client, command.botId, JOB);
-    const shown = hash === null ? null : jobOf(text);
-    const written = `${command.job}\n`;
-    const changed =
-      (command.expected !== undefined && command.expected !== shown) ||
-      (await writeFile(client, command.botId, JOB, written, hash)) === "changed";
-    if (changed) throw new Error(CHANGED_SINCE_READ);
-    return { job: command.job };
+    // `expected` is the digest of what the job's field opened with.
+    if (
+      command.expected !== undefined &&
+      jobDigest(hash === null ? null : jobOf(text)) !== command.expected
+    ) {
+      throw new Error(JOB_CHANGED);
+    }
+    if ((await writeFile(client, command.botId, JOB, `${job}\n`, hash)) === "changed") {
+      throw new Error(JOB_CHANGED);
+    }
+    return { job };
   },
 } satisfies Handlers;

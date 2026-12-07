@@ -8,6 +8,7 @@ import type { Handlers } from "../session.ts";
 /** The words a screen already shows for a file this host cannot send. */
 export const NO_FILES = "This host does not take files.";
 export const NOT_OPEN_QUESTION = "That question is no longer open.";
+export const ONE_ANSWER = "This question takes one answer.";
 export const NO_SUCH_DECISION = "This approval doesn't offer that choice.";
 
 /** The open task's request a card was drawn from. */
@@ -91,7 +92,10 @@ export const TASK_COMMANDS = {
 
   async answerQuestion(command, { client, mine }) {
     const request = requestOf(client, mine(command.key), command.questionId, "question");
-    const answer = answerOf(request, command.answers[ANSWER]?.[0]);
+    const keys = Object.keys(command.answers);
+    const given = command.answers[ANSWER];
+    if (keys.length !== 1 || given?.length !== 1) throw new Error(ONE_ANSWER);
+    const answer = answerOf(request, given[0]);
     await client.command("request.answer", {
       turnId: request.turnId,
       requestId: request.id,
