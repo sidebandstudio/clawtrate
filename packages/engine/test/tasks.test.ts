@@ -183,6 +183,80 @@ describe("archiving and deleting", () => {
     expect(listed(record, taskId)).toBeUndefined();
   });
 
+  it("stops as a stop does: a queued turn goes with its message", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const running = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId: running, canSteer: false });
+    say(record, taskId, "Waiting");
+    const archived = run(record, "task.archive", { taskId, stop: true });
+    expect(archived.events.map((event) => event.kind)).toEqual([
+      "turn.stopping",
+      "turn.cancelled",
+      "task.archived",
+    ]);
+    const shown = record.snapshot(taskId);
+    expect(shown.messages.map((message) => message.text)).toEqual(["Hi"]);
+    expect(shown.turns.map((turn) => turn.status)).toEqual(["running"]);
+
+    // A task with only a queued turn is left as it was before the message, not stopped.
+    const queued = newTask(record);
+    say(record, queued, "Never seen");
+    run(record, "task.archive", { taskId: queued, stop: true });
+    expect(record.snapshot(queued)).toMatchObject({ task: { status: "idle" }, messages: [] });
+  });
+
+  it("takes no message or answer once archived, and is never marked unread", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.request", {
+      turnId,
+      requestId: "q1",
+      kind: "question",
+      prompt: "Which one?",
+      options: [],
+      status: "open",
+    });
+    run(record, "turn.end", { turnId, status: "finished" });
+    // An open question holds the archive back, as a running turn does.
+    expect(run(record, "task.archive", { taskId }).receipt.error).toBe(
+      "That task has a question open.",
+    );
+    const archived = run(record, "task.archive", { taskId, stop: true });
+    expect(archived.events.map((event) => event.kind)).toEqual(["request.closed", "task.archived"]);
+    expect(record.snapshot(taskId).requests).toMatchObject([{ id: "q1", status: "closed" }]);
+
+    const refused = "That task is archived. Restore it first.";
+    expect(run(record, "message.send", { taskId, text: "More" }).receipt.error).toBe(refused);
+
+    // What a stopping turn still asks, and still says, after the archive.
+    const other = newTask(record);
+    const late = String(say(record, other, "Go").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId: late, canSteer: false });
+    run(record, "task.archive", { taskId: other, stop: true });
+    run(record, "turn.request", {
+      turnId: late,
+      requestId: "q2",
+      kind: "question",
+      prompt: "Still there?",
+      options: [],
+      status: "open",
+    });
+    const answer = { text: "Yes" };
+    expect(
+      run(record, "request.answer", { turnId: late, requestId: "q2", answer }).receipt.error,
+    ).toBe(refused);
+    // A bot's late message, nobody following, leaves an archived task read.
+    await serve(record);
+    run(record, "turn.message", { turnId: late, messageId: "r1", text: "Late", whole: true });
+    expect(record.snapshot(other)).toMatchObject({
+      task: { unread: false },
+      messages: [{ text: "Go" }, { text: "Late" }],
+    });
+  });
+
   it("deletes the task and everything of it, stopping its turn first", async () => {
     const path = recordPath();
     const record = testRecord(path, { newId: () => `id-${++commands}` });
@@ -444,8 +518,11 @@ describe("reads", () => {
     const record = testRecord(path);
     addBot(path, "bot-2");
     const archived = newTask(record, 1000, "bot-1", "Old");
-    say(record, archived, "Deploy the STAGING server tonight", 1100);
-    run(record, "task.archive", { taskId: archived, stop: true });
+    const turnId = say(record, archived, "Deploy the STAGING server tonight", 1100).events[0]
+      ?.payload.startsTurn;
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.end", { turnId, status: "finished" });
+    run(record, "task.archive", { taskId: archived });
     const other = newTask(record, 1200, "bot-2", "Other");
     say(record, other, "staging is down", 1300);
     say(record, other, "Nothing to see", 1400);

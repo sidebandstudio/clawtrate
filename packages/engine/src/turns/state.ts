@@ -64,7 +64,13 @@ export const requestsOf = (db: DatabaseSync, taskId: string): AgentRequest[] =>
 
 type TurnView = Pick<
   StateView,
-  "turn" | "runningTurn" | "activeTurns" | "turnOfMessage" | "request" | "unfinishedTurns"
+  | "turn"
+  | "runningTurn"
+  | "activeTurns"
+  | "turnOfMessage"
+  | "request"
+  | "openRequests"
+  | "unfinishedTurns"
 >;
 
 export function turnView(db: DatabaseSync): TurnView {
@@ -88,6 +94,11 @@ export function turnView(db: DatabaseSync): TurnView {
       const row = db.prepare("SELECT * FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id);
       return row === undefined ? undefined : toRequest(row);
     },
+    openRequests: (taskId) =>
+      db
+        .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
+        .all(taskId)
+        .map(toRequest),
     unfinishedTurns: () =>
       db
         .prepare(

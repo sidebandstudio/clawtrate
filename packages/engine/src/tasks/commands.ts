@@ -1,3 +1,4 @@
+import { stopTurn } from "../turns/commands.ts";
 import type { Command, Decider, Decision, NewEffect, NewEvent, StateView, Task } from "../types.ts";
 
 /** A title made from a message is cut to this many characters. */
@@ -42,19 +43,14 @@ const flag = (command: Command, key: string): boolean | undefined => {
   return typeof value === "boolean" ? value : undefined;
 };
 
-/** Stops what the task has running or queued. */
+/** Stops what the task has running or queued, each as `turn.stop` does. */
 function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effects: NewEffect[] } {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
   for (const turn of state.activeTurns(taskId)) {
-    const turnId = turn.id;
-    // A turn not started ends here, its message kept; its start then finds it ended.
-    if (turn.status === "queued") {
-      events.push({ kind: "turn.ended", taskId, payload: { turnId, status: "stopped" } });
-      continue;
-    }
-    if (!turn.stopRequested) events.push({ kind: "turn.stopping", taskId, payload: { turnId } });
-    effects.push({ kind: "turn.interrupt", payload: { taskId, turnId } });
+    const stopped = stopTurn(turn);
+    events.push(...stopped.events);
+    effects.push(...stopped.effects);
   }
   return { events, effects };
 }
@@ -85,6 +81,7 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const unread = flag(command, "unread");
     if (unread === undefined) return { refused: "Say whether it is unread." };
     if (unread === task.unread) return NOTHING;
+    if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
     return { events: [{ kind: "task.marked", taskId: task.id, payload: { unread } }], effects: [] };
   },
 
@@ -92,12 +89,21 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return NOTHING;
-    if (state.activeTurns(task.id).length > 0 && flag(command, "stop") !== true) {
-      return { refused: "That task has a turn running." };
+    const open = state.openRequests(task.id);
+    if (flag(command, "stop") !== true) {
+      if (state.activeTurns(task.id).length > 0)
+        return { refused: "That task has a turn running." };
+      if (open.length > 0) return { refused: "That task has a question open." };
     }
+    // Its turns stop and what it asked is closed, so nothing waits on the person in a hidden task.
     const stopped = stopTurns(state, task.id);
+    const closed = open.map((request): NewEvent => ({
+      kind: "request.closed",
+      taskId: task.id,
+      payload: { turnId: request.turnId, requestId: request.id },
+    }));
     const archived: NewEvent = { kind: "task.archived", taskId: task.id, payload: {} };
-    return { events: [...stopped.events, archived], effects: stopped.effects };
+    return { events: [...stopped.events, ...closed, archived], effects: stopped.effects };
   },
 
   "task.restore"(state, command) {

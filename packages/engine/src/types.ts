@@ -155,6 +155,8 @@ export interface StateView extends BotView {
   activeTurns(taskId: string): Turn[];
   turnOfMessage(messageId: string): Turn | undefined;
   request(turnId: string, id: string): AgentRequest | undefined;
+  /** The task's requests still open, oldest first. */
+  openRequests(taskId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
 }
