@@ -35,7 +35,7 @@ const recordCopies = (page: Page) =>
 test.describe("a held token in a message", () => {
   test.use(contextFor(WIDE));
 
-  test("F-688: a token this device holds shows as ••• in a bot's message and in what Copy text takes", async ({
+  test("F-689: a token this device holds shows as ••• in a bot's message and in what Copy text takes", async ({
     page,
   }) => {
     await open(page);
@@ -55,7 +55,7 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`a held token in a message ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("F-688: the message with a held token matches its baseline", async ({ page }) => {
+    test("F-689: the message with a held token matches its baseline", async ({ page }) => {
       await open(page);
       await expect(page).toHaveScreenshot(`held-token-${size.name}.png`);
     });

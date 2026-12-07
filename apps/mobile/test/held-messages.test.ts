@@ -2335,7 +2335,7 @@ describe("touching and holding a message on iPhone (#54)", () => {
   });
 });
 
-describe("F-688: a held credential the gateway shortened, on iPhone (#1944)", () => {
+describe("F-689: a held credential the gateway shortened, on iPhone (#1944)", () => {
   it("shows as ••• in its bubble and in what Copy takes", async () => {
     // The gateway's redaction keeps 6 and 4 of a stretch that looks like a key; one that starts
     // six characters into a credential leaves its first 12, "…" and its last 4.

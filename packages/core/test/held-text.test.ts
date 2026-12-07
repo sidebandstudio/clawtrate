@@ -25,8 +25,8 @@ const holding = () =>
 const texts = (blocks: readonly { kind: string; text?: string }[]) =>
   blocks.flatMap((block) => (block.kind === "text" ? [block.text] : []));
 
-describe("F-688: a message that repeats a credential this device holds", () => {
-  it("F-688: shows it as ••• whole and shortened, in history and read whole, and leaves other text as sent", async () => {
+describe("F-689: a message that repeats a credential this device holds", () => {
+  it("F-689: shows it as ••• whole and shortened, in history and read whole, and leaves other text as sent", async () => {
     const gateway = grantingGateway();
     const ask = "Is the disk full… or nearly?";
     gateway.handlers["chat.history"] = () => ({
@@ -52,7 +52,7 @@ describe("F-688: a message that repeats a credential this device holds", () => {
     }
   });
 
-  it("F-688: shows it as ••• in a reply as it streams", async () => {
+  it("F-689: shows it as ••• in a reply as it streams", async () => {
     const { client, gateway, transcript } = await openTask({ storage: holding() });
     try {
       gateway.emit("chat", {
