@@ -1,5 +1,7 @@
 // A made-up OpenClaw home in a temporary folder: two bots, their files and skills, schedules of
-// every kind, a bot database with plain and compressed messages, and decoys that must never come over.
+// every kind, a bot database with plain, compressed and archived messages, and decoys that must
+// never come over.
+import { createHash } from "node:crypto";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -164,16 +166,22 @@ export function makeStateDatabase(path: string, version = 42): void {
   db.close();
 }
 
-const NAVIGATION = JSON.stringify({
-  version: 1,
-  report: { kind: "canonical" },
-  navigation: {},
-  reset: {},
-  model: {},
-  modelBytes: 0,
-  modelWithoutCheckpointBytes: 0,
-  withoutCustomDataBytes: 0,
-});
+const NAVIGATION_KEYS = ["type", "id", "parentId", "targetId", "appendParentId", "appendMode"];
+
+/** OpenClaw's `navigation_json` for an event whose body is compressed or archived. */
+const navigation = (event: Record<string, unknown>) =>
+  JSON.stringify({
+    version: 1,
+    report: { kind: "canonical" },
+    navigation: Object.fromEntries(
+      NAVIGATION_KEYS.filter((key) => key in event).map((key) => [key, event[key]]),
+    ),
+    reset: {},
+    model: {},
+    modelBytes: 0,
+    modelWithoutCheckpointBytes: 0,
+    withoutCustomDataBytes: 0,
+  });
 
 export type Row = {
   seq: number;
@@ -190,28 +198,108 @@ export const message = (id: string, role: string, content: unknown, extra: objec
   message: { role, content, ...extra },
 });
 
+/** Each row's event as written: linked to the event before it when it names no parent. */
+function linked(rows: Row[]): (Row & { json: string })[] {
+  let last: string | null = null;
+  return rows.map((row) => {
+    const body = row.event;
+    const event =
+      body.type === "session" || "parentId" in body ? body : { ...body, parentId: last };
+    if (typeof body.id === "string" && body.type !== "session") last = body.id;
+    return { ...row, event, json: JSON.stringify(event) };
+  });
+}
+
 export function writeEvents(db: DatabaseSync, session: string, rows: Row[]): void {
-  const event = db.prepare(
+  const insert = db.prepare(
     `INSERT INTO transcript_events (session_id, seq, event_json, created_at, event_zstd, event_utf8_bytes, navigation_json)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
-  let last: string | null = null;
-  for (const { seq, event: body, compressed, cold } of rows) {
-    const linked =
-      body.type === "session" || "parentId" in body ? body : { ...body, parentId: last };
-    if (typeof body.id === "string" && body.type !== "session") last = body.id;
-    const json = JSON.stringify(linked);
+  for (const { seq, event, json, compressed, cold } of linked(rows)) {
     const packed = compressed || cold;
-    event.run(
+    insert.run(
       session,
       seq,
       packed ? null : json,
       1000 + seq,
       compressed ? zstdCompressSync(Buffer.from(json)) : null,
       packed ? Buffer.byteLength(json) : null,
-      packed ? NAVIGATION : null,
+      packed ? navigation(event) : null,
     );
   }
+}
+
+/** One archive file's bytes: a header naming the window, then its events, compressed. */
+export function archiveBytes(session: string, rows: { seq: number; json: string }[]): Buffer {
+  const lines = [
+    { kind: "header", version: 1, sessionId: session, generation: "g1" },
+    ...rows.map(({ seq, json }) => ({
+      kind: "event",
+      row: { seq, event_json: json, created_at: 1000 + seq },
+    })),
+  ].map((line) => `${JSON.stringify(line)}\n`);
+  return zstdCompressSync(Buffer.from(lines.join("")));
+}
+
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+/**
+ * Writes the cold rows of `rows` (the list given to `writeEvents`) to the window's archive beside
+ * the database at `path`, as OpenClaw does: one file, or one per chunk of `chunkSize` rows. Returns
+ * each file's path.
+ */
+export function writeArchive(
+  db: DatabaseSync,
+  path: string,
+  session: string,
+  rows: Row[],
+  chunkSize = Infinity,
+): string[] {
+  const cold = linked(rows).filter((row) => row.cold);
+  const chunks: (typeof cold)[] = [];
+  for (let start = 0; start < cold.length; start += chunkSize)
+    chunks.push(cold.slice(start, start + chunkSize));
+  const dir = join(dirname(dirname(path)), "sessions", "cold");
+  const parts = chunks.map((chunk, index) => {
+    const bytes = archiveBytes(session, chunk);
+    const hash = sha256(bytes);
+    write(join(dir, `${hash}.jsonl.zst`), bytes);
+    return { index, hash, bytes: bytes.length, chunk };
+  });
+  const raw = (chunk: typeof cold) => chunk.reduce((sum, row) => sum + row.json.length + 1, -1);
+  const lastSeq = cold.at(-1)?.seq ?? 0;
+  const whole = parts.length === 1 ? parts[0]?.hash : sha256(Buffer.from(JSON.stringify(parts)));
+  db.prepare(
+    `INSERT INTO session_transcript_cold_archives (session_id, generation, archive_name, archive_sha256,
+       event_count, raw_bytes, archive_bytes, last_seq, archived_at, storage)
+     VALUES (?, 'g1', ?, ?, ?, ?, ?, ?, 1, 'file')`,
+  ).run(
+    session,
+    `${whole}.jsonl.zst`,
+    whole ?? "",
+    cold.length,
+    raw(cold),
+    parts.reduce((sum, part) => sum + part.bytes, 0),
+    lastSeq,
+  );
+  if (parts.length > 1)
+    for (const part of parts)
+      db.prepare(
+        `INSERT INTO session_transcript_cold_archive_chunks (session_id, chunk_index, archive_name,
+           archive_sha256, first_seq, last_seq, event_count, raw_bytes, archive_bytes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        session,
+        part.index,
+        `${part.hash}.jsonl.zst`,
+        part.hash,
+        part.chunk[0]?.seq ?? 0,
+        part.chunk.at(-1)?.seq ?? 0,
+        part.chunk.length,
+        raw(part.chunk),
+        part.bytes,
+      );
+  return parts.map((part) => join(dir, `${part.hash}.jsonl.zst`));
 }
 
 /** A chat `key` whose windows are written in order; the last is the current one. */
@@ -282,18 +370,16 @@ export function makeAgentDatabase(path: string, version = 47): void {
       ],
     },
   ]);
+  const older: Row[] = [
+    { seq: 1, cold: true, event: message("o1", "user", "Old hello") },
+    { seq: 2, cold: true, event: message("o2", "assistant", "Archived reply") },
+  ];
   writeChat(
     db,
     "agent:main:telegram:direct:42",
     { sessionId: "s-b2", displayName: "Telegram", updatedAt: 9 },
     [
-      {
-        id: "s-b1",
-        rows: [
-          { seq: 1, event: message("o1", "user", "Old hello") },
-          { seq: 2, cold: true, event: message("o2", "assistant", "Archived reply") },
-        ],
-      },
+      { id: "s-b1", rows: older },
       {
         id: "s-b2",
         rows: [
@@ -304,5 +390,6 @@ export function makeAgentDatabase(path: string, version = 47): void {
     ],
     6,
   );
+  writeArchive(db, path, "s-b1", older);
   db.close();
 }

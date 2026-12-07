@@ -27,7 +27,7 @@ const bytes = (dir: string) =>
   );
 
 describe("a home OpenClaw has open", () => {
-  it("gives the chats and schedules committed so far, and leaves the database and its -wal as they were", () => {
+  it("gives the chats and schedules committed so far, and leaves the database and its -wal as they were", async () => {
     const dir = home();
     // OpenClaw running: each database open in WAL mode, with writes not yet checkpointed.
     const agent = new DatabaseSync(join(dir, AGENT), { enableForeignKeyConstraints: false });
@@ -50,7 +50,9 @@ describe("a home OpenClaw has open", () => {
       // The -shm is OpenClaw's own shared-memory scratch file; a reader marks it, so it is left out here.
       const before = bytes(dir);
       const result = readOpenClawHome(dir);
-      const texts = [...(result.bots[0]?.chats[0]?.messages() ?? [])].map((each) => each.text);
+      const texts = (await Array.fromAsync(result.bots[0]?.chats[0]?.messages() ?? [])).map(
+        (each) => each.text,
+      );
       expect(texts.at(-1)).toBe("One more thing");
       expect(result.schedules.map((each) => each.source.job)).toContain("j-new");
       expect(bytes(dir)).toEqual(before);
@@ -60,13 +62,16 @@ describe("a home OpenClaw has open", () => {
     }
   });
 
-  it("skips a database left with a -wal and no -shm", () => {
+  it("skips a database left with a -wal and no -shm", async () => {
     const dir = home();
     write(join(dir, `${AGENT}-wal`), "frames");
     expect(readOpenClawHome(dir).skipped).toContainEqual({
       what: "database",
       where: join(dir, AGENT),
       why: "OpenClaw was not closed cleanly; open and close it once",
+      left: "unreadableStores",
+      count: 1,
+      bot: "main",
     });
   });
 });

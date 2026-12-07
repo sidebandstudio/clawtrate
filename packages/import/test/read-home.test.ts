@@ -28,7 +28,7 @@ const why = (home: OpenClawHome, where: string) =>
   home.skipped.filter((each) => each.where.endsWith(where)).map((each) => each.why);
 
 describe("reading an OpenClaw home", () => {
-  it("brings back both bots with their names, pictures, files and skills", () => {
+  it("brings back both bots with their names, pictures, files and skills", async () => {
     const made = makeHome();
     const home = readOpenClawHome(made.dir);
     expect(home.version).toBe("2026.11.13");
@@ -79,7 +79,7 @@ describe("reading an OpenClaw home", () => {
     expect(research?.chats).toEqual([]);
   });
 
-  it("brings back schedules at a time, on an interval and on a cron expression, and names the rest", () => {
+  it("brings back schedules at a time, on an interval and on a cron expression, and names the rest", async () => {
     const home = readOpenClawHome(makeHome().dir);
     expect(
       home.schedules.map(({ source, agentId, when, message }) => ({
@@ -120,7 +120,7 @@ describe("reading an OpenClaw home", () => {
     ]);
   });
 
-  it("brings back past chats in order, plain and compressed messages alike", () => {
+  it("brings back past chats in order, plain and compressed messages alike", async () => {
     const home = readOpenClawHome(makeHome().dir);
     const [plans, telegram] = home.bots[0]?.chats ?? [];
     expect(plans).toMatchObject({
@@ -129,7 +129,7 @@ describe("reading an OpenClaw home", () => {
       startedAt: 1,
       updatedAt: 5,
     });
-    const messages = [...(plans?.messages() ?? [])];
+    const messages = await Array.fromAsync(plans?.messages() ?? []);
     expect(messages.map(({ source, role, text }) => [source.seq, role, text])).toEqual([
       [2, "user", "What's on today?"],
       [3, "assistant", "Two meetings."],
@@ -149,33 +149,34 @@ describe("reading an OpenClaw home", () => {
     expect(messages[3]?.skipped).toEqual([{ what: "picture", count: 1 }]);
 
     expect(telegram).toMatchObject({ key: "agent:main:telegram:direct:42", title: "Telegram" });
-    const later = [...(telegram?.messages() ?? [])].map(({ source, text }) => [
+    const later = (await Array.fromAsync(telegram?.messages() ?? [])).map(({ source, text }) => [
       source.session,
       source.seq,
       text,
     ]);
     expect(later).toEqual([
       ["s-b1", 1, "Old hello"],
+      ["s-b1", 2, "Archived reply"],
       ["s-b2", 1, "New hello"],
       ["s-b2", 2, "Hi again"],
     ]);
-    expect(home.skipped).toContainEqual(
-      expect.objectContaining({ what: "1 message", why: "kept in a cold archive" }),
-    );
+    expect(telegram?.skipped).toEqual([]);
   });
 
-  it("returns nothing from a decoy and leaves the home byte for byte as it was", () => {
+  it("returns nothing from a decoy and leaves the home byte for byte as it was", async () => {
     const made = makeHome();
     const before = treeHash(made.root);
     const home = readOpenClawHome(made.dir);
-    const messages = home.bots.flatMap((bot) => bot.chats.flatMap((chat) => [...chat.messages()]));
+    const messages = await Promise.all(
+      home.bots.flatMap((bot) => bot.chats.map((chat) => Array.fromAsync(chat.messages()))),
+    );
     expect(JSON.stringify([home, messages])).not.toContain(DECOY);
     expect(why(home, "workspace/secret.md")).toEqual(["a link"]);
     expect(why(home, "memory/linked.md")).toEqual(["a link"]);
     expect(treeHash(made.root)).toEqual(before);
   });
 
-  it("makes one bot `main` without entries, and skips a database a newer OpenClaw wrote or left mid-write", () => {
+  it("makes one bot `main` without entries, and skips a database a newer OpenClaw wrote or left mid-write", async () => {
     const dir = tempDir("oc-bare-");
     write(
       join(dir, "openclaw.json"),
@@ -198,7 +199,7 @@ describe("reading an OpenClaw home", () => {
 });
 
 describe("finding OpenClaw homes", () => {
-  it("finds the named, profile and older folders under the given home, and the one OPENCLAW_STATE_DIR names", () => {
+  it("finds the named, profile and older folders under the given home, and the one OPENCLAW_STATE_DIR names", async () => {
     const home = tempDir("oc-user-");
     for (const name of [".openclaw", ".openclaw-work", ".clawdbot", "moved/state", ".other"])
       mkdirSync(join(home, name), { recursive: true });

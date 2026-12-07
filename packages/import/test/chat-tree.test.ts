@@ -24,10 +24,11 @@ const onlyChat = (dir: string): OpenClawChat => {
   return chat;
 };
 
-const texts = (chat: OpenClawChat) => [...chat.messages()].map((each) => each.text);
+const texts = async (chat: OpenClawChat) =>
+  (await Array.fromAsync(chat.messages())).map((each) => each.text);
 
 describe("a chat as OpenClaw shows it", () => {
-  it("replaces rewritten messages by their copies and leaves the originals out", () => {
+  it("replaces rewritten messages by their copies and leaves the originals out", async () => {
     const chat = onlyChat(
       homeWithChat([
         { seq: 1, event: message("m1", "user", "Long question") },
@@ -49,13 +50,13 @@ describe("a chat as OpenClaw shows it", () => {
         { seq: 5, event: message("m3", "user", "Thanks") },
       ]),
     );
-    expect(texts(chat)).toEqual(["Question", "Answer", "Thanks"]);
+    expect(await texts(chat)).toEqual(["Question", "Answer", "Thanks"]);
     expect(chat.skipped).toEqual([
       expect.objectContaining({ what: "2 messages", why: "on a branch OpenClaw no longer shows" }),
     ]);
   });
 
-  it("follows a leaf control to the branch it selects, and its descendants through it", () => {
+  it("follows a leaf control to the branch it selects, and its descendants through it", async () => {
     const chat = onlyChat(
       homeWithChat([
         { seq: 1, event: message("a1", "user", "Pick a colour") },
@@ -65,28 +66,31 @@ describe("a chat as OpenClaw shows it", () => {
         { seq: 5, event: { ...message("a3", "user", "Blue it is"), parentId: "l1" } },
       ]),
     );
-    expect(texts(chat)).toEqual(["Pick a colour", "Blue", "Blue it is"]);
+    expect(await texts(chat)).toEqual(["Pick a colour", "Blue", "Blue it is"]);
     expect(chat.skipped.map((each) => each.what)).toEqual(["1 message"]);
   });
 });
 
 describe("reading a chat's messages later", () => {
-  it("reports a database it can open but not query, and never throws", () => {
+  it("reports a database it can open but not query, and never throws", async () => {
     const dir = homeWithChat([{ seq: 1, event: message("a1", "user", "Hello") }]);
     const chat = onlyChat(dir);
     const db = new DatabaseSync(join(dir, DB));
     db.exec("DROP TABLE transcript_events");
     db.close();
-    expect(texts(chat)).toEqual([]);
+    expect(await texts(chat)).toEqual([]);
     expect(chat.skipped.map((each) => each.why)).toEqual(["could not be read"]);
     expect(readOpenClawHome(dir).skipped).toContainEqual({
       what: "database",
       where: join(dir, DB),
       why: "could not be read",
+      left: "unreadableStores",
+      count: 1,
+      bot: "main",
     });
   });
 
-  it("reads rows OpenClaw added after the home was read, while it still runs", () => {
+  it("reads rows OpenClaw added after the home was read, while it still runs", async () => {
     const dir = homeWithChat([{ seq: 1, event: message("a1", "user", "Hello") }]);
     const chat = onlyChat(dir);
     const live = new DatabaseSync(join(dir, DB), { enableForeignKeyConstraints: false });
@@ -94,22 +98,22 @@ describe("reading a chat's messages later", () => {
       writeEvents(live, "s-1", [
         { seq: 2, event: { ...message("a2", "assistant", "Hi"), parentId: "a1" } },
       ]);
-      expect(texts(chat)).toEqual(["Hello", "Hi"]);
+      expect(await texts(chat)).toEqual(["Hello", "Hi"]);
     } finally {
       live.close();
     }
   });
 
-  it("says so in the chat's skipped, never throws, when the database has gone or become a link", () => {
+  it("says so in the chat's skipped, never throws, when the database has gone or become a link", async () => {
     const dir = homeWithChat([{ seq: 1, event: message("a1", "user", "Hello") }]);
     const gone = onlyChat(dir);
     const linked = onlyChat(dir);
     const moved = join(dir, "moved.sqlite");
     renameSync(join(dir, DB), moved);
-    expect(texts(gone)).toEqual([]);
+    expect(await texts(gone)).toEqual([]);
     expect(gone.skipped.map((each) => each.why)).toEqual(["missing"]);
     symlinkSync(moved, join(dir, DB));
-    expect(texts(linked)).toEqual([]);
+    expect(await texts(linked)).toEqual([]);
     expect(linked.skipped.map((each) => each.why)).toEqual(["a link"]);
   });
 });
