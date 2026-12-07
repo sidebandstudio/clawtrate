@@ -151,21 +151,26 @@ function raisePayloadLimit(socket: WebSocket): void {
   receiver._maxPayload = HARD_FRAME_BYTES;
 }
 
+/** Throws unless `secret` is long and varied enough to be the owner's. */
+export function checkOwnerSecret(secret: unknown): void {
+  if (typeof secret !== "string" || secret.length < MIN_SECRET_CHARS) {
+    throw new Error(`The owner's secret must be at least ${MIN_SECRET_CHARS} characters.`);
+  }
+  // The caller passes random bytes; this only catches a mistake, such as one letter repeated.
+  if (new Set(secret).size < MIN_SECRET_DISTINCT_CHARS) {
+    throw new Error(
+      `The owner's secret must have at least ${MIN_SECRET_DISTINCT_CHARS} different characters.`,
+    );
+  }
+}
+
 /** Puts the record on a WebSocket at `/ws`. */
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
-  if (typeof ownerSecret !== "string" || ownerSecret.length < MIN_SECRET_CHARS) {
-    throw new Error(`The owner's secret must be at least ${MIN_SECRET_CHARS} characters.`);
-  }
-  // The caller passes random bytes; this only catches a mistake, such as one letter repeated.
-  if (new Set(ownerSecret).size < MIN_SECRET_DISTINCT_CHARS) {
-    throw new Error(
-      `The owner's secret must have at least ${MIN_SECRET_DISTINCT_CHARS} different characters.`,
-    );
-  }
+  checkOwnerSecret(ownerSecret);
   const startId = randomUUID();
   const connections = new Set<Connection>();
   let closing: Promise<void> | undefined;

@@ -7,15 +7,19 @@ import {
   checkBots,
   createBotResolver,
 } from "./bots/work.ts";
-import { openHome, type EngineHome } from "./home.ts";
+import { openHomeRecord, prepareHome } from "./home.ts";
 import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
-import { openDatabase } from "./schema.ts";
-import { startEngineServer, type EngineServer } from "./server.ts";
+import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
 import { Live } from "./turns/live.ts";
-import { createTurnRunner, type TurnClock, type TurnRunner } from "./turns/runner.ts";
+import {
+  createTurnRunner,
+  SESSION_OPEN_WAIT_MS,
+  type TurnClock,
+  type TurnRunner,
+} from "./turns/runner.ts";
 import type { Command, CommitResult } from "./types.ts";
-import type { Worker } from "./worker.ts";
+import { EngineClosingError, type Worker } from "./worker.ts";
 
 export interface StartEngineOptions {
   /** The engine's folder, made when missing. One engine at a time may run in it. */
@@ -28,6 +32,8 @@ export interface StartEngineOptions {
   allowedOrigins?: readonly string[];
   /** The adapter for each agent kind a bot can run on. */
   agents: ReadonlyMap<string, AgentAdapter>;
+  /** The environment an agent's program is started with: nothing else reaches it. */
+  env: Readonly<Record<string, string>>;
   clock?: TurnClock;
 }
 
@@ -49,26 +55,29 @@ const SYSTEM_CLOCK: TurnClock = {
 
 /**
  * The record, which stops taking commands once the engine is closing, apart from the worker's
- * reports. So a turn cut short by the close is left running in the record, and the next start
- * stops it with its line, as after any other restart.
+ * reports. A turn cut short by the close is left running in it, and the next start stops it with
+ * its line, as after any other restart; other work refused this way waits for the next start.
  */
 class EngineHomeRecord extends EngineRecord {
   closing = false;
 
   override commit(command: Command): CommitResult {
-    if (this.closing) throw new Error("The engine is closing.");
+    if (this.closing) throw new EngineClosingError();
     return super.commit(command);
   }
 }
 
+const isObject = (value: unknown): boolean =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 /** Starts the engine in `options.home` and resolves once its socket is listening. */
 export async function startEngine(options: StartEngineOptions): Promise<Engine> {
-  const { home: folder, ownerSecret, agents, clock = SYSTEM_CLOCK } = options;
+  const { home: folder, ownerSecret, agents, env, clock = SYSTEM_CLOCK } = options;
   if (typeof folder !== "string" || folder === "") throw new Error("The engine needs a home.");
-  if (typeof ownerSecret !== "string") throw new Error("The engine needs the owner's secret.");
+  checkOwnerSecret(ownerSecret);
   if (!(agents instanceof Map)) throw new Error("The engine needs its agents.");
+  if (!isObject(env)) throw new Error("The engine needs the agents' environment.");
 
-  let home: EngineHome | undefined;
   let record: EngineHomeRecord | undefined;
   let runner: TurnRunner | undefined;
   let worker: Worker | undefined;
@@ -76,31 +85,29 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   const shutDown = async (): Promise<void> => {
     try {
-      await server?.close();
+      // All begin at once, so nothing new starts once the close has begun.
+      const serverClosed = server?.close();
       if (record !== undefined) record.closing = true;
-      // No new work is taken; the work in hand ends with its agent's session.
       const stopped = worker?.stop();
-      await runner?.close();
-      await stopped;
+      // The work in hand ends with its agent's session; work that would not end is given up on.
+      const sessionsClosed = runner?.close();
+      let cancel = () => {};
+      const giveUp = new Promise<void>((resolve) => {
+        cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve);
+      });
+      await serverClosed;
+      await sessionsClosed;
+      await Promise.race([stopped, giveUp]);
+      cancel();
     } finally {
       record?.close();
-      home?.release();
     }
   };
 
   try {
-    home = openHome(folder, clock);
-    const { botsRoot } = home;
-    record = new EngineHomeRecord(openDatabase(home.recordPath), {});
-    checkBots({ record, botsRoot, at: clock.now() });
+    const { recordPath, botsRoot } = prepareHome(folder);
+    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), {});
     const live = new Live();
-    const resolveBot = createBotResolver({ record, botsRoot, rules: ENGINE_RULES });
-    runner = createTurnRunner({ record, agents, resolveBot, live, clock });
-    worker = record.startWorker({
-      handlers: { ...runner.handlers, ...botEffectHandlers(botsRoot) },
-      now: clock.now,
-      wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
-    });
     server = await startEngineServer({
       record,
       ownerSecret,
@@ -112,6 +119,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       callers: botCallers({ record, botsRoot }),
       clock,
       live,
+    });
+    // Last, once nothing else can fail: what changes the record and starts agents.
+    checkBots({ record, botsRoot, at: clock.now() });
+    const resolveBot = createBotResolver({ record, botsRoot, rules: ENGINE_RULES });
+    runner = createTurnRunner({ record, agents, resolveBot, live, clock, env: { ...env } });
+    worker = record.startWorker({
+      handlers: { ...runner.handlers, ...botEffectHandlers(botsRoot) },
+      now: clock.now,
+      wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
     });
   } catch (error) {
     await shutDown();

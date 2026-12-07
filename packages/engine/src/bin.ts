@@ -4,6 +4,7 @@
 // when its standard input ends or it is asked to stop.
 import { createReadStream } from "node:fs";
 import type { Readable, Writable } from "node:stream";
+import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
 import { ClaudeAdapter, CodexAdapter, type AgentAdapter } from "@clawtrate/agents";
 import engine from "../package.json" with { type: "json" };
@@ -34,28 +35,42 @@ export function parseEngineArgs(argv: readonly string[]): EngineArgs {
   return { home, secretFd };
 }
 
-/** Reads the owner's secret from `fd`, up to its first line break or its end, and closes it. */
-export function readSecret(fd: number): Promise<string> {
+/**
+ * Reads the owner's secret from `fd`, a pipe the parent passes, up to its first line break or its
+ * end, and closes it. A terminal is refused: the secret is never typed.
+ */
+export function readSecret(
+  fd: number,
+  isTerminal: (fd: number) => boolean = isatty,
+): Promise<string> {
+  if (isTerminal(fd)) {
+    return Promise.reject(new Error("The owner's secret comes from a pipe, never a terminal."));
+  }
   return new Promise((resolve, reject) => {
     const stream = createReadStream("", { fd, autoClose: true });
     const chunks: Buffer[] = [];
     let size = 0;
     let failure: Error | undefined;
+    const tooLong = () => new Error("The owner's secret is too long.");
     const finish = (error?: Error): void => {
       failure ??= error;
       stream.destroy();
     };
     // Settled once the descriptor is closed.
     stream.on("close", () => {
+      const secret = Buffer.concat(chunks).toString("utf8").replace(/\r$/, "");
+      if (failure === undefined && Buffer.byteLength(secret) > MAX_SECRET_BYTES)
+        failure = tooLong();
       if (failure !== undefined) reject(failure);
-      else resolve(Buffer.concat(chunks).toString("utf8").replace(/\r$/, ""));
+      else resolve(secret);
     });
     stream.on("data", (chunk: string | Buffer) => {
       const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
       const end = bytes.indexOf(0x0a);
       chunks.push(end === -1 ? bytes : bytes.subarray(0, end));
       size += end === -1 ? bytes.length : end;
-      if (size > MAX_SECRET_BYTES) finish(new Error("The owner's secret is too long."));
+      // Room for a line's "\r", taken off before the length counts.
+      if (size > MAX_SECRET_BYTES + 1) finish(tooLong());
       else if (end !== -1) finish();
     });
     stream.on("end", () => finish());
@@ -66,51 +81,66 @@ export function readSecret(fd: number): Promise<string> {
 export interface RunEngineOptions {
   argv: readonly string[];
   agents: ReadonlyMap<string, AgentAdapter>;
+  env: Readonly<Record<string, string>>;
   stdin: Readable;
   stdout: Writable;
 }
 
-/** Starts the engine as `argv` says, tells `stdout` where it listens, and closes it when `stdin` ends. */
-export async function runEngine(options: RunEngineOptions): Promise<Engine> {
-  const { home, secretFd } = parseEngineArgs(options.argv);
-  const ownerSecret = await readSecret(secretFd);
-  const started = await startEngine({ home, ownerSecret, agents: options.agents });
-  const { port, engineId } = started;
-  options.stdout.write(`${JSON.stringify({ port, engineId })}\n`);
-  const close = (): void => void started.close();
-  options.stdin.once("end", close).once("close", close).resume();
-  return started;
+export interface RunningEngine {
+  engine: Engine;
+  /** Resolves once standard input has ended and the engine has closed. */
+  closed: Promise<void>;
 }
 
+/** Starts the engine as `argv` says, tells `stdout` where it listens, and closes it when `stdin` ends. */
+export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
+  const { home, secretFd } = parseEngineArgs(options.argv);
+  const ownerSecret = await readSecret(secretFd);
+  const { agents, env, stdin } = options;
+  const engine = await startEngine({ home, ownerSecret, agents, env });
+  const { port, engineId } = engine;
+  options.stdout.write(`${JSON.stringify({ port, engineId })}\n`);
+  const closed = new Promise<void>((resolve, reject) => {
+    const close = (): void => void engine.close().then(resolve, reject);
+    // An input that ended before the engine listened has nothing more to say.
+    if (stdin.readableEnded || stdin.destroyed) return close();
+    stdin.once("end", close).once("close", close).resume();
+  });
+  return { engine, closed };
+}
+
+/** The environment as the agents' programs get it: this process's own, its values set. */
+export const ownEnvironment = (env: NodeJS.ProcessEnv): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+  );
+
 async function main(): Promise<void> {
+  const fail = (error: unknown): never => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  };
+  const started: { running?: Promise<RunningEngine> } = {};
+  // First, so a stop asked for while the engine starts still closes what it started.
+  const stop = (): void =>
+    void started.running?.then(({ engine }) => engine.close()).then(() => process.exit(0), fail);
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
   // The only place the agents' real programs can be reached from.
   const agents = new Map<string, AgentAdapter>([
     ["codex", new CodexAdapter({ version: engine.version })],
     ["claude", new ClaudeAdapter()],
   ]);
-  let started: Engine;
-  try {
-    started = await runEngine({
-      argv: process.argv.slice(2),
-      agents,
-      stdin: process.stdin,
-      stdout: process.stdout,
-    });
-  } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    process.exit(1);
-  }
-  const exit = (): void =>
-    void started.close().then(
-      () => process.exit(0),
-      (error: unknown) => {
-        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-        process.exit(1);
-      },
-    );
-  process.stdin.once("end", exit);
-  process.once("SIGTERM", exit);
-  process.once("SIGINT", exit);
+  const running = (started.running = runEngine({
+    argv: process.argv.slice(2),
+    agents,
+    env: ownEnvironment(process.env),
+    stdin: process.stdin,
+    stdout: process.stdout,
+  }));
+  const { closed } = await running.catch(fail);
+  await closed.catch(fail);
+  process.exit(0);
 }
 
 if (import.meta.main) await main();

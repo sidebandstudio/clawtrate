@@ -11,11 +11,16 @@ import type {
 } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import type { CommitResult, FailureKind, Payload, Task } from "../types.ts";
-import { REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
+import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import type { Live } from "./live.ts";
 
 /** A task's agent session is closed after this long without a turn. */
 export const SESSION_IDLE_MS = 10 * 60_000;
+/**
+ * `close()` waits this long for sessions still opening, then gives up on them. One that opens
+ * after the close began is closed at once and its turn is not started.
+ */
+export const SESSION_OPEN_WAIT_MS = 10_000;
 /** While a reply streams, the record is written at most this often. */
 export const STREAM_WRITE_MS = 2000;
 export const FRESH_CONVERSATION_LINE =
@@ -55,7 +60,10 @@ export interface TurnRunnerOptions {
 export interface TurnRunner {
   /** For the record's worker: `turn.start` and the effects of what a person sends during a turn. */
   readonly handlers: Record<string, EffectHandler>;
-  /** Closes every open agent session. */
+  /**
+   * Closes every open agent session and opens no more; waits for those still opening up to
+   * `SESSION_OPEN_WAIT_MS`.
+   */
   close(): Promise<void>;
 }
 
@@ -131,6 +139,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const { record, agents, resolveBot, live, clock, env = {} } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
+  /** Each session being opened, until it is open (or, after a close began, closed again). */
+  const opening = new Set<Promise<void>>();
+  let closing = false;
 
   /** Internal commands carry the worker's report prefix, which no client may send. */
   const commitAs = (id: string, kind: string, payload: Payload): CommitResult | undefined => {
@@ -140,6 +151,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return undefined; // The record is closed: this process is ending.
     }
   };
+  /** For work that is not done until it is written: a failure, the engine closing included, is the handler's. */
+  const mustCommit = (id: string, kind: string, payload: Payload): CommitResult =>
+    record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
   const report = (turn: Running, kind: string, payload: Payload) =>
     commitAs(`${turn.id}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
 
@@ -247,8 +261,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return kept;
     }
     if (kept !== undefined) await closeSession(task.id, kept);
+    if (closing) throw new EngineClosingError();
     const resume = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
-    const session = await adapter.openSession({
+    const opened = adapter.openSession({
       cwd: bot.folder,
       instructions: bot.instructions,
       env,
@@ -258,6 +273,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
       ...(bot.secrets === undefined ? {} : { secrets: bot.secrets }),
     });
+    const settled = opened.then(
+      (session) => (closing ? session.close().catch(() => {}) : undefined),
+      () => {},
+    );
+    opening.add(settled);
+    void settled.finally(() => opening.delete(settled));
+    const session = await opened;
+    // Closed already, by `settled`: the turn waits for the next start.
+    if (closing) throw new EngineClosingError();
     const held: Held = { session, key, sessionId: task.agentSessionId };
     sessions.set(task.id, held);
     session.subscribe((event) => onEvent(task.id, held, event));
@@ -281,28 +305,38 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         message: `No agent "${bot.agent}" is set up.`,
       });
     }
-    const begun = report(turn, "turn.begin", { canSteer: adapter.capabilities().canSteer });
-    if (!begun?.events.length) return;
+    const { canSteer } = adapter.capabilities();
+    const begun = mustCommit(`${turn.id}:${++turn.count}`, "turn.begin", {
+      turnId: turn.id,
+      canSteer,
+    });
+    if (!begun.events.length) return;
     active.set(turn.taskId, turn);
     try {
       turn.session = await sessionFor(task, bot, adapter);
       if (turn.stopRequested) return finish(turn, "stopped");
       await turn.session.session.startTurn({ turnId: turn.id, text: message.text, files: [] });
     } catch (error) {
-      return finish(turn, "failed", { kind: "other", message: reason(error) });
+      if (!(error instanceof EngineClosingError)) {
+        return finish(turn, "failed", { kind: "other", message: reason(error) });
+      }
+      finish(turn, "stopped");
+      throw error;
     }
     await turn.whenEnded;
   };
 
   /**
-   * Resolves once the turn has ended, however it ended. It never throws: a retry would start the
-   * turn a second time, so its own errors end the turn instead.
+   * Resolves once the turn has ended, however it ended. It throws only when the engine closed
+   * before the agent had the turn: a retry would start it a second time, so its other errors end
+   * the turn instead.
    */
   const startTurn: EffectHandler = async (effect) => {
     const turn = newRunning(String(effect.payload.turnId), effect.taskId ?? "");
     try {
       await run(turn);
     } catch (error) {
+      if (error instanceof EngineClosingError) throw error;
       finish(turn, "failed", { kind: "other", message: reason(error) });
     }
     return undefined;
@@ -339,7 +373,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           // The agent would not take it: the message gets a turn of its own.
         }
       }
-      commitAs(`${messageId}:requeue`, "message.requeue", { messageId });
+      mustCommit(`${messageId}:requeue`, "message.requeue", { messageId });
       return undefined;
     },
 
@@ -360,7 +394,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         }
       }
       // An answer goes to the task as a new message; a skip needs none.
-      commitAs(`${turnId}:${requestId}:forward`, "request.forward", { turnId, requestId });
+      mustCommit(`${turnId}:${requestId}:forward`, "request.forward", { turnId, requestId });
       return undefined;
     },
   };
@@ -375,7 +409,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   return {
     handlers,
     async close() {
+      closing = true;
+      let cancel = () => {};
+      const giveUp = new Promise<void>(
+        (resolve) => (cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve)),
+      );
       await Promise.all([...sessions].map(([taskId, held]) => closeSession(taskId, held)));
+      await Promise.race([Promise.all(opening), giveUp]);
+      cancel();
     },
   };
 }
