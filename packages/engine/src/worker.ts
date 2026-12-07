@@ -8,7 +8,7 @@ import {
   settle,
 } from "./effects.ts";
 import { transaction } from "./schema.ts";
-import type { Command, Effect, Payload } from "./types.ts";
+import type { Command, CommitResult, Effect, Payload } from "./types.ts";
 
 /** What a handler reports; it is committed as a command. */
 export interface EffectReport {
@@ -27,15 +27,17 @@ export interface WorkerOptions {
 }
 
 export interface Worker {
-  /** Resolves when no effect is pending or running. */
+  /** Resolves when no effect is pending or running; rejects with a database error that stopped a round. */
   drain(): Promise<void>;
   /** Lets the effect in hand finish, then runs no more. */
   stop(): Promise<void>;
+  /** The last database error the worker met; the next wake tries again. */
+  readonly lastError: unknown;
 }
 
 export interface WorkerHost {
   db: DatabaseSync;
-  commitInside(command: Command, alsoInside: () => void): void;
+  commitInside(command: Command, alsoInside: (result: CommitResult) => void): void;
   onQueued(wake: () => void): () => void;
 }
 
@@ -50,7 +52,9 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   const wait = options.wait ?? ((ms) => new Promise<void>((done) => setTimeout(done, ms)));
   let running = false;
   let stopped = false;
-  let pump = Promise.resolve();
+  let lastError: unknown;
+  /** Resolves with the database error that ended the round, if one did. */
+  let pump: Promise<unknown> = Promise.resolve(undefined);
 
   const run = async (effect: Effect): Promise<void> => {
     const handler = options.handlers[effect.kind];
@@ -60,16 +64,32 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
       );
       return;
     }
+    let report: EffectReport | undefined;
     try {
-      const report = await handler(effect);
-      const done = () => settle(db, effect.effectId, "succeeded", now());
-      if (report === undefined) transaction(db, done);
-      else {
-        const id = reportCommandId(effect.effectId);
-        host.commitInside({ id, kind: report.kind, payload: report.payload, at: now() }, done);
-      }
+      report = await handler(effect);
     } catch (error) {
       transaction(db, () => retryOrFail(db, effect, now(), reason(error)));
+      return;
+    }
+    // The work is done: from here a failure marks the effect failed and never runs it again.
+    try {
+      if (report === undefined)
+        transaction(db, () => settle(db, effect.effectId, "succeeded", now()));
+      else {
+        const id = reportCommandId(effect.effectId);
+        host.commitInside(
+          { id, kind: report.kind, payload: report.payload, at: now() },
+          (result) => {
+            const { status, error } = result.receipt;
+            if (status === "accepted") settle(db, effect.effectId, "succeeded", now());
+            else settle(db, effect.effectId, "failed", now(), `The report was refused: ${error}`);
+          },
+        );
+      }
+    } catch (error) {
+      transaction(db, () =>
+        settle(db, effect.effectId, "failed", now(), `The report failed: ${reason(error)}`),
+      );
     }
   };
 
@@ -91,6 +111,11 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
           const effect = transaction(db, () => claim(db, next.effectId, now()));
           if (effect !== undefined) await run(effect);
         }
+        return undefined;
+      } catch (error) {
+        // A database error (busy, or the record closed under a handler): kept, never thrown.
+        lastError = error;
+        return error;
       } finally {
         // Set in the same step that found nothing left, so a wake just after is never lost.
         running = false;
@@ -106,14 +131,19 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     async drain() {
       for (;;) {
         wake();
-        await pump;
-        if (stopped || !hasUnsettled(db)) return;
+        const error = await pump;
+        if (stopped) return;
+        if (error !== undefined) throw error;
+        if (!hasUnsettled(db)) return;
       }
     },
     async stop() {
       stopped = true;
       unsubscribe();
       await pump;
+    },
+    get lastError() {
+      return lastError;
     },
   };
 }

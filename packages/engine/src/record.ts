@@ -42,6 +42,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   resultSequence: Number(row.result_sequence),
   status: row.status === "refused" ? "refused" : "accepted",
   error: row.error === null ? null : String(row.error),
+  made: JSON.parse(String(row.made_json)) as string[],
 });
 
 export class EngineRecord {
@@ -111,14 +112,16 @@ export class EngineRecord {
     return this.#worker;
   }
 
+  /** Stops the worker, without waiting for a handler in flight, then closes the database. */
   close(): void {
+    void this.#worker?.stop();
     if (this.#db.isOpen) this.#db.close();
   }
 
-  #commit(command: Command, alsoInside: () => void): CommitResult {
+  #commit(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
     const { result, queued } = transaction(this.#db, () => {
       const written = this.#write(command);
-      alsoInside();
+      alsoInside(written.result);
       return written;
     });
     if (result.committed) this.#announce(result.events);
@@ -141,12 +144,19 @@ export class EngineRecord {
     }
     const decide = this.#deciders[command.kind];
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
-    const decision = decide(stateView(db), command, this.#newId);
+    // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
+    const made: string[] = [];
+    const decision = decide(stateView(db), command, () => {
+      const id = this.#newId();
+      made.push(id);
+      return id;
+    });
     const settle = db.prepare(
-      "UPDATE receipts SET status = ?, error = ?, result_sequence = ? WHERE command_id = ?",
+      `UPDATE receipts SET status = ?, error = ?, result_sequence = ?, made_json = ?
+       WHERE command_id = ?`,
     );
     if ("refused" in decision) {
-      settle.run("refused", decision.refused, log.headSequence(db), command.id);
+      settle.run("refused", decision.refused, log.headSequence(db), "[]", command.id);
       return {
         result: { committed: true, receipt: this.#receipt(command.id), events: [] },
         queued: false,
@@ -156,7 +166,7 @@ export class EngineRecord {
     for (const effect of decision.effects) {
       enqueueEffect(db, this.#newId(), command.id, effect, command.at);
     }
-    settle.run("accepted", null, log.headSequence(db), command.id);
+    settle.run("accepted", null, log.headSequence(db), JSON.stringify(made), command.id);
     return {
       result: { committed: true, receipt: this.#receipt(command.id), events },
       queued: decision.effects.length > 0,

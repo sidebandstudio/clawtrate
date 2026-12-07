@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import { EVENT_RETENTION_MS } from "../src/index.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 
 const count = (path: string, table: string): number => {
@@ -25,6 +26,16 @@ describe("commit", () => {
     expect(count(path, "receipts")).toBe(1);
     expect(count(path, "events")).toBe(1);
     expect(count(path, "tasks")).toBe(1);
+  });
+
+  it("answers a repeat with the ids the command made after its events are pruned", () => {
+    const record = testRecord();
+    const first = createTask(record);
+    expect(first.receipt.made).toEqual([taskIdOf(first)]);
+    expect(record.prune(1000 + EVENT_RETENTION_MS + 1)).toBe(1);
+    const again = createTask(record, "create-1", 5000);
+    expect(again.events).toEqual([]);
+    expect(again.receipt).toEqual(first.receipt);
   });
 
   it("writes nothing at all when a projector throws", () => {

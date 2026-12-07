@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
   MAX_ATTEMPTS,
@@ -27,6 +28,15 @@ const remember: Decider = (_state, command) => ({
 });
 
 const withTask = (record: EngineRecord) => taskIdOf(createTask(record));
+
+const effectRows = (path: string) => {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return db.prepare("SELECT kind, status, attempt_count, last_error FROM effects").all();
+  } finally {
+    db.close();
+  }
+};
 
 describe("effects", () => {
   it("run after their command commits and report back as a command, once", async () => {
@@ -125,6 +135,82 @@ describe("effects", () => {
     await worker.drain();
     expect(attempts).toEqual([1, 2, 3].slice(0, MAX_ATTEMPTS));
     expect(waits).toEqual([1000, 2000]);
+    await worker.stop();
+  });
+
+  it("marks failed, at a restart, an effect the process ended during each of its attempts", async () => {
+    const path = recordPath();
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      const record = testRecord(path, { deciders: { "note.remember": remember } });
+      let held!: () => void;
+      const holding = new Promise<void>((resolve) => (held = resolve));
+      record.startWorker({ handlers: { "note.save": () => (held(), new Promise(() => {})) } });
+      record.commit({ id: "note-1", kind: "note.remember", payload: {}, at: 3000 });
+      await holding;
+      record.close();
+    }
+    const ran: string[] = [];
+    const after = testRecord(path, { deciders: { "note.remember": remember } });
+    const worker = after.startWorker({
+      handlers: { "note.save": async () => void ran.push("note") },
+    });
+    await worker.drain();
+    expect(ran).toEqual([]);
+    expect(effectRows(path)).toMatchObject([{ status: "failed", attempt_count: MAX_ATTEMPTS }]);
+    await worker.stop();
+  });
+
+  it("keeps a database error from a closed record as the worker's last error", async () => {
+    const record = testRecord();
+    const taskId = withTask(record);
+    let claimed!: () => void;
+    let finish!: () => void;
+    const started = new Promise<void>((resolve) => (claimed = resolve));
+    const worker = record.startWorker({
+      handlers: {
+        "turn.start": () => {
+          claimed();
+          return new Promise((resolve) => (finish = () => resolve(undefined)));
+        },
+      },
+    });
+    sendMessage(record, taskId, "send-1");
+    await started;
+    record.close();
+    finish();
+    await worker.stop();
+    expect(String(worker.lastError)).toMatch(/not open/);
+  });
+
+  it("marks failed, and never runs again, an effect whose report is refused or throws", async () => {
+    const path = recordPath();
+    const record = testRecord(path, {
+      deciders: { "turn.refuse": () => ({ refused: "Not now." }) },
+    });
+    const taskId = withTask(record);
+    const reports = ["turn.unknown", "turn.refuse"];
+    let calls = 0;
+    const worker = record.startWorker({
+      handlers: {
+        "turn.start": async () => ({ kind: reports[calls++] ?? "", payload: { taskId } }),
+      },
+    });
+    sendMessage(record, taskId, "send-1");
+    sendMessage(record, taskId, "send-2");
+    await worker.drain();
+    expect(calls).toBe(2);
+    expect(effectRows(path)).toEqual([
+      expect.objectContaining({
+        status: "failed",
+        attempt_count: 1,
+        last_error: "The report failed: No decider for turn.unknown",
+      }),
+      expect.objectContaining({
+        status: "failed",
+        attempt_count: 1,
+        last_error: "The report was refused: Not now.",
+      }),
+    ]);
     await worker.stop();
   });
 });

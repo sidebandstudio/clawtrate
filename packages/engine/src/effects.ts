@@ -90,13 +90,21 @@ export function retryOrFail(db: DatabaseSync, effect: Effect, now: number, error
   ).run(now + RETRY_BASE_MS * 2 ** (attempts - 1), now, error, effect.effectId);
 }
 
-/** At start: what was running when the last process ended is cancelled if it died with it, else run again. */
+/**
+ * At start: what was running when the last process ended is cancelled if it died with it, failed
+ * if it has used its attempts, else run again.
+ */
 export function recoverRunning(db: DatabaseSync, now: number): void {
   db.prepare(
     `UPDATE effects SET status = 'cancelled', completed_at = ?, updated_at = ?,
        last_error = 'The agent process ended before it finished.'
      WHERE status = 'running' AND dies_with_agent = 1`,
   ).run(now, now);
+  db.prepare(
+    `UPDATE effects SET status = 'failed', completed_at = ?, updated_at = ?,
+       last_error = 'The process ended during each of its attempts.'
+     WHERE status = 'running' AND attempt_count >= ?`,
+  ).run(now, now, MAX_ATTEMPTS);
   db.prepare(
     `UPDATE effects SET status = 'pending', available_at = ?, updated_at = ?
      WHERE status = 'running'`,

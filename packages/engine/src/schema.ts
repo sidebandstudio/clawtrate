@@ -62,6 +62,10 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 2,
+    sql: "ALTER TABLE receipts ADD COLUMN made_json TEXT NOT NULL DEFAULT '[]';",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -57,6 +57,8 @@ export interface Receipt {
   resultSequence: number;
   status: "accepted" | "refused";
   error: string | null;
+  /** The ids the command's decider made, in order (a new task's id, a message's); empty when refused. */
+  made: string[];
 }
 
 export interface Task {
