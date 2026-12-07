@@ -4,6 +4,7 @@ import {
   hasUnsettled,
   laneHeads,
   laneOf,
+  putBack,
   recoverRunning,
   retryOrFail,
   settle,
@@ -40,6 +41,17 @@ export interface WorkerHost {
   db: DatabaseSync;
   commitInside(command: Command, alsoInside: (result: CommitResult) => void): void;
   onQueued(wake: () => void): () => void;
+}
+
+/**
+ * What a handler throws when its work could not be finished because the engine is closing. The
+ * effect is put back as it was, its attempt not counted, and runs at the next start.
+ */
+export class EngineClosingError extends Error {
+  constructor() {
+    super("The engine is closing.");
+    this.name = "EngineClosingError";
+  }
 }
 
 /** Every report's command id starts with this; a client may not use it. */
@@ -120,7 +132,9 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     try {
       report = await handler(effect);
     } catch (error) {
-      transaction(db, () => retryOrFail(db, effect, now(), reason(error)));
+      if (error instanceof EngineClosingError) {
+        transaction(db, () => putBack(db, effect.effectId, now()));
+      } else transaction(db, () => retryOrFail(db, effect, now(), reason(error)));
       return;
     }
     // The work is done: from here a failure marks the effect failed and never runs it again.

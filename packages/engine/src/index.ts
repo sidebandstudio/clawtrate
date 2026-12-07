@@ -3,6 +3,7 @@ export { RecordTooNewError, SCHEMA_VERSION } from "./schema.ts";
 export { EVENT_RETENTION_MS, FOLLOW_MAX_BYTES, FOLLOW_MAX_EVENTS, FOLLOW_PAGE } from "./log.ts";
 export { MAX_ATTEMPTS, RETRY_BASE_MS } from "./effects.ts";
 export {
+  EngineClosingError,
   ERROR_RETRY_MS,
   MAX_LANES,
   MAX_TASKLESS_LANES,
@@ -53,6 +54,7 @@ export {
   createTurnRunner,
   FRESH_CONVERSATION_LINE,
   SESSION_IDLE_MS,
+  SESSION_OPEN_WAIT_MS,
   STREAM_WRITE_MS,
   type BotSetup,
   type TurnClock,
@@ -78,3 +80,6 @@ export {
   type DirectRequest,
 } from "./bots/work.ts";
 export * from "./checkins/index.ts";
+export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
+export { HomeInUseError } from "./home.ts";
+export { ENGINE_RULES } from "./rules.ts";
