@@ -170,9 +170,9 @@ export const JOB_READ_RETRIES = 4;
 export const JOB_READ_RETRY_MS = 500;
 
 /**
- * Read a bot's job for this view, asking again a few times further apart when a read fails (for
- * instance while the gateway writes a new bot's instructions). Returns a stop function that
- * cancels any waiting retry and drops a late answer.
+ * Read a bot's job for this view, asking again a few times further apart when a read fails (as one
+ * did once right after the bot was made, #1996). Returns a stop function that cancels any waiting
+ * retry and drops a late answer.
  */
 export function readBotJob(
   bridge: Pick<ClawtrateBridge, "invoke">,
