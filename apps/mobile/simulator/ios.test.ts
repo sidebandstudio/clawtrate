@@ -4696,10 +4696,12 @@ describe("the iOS app", () => {
         );
     }
   });
-  it("on iPhone, long names: a long bot name, a long pinned name and a long task title are whole in each row's and tile's accessible name, and at the largest text size each takes more than one line", async () => {
-    const LONG_BOT = "Otto, the caretaker of the media box, the backups and the certificates";
+  it("on iPhone, long names: a long bot name, a long pinned name and a long task title are whole in each row's and tile's accessible name, and at the largest text size each takes more than one line, breaking only at a space", async () => {
+    // Each long name has one word longer than a line at the largest size: it ends in "…" there.
+    const LONG_BOT = "Otto, the caretaker of Mediaboxbackupsandcertificates and more";
     const LONG_PIN = "Pip, the planner of weekend trips, errands and dinners";
-    const LONG_TITLE = "Disk almost full on the media box, and the backup drive is filling up too";
+    const LONG_TITLE = "Disk almost full on Mediaboxbackupdrivefillinguptoo, and the backups";
+    const LONG_ROUTINE = "Morning check of Certificatesbackupsandmediabox and more";
     const DISK = "agent:otto:disk-space";
     const BACKUP = "agent:otto:backup-check";
     // Short names in the same places, each one line at any size: the controls.
@@ -4739,6 +4741,7 @@ describe("the iOS app", () => {
         }
       },
     });
+    let routine: { id: string } | undefined;
     /** Each element's height, and that it holds the whole string. */
     const heightOf = async (id: string, whole: string) => {
       const view = (await layout()).get(id)?.[0];
@@ -4746,6 +4749,10 @@ describe("the iOS app", () => {
       return view!.y2 - view!.y1;
     };
     try {
+      routine = await gatewayCall<{ id: string }>(
+        "cron.add",
+        scriptedRoutine(LONG_ROUTINE, "otto"),
+      );
       launch({ fresh: true, devGateway: proxy.url });
       await steps("long-connect", [
         waitFor({ id: "welcome" }),
@@ -4795,6 +4802,27 @@ describe("the iOS app", () => {
       ]);
       expect(title).toBeGreaterThan(1.8 * (await heightOf(`task-title-${BACKUP}`, "Log")));
       await shoot("long-tasks-largest");
+      const routineRow = { id: `routine-${lit(routine.id)}` };
+      await steps("long-routine-largest", [
+        // Routines is in the list's header, above the tasks.
+        scrollTo({ id: "bot-routines" }, "UP", LARGEST_TEXT_SCROLL_MS),
+        tap({ id: "bot-routines" }),
+        waitFor({ id: "routines-title" }),
+        // The row is below the scheduler's note. The header, with the long name, reaches past the
+        // middle of the screen, where a scroll would start, so the swipes start under it.
+        {
+          repeat: {
+            times: 12,
+            while: { notVisible: routineRow },
+            commands: [{ swipe: { start: "50%,90%", end: "50%,62%", duration: 450 } }, still],
+          },
+        },
+      ]);
+      const routines = await layout();
+      const routineBox = routines.get(`routine-${routine.id}`)?.[0];
+      expect(routineBox?.text.startsWith(LONG_ROUTINE)).toBe(true);
+      await shoot("routines-long-largest");
+      await steps("long-routine-back", [tap({ id: "back" }), waitFor({ id: "bot-tasks-otto" })]);
       await steps("long-read-only-largest", [
         tap({ id: "back" }),
         waitFor({ id: "chat-more" }),
@@ -4834,6 +4862,7 @@ describe("the iOS app", () => {
     } finally {
       textSize("large");
       await proxy.close();
+      if (routine) await gatewayCall("cron.remove", { id: routine.id }).catch(() => {});
     }
   });
 

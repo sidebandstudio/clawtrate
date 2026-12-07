@@ -18,7 +18,7 @@ const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 const TALL: Size = { name: "1440x1300", width: 1440, height: 1300 };
 /** A window whose strip's view, in the whole window, is 1000 px tall: 13 16:9 slides at the end. */
-const TALLER: Size = { name: "1440x1338", width: 1440, height: 1338 };
+const TALLER: Size = { name: "1440x1129", width: 1440, height: 1129 };
 
 const SLIDES = 200;
 /** The most thumbnails drawn at once (MAX_PPTX_THUMBS). */

@@ -2,10 +2,11 @@
 // sections 3 and 4): text in one family and two weights, pill buttons, round
 // icon buttons and the status dot.
 
-import type { ComponentRef, ReactNode, Ref } from "react";
+import type { ComponentProps, ComponentRef, ReactNode, Ref } from "react";
 import {
   Pressable,
   Text,
+  useWindowDimensions,
   View,
   type StyleProp,
   type TextProps,
@@ -313,4 +314,70 @@ export function Dot({ tone, size = 8, testID }: { tone: DotTone; size?: number; 
 export function UnreadDot() {
   const { c } = useTheme();
   return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} />;
+}
+
+/** A space in Figtree, in ems, at each of the app's weights (about 0.24). */
+const SPACE_EM = 0.245;
+
+/**
+ * Letters read right to left (Hebrew, Arabic and their neighbours), or written without spaces
+ * between words (Thai, Lao, Myanmar, Khmer, Japanese, Chinese). A name holding any stays one
+ * text: iOS orders and breaks those lines itself, and its words can't be laid out one by one.
+ */
+const WHOLE_TEXT =
+  /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
+
+/**
+ * A name a person or a bot gave: a bot's, a task's, a routine's or a gateway's. Given
+ * `numberOfLines`, it is plain text that ends in "…". Otherwise it wraps only at a space, and a
+ * word longer than its line ends in "…": iOS would break that word by character, whatever the
+ * line break mode, so each word is its own line of text in a wrapping row. It never shrinks.
+ * Wrapping, the row is read as one text with the whole name, and `style` lays out the row.
+ */
+export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
+  const {
+    children,
+    numberOfLines,
+    testID,
+    style,
+    onLayout,
+    maxFontSizeMultiplier,
+    accessibilityRole = "text",
+    ...text
+  } = props;
+  const { fontScale } = useWindowDimensions();
+  const words = children.split(/\s+/).filter(Boolean);
+  if (numberOfLines !== undefined || words.length === 0 || WHOLE_TEXT.test(children)) {
+    return <Txt {...props} />;
+  }
+  const scale = Math.min(fontScale, maxFontSizeMultiplier || fontScale);
+  const space = (text.size ?? S["text-base"]) * scale * SPACE_EM;
+  const centered = !Array.isArray(style) && (style as TextStyle | null)?.textAlign === "center";
+  return (
+    <View
+      testID={testID}
+      accessible
+      accessibilityRole={accessibilityRole}
+      accessibilityLabel={children}
+      onLayout={onLayout}
+      style={[
+        { flexDirection: "row", flexWrap: "wrap", columnGap: space },
+        centered && { justifyContent: "center" },
+        style,
+      ]}
+    >
+      {words.map((word, index) => (
+        <Txt
+          key={index}
+          {...text}
+          maxFontSizeMultiplier={maxFontSizeMultiplier}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={{ maxWidth: "100%" }}
+        >
+          {word}
+        </Txt>
+      ))}
+    </View>
+  );
 }
