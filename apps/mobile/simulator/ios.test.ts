@@ -5340,12 +5340,34 @@ describe("the iOS app", () => {
       const since = Math.ceil((Date.now() - farSince) / 1000) + 30;
       const tried =
         slow && triedPictureAgain(slow, pictureReasons(appLog(since, APP_LOG_TOTAL_MS)));
+      // The exact picture sent, drawn from the bytes the gateway gave. The picture is named as
+      // soon as its bytes are in, before the image draws them and its frame takes their shape
+      // (`SentFiles.tsx`), so its middle is read again until it is the shot (#878). Only the part
+      // below the header's backdrop counts: the backdrop tints what scrolls under it, and fades
+      // out `CHAT_HEADER_FADE` points below the header (`ChatBackdrop.tsx`).
+      let seen = "no sent picture named for it";
+      await until(
+        () => `the sent picture's middle to be the shot; last seen ${seen}`,
+        async () => {
+          const at = await layout();
+          const box = at.get("sent-picture")?.find((each) => each.text === alt);
+          const transcript = at.get("transcript")?.[0];
+          if (!box || !transcript) return null;
+          const header = at.get("chat-header-overlay")?.[0];
+          const clear = header ? header.y2 + CHAT_HEADER_FADE : 0;
+          const top = Math.max(box.y1, clear);
+          const where = `${box.x1},${box.y1} to ${box.x2},${box.y2}, the header's backdrop to ${clear}`;
+          if (top >= box.y2) {
+            seen = `the picture wholly under the header, in ${where}`;
+            return null;
+          }
+          const middle = screen(transcript.x2)((box.x1 + box.x2) / 2, (top + box.y2) / 2);
+          seen = `rgb(${middle.join(", ")}) in ${where}`;
+          return near(middle, SHOT_RGB, 10) || null;
+        },
+        20_000,
+      );
       await shoot("sent-picture-protected");
-      // The exact picture sent, drawn from the bytes the gateway gave.
-      const at = await layout();
-      const box = at.get("sent-picture")!.find((each) => each.text === alt)!;
-      const pixel = screen(at.get("transcript")![0]!.x2);
-      expect(near(pixel((box.x1 + box.x2) / 2, (box.y1 + box.y2) / 2), SHOT_RGB, 10)).toBe(true);
 
       // The gateway was asked only on its media route, by GET, with no cookie, although each
       // answer set one: moved's ticket, and shot's ticket and bytes, each once, and after a tap on
