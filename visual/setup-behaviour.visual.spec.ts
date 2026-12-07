@@ -916,14 +916,15 @@ test("F-602: the host's late result for its look at start isn't put over a look 
   await expect(page.getByTestId("bot-list")).toBeVisible();
 });
 
-test("F-501: About names what the default OpenClaw uninstall leaves behind", async ({ page }) => {
+test("F-514: About says OpenClaw is removed from Settings, with its data kept if wanted", async ({
+  page,
+}) => {
   await openFixture(page, "setup=install-ready", "light");
   await page.getByRole("button", { name: "About setting up OpenClaw" }).focus();
   const about = page.getByRole("note");
-  await expect(about).toContainText("bin/openclaw --profile clawtrate uninstall");
-  await expect(about).toContainText("By default, the command removes only the gateway service.");
   await expect(about).toContainText(
-    "Your bots' files stay in the .openclaw-clawtrate folder in your home folder",
+    "Removing the Clawtrate app doesn't remove OpenClaw. To remove OpenClaw later, choose Remove OpenClaw… in Settings, under Gateway.",
   );
-  await expect(about).toContainText("program stays in the openclaw folder in Clawtrate's app data");
+  await expect(about).toContainText("You can keep the gateway's settings, bots and conversations.");
+  await expect(about).not.toContainText("uninstall");
 });

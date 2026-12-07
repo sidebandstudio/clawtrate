@@ -107,6 +107,7 @@ import type {
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
   type InstallAction,
+  type InstalledOpenClaw,
   type SetupCodeAnswer,
   type SetupCodeRead,
   type SetupHost,
@@ -222,6 +223,15 @@ export type BridgeCommand =
   | { type: "setupCancelCode" }
   /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
   | { type: "setupInstall"; action?: InstallAction }
+  /** The OpenClaw Clawtrate set up on the host's computer, by its records (F-514). */
+  | { type: "setupInstalled" }
+  /**
+   * Remove it, after the page's confirmation and then the host's own native one, which the host
+   * asks before anything starts; `keepData` keeps the profile's folder.
+   */
+  | { type: "setupRemove"; keepData: boolean }
+  /** Close the removal's report or refusal. */
+  | { type: "setupCloseRemoval" }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend"; stamp?: GatewayStamp }
   | { type: "retry"; stamp?: GatewayStamp }
@@ -1098,6 +1108,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setupConnectCode: SetupCodeAnswer;
   setupCancelCode: SetupCodeAnswer;
   setupInstall: void;
+  setupInstalled: InstalledOpenClaw | null;
+  setupRemove: void;
+  setupCloseRemoval: void;
   suspend: void;
   retry: void;
   helpCheck: void;
@@ -2639,6 +2652,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (command.action === "continue" || command.action === "replace")
         return { type: "setupInstall", action: command.action };
       throw new Error("Invalid setup install action.");
+    case "setupInstalled":
+    case "setupCloseRemoval":
+      return { type: command.type };
+    case "setupRemove":
+      if (typeof command.keepData !== "boolean") throw new Error("Invalid removal choice.");
+      return { type: "setupRemove", keepData: command.keepData };
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];
       if (
@@ -3718,6 +3737,16 @@ class ViewerSession implements BridgeSession {
         if (command.type === "setupStart") return setup.start();
         if (command.type === "setupCancel") return setup.cancel();
         return setup.reset();
+      }
+      case "setupInstalled":
+      case "setupRemove":
+      case "setupCloseRemoval": {
+        const setup = policy.setup;
+        if (!setup?.installed || !setup.remove || !setup.closeRemoval)
+          throw new Error("This host doesn't remove OpenClaw from its computer.");
+        if (command.type === "setupInstalled") return setup.installed();
+        if (command.type === "setupRemove") return setup.remove(command.keepData);
+        return setup.closeRemoval();
       }
       case "setupReadCode":
       case "setupConnectCode":

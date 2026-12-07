@@ -198,11 +198,13 @@ import type { ThisMacPane } from "./this-mac.ts";
 import {
   MAX_LOOK_OTHER_CHARS,
   MAX_LOOK_OTHERS,
+  MAX_REMOVAL_ITEMS,
   MAX_SETUP_CODE_HOST_CHARS,
   type InstallFailure,
   type SetupFailure,
   type SetupCodeUse,
   type SetupInstall,
+  type SetupRemoval,
   type SetupLook,
   type SetupState,
 } from "./setup.ts";
@@ -1777,6 +1779,19 @@ const setup = object<SetupState>()({
     phase: ENUM,
     host: text(MAX_SETUP_CODE_HOST_CHARS),
     failure: ENUM,
+  }),
+  // Removing the OpenClaw Clawtrate set up: fixed words only, and one line per item it reports.
+  removal: object<SetupRemoval>()({
+    phase: ENUM,
+    step: NUMBER,
+    keepData: FLAG,
+    refusal: ENUM,
+    failure: ENUM,
+    report: list(
+      MAX_REMOVAL_ITEMS,
+      object<SetupRemoval["report"][number]>()({ item: ENUM, state: ENUM }),
+    ),
+    forget: text(MAX_GATEWAY_URL_CHARS),
   }),
 });
 
