@@ -1,0 +1,134 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  ClaudeAdapter,
+  normalizeClaudeFrame,
+  playRecording,
+  replayClaudeQuery,
+  type AgentEvent,
+  type AgentSession,
+  type OpenSessionInput,
+  type Recording,
+} from "../../src/index.ts";
+import type { HoldPoint } from "../../src/replay/player.ts";
+import { loadRecording } from "../recordings.ts";
+
+/**
+ * A folder holding a file named `claude` that may be executed, for the adapter to find on a PATH.
+ * Nothing ever runs it: every test hands the adapter a stand-in for the SDK's `query`.
+ */
+export function fakeClaudeFolder(): {
+  readonly dir: string;
+  readonly path: string;
+  remove(): void;
+} {
+  const dir = mkdtempSync(join(tmpdir(), "claude-adapter-test-"));
+  const path = join(dir, "claude");
+  writeFileSync(path, "#!/bin/sh\nexit 1\n");
+  chmodSync(path, 0o755);
+  return { dir, path, remove: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+export interface Played {
+  readonly recording: Recording;
+  readonly player: ReturnType<typeof playRecording>;
+  readonly replay: ReturnType<typeof replayClaudeQuery>;
+  readonly adapter: ClaudeAdapter;
+  readonly logged: string[];
+}
+
+export function play(
+  source: string | Recording,
+  options: { holdAt?: readonly HoldPoint[]; unreachable?: readonly string[] } = {},
+): Played {
+  const recording = typeof source === "string" ? loadRecording(source) : source;
+  const player = playRecording(recording, {
+    normalize: normalizeClaudeFrame,
+    ...(options.holdAt ? { holdAt: options.holdAt } : {}),
+  });
+  const replay = replayClaudeQuery(
+    player.transport,
+    options.unreachable ? { unreachable: options.unreachable } : {},
+  );
+  const logged: string[] = [];
+  const adapter = new ClaudeAdapter({ run: replay.run, log: (line) => logged.push(line) });
+  return { recording, player, replay, adapter, logged };
+}
+
+/** A session's events as they come, and a way to wait for one. */
+export class Watched {
+  readonly events: AgentEvent[] = [];
+  readonly #waiting: { test: (event: AgentEvent) => boolean; resolve: (e: AgentEvent) => void }[] =
+    [];
+
+  readonly session: AgentSession;
+
+  constructor(session: AgentSession) {
+    this.session = session;
+    session.subscribe((event) => {
+      this.events.push(event);
+      for (const waiting of [...this.#waiting]) {
+        if (!waiting.test(event)) continue;
+        this.#waiting.splice(this.#waiting.indexOf(waiting), 1);
+        waiting.resolve(event);
+      }
+    });
+  }
+
+  /** The first event, already seen or still to come, that passes `test`. */
+  next(test: (event: AgentEvent) => boolean): Promise<AgentEvent> {
+    const seen = this.events.find(test);
+    if (seen) return Promise.resolve(seen);
+    return new Promise((resolve) => this.#waiting.push({ test, resolve }));
+  }
+
+  ended(turnId: string): Promise<AgentEvent> {
+    return this.next((event) => event.type === "turn_ended" && event.turnId === turnId);
+  }
+
+  closed(): Promise<AgentEvent> {
+    return this.next((event) => event.type === "session" && event.status === "closed");
+  }
+
+  /** What is still open at the end: a streaming message, a running item, an open request. */
+  open(): string[] {
+    const last = new Map<string, AgentEvent>();
+    for (const event of this.events) {
+      if (event.type === "message" || event.type === "work_item" || event.type === "request") {
+        last.set(`${event.type}:${event.id}`, event);
+      }
+    }
+    return [...last.entries()]
+      .filter(([, event]) =>
+        event.type === "message"
+          ? event.streaming
+          : event.type === "work_item"
+            ? event.status === "running"
+            : event.type === "request" && event.status === "open",
+      )
+      .map(([key]) => key);
+  }
+}
+
+export async function open(
+  played: Played,
+  claude: { readonly dir: string },
+  input: Partial<OpenSessionInput> = {},
+): Promise<Watched> {
+  const model = played.recording.metadata?.model;
+  const session = await played.adapter.openSession({
+    cwd: "/tmp/claude-adapter-test",
+    instructions: "Keep answers short.",
+    env: { PATH: claude.dir, HOME: "/nonexistent" },
+    ...(typeof model === "string" ? { model } : {}),
+    ...input,
+  });
+  return new Watched(session);
+}
+
+/** The recording's prompts, in order. */
+export function prompts(recording: Recording): string[] {
+  const listed = recording.metadata?.prompts;
+  return Array.isArray(listed) ? listed.map(String) : [];
+}

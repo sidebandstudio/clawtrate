@@ -42,7 +42,9 @@ async function echo(
       expect(received.at(-1)).toEqual(entry.frame);
     } else {
       expect(await next(exits)).toEqual(
-        entry.error === undefined ? { status: entry.status } : entry,
+        entry.error === undefined
+          ? { status: entry.status }
+          : { status: entry.status, error: entry.error },
       );
     }
   }

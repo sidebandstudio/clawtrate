@@ -7,6 +7,16 @@ export const RECORDINGS = [
   "simple/claude_transcript.ndjson",
   "tool_call_read_only_on_request/codex_transcript.ndjson",
   "turn_interrupt/codex_transcript.ndjson",
+  "command_output_streaming/claude_transcript.ndjson",
+  "tool_call_denied_write/claude_transcript.ndjson",
+  "turn_interrupt_mid_tool/claude_transcript.ndjson",
+  "multi_turn_restart/claude_transcript.ndjson",
+  "message_steering/claude_transcript.ndjson",
+  "usage_limit/claude_transcript.ndjson",
+  "claude_result_is_error/claude_transcript.ndjson",
+  // Hand-made in the Agent SDK's message shapes, not recorded traffic: no recording has these cases.
+  "ask_user_question/claude_transcript.ndjson",
+  "resume_missing/claude_transcript.ndjson",
 ];
 
 export function readRecording(name: string): string {

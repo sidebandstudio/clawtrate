@@ -72,6 +72,8 @@ export interface SessionEvent {
   readonly agentSessionId?: string;
   /** Only when the agent's protocol reports which startup step it is on; never guessed. */
   readonly startupPhase?: string;
+  /** The conversation to resume no longer exists; a new one was started in its place. */
+  readonly resumedSessionMissing?: true;
 }
 
 export interface TurnStartedEvent {

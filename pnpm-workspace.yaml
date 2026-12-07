@@ -11,8 +11,18 @@ allowBuilds:
   electron-winstaller: false
 # pdfjs-dist names a native canvas only for rendering under Node; the app draws PDFs in its own
 # renderer, so that package (a prebuilt binary for each platform) is never installed.
+# The Claude Agent SDK brings a Claude Code program for each platform; the agents package always
+# starts the person's own installed `claude`, so none of them is installed.
 ignoredOptionalDependencies:
   - "@napi-rs/canvas"
+  - "@anthropic-ai/claude-agent-sdk-darwin-arm64"
+  - "@anthropic-ai/claude-agent-sdk-darwin-x64"
+  - "@anthropic-ai/claude-agent-sdk-linux-arm64"
+  - "@anthropic-ai/claude-agent-sdk-linux-arm64-musl"
+  - "@anthropic-ai/claude-agent-sdk-linux-x64"
+  - "@anthropic-ai/claude-agent-sdk-linux-x64-musl"
+  - "@anthropic-ai/claude-agent-sdk-win32-arm64"
+  - "@anthropic-ai/claude-agent-sdk-win32-x64"
 # minimatch from 7.0.0 to before 11.0.1 can multiply a pattern's parts without bound
 # (GHSA-g3hv-75wg-m249). Only build tools bring those copies: electron-builder's app-builder-lib
 # and @electron/universal, and Expo's fingerprint. None has a release on 11 yet, and each uses
