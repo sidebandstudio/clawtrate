@@ -3,6 +3,8 @@ export { RecordTooNewError, SCHEMA_VERSION } from "./schema.ts";
 export { EVENT_RETENTION_MS, FOLLOW_MAX_BYTES, FOLLOW_MAX_EVENTS } from "./log.ts";
 export { MAX_ATTEMPTS, RETRY_BASE_MS } from "./effects.ts";
 export {
+  ERROR_RETRY_MS,
+  REPORT_ID_PREFIX,
   reportCommandId,
   type EffectHandler,
   type EffectReport,
@@ -10,3 +12,30 @@ export {
   type WorkerOptions,
 } from "./worker.ts";
 export type * from "./types.ts";
+export {
+  startEngineServer,
+  CLOSE_GRACE_MS,
+  FAILED_HELLO_WINDOW_MS,
+  HELLO_DEADLINE_MS,
+  LOCKOUT_MS,
+  MAX_BUFFERED_BYTES,
+  MAX_FAILED_HELLOS,
+  MAX_HELLO_BYTES,
+  MAX_PENDING_SOCKETS,
+  MIN_SECRET_CHARS,
+  type EngineServer,
+  type EngineServerOptions,
+  type ServerClock,
+} from "./server.ts";
+export {
+  decodeClientFrame,
+  ENGINE_PROTOCOL,
+  MalformedFrameError,
+  MAX_CLIENT_FRAME_BYTES,
+  type ClientFrame,
+  type RefusedReason,
+  type Scope,
+  type ServerFrame,
+  type StreamName,
+} from "./wire/protocol.ts";
+export { COMMAND_SCOPES, FOLLOW_SCOPE } from "./wire/scopes.ts";

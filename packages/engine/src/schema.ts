@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
 /** Numbered in order; a migration never changes once released. */
@@ -62,9 +63,15 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 2,
+    sql: "ALTER TABLE receipts ADD COLUMN made_json TEXT NOT NULL DEFAULT '[]';",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
+
+export const ENGINE_ID = "engine_id";
 
 export class RecordTooNewError extends Error {
   readonly found: number;
@@ -129,6 +136,8 @@ export function openDatabase(path: string): DatabaseSync {
         db.exec(migration.sql);
         writeMeta(db, "schema_version", migration.version);
       }
+      // Made once, so a client can tell this record from another.
+      if (readMeta(db, ENGINE_ID) === undefined) writeMeta(db, ENGINE_ID, randomUUID());
     });
     return db;
   } catch (error) {

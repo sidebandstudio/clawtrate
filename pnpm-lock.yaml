@@ -222,10 +222,17 @@ importers:
         version: 26.6.11
 
   packages/engine:
+    dependencies:
+      ws:
+        specifier: 8.23.0
+        version: 8.23.0
     devDependencies:
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
 
   packages/relay-protocol:
     dependencies:
