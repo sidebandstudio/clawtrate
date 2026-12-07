@@ -18,7 +18,9 @@ import type { Handlers } from "../session.ts";
 export const CHANGED_SINCE_READ = "This file changed since it was read.";
 /** The engine's reason for that refusal. */
 const STALE = "stale";
+/** A bot's job is its `SOUL.md`, which ends with a line break. */
 const JOB = "SOUL.md";
+const jobOf = (text: string) => text.replace(/\n$/, "");
 
 type BotFile = { text: string; hash: string | null };
 type FileEntry = { name: string; size: number; hash: string | null };
@@ -35,6 +37,9 @@ function agentOf(provider: string): BotAgent {
   if (agent === undefined) throw new Error(`Bots here run on ${AGENTS.join(" or ")}.`);
   return agent;
 }
+
+/** No model named: the agent's own default. */
+const modelOf = (model: string): string | null => (model === "" ? null : model);
 
 /** A PNG, JPEG or WebP data URL's base64, as the engine takes a picture's bytes. */
 function pictureOf(avatar: string | null): { bytes: string } | null {
@@ -107,7 +112,7 @@ export const BOT_COMMANDS = {
       name: command.name,
       job: command.job ?? "",
       agent: agentOf(command.provider),
-      model: command.model,
+      model: modelOf(command.model),
       effort: command.effort,
       picture: pictureOf(command.avatar),
     });
@@ -121,8 +126,8 @@ export const BOT_COMMANDS = {
   },
   async setBotModel(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, model, effort } = command;
-    await client.command("bot.update", { botId, model, effort });
+    const { botId, effort } = command;
+    await client.command("bot.update", { botId, model: modelOf(command.model), effort });
   },
   async setBotEffort(command, { client }) {
     heldTo(client, command.stamp);
@@ -130,8 +135,9 @@ export const BOT_COMMANDS = {
   },
   async changeBotAccount(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, model, effort } = command;
-    await client.command("bot.update", { botId, agent: agentOf(command.provider), model, effort });
+    const { botId, effort } = command;
+    const agent = agentOf(command.provider);
+    await client.command("bot.update", { botId, agent, model: modelOf(command.model), effort });
   },
 
   async readBotInstructions(command, { client }) {
@@ -173,15 +179,19 @@ export const BOT_COMMANDS = {
 
   async readBotJob(command, { client }) {
     const { text, hash } = await readFile(client, command.botId, JOB);
-    return { job: hash === null ? null : text, stamp: gatewayStamp(client.state.connection) };
+    return {
+      job: hash === null ? null : jobOf(text),
+      stamp: gatewayStamp(client.state.connection),
+    };
   },
   async setBotJob(command, { client }) {
     heldTo(client, command.stamp);
     const { text, hash } = await readFile(client, command.botId, JOB);
-    const shown = hash === null ? null : text;
+    const shown = hash === null ? null : jobOf(text);
+    const written = `${command.job}\n`;
     const changed =
       (command.expected !== undefined && command.expected !== shown) ||
-      (await writeFile(client, command.botId, JOB, command.job, hash)) === "changed";
+      (await writeFile(client, command.botId, JOB, written, hash)) === "changed";
     if (changed) throw new Error(CHANGED_SINCE_READ);
     return { job: command.job };
   },

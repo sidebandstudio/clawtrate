@@ -1,0 +1,188 @@
+// Each fold alone: the engine's frames in, the state's part out.
+import { initialState } from "@clawtrate/core";
+import type { ServerFrame, StoredEvent } from "@clawtrate/engine/wire";
+import { describe, expect, it } from "vitest";
+import { refusal, welcomed } from "../src/fold/connection.ts";
+import { applyEvents, applyLive, fromSnapshot, type TaskRecord } from "../src/fold/record.ts";
+import { foldShell } from "../src/fold/shell.ts";
+import { transcriptOf } from "../src/fold/transcript.ts";
+
+const task = {
+  id: "t1",
+  botId: "ada",
+  title: "Garden",
+  status: "running",
+  waitingFor: null,
+  agentSessionId: null,
+  createdAt: 1,
+  updatedAt: 2,
+  lastSequence: 3,
+};
+const empty = fromSnapshot({
+  t: "task.snapshot",
+  taskId: "t1",
+  sequence: 0,
+  task,
+  messages: [],
+  turns: [],
+  items: [],
+  requests: [],
+});
+
+let sequence = 0;
+const event = (kind: string, payload: Record<string, unknown>): StoredEvent => ({
+  sequence: ++sequence,
+  eventId: `e${sequence}`,
+  commandId: `c${sequence}`,
+  taskId: "t1",
+  kind,
+  occurredAt: 100 + sequence,
+  payload,
+});
+
+describe("the task record", () => {
+  it("applies each event once, and ends what a turn left open with it", () => {
+    const sent = event("message.sent", {
+      messageId: "m1",
+      role: "person",
+      text: "Hi",
+      ordinal: 1,
+      startsTurn: "u1",
+    });
+    const began = event("turn.began", { turnId: "u1", canSteer: false });
+    const item = event("item.changed", {
+      turnId: "u1",
+      itemId: "i1",
+      kind: "command",
+      status: "running",
+      title: "ls",
+    });
+    const asked = event("request.changed", {
+      turnId: "u1",
+      requestId: "r1",
+      kind: "approval",
+      prompt: "Run?",
+      options: [],
+      status: "open",
+    });
+    let record = applyEvents(empty, [sent, began, item, asked]);
+    expect(applyEvents(record, [sent, began])).toBe(record);
+    expect(record.turns[0]?.status).toBe("running");
+    record = applyEvents(record, [event("turn.ended", { turnId: "u1", status: "stopped" })]);
+    expect(record.items[0]?.status).toBe("interrupted");
+    expect(record.requests[0]?.status).toBe("closed");
+    expect(record.messages.map((message) => message.id)).toEqual(["m1"]);
+  });
+
+  it("holds a reply's streamed text until the stored message is whole", () => {
+    const piece = { taskId: "t1", turnId: "u1", messageId: "b1", text: "Hel" };
+    let record: TaskRecord = applyLive(empty, piece);
+    expect(record.live.b1?.text).toBe("Hel");
+    record = applyEvents(record, [
+      event("bot.message", {
+        messageId: "b1",
+        turnId: "u1",
+        text: "Hello",
+        status: "whole",
+        ordinal: 2,
+      }),
+    ]);
+    expect(record.live).toEqual({});
+    expect(applyLive(record, { ...piece, text: "Hello" })).toBe(record);
+  });
+});
+
+describe("the transcript", () => {
+  it("draws an open question as a pending card and its run as waiting", () => {
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u2",
+      }),
+      event("turn.began", { turnId: "u2", canSteer: false }),
+      event("request.changed", {
+        turnId: "u2",
+        requestId: "q",
+        kind: "question",
+        prompt: "Which?",
+        options: [{ id: "a", label: "A" }],
+        status: "open",
+      }),
+    ]);
+    const transcript = transcriptOf("t1", record, 5);
+    expect(transcript.runs[0]?.state).toBe("waiting");
+    expect(transcript.runs[0]?.pendingCards).toEqual([
+      { id: "u2:q", kind: "question", since: expect.any(Number) },
+    ]);
+    expect(transcript.questions[0]).toMatchObject({
+      id: "u2:q",
+      status: "pending",
+      questions: [{ question: "Which?", options: [{ index: 0, label: "A", value: "a" }] }],
+    });
+    expect(transcript.items.map((item) => [item.role, item.id])).toEqual([["user", "m1"]]);
+  });
+});
+
+describe("the shell and the connection", () => {
+  const shell = (title: string): Extract<ServerFrame, { t: "shell" }> => ({
+    t: "shell",
+    sequence: 4,
+    tasks: [{ ...task, title }],
+    bots: [
+      {
+        id: "ada",
+        name: "Ada",
+        picture: null,
+        agent: "codex",
+        model: null,
+        effort: null,
+        permissions: "full",
+        status: "ready",
+        failure: null,
+      },
+    ],
+  });
+  const read = { gatewayId: "engine", target: 1, connectedAt: 7 };
+
+  it("keeps every part the shell did not change", () => {
+    const first = foldShell(initialState, shell("Garden"), read);
+    expect(first.tasksByBot.ada?.map((each) => [each.key, each.status])).toEqual([
+      ["t1", "running"],
+    ]);
+    expect(foldShell(first, shell("Garden"), read)).toBe(first);
+    const renamed = foldShell(first, shell("Beds"), read);
+    expect(renamed.bots).toBe(first.bots);
+    expect(renamed.tasksByBot.ada?.[0]?.title).toBe("Beds");
+  });
+
+  it("says what the engine let this device do, or why it refused", () => {
+    const welcome = {
+      t: "welcome",
+      protocol: 1,
+      engineId: "engine",
+      startId: "s",
+      version: "0.0.0",
+      scopes: ["read", "operate"],
+    } as const;
+    const connection = welcomed(
+      initialState.connection,
+      { ...welcome, scopes: [...welcome.scopes] },
+      9,
+    );
+    expect(connection).toMatchObject({
+      status: "connected",
+      gatewayId: "engine",
+      canWrite: true,
+      canAdmin: false,
+      connectedAt: 9,
+      hello: 1,
+    });
+    expect(refusal("protocol")).toMatchObject({
+      code: "PROTOCOL_MISMATCH",
+      protocol: { gateway: null, client: 1 },
+    });
+  });
+});

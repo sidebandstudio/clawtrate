@@ -66,12 +66,12 @@ export const TASK_COMMANDS = {
     client.reload(key);
   },
 
-  createTask: (command, { client, created }) =>
-    created(async () => {
-      const key = await newTask(client, command.botId, command.label);
-      if (command.text !== "") await send(client, key, command.text);
-      return key;
-    }),
+  // Followed before its first message, so nothing of the reply is missed.
+  async createTask(command, { client, created }) {
+    const task = await created(() => newTask(client, command.botId, command.label));
+    if (command.text !== "") await send(client, task.key, command.text);
+    return task;
+  },
   async newTask(command, { client }) {
     return { key: await newTask(client, command.botId, command.label) };
   },

@@ -1,0 +1,146 @@
+// Bots, tasks and chat through the session, against a real engine in this process.
+import type { ClawtrateState, Transcript } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { bot, engine, peer, until } from "./engine.ts";
+
+const reply = (transcript: Transcript | undefined, text: string) =>
+  transcript?.items.filter(
+    (item) =>
+      item.role === "assistant" && item.blocks[0]?.kind === "text" && item.blocks[0].text === text,
+  ) ?? [];
+
+describe("chat on the engine", () => {
+  it("makes a bot and a task, and shows the reply as it is written and then once, stored", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Hello", " there"] }]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    expect(me.client.state.bots.map((each) => each.id)).toEqual([botId]);
+
+    const seen: ClawtrateState[] = [];
+    me.client.store.subscribe((state) => seen.push(state));
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Garden" });
+    expect(me.session.openTasks()).toEqual(new Set([key]));
+    await me.apply({ type: "openSession", key });
+    const done = await until(me.client, (state) => {
+      const transcript = state.transcripts[key];
+      return (
+        transcript?.runs[0]?.state === "completed" &&
+        reply(transcript, "Hello there").length > 0 &&
+        transcript
+      );
+    });
+
+    expect(done.items.map((item) => item.role)).toEqual(["user", "assistant"]);
+    expect(reply(done, "Hello there")).toHaveLength(1);
+    expect(done.live).toBeNull();
+    // Before it was stored whole, the reply was text being written, not an item.
+    const writing = seen.find((state) => state.transcripts[key]?.live?.text === "Hello");
+    expect(writing?.transcripts[key]?.items.map((item) => item.role)).toEqual(["user"]);
+    expect(
+      me.client.state.tasksByBot[botId]?.map((task) => [task.key, task.title, task.status]),
+    ).toEqual([[key, "Garden", "done"]]);
+  });
+
+  it("answers a question and an approval from their cards, and a stopped turn shows stopped", async () => {
+    const { address } = await engine([
+      [
+        {
+          type: "ask",
+          id: "q",
+          kind: "question",
+          prompt: "Which bed?",
+          options: [{ id: "north", label: "North" }],
+        },
+        {
+          type: "ask",
+          id: "a",
+          kind: "approval",
+          prompt: "Water it?",
+          options: [
+            { id: "accept", label: "Allow" },
+            { id: "decline", label: "Decline" },
+          ],
+        },
+        { type: "say", pieces: ["Watered."] },
+      ],
+      [{ type: "ask", id: "w", kind: "question", prompt: "Still there?" }],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({
+      type: "createTask",
+      botId,
+      text: "Water the garden",
+      label: null,
+    });
+
+    const question = await until(me.client, (state) => state.transcripts[key]?.questions[0]);
+    expect(question.questions[0]?.question).toBe("Which bed?");
+    expect(question.status).toBe("pending");
+    expect(me.client.state.transcripts[key]?.runs[0]?.state).toBe("waiting");
+    await me.apply({
+      type: "answerQuestion",
+      key,
+      questionId: question.id,
+      answers: { answer: [{ option: 0 }] },
+    });
+
+    const approval = await until(me.client, (state) => state.transcripts[key]?.approvals[0]);
+    expect(approval.plugin?.title).toBe("Water it?");
+    expect(approval.allowedDecisions).toEqual(["allow-once", "deny"]);
+    await me.apply({
+      type: "resolveApproval",
+      key,
+      approvalId: approval.id,
+      decision: "allow-once",
+      expiresInDays: null,
+    });
+
+    const done = await until(me.client, (state) => {
+      const transcript = state.transcripts[key];
+      return transcript?.runs[0]?.state === "completed" && transcript;
+    });
+    expect(done.questions[0]?.answers).toEqual({ answer: ["North"] });
+    expect(done.approvals[0]?.status).toBe("allowed");
+    expect(reply(done, "Watered.")).toHaveLength(1);
+
+    await me.apply({ type: "sendMessage", key, text: "Again", mode: "auto", attachmentIds: [] });
+    const asking = await until(
+      me.client,
+      (state) =>
+        state.transcripts[key]?.runs[1]?.state === "waiting" && state.transcripts[key]!.runs[1]!,
+    );
+    await me.apply({ type: "stopRun", key, runId: asking.id });
+    await until(me.client, (state) => state.transcripts[key]?.runs[1]?.state === "stopped");
+  });
+
+  it("keeps the bots and another task's transcript the same objects when a message arrives", async () => {
+    const { address } = await engine([
+      [{ type: "say", pieces: ["Done."] }],
+      [{ type: "say", pieces: ["Again."] }],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const first = (await me.apply({ type: "createTask", botId, text: "One", label: null })).key;
+    const second = (await me.apply({ type: "createTask", botId, text: "Two", label: null })).key;
+    await until(me.client, (state) =>
+      [first, second].every((key) => reply(state.transcripts[key], "Done.").length === 1),
+    );
+
+    const before = me.client.state;
+    await me.apply({
+      type: "sendMessage",
+      key: first,
+      text: "More",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await until(me.client, (state) => reply(state.transcripts[first], "Again.").length === 1);
+    const after = me.client.state;
+    expect(after.transcripts[first]).not.toBe(before.transcripts[first]);
+    expect(after.bots).toBe(before.bots);
+    expect(after.transcripts[second]).toBe(before.transcripts[second]);
+    // An item that did not change keeps its object too.
+    expect(after.transcripts[first]?.items[0]).toBe(before.transcripts[first]?.items[0]);
+  });
+});
