@@ -35,6 +35,7 @@
     "test/run-endings.test.ts",
     "test/messaged.test.ts",
     "test/swipe-back.test.ts",
+    "test/names.test.ts",
     "src/env.d.ts"
   ]
 }
