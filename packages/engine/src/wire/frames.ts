@@ -156,6 +156,17 @@ export interface BotCheckIns {
   nextCheckInAt: number | null;
 }
 
+/** How far an import has come. */
+export interface ImportProgress {
+  bots: { done: number; total: number };
+  chats: { done: number; total: number };
+  /** The number of messages in a chat is not known until it has been read through. */
+  messages: { done: number };
+}
+
+/** What the shell carries of the running import. */
+export type ShellImport = ImportProgress & { id: string; product: "openclaw" | "hermes" };
+
 /** A task as the list shows it. */
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
@@ -174,6 +185,8 @@ export interface Shell {
   tasks: ShellTask[];
   /** Each with how many check-ins it has on and when the next one is. */
   bots: (ShellBot & BotCheckIns)[];
+  /** The running import's counts, while one runs. */
+  import?: ShellImport;
 }
 
 /** A reply while it streams: its whole text so far. It is not stored; the whole message follows. */

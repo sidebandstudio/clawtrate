@@ -1,7 +1,17 @@
 // Reading inside a folder without following a link out of it. Roots (the home, a workspace,
 // an agent folder) are taken as given; every part below a root is checked with lstat.
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, type Dirent, type Stats } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  type Dirent,
+  type Stats,
+} from "node:fs";
 import { isAbsolute, join, normalize, sep } from "node:path";
 import type { OpenClawFile, Skipped } from "./types.ts";
 
@@ -55,15 +65,32 @@ export const isDir = (found: Found): found is { path: string; stat: Stats } =>
 export const isFile = (found: Found): found is { path: string; stat: Stats } =>
   "stat" in found && found.stat.isFile();
 
-/** A file's facts: path, size and hash, never its contents. */
-export function fileFacts(name: string, path: string): OpenClawFile {
-  const bytes = readFileSync(path);
-  return {
-    name,
-    path,
-    size: bytes.length,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-  };
+/**
+ * A file's facts: path, size and hash, never its contents. Read from one descriptor opened
+ * without following a link, or why it is not read: a file with more than one name is refused.
+ */
+export function fileFacts(name: string, path: string): OpenClawFile | { why: string } {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return { why: code === "ENOENT" ? WHY.missing : code === "ELOOP" ? WHY.link : WHY.unreadable };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return { why: WHY.notFile };
+    if (stat.nlink !== 1) return { why: WHY.hardLink };
+    const bytes = readFileSync(fd);
+    return {
+      name,
+      path,
+      size: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Reads a small text file at `rel` inside `root`, or undefined when it isn't a plain file. */
