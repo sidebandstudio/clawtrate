@@ -243,6 +243,7 @@ export type BridgeCommand =
    * are added (`diagnostics-bot.ts`).
    */
   | { type: "helpCheck"; subject?: HelpSubject }
+  | { type: "helpReadAgain" }
   | { type: "helpRepair" }
   | { type: "helpClose" }
   | { type: "openSession"; key: string }
@@ -1113,6 +1114,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   suspend: void;
   retry: void;
   helpCheck: void;
+  helpReadAgain: void;
   helpRepair: void;
   helpClose: void;
   openSession: void;
@@ -2619,6 +2621,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         deviceId: id(command.deviceId, "device id"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "helpReadAgain":
+      return { type: "helpReadAgain" };
     case "helpCheck":
       return command.subject === undefined
         ? { type: "helpCheck" }
@@ -3764,6 +3768,8 @@ class ViewerSession implements BridgeSession {
         return client.retryNow(command.stamp);
       case "helpCheck":
         return client.checkHelp(command.subject);
+      case "helpReadAgain":
+        return client.readHelpAgain();
       case "helpRepair":
         return client.repairHelp();
       case "helpClose":

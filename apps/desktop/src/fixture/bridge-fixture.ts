@@ -1857,8 +1857,10 @@ export function createFixtureBridge(
         return;
       // Get help (#1649): the checks of core, from this fixture's made-up connection. A connected
       // fixture's read answers with the gateway's own identity; otherwise nothing is sent.
+      case "helpReadAgain":
       case "helpCheck":
       case "helpRepair": {
+        if (command.type === "helpReadAgain" && !state.help) return;
         const origin = state.help?.origin ?? {
           gatewayId: state.connection.gatewayId,
           target: state.connection.target,

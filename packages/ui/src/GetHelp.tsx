@@ -8,7 +8,7 @@
 // AI prompt (#1756, F-677) shows exactly what it would copy, then copies it. The recent failed
 // attempts to connect (F-688) are one step away, with their codes.
 
-import type { ClawtrateBridge, HelpCheck, HelpFix, HelpState, HelpSubject } from "@clawtrate/core";
+import type { HelpCheck, HelpFix, HelpState, HelpSubject } from "@clawtrate/core";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
@@ -137,15 +137,6 @@ function CheckRow({
   );
 }
 
-/**
- * Read the bot's accounts again, then check again while Help is open (#1761). A check sent once Help
- * has closed would open it again with no subject, and the next failure's panel would inherit that.
- */
-export async function readHelpAgain(bridge: Pick<ClawtrateBridge, "getState" | "send">) {
-  await bridge.send({ type: "refreshAccounts" }).catch(() => {});
-  if (bridge.getState().help) await bridge.send({ type: "helpCheck" }).catch(() => {});
-}
-
 /** The panel itself, over either screen. Opening it checks; closing it drops what it found. */
 export function GetHelp({
   onClose,
@@ -182,9 +173,8 @@ export function HelpSheet({
   onClose: () => void;
   build?: HelpPromptFacts["build"];
 }) {
-  const bridge = useBridge();
   const send = useCommand();
-  const { info } = bridge;
+  const { info } = useBridge();
   const state = useClawtrateState();
   const help = state.help ?? null;
   // The prompt as it was when the person asked for it: what the preview shows is what is copied.
@@ -205,7 +195,7 @@ export function HelpSheet({
   const onFix = (fix: HelpFix) => {
     if (busy) return;
     if (fix === "read-again") {
-      void readHelpAgain(bridge);
+      void send({ type: "helpReadAgain" }).catch(() => {});
       return;
     }
     if (botId === null) return;

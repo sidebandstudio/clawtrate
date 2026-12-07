@@ -7,7 +7,6 @@ import {
   helpChecks,
   initialAccountsState,
   initialState,
-  type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -21,7 +20,7 @@ import { accountsClient } from "../../core/test/accounts-fake.ts";
 import { deferred } from "../../core/test/fake-gateway.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ConnectScreen } from "../src/ConnectScreen.tsx";
-import { HelpProvider, HelpSheet, readHelpAgain, repairOffered } from "../src/GetHelp.tsx";
+import { HelpProvider, HelpSheet, repairOffered } from "../src/GetHelp.tsx";
 
 const URL = "ws://127.0.0.1:19940";
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null };
@@ -243,65 +242,42 @@ describe("F-654: Get help on a bot's failure", () => {
     expect(html).toContain("They use no bot and no account");
   });
 
-  it("#1761: closing Get help before Read again resolves leaves Help closed so the next failure starts clean", async () => {
+  it("#1761: closing Get help before Read again's accounts read ends leaves Help closed, so the next failure's panel has its own subject", async () => {
     const { client, fake } = await accountsClient({ read: true });
     try {
       const session = createBridgeSession(client);
-      const sent: BridgeCommand[] = [];
-      const bridge = {
-        // Structured-clone the snapshot as Electron IPC does, so checks cannot rely on identity.
-        getState: () => structuredClone(client.state),
-        send: async (command: BridgeCommand) => {
-          sent.push(command);
-          await session.apply(command);
-        },
-      };
-      await bridge.send({ type: "helpCheck", subject: { botId: "otto" } });
-      const started = bridge.getState().help!;
-      expect(started.subject).toEqual({ botId: "otto" });
-
+      await session.apply({ type: "helpCheck", subject: { botId: "otto" } });
+      expect(client.state.help?.subject).toEqual({ botId: "otto" });
       const hold = deferred<void>();
       const answer = fake.gateway.handlers["models.authStatus"]!;
       fake.gateway.handlers["models.authStatus"] = async (params) => {
         await hold.promise;
         return answer(params);
       };
-
-      const reading = readHelpAgain(bridge);
-      await bridge.send({ type: "helpClose" });
-      expect(client.state.help).toBeNull();
-
+      const reading = session.apply({ type: "helpReadAgain" });
+      await session.apply({ type: "helpClose" });
       hold.resolve();
       await reading;
-      // Help stays closed with no rebuilt panel state, and no late helpCheck was sent.
       expect(client.state.help).toBeNull();
-      expect(sent.filter((each) => each.type === "helpCheck")).toHaveLength(1);
-
-      // The next failure opens clean with its own subject instead of inheriting an empty one.
       fake.gateway.handlers["models.authStatus"] = answer;
-      await bridge.send({ type: "helpCheck", subject: { botId: "fern" } });
+      await session.apply({ type: "helpCheck", subject: { botId: "fern" } });
       expect(client.state.help?.subject).toEqual({ botId: "fern" });
     } finally {
       client.stop();
     }
   });
 
-  it("#1761: Read again while Help stays open checks again, about the same bot", async () => {
-    const { client } = await accountsClient({ read: true });
+  it("#1761: Read again while Help stays open reads the accounts and checks again, about the same bot", async () => {
+    const { client, fake } = await accountsClient({ read: true });
     try {
       const session = createBridgeSession(client);
-      const sent: BridgeCommand[] = [];
-      const bridge = {
-        getState: () => structuredClone(client.state),
-        send: async (command: BridgeCommand) => {
-          sent.push(command);
-          await session.apply(command);
-        },
-      };
-      await bridge.send({ type: "helpCheck", subject: { botId: "otto" } });
-      await readHelpAgain(bridge);
-      expect(sent.map((each) => each.type)).toEqual(["helpCheck", "refreshAccounts", "helpCheck"]);
-      expect(client.state.help?.subject).toEqual({ botId: "otto" });
+      await session.apply({ type: "helpCheck", subject: { botId: "otto" } });
+      const before = fake.gateway.requests.length;
+      await session.apply({ type: "helpReadAgain" });
+      const sent = fake.gateway.requests.slice(before).map((each) => each.method);
+      expect(sent).toContain("models.authStatus");
+      expect(sent).toContain("gateway.identity.get");
+      expect(client.state.help).toMatchObject({ status: "ready", subject: { botId: "otto" } });
     } finally {
       client.stop();
     }
