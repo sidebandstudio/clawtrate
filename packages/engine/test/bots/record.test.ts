@@ -180,11 +180,13 @@ describe("bots in the record", () => {
     const removed = await e.settle("notes");
     expect(Object.keys(removed ?? {}).sort()).toEqual([
       "agent",
+      "checkIns",
       "effort",
       "failure",
       "id",
       "model",
       "name",
+      "nextCheckInAt",
       "permissions",
       "picture",
       "status",

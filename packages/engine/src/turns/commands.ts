@@ -36,14 +36,23 @@ function queueTurn(taskId: string, messageId: string, newId: () => string): Deci
   };
 }
 
-/** A person's message to the task and the turn it starts, in one event; the task's name if it has none. */
-function sendToTask(state: StateView, taskId: string, body: string, newId: () => string): Decided {
+/**
+ * A person's message to the task and the turn it starts, in one event; the task's name if it has
+ * none. `from` marks a message a check-in sent: its task is named from the check-in, not the text.
+ */
+export function sendToTask(
+  state: StateView,
+  taskId: string,
+  body: string,
+  newId: () => string,
+  from: { checkInId?: string } = {},
+): Decided {
   const messageId = newId();
   const ordinal = nextOrdinal(state, taskId);
   const { effects, events } = queueTurn(taskId, messageId, newId);
   const startsTurn = events[0]?.payload.turnId;
-  const sent = { messageId, role: "person", text: body, ordinal, startsTurn };
-  const named = titleEvents(state.task(taskId), body);
+  const sent = { messageId, role: "person", text: body, ordinal, startsTurn, ...from };
+  const named = from.checkInId === undefined ? titleEvents(state.task(taskId), body) : [];
   return { events: [{ kind: "message.sent", taskId, payload: sent }, ...named], effects };
 }
 

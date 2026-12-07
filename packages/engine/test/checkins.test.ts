@@ -1,0 +1,642 @@
+import { randomUUID } from "node:crypto";
+import { ScriptedAgent } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished } from "vitest";
+import {
+  createCheckInScheduler,
+  createTurnRunner,
+  Live,
+  type CheckIn,
+  type CheckInRun,
+  type EngineRecord,
+  type ListedCheckIn,
+  type Message,
+} from "../src/index.ts";
+import { recordPath, testRecord } from "./helpers.ts";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const T0 = Date.UTC(2026, 11, 7, 9, 0);
+/** How late a cron run may still fire. */
+const GRACE = 10 * MINUTE;
+
+/** A clock the test sets by hand; nothing waits on its timers. */
+function handClock(start = T0) {
+  let time = start;
+  return {
+    now: () => time,
+    after: () => () => {},
+    set(at: number) {
+      time = at;
+    },
+  };
+}
+
+function engine(path = recordPath()) {
+  const record = testRecord(path, { newId: randomUUID });
+  const clock = handClock();
+  const reply = [{ type: "say", pieces: ["Done."] }] as const;
+  const runner = createTurnRunner({
+    record,
+    agents: new Map([["scripted", new ScriptedAgent({ turns: Array(500).fill(reply) })]]),
+    resolveBot: async () => ({ folder: "/bots/ada", agent: "scripted", instructions: "" }),
+    live: new Live(),
+    clock: { now: clock.now, after: () => () => {} },
+  });
+  onTestFinished(() => runner.close());
+  const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
+  const scheduler = createCheckInScheduler({ record, clock });
+  let commands = 0;
+  const command = (kind: string, payload: Record<string, unknown>) =>
+    record.commit({ id: `person-${++commands}`, kind, payload, at: clock.now() });
+  /** The bot's file work reported done: removed, restored or purged. */
+  const bot = (work: "remove" | "restore" | "purge") =>
+    record.commit({
+      id: `report-${work}-${clock.now()}`,
+      kind: "bot.settle",
+      payload: { botId: "bot-1", work, ok: true, entry: "bot-1" },
+      at: clock.now(),
+    });
+  return { record, clock, worker, scheduler, command, bot };
+}
+
+type Engine = ReturnType<typeof engine>;
+
+const create = (e: Engine, schedule: Record<string, unknown>, more = {}) => {
+  const result = e.command("checkin.create", {
+    botId: "bot-1",
+    name: "Morning",
+    text: "Plan the day.",
+    schedule,
+    ...more,
+  });
+  expect(result.receipt.error).toBeNull();
+  return (result.events[0]?.payload.checkIn as CheckIn).id;
+};
+
+type Page<T> = { next: { at: number; id: string } | null } & T;
+const read = (record: EngineRecord, kind: string, payload: Record<string, unknown>) =>
+  record.readers()[kind]?.(payload);
+const page = <T>(record: EngineRecord, kind: string, payload: Record<string, unknown>): T => {
+  const answer = read(record, kind, payload);
+  if (answer === undefined || !("value" in answer)) throw new Error(JSON.stringify(answer));
+  return answer.value as T;
+};
+/** Every check-in, page after page. */
+function list(record: EngineRecord, botId?: string): ListedCheckIn[] {
+  const all: ListedCheckIn[] = [];
+  let after = null;
+  do {
+    const one: Page<{ checkIns: ListedCheckIn[] }> = page(record, "checkins.list", {
+      ...(botId === undefined ? {} : { botId }),
+      ...(after === null ? {} : { after }),
+    });
+    all.push(...one.checkIns);
+    after = one.next;
+  } while (after !== null);
+  return all;
+}
+const checkIn = (record: EngineRecord, id: string): CheckIn | undefined => {
+  const answer = read(record, "checkin.get", { checkInId: id });
+  return answer !== undefined && "value" in answer ? (answer.value as CheckIn) : undefined;
+};
+/** Every run of the check-in, newest first, page after page. */
+function runs(record: EngineRecord, checkInId: string): CheckInRun[] {
+  const all: CheckInRun[] = [];
+  let after = null;
+  do {
+    const one: Page<{ runs: CheckInRun[] }> = page(record, "checkin.runs", {
+      checkInId,
+      limit: 200,
+      ...(after === null ? {} : { after }),
+    });
+    all.push(...one.runs);
+    after = one.next;
+  } while (after !== null);
+  return all;
+}
+
+/** Every message a check-in sent or left, in all tasks, oldest first. */
+function messagesOf(record: EngineRecord, checkInId: string): Message[] {
+  return record
+    .shell()
+    .tasks.flatMap((task) => record.snapshot(task.id).messages)
+    .filter((message) => message.checkInId === checkInId)
+    .sort((a, b) => a.createdAt - b.createdAt);
+}
+const sent = (record: EngineRecord, checkInId: string) =>
+  messagesOf(record, checkInId).filter((message) => message.role === "person");
+
+describe("check-ins", () => {
+  it("an every whose anchor is past fires at the next multiple and moves on by its interval", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 - 3.5 * HOUR });
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 0.5 * HOUR);
+    e.clock.set(T0 + 0.5 * HOUR - 1);
+    expect(e.scheduler.tick()).toBe(0);
+    e.clock.set(T0 + 0.5 * HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    await e.worker.drain();
+    expect(sent(e.record, id).map((message) => message.text)).toEqual(["Plan the day."]);
+    expect(checkIn(e.record, id)).toMatchObject({ nextRunAt: T0 + 1.5 * HOUR, lastStatus: "sent" });
+    // The turn it queued ran like a person's would.
+    const [task] = e.record.shell().tasks;
+    expect(task).toMatchObject({ botId: "bot-1", title: "Morning", status: "done" });
+  });
+
+  it("a cron in a time zone keeps its wall time across a daylight-saving change", () => {
+    const e = engine();
+    e.clock.set(Date.UTC(2026, 2, 28, 7, 0));
+    const schedule = { kind: "cron", expression: "0 8 * * *", timeZone: "Europe/London" };
+    const id = create(e, schedule);
+    // 08:00 in London is 08:00 UTC the day before the change and 07:00 UTC the day after.
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(Date.UTC(2026, 2, 28, 8, 0));
+    e.clock.set(Date.UTC(2026, 2, 28, 8, 0, 1));
+    expect(e.scheduler.tick()).toBe(1);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(Date.UTC(2026, 2, 29, 7, 0));
+  });
+
+  it("the same tick twice, or two engines on one record, sends once", async () => {
+    const path = recordPath();
+    const e = engine(path);
+    const other = engine(path);
+    const id = create(e, { kind: "once", at: T0 + MINUTE });
+    e.clock.set(T0 + MINUTE);
+    other.clock.set(T0 + MINUTE);
+    // Both read the run as due before either fires it.
+    const due = list(other.record)[0]?.nextRunAt;
+    e.scheduler.tick();
+    e.scheduler.tick();
+    other.record.commit({
+      id: `effect:checkin:${id}:${due}`,
+      kind: "checkin.fire",
+      payload: { checkInId: id, slot: due },
+      at: T0 + MINUTE,
+    });
+    other.scheduler.tick();
+    expect(sent(e.record, id)).toHaveLength(1);
+    expect(runs(e.record, id)).toHaveLength(1);
+  });
+
+  it("a once turns itself off after it fires and keeps its last status", () => {
+    const e = engine();
+    const id = create(e, { kind: "once", at: T0 + HOUR });
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    expect(checkIn(e.record, id)).toMatchObject({
+      enabled: false,
+      pausedReason: null,
+      nextRunAt: null,
+      lastStatus: "sent",
+    });
+    e.clock.set(T0 + 2 * HOUR);
+    expect(e.scheduler.tick()).toBe(0);
+    expect(sent(e.record, id)).toHaveLength(1);
+  });
+
+  it("a cron run missed by less than the grace fires; one missed by more is skipped with one line", () => {
+    const e = engine();
+    const schedule = { kind: "cron", expression: "0 8 * * *", timeZone: "UTC" };
+    const late = create(e, schedule, { name: "Late" });
+    const missed = create(e, schedule, { name: "Missed", target: "one-task" });
+    const eight = Date.UTC(2026, 11, 8, 8, 0);
+    expect(checkIn(e.record, late)?.nextRunAt).toBe(eight);
+    // The late one is fired within its grace, the missed one is not looked at until past it.
+    e.clock.set(eight + GRACE);
+    e.record.commit({
+      id: "late-fire",
+      kind: "checkin.fire",
+      payload: { checkInId: late, slot: eight },
+      at: e.clock.now(),
+    });
+    expect(sent(e.record, late)).toHaveLength(1);
+
+    e.clock.set(eight + GRACE + 1);
+    e.scheduler.tick();
+    expect(runs(e.record, missed)).toMatchObject([{ status: "skipped-missed", slot: eight }]);
+    expect(checkIn(e.record, missed)?.nextRunAt).toBe(eight + 24 * HOUR);
+    // Missed again the next day: still the one line.
+    e.clock.set(eight + 24 * HOUR + HOUR);
+    e.scheduler.tick();
+    expect(runs(e.record, missed).map((run) => run.status)).toEqual([
+      "skipped-missed",
+      "skipped-missed",
+    ]);
+    const lines = messagesOf(e.record, missed);
+    expect(lines.map(({ role, text }) => [role, text])).toEqual([
+      ["system", 'The check-in "Missed" was missed at 2026-12-08 08:00 (UTC).'],
+    ]);
+    expect(sent(e.record, missed)).toHaveLength(0);
+  });
+
+  it("many missed every runs fire once", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    e.clock.set(T0 + 10.5 * HOUR);
+    e.scheduler.tick();
+    e.scheduler.tick();
+    expect(sent(e.record, id)).toHaveLength(1);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 11 * HOUR);
+  });
+
+  it("skips a run while its last one has not finished, and one-task keeps its task", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    // Its turn is still queued at the next run.
+    e.clock.set(T0 + 2 * HOUR);
+    e.scheduler.tick();
+    expect(runs(e.record, id).map((run) => run.status)).toEqual(["skipped-busy", "sent"]);
+    await e.worker.drain();
+    e.clock.set(T0 + 3 * HOUR);
+    e.scheduler.tick();
+    await e.worker.drain();
+    expect(runs(e.record, id).map((run) => run.status)).toEqual(["sent", "skipped-busy", "sent"]);
+    const tasks = new Set(sent(e.record, id).map((message) => message.taskId));
+    expect(tasks.size).toBe(1);
+    expect(e.record.shell().tasks).toHaveLength(1);
+    expect(checkIn(e.record, id)?.taskId).toBe([...tasks][0]);
+  });
+
+  it("new-task makes a task each run", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
+    for (const hour of [1, 2]) {
+      e.clock.set(T0 + hour * HOUR);
+      e.scheduler.tick();
+      await e.worker.drain();
+    }
+    const tasks = new Set(sent(e.record, id).map((message) => message.taskId));
+    expect(tasks.size).toBe(2);
+    expect(checkIn(e.record, id)?.taskId).toBeNull();
+  });
+
+  it("an import stays off until a person turns it on, and the same source imports once", () => {
+    const e = engine();
+    const schedule = { kind: "every", ms: HOUR, anchor: T0 };
+    const id = create(e, schedule, { source: "jobs.json:morning" });
+    const again = e.command("checkin.create", {
+      botId: "bot-1",
+      name: "Morning",
+      text: "Plan the day.",
+      schedule,
+      source: "jobs.json:morning",
+    });
+    expect(again.receipt.status).toBe("accepted");
+    expect(list(e.record)).toHaveLength(1);
+    expect(checkIn(e.record, id)).toMatchObject({
+      enabled: false,
+      pausedReason: "imported",
+      madeBy: "import",
+      nextRunAt: null,
+    });
+    e.clock.set(T0 + 5 * HOUR);
+    expect(e.scheduler.tick()).toBe(0);
+    e.command("checkin.enable", { checkInId: id });
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: true, nextRunAt: T0 + 6 * HOUR });
+    expect(e.record.shell().bots).toMatchObject([
+      { id: "bot-1", checkIns: 1, nextCheckInAt: T0 + 6 * HOUR },
+    ]);
+  });
+
+  it("run now sends at once and leaves the schedule where it was", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
+    e.clock.set(T0 + MINUTE);
+    const ran = e.command("checkin.run", { checkInId: id });
+    expect(ran.receipt.status).toBe("accepted");
+    expect(sent(e.record, id)).toHaveLength(1);
+    expect(checkIn(e.record, id)).toMatchObject({ nextRunAt: T0 + HOUR, enabled: true });
+  });
+
+  it("a removed bot's check-ins stop and come back on restore with a run from then; purged, they go", () => {
+    const e = engine();
+    const on = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
+    const off = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { name: "Off" });
+    e.command("checkin.disable", { checkInId: off });
+    e.bot("remove");
+    expect(checkIn(e.record, on)).toMatchObject({ enabled: false, pausedReason: "bot-removed" });
+    e.clock.set(T0 + HOUR);
+    expect(e.scheduler.tick()).toBe(0);
+    expect(e.record.shell().bots).toMatchObject([{ checkIns: 0, nextCheckInAt: null }]);
+
+    e.bot("restore");
+    expect(checkIn(e.record, on)).toMatchObject({
+      enabled: true,
+      pausedReason: null,
+      nextRunAt: T0 + 2 * HOUR,
+    });
+    expect(checkIn(e.record, off)).toMatchObject({ enabled: false, pausedReason: "person" });
+    e.clock.set(T0 + 2 * HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    expect(sent(e.record, on)).toHaveLength(1);
+
+    e.bot("purge");
+    expect(list(e.record)).toEqual([]);
+    expect(read(e.record, "checkin.runs", { checkInId: on })).toEqual({
+      value: { runs: [], next: null },
+    });
+  });
+
+  it("refuses a check-in for a bot that is not ready", () => {
+    const e = engine();
+    const refused = e.command("checkin.create", {
+      botId: "bot-2",
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "once", at: T0 + HOUR },
+    });
+    expect(refused.receipt).toMatchObject({ status: "refused", error: "That bot is not ready." });
+    const id = create(e, { kind: "once", at: T0 + 2 * HOUR });
+    e.command("checkin.disable", { checkInId: id });
+    e.bot("remove");
+    const removed = e.command("checkin.enable", { checkInId: id });
+    expect(removed.receipt.error).toBe("That bot is not ready.");
+  });
+
+  it("a check-in's message leaves its task unread and the task keeps the check-in's name", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    await e.worker.drain();
+    const taskId = checkIn(e.record, id)?.taskId as string;
+    e.command("task.mark", { taskId, unread: true });
+    e.clock.set(T0 + 2 * HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    expect(e.record.snapshot(taskId).task).toMatchObject({ title: "Morning", unread: true });
+  });
+
+  it("a one-task check-in whose task was deleted or archived makes a new one", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    const fire = async (hour: number) => {
+      e.clock.set(T0 + hour * HOUR);
+      expect(e.scheduler.tick()).toBe(1);
+      await e.worker.drain();
+      return checkIn(e.record, id)?.taskId as string;
+    };
+    const first = await fire(1);
+    e.command("task.delete", { taskId: first });
+    const second = await fire(2);
+    expect(second).not.toBe(first);
+    e.command("task.archive", { taskId: second });
+    const { sequence: _, ...archived } = e.record.snapshot(second);
+    const third = await fire(3);
+    expect(third).not.toBe(second);
+    // The archived task is left as it was.
+    expect(e.record.snapshot(second)).toMatchObject(archived);
+    expect(archived.task?.archivedAt).not.toBeNull();
+    expect(sent(e.record, id).map((message) => message.taskId)).toEqual([third]);
+  });
+});
+
+/**
+ * Ticks every five minutes from `from` to `to`, letting each turn finish; the clock jumps over
+ * `asleep`. After each tick, every next run is later than the time.
+ */
+async function live(e: Engine, from: number, to: number, asleep?: [number, number]) {
+  for (let at = from; at <= to; at += 5 * MINUTE) {
+    if (asleep !== undefined && at > asleep[0] && at < asleep[1]) continue;
+    e.clock.set(at);
+    e.scheduler.tick();
+    await e.worker.drain();
+    for (const { nextRunAt } of list(e.record)) expect(nextRunAt ?? at + 1).toBeGreaterThan(at);
+  }
+}
+
+const utc = (iso: string) => Date.parse(`${iso}Z`);
+/** The check-in's runs, oldest first, as [slot, status] with the slot in UTC. */
+const timeline = (e: Engine, id: string) =>
+  runs(e.record, id)
+    .reverse()
+    .map((run) => [new Date(run.slot).toISOString().slice(0, 16), run.status]);
+
+describe("check-ins across daylight-saving changes", () => {
+  const cron = (expression: string, timeZone: string) => ({ kind: "cron", expression, timeZone });
+
+  it("a daily run in the hour New York repeats fires once that day, and once after a sleep through it", async () => {
+    const e = engine();
+    e.clock.set(utc("2026-10-31T12:00"));
+    const id = create(e, cron("30 1 * * *", "America/New_York"));
+    await live(e, utc("2026-10-31T12:00"), utc("2026-11-02T12:00"));
+    // 01:30 comes twice on 1 November: the first time only.
+    expect(timeline(e, id)).toEqual([
+      ["2026-11-01T05:30", "sent"],
+      ["2026-11-02T06:30", "sent"],
+    ]);
+
+    // Asleep through the first 01:30, awake in the second: missed, and the next run is tomorrow.
+    const slept = engine();
+    slept.clock.set(utc("2026-10-31T12:00"));
+    const other = create(slept, cron("30 1 * * *", "America/New_York"));
+    await live(slept, utc("2026-11-01T05:20"), utc("2026-11-02T12:00"), [
+      utc("2026-11-01T05:20"),
+      utc("2026-11-01T06:05"),
+    ]);
+    expect(timeline(slept, other)).toEqual([
+      ["2026-11-01T05:30", "skipped-missed"],
+      ["2026-11-02T06:30", "sent"],
+    ]);
+  });
+
+  it("a quarter-hourly run in New York's repeated hour never moves back, and a sleep in it is skipped, not fired late", async () => {
+    const e = engine();
+    e.clock.set(utc("2026-11-01T04:50"));
+    const id = create(e, cron("*/15 * * * *", "America/New_York"));
+    await live(e, utc("2026-11-01T04:50"), utc("2026-11-01T07:20"), [
+      utc("2026-11-01T05:45"),
+      utc("2026-11-01T06:20"),
+    ]);
+    // 01:00 to 01:45 before the change, then 02:00 after it; the wake at 01:20 (second time) is
+    // past the grace of the 01:45 run, and nothing older fires.
+    expect(timeline(e, id)).toEqual([
+      ["2026-11-01T05:00", "sent"],
+      ["2026-11-01T05:15", "sent"],
+      ["2026-11-01T05:30", "sent"],
+      ["2026-11-01T05:45", "sent"],
+      ["2026-11-01T07:00", "sent"],
+      ["2026-11-01T07:15", "sent"],
+    ]);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(utc("2026-11-01T07:30"));
+  });
+
+  it("a quarter-hourly run asleep across New York's repeated hour is missed once, then moves on", async () => {
+    const e = engine();
+    e.clock.set(utc("2026-11-01T05:40"));
+    const id = create(e, cron("*/15 * * * *", "America/New_York"));
+    // Asleep from before 01:45 (first time) until 01:20 (second time).
+    e.clock.set(utc("2026-11-01T06:20"));
+    expect(e.scheduler.tick()).toBe(0);
+    expect(timeline(e, id)).toEqual([["2026-11-01T05:45", "skipped-missed"]]);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(utc("2026-11-01T07:00"));
+    await live(e, utc("2026-11-01T06:25"), utc("2026-11-01T07:00"));
+    expect(timeline(e, id).at(-1)).toEqual(["2026-11-01T07:00", "sent"]);
+  });
+
+  it("in London's repeated hour a daily run fires once, asleep or not", async () => {
+    const e = engine();
+    e.clock.set(utc("2026-10-24T12:00"));
+    const id = create(e, cron("30 1 * * *", "Europe/London"));
+    // Awake until 01:20 (first time), asleep until 01:05 (second time).
+    await live(e, utc("2026-10-25T00:00"), utc("2026-10-26T02:00"), [
+      utc("2026-10-25T00:20"),
+      utc("2026-10-25T01:05"),
+    ]);
+    expect(timeline(e, id)).toEqual([
+      ["2026-10-25T00:30", "skipped-missed"],
+      ["2026-10-26T01:30", "sent"],
+    ]);
+  });
+
+  it("in the hour the clock skips, a daily run fires once, an hour later, in London and New York", async () => {
+    for (const [timeZone, expression, day, expected] of [
+      ["Europe/London", "30 1 * * *", "2026-03-29", ["2026-03-29T01:30", "2026-03-30T00:30"]],
+      ["America/New_York", "30 2 * * *", "2026-03-08", ["2026-03-08T07:30", "2026-03-09T06:30"]],
+    ] as const) {
+      const e = engine();
+      const start = utc(`${day}T00:00`) - 12 * HOUR;
+      e.clock.set(start);
+      const id = create(e, cron(expression, timeZone));
+      await live(e, start, start + 48 * HOUR);
+      expect(timeline(e, id)).toEqual(expected.map((slot) => [slot, "sent"]));
+    }
+  });
+
+  it("a quarter-hourly run across the hour New York skips fires at each time the clock shows", async () => {
+    const e = engine();
+    e.clock.set(utc("2026-03-08T06:20"));
+    const id = create(e, cron("*/15 * * * *", "America/New_York"));
+    // Asleep across the change, from 01:35 to 03:05 (06:35 to 07:05 UTC).
+    await live(e, utc("2026-03-08T06:20"), utc("2026-03-08T07:30"), [
+      utc("2026-03-08T06:35"),
+      utc("2026-03-08T07:05"),
+    ]);
+    expect(timeline(e, id)).toEqual([
+      ["2026-03-08T06:30", "sent"],
+      ["2026-03-08T07:00", "sent"],
+      ["2026-03-08T07:15", "sent"],
+      ["2026-03-08T07:30", "sent"],
+    ]);
+  });
+});
+
+describe("a check-in's next run, its limits and its pages", () => {
+  it("a once moved while its bot was removed fires once, at its new time", async () => {
+    const e = engine();
+    const id = create(e, { kind: "once", at: T0 + HOUR });
+    e.bot("remove");
+    e.command("checkin.update", { checkInId: id, schedule: { kind: "once", at: T0 + 3 * HOUR } });
+    e.clock.set(T0 + 2 * HOUR);
+    e.bot("restore");
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 3 * HOUR);
+    await live(e, T0 + 2 * HOUR, T0 + 5 * HOUR);
+    expect(runs(e.record, id).map((run) => [run.slot, run.status])).toEqual([
+      [T0 + 3 * HOUR, "sent"],
+    ]);
+    expect(checkIn(e.record, id)).toMatchObject({ enabled: false, nextRunAt: null });
+    // Turned on again, a once that has run at its time stays off.
+    const again = e.command("checkin.enable", { checkInId: id });
+    expect(again.receipt.status).toBe("refused");
+  });
+
+  it("a cron back after a long removal runs next from then, with nothing missed", () => {
+    const e = engine();
+    const id = create(e, { kind: "cron", expression: "0 8 * * *", timeZone: "UTC" });
+    e.bot("remove");
+    e.clock.set(T0 + 3 * 24 * HOUR);
+    e.bot("restore");
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 3 * 24 * HOUR + 23 * HOUR);
+    expect(e.scheduler.tick()).toBe(0);
+    expect(runs(e.record, id)).toEqual([]);
+    expect(messagesOf(e.record, id)).toEqual([]);
+  });
+
+  it("a slot that comes back after the clock went back is stepped over, not replayed for ever", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
+    e.clock.set(T0 + HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    await e.worker.drain();
+    // The clock goes back half an hour, and the check-in is turned off and on.
+    e.clock.set(T0 + 0.5 * HOUR);
+    e.command("checkin.disable", { checkInId: id });
+    e.command("checkin.enable", { checkInId: id });
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + HOUR);
+    e.clock.set(T0 + HOUR);
+    expect(e.scheduler.tick()).toBe(0);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 2 * HOUR);
+    e.clock.set(T0 + 2 * HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    expect(sent(e.record, id)).toHaveLength(2);
+  });
+
+  it("limits a name and a text, and lists a page at a time with the text cut", () => {
+    const e = engine();
+    const schedule = { kind: "every", ms: HOUR, anchor: T0 };
+    const long = (field: string, value: string) =>
+      e.command("checkin.create", {
+        botId: "bot-1",
+        name: "Morning",
+        text: "Plan the day.",
+        schedule,
+        [field]: value,
+      }).receipt.error;
+    expect(long("name", "n".repeat(81))).toBe("That name is too long.");
+    expect(long("text", "t".repeat(64 * 1024 + 1))).toBe("That text is too long.");
+    const id = create(e, schedule, { text: `${"word ".repeat(12_000)}end` });
+    const update = e.command("checkin.update", { checkInId: id, name: "n".repeat(81) });
+    expect(update.receipt.error).toBe("That name is too long.");
+
+    e.clock.set(T0 + MINUTE);
+    create(e, schedule, { name: "Second" });
+    e.clock.set(T0 + 2 * MINUTE);
+    create(e, schedule, { name: "Third" });
+    const first = page<{ checkIns: ListedCheckIn[]; next: unknown }>(e.record, "checkins.list", {
+      limit: 2,
+    });
+    expect(first.checkIns.map((one) => one.name)).toEqual(["Morning", "Second"]);
+    expect(first.checkIns[0]?.preview.length).toBeLessThanOrEqual(120);
+    expect(first.checkIns[0]).not.toHaveProperty("text");
+    const rest = page<{ checkIns: ListedCheckIn[]; next: unknown }>(e.record, "checkins.list", {
+      limit: 2,
+      after: first.next,
+    });
+    expect(rest).toMatchObject({ checkIns: [{ name: "Third" }], next: null });
+    expect(checkIn(e.record, id)?.text).toBe(`${"word ".repeat(12_000)}end`);
+  });
+
+  it("pages runs by cursor and refuses a cursor that is not one of the check-in's runs", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
+    const other = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { name: "Other" });
+    for (const hour of [1, 2, 3]) {
+      e.clock.set(T0 + hour * HOUR);
+      e.command("checkin.run", { checkInId: id });
+    }
+    e.command("checkin.run", { checkInId: other });
+    const first = page<{ runs: CheckInRun[]; next: { at: number; id: string } }>(
+      e.record,
+      "checkin.runs",
+      { checkInId: id, limit: 2 },
+    );
+    expect(first.runs.map((run) => run.slot)).toEqual([T0 + 3 * HOUR, T0 + 2 * HOUR]);
+    const rest = page<{ runs: CheckInRun[]; next: unknown }>(e.record, "checkin.runs", {
+      checkInId: id,
+      limit: 2,
+      after: first.next,
+    });
+    expect(rest.runs.map((run) => run.slot)).toEqual([T0 + HOUR]);
+    expect(rest.next).toBeNull();
+
+    const foreign = runs(e.record, other)[0] as CheckInRun;
+    for (const after of [
+      { at: first.next.at, id: "no-such-run" },
+      { at: foreign.firedAt, id: foreign.id },
+    ]) {
+      expect(read(e.record, "checkin.runs", { checkInId: id, after })).toEqual({
+        refused: "That run is not in the check-in.",
+      });
+    }
+  });
+});
