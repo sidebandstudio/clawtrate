@@ -49,9 +49,11 @@ import {
   GatewayProtocolClient,
   GatewayProtocolRequestError,
   GatewayProtocolRequestTimeoutError,
+  isGatewayProtocolResponseError,
   PROTOCOL_VERSION,
   shouldPauseGatewayReconnect,
   type EventFrame,
+  type GatewayProtocolCloseContext,
   type GatewayBrowserDeviceAuthPlan,
   type GatewayBrowserDeviceTokenStore,
   type HelloOk,
@@ -320,10 +322,14 @@ import {
   type RoutineSearch,
 } from "./search.ts";
 import {
+  failedAttempt,
+  keptAttempts,
   PAIRING_ENDED,
   pairingEnded,
   protocolMessage,
   protocolMismatch,
+  withAttempt,
+  type ConnectAttempt,
 } from "./connect-errors.ts";
 import {
   activeRun,
@@ -804,6 +810,8 @@ const CHANNEL_CHATS_KEY = "show-channel-chats";
 const OTHER_TOOLS_KEY = "show-other-tool-sessions";
 /** Where the host keeps "Show the gateway's own bot"; absent is off. */
 const GATEWAY_BOT_KEY = "show-gateway-bot";
+/** Where the host keeps the recent failed attempts to connect, for Get help (`withAttempt`). */
+const ATTEMPTS_KEY = "connect-attempts";
 /** Tasks the client follows at once: open in some viewer, kept for their unsent work, or being created. */
 export const MAX_TRACKED_TASKS = TRACKED_TASKS;
 /** Tasks this client names at once, or waits to name (`taskNames`); past it, the oldest goes. */
@@ -2095,13 +2103,15 @@ export class ClawtrateClient {
   /**
    * Each preference's reads and writes, one at a time and in the order they were asked: a
    * storage write doesn't promise to finish before a later one, so two quick changes could keep
-   * and show the older. Each rename starts from the names the one before it left.
+   * and show the older. Each rename starts from the names the one before it left, and each kept
+   * connection attempt from the attempts the one before it left.
    */
   private readonly preferenceWork: Record<
-    "channelChats" | "gatewayBot" | "gatewayNames" | "otherTools" | "turnLimit",
+    "channelChats" | "connectAttempts" | "gatewayBot" | "gatewayNames" | "otherTools" | "turnLimit",
     Promise<unknown>
   > = {
     channelChats: Promise.resolve(),
+    connectAttempts: Promise.resolve(),
     gatewayBot: Promise.resolve(),
     gatewayNames: Promise.resolve(),
     otherTools: Promise.resolve(),
@@ -3745,6 +3755,7 @@ export class ClawtrateClient {
       repair: null,
       checkedAt: shown?.checkedAt ?? null,
       subject: about,
+      attempts: shown?.attempts ?? [],
     });
     if (repairing) await repairing;
     if (epoch !== this.helpEpoch || !this.state.help) return;
@@ -3758,9 +3769,9 @@ export class ClawtrateClient {
       this.state.connection.status === "connected"
     )
       await this.refreshAccounts().catch(() => {});
-    const read = await this.helpRead();
+    const [read, attempts] = await Promise.all([this.helpRead(), this.connectAttempts()]);
     if (epoch !== this.helpEpoch || !this.state.help) return;
-    this.showHelpChecks(origin, read, null);
+    this.showHelpChecks(origin, read, null, attempts);
   }
 
   /** What the client holds of the bot Help was opened about: its accounts, run and routine. */
@@ -3822,9 +3833,9 @@ export class ClawtrateClient {
     const origin = shown.origin;
     const epoch = (this.helpEpoch += 1);
     if (this.settings?.suspended) {
-      const read = await this.helpRead();
+      const [read, attempts] = await Promise.all([this.helpRead(), this.connectAttempts()]);
       if (epoch === this.helpEpoch && this.state.help)
-        this.showHelpChecks(origin, read, "disconnected");
+        this.showHelpChecks(origin, read, "disconnected", attempts);
       return;
     }
     this.setHelp({ ...shown, status: "repairing", repair: null });
@@ -3846,6 +3857,7 @@ export class ClawtrateClient {
     }
     const read: HelpRead =
       this.state.connection.target === origin.target ? await this.helpRead() : { kind: "not-sent" };
+    const attempts = await this.connectAttempts();
     if (epoch !== this.helpEpoch || !this.state.help) return;
     this.showHelpChecks(
       origin,
@@ -3856,7 +3868,52 @@ export class ClawtrateClient {
         read,
         setup: this.state.setup,
       }),
+      attempts,
     );
+  }
+
+  /**
+   * Keep a failed attempt to connect for Get help (#1756), in the host's own storage so it
+   * outlasts a restart, under a digest of the gateway's address: what the socket and the gateway
+   * reported, classified (`failedAttempt`), with no address, credential or gateway words.
+   */
+  private keepAttempt(
+    url: string,
+    context: GatewayProtocolCloseContext,
+    failure: string | null | undefined,
+  ): void {
+    const error = context.connectFailure?.error;
+    const details = asRecord((error as GatewayProtocolRequestError | undefined)?.details);
+    const attempt = failedAttempt(
+      {
+        socketOpened: context.socketOpened,
+        connectRequestSent: context.connectRequestSent,
+        code: context.code,
+        reason: context.reason,
+        // Only the gateway's own answer is a refusal: a request that timed out or failed here isn't.
+        refusal: isGatewayProtocolResponseError(error)
+          ? { code: details?.code ?? (error as GatewayProtocolRequestError).gatewayCode }
+          : null,
+        failure,
+      },
+      this.now(),
+    );
+    this.inOrder("connectAttempts", async () => {
+      const kept = await this.host.storage.get(ATTEMPTS_KEY);
+      await this.host.storage.set(
+        ATTEMPTS_KEY,
+        withAttempt(kept, digest(url), attempt, this.now()),
+      );
+    }).catch(() => this.log("warn", "Could not keep a failed connection attempt for Get help."));
+  }
+
+  /** The failed attempts kept for the gateway this device is pointed at, newest first. */
+  private connectAttempts(): Promise<ConnectAttempt[]> {
+    const url = this.settings?.url;
+    if (!url) return Promise.resolve([]);
+    return this.inOrder("connectAttempts", async () =>
+      keptAttempts(await this.host.storage.get(ATTEMPTS_KEY), digest(url), this.now()),
+    ).catch(() => []);
   }
 
   /** Close Get help: what it held goes, and a check still on its way changes nothing. */
@@ -3865,8 +3922,16 @@ export class ClawtrateClient {
     this.setHelp(null);
   }
 
-  /** Each check from what is known now and the read just made, published with `repair`. */
-  private showHelpChecks(origin: HelpOrigin, read: HelpRead, repair: HelpRepair | null): void {
+  /**
+   * Each check from what is known now, the read just made and the failed attempts kept,
+   * published with `repair`.
+   */
+  private showHelpChecks(
+    origin: HelpOrigin,
+    read: HelpRead,
+    repair: HelpRepair | null,
+    attempts: ConnectAttempt[],
+  ): void {
     const subject = this.state.help?.subject ?? null;
     this.setHelp({
       status: "ready",
@@ -3877,11 +3942,13 @@ export class ClawtrateClient {
         read,
         setup: this.state.setup,
         secrets: this.secrets(),
+        attempts,
         ...(subject ? { bot: this.botFacts(subject) } : {}),
       }),
       repair,
       checkedAt: this.now(),
       subject,
+      attempts,
     });
   }
 
@@ -13557,6 +13624,8 @@ export class ClawtrateClient {
       openRead: Promise<boolean> | null;
     };
     let current: SocketReads | null = null;
+    /** What the host said of why the socket that closed last didn't open (`WebSocketLike.failure`). */
+    let failure: string | null | undefined;
     /** `refusals` as the plan last read the saved token. */
     let refusalsAtRead = 0;
     /** `rotations` as the plan first read the saved token. */
@@ -13701,6 +13770,7 @@ export class ClawtrateClient {
           if (current === mine && this.writes.owners.get(key) === owner)
             this.writes.owners.delete(key);
           endReads(mine);
+          failure = socket.failure;
           handlers.close(event.code, event.reason);
         };
         socket.onerror = () => handlers.error(new Error("WebSocket error"));
@@ -14253,8 +14323,9 @@ export class ClawtrateClient {
           ...(delayMs !== undefined ? { reconnectDelayMs: delayMs } : {}),
         };
       },
-      onClose: () => {
+      onClose: (context) => {
         if (generation !== this.generation) return;
+        if (!context.helloReceived) this.keepAttempt(settings.url, context, failure);
         this.epoch += 1;
         this.endConnection();
         this.discoveryRead = null;

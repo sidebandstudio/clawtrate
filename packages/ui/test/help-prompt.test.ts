@@ -39,6 +39,7 @@ const helpFor = (
   repair: "not-restored",
   checkedAt: Date.UTC(2026, 11, 5, 12, 0),
   subject: null,
+  attempts: [],
 });
 const facts = (over: Partial<HelpPromptFacts> = {}): HelpPromptFacts => ({
   info,

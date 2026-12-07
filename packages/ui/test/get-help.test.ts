@@ -46,6 +46,7 @@ const helpFor = (connection: ConnectionState, answered: boolean): HelpState => (
   repair: null,
   checkedAt: 1,
   subject: null,
+  attempts: [],
 });
 
 /** The markup of `element` under a bridge whose state holds `help`. */

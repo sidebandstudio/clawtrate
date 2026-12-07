@@ -64,6 +64,7 @@ import {
   initialSetupState,
   notRunCause,
   type BotFacts,
+  type ConnectAttempt,
   repairOutcome,
   type HelpRead,
   type SetupState,
@@ -210,6 +211,7 @@ export const SCENES = [
   "offline-unreachable",
   "offline-down",
   "help-refused",
+  "help-attempts",
   "connect-full",
   "pairing-full",
   "access-narrowed",
@@ -391,6 +393,29 @@ const UNREACHABLE = {
   message: "Nothing answered at 127.0.0.1:18789.",
   hint: "Check that the gateway is running and that the address is right.",
 };
+
+/**
+ * The failed attempts the client keeps (`keptAttempts`), as `help-attempts` (F-688) has them: a
+ * forward that stopped today, after a slow answer yesterday and a refused token three days ago.
+ */
+const helpAttempts = (now: number): ConnectAttempt[] => [
+  { at: now - 60_000, stage: "socket", kind: "not-listening", code: "ECONNREFUSED", close: 1006 },
+  {
+    at: now - 3 * 60_000,
+    stage: "socket",
+    kind: "not-listening",
+    code: "ECONNREFUSED",
+    close: 1006,
+  },
+  { at: now - 26 * 3_600_000, stage: "open", kind: "no-answer", code: null, close: 1008 },
+  {
+    at: now - 74 * 3_600_000,
+    stage: "asked",
+    kind: "credentials",
+    code: "AUTH_DEVICE_TOKEN_MISMATCH",
+    close: 1000,
+  },
+];
 
 const withConnection = (state: ClawtrateState, change: Partial<ConnectionState>) => ({
   ...state,
@@ -817,6 +842,7 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
       return { initial: withConnection(base, { status: "disconnected" }), steps: [] };
     case "offline-unreachable":
     case "offline-down":
+    case "help-attempts":
       return {
         initial: withConnection(reconnecting(base), { error: UNREACHABLE }),
         steps: [],
@@ -1879,11 +1905,13 @@ export function createFixtureBridge(
                 : {}),
             }
           : undefined;
+        const attempts = name === "help-attempts" ? helpAttempts(now) : [];
         const input = {
           connection: state.connection,
           origin,
           read,
           setup,
+          attempts,
           ...(bot ? { bot } : {}),
         };
         set({
@@ -1895,6 +1923,7 @@ export function createFixtureBridge(
             repair: command.type === "helpRepair" ? repairOutcome(input) : null,
             checkedAt: Date.now(),
             subject,
+            attempts,
           },
         });
         return;

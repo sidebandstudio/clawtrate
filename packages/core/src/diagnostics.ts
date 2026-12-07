@@ -8,6 +8,7 @@
 // computer (`SetupState`, fixed facts). The one repair, reconnecting on the route already chosen
 // and reading again, is the client's (`ClawtrateClient.repairHelp`).
 
+import type { ConnectAttempt, ConnectFailureKind } from "./connect-errors.ts";
 import { botChecks, type BotFacts, type HelpSubject } from "./diagnostics-bot.ts";
 import { INSTALL_OPENCLAW_VERSIONS, TESTED_OPENCLAW_VERSION, type SetupState } from "./setup.ts";
 import type { ConnectionState } from "./types.ts";
@@ -54,6 +55,8 @@ export type HelpCheck = {
   words: string | null;
   /** The app's repair this check offers, when there is one. */
   fix?: HelpFix;
+  /** What could explain it, in fixed words, said apart from the reason: never confirmed. */
+  causes?: string;
 };
 
 /**
@@ -93,6 +96,8 @@ export type HelpState = {
   checkedAt: number | null;
   /** The bot and failure Help was opened from, or null when opened from the menu. */
   subject: HelpSubject | null;
+  /** The failed attempts to connect kept for this gateway, newest first (`keptAttempts`). */
+  attempts: ConnectAttempt[];
 };
 
 /** How long the check's read may take before the gateway is said not to have answered it. */
@@ -232,6 +237,8 @@ export type HelpInput = {
   secrets?: readonly string[];
   /** The bot Help was opened about, with its failure; absent from the menu. */
   bot?: BotFacts;
+  /** The failed attempts to connect kept for this gateway, newest first. */
+  attempts?: readonly ConnectAttempt[];
 };
 
 const check = (
@@ -245,6 +252,60 @@ const check = (
 
 const GREETING =
   "The connection's greeting, and one read of who the gateway is, made when you opened Help or checked again.";
+
+/**
+ * The connection check's words for how the last attempt failed (`ConnectFailureKind`): the
+ * kind first, what was reported, then what could explain it, apart.
+ */
+const FAILED: Record<
+  Exclude<ConnectFailureKind, "unknown">,
+  { line: string; reason: string; causes?: string }
+> = {
+  "not-listening": {
+    line: "Nothing is listening at your gateway's address.",
+    reason:
+      "This device's last attempt to connect was refused: nothing at that address accepted the connection.",
+    causes:
+      "OpenClaw may not be running there, or a forward to another computer, such as an SSH tunnel, may have stopped.",
+  },
+  "no-answer": {
+    line: "Your gateway's address didn't answer in time.",
+    reason: "This device's last attempt to connect got no answer before its time ran out.",
+    causes:
+      "The computer there may be asleep or off, something on the way may be dropping the connection, or the gateway may be stuck.",
+  },
+  name: {
+    line: "This device couldn't look up your gateway's name.",
+    reason:
+      "This device's last attempt to connect stopped because the gateway's name didn't lead to an address.",
+    causes:
+      "The name may be mistyped, this device may be offline, or the private network the name belongs to may not be connected.",
+  },
+  secure: {
+    line: "The secure connection to your gateway failed.",
+    reason:
+      "This device's last attempt to connect stopped while checking the gateway's certificate or setting up encryption.",
+    causes:
+      "The certificate may have expired, may be for another name, or may not be trusted on this device.",
+  },
+  credentials: {
+    line: "Your gateway answered, and refused this device's credentials.",
+    reason:
+      "The gateway answered this device's last attempt to connect by refusing the credentials it presented.",
+    causes:
+      "This device's pairing may have been removed or replaced on the gateway, or the gateway's token or password may have changed.",
+  },
+  approval: {
+    line: "Your gateway answered, and wants this device approved.",
+    reason:
+      "The gateway answered this device's last attempt to connect that its pairing isn't approved.",
+    causes: "No one has approved it on the gateway yet, or the request expired.",
+  },
+  refused: {
+    line: "Your gateway answered, and refused the connection.",
+    reason: "The gateway answered this device's last attempt to connect with a refusal.",
+  },
+};
 
 /** Check 1: the greeting and one read of the kind that failed. */
 export function connectionCheck(input: HelpInput): HelpCheck {
@@ -293,14 +354,25 @@ export function connectionCheck(input: HelpInput): HelpCheck {
       GREETING,
     );
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
+  const keeps = retrying ? " Clawtrate keeps trying by itself." : "";
+  const source = "This device's attempts to connect to the gateway it was given.";
+  // Only an attempt since the last greeting speaks for the connection as it is now.
+  const last = input.attempts?.[0];
+  const failed =
+    last && last.kind !== "unknown" && last.at >= (connection.connectedAt ?? 0)
+      ? FAILED[last.kind]
+      : undefined;
+  if (failed)
+    return {
+      ...check("connection", "problem", failed.line, failed.reason + keeps, source, words),
+      ...(failed.causes ? { causes: failed.causes } : {}),
+    };
   return check(
     "connection",
     "problem",
     "This device can't reach your gateway.",
-    retrying
-      ? "The last attempt to connect got no greeting. Clawtrate keeps trying by itself."
-      : "The last attempt to connect got no greeting.",
-    "This device's attempts to connect to the gateway it was given.",
+    `The last attempt to connect got no greeting.${keeps}`,
+    source,
     words,
   );
 }

@@ -7,6 +7,9 @@
 import {
   gatewayWords,
   shownVersion,
+  type ConnectAttempt,
+  type ConnectFailureKind,
+  type ConnectStage,
   type ConnectionState,
   type HelpCheck,
   type HelpRepair,
@@ -33,6 +36,35 @@ export const REPAIR_WORDS: Record<HelpRepair, string> = {
   disconnected:
     "You disconnected from this gateway, so Help didn't reconnect. Choose Reconnect in Settings to connect again.",
 };
+
+/** How a failed attempt to connect is said in Get help's list of them, and in the prompt. */
+export const ATTEMPT_WORDS: Record<ConnectFailureKind, string> = {
+  "not-listening": "Nothing listening at the address",
+  "no-answer": "No answer in time",
+  name: "The name didn't lead to an address",
+  secure: "The secure connection failed",
+  credentials: "Credentials refused",
+  approval: "Waiting for approval",
+  refused: "Refused by the gateway",
+  unknown: "Cause not reported",
+};
+
+/** How far a failed attempt got, as the list and the prompt say it. */
+export const STAGE_WORDS: Record<ConnectStage, string> = {
+  socket: "Opening the connection",
+  open: "Connection open, before asking to connect",
+  asked: "Asked to connect",
+};
+
+/** An attempt's technical details, one level down: how far it got, its code and close code. */
+export function attemptDetails(attempt: ConnectAttempt): string {
+  const code = fixed(attempt.code, CODE);
+  return [
+    STAGE_WORDS[attempt.stage],
+    ...(code ? [code] : []),
+    ...(Number.isInteger(attempt.close) ? [`close ${attempt.close}`] : []),
+  ].join(" · ");
+}
 
 export const DOCS_URL = "https://clawtrate.dev/docs/";
 export const TROUBLESHOOTING_URL = "https://clawtrate.dev/docs/#troubleshooting";
@@ -229,6 +261,14 @@ export function helpPrompt(facts: HelpPromptFacts): string {
     "## Get help's checks",
     ...(checks.length ? checks : ["- None ran."]),
     help.checkedAt ? `Checked at ${new Date(help.checkedAt).toISOString()}.` : "",
+    "",
+    "## Recent failed attempts to connect, newest first",
+    ...(help.attempts.length
+      ? help.attempts.map(
+          (each) =>
+            `- ${Number.isFinite(each.at) ? new Date(each.at).toISOString() : NOT_KNOWN}: ${ATTEMPT_WORDS[each.kind] ?? ATTEMPT_WORDS.unknown} (${attemptDetails(each)})`,
+        )
+      : ["- None kept for this gateway."]),
     "",
     "## Repair tried",
     help.repair
