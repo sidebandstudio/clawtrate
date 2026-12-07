@@ -52,6 +52,30 @@ for (const size of [WIDE, PHONE]) {
   }
 }
 
+test.describe("a picture the bot drew", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-535: a table the bot drew with code as a PNG and handed over with a MEDIA: line is drawn in the chat as a picture", async ({
+    page,
+  }) => {
+    await open(page, "pictures-drawn", "dark");
+    await expect(picture(page)).toHaveAttribute("data-state", "shown");
+    await expect
+      .poll(() =>
+        picture(page)
+          .getByRole("img")
+          .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth === 640),
+      )
+      .toBe(true);
+    // The gateway took the MEDIA: line out of the reply's text: only its words are left.
+    await expect(page.getByText("Here it is as a picture.")).toBeVisible();
+    await expect(page.getByText("MEDIA:", { exact: false })).toHaveCount(0);
+    await picture(page).scrollIntoViewIfNeeded();
+    await settle(page);
+    await expect(page).toHaveScreenshot("pictures-pictures-drawn-dark-1440.png");
+  });
+});
+
 test.describe("pictures behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
