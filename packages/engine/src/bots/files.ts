@@ -290,4 +290,5 @@ export function writeNewFile(folder: string, name: string, data: string | Uint8A
   }
 }
 
-export const hashText = (text: string): string => createHash("sha256").update(text).digest("hex");
+export const hashText = (text: string | Uint8Array): string =>
+  createHash("sha256").update(text).digest("hex");

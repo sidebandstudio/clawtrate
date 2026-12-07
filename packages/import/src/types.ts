@@ -19,7 +19,7 @@ export type LeftReason =
   | "unreadableStores"
   /** Schedules of a kind that does not come over. */
   | "scheduleKinds"
-  /** Workspace files that are links. */
+  /** Workspace files that are links, symbolic or hard. */
   | "linkedFiles";
 
 export type OpenClawBotSummary = {
@@ -50,6 +50,7 @@ export type SourceId = {
   agent?: string;
   job?: string;
   session?: string;
+  /** A message's place in its chat; it stays the same when the source writes a copy of it. */
   seq?: number;
 };
 

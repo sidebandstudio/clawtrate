@@ -146,17 +146,23 @@ function page(reading: Reading, sql: string, ...params: (string | number)[]): Ro
   return undefined;
 }
 
-/** The ids of the rows Hermes shows, one per display slot or per run of identical rows, with their order. */
+/**
+ * The ids of the rows Hermes shows, one per display slot or per run of identical rows, with their
+ * order and the group's first id. A copy Hermes writes later joins its group, so the first id
+ * names the message on every read; the id of the row shown can change.
+ */
 function shownRows(reading: Reading, indexed: boolean): string {
   const { have } = reading;
   const shown = shownSql(have, "m");
   const preferred = `${have.has("active") ? "active DESC, " : ""}id DESC`;
   if (indexed)
-    return `SELECT id, display_order AS sort_key,
-              ROW_NUMBER() OVER (PARTITION BY display_order ORDER BY ${preferred}) AS pick
-         FROM messages m WHERE m.session_id = ? AND ${shown}${laterToolCopy(have)}`;
+    return `SELECT id, display_order AS sort_key, MIN(id) OVER slot AS first_id,
+              ROW_NUMBER() OVER (slot ORDER BY ${preferred}) AS pick
+         FROM messages m WHERE m.session_id = ? AND ${shown}${laterToolCopy(have)}
+       WINDOW slot AS (PARTITION BY display_order)`;
   const identity = ["role", "content", "timestamp", "tool_call_id", "tool_calls", "tool_name"];
-  return `SELECT id, MIN(id) OVER same AS sort_key, ROW_NUMBER() OVER (same ORDER BY ${preferred}) AS pick
+  return `SELECT id, MIN(id) OVER same AS sort_key, MIN(id) OVER same AS first_id,
+              ROW_NUMBER() OVER (same ORDER BY ${preferred}) AS pick
        FROM messages m WHERE m.session_id = ? AND ${shown}
        WINDOW same AS (PARTITION BY ${identity.filter((name) => have.has(name)).join(", ")})`;
 }
@@ -181,7 +187,7 @@ async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> 
     const rows = page(
       reading,
       `WITH ranked AS (${shownRows(reading, indexed)})
-       SELECT ranked.sort_key, m.id, m.role, CAST(m.content AS BLOB) AS content, m.timestamp, ${reading.columns}
+       SELECT ranked.sort_key, ranked.first_id, m.id, m.role, CAST(m.content AS BLOB) AS content, m.timestamp, ${reading.columns}
          FROM ranked JOIN messages m ON m.id = ranked.id
         WHERE ranked.pick = 1 AND ranked.sort_key > ? ORDER BY ranked.sort_key LIMIT ${PAGE}`,
       reading.key,
@@ -191,7 +197,7 @@ async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> 
     for (const row of rows) {
       after = Number(row.sort_key);
       yielded += 1;
-      yield toMessage(row, { ...reading.owner, session: reading.key, seq: Number(row.id) });
+      yield toMessage(row, { ...reading.owner, session: reading.key, seq: Number(row.first_id) });
     }
     if (rows.length < PAGE) break;
   }

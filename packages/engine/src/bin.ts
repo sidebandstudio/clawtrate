@@ -3,12 +3,13 @@
 // Standard output carries one line, `{"port":…,"engineId":…}`, once it listens; the engine closes
 // when its standard input ends or it is asked to stop.
 import { createReadStream } from "node:fs";
-import { arch, hostname, release, type } from "node:os";
+import { arch, homedir, hostname, release, type } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
 import { ClaudeAdapter, CodexAdapter, type AgentAdapter } from "@clawtrate/agents";
 import engine from "../package.json" with { type: "json" };
+import type { ImportFrom } from "./import/work.ts";
 import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
 
@@ -84,6 +85,8 @@ export interface RunEngineOptions {
   argv: readonly string[];
   agents: ReadonlyMap<string, AgentAdapter>;
   env: Readonly<Record<string, string>>;
+  /** Where other products' homes are looked for; without it, importing is not available. */
+  importFrom?: ImportFrom;
   stdin: Readable;
   stdout: Writable;
   computer?: Computer;
@@ -99,12 +102,13 @@ export interface RunningEngine {
 export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
-  const { agents, env, stdin, computer } = options;
+  const { agents, env, importFrom, stdin, computer } = options;
   const engine = await startEngine({
     home,
     ownerSecret,
     agents,
     env,
+    ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
   });
   const { port, engineId } = engine;
@@ -157,6 +161,8 @@ async function main(): Promise<void> {
     argv: process.argv.slice(2),
     agents,
     env: ownEnvironment(process.env),
+    // The only place the person's own home folder is named.
+    importFrom: { home: homedir(), env: { ...process.env } },
     stdin: process.stdin,
     stdout: process.stdout,
     computer: thisComputer(),
