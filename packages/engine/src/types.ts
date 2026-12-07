@@ -1,7 +1,29 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { BotView, ShellBot } from "./bots/record.ts";
+import type { BotView } from "./bots/record.ts";
+import type { CheckInView } from "./checkins/state.ts";
+import type {
+  AgentRequest,
+  Message,
+  Payload,
+  StoredEvent,
+  Task,
+  Turn,
+  WorkItem,
+} from "./wire/frames.ts";
 
-export type Payload = Record<string, unknown>;
+export type {
+  AgentRequest,
+  FailureKind,
+  Message,
+  Payload,
+  Shell,
+  ShellTask,
+  StoredEvent,
+  Task,
+  Turn,
+  TurnStatus,
+  WorkItem,
+} from "./wire/frames.ts";
 
 /** Something someone asked for. The caller gives the id and the time; the same id is decided once. */
 export interface Command {
@@ -15,16 +37,6 @@ export interface Command {
 export interface NewEvent {
   kind: string;
   taskId?: string;
-  payload: Payload;
-}
-
-export interface StoredEvent {
-  sequence: number;
-  eventId: string;
-  commandId: string;
-  taskId: string | null;
-  kind: string;
-  occurredAt: number;
   payload: Payload;
 }
 
@@ -62,98 +74,8 @@ export interface Receipt {
   made: string[];
 }
 
-export interface Task {
-  id: string;
-  botId: string;
-  title: string;
-  /** As a person sees it: idle, queued, running, waiting, done, failed or stopped. */
-  status: string;
-  /** While waiting: what for, a question or an approval. */
-  waitingFor: string | null;
-  /** The agent's own id of the conversation, so the next turn resumes it. */
-  agentSessionId: string | null;
-  /** Where the title came from: first-message, person or agent; null until it has one. */
-  titleSource: string | null;
-  pinned: boolean;
-  unread: boolean;
-  /** When it was archived; null while it is in the list. */
-  archivedAt: number | null;
-  /**
-   * The bot and task whose agent started it with a tool, and how many messages from one bot to
-   * another led to it; null when a person started it.
-   */
-  startedBy: { botId: string; taskId: string; depth: number } | null;
-  createdAt: number;
-  updatedAt: number;
-  lastSequence: number;
-}
-
-export interface Message {
-  id: string;
-  taskId: string;
-  /** person, bot or system. */
-  role: string;
-  text: string;
-  /** A person's: sent, or steered (given to the running turn). A bot's: streaming or whole. */
-  status: string;
-  /** A bot's reply's turn, or the running turn a person's message steered. */
-  turnId: string | null;
-  /** The bot whose agent sent it with `message_bot`; null for anyone else's. */
-  fromBot: string | null;
-  /** A file a bot's agent handed over with it, read with `task.file`. */
-  file: { id: string; name: string; type: string; size: number } | null;
-  createdAt: number;
-  ordinal: number;
-}
-
-export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
-export type FailureKind =
-  "usage-limit" | "not-signed-in" | "process-ended" | "engine-restarted" | "other";
-
-export interface Turn {
-  id: string;
-  taskId: string;
-  /** The message that started it. */
-  messageId: string;
-  status: TurnStatus;
-  canSteer: boolean;
-  stopRequested: boolean;
-  createdAt: number;
-  startedAt: number | null;
-  endedAt: number | null;
-  failureKind: FailureKind | null;
-  failureMessage: string | null;
-  /** When a usage limit resets, in milliseconds since the epoch. */
-  resetsAt: number | null;
-}
-
-export interface WorkItem {
-  id: string;
-  turnId: string;
-  taskId: string;
-  kind: string;
-  /** running, completed, failed, or interrupted when its turn ended first. */
-  status: string;
-  title: string;
-  detail: unknown;
-  ordinal: number;
-}
-
-export interface AgentRequest {
-  id: string;
-  turnId: string;
-  taskId: string;
-  kind: "question" | "approval";
-  prompt: string;
-  options: { id: string; label: string }[];
-  /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
-  status: string;
-  answer: unknown;
-  createdAt: number;
-}
-
 /** What a decider may read. */
-export interface StateView extends BotView {
+export interface StateView extends BotView, CheckInView {
   task(id: string): Task | undefined;
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
@@ -199,25 +121,6 @@ export interface Snapshot {
   requests: AgentRequest[];
   /** True when older messages were left out: `task.history` reads them. */
   earlier: boolean;
-}
-
-/** A task as the list shows it. */
-export interface ShellTask extends Task {
-  /** When its last message was stored; null when it has none. */
-  lastMessageAt: number | null;
-  /** Its last message on one line, cut. */
-  preview: string;
-}
-
-/**
- * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
- * message first, without their messages; and the bots.
- */
-export interface Shell {
-  /** The last event sequence this state reflects. */
-  sequence: number;
-  tasks: ShellTask[];
-  bots: ShellBot[];
 }
 
 export interface FollowCursor {

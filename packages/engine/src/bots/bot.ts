@@ -1,4 +1,15 @@
+import { AGENTS, PERMISSIONS, PICTURE_FILES } from "../wire/frames.ts";
+import type {
+  BotAgent,
+  BotPermissions,
+  BotPicture,
+  PictureDescription,
+  PictureFile,
+} from "../wire/frames.ts";
 import { BotError } from "./files.ts";
+
+export { AGENTS, PERMISSIONS, PICTURE_FILES };
+export type { BotAgent, BotPermissions, BotPicture, PictureDescription, PictureFile };
 
 /** A bot's folder name, which is also its id. */
 export const BOT_FOLDER = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -10,20 +21,6 @@ export const PICTURE_MAX_BYTES = 2 * 1024 * 1024;
 /** The longest base64 of a picture file. */
 export const PICTURE_MAX_BASE64 = Math.ceil(PICTURE_MAX_BYTES / 3) * 4;
 
-export const AGENTS = ["codex", "claude"] as const;
-export type BotAgent = (typeof AGENTS)[number];
-/** `full`: the bot never asks. `ask`: it asks before acting. */
-export const PERMISSIONS = ["full", "ask"] as const;
-export type BotPermissions = (typeof PERMISSIONS)[number];
-
-export const PICTURE_FILES = ["picture.png", "picture.jpg", "picture.webp"] as const;
-export type PictureFile = (typeof PICTURE_FILES)[number];
-/** What the app draws a picture from when the bot has no picture file. */
-export interface PictureDescription {
-  creature: string;
-  colour: string;
-}
-export type BotPicture = PictureFile | PictureDescription;
 /** A picture as a caller gives it: a description, or the bytes of a PNG, JPEG or WebP file. */
 export type PictureInput = PictureDescription | { bytes: Uint8Array };
 

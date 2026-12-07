@@ -120,13 +120,13 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
 };
 
 /** Where a page ends: its last row's sort time and id. The next page starts after it. */
-interface Cursor {
+export interface Cursor {
   at: number;
   id: string;
 }
 
 /** The page a read asks for: `limit` up to `MAX_PAGE`, after the cursor `after` if given. */
-function paging(payload: Payload): { limit: number; after: Cursor | null } | undefined {
+export function paging(payload: Payload): { limit: number; after: Cursor | null } | undefined {
   const { limit = DEFAULT_PAGE, after = null } = payload;
   if (!Number.isSafeInteger(limit) || (limit as number) < 1) return undefined;
   if (after !== null) {
@@ -138,7 +138,7 @@ function paging(payload: Payload): { limit: number; after: Cursor | null } | und
 }
 
 /** The cursor's values for `(? IS NULL OR at < ? OR (at = ? AND id < ?))`. */
-const afterValues = (after: Cursor | null) =>
+export const afterValues = (after: Cursor | null) =>
   after === null ? [null, null, null, null] : [after.at, after.at, after.at, after.id];
 
 const optionalText = (payload: Payload, key: string): string | null | undefined => {

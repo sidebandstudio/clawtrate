@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    // No Node and no DOM: the client runs in Node, a browser and React Native alike. Core's own
+    // declarations of the few globals it uses come with it.
+    "types": []
+  },
+  "include": ["src/**/*.ts", "../core/src/globals.d.ts"]
+}

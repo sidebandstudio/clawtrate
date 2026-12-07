@@ -3,6 +3,7 @@
 // not happened: a new bot is `creating` until its folder is made, and a change to `bot.json` is
 // counted in `pending` until it is written.
 import type { DatabaseSync } from "node:sqlite";
+import { botChanged } from "../checkins/state.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import type {
   Command,
@@ -30,17 +31,11 @@ import {
   type BotPicture,
   type PictureInput,
 } from "./bot.ts";
-import { BotError, isDeviceName, type BotErrorCode } from "./files.ts";
+import type { BotFailure, BotStatus, ShellBot } from "../wire/frames.ts";
+import { BotError, isDeviceName } from "./files.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 
-export type BotStatus = "creating" | "ready" | "failed" | "removed";
-
-/**
- * Why the last work on a bot's folder or `bot.json` failed: the file work's own code, `missing`
- * when its folder was gone at start, or `interrupted` when the engine stopped before a create made
- * the folder.
- */
-export type BotFailure = BotErrorCode | "missing" | "interrupted";
+export type { BotFailure, BotStatus, ShellBot };
 
 export interface BotRow {
   id: string;
@@ -65,23 +60,6 @@ export interface BotRow {
   /** The command id of the last rename: what `bot.rename.undo` names. */
   renameId: string | null;
 }
-
-/** What the shell carries of a bot. */
-export type ShellBot = Pick<
-  BotRow,
-  | "id"
-  | "name"
-  | "picture"
-  | "agent"
-  | "model"
-  | "effort"
-  | "permissions"
-  | "status"
-  | "failure"
-  | "nameBy"
-  | "previousName"
-  | "renameId"
->;
 
 export interface BotView {
   bot(id: string): BotRow | undefined;
@@ -118,7 +96,7 @@ export function listBotRows(db: DatabaseSync): BotRow[] {
 }
 
 export const toShellBot = (row: BotRow): ShellBot => {
-  const { id, name, picture, agent, model, effort, permissions, status, failure } = row;
+  const { id, name, picture, agent, model, effort, permissions, createdAt, status, failure } = row;
   const { nameBy, previousName, renameId } = row;
   return {
     id,
@@ -128,6 +106,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     model,
     effort,
     permissions,
+    createdAt,
     status,
     failure,
     nameBy,
@@ -505,6 +484,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.settled"(db, event) {
     const { payload } = event;
     const id = String(payload.botId);
+    const was = db.prepare("SELECT status FROM bots WHERE id = ?").get(id)?.status;
     if (payload.bot !== undefined) {
       const bot = botOf(event);
       db.prepare(
@@ -544,10 +524,15 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
         id,
       );
     }
+    // Its check-ins stop while it is removed and start again, from now, when it is back.
+    const is = payload.status;
+    if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
+    if (is === "ready" && was === "removed") botChanged(db, id, "restored", event.occurredAt);
   },
   /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */
   "bot.purged"(db, event) {
     const id = String(event.payload.botId);
+    botChanged(db, id, "purged", event.occurredAt);
     cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
     for (const table of ["files", "requests", "items", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
