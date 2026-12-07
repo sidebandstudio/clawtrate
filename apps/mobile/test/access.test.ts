@@ -389,16 +389,19 @@ describe("the access line's states", () => {
 
   it("says a failure in fixed words, not the gateway's, and the approve command only while waiting", () => {
     expect(accessWords(at("error"))?.rest).toBe(" This device can still read.");
-    expect(accessWords(at("error", { status: "error", paired: false }))).toEqual({
+    const refused = { code: "AUTH_DEVICE_TOKEN_MISMATCH", message: "token mismatch", hint: null };
+    expect(accessWords(at("error", { status: "error", paired: false, error: refused }))).toEqual({
       lead: "The request didn't go through.",
       rest: " Pair this device again.",
       action: null,
     });
-    expect(accessWords(at("error", { status: "error", paired: true }))).toEqual({
-      lead: "The request didn't go through.",
-      rest: " The connection stopped.",
-      action: null,
-    });
+    // A reopened connection is not paired until its hello, with the rotated token still saved.
+    for (const paired of [true, false])
+      expect(accessWords(at("error", { status: "error", paired }))).toEqual({
+        lead: "The request didn't go through.",
+        rest: " The connection stopped.",
+        action: null,
+      });
     expect(shownCommand(at("pending"), (text) => text)).toBe(
       "openclaw devices approve up-1234567890",
     );

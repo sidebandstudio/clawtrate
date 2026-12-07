@@ -236,9 +236,11 @@ function wordsFor(
         lead: "The request didn't go through.",
         rest:
           connection.status === "error"
-            ? connection.paired
-              ? " The connection stopped."
-              : " Pair this device again."
+            ? // Only the gateway's refusal of the token says so: a reopened connection is unpaired until its hello.
+              connection.error?.code === "AUTH_TOKEN_MISMATCH" ||
+              connection.error?.code === "AUTH_DEVICE_TOKEN_MISMATCH"
+              ? " Pair this device again."
+              : " The connection stopped."
             : " This device can still read.",
         action: connection.status === "error" ? null : ACCESS_WORDS.tryAgain,
       };
