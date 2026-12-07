@@ -655,7 +655,14 @@ export type BridgeCommand =
    * New bot's first message, in the new bot's open main conversation: sent only while the host
    * still has the gateway and target `stamp` names, and the connection may write.
    */
-  | { type: "sendSetupMessage"; key: string; text: string; stamp: GatewayStamp }
+  | {
+      type: "sendSetupMessage";
+      key: string;
+      text: string;
+      stamp: GatewayStamp;
+      /** An offer's ask (#1750): its own message id, the same for every press of that offer. */
+      id?: string;
+    }
   /** Undo of a bot the Main Bot made (`bot-requests.ts`): only that bot, only while unwritten to. */
   | { type: "undoNewBot"; run: string; stamp: GatewayStamp }
   /** Close a Made line on this device. */
@@ -1208,7 +1215,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   disconnectAccount: void;
   createBot: CreatedBot;
   dismissBotCreation: void;
-  sendSetupMessage: { messageId: string };
+  sendSetupMessage: { messageId: string; sent?: false };
   undoNewBot: void;
   dismissNewBot: void;
   readBotJob: { job: string | null; stamp: GatewayStamp };
@@ -2495,6 +2502,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         text: messageText(command.text),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.id === undefined ? {} : { id: id(command.id, "message id") }),
       };
     case "readBotJob":
       return { type: "readBotJob", botId: botId(command.botId) };
@@ -3901,7 +3909,12 @@ class ViewerSession implements BridgeSession {
           command.stamp,
         );
       case "sendSetupMessage":
-        return client.sendSetupMessage(this.mine(command.key), command.text, command.stamp);
+        return client.sendSetupMessage(
+          this.mine(command.key),
+          command.text,
+          command.stamp,
+          command.id,
+        );
       case "readBotJob":
         return client.readBotJob(command.botId);
       case "undoNewBot":

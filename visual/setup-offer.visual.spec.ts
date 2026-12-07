@@ -209,15 +209,43 @@ for (const size of [WIDE, PHONE]) {
       await expect.poll(() => sends(page)).toBe(1);
       await closePane(page);
       const said = "Couldn't send it, so Marlow wasn't asked.";
-      await expect(line(page)).toContainText(said);
+      // The line is titled by the refusal, and says it once (rule 16).
+      await expect(line(page).locator(".name-line-words")).toHaveText(said);
+      await expect(line(page)).not.toContainText("hasn't been asked");
       await expect(line(page).getByRole("button", { name: ASK })).toBeEnabled();
+      await paintedFinal(page);
+      await expect(page).toHaveScreenshot(`setup-offer-refused-line-dark-${size.name}.png`);
       await openSettings(page);
       await expect(row(page)).toContainText(said);
+      await row(page).scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`setup-offer-refused-settings-dark-${size.name}.png`);
       await page.waitForTimeout(1000);
       expect(await sends(page)).toBe(1);
       // Asked again by a press, it is tried once more: once.
       await row(page).getByRole("button", { name: ASK }).click();
       await expect.poll(() => sends(page)).toBe(2);
+    });
+
+    test("F-627: while the gateway hasn't taken the ask, Ask waits and Not now isn't offered, in both places", async ({
+      page,
+    }) => {
+      await openFixture(page, `${NO_JOB}&firstmsg=waits`, "dark");
+      await setFirstJob(page);
+      await closePane(page);
+      await line(page).getByRole("button", { name: ASK }).click();
+      await expect.poll(() => sends(page)).toBe(1);
+      await expect(line(page).getByRole("button", { name: ASK })).toBeDisabled();
+      await expect(line(page).getByRole("button", { name: "Not now" })).toHaveCount(0);
+      await paintedFinal(page);
+      await expect(page).toHaveScreenshot(`setup-offer-waiting-line-dark-${size.name}.png`);
+      await openSettings(page);
+      await expect(row(page).getByRole("button", { name: ASK })).toBeDisabled();
+      await expect(row(page).getByRole("button", { name: "Not now" })).toHaveCount(0);
+      await row(page).scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`setup-offer-waiting-settings-dark-${size.name}.png`);
+      expect(await sends(page)).toBe(1);
     });
 
     test("F-627: without write access the offer has no Ask, only Not now", async ({ page }) => {
