@@ -185,6 +185,22 @@
       ]
     },
     {
+      "id": "cross-spawn",
+      "name": "cross-spawn",
+      "sourceUrl": "https://github.com/moxystudio/node-cross-spawn",
+      "version": "v7.0.6",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2018 Made With MOXY Lda",
+      "shipsIn": [],
+      "files": [
+        {
+          "repoPath": "packages/agents/src/codex/launch.ts",
+          "upstream": "lib/util/escape.js, lib/parse.js (quoting a .cmd's arguments for cmd.exe, v7.0.6)",
+          "shipsIn": []
+        }
+      ]
+    },
+    {
       "id": "openai-codex",
       "name": "OpenAI Codex app-server protocol types",
       "sourceUrl": "https://github.com/openai/codex",

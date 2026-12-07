@@ -42,6 +42,31 @@ describe("Codex's program over a real child process", () => {
   });
 });
 
+describe("the child process transport", () => {
+  it("lets nothing a listener throws escape into the host", async () => {
+    const uncaught: unknown[] = [];
+    const collect = (error: unknown) => uncaught.push(error);
+    process.on("uncaughtException", collect);
+    try {
+      const program = spawnCodex(codexLaunch({ cwd: HERE, instructions: "", env }, FAKE));
+      const delivered = new Promise<unknown>((resolve) =>
+        program.transport.onFrame((frame) => {
+          resolve(frame);
+          throw new Error("a listener that breaks");
+        }),
+      );
+      program.transport.send({ id: 1, method: "initialize", params: {} });
+      expect(await delivered).toMatchObject({ id: 1 });
+      const exited = new Promise((resolve) => program.transport.onExit(resolve));
+      program.stop();
+      await exited;
+      expect(uncaught).toEqual([]);
+    } finally {
+      process.off("uncaughtException", collect);
+    }
+  });
+});
+
 describe("reading Codex's account", () => {
   it("reads the sign-in and the limits, and starts no sign-in", async () => {
     const limits = {

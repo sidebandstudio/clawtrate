@@ -56,6 +56,7 @@ export class CodexAdapter implements AgentAdapter {
       // A spawn error can quote the environment; it reaches the caller only with secrets hidden.
       const secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
       const message = error instanceof Error ? error.message : String(error);
+      // eslint-disable-next-line preserve-caught-error -- a cause would carry the text unhidden.
       throw new Error(`Codex could not be started: ${secrets.text(message)}`);
     }
     const session = new CodexSession(process, input, this.#options.clock);

@@ -20,6 +20,7 @@ import type { Thread } from "../../src/codex/protocol/v2/Thread.ts";
 import type { ThreadItem } from "../../src/codex/protocol/v2/ThreadItem.ts";
 import type { ThreadResumeParams } from "../../src/codex/protocol/v2/ThreadResumeParams.ts";
 import type { ThreadStartParams } from "../../src/codex/protocol/v2/ThreadStartParams.ts";
+import type { ThreadStartedNotification } from "../../src/codex/protocol/v2/ThreadStartedNotification.ts";
 import type { ThreadStartResponse } from "../../src/codex/protocol/v2/ThreadStartResponse.ts";
 import type { Turn } from "../../src/codex/protocol/v2/Turn.ts";
 import type { TurnCompletedNotification } from "../../src/codex/protocol/v2/TurnCompletedNotification.ts";
@@ -36,6 +37,7 @@ interface Calls {
   "turn/start": [TurnStartParams, TurnStartResponse];
 }
 interface Notifications {
+  "thread/started": ThreadStartedNotification;
   "turn/started": TurnStartedNotification;
   "turn/completed": TurnCompletedNotification;
   "item/started": ItemStartedNotification;
@@ -408,6 +410,7 @@ function resumeGone(): Entry[] {
     refuse(2, "thread/resume", -32600, `thread not found: ${gone}`),
     call(3, "thread/start", params),
     answer(3, "thread/start", threadAnswer(fresh)),
+    note("thread/started", { thread: thread(fresh) }),
     exit("success"),
   ];
 }
