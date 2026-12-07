@@ -134,6 +134,71 @@ it("F-043: a frame the front holds reaches the gateway once let go, after the fr
   }
 });
 
+it("F-507: the front reports which side closed a relayed socket first and its code", async () => {
+  const gateway = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(gateway, "listening");
+  const front = await serveFront(
+    createServer(),
+    "127.0.0.1",
+    (gateway.address() as { port: number }).port,
+  );
+  const url = `ws://127.0.0.1:${front.port}`;
+  try {
+    expect(front.setupTraffic()).toEqual({ upgrades: 0, bootstrapFrames: 0, firstCloser: null });
+
+    const firstUpstream = once(gateway, "connection");
+    const first = new WebSocket(url);
+    await once(first, "open");
+    const [upstream] = (await firstUpstream) as [WebSocket];
+    expect(front.setupTraffic().firstCloser).toBeNull();
+    const firstClosed = once(first, "close");
+    upstream.close(1008);
+    await firstClosed;
+    await expect
+      .poll(() => front.setupTraffic())
+      .toEqual({
+        upgrades: 1,
+        bootstrapFrames: 0,
+        firstCloser: { side: "gateway", code: 1008 },
+      });
+
+    const secondUpstream = once(gateway, "connection");
+    const second = new WebSocket(url);
+    await once(second, "open");
+    const [upstream2] = (await secondUpstream) as [WebSocket];
+    expect(front.setupTraffic().firstCloser).toBeNull();
+    const upstreamClosed = once(upstream2, "close");
+    second.close(4000);
+    await upstreamClosed;
+    await expect
+      .poll(() => front.setupTraffic())
+      .toEqual({
+        upgrades: 2,
+        bootstrapFrames: 0,
+        firstCloser: { side: "phone", code: 4000 },
+      });
+
+    const thirdUpstream = once(gateway, "connection");
+    const third = new WebSocket(url);
+    third.on("error", () => {});
+    await once(third, "open");
+    const [upstream3] = (await thirdUpstream) as [WebSocket];
+    const thirdClosed = once(third, "close");
+    upstream3.terminate();
+    await thirdClosed;
+    await expect
+      .poll(() => front.setupTraffic())
+      .toEqual({
+        upgrades: 3,
+        bootstrapFrames: 0,
+        firstCloser: { side: "gateway", code: 1006 },
+      });
+  } finally {
+    await front.close();
+    await new Promise<void>((resolve) => gateway.close(() => resolve()));
+  }
+});
+
 const SOURCE = "media://inbound/shot---0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0.png";
 const TICKET = ["v1", "c2NvcGU", "c2lnbmF0dXJl"].join(".");
 const ROUTE = "/__openclaw__/assistant-media";
