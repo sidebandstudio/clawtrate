@@ -1,0 +1,143 @@
+// What every agent adapter offers. Code above an adapter reads its capabilities and its events and
+// never asks which agent it is.
+
+/** A permission mode the agent enforces itself. An adapter never fakes one by answering for the person. */
+export type PermissionMode = "read-only" | "ask" | "auto-edit" | "full-access";
+
+export interface AgentCapabilities {
+  /** Text can be added to a turn while it runs. */
+  readonly canSteer: boolean;
+  /** A conversation can be resumed by its session id after the program restarts. */
+  readonly canResumeAfterRestart: boolean;
+  readonly permissionModes: readonly PermissionMode[];
+  readonly hasSpeedOption: boolean;
+}
+
+export interface ToolServer {
+  readonly url: string;
+  readonly bearerToken: string;
+}
+
+export interface OpenSessionInput {
+  /** The folder the agent works in. */
+  readonly cwd: string;
+  /** Appended to the agent's own instructions. */
+  readonly instructions: string;
+  /** The environment the agent's program runs with. */
+  readonly env: Readonly<Record<string, string>>;
+  readonly toolServer?: ToolServer;
+  /** The agent's own session id of a conversation to resume. */
+  readonly resumeSessionId?: string;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly permissionMode?: PermissionMode;
+}
+
+export interface AgentAdapter {
+  readonly kind: string;
+  capabilities(): AgentCapabilities;
+  openSession(input: OpenSessionInput): Promise<AgentSession>;
+}
+
+export interface TurnFile {
+  readonly path: string;
+  readonly mimeType?: string;
+}
+
+export interface TurnInput {
+  readonly turnId: string;
+  readonly text: string;
+  readonly files: readonly TurnFile[];
+}
+
+export type RequestAnswer = { readonly optionId: string } | { readonly text: string };
+
+export interface AgentSession {
+  /** A new listener first receives the session's current state. Returns the unsubscribe. */
+  subscribe(listener: (event: AgentEvent) => void): () => void;
+  startTurn(input: TurnInput): Promise<void>;
+  /** Rejects when the adapter's capabilities say it cannot steer. */
+  steerTurn(input: { readonly text: string }): Promise<void>;
+  interruptTurn(): Promise<void>;
+  respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void>;
+  close(): Promise<void>;
+}
+
+export type SessionStatus = "starting" | "ready" | "closed";
+
+export interface SessionEvent {
+  readonly type: "session";
+  readonly status: SessionStatus;
+  /** The agent's own session id, once known. */
+  readonly agentSessionId?: string;
+  /** Only when the agent's protocol reports which startup step it is on; never guessed. */
+  readonly startupPhase?: string;
+}
+
+export interface TurnStartedEvent {
+  readonly type: "turn_started";
+  readonly turnId: string;
+}
+
+export interface MessageEvent {
+  readonly type: "message";
+  readonly turnId: string;
+  readonly id: string;
+  /** The whole text so far. */
+  readonly text: string;
+  readonly streaming: boolean;
+}
+
+export type WorkItemKind =
+  "command" | "file_change" | "search" | "tool_call" | "thinking" | "other";
+/** `interrupted`: the turn ended while the item was still running. */
+export type WorkItemStatus = "running" | "completed" | "failed" | "interrupted";
+
+export interface WorkItemEvent {
+  readonly type: "work_item";
+  readonly turnId: string;
+  readonly id: string;
+  readonly kind: WorkItemKind;
+  readonly status: WorkItemStatus;
+  readonly title: string;
+  readonly detail?: string;
+}
+
+export interface RequestOption {
+  readonly id: string;
+  readonly label: string;
+}
+
+/** `dismissed`: the turn ended before the request was answered. */
+export type RequestStatus = "open" | "answered" | "dismissed";
+
+export interface RequestEvent {
+  readonly type: "request";
+  readonly turnId: string;
+  readonly id: string;
+  readonly kind: "question" | "approval";
+  readonly prompt: string;
+  readonly options: readonly RequestOption[];
+  readonly status: RequestStatus;
+}
+
+export type TurnFailure =
+  /** `resetsAt` is an ISO 8601 time, when the agent gives one. */
+  | { readonly kind: "usage_limit"; readonly resetsAt?: string; readonly message?: string }
+  | { readonly kind: "not_signed_in" | "process_ended" | "other"; readonly message?: string };
+
+export type TurnEndedEvent =
+  | {
+      readonly type: "turn_ended";
+      readonly turnId: string;
+      readonly outcome: "finished" | "stopped";
+    }
+  | {
+      readonly type: "turn_ended";
+      readonly turnId: string;
+      readonly outcome: "failed";
+      readonly failure: TurnFailure;
+    };
+
+export type AgentEvent =
+  SessionEvent | TurnStartedEvent | MessageEvent | WorkItemEvent | RequestEvent | TurnEndedEvent;

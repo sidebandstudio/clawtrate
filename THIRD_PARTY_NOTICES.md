@@ -45,15 +45,19 @@ SOFTWARE.
 
 Source: https://github.com/pingdotgg/t3code, commit 18d1c4db and thread title logic. Licence: MIT.
 
-| File in this repository                               | Ported from                                                                                                                              |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/relay-protocol/src/register-proof.ts`       | `packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)`                                                      |
-| `packages/relay-protocol/test/register-proof.test.ts` | `packages/shared/src/dpop.test.ts, infra/relay/src/auth/DpopProofs.verifyAndConsume.test.ts (commit 18d1c4db)`                           |
-| `packages/core/src/task-names.ts`                     | `ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.)`                                                |
-| `packages/core/src/thread-link.ts`                    | `packages/shared/src/threadLinks.ts (a task's title as a link's text, commit e82da03f)`                                                  |
-| `packages/ui/src/ThreadLink.tsx`                      | `apps/web/src/components/chat/MarkdownThreadLink.tsx, apps/web/src/components/ThreadContextChip.tsx (a task as a chip, commit e82da03f)` |
-| `packages/ui/src/Composer.tsx`                        | `apps/web/src/components/chat/threadContextDrag.ts, threadContextDrop.logic.ts (a task dropped on the composer, commit e82da03f)`        |
-| `packages/core/src/composer-menus.ts`                 | `apps/web/src/components/ThreadLinkPicker.tsx (tasks in the mention list, commit e82da03f)`                                              |
+| File in this repository                                                                  | Ported from                                                                                                                              |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/relay-protocol/src/register-proof.ts`                                          | `packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)`                                                      |
+| `packages/relay-protocol/test/register-proof.test.ts`                                    | `packages/shared/src/dpop.test.ts, infra/relay/src/auth/DpopProofs.verifyAndConsume.test.ts (commit 18d1c4db)`                           |
+| `packages/core/src/task-names.ts`                                                        | `ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.)`                                                |
+| `packages/core/src/thread-link.ts`                                                       | `packages/shared/src/threadLinks.ts (a task's title as a link's text, commit e82da03f)`                                                  |
+| `packages/ui/src/ThreadLink.tsx`                                                         | `apps/web/src/components/chat/MarkdownThreadLink.tsx, apps/web/src/components/ThreadContextChip.tsx (a task as a chip, commit e82da03f)` |
+| `packages/ui/src/Composer.tsx`                                                           | `apps/web/src/components/chat/threadContextDrag.ts, threadContextDrop.logic.ts (a task dropped on the composer, commit e82da03f)`        |
+| `packages/core/src/composer-menus.ts`                                                    | `apps/web/src/components/ThreadLinkPicker.tsx (tasks in the mention list, commit e82da03f)`                                              |
+| `packages/agents/test/recordings/simple/codex_transcript.ndjson`                         | `apps/server/src/orchestration-v2/testkit/fixtures/simple/codex_transcript.ndjson (commit c1c461d0)`                                     |
+| `packages/agents/test/recordings/simple/claude_transcript.ndjson`                        | `apps/server/src/orchestration-v2/testkit/fixtures/simple/claude_transcript.ndjson (commit c1c461d0)`                                    |
+| `packages/agents/test/recordings/tool_call_read_only_on_request/codex_transcript.ndjson` | `apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/codex_transcript.ndjson (commit c1c461d0)`             |
+| `packages/agents/test/recordings/turn_interrupt/codex_transcript.ndjson`                 | `apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_transcript.ndjson (commit c1c461d0)`                             |
 
 ```text
 MIT License
