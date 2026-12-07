@@ -183,13 +183,8 @@ const boxes = (page: Page) =>
     };
   });
 
-for (const [size, wide] of [
-  [SMALL, false],
-  [PHONE, false],
-  [WIDE, false],
-  [WIDE, true],
-] as const)
-  test.describe(`markdown outline bounds ${size.name}${wide ? " whole window" : ""}`, () => {
+for (const size of [SMALL, PHONE, WIDE])
+  test.describe(`markdown outline bounds ${size.name}`, () => {
     test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
 
     test("F-632: the open list stays inside the reader and its view, and scrolls inside itself", async ({
@@ -197,7 +192,6 @@ for (const [size, wide] of [
     }) => {
       await open(page);
       await show(page, "plant-index.md", "markdown");
-      if (wide) await reader(page).getByTestId("artifact-wide").click();
       await openList(page);
       await expect(list(page)).toBeVisible();
       const at = await boxes(page);

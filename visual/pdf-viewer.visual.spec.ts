@@ -252,7 +252,7 @@ test.describe("pdf viewer 1440", () => {
     await expect(page).toHaveScreenshot("pdf-widest-dark-1440.png");
   });
 
-  test("F-307: the whole window, the same viewer at a comfortable width, matches its baseline", async ({
+  test("F-307: the whole window, the page at the window's full width less 32 px each side, matches its baseline", async ({
     page,
   }) => {
     await openGuide(page);
@@ -260,18 +260,17 @@ test.describe("pdf viewer 1440", () => {
     await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
     await expect(reader(page).getByTestId("pdf-zoom-level")).toHaveText("Fit");
     await rest(page);
-    const width = await reader(page)
+    const first = await reader(page)
       .locator(".pdf-page")
       .first()
-      .evaluate((item) => item.getBoundingClientRect().width);
-    expect(width).toBeLessThanOrEqual(960);
-    expect(width).toBeGreaterThan(700);
-    // The strip of pages beside them, page 1 marked.
-    await expect(reader(page).getByRole("button", { name: "Page 1", exact: true })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    await stripRest(page);
+      .evaluate((item) => {
+        const box = item.getBoundingClientRect();
+        return { left: box.left, width: box.width };
+      });
+    expect(Math.round(first.left)).toBe(32);
+    expect(Math.round(first.width)).toBe(WIDE.width - 64);
+    // The strip is closed at first.
+    await expect(reader(page).getByTestId("pdf-strip")).toHaveCount(0);
     await expect(page).toHaveScreenshot("pdf-whole-window-dark-1440.png");
   });
 
@@ -280,6 +279,8 @@ test.describe("pdf viewer 1440", () => {
   }) => {
     await openGuide(page);
     await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+    // The count opens the strip, with the page field at its top.
+    await reader(page).getByTestId("reading-count").click();
     await indicator(page).fill("20");
     await indicator(page).press("Enter");
     await expect(
@@ -744,6 +745,9 @@ test.describe("pdf viewer behaviour", () => {
     // Beside the conversation, no strip.
     await expect(strip).toHaveCount(0);
     await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+    // Closed at first; the count opens it.
+    await expect(strip).toHaveCount(0);
+    await reader(page).getByTestId("reading-count").click();
     await expect(strip).toBeVisible();
     await expect(thumb(1)).toHaveAttribute("aria-current", "page");
     // A click jumps.
@@ -786,7 +790,7 @@ test.describe("pdf viewer behaviour", () => {
     await expect(indicator(page)).toHaveValue("1");
     await expect(reader(page).getByTestId("pdf-scroll")).toBeFocused();
     // Back beside the conversation, and no strip again.
-    await reader(page).getByRole("button", { name: "Show beside the conversation" }).click();
+    await reader(page).getByRole("button", { name: "Close", exact: true }).click();
     await expect(strip).toHaveCount(0);
   });
 

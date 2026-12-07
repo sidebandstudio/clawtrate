@@ -60,39 +60,16 @@
     - button "Request access"
   - status
 - complementary "Work":
-  - button "Close work panel"
-  - heading "Otto" [level=2]
-  - button "About changing Otto's name"
-  - paragraph: home server operations
-  - tablist "Work":
-    - tab "Details"
-    - tab "Files" [selected]
-    - tab "Computer"
-    - tab "Settings"
   - tabpanel "Files":
-    - button "Back to this task's files"
-    - heading "reviews-draft.pdf" [level=3]
-    - button "About reviews-draft.pdf"
-    - textbox "Go to page": "1"
-    - text: of 2
+    - button "Otto, reviews-draft.pdf": Otto ·reviews-draft.pdf
+    - button "Page 1 of 2": 1 / 2
     - button "Find in this file"
-    - button "Download reviews-draft.pdf"
     - group "Zoom":
       - button "Zoom out"
       - 'button "Zoom: fit width"': Fit
       - button "Zoom in"
-    - button "Show beside the conversation" [pressed]
-    - paragraph:
-      - button "Show in chat"
-    - button "Previous file" [disabled]
-    - text: File 1 of 8
-    - button "Next file"
-    - navigation "Pages":
-      - list:
-        - listitem:
-          - button "Page 1"
-        - listitem:
-          - button "Page 2"
+    - button "Download reviews-draft.pdf"
+    - button "Close"
     - list:
       - listitem "Page 1 of 2": Lake loop review
       - listitem "Page 2 of 2": Ridge path review
