@@ -397,7 +397,7 @@ The row is a menu button. It opens the **gateway menu**, which replaces the shel
 
 No bar. Three things float over the top of the transcript in a 56 px band:
 
-- **Title pill**, centred: a small identifier, not a toolbar. 36 px tall, as wide as its words, `--bg-raised` with `--shadow-raised`. A 22 px avatar, the bot's name (14/500), a middle dot, then the task's title (14, muted). It grows with its pane and cuts the title only when the pane is narrow. In the one-pane layout it is the avatar and the name only. It opens the Work pane. Its accessible name is always complete: "Otto, Disk almost full on the media box. Show details." With no task selected it is the bot alone, and the name says so.
+- **Title pill**, centred: a small identifier, not a toolbar. 36 px tall, as wide as its words up to 480 px, `--bg-raised` with `--shadow-raised`. A 22 px avatar, the bot's name (14/500), a middle dot, then the task's title (14, muted). The bot's name never shrinks. The title is cut with an ellipsis at 480 px, or sooner when the pane is narrow. In the one-pane layout it is the avatar and the name only. It opens the Work pane. Its accessible name is always complete: "Otto, Disk almost full on the media box. Show details." With no task selected it is the bot alone, and the name says so.
 - **Work pane button**, top right: a round icon button, pressed while the pane is open. ⌘\ toggles it.
 - **Back**, top left: shown only in the one-pane layout.
 
