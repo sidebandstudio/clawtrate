@@ -1,7 +1,9 @@
-// What a failed connect means, read from the gateway's error details. Pure, so
-// the end-to-end tests can feed it a real gateway's payload.
+// What a failed connect means, read from the gateway's error details and what its socket
+// reported, and the short history of failed attempts Get help shows (#1756). Pure, so the
+// end-to-end tests can feed it a real gateway's payload.
 
 import { PROTOCOL_VERSION } from "@openclaw/gateway-client/browser";
+import { ConnectErrorDetailCodes } from "@openclaw/gateway-protocol/connect-error-details";
 import { asRecord } from "./mapping.ts";
 
 export type ProtocolMismatch = { gateway: number | null; client: number };
@@ -39,9 +41,218 @@ export function pairingEnded(previous: string | null, requestId: string): boolea
   return previous !== null && previous !== "" && requestId !== "" && previous !== requestId;
 }
 
+/** The refusal codes an ordinary connection publishes as they are: the pinned protocol's named ones. */
+export const NAMED_CONNECT_CODES: ReadonlySet<string> = new Set(
+  Object.values(ConnectErrorDetailCodes),
+);
+
 /** The error for a pairing request that is no longer pending. A code of the client's own. */
 export const PAIRING_ENDED = {
   code: "PAIRING_ENDED",
   message:
     "It was rejected, or it expired before anyone approved it; the gateway does not say which. Try again to send a new request, then approve it on the gateway.",
 } as const;
+
+/**
+ * Why an attempt to connect failed, as far as what was reported says: nothing listening at the
+ * address, no answer in time, a name that didn't resolve, the secure connection, the gateway
+ * refusing this device's credentials, wanting it approved, or refusing it otherwise. Anything
+ * else, or no report at all, is `unknown`: never a guess.
+ */
+export type ConnectFailureKind =
+  | "not-listening"
+  | "no-answer"
+  | "name"
+  | "secure"
+  | "credentials"
+  | "approval"
+  | "refused"
+  | "unknown";
+
+/** How far an attempt got: no connection opened, one opened, or this device asked to connect. */
+export type ConnectStage = "socket" | "open" | "asked";
+
+/** One failed attempt to connect, as kept: no address, credential or gateway words in it. */
+export type ConnectAttempt = {
+  /** Epoch ms of the failure. */
+  at: number;
+  stage: ConnectStage;
+  kind: ConnectFailureKind;
+  /** The system's code for a socket that didn't open, or the gateway's named refusal code. */
+  code: string | null;
+  /** The WebSocket close code. */
+  close: number | null;
+};
+
+/** The most attempts kept, newest first, and how long one is kept. */
+export const MAX_CONNECT_ATTEMPTS = 10;
+export const CONNECT_ATTEMPT_MS = 7 * 24 * 60 * 60_000;
+const REPEAT_ATTEMPT_MS = 10 * 60_000;
+
+const STAGES: readonly ConnectStage[] = ["socket", "open", "asked"];
+const KINDS: readonly ConnectFailureKind[] = [
+  "not-listening",
+  "no-answer",
+  "name",
+  "secure",
+  "credentials",
+  "approval",
+  "refused",
+  "unknown",
+];
+const APPROVAL = /^(?:PAIRING_(?:REQUIRED|EXPIRED)|DEVICE_IDENTITY_REQUIRED)$/;
+const CREDENTIALS =
+  /^(?:AUTH_(?:(?:DEVICE_)?TOKEN|PASSWORD|BOOTSTRAP_TOKEN)_(?:MISMATCH|MISSING|INVALID)|AUTH_(?:UNAUTHORIZED|REQUIRED)|DEVICE_AUTH_[A-Z_]+)$/;
+const SYSTEM_CONNECT_CODES = new Map<string, ConnectFailureKind>([
+  ["ECONNREFUSED", "not-listening"],
+  ["ETIMEDOUT", "no-answer"],
+  ["UND_ERR_CONNECT_TIMEOUT", "no-answer"],
+  ["ENOTFOUND", "name"],
+  ["EAI_AGAIN", "name"],
+  ["EAI_FAIL", "name"],
+  ["EAI_NONAME", "name"],
+  ["CERT_HAS_EXPIRED", "secure"],
+  ["CERT_NOT_YET_VALID", "secure"],
+  ["CERT_REJECTED", "secure"],
+  ["CERT_REVOKED", "secure"],
+  ["CERT_SIGNATURE_FAILURE", "secure"],
+  ["CERT_UNTRUSTED", "secure"],
+  ["DEPTH_ZERO_SELF_SIGNED_CERT", "secure"],
+  ["ERR_SSL_CERTIFICATE_VERIFY_FAILED", "secure"],
+  ["ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE", "secure"],
+  ["ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION", "secure"],
+  ["ERR_SSL_WRONG_VERSION_NUMBER", "secure"],
+  ["ERR_TLS_CERT_ALTNAME_INVALID", "secure"],
+  ["ERR_TLS_HANDSHAKE_TIMEOUT", "secure"],
+  ["HOSTNAME_MISMATCH", "secure"],
+  ["SELF_SIGNED_CERT_IN_CHAIN", "secure"],
+  ["UNABLE_TO_GET_ISSUER_CERT", "secure"],
+  ["UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "secure"],
+  ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "secure"],
+  ["ECONNRESET", "unknown"],
+  ["EHOSTUNREACH", "unknown"],
+  ["ENETUNREACH", "unknown"],
+  ["UND_ERR_SOCKET", "unknown"],
+]);
+
+export function connectAttemptCode(value: unknown): string | null {
+  return typeof value === "string" &&
+    (NAMED_CONNECT_CODES.has(value) || SYSTEM_CONNECT_CODES.has(value))
+    ? value
+    : null;
+}
+
+const closeCode = (value: unknown) =>
+  Number.isInteger(value) && (value as number) >= 1000 && (value as number) <= 4999
+    ? (value as number)
+    : null;
+
+/**
+ * A failed attempt, from what its socket and the gateway reported: the gateway's typed refusal
+ * (`refusal`, its code kept only when the pinned protocol names it), the protocol client's own
+ * time limits, closed as `(1008, "connect challenge timeout")` and `(4000, "connect timeout")`,
+ * and the system's code for a socket that didn't open (`failure`, where the host tells it).
+ */
+export function failedAttempt(
+  report: {
+    socketOpened: boolean;
+    connectRequestSent: boolean;
+    code: number;
+    reason: string;
+    refusal: { code: unknown } | null;
+    failure: unknown;
+  },
+  at: number,
+): ConnectAttempt {
+  const stage = !report.socketOpened ? "socket" : !report.connectRequestSent ? "open" : "asked";
+  const close = closeCode(report.code);
+  if (report.refusal) {
+    const raw = report.refusal.code;
+    const code = typeof raw === "string" && NAMED_CONNECT_CODES.has(raw) ? raw : null;
+    const kind =
+      code && APPROVAL.test(code)
+        ? "approval"
+        : code && CREDENTIALS.test(code)
+          ? "credentials"
+          : "refused";
+    return { at, stage, kind, code, close };
+  }
+  if (
+    (report.code === 1008 && report.reason === "connect challenge timeout") ||
+    (report.code === 4000 && report.reason === "connect timeout")
+  )
+    return { at, stage, kind: "no-answer", code: null, close };
+  const code =
+    stage === "socket" &&
+    typeof report.failure === "string" &&
+    SYSTEM_CONNECT_CODES.has(report.failure)
+      ? report.failure
+      : null;
+  return { at, stage, kind: (code && SYSTEM_CONNECT_CODES.get(code)) || "unknown", code, close };
+}
+
+function attemptOf(value: unknown): ConnectAttempt | null {
+  const record = asRecord(value);
+  const at = record?.at;
+  if (
+    typeof at !== "number" ||
+    !Number.isFinite(at) ||
+    !STAGES.includes(record!.stage as ConnectStage) ||
+    !KINDS.includes(record!.kind as ConnectFailureKind)
+  )
+    return null;
+  const code = connectAttemptCode(record!.code);
+  return {
+    at,
+    stage: record!.stage as ConnectStage,
+    kind: code === "PAIRING_REJECTED" ? "refused" : (record!.kind as ConnectFailureKind),
+    code,
+    close: closeCode(record!.close),
+  };
+}
+
+/** Read or add to one gateway's history. Only write back when the stored record would change. */
+export function connectHistory(
+  raw: string | null,
+  gateway: string,
+  now: number,
+  next?: ConnectAttempt,
+): { attempts: ConnectAttempt[]; update: string | null } {
+  let record: ReturnType<typeof asRecord>;
+  try {
+    record = asRecord(JSON.parse(raw ?? "null"));
+  } catch {
+    record = null;
+  }
+  const stored =
+    record?.gateway === gateway && Array.isArray(record.attempts)
+      ? (record.attempts as unknown[])
+      : null;
+  if (!stored && !next) return { attempts: [], update: null };
+  const attempts = stored
+    ? stored
+        .map(attemptOf)
+        .filter(
+          (each): each is ConnectAttempt =>
+            each !== null && each.at <= now && now - each.at < CONNECT_ATTEMPT_MS,
+        )
+        .sort((a, b) => b.at - a.at)
+        .slice(0, MAX_CONNECT_ATTEMPTS)
+    : [];
+  const last = attempts[0];
+  const repeated =
+    next &&
+    last &&
+    next.at >= last.at &&
+    next.at - last.at < REPEAT_ATTEMPT_MS &&
+    next.stage === last.stage &&
+    next.kind === last.kind &&
+    next.code === last.code &&
+    next.close === last.close;
+  if (next && !repeated) {
+    attempts.unshift(next);
+    if (attempts.length > MAX_CONNECT_ATTEMPTS) attempts.pop();
+  }
+  const update = JSON.stringify({ gateway, attempts });
+  return { attempts, update: update === raw ? null : update };
+}
