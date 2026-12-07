@@ -26,6 +26,10 @@ import { clock } from "../bots/words.ts";
 /** A count in full: 1,640,000. */
 export const full = (n: number): string => n.toLocaleString("en-US");
 
+/** A count in a row's one grey line: 1.64M from a million, else in full (562,000). */
+export const short = (n: number): string =>
+  n >= 1_000_000 ? `${Number((n / 1_000_000).toFixed(2))}M` : full(n);
+
 /** The device's own time zone: the person's, for periods and new budgets. */
 export function deviceTimeZone(): string {
   try {
@@ -325,6 +329,25 @@ export function botsLeftOut(cut: readonly string[] | undefined): number {
     if (match) return Number(match[1]);
   }
   return 0;
+}
+
+/**
+ * The bot's Usage row, one grey line (the product desk's design): the budget when there is one,
+ * "1.64M of 2.5M tokens this week", else the week's use, "562,000 tokens this week". The cost
+ * and the time are on the Usage page.
+ */
+export function usageRowLine(
+  own: { budget: Budget; count: BudgetCount | null } | null,
+  week: UsageFigure | null,
+): string | null {
+  if (own) {
+    const used = own.count?.used ?? null;
+    const of = `${short(own.budget.tokens)} tokens ${periodWord(own.budget.period)}`;
+    return used === null
+      ? `${of}, ${own.count?.error ? "count unavailable" : "not counted yet"}`
+      : `${short(used)} of ${of}${own.count?.counting ? " so far" : ""}`;
+  }
+  return week ? `${short(week.tokens.total)} tokens this week${soFar(week.counting)}` : null;
 }
 
 /** A bot's or every bot's figure in a row's value: its total, its cost and when it is from. */
