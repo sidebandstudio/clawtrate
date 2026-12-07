@@ -238,4 +238,32 @@ describe("F-654: Get help on a bot's failure", () => {
     expect(html).not.toContain('data-testid="help-sign-in-fix"');
     expect(html).toContain("They use no bot and no account");
   });
+
+  it("#1761: opened from a failed routine run with no bot evidence, says the bot isn't known and offers no bot checks or repairs", () => {
+    const unknownRoutine: HelpState = {
+      ...helpFor(up, true),
+      subject: { botId: null, routine: "routine-backup" },
+      checks: [
+        ...helpFor(up, true).checks,
+        ...botChecks({
+          botId: null,
+          accounts: initialAccountsState,
+          attempt: null,
+          routine: {
+            status: "error",
+            error: "Couldn't sign in to the AI service.",
+          },
+        }),
+      ],
+    };
+    const html = render(createElement(HelpSheet, { onClose: () => {} }), unknownRoutine);
+    expect(html).toContain(
+      "Which bot ran this isn&#x27;t known, so no bot&#x27;s account, sign-in or model was checked.",
+    );
+    expect(html).toContain('data-testid="help-routine"');
+    expect(html).not.toContain('data-testid="help-account"');
+    expect(html).not.toContain('data-testid="help-sign-in"');
+    expect(html).not.toContain('data-testid="help-model"');
+    expect(html).not.toContain("-fix");
+  });
 });

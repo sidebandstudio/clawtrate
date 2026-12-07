@@ -1553,16 +1553,24 @@ function settingValueOf(value: unknown): SettingValue {
   throw new Error("invalid setting value");
 }
 
-/** A Get help subject: a bot's id, a run's task and id or a routine's id, and the desktop flag. */
+/** A Get help subject: a bot's id (or null for a routine run with no bot), a run or routine id, and the desktop flag. */
 function helpSubjectOf(value: unknown): HelpSubject {
   const subject = asRecord(value);
   if (!subject) throw new Error("invalid help subject");
   const run = subject.run === undefined ? undefined : asRecord(subject.run);
   if (subject.run !== undefined && !run) throw new Error("invalid help subject");
+  const routine = subject.routine === undefined ? undefined : id(subject.routine, "routine id");
+  const botId =
+    subject.botId === null &&
+    routine !== undefined &&
+    run === undefined &&
+    subject.desktop === undefined
+      ? null
+      : id(subject.botId, "bot id");
   return {
-    botId: id(subject.botId, "bot id"),
+    botId,
     ...(run ? { run: { key: sessionKey(run.key), runId: id(run.runId, "run id") } } : {}),
-    ...(subject.routine === undefined ? {} : { routine: id(subject.routine, "routine id") }),
+    ...(routine === undefined ? {} : { routine }),
     ...(subject.desktop === true || subject.desktop === "node" ? { desktop: subject.desktop } : {}),
   };
 }

@@ -3796,6 +3796,7 @@ export class ClawtrateClient {
       about &&
       (this.state.accounts.status !== "ready" ||
         !this.state.accounts.bindings.some((each) => each.botId === about.botId)) &&
+      about.botId !== null &&
       this.state.connection.status === "connected"
     )
       await this.refreshAccounts().catch(() => {});

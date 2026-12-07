@@ -248,9 +248,11 @@ export function HelpSheet({
       </header>
       <div className="b-body">
         <p className="help-lead">
-          {botId === null || help?.subject?.desktop
-            ? "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
-            : "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else."}
+          {help?.subject?.routine && botId === null
+            ? "Which bot ran this isn't known, so no bot's account, sign-in or model was checked. These checks look at this device, your gateway and the routine, and send nothing anywhere else."
+            : botId === null || help?.subject?.desktop
+              ? "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
+              : "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else."}
         </p>
         {help && help.checks.length > 0 && (
           <ul className="help-checks" data-testid="help-checks">

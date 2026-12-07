@@ -324,4 +324,19 @@ describe("F-677: the AI troubleshooting prompt", () => {
       expect(prompt).not.toContain("otto");
     }
   });
+
+  it("#1761: a failed routine run with no bot evidence says the bot isn't known", () => {
+    const prompt = helpPrompt(
+      facts({
+        help: {
+          ...helpFor(down, initialSetupState),
+          subject: { botId: null, routine: "routine-1" },
+        },
+      }),
+    );
+    expect(prompt).toContain(
+      "- Get help was opened from a failed routine run whose bot isn't known, so no bot's settings were checked.",
+    );
+    expect(prompt).not.toContain("one bot's failed routine run");
+  });
 });

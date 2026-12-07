@@ -339,6 +339,26 @@ describe("F-654: the bot's checks", () => {
       "This model isn't available with this bot's accounts now.",
     );
   });
+
+  it("#1761: a routine run with no bot evidence omits bot checks, offers no repair, and says the bot isn't known", () => {
+    const unknown = facts({
+      botId: null,
+      routine: { status: "error", error: SAID.auth[0] },
+    });
+    const checks = botChecks(unknown);
+    expect(checks.map((each) => each.id)).toEqual(["routine"]);
+    expect(checks[0]).toMatchObject({
+      outcome: "problem",
+      line: "The routine's last run failed: the provider refused the account's sign-in.",
+    });
+    expect(checks[0]?.fix).toBeUndefined();
+    expect(checks[0]?.reason).toContain("Which bot ran this isn't known");
+    for (const check of [accountCheck(unknown), signInCheck(unknown), modelCheck(unknown)]) {
+      expect(check.outcome).toBe("unknown");
+      expect(check.line).toBe("Which bot ran this isn't known.");
+      expect(check.fix).toBeUndefined();
+    }
+  });
 });
 
 describe("F-654: through the client", () => {
@@ -461,6 +481,31 @@ describe("F-654: a routine's recorded words and the credential this client holds
     expect(JSON.stringify(client.state.help)).not.toContain(HELD);
     client.stop();
   });
+
+  it("#1761: Help opened on a routine run with no bot evidence skips reading accounts, omits bot checks, and keeps null botId on Check again", async () => {
+    const { client, fake } = await accountsClient({ read: false });
+    const routine = "b848f781-dd42-4069-ba05-d104990bec2c";
+    const before = fake.gateway.requests.length;
+    await client.checkHelp({ botId: null, routine });
+    const sent = fake.gateway.requests.slice(before).map((each) => each.method);
+    expect(sent).not.toContain("models.authStatus");
+    expect(client.state.help?.subject).toEqual({ botId: null, routine });
+    const ids = client.state.help?.checks.map((each) => each.id) ?? [];
+    expect(ids).not.toContain("account");
+    expect(ids).not.toContain("sign-in");
+    expect(ids).not.toContain("model");
+    expect(ids).toContain("routine");
+    expect(client.state.help?.checks.find((each) => each.id === "routine")?.reason).toContain(
+      "Which bot ran this isn't known",
+    );
+    const again = fake.gateway.requests.length;
+    await client.checkHelp();
+    expect(
+      fake.gateway.requests.slice(again).filter((each) => each.method === "models.authStatus"),
+    ).toEqual([]);
+    expect(client.state.help?.subject).toEqual({ botId: null, routine });
+    client.stop();
+  });
 });
 
 describe("F-654: the bridge's Get help command", () => {
@@ -474,8 +519,26 @@ describe("F-654: the bridge's Get help command", () => {
       type: "helpCheck",
       subject: { botId: "otto", run: { key: "agent:otto:main", runId: "run-1" } },
     });
+    expect(
+      parseBridgeCommand({
+        type: "helpCheck",
+        subject: { botId: null, routine: "routine-1" },
+      }),
+    ).toEqual({
+      type: "helpCheck",
+      subject: { botId: null, routine: "routine-1" },
+    });
     expect(parseBridgeCommand({ type: "helpCheck" })).toEqual({ type: "helpCheck" });
-    for (const subject of [null, "otto", { botId: "" }, { botId: "otto", run: "x" }])
+    for (const subject of [
+      null,
+      "otto",
+      { botId: "" },
+      { botId: "", routine: "routine-1" },
+      { botId: null },
+      { botId: null, run: { key: "agent:otto:main", runId: "run-1" } },
+      { botId: null, routine: "routine-1", desktop: true },
+      { botId: "otto", run: "x" },
+    ])
       expect(
         () => parseBridgeCommand({ type: "helpCheck", subject }),
         JSON.stringify(subject),

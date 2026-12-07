@@ -13,6 +13,7 @@ import {
   type Bot,
   type CheckInsState,
   type ClawtrateState,
+  type HelpSubject,
   type HostInfo,
   type Routine,
   type RoutineRun,
@@ -705,7 +706,21 @@ function Page({
   );
 }
 
-function RunView({
+/**
+ * The Help subject for a failed routine run: the bot the run's own session recorded, or null
+ * when the run gives no evidence, never the routine's current owner by assumption (#1761).
+ */
+export function routineRunHelpSubject(
+  routine: Pick<Routine, "id">,
+  run: Pick<RoutineRun, "sessionKey">,
+): HelpSubject {
+  return {
+    botId: run.sessionKey ? botIdFromSessionKey(run.sessionKey) : null,
+    routine: routine.id,
+  };
+}
+
+export function RunView({
   gateway,
   routine,
   run,
@@ -865,10 +880,11 @@ function RunView({
         routine.{" "}
         <span data-tone={outcome.mark === "failed" ? "danger" : undefined}>{outcome.text}</span>
         {facts.length > 0 && <span className="r-run-facts">{facts.join(" · ")}</span>}
-        {/* A failed run's Get help (#1649, F-654): the routine's bot, and its recorded outcome. */}
+        {/* A failed run's Get help (#1649, F-654, #1761): the bot this run recorded, or null when
+            it gives no evidence, never the routine's current owner by assumption. */}
         {outcome.mark === "failed" && (
           <span className="r-run-help">
-            <GetHelpButton subject={{ botId: routine.botId, routine: routine.id }} />
+            <GetHelpButton subject={routineRunHelpSubject(routine, run)} />
           </span>
         )}
       </div>

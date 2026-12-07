@@ -235,7 +235,9 @@ export function helpPrompt(facts: HelpPromptFacts): string {
     ? help.subject.desktop
       ? "Get help was opened from one bot's computer action the gateway refused. The bot isn't named here."
       : help.subject.routine
-        ? "Get help was opened from one bot's failed routine run. The bot isn't named here."
+        ? help.subject.botId === null
+          ? "Get help was opened from a failed routine run whose bot isn't known, so no bot's settings were checked."
+          : "Get help was opened from one bot's failed routine run. The bot isn't named here."
         : "Get help was opened from one bot's message the gateway couldn't run. The bot isn't named here."
     : "Get help was opened from a connection or setup screen, or from the gateway menu.";
 

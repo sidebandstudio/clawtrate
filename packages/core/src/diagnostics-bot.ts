@@ -12,9 +12,12 @@ import { asRecord } from "./mapping.ts";
 import type { NotRunKind } from "./not-run.ts";
 import type { FailureReason } from "./runs.ts";
 
-/** What Help was opened from: a bot, and the run or routine that failed. */
+/**
+ * What Help was opened from: a bot (null when a failed routine run gave no evidence of which bot
+ * ran it), and the run or routine that failed.
+ */
 export type HelpSubject = {
-  botId: string;
+  botId: string | null;
   /** A message the gateway couldn't run, or a run that failed: its task and run. */
   run?: { key: string; runId: string };
   /** A routine whose run failed, by its id. */
@@ -49,7 +52,8 @@ export type RoutineFacts = {
 } | null;
 
 export type BotFacts = {
-  botId: string;
+  /** Null when a failed routine run gave no evidence of which bot ran it. */
+  botId: string | null;
   accounts: AccountsState;
   /** Null when Help wasn't opened from a run. */
   attempt: AttemptFacts | null;
@@ -119,8 +123,19 @@ const waitingBinding = (id: HelpCheck["id"]) =>
     "read-again",
   );
 
+const unknownBot = (id: HelpCheck["id"]) =>
+  check(
+    id,
+    "unknown",
+    "Which bot ran this isn't known.",
+    "This run gave no evidence of which bot ran it, so Clawtrate didn't check a bot's account, sign-in or model.",
+    "The run as the gateway recorded it.",
+  );
+
 const bindingOf = (facts: BotFacts): BotBinding | null =>
-  facts.accounts.bindings.find((each) => each.botId === facts.botId) ?? null;
+  facts.botId === null
+    ? null
+    : (facts.accounts.bindings.find((each) => each.botId === facts.botId) ?? null);
 
 /** The provider and model the bot runs on: its own, or the gateway's default. */
 function modelOf(facts: BotFacts, binding: BotBinding) {
@@ -133,6 +148,7 @@ function modelOf(facts: BotFacts, binding: BotBinding) {
 
 /** Check 7: whether the bot has an account for its model. */
 export function accountCheck(facts: BotFacts): HelpCheck {
+  if (facts.botId === null) return unknownBot("account");
   const cause = facts.attempt?.cause ?? null;
   if (cause === "no-account")
     return check(
@@ -209,6 +225,7 @@ export function accountCheck(facts: BotFacts): HelpCheck {
 
 /** Check 8: whether the gateway confirmed the sign-in, or it needs signing in again. */
 export function signInCheck(facts: BotFacts): HelpCheck {
+  if (facts.botId === null) return unknownBot("sign-in");
   const attempt = facts.attempt;
   const reason = attempt ? (attempt.reason ?? reasonFromWords(attempt.words)) : null;
   if (reason === "auth")
@@ -286,6 +303,7 @@ export function signInCheck(facts: BotFacts): HelpCheck {
 
 /** Check 9: whether the account lists the model, and the bot's tasks may use it. */
 export function modelCheck(facts: BotFacts): HelpCheck {
+  if (facts.botId === null) return unknownBot("model");
   if (facts.attempt?.cause === "model-unknown")
     return check(
       "model",
@@ -406,15 +424,23 @@ export function attemptCheck(attempt: AttemptFacts, secrets: readonly string[] =
   );
 }
 
+const UNKNOWN_RUN_BOT =
+  " Which bot ran this isn't known, so Clawtrate didn't check a bot's account, sign-in or model.";
+
 /** Check 16: a routine's last run, as the gateway recorded it. */
-export function routineCheck(routine: RoutineFacts, secrets: readonly string[] = []): HelpCheck {
+export function routineCheck(
+  routine: RoutineFacts,
+  secrets: readonly string[] = [],
+  botKnown = true,
+): HelpCheck {
   const source = "The routine's last run as the gateway recorded it.";
+  const note = botKnown ? "" : UNKNOWN_RUN_BOT;
   if (routine === null)
     return check(
       "routine",
       "unknown",
       "Clawtrate couldn't read this routine's runs.",
-      "The routine isn't in the list Clawtrate read.",
+      `The routine isn't in the list Clawtrate read.${note}`,
       source,
     );
   if (routine.status === "ok")
@@ -422,7 +448,7 @@ export function routineCheck(routine: RoutineFacts, secrets: readonly string[] =
       "routine",
       "ok",
       "The routine's last run finished.",
-      "It ended without an error.",
+      `It ended without an error.${note}`,
       source,
     );
   if (routine.status === "skipped")
@@ -430,7 +456,7 @@ export function routineCheck(routine: RoutineFacts, secrets: readonly string[] =
       "routine",
       "note",
       "The routine's last run was skipped.",
-      "The gateway didn't run it at its time.",
+      `The gateway didn't run it at its time.${note}`,
       source,
       null,
       gatewayWords(routine.error, secrets),
@@ -440,7 +466,7 @@ export function routineCheck(routine: RoutineFacts, secrets: readonly string[] =
       "routine",
       "unknown",
       "This routine hasn't run yet.",
-      "The gateway records no run of it.",
+      `The gateway records no run of it.${note}`,
       source,
     );
   const words = gatewayWords(routine.error, secrets);
@@ -461,11 +487,13 @@ export function routineCheck(routine: RoutineFacts, secrets: readonly string[] =
     "routine",
     "problem",
     line,
-    words === null
-      ? "The gateway recorded the run as failed, with no reason."
-      : "The gateway recorded the run as failed, with its own words.",
+    `${
+      words === null
+        ? "The gateway recorded the run as failed, with no reason."
+        : "The gateway recorded the run as failed, with its own words."
+    }${note}`,
     source,
-    reason === "auth" ? "connect" : null,
+    botKnown && reason === "auth" ? "connect" : null,
     words,
   );
 }
@@ -560,6 +588,8 @@ export function desktopCheck(facts: DesktopFacts, secrets: readonly string[] = [
 
 /** The bot's checks, in order: account, sign-in, model, then the attempt and routine Help came from. */
 export function botChecks(facts: BotFacts, secrets: readonly string[] = []): HelpCheck[] {
+  if (facts.botId === null)
+    return facts.routine !== undefined ? [routineCheck(facts.routine, secrets, false)] : [];
   const checks = [accountCheck(facts), signInCheck(facts), modelCheck(facts)];
   if (facts.attempt) checks.push(attemptCheck(facts.attempt, secrets));
   if (facts.routine !== undefined) checks.push(routineCheck(facts.routine, secrets));
