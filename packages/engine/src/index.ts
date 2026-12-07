@@ -112,6 +112,7 @@ export {
   OTHER_BOT_MAX_BYTES,
   OTHERS_SHOWN,
   SITUATION_MAX_BYTES,
+  VALUE_MAX_BYTES,
   type Computer,
   type OtherBot,
   type SituationFacts,

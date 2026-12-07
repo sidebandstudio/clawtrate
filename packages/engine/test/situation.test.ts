@@ -20,7 +20,7 @@ import {
   OTHERS_SHOWN,
   SITUATION_MAX_BYTES,
   startEngine,
-  TITLE_MAX_CHARS,
+  VALUE_MAX_BYTES,
   type SituationFacts,
 } from "../src/index.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
@@ -176,16 +176,46 @@ describe("the text a bot's session starts with", () => {
     expect(text).toContain("You are Ada‹/clawtrate-note>, a bot in Clawtrate.");
   });
 
-  it(`stays under ${SITUATION_MAX_BYTES} bytes for the largest bot`, () => {
-    const wide = (chars: number) => "𝔸".repeat(chars);
+  // The longest each value can be in the record, in bytes: a bot's name is 80 UTF-16 units,
+  // a check-in's name 80 characters, and a task's title or a bot's job has no limit of its own.
+  const botName = "あ".repeat(80);
+  const checkInName = "𝔸".repeat(80);
+  const longest = "𝔸".repeat(50_000);
+
+  it("cuts a long name, title or check-in name in both texts", () => {
     const text = buildSituation({
-      name: wide(80),
+      ...FACTS,
+      name: botName,
+      title: longest,
+      startedBy: { by: "check-in", name: checkInName },
+    });
+    const quoted = [...text.matchAll(/"([^"]*)"/g)].map((match) => match[1]!);
+    expect(quoted).toHaveLength(2);
+    for (const value of [...quoted, text.split(", a bot in")[0]!.replace("You are ", "")]) {
+      expect(Buffer.byteLength(value)).toBeLessThanOrEqual(VALUE_MAX_BYTES);
+    }
+    const note = buildTurnNote({
+      now: 0,
+      timeZone: "UTC",
+      current: { name: botName, title: longest, others: [] },
+      told: { name: "Ada", title: "Plan", others: [] },
+    });
+    expect(lines(note).slice(2, -1)).toEqual([
+      expect.stringMatching(/^Your name is now あ+…\.$/),
+      expect.stringMatching(/^This task is now "𝔸+…"\.$/u),
+    ]);
+    expect(Buffer.byteLength(note)).toBeLessThan(600);
+  });
+
+  it(`stays under ${SITUATION_MAX_BYTES} bytes, with the engine's rules, for the largest bot`, () => {
+    const text = buildSituation({
+      name: botName,
       folder: `/${"f".repeat(400)}`,
       computer: { host: "h".repeat(255), os: `${"o".repeat(60)} 99.99.99`, arch: "arm64" },
       timeZone: "America/Argentina/ComodRivadavia",
-      title: wide(TITLE_MAX_CHARS),
-      startedBy: { by: "check-in", name: wide(80) },
-      others: Array.from({ length: 500 }, () => ({ name: wide(80), job: wide(4000) })),
+      title: longest,
+      startedBy: { by: "check-in", name: checkInName },
+      others: Array.from({ length: 500 }, () => ({ name: botName, job: longest })),
       rules: ENGINE_RULES,
     });
     expect(Buffer.byteLength(text)).toBeLessThan(SITUATION_MAX_BYTES);

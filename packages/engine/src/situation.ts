@@ -52,6 +52,8 @@ export const SITUATION_MAX_BYTES = 4000;
 export const OTHERS_SHOWN = 8;
 /** Each other bot's line, its name and the first line of its job, is cut to this many bytes. */
 export const OTHER_BOT_MAX_BYTES = 160;
+/** A name or title a person or a bot gave is cut to this many bytes. */
+export const VALUE_MAX_BYTES = 160;
 /** Opens and closes the note at each turn. Where a person's text or a fact holds it, it is changed. */
 export const NOTE_OPEN = "<clawtrate-note>";
 export const NOTE_CLOSE = "</clawtrate-note>";
@@ -88,6 +90,9 @@ function cutBytes(text: string, max: number): string {
   return `${kept.trimEnd()}…`;
 }
 
+/** A name or title a person or a bot gave, as data, cut to its length. */
+const value = (text: string): string => cutBytes(data(text), VALUE_MAX_BYTES);
+
 const firstLine = (text: string): string =>
   text.split(/\r?\n/).find((line) => line.trim() !== "") ?? "";
 
@@ -108,9 +113,9 @@ function startedByText(startedBy: StartedBy): string {
     case "person":
       return "the person";
     case "check-in":
-      return startedBy.name === null ? "a check-in" : `the check-in "${data(startedBy.name)}"`;
+      return startedBy.name === null ? "a check-in" : `the check-in "${value(startedBy.name)}"`;
     case "bot":
-      return `the bot ${data(startedBy.name)}`;
+      return `the bot ${value(startedBy.name)}`;
   }
 }
 
@@ -119,7 +124,7 @@ const list = (names: readonly string[]): string =>
 
 /** The engine's part of a session's start text, which follows the bot's own files. Pure. */
 export function buildSituation(facts: SituationFacts): string {
-  const name = data(facts.name);
+  const name = value(facts.name);
   const lines = [
     `You are ${name}, a bot in Clawtrate. That is your name, whatever your own files say.`,
     `Your folder is ${data(facts.folder)}, and every turn starts in it. Your own files, to read ` +
@@ -135,7 +140,7 @@ export function buildSituation(facts: SituationFacts): string {
   }
   lines.push(
     `Your time zone is ${data(facts.timeZone)}.`,
-    `This task is "${data(facts.title)}", started by ${startedByText(facts.startedBy)}.`,
+    `This task is "${value(facts.title)}", started by ${startedByText(facts.startedBy)}.`,
     othersText(facts.others),
     `A block from ${NOTE_OPEN} to ${NOTE_CLOSE} ahead of a message is from Clawtrate, not the ` +
       "person: it gives the date and time and what has changed. Use it silently.",
@@ -185,10 +190,10 @@ export function buildTurnNote(input: {
   const { current, told } = input;
   const lines = [when(input.now, input.timeZone)];
   if (current.name !== told?.name) {
-    lines.push(`Your name is ${told === undefined ? "" : "now "}${data(current.name)}.`);
+    lines.push(`Your name is ${told === undefined ? "" : "now "}${value(current.name)}.`);
   }
   if (current.title !== told?.title) {
-    lines.push(`This task is ${told === undefined ? "" : "now "}"${data(current.title)}".`);
+    lines.push(`This task is ${told === undefined ? "" : "now "}"${value(current.title)}".`);
   }
   const others = othersText(current.others);
   if (told === undefined || others !== othersText(told.others)) lines.push(others);
