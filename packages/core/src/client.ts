@@ -3691,20 +3691,55 @@ export class ClawtrateClient {
    * The user's retry. While connected it reloads bots and tasks; otherwise it
    * reconnects at once, keeping what is already on screen.
    */
-  async retryNow(stamp?: GatewayStamp): Promise<void> {
+  async retryNow(
+    stamp?: GatewayStamp,
+    help?: {
+      url: string;
+      outcome: "opened" | "suspended" | "skipped";
+      before: number;
+    },
+  ): Promise<void> {
     let reload: number | null = null;
     // The reload runs outside the queue: it changes nothing saved.
     await this.connectionCommand(async (stops) => {
-      this.requireSelectedGateway(stamp);
-      if (!this.settings) return;
+      if (help) {
+        if (!this.settings) return;
+        // Disconnect raises `this.target` too, so check suspension on this gateway before the target.
+        if (this.settings.url === help.url && this.settings.suspended) {
+          help.outcome = "suspended";
+          return;
+        }
+        if (stamp && this.target !== stamp.target) return;
+        const saved = await this.readSavedSettings(stops);
+        if (!this.settings || stops !== this.stops) return;
+        if (this.settings.suspended || (saved?.url === this.settings.url && saved.suspended)) {
+          if (this.settings.url === help.url) help.outcome = "suspended";
+          return;
+        }
+        if (stamp && this.target !== stamp.target) return;
+      } else {
+        this.requireSelectedGateway(stamp);
+        if (!this.settings) return;
+      }
       if (this.setupIntent?.refusal === "pairing-changed") return;
       if (this.setupIntent?.external && !this.setupCode && !this.setupIntent.external.committed)
         return;
       if (this.protocol?.connected && this.state.connection.status === "connected") {
-        reload = this.generation;
+        if (!help) {
+          reload = this.generation;
+          return;
+        }
+        // Open, but not answering: the same route, opened again.
+        help.before = this.state.connection.hello;
+        this.helpReconnect = true;
+        this.quietReconnect = true;
+        await this.raceStop(stops, () => this.open({ keepPendingAnswer: true }), undefined);
+        if (stops !== this.stops) return;
+        this.connectionCommands += 1;
+        help.outcome = "opened";
         return;
       }
-      if (this.settings.suspended) {
+      if (!help && this.settings.suspended) {
         // Reconnect is the person's latest choice, as Connect is. A record of this gateway keeps
         // what is in it now: another client, or the store itself, may have changed its token.
         const saved = await this.readSavedSettings(stops);
@@ -3735,6 +3770,16 @@ export class ClawtrateClient {
       }
       if (this.t3Open()) await this.t3.leaving();
       if (stops !== this.stops) return;
+      if (help) {
+        if (!this.settings || this.settings.suspended) {
+          if (this.settings?.url === help.url && this.settings.suspended)
+            help.outcome = "suspended";
+          return;
+        }
+        if (stamp && this.target !== stamp.target) return;
+        help.before = this.state.connection.hello;
+        this.helpReconnect = true;
+      }
       // Counted once it opens: one whose open failed, or was stopped, leaves startup to open the
       // saved gateway. A stop frees the queue at once: the open, still reading this device's
       // token, gives up at its next check and writes nothing, so another client's change needn't
@@ -3742,6 +3787,7 @@ export class ClawtrateClient {
       await this.raceStop(stops, () => this.open(), undefined);
       if (stops !== this.stops) return;
       this.connectionCommands += 1;
+      if (help) help.outcome = "opened";
     });
     if (reload !== null && reload === this.generation) {
       const epoch = this.epoch;
@@ -3869,16 +3915,16 @@ export class ClawtrateClient {
       return;
     }
     this.setHelp({ ...shown, status: "repairing", repair: null });
+    const url = this.settings?.url ?? null;
+    const help = {
+      url: url ?? "",
+      outcome: "skipped" as "opened" | "suspended" | "skipped",
+      before: this.state.connection.hello,
+    };
     try {
-      if (this.state.connection.target === origin.target && this.settings) {
-        const before = this.state.connection.hello;
-        this.helpReconnect = true;
-        if (this.state.connection.status === "connected" && this.protocol?.connected) {
-          // Open, but not answering: the same route, opened again.
-          this.quietReconnect = true;
-          this.reopen();
-        } else await this.retryNow();
-        await this.helpGreeting(before, origin.target);
+      if (this.state.connection.target === origin.target && url) {
+        await this.retryNow({ target: origin.target, gatewayId: null }, help);
+        if (help.outcome === "opened") await this.helpGreeting(help.before, origin.target);
       }
     } catch {
       // The reconnect itself failed: the checks below say where the connection stands.
@@ -3897,12 +3943,14 @@ export class ClawtrateClient {
     this.showHelpChecks(
       origin,
       read,
-      repairOutcome({
-        connection: this.state.connection,
-        origin,
-        read,
-        setup: this.state.setup,
-      }),
+      help.outcome === "suspended"
+        ? "disconnected"
+        : repairOutcome({
+            connection: this.state.connection,
+            origin,
+            read,
+            setup: this.state.setup,
+          }),
       desktop,
       attempts,
     );
