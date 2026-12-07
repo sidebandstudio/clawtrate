@@ -9822,6 +9822,9 @@ describe("the iOS app", () => {
     const body = { id: "messaged-body" };
     const sentText = { id: "messaged-sent", text: lit(sent) };
     const replyText = { id: "messaged-reply", text: lit(reply) };
+    // Maestro counts Open as shown while the transcript's lower edge cuts it off, and then taps the
+    // read-only bar below it (#1961), so Open is tapped once it is wholly in the transcript.
+    const openButton = /^Open this message in Marlow's task$/;
     try {
       await gatewayCall("chat.send", {
         sessionKey: key,
@@ -9901,24 +9904,28 @@ describe("the iOS app", () => {
       await annotate(
         `After collapse, the prompt, Messaged row and answer returned to y = ${["turn-user", card.id, answer].map((id) => box(reclosed, id).y1).join(", ")} points.`,
       );
-      await steps("messaged-recipient", [
+      await steps("messaged-recipient-scroll", [
         tap(card),
         waitFor(replyText, 10_000),
         see(sentText),
         ...scrollToChat({ id: "messaged-open" }, "DOWN"),
-        tap({ id: "messaged-open" }),
+      ]);
+      await steps("messaged-recipient", [
+        await transcriptLinkTap(openButton),
         // Marlow's task, at the Message from Pip card of the run this message started, open.
         waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
         still,
         see({ id: "messaged-sent" }),
       ]);
       await shoot("messaged-recipient");
-      await steps("messaged-back", [
+      await steps("messaged-back-scroll", [
         tap({ id: "back" }),
         waitFor(card, 20_000),
         see({ id: "messaged-reply" }),
         ...scrollToChat({ id: "messaged-open" }, "DOWN"),
-        tap({ id: "messaged-open" }),
+      ]);
+      await steps("messaged-back", [
+        await transcriptLinkTap(openButton),
         waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
         still,
       ]);
