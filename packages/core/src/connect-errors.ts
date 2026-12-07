@@ -224,10 +224,13 @@ export function connectHistory(
   } catch {
     record = null;
   }
-  const own = record?.gateway === gateway && Array.isArray(record.attempts);
-  if (!own && !next) return { attempts: [], update: null };
-  const attempts = own
-    ? (record.attempts as unknown[])
+  const stored =
+    record?.gateway === gateway && Array.isArray(record.attempts)
+      ? (record.attempts as unknown[])
+      : null;
+  if (!stored && !next) return { attempts: [], update: null };
+  const attempts = stored
+    ? stored
         .map(attemptOf)
         .filter(
           (each): each is ConnectAttempt =>
