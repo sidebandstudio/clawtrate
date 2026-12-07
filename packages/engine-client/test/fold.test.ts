@@ -1,10 +1,11 @@
 // Each fold alone: the engine's frames in, the state's part out.
-import { initialState } from "@clawtrate/core";
-import type { AgentRequest, ServerFrame, StoredEvent } from "@clawtrate/engine/wire";
+import { callFromStep, initialState, lineOf } from "@clawtrate/core";
+import type { AgentRequest, ServerFrame, StoredEvent, WorkItem } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { approvalCard, drawnAs, optionFor } from "../src/fold/cards.ts";
 import { refusal, welcomed } from "../src/fold/connection.ts";
 import { applyEvents, applyLive, fromSnapshot, type TaskRecord } from "../src/fold/record.ts";
+import { stepOf } from "../src/fold/runs.ts";
 import { foldShell } from "../src/fold/shell.ts";
 import { transcriptOf } from "../src/fold/transcript.ts";
 
@@ -188,6 +189,50 @@ describe("the transcript", () => {
       questions: [{ question: "Which?", options: [{ index: 0, label: "A", value: "a" }] }],
     });
     expect(transcript.items.map((item) => [item.role, item.id])).toEqual([["user", "m1"]]);
+  });
+});
+
+describe("steps", () => {
+  const item = (kind: string, title: string, status: string, detail?: string): WorkItem => ({
+    id: "i1",
+    turnId: "u",
+    taskId: "t1",
+    kind,
+    status,
+    title,
+    detail: detail ?? null,
+    ordinal: 1,
+  });
+  const ended = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
+
+  it("reads a finished command as its command, with its output's tail", () => {
+    const call = callFromStep(
+      stepOf(item("command", "ls -la src", "completed", "a.ts\nb.ts")),
+      ended,
+    );
+    expect(call.text).toBe("a.ts\nb.ts");
+    const line = lineOf(call);
+    expect([line.kind, line.object, line.detail, line.mono]).toEqual([
+      "command",
+      "ls",
+      "ls -la src",
+      true,
+    ]);
+    expect(line.outcome).not.toBe("failed");
+  });
+
+  it("reads a file change, a search and a running command by what they did", () => {
+    expect(
+      lineOf(callFromStep(stepOf(item("file_change", "src/a.ts", "completed")), ended)).kind,
+    ).toBe("edit");
+    expect(
+      lineOf(callFromStep(stepOf(item("search", "tomato beds", "completed")), ended)).kind,
+    ).toBe("web");
+    const running = callFromStep(stepOf(item("command", "npm test", "running", "1 passing")), {
+      ...ended,
+      state: "running",
+    });
+    expect([running.status, running.partial]).toEqual(["running", "1 passing"]);
   });
 });
 

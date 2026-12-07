@@ -30,21 +30,47 @@ const STEP_STATUS: Record<string, Step["status"]> = {
   interrupted: "unknown",
 };
 
+/**
+ * The tool the screens read an item's line from (`lineOf`), and its arguments, by the item's kind:
+ * a command is its command line, a file change its path, a search its query. Any other is drawn
+ * as the call its title names.
+ */
+function callOf(item: WorkItem): { toolName: string | null; args: Record<string, unknown> } {
+  switch (item.kind) {
+    case "command":
+      return { toolName: "exec", args: { command: item.title } };
+    case "file_change":
+      return { toolName: "edit", args: { path: item.title } };
+    case "search":
+      return { toolName: "web_search", args: { query: item.title } };
+    case "tool_call":
+      return { toolName: item.title, args: {} };
+    default:
+      return { toolName: null, args: {} };
+  }
+}
+
+const text = (value: string) => ({ text: value, totalChars: value.length });
+
 export function stepOf(item: WorkItem): Step {
   const reasoning = item.kind === "thinking";
   const detail = typeof item.detail === "string" && item.detail !== "" ? item.detail : null;
+  const status = STEP_STATUS[item.status] ?? "unknown";
+  const open = status === "running";
+  const { toolName, args } = callOf(item);
   return {
     id: `${reasoning ? "reasoning" : "tool"}:${item.id}`,
     kind: reasoning ? "reasoning" : "tool",
     title: item.title,
-    toolName: null,
+    toolName: reasoning ? null : toolName,
     toolCallId: reasoning ? null : item.id,
-    status: STEP_STATUS[item.status] ?? "unknown",
+    status,
     startedAt: null,
     endedAt: null,
-    argsText: null,
-    output: detail === null ? null : { text: detail, totalChars: detail.length },
-    result: null,
+    argsText: reasoning ? null : text(JSON.stringify(args, null, 2)),
+    // While it runs, what it has written so far; once done, its output (a command's tail).
+    output: detail !== null && (open || reasoning) ? text(detail) : null,
+    result: open || reasoning ? null : text(detail ?? ""),
     error: null,
     approvalId: null,
     failureKind: null,
@@ -54,6 +80,8 @@ export function stepOf(item: WorkItem): Step {
     continuation: null,
     raw: null,
     rawSize: null,
+    ...(reasoning ? {} : { args }),
+    ...(item.kind === "command" ? { commandBearing: true } : {}),
   };
 }
 
