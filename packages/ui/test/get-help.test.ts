@@ -238,4 +238,31 @@ describe("F-654: Get help on a bot's failure", () => {
     expect(html).not.toContain('data-testid="help-sign-in-fix"');
     expect(html).toContain("They use no bot and no account");
   });
+
+  it("#1761: when a different gateway answered, no repair is offered", () => {
+    const other: HelpState = {
+      status: "ready",
+      origin: ORIGIN,
+      checks: helpChecks({
+        connection: { ...down, target: 2 },
+        origin: ORIGIN,
+        read: { kind: "not-sent" },
+        setup: undefined,
+        bot: {
+          botId: "otto",
+          accounts: { ...initialAccountsState, status: "error" },
+          attempt: null,
+        },
+      }),
+      repair: null,
+      checkedAt: 1,
+      subject: { botId: "otto" },
+      attempts: [],
+    };
+    expect(repairOffered(other)).toBe(false);
+    const html = render(createElement(HelpSheet, { onClose: () => {} }), other);
+    expect(html).toContain("A different gateway answered here.");
+    expect(html).not.toContain("Reconnect and check again");
+    expect(html).not.toContain("-fix");
+  });
 });

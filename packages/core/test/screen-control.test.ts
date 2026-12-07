@@ -224,9 +224,9 @@ describe("F-690: Get help's check", () => {
 
   it("F-690: opened from the refusal, Help adds the check instead of the bot's account checks", () => {
     const input = {
-      connection: { status: "connected" },
-      origin: { gatewayId: null, target: 0 },
-      read: { kind: "not-sent" },
+      connection: { status: "connected", target: 0, gatewayId: "gw-a" },
+      origin: { gatewayId: "gw-a", target: 0 },
+      read: { kind: "answered", gatewayId: "gw-a" },
       setup: undefined,
       desktop: { nodes: { connected: 0, away: 0 }, own: null },
     } as unknown as Parameters<typeof helpChecks>[0];

@@ -413,6 +413,70 @@ describe("F-654: through the client", () => {
     }
     expect(lines.size).toBe(4);
   });
+
+  it("#1761: when a different gateway answers at the same address, Help sends no account or bot reads, shows no bot rows, and offers no repairs", async () => {
+    const BOT_CHECKS = new Set(["account", "sign-in", "model", "attempt", "routine", "desktop"]);
+    const { client, fake } = await accountsClient({ read: false });
+    expect(client.state.connection.gatewayId).toBe("gateway-a");
+    expect(client.state.accounts.status).not.toBe("ready");
+    fake.identity = "gateway-b";
+    const before = fake.gateway.requests.length;
+    await client.checkHelp({ botId: "otto" });
+    const sent = fake.gateway.requests.slice(before).map((each) => each.method);
+    expect(sent).toContain("gateway.identity.get");
+    for (const method of ["models.authStatus", "config.get", "models.list", "agents.list"])
+      expect(sent, method).not.toContain(method);
+    expect(client.state.accounts.status).not.toBe("ready");
+    expect(client.state.help?.checks.find((each) => each.id === "gateway")).toMatchObject({
+      outcome: "problem",
+      line: "A different gateway answered here.",
+    });
+    expect(client.state.help?.checks.filter((each) => BOT_CHECKS.has(each.id))).toEqual([]);
+    expect(client.state.help?.checks.filter((each) => each.fix !== undefined)).toEqual([]);
+
+    // Same for screen control: no node.list or computer.status goes out to the other gateway.
+    client.closeHelp();
+    const beforeDesktop = fake.gateway.requests.length;
+    await client.checkHelp({ botId: "otto", desktop: true });
+    const desktopSent = fake.gateway.requests.slice(beforeDesktop).map((each) => each.method);
+    expect(desktopSent).toContain("gateway.identity.get");
+    for (const method of ["node.list", "computer.status", "models.authStatus"])
+      expect(desktopSent, method).not.toContain(method);
+    expect(client.state.help?.checks.filter((each) => BOT_CHECKS.has(each.id))).toEqual([]);
+
+    // An answering gateway that gives no identity isn't read for accounts or shown bot rows either.
+    client.closeHelp();
+    fake.identity = "";
+    const beforeUnnamed = fake.gateway.requests.length;
+    await client.checkHelp({ botId: "otto" });
+    expect(fake.gateway.requests.slice(beforeUnnamed).map((each) => each.method)).not.toContain(
+      "models.authStatus",
+    );
+    expect(client.state.help?.checks.find((each) => each.id === "gateway")).toMatchObject({
+      outcome: "unknown",
+      line: "Clawtrate can't tell which gateway answered.",
+    });
+    expect(client.state.help?.checks.filter((each) => BOT_CHECKS.has(each.id))).toEqual([]);
+
+    // Opened on the right gateway, then checked again after a different gateway answers: bot rows go.
+    client.closeHelp();
+    fake.identity = "gateway-a";
+    await client.checkHelp({ botId: "otto" });
+    expect(client.state.help?.checks.some((each) => each.id === "account")).toBe(true);
+    fake.identity = "gateway-b";
+    const beforeAgain = fake.gateway.requests.length;
+    await client.checkHelp();
+    expect(fake.gateway.requests.slice(beforeAgain).map((each) => each.method)).not.toContain(
+      "models.authStatus",
+    );
+    expect(client.state.help?.checks.find((each) => each.id === "gateway")).toMatchObject({
+      outcome: "problem",
+      line: "A different gateway answered here.",
+    });
+    expect(client.state.help?.checks.filter((each) => BOT_CHECKS.has(each.id))).toEqual([]);
+    expect(client.state.help?.checks.filter((each) => each.fix !== undefined)).toEqual([]);
+    client.stop();
+  });
 });
 
 describe("F-654: a routine's recorded words and the credential this client holds", () => {

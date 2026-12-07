@@ -66,8 +66,12 @@ export function GetHelpButton({
   );
 }
 
-/** Whether the repair has something to do: the connection, or a restart, isn't fine. */
+/**
+ * Whether the repair has something to do: the connection, or a restart, isn't fine, and a
+ * different gateway hasn't answered in its place.
+ */
 export function repairOffered(help: HelpState): boolean {
+  if (help.checks.some((each) => each.id === "gateway" && each.outcome === "problem")) return false;
   return help.checks.some(
     (each) =>
       (each.id === "connection" && each.outcome !== "ok") ||

@@ -699,18 +699,27 @@ export function localInstallCheck(setup: SetupState): HelpCheck {
   );
 }
 
+/** Whether the read confirmed the gateway Help was opened about: same target, same identity. */
+export function sameHelpGateway(input: Pick<HelpInput, "connection" | "origin" | "read">): boolean {
+  return (
+    input.connection.target === input.origin.target &&
+    input.read.kind === "answered" &&
+    input.origin.gatewayId !== null &&
+    input.read.gatewayId === input.origin.gatewayId
+  );
+}
+
 /** Every check, in order; the local two only where the host looks at its own computer. */
 export function helpChecks(input: HelpInput): HelpCheck[] {
-  const checks = [
-    connectionCheck(input),
-    restartCheck(input),
-    gatewayCheck(input),
-    versionCheck(input),
-  ];
+  const gateway = gatewayCheck(input);
+  const checks = [connectionCheck(input), restartCheck(input), gateway, versionCheck(input)];
   if (input.setup !== undefined)
     checks.push(localServiceCheck(input.setup), localInstallCheck(input.setup));
-  if (input.bot) checks.push(...botChecks(input.bot, input.secrets));
-  if (input.desktop) checks.push(desktopCheck(input.desktop, input.secrets));
+  // Bot and screen-control facts and repairs belong only to the gateway Help confirmed (#1761).
+  if (gateway.outcome === "ok") {
+    if (input.bot) checks.push(...botChecks(input.bot, input.secrets));
+    if (input.desktop) checks.push(desktopCheck(input.desktop, input.secrets));
+  }
   return checks;
 }
 
