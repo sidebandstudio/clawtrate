@@ -5964,7 +5964,7 @@ describe("the iOS app", () => {
         { scrollUntilVisible: { element: high, direction: "DOWN", centerElement: true } },
         still,
       ]);
-      await shoot("profile-effort-choices");
+      await shootPostures("profile-effort-choices");
       const retryRead = { id: "profile-effort-retry", text: "Try again" };
       const recovery = "Read the effort again after the gateway did not answer";
       const sent = writes.length;
@@ -5985,7 +5985,7 @@ describe("the iOS app", () => {
         see(disabledHigh),
       ]);
       expect(reads - readsFrom, "the save's config read and the pull's").toBeGreaterThan(1);
-      await shoot("profile-effort-saving");
+      await shootPostures("profile-effort-saving");
       hold = [];
       for (const release of held) release();
       const changed = await steps("effort-changed", [
@@ -6042,7 +6042,7 @@ describe("the iOS app", () => {
         see(low),
       ]);
       expect(reads - readsFrom, "the save's config read and the pull's").toBeGreaterThan(1);
-      await shoot("profile-effort-refused");
+      await shootPostures("profile-effort-refused");
       const effort = (level: string) => ({
         agents: { entries: { [agentId]: { thinkingDefault: level } } },
       });
