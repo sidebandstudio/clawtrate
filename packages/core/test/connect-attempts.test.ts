@@ -7,10 +7,9 @@ import { describe, expect, it } from "vitest";
 import { ClawtrateClient } from "../src/client.ts";
 import {
   CONNECT_ATTEMPT_MS,
+  connectHistory,
   failedAttempt,
-  keptAttempts,
   MAX_CONNECT_ATTEMPTS,
-  withAttempt,
   type ConnectAttempt,
 } from "../src/connect-errors.ts";
 import { connectionCheck, restartCheck } from "../src/diagnostics.ts";
@@ -121,7 +120,7 @@ describe("F-688: how a failed attempt is classified", () => {
       gateway: "gw-1",
       attempts: [{ ...attempt, kind: "approval" }],
     });
-    expect(keptAttempts(legacy, "gw-1", NOW)).toEqual([attempt]);
+    expect(connectHistory(legacy, "gw-1", NOW).attempts).toEqual([attempt]);
   });
 });
 
@@ -136,20 +135,22 @@ describe("F-688: the attempts kept", () => {
 
   it("F-688: at most ten, newest first, none older than seven days, only the gateway's own", () => {
     let raw: string | null = null;
-    for (let i = 0; i < 14; i += 1) raw = withAttempt(raw, "gw-1", attempt(NOW - 14 + i), NOW);
-    const kept = keptAttempts(raw, "gw-1", NOW);
+    for (let i = 0; i < 14; i += 1) {
+      raw = connectHistory(raw, "gw-1", NOW, { ...attempt(NOW - 14 + i), close: 1000 + i }).update;
+    }
+    const kept = connectHistory(raw, "gw-1", NOW).attempts;
     expect(kept).toHaveLength(MAX_CONNECT_ATTEMPTS);
     expect(kept.map((each) => each.at)).toEqual(
       Array.from({ length: MAX_CONNECT_ATTEMPTS }, (_, i) => NOW - 1 - i),
     );
     // A week on, every one of them has gone.
-    expect(keptAttempts(raw, "gw-1", NOW - 1 + CONNECT_ATTEMPT_MS)).toEqual([]);
-    expect(keptAttempts(raw, "gw-1", NOW - 2 + CONNECT_ATTEMPT_MS)).toHaveLength(1);
+    expect(connectHistory(raw, "gw-1", NOW - 1 + CONNECT_ATTEMPT_MS).attempts).toEqual([]);
+    expect(connectHistory(raw, "gw-1", NOW - 2 + CONNECT_ATTEMPT_MS).attempts).toHaveLength(1);
     // Another gateway's attempts are not this one's, and its first failure starts its own list.
-    expect(keptAttempts(raw, "gw-2", NOW)).toEqual([]);
-    expect(keptAttempts(withAttempt(raw, "gw-2", attempt(NOW), NOW), "gw-2", NOW)).toHaveLength(1);
-    expect(keptAttempts("not json", "gw-1", NOW)).toEqual([]);
-    expect(keptAttempts(null, "gw-1", NOW)).toEqual([]);
+    expect(connectHistory(raw, "gw-2", NOW)).toEqual({ attempts: [], update: null });
+    expect(connectHistory(raw, "gw-2", NOW, attempt(NOW)).attempts).toEqual([attempt(NOW)]);
+    expect(connectHistory("not json", "gw-1", NOW).attempts).toEqual([]);
+    expect(connectHistory(null, "gw-1", NOW).attempts).toEqual([]);
   });
 
   it("F-688: a stored record is read field by field, so planted words, addresses and secrets never come back", () => {
@@ -163,13 +164,13 @@ describe("F-688: the attempts kept", () => {
         { ...attempt(NOW - 5), code: CODE_SHAPED_SECRET },
       ],
     });
-    const kept = keptAttempts(planted, "gw-1", NOW);
+    const { attempts: kept, update: stored } = connectHistory(planted, "gw-1", NOW);
     expect(kept).toEqual([
       { at: NOW - 1, stage: "socket", kind: "not-listening", code: null, close: 1006 },
       { at: NOW - 4, stage: "socket", kind: "not-listening", code: "ECONNREFUSED", close: null },
       { at: NOW - 5, stage: "socket", kind: "not-listening", code: null, close: 1006 },
     ]);
-    const stored = withAttempt(planted, "gw-1", attempt(NOW), NOW);
+    expect(stored).not.toBeNull();
     for (const marker of [FORGED, HOST, SECRET, CODE_SHAPED_SECRET])
       expect(stored, marker).not.toContain(marker);
   });
@@ -272,6 +273,82 @@ describe("F-688: what the client keeps and Get help shows", () => {
     }
   });
 
+  it("F-688: repeated reconnect failures keep their diagnosis without filling history or rewriting storage", async () => {
+    const storage = memoryStorage();
+    let writes = 0;
+    const set = storage.set;
+    storage.set = (key, value) => {
+      if (key === "connect-attempts") writes += 1;
+      return set(key, value);
+    };
+    const gateway = grantingGateway();
+    gateway.refuseConnections = true;
+    const host = testHost(gateway, storage);
+    let now = NOW;
+    let failure = "ETIMEDOUT";
+    host.now = () => now;
+    host.createWebSocket = (url) => Object.assign(gateway.createWebSocket(url), { failure });
+    const client = new ClawtrateClient(host, ONCE);
+    const check = async () => {
+      await until(() => client.state.connection.retryAt !== null);
+      await client.checkHelp();
+      return client.state.help!;
+    };
+    try {
+      await client.start();
+      await client.connect({ url: URL_A });
+      expect((await check()).attempts).toHaveLength(1);
+      failure = "ECONNREFUSED";
+      now += 30_000;
+      await client.retryNow();
+      expect((await check()).attempts.map(({ code }) => code)).toEqual([
+        "ECONNREFUSED",
+        "ETIMEDOUT",
+      ]);
+      const kept = storage.data.get("connect-attempts");
+
+      now += 30_000;
+      await client.retryNow();
+      expect((await check()).checks.find((each) => each.id === "connection")?.line).toBe(
+        "Nothing is listening at your gateway's address.",
+      );
+      expect(writes).toBe(2);
+      expect(storage.data.get("connect-attempts")).toBe(kept);
+
+      now += 9 * 60_000 + 30_000;
+      await client.retryNow();
+      expect((await check()).attempts.map(({ at }) => at)).toEqual([now, NOW + 30_000, NOW]);
+      expect(writes).toBe(3);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-688: reading history writes back the attempts still within seven days", async () => {
+    const storage = memoryStorage();
+    const gateway = grantingGateway();
+    gateway.refuseConnections = true;
+    const host = testHost(gateway, storage);
+    host.now = () => NOW;
+    const client = new ClawtrateClient(host, ONCE);
+    try {
+      await client.start();
+      await client.connect({ url: URL_A });
+      await until(() => storage.data.has("connect-attempts"));
+      const raw = JSON.parse(storage.data.get("connect-attempts")!);
+      const [recent] = raw.attempts;
+      await storage.set(
+        "connect-attempts",
+        JSON.stringify({ ...raw, attempts: [recent, { ...recent, at: NOW - CONNECT_ATTEMPT_MS }] }),
+      );
+
+      await client.checkHelp();
+      expect(client.state.help!.attempts).toEqual([recent]);
+      expect(JSON.parse(storage.data.get("connect-attempts")!).attempts).toEqual([recent]);
+    } finally {
+      client.stop();
+    }
+  });
   it("F-688: a socket the host says was refused makes Help say nothing is listening, with its causes apart", async () => {
     const storage = memoryStorage();
     const gateway = grantingGateway();

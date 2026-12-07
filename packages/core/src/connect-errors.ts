@@ -87,6 +87,7 @@ export type ConnectAttempt = {
 /** The most attempts kept, newest first, and how long one is kept. */
 export const MAX_CONNECT_ATTEMPTS = 10;
 export const CONNECT_ATTEMPT_MS = 7 * 24 * 60 * 60_000;
+const REPEAT_ATTEMPT_MS = 10 * 60_000;
 
 const STAGES: readonly ConnectStage[] = ["socket", "open", "asked"];
 const KINDS: readonly ConnectFailureKind[] = [
@@ -210,35 +211,45 @@ function attemptOf(value: unknown): ConnectAttempt | null {
   };
 }
 
-/**
- * The attempts kept for `gateway` (a digest of its address, never the address), newest first:
- * at most `MAX_CONNECT_ATTEMPTS`, none older than `CONNECT_ATTEMPT_MS`, each field checked.
- */
-export function keptAttempts(raw: string | null, gateway: string, now: number): ConnectAttempt[] {
+/** Read or add to one gateway's history. Only write back when the stored record would change. */
+export function connectHistory(
+  raw: string | null,
+  gateway: string,
+  now: number,
+  next?: ConnectAttempt,
+): { attempts: ConnectAttempt[]; update: string | null } {
   let record: ReturnType<typeof asRecord>;
   try {
     record = asRecord(JSON.parse(raw ?? "null"));
   } catch {
-    return [];
+    record = null;
   }
-  if (record?.gateway !== gateway || !Array.isArray(record.attempts)) return [];
-  return record.attempts
-    .map(attemptOf)
-    .filter(
-      (each): each is ConnectAttempt =>
-        each !== null && each.at <= now && now - each.at < CONNECT_ATTEMPT_MS,
-    )
-    .sort((a, b) => b.at - a.at)
-    .slice(0, MAX_CONNECT_ATTEMPTS);
-}
-
-/** What to keep once `attempt` failed: it, then the gateway's earlier ones, within the bounds. */
-export function withAttempt(
-  raw: string | null,
-  gateway: string,
-  attempt: ConnectAttempt,
-  now: number,
-): string {
-  const attempts = [attempt, ...keptAttempts(raw, gateway, now)].slice(0, MAX_CONNECT_ATTEMPTS);
-  return JSON.stringify({ gateway, attempts });
+  const own = record?.gateway === gateway && Array.isArray(record.attempts);
+  if (!own && !next) return { attempts: [], update: null };
+  const attempts = own
+    ? (record.attempts as unknown[])
+        .map(attemptOf)
+        .filter(
+          (each): each is ConnectAttempt =>
+            each !== null && each.at <= now && now - each.at < CONNECT_ATTEMPT_MS,
+        )
+        .sort((a, b) => b.at - a.at)
+        .slice(0, MAX_CONNECT_ATTEMPTS)
+    : [];
+  const last = attempts[0];
+  const repeated =
+    next &&
+    last &&
+    next.at >= last.at &&
+    next.at - last.at < REPEAT_ATTEMPT_MS &&
+    next.stage === last.stage &&
+    next.kind === last.kind &&
+    next.code === last.code &&
+    next.close === last.close;
+  if (next && !repeated) {
+    attempts.unshift(next);
+    if (attempts.length > MAX_CONNECT_ATTEMPTS) attempts.pop();
+  }
+  const update = JSON.stringify({ gateway, attempts });
+  return { attempts, update: update === raw ? null : update };
 }

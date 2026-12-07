@@ -96,7 +96,7 @@ export type HelpState = {
   checkedAt: number | null;
   /** The bot and failure Help was opened from, or null when opened from the menu. */
   subject: HelpSubject | null;
-  /** The failed attempts to connect kept for this gateway, newest first (`keptAttempts`). */
+  /** The failed attempts to connect kept for this gateway, newest first. */
   attempts: ConnectAttempt[];
 };
 

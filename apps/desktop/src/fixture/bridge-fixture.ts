@@ -396,7 +396,7 @@ const UNREACHABLE = {
 };
 
 /**
- * The failed attempts the client keeps (`keptAttempts`), as `help-attempts` (F-688) has them: a
+ * The failed attempts the client keeps, as `help-attempts` (F-688) has them: a
  * forward that stopped today, after a rejected pairing, a timeout and a refused token.
  */
 const helpAttempts = (now: number): ConnectAttempt[] => [

@@ -321,14 +321,13 @@ import {
   type RoutineSearch,
 } from "./search.ts";
 import {
+  connectHistory,
   failedAttempt,
-  keptAttempts,
   NAMED_CONNECT_CODES,
   PAIRING_ENDED,
   pairingEnded,
   protocolMessage,
   protocolMismatch,
-  withAttempt,
   type ConnectAttempt,
   type ConnectFailureKind,
 } from "./connect-errors.ts";
@@ -3913,10 +3912,8 @@ export class ClawtrateClient {
     this.lastConnectFailure = attempt.kind;
     this.inOrder("connectAttempts", async () => {
       const kept = await this.host.storage.get(ATTEMPTS_KEY);
-      await this.host.storage.set(
-        ATTEMPTS_KEY,
-        withAttempt(kept, digest(url), attempt, this.now()),
-      );
+      const { update } = connectHistory(kept, digest(url), this.now(), attempt);
+      if (update !== null) await this.host.storage.set(ATTEMPTS_KEY, update);
     }).catch(() => this.log("warn", "Could not keep a failed connection attempt for Get help."));
   }
 
@@ -3924,9 +3921,15 @@ export class ClawtrateClient {
   private connectAttempts(): Promise<ConnectAttempt[]> {
     const url = this.settings?.url;
     if (!url) return Promise.resolve([]);
-    return this.inOrder("connectAttempts", async () =>
-      keptAttempts(await this.host.storage.get(ATTEMPTS_KEY), digest(url), this.now()),
-    ).catch(() => []);
+    return this.inOrder("connectAttempts", async () => {
+      const raw = await this.host.storage.get(ATTEMPTS_KEY);
+      const { attempts, update } = connectHistory(raw, digest(url), this.now());
+      if (update !== null)
+        await this.host.storage
+          .set(ATTEMPTS_KEY, update)
+          .catch(() => this.log("warn", "Could not clean up connection history for Get help."));
+      return attempts;
+    }).catch(() => []);
   }
 
   /** Close Get help: what it held goes, and a check still on its way changes nothing. */
