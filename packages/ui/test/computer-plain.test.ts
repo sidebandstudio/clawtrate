@@ -197,6 +197,11 @@ describe("F-690: ComputerTab hides NoScreenControl when This Mac is present", ()
     model: null,
     isDefault: true,
   };
+  const refusedText = JSON.stringify({
+    status: "error",
+    tool: "computer",
+    error: "COMPUTER_DRIVER_UNAVAILABLE: the Gateway desktop provider is unavailable",
+  });
   const refusedStep: Step = {
     id: "tool:c1",
     kind: "tool",
@@ -208,13 +213,7 @@ describe("F-690: ComputerTab hides NoScreenControl when This Mac is present", ()
     endedAt: 2_000,
     argsText: null,
     output: null,
-    result: {
-      text: JSON.stringify({
-        status: "error",
-        tool: "computer",
-        error: "COMPUTER_DRIVER_UNAVAILABLE: the Gateway desktop provider is unavailable",
-      }),
-    },
+    result: { text: refusedText, totalChars: refusedText.length },
     error: null,
     approvalId: null,
     failureKind: null,
@@ -256,13 +255,11 @@ describe("F-690: ComputerTab hides NoScreenControl when This Mac is present", ()
       invoke: async () => undefined,
     } as unknown as ClawtrateBridge;
     return renderToStaticMarkup(
-      createElement(
-        BridgeProvider,
-        { bridge },
-        createElement(
-          HelpProvider,
-          { open: () => {} },
-          createElement(ComputerTab, {
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(HelpProvider, {
+          open: () => {},
+          children: createElement(ComputerTab, {
             bridge,
             bot,
             taskKey: "agent:otto:main",
@@ -277,8 +274,8 @@ describe("F-690: ComputerTab hides NoScreenControl when This Mac is present", ()
             onShowQuestion: () => {},
             onRequestAccess: null,
           }),
-        ),
-      ),
+        }),
+      }),
     );
   }
 
