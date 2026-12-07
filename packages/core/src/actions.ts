@@ -1895,6 +1895,19 @@ function baseVerbOf(forms: VerbForms): string {
   return map[forms[0]] ?? forms[0];
 }
 
+/**
+ * A `computer` call the gateway refused with `COMPUTER_DRIVER_UNAVAILABLE` (#1780): the screen
+ * driver it chose can't run. OpenClaw 2026.10.6 sends the code only at the start of the error's
+ * message (`details.error`, and the result's JSON text in history), after `INVALID_REQUEST: Error: `
+ * when a node refused, so it is matched as a code wherever it stands there.
+ */
+export function noScreenControl(call: ActionCall): boolean {
+  return (
+    call.name === "computer" &&
+    /\bCOMPUTER_DRIVER_UNAVAILABLE:/.test(reasonOf(call) || textReason(call.text))
+  );
+}
+
 /** A failure's or refusal's reason: the received text when the payload's error is only a code. */
 function reasonOf(call: ActionCall): string {
   const e = call.details?.error;
@@ -2132,6 +2145,11 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     if (reason !== whole) uncut = whole;
     detail = reason || (info.kind === "command" ? detail : "");
     mono = info.kind === "command" && !reason;
+    // The gateway's code, not its words, says why: nothing it has can drive a screen (#1780).
+    if (noScreenControl(call)) {
+      detail = FORMS.noScreenControl;
+      uncut = null;
+    }
   }
   const proposed = str(call.details?.proposedEffect);
   if (o.outcome === "refused" && proposed) detail = FORMS.wouldDo(proposed);

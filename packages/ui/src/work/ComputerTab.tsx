@@ -10,6 +10,7 @@ import {
   noDesktop,
   computerWords as words,
   pictureAge,
+  screenControlRefused,
   stopProgress,
   type Bot,
   type ClawtrateBridge,
@@ -21,6 +22,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
+import { GetHelpButton } from "../GetHelp.tsx";
 import { EyeIcon, EyeOffIcon, ExpandIcon, HandIcon, ScreenIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { gatewayTitle } from "../format.ts";
@@ -310,6 +312,8 @@ export function ComputerTab(props: ComputerTabProps) {
   const desktop = computer?.desktop === true;
   // On the gateway's own computer, with a helper that serves this app: the bot's hands here.
   const thisMac = (computer?.thisMac.status ?? "unavailable") !== "unavailable";
+  // The task's newest `computer` call was refused for want of a screen driver (#1780).
+  const refused = screenControlRefused(transcript);
 
   return (
     <div className="computer" data-testid="computer">
@@ -333,9 +337,10 @@ export function ComputerTab(props: ComputerTabProps) {
       {held}
       {banner}
       {stuck}
+      {refused && <NoScreenControl botId={bot.id} />}
       {noPlugin ? (
         <NoPluginScreen name={name} transcript={transcript} />
-      ) : (desktop || thisMac) && !use.used ? null : (
+      ) : (desktop || thisMac || refused) && !use.used ? null : (
         <section className="work-section computer-section" aria-labelledby="computer-screen">
           <h3 id="computer-screen">Screen</h3>
           <ScreenSection
@@ -600,6 +605,33 @@ function Failure({
       </p>
       {detail && <InfoCard id={`${id}-why`}>{detail}</InfoCard>}
     </div>
+  );
+}
+
+/**
+ * The task's newest `computer` call was refused because the gateway's screen driver can't run
+ * (#1780): that, with Get help on it, and the steps OpenClaw documents for turning it on.
+ */
+function NoScreenControl({ botId }: { botId: string }) {
+  return (
+    <section
+      className="work-section computer-section"
+      aria-label={words.noScreenControlLine}
+      data-testid="computer-no-screen"
+    >
+      <p className="files-alert" role="alert">
+        <span>{words.noScreenControlLine}</span>
+        <GetHelpButton subject={{ botId, desktop: true }} quiet={false} />
+      </p>
+      <p className="computer-steps-lead">{words.screenControlLead}</p>
+      <ol className="b-steps">
+        {words.SCREEN_CONTROL_STEPS.map((step) => (
+          <li key={step}>
+            <p>{step}</p>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
