@@ -212,14 +212,6 @@ export function accountCheck(facts: BotFacts): HelpCheck {
       );
 }
 
-const KNOWN_SIGNIN_STATUS = new Set<string | null>([
-  "ok",
-  "static",
-  "expiring",
-  "expired",
-  "missing",
-]);
-
 /**
  * The account(s) whose sign-in governs `binding`, from what the gateway reported: the bot's own
  * bound account, the default model's `@account` when it runs on the default, or the model
@@ -338,7 +330,8 @@ export function signInCheck(facts: BotFacts): HelpCheck {
       "The gateway reports the account's sign-in or key as saved and current.",
       ACCOUNTS_SOURCE,
     );
-  if (accounts.length > 1 && statuses.some((status) => KNOWN_SIGNIN_STATUS.has(status)))
+  const known = ["ok", "static", "expiring", "expired", "missing"];
+  if (accounts.length > 1 && statuses.some((status) => known.includes(status ?? "")))
     return check(
       "sign-in",
       "unknown",
