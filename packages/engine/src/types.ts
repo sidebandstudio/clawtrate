@@ -78,6 +78,8 @@ export interface Task {
   unread: boolean;
   /** When it was archived; null while it is in the list. */
   archivedAt: number | null;
+  /** The bot and task whose agent started it with a tool; null when a person did. */
+  startedBy: { botId: string; taskId: string } | null;
   createdAt: number;
   updatedAt: number;
   lastSequence: number;

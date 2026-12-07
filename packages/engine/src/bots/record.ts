@@ -12,6 +12,7 @@ import type {
   NewEvent,
   Payload,
   Projector,
+  StateView,
   StoredEvent,
 } from "../types.ts";
 import {
@@ -30,6 +31,7 @@ import {
   type PictureInput,
 } from "./bot.ts";
 import { BotError, isDeviceName, type BotErrorCode } from "./files.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 
 export type BotStatus = "creating" | "ready" | "failed" | "removed";
 
@@ -56,12 +58,29 @@ export interface BotRow {
   removedEntry: string | null;
   /** Changes to `bot.json` asked for whose file work has not settled yet. */
   pending: number;
+  /** Who gave the bot its name by its last rename: a person, or the bot itself; null before one. */
+  nameBy: "person" | "bot" | null;
+  /** The name before the last rename, while `bot.rename.undo` can put it back. */
+  previousName: string | null;
+  /** The command id of the last rename: what `bot.rename.undo` names. */
+  renameId: string | null;
 }
 
 /** What the shell carries of a bot. */
 export type ShellBot = Pick<
   BotRow,
-  "id" | "name" | "picture" | "agent" | "model" | "effort" | "permissions" | "status" | "failure"
+  | "id"
+  | "name"
+  | "picture"
+  | "agent"
+  | "model"
+  | "effort"
+  | "permissions"
+  | "status"
+  | "failure"
+  | "nameBy"
+  | "previousName"
+  | "renameId"
 >;
 
 export interface BotView {
@@ -88,6 +107,9 @@ const toBot = (row: Row): BotRow => ({
   failure: row.failure === null ? null : (String(row.failure) as BotFailure),
   removedEntry: row.removed_entry === null ? null : String(row.removed_entry),
   pending: Number(row.pending),
+  nameBy: row.name_by === "person" || row.name_by === "bot" ? row.name_by : null,
+  previousName: row.previous_name == null ? null : String(row.previous_name),
+  renameId: row.rename_id == null ? null : String(row.rename_id),
 });
 
 /** Every bot, oldest first. */
@@ -97,7 +119,21 @@ export function listBotRows(db: DatabaseSync): BotRow[] {
 
 export const toShellBot = (row: BotRow): ShellBot => {
   const { id, name, picture, agent, model, effort, permissions, status, failure } = row;
-  return { id, name, picture, agent, model, effort, permissions, status, failure };
+  const { nameBy, previousName, renameId } = row;
+  return {
+    id,
+    name,
+    picture,
+    agent,
+    model,
+    effort,
+    permissions,
+    status,
+    failure,
+    nameBy,
+    previousName,
+    renameId,
+  };
 };
 
 export function botView(db: DatabaseSync): BotView {
@@ -213,6 +249,26 @@ function settled(payload: Payload): Decision {
 }
 
 const WORKING = "That bot is working on a task. Stop it first.";
+const NOTHING_TO_UNDO = "The name has changed since, so there is nothing to undo.";
+
+/**
+ * What a rename's file work carries to its report: the rename's id, who asked for it and, for a
+ * bot's own rename, the task its line goes to. Only the engine's own commands (their ids carry the
+ * report prefix, which no client may send) can say the bot asked.
+ */
+function renameOf(command: Command): Payload {
+  const { by, taskId } = command.payload;
+  const fromBot = command.id.startsWith(REPORT_ID_PREFIX) && by === "bot";
+  if (!fromBot) return { id: command.id, by: "person" };
+  return { id: command.id, by: "bot", ...(typeof taskId === "string" ? { taskId } : {}) };
+}
+
+/** A line in a task, after its last message. */
+function line(state: StateView, taskId: string, text: string, newId: () => string): NewEvent {
+  const ordinal = (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1;
+  const payload = { messageId: newId(), role: "system", text, status: "whole", ordinal };
+  return { kind: "message.sent", taskId, payload };
+}
 
 export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.create": (state, command) =>
@@ -247,7 +303,23 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const name = checkName(command.payload.name);
       return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.change",
-        payload: { botId: row.id, change: { name } },
+        payload: { botId: row.id, change: { name }, rename: renameOf(command) },
+      }));
+    }),
+
+  /** Puts back the name the rename `renameId` replaced, while no other change came after it. */
+  "bot.rename.undo": (state, command) =>
+    decide(() => {
+      const row = state.bot(botIdOf(command));
+      const { renameId } = command.payload;
+      if (row === undefined) return { refused: "That bot does not exist." };
+      if (row.renameId !== renameId || row.previousName === null || row.pending > 0) {
+        return { refused: NOTHING_TO_UNDO };
+      }
+      const name = row.previousName;
+      return request(row, ["ready"], ({ id }) => ({
+        kind: "bot.change",
+        payload: { botId: id, change: { name }, rename: { id: command.id, by: "undo" } },
       }));
     }),
 
@@ -310,14 +382,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     }),
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
-  "bot.settle"(state, command) {
-    const { botId, work, ok, bot, entry, failure } = command.payload as {
+  "bot.settle"(state, command, newId) {
+    const { botId, work, ok, bot, entry, failure, rename } = command.payload as {
       botId: string;
       work: BotWork;
       ok: boolean;
       bot?: Bot;
       entry?: string | null;
       failure?: BotFailure;
+      rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string };
     };
     const row = state.bot(botId);
     if (row === undefined) return NOTHING;
@@ -335,7 +408,22 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     if (ok && bot !== undefined) patch.bot = bot;
     if (ok && work === "remove") Object.assign(patch, { status: "removed", entry: entry ?? null });
     if (ok && work === "restore") Object.assign(patch, { status: "ready", entry: null });
-    return settled(patch);
+    if (!ok || rename === undefined || bot === undefined) return settled(patch);
+    // An undo cannot itself be undone; any other rename keeps the name it replaced.
+    const undone = rename.by === "undo";
+    patch.rename = {
+      id: rename.id,
+      by: undone ? "person" : rename.by,
+      previous: undone ? null : row.name,
+    };
+    const { taskId } = rename;
+    const said = rename.by === "bot" && taskId !== undefined && state.task(taskId) !== undefined;
+    if (!said) return settled(patch);
+    const text = `${row.name} renamed itself ${bot.name}.`;
+    return {
+      events: [{ kind: "bot.settled", payload: patch }, line(state, taskId, text, newId)],
+      effects: [],
+    };
   },
 
   /**
@@ -446,6 +534,12 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       typeof payload.entry === "string" ? payload.entry : null,
       id,
     );
+    const rename = payload.rename as { id: string; by: string; previous: string | null } | undefined;
+    if (rename !== undefined) {
+      db.prepare(
+        "UPDATE bots SET name_by = ?, previous_name = ?, rename_id = ? WHERE id = ?",
+      ).run(rename.by, rename.previous, rename.id, id);
+    }
   },
   /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */
   "bot.purged"(db, event) {

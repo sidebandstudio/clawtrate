@@ -55,6 +55,7 @@ export {
   SESSION_IDLE_MS,
   STREAM_WRITE_MS,
   type BotSetup,
+  type ToolGrants,
   type TurnClock,
   type TurnRunner,
   type TurnRunnerOptions,
@@ -77,3 +78,4 @@ export {
   createBotResolver,
   type DirectRequest,
 } from "./bots/work.ts";
+export * from "./tools/index.ts";

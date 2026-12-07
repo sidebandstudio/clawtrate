@@ -147,6 +147,16 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       UPDATE tasks SET title_source = 'person' WHERE title <> '';
     `,
   },
+  {
+    version: 6,
+    sql: `
+      ALTER TABLE bots ADD COLUMN name_by TEXT;
+      ALTER TABLE bots ADD COLUMN previous_name TEXT;
+      ALTER TABLE bots ADD COLUMN rename_id TEXT;
+      ALTER TABLE tasks ADD COLUMN started_by_bot TEXT;
+      ALTER TABLE tasks ADD COLUMN started_by_task TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -79,6 +79,7 @@ export function botEffectHandlers(botsRoot: string): Record<string, EffectHandle
     })),
     "bot.change": report("change", (payload) => ({
       bot: updateBot(botsRoot, text(payload, "botId"), payload.change as BotChange),
+      ...(payload.rename === undefined ? {} : { rename: payload.rename }),
     })),
     "bot.picture": report("change", (payload) => ({
       bot: setPicture(botsRoot, text(payload, "botId"), pictureInput(payload.picture)),

@@ -27,6 +27,10 @@ export const toTask = (row: Row): Task => ({
   pinned: row.pinned === 1,
   unread: row.unread === 1,
   archivedAt: row.archived_at === null ? null : Number(row.archived_at),
+  startedBy:
+    row.started_by_bot == null
+      ? null
+      : { botId: String(row.started_by_bot), taskId: String(row.started_by_task) },
   createdAt: Number(row.created_at),
   updatedAt: Number(row.updated_at),
   lastSequence: Number(row.last_sequence),

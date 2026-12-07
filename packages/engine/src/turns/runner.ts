@@ -7,6 +7,7 @@ import type {
   PermissionMode,
   RequestAnswer,
   SessionEvent,
+  ToolServer,
   TurnFailure,
 } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
@@ -50,6 +51,19 @@ export interface TurnRunnerOptions {
   clock: TurnClock;
   /** The environment an agent's program runs with. */
   env?: Readonly<Record<string, string>>;
+  /** The engine's tools for agents; without it a session is opened with none. */
+  tools?: ToolGrants;
+}
+
+/** What the runner asks of the engine's tool endpoint. */
+export interface ToolGrants {
+  /**
+   * A new token for one agent session of the bot's task, with the endpoint's address; undefined
+   * when the endpoint has no address. `revoke` ends it.
+   */
+  grant(botId: string, taskId: string): { toolServer: ToolServer; revoke(): void } | undefined;
+  /** Gives a person's answer to a tool call waiting on that request; false when none waits. */
+  answer(turnId: string, requestId: string, answer: RequestAnswer): boolean;
 }
 
 export interface TurnRunner {
@@ -76,6 +90,8 @@ interface Held {
   readonly key: string;
   sessionId: string | null;
   closeIdle?: (() => void) | undefined;
+  /** Ends the session's tool token. */
+  revoke?: () => void;
 }
 
 /** A turn its handler is running. */
@@ -128,7 +144,7 @@ function newRunning(id: string, taskId: string): Running {
  * as it goes. At creation it stops what the last process left running.
  */
 export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
-  const { record, agents, resolveBot, live, clock, env = {} } = options;
+  const { record, agents, resolveBot, live, clock, env = {}, tools } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
   /** Tasks deleted while this process runs: nothing more is reported of them. */
@@ -157,6 +173,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const closeSession = (taskId: string, held: Held): Promise<void> => {
     if (sessions.get(taskId) === held) sessions.delete(taskId);
     held.closeIdle?.();
+    held.revoke?.();
     return held.session.close().catch(() => {});
   };
 
@@ -262,17 +279,28 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     if (kept !== undefined) await closeSession(task.id, kept);
     const resume = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
-    const session = await adapter.openSession({
-      cwd: bot.folder,
-      instructions: bot.instructions,
-      env,
-      ...(resume ? { resumeSessionId: resume } : {}),
-      ...(bot.model === undefined ? {} : { model: bot.model }),
-      ...(bot.effort === undefined ? {} : { effort: bot.effort }),
-      ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
-      ...(bot.secrets === undefined ? {} : { secrets: bot.secrets }),
-    });
+    // The token is made here and lives only as long as this session.
+    const granted = tools?.grant(task.botId, task.id);
+    const secrets = [...(bot.secrets ?? []), ...(granted ? [granted.toolServer.bearerToken] : [])];
+    let session: AgentSession;
+    try {
+      session = await adapter.openSession({
+        cwd: bot.folder,
+        instructions: bot.instructions,
+        env,
+        ...(resume ? { resumeSessionId: resume } : {}),
+        ...(bot.model === undefined ? {} : { model: bot.model }),
+        ...(bot.effort === undefined ? {} : { effort: bot.effort }),
+        ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
+        ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
+        ...(secrets.length === 0 ? {} : { secrets }),
+      });
+    } catch (error) {
+      granted?.revoke();
+      throw error;
+    }
     const held: Held = { session, key, sessionId: task.agentSessionId };
+    if (granted !== undefined) held.revoke = granted.revoke;
     sessions.set(task.id, held);
     session.subscribe((event) => onEvent(task.id, held, event));
     return held;
@@ -365,6 +393,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         requestId: string;
         answer: RequestAnswer;
       };
+      // A tool call that asked takes the answer itself.
+      if (tools?.answer(turnId, requestId, answer) === true) return undefined;
       const turn = runningFor(effect.payload);
       const held = turn?.asking.has(requestId) ? turn.session : undefined;
       if (held !== undefined) {

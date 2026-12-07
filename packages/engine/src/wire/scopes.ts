@@ -20,6 +20,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "task.delete": "operate",
   "bot.create": "manage",
   "bot.rename": "manage",
+  "bot.rename.undo": "manage",
   "bot.update": "manage",
   "bot.picture": "manage",
   "bot.remove": "manage",

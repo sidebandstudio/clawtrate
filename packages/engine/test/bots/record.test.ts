@@ -185,8 +185,11 @@ describe("bots in the record", () => {
       "id",
       "model",
       "name",
+      "nameBy",
       "permissions",
       "picture",
+      "previousName",
+      "renameId",
       "status",
     ]);
     expect(JSON.stringify(e.shells)).not.toContain(".removed");

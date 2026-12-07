@@ -37,7 +37,7 @@ function queueTurn(taskId: string, messageId: string, newId: () => string): Deci
 }
 
 /** A person's message to the task and the turn it starts, in one event; the task's name if it has none. */
-function sendToTask(state: StateView, taskId: string, body: string, newId: () => string): Decided {
+export function sendToTask(state: StateView, taskId: string, body: string, newId: () => string): Decided {
   const messageId = newId();
   const ordinal = nextOrdinal(state, taskId);
   const { effects, events } = queueTurn(taskId, messageId, newId);

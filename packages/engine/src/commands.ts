@@ -1,5 +1,6 @@
 import { BOT_DECIDERS } from "./bots/record.ts";
 import { TASK_DECIDERS } from "./tasks/commands.ts";
+import { TOOL_DECIDERS } from "./tools/record.ts";
 import { TURN_DECIDERS } from "./turns/commands.ts";
 import type { Command, Decider } from "./types.ts";
 
@@ -33,4 +34,5 @@ export const DECIDERS: Record<string, Decider> = {
 
   ...TASK_DECIDERS,
   ...BOT_DECIDERS,
+  ...TOOL_DECIDERS,
 };
