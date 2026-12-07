@@ -60,7 +60,7 @@ describe("a bot's main task", () => {
     raw.exec(`
       DROP INDEX tasks_one_main;
       ALTER TABLE tasks DROP COLUMN main;
-      UPDATE meta SET value = '9' WHERE key = 'schema_version';
+      UPDATE meta SET value = '8' WHERE key = 'schema_version';
       INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
         VALUES ('ada', 'Ada', 'null', 'codex', 'full', 0, 'ready'),
                ('bob', 'Bob', 'null', 'codex', 'full', 0, 'removed');

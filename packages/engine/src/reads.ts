@@ -1,9 +1,11 @@
 import { CHECKIN_READERS } from "./checkins/reads.ts";
 import { TASK_READERS } from "./tasks/state.ts";
+import { TOOL_READERS } from "./tools/record.ts";
 import type { Reader } from "./types.ts";
 
 /** Built-in readers, one a read kind. */
 export const READERS: Record<string, Reader> = {
   ...TASK_READERS,
+  ...TOOL_READERS,
   ...CHECKIN_READERS,
 };

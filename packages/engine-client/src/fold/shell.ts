@@ -32,19 +32,25 @@ export function botOf(bot: ShellBot): Bot {
   };
 }
 
+/** What the list calls a task with no title yet, as it does a task made empty on a gateway. */
+export const UNTITLED = "New task";
+
+export const titleOf = (title: string): string => (title === "" ? UNTITLED : title);
+
 export function taskOf(task: ShellTask): Task {
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
   return {
     key: task.id,
     botId: task.botId,
     sessionId: null,
-    title: task.title,
+    title: titleOf(task.title),
     preview: task.preview === "" ? null : task.preview,
     // The list goes by a task's last message, as the engine orders it.
     updatedAt: task.lastMessageAt ?? task.updatedAt,
     status: TASK_STATUS[task.status] ?? "idle",
     unread: task.unread,
     ...(task.pinned ? { pinned: true } : {}),
+    ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
   };
 }

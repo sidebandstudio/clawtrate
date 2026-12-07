@@ -41,6 +41,11 @@ export interface Task {
   unread: boolean;
   /** When it was archived; null while it is in the list. */
   archivedAt: number | null;
+  /**
+   * The bot and task whose agent started it with a tool, and how many messages from one bot to
+   * another led to it; null when a person started it.
+   */
+  startedBy: { botId: string; taskId: string; depth: number } | null;
   /** The bot's main conversation: each bot has exactly one. */
   isMain: boolean;
   createdAt: number;
@@ -58,6 +63,10 @@ export interface Message {
   status: string;
   /** A bot's reply's turn, or the running turn a person's message steered. */
   turnId: string | null;
+  /** The bot whose agent sent it with `message_bot`; null for anyone else's. */
+  fromBot: string | null;
+  /** A file a bot's agent handed over with it, read with `task.file`. */
+  file: { id: string; name: string; type: string; size: number } | null;
   /** The check-in that sent it, or whose missed run it tells of. */
   checkInId: string | null;
   createdAt: number;
@@ -150,6 +159,12 @@ export interface ShellBot {
   status: BotStatus;
   /** Null once a piece of work succeeds. */
   failure: BotFailure | null;
+  /** Who gave the bot its name by its last rename: a person, or the bot itself; null before one. */
+  nameBy: "person" | "bot" | null;
+  /** The name before the last rename, while `bot.rename.undo` can put it back. */
+  previousName: string | null;
+  /** The command id of the last rename: what `bot.rename.undo` names. */
+  renameId: string | null;
 }
 
 /** What the shell carries beside a bot: how many check-ins it has on, and when the next one is. */

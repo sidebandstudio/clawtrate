@@ -194,9 +194,12 @@ describe("bots in the record", () => {
       "id",
       "model",
       "name",
+      "nameBy",
       "nextCheckInAt",
       "permissions",
       "picture",
+      "previousName",
+      "renameId",
       "status",
     ]);
     expect(JSON.stringify(e.shells)).not.toContain(".removed");
@@ -270,6 +273,7 @@ describe("bots in the record", () => {
       expect(JSON.parse(String(stored?.payload_json))).toEqual({
         botId: "notes",
         picture: { creature: "owl", colour: "teal" },
+        requestId: "p-2",
       });
       await e.settle("notes");
       for (const table of ["effects", "events", "receipts"]) {
