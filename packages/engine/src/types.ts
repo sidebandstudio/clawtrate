@@ -109,6 +109,13 @@ export interface Snapshot {
   messages: Message[];
 }
 
+/** The small state a client keeps whole: for now the tasks, newest first, without their messages. */
+export interface Shell {
+  /** The last event sequence this state reflects. */
+  sequence: number;
+  tasks: Task[];
+}
+
 export interface FollowCursor {
   taskId: string;
   /** The last sequence the follower has. */

@@ -10,3 +10,21 @@ export {
   type WorkerOptions,
 } from "./worker.ts";
 export type * from "./types.ts";
+export {
+  startEngineServer,
+  MAX_BUFFERED_BYTES,
+  type EngineServer,
+  type EngineServerOptions,
+} from "./server.ts";
+export {
+  decodeClientFrame,
+  ENGINE_PROTOCOL,
+  MalformedFrameError,
+  MAX_CLIENT_FRAME_BYTES,
+  type ClientFrame,
+  type RefusedReason,
+  type Scope,
+  type ServerFrame,
+  type StreamName,
+} from "./wire/protocol.ts";
+export { COMMAND_SCOPES, FOLLOW_SCOPE } from "./wire/scopes.ts";

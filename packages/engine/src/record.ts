@@ -3,8 +3,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { DECIDERS } from "./commands.ts";
 import { enqueueEffect } from "./effects.ts";
 import * as log from "./log.ts";
-import { openDatabase, transaction } from "./schema.ts";
-import { PROJECTORS, stateView } from "./state.ts";
+import { ENGINE_ID, openDatabase, readMeta, transaction } from "./schema.ts";
+import { listTasks, PROJECTORS, stateView } from "./state.ts";
 import type {
   Command,
   CommitResult,
@@ -14,6 +14,7 @@ import type {
   NewEvent,
   Projector,
   Receipt,
+  Shell,
   Snapshot,
   StoredEvent,
 } from "./types.ts";
@@ -46,6 +47,8 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
 });
 
 export class EngineRecord {
+  /** Made when the record was created and kept with it. */
+  readonly engineId: string;
   readonly #db: DatabaseSync;
   readonly #deciders: Record<string, Decider>;
   readonly #projectors: Record<string, Projector>;
@@ -61,6 +64,7 @@ export class EngineRecord {
     this.#deciders = { ...DECIDERS, ...options.deciders };
     this.#projectors = { ...PROJECTORS, ...options.projectors };
     this.#newId = options.newId ?? randomUUID;
+    this.engineId = readMeta(db, ENGINE_ID) ?? "";
   }
 
   /**
@@ -78,6 +82,14 @@ export class EngineRecord {
 
   snapshot(taskId: string): Snapshot {
     return transaction(this.#db, () => log.snapshot(this.#db, taskId), "DEFERRED");
+  }
+
+  shell(): Shell {
+    return transaction(
+      this.#db,
+      () => ({ sequence: log.headSequence(this.#db), tasks: listTasks(this.#db) }),
+      "DEFERRED",
+    );
   }
 
   follow(cursor: FollowCursor): FollowResult {
