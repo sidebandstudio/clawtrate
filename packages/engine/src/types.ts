@@ -78,8 +78,11 @@ export interface Task {
   unread: boolean;
   /** When it was archived; null while it is in the list. */
   archivedAt: number | null;
-  /** The bot and task whose agent started it with a tool; null when a person did. */
-  startedBy: { botId: string; taskId: string } | null;
+  /**
+   * The bot and task whose agent started it with a tool, and how many messages from one bot to
+   * another led to it; null when a person started it.
+   */
+  startedBy: { botId: string; taskId: string; depth: number } | null;
   createdAt: number;
   updatedAt: number;
   lastSequence: number;
@@ -95,6 +98,10 @@ export interface Message {
   status: string;
   /** A bot's reply's turn, or the running turn a person's message steered. */
   turnId: string | null;
+  /** The bot whose agent sent it with `message_bot`; null for anyone else's. */
+  fromBot: string | null;
+  /** A file a bot's agent handed over with it, read with `task.file`. */
+  file: { id: string; name: string; type: string; size: number } | null;
   createdAt: number;
   ordinal: number;
 }
@@ -161,6 +168,8 @@ export interface StateView extends BotView {
   openRequests(taskId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
+  /** The bytes of the files handed over in the task so far. */
+  taskFileBytes(taskId: string): number;
 }
 
 export type Decision =

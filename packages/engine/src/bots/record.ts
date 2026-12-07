@@ -549,7 +549,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.purged"(db, event) {
     const id = String(event.payload.botId);
     cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
-    for (const table of ["requests", "items", "turns", "messages"]) {
+    for (const table of ["files", "requests", "items", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
     }
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);

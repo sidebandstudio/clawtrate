@@ -1,0 +1,54 @@
+import { z } from "zod";
+import { cutAtWord } from "../tasks/commands.ts";
+import { MAX_BOT_CHAIN } from "./record.ts";
+import { defineTool, refuse } from "./tool.ts";
+
+/** The other bot's reply that `message_bot` returns is cut to this many characters. */
+export const MAX_REPLY_CHARS = 8000;
+
+export const messageBot = defineTool({
+  name: "message_bot",
+  description:
+    "Sends a message to another bot: it starts a new task of that bot, marked as coming from you, " +
+    "which that bot works on by itself. With wait, holds until that bot's first turn ends and " +
+    "returns its reply; without, returns the new task's id at once (read_task reads it). One " +
+    `message may lead to at most ${MAX_BOT_CHAIN} bots messaging each other in a row.`,
+  input: {
+    bot: z.string().min(1).max(256).describe("The other bot's name or id."),
+    message: z.string().min(1).max(20_000).describe("What to say to it."),
+    wait: z.boolean().optional().describe("Whether to wait for its reply."),
+  },
+  async run({ bot, message, wait = false }, context) {
+    const { bots } = context.record.shell();
+    const named = bots.filter((each) => each.name.toLowerCase() === bot.toLowerCase());
+    const target =
+      bots.find((each) => each.id === bot) ?? (named.length === 1 ? named[0] : undefined);
+    if (target === undefined) return refuse(`No bot is named ${bot}.`);
+    if (target.id === context.botId) return refuse("You cannot message yourself.");
+    if (target.status !== "ready")
+      return refuse(`${target.name} is not ready: it is ${target.status}.`);
+    const result = context.commit("task.start", {
+      botId: target.id,
+      text: message,
+      startedBy: { botId: context.botId, taskId: context.taskId },
+    });
+    if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    const taskId = String(result.events[0]?.taskId);
+    const started = `Started task ${taskId} of ${target.name}.`;
+    if (!wait) return started;
+    const turnId = result.events.find((event) => event.kind === "message.sent")?.payload.startsTurn;
+    const ended = await context.nextEvent(
+      (event) => event.kind === "turn.ended" && event.payload.turnId === turnId,
+    );
+    if (ended === undefined) return `${started} Its reply did not come in time.`;
+    const reply = context.record
+      .snapshot(taskId, 20)
+      .messages.filter((each) => each.role === "bot" && each.turnId === turnId)
+      .map((each) => each.text)
+      .join("\n\n");
+    if (ended.payload.status !== "finished") {
+      return refuse(`${started} Its turn ended ${String(ended.payload.status)} without a reply.`);
+    }
+    return cutAtWord(reply, MAX_REPLY_CHARS);
+  },
+});

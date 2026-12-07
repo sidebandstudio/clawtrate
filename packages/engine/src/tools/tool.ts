@@ -2,12 +2,18 @@ import type { RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
 import type { EngineRecord } from "../record.ts";
 import type { CommitResult, Payload, StoredEvent } from "../types.ts";
+import type { FileStore } from "./files.ts";
 
 /** What a tool may use. The bot and task are the token's; a tool never takes them from its input. */
 export interface ToolContext {
   readonly botId: string;
   readonly taskId: string;
   readonly record: EngineRecord;
+  /** Where the bots' folders are. */
+  readonly botsRoot: string;
+  readonly files: Pick<FileStore, "hold" | "release">;
+  /** Removes the stored files no task holds. */
+  sweepFiles(): void;
   /** Aborted when the call ends: the request closed, the token ended or the engine stopped. */
   readonly signal: AbortSignal;
   /** Commits a command with the engine's own scope. */

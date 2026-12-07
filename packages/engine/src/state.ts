@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
-import { TOOL_PROJECTORS } from "./tools/record.ts";
+import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import { queueTurn, refreshTask, TURN_PROJECTORS, turnView } from "./turns/state.ts";
 import type { Message, Projector, StateView, StoredEvent } from "./types.ts";
 
@@ -14,6 +14,8 @@ export const toMessage = (row: Row): Message => ({
   text: String(row.text),
   status: String(row.status),
   turnId: row.turn_id === null ? null : String(row.turn_id),
+  fromBot: row.from_bot == null ? null : String(row.from_bot),
+  file: row.file_json == null ? null : (JSON.parse(String(row.file_json)) as Message["file"]),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
 });
@@ -37,6 +39,7 @@ export function stateView(db: DatabaseSync): StateView {
     },
     ...turnView(db),
     ...botView(db),
+    ...toolView(db),
   };
 }
 
@@ -80,8 +83,9 @@ export const PROJECTORS: Record<string, Projector> = {
   },
   "message.sent"(db, event) {
     db.prepare(
-      `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
+         ordinal)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -89,6 +93,7 @@ export const PROJECTORS: Record<string, Projector> = {
       text(event, "text"),
       typeof event.payload.status === "string" ? event.payload.status : "sent",
       typeof event.payload.turnId === "string" ? event.payload.turnId : null,
+      typeof event.payload.fromBot === "string" ? event.payload.fromBot : null,
       event.occurredAt,
       Number(event.payload.ordinal),
     );

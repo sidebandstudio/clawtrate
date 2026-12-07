@@ -30,7 +30,11 @@ export const toTask = (row: Row): Task => ({
   startedBy:
     row.started_by_bot == null
       ? null
-      : { botId: String(row.started_by_bot), taskId: String(row.started_by_task) },
+      : {
+          botId: String(row.started_by_bot),
+          taskId: String(row.started_by_task),
+          depth: Number(row.chain_depth),
+        },
   createdAt: Number(row.created_at),
   updatedAt: Number(row.updated_at),
   lastSequence: Number(row.last_sequence),
@@ -105,7 +109,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
    */
   "task.deleted"(db, event) {
     const taskId = String(event.taskId);
-    for (const table of ["items", "requests", "turns", "messages"]) {
+    for (const table of ["files", "items", "requests", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }
     cancelTaskEffects(db, "?", taskId, event.occurredAt, "The task was deleted.");

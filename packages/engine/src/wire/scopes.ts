@@ -36,6 +36,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "tasks.archived": "read",
   "messages.search": "read",
   "task.history": "read",
+  "task.file": "read",
 };
 
 /**

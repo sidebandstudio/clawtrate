@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
 import type { ServerResponse } from "node:http";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -12,7 +21,9 @@ import {
   createToolEndpoint,
   createTurnRunner,
   Live,
+  MAX_BOT_CHAIN,
   MAX_TASKS_PER_TURN,
+  TASK_FILE_CHUNK_BYTES,
   TOOLS_RULES,
   type EngineRecord,
   type StoredEvent,
@@ -56,7 +67,8 @@ async function engine(options: { listening?: boolean } = {}) {
         released ? Promise.resolve() : new Promise<void>((resolve) => held.push(resolve)),
     },
   });
-  const endpoint = createToolEndpoint({ record, clock });
+  const home = tempDir("engine-home-");
+  const endpoint = createToolEndpoint({ record, botsRoot: root, home, clock });
   onTestFinished(() => endpoint.close());
   // Each answered request, so a test can wait until the endpoint has seen a call end.
   const closed: Promise<void>[] = [];
@@ -80,7 +92,7 @@ async function engine(options: { listening?: boolean } = {}) {
     handlers: { ...botEffectHandlers(root), ...runner.handlers },
     now: clock.now,
   });
-  const server = await serve(record, { tools, clock });
+  const server = await serve(record, { tools, clock, readers: endpoint.readers() });
   if (options.listening === false) await server.close();
   let n = 0;
   const commit = (kind: string, payload: Frame) =>
@@ -120,7 +132,27 @@ async function engine(options: { listening?: boolean } = {}) {
     for (const resolve of held.splice(0)) resolve();
   };
 
-  return { path, record, root, agent, server, worker, commit, working, client, release, closed };
+  /** The token of the session the task's first turn opened, once it runs. */
+  const sessionOf = async (taskId: string) => {
+    await vi.waitFor(() => expect(record.snapshot(taskId).turns[0]?.status).toBe("running"));
+    return String(agent.opened.at(-1)?.toolServer?.bearerToken);
+  };
+
+  return {
+    path,
+    record,
+    root,
+    home,
+    agent,
+    server,
+    worker,
+    commit,
+    working,
+    client,
+    release,
+    closed,
+    sessionOf,
+  };
 }
 
 const LIST = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
@@ -331,6 +363,114 @@ describe("tools for agents", () => {
       text: "That is not a task of yours or one you started.",
       error: true,
     });
+  });
+
+  it("hands over a file of its own folder only, read back whole, and gone with its task", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const folder = join(e.root, "ada");
+    const stored = () =>
+      existsSync(join(e.home, "files")) ? readdirSync(join(e.home, "files")) : [];
+    const outside = join(tempDir("outside-"), "secret.txt");
+    writeFileSync(outside, "secret");
+    symlinkSync(outside, join(folder, "link.txt"));
+    linkSync(outside, join(folder, "hard.txt"));
+    for (const path of ["../bo/SOUL.md", outside, "link.txt", "hard.txt", "missing.txt"]) {
+      expect(await call("send_file", { path })).toMatchObject({ error: true });
+    }
+    expect(stored()).toEqual([]);
+
+    const bytes = Buffer.alloc(TASK_FILE_CHUNK_BYTES + 1000, 7);
+    bytes.set([0x25, 0x50, 0x44, 0x46]);
+    mkdirSync(join(folder, "out"));
+    writeFileSync(join(folder, "out", "report.pdf"), bytes);
+    expect(
+      await call("send_file", { path: "out/report.pdf", caption: "Here", taskId: "x" }),
+    ).toEqual({
+      text: `Sent report.pdf (application/pdf, ${bytes.length} bytes).`,
+      error: false,
+    });
+    const message = e.record.snapshot(taskId).messages.at(-1);
+    expect(message).toMatchObject({
+      role: "bot",
+      text: "Here",
+      file: { name: "report.pdf", type: "application/pdf", size: bytes.length },
+    });
+
+    const peer = await owner(e.server.port);
+    const chunks: Buffer[] = [];
+    for (let offset = 0, done = false, n = 0; !done; n++) {
+      const payload = { taskId, fileId: message?.file?.id, offset };
+      peer.send({ t: "read", id: `read-${n}`, kind: "task.file", payload });
+      const answer = (await peer.next()) as { value: { bytes: string; done: boolean } };
+      const chunk = Buffer.from(answer.value.bytes, "base64");
+      chunks.push(chunk);
+      offset += chunk.length;
+      done = answer.value.done;
+    }
+    expect(chunks).toHaveLength(2);
+    expect(Buffer.concat(chunks).equals(bytes)).toBe(true);
+
+    e.commit("task.delete", { taskId });
+    expect(stored()).toEqual([]);
+  });
+
+  it("changes its own picture, drawn or from a file of its folder", async () => {
+    const e = await engine();
+    const { token } = await e.working();
+    const { call } = await e.client(token);
+    const picture = () => e.record.shell().bots.find((each) => each.id === "ada")?.picture;
+    expect(await call("set_bot_picture", { creature: "fox", colour: "teal", botId: "bo" })).toEqual(
+      {
+        text: "Your picture is changed.",
+        error: false,
+      },
+    );
+    expect(picture()).toEqual({ creature: "fox", colour: "teal" });
+    writeFileSync(
+      join(e.root, "ada", "me.png"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]),
+    );
+    expect((await call("set_bot_picture", { file: "me.png" })).error).toBe(false);
+    expect(picture()).toBe("picture.png");
+    expect(e.record.shell().bots.find((each) => each.id === "bo")?.picture).toBeNull();
+  });
+
+  it("messages another bot, waits for its reply when asked, and stops a loop of bots", async () => {
+    const e = await engine();
+    const mine = await e.working("ada");
+    const { call } = await e.client(mine.token);
+
+    expect(await call("message_bot", { bot: "Ada", message: "Hi" })).toMatchObject({ error: true });
+    const sent = await call("message_bot", { bot: "bo", message: "Can you help?" });
+    const taskId = /^Started task (.+) of Bo\.$/.exec(sent.text)?.[1] ?? "";
+    expect(e.record.snapshot(taskId)).toMatchObject({
+      task: { botId: "bo", startedBy: { botId: "ada", taskId: mine.taskId, depth: 1 } },
+      messages: [{ role: "person", text: "Can you help?", fromBot: "ada" }],
+    });
+
+    // A loop: each bot's task messages the other, until the chain is too long.
+    let token = await e.sessionOf(taskId);
+    for (let hop = 2; ; hop++) {
+      const next = await (
+        await e.client(token)
+      ).call("message_bot", {
+        bot: hop % 2 === 0 ? "Ada" : "Bo",
+        message: `Hop ${hop}`,
+      });
+      if (hop > MAX_BOT_CHAIN) {
+        expect(next.error).toBe(true);
+        break;
+      }
+      expect(next.error).toBe(false);
+      token = await e.sessionOf(/^Started task (\S+)/.exec(next.text)?.[1] ?? "");
+    }
+
+    const reply = call("message_bot", { bot: "Bo", message: "Say done", wait: true });
+    await vi.waitFor(() => expect(e.agent.opened.length).toBeGreaterThan(MAX_BOT_CHAIN + 1));
+    e.release();
+    expect(await reply).toEqual({ text: "Done", error: false });
   });
 
   it("runs a turn whose session was given the endpoint while nothing listens there", async () => {

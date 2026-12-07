@@ -329,7 +329,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     try {
       turn.session = await sessionFor(task, bot, adapter);
       if (turn.stopRequested) return finish(turn, "stopped");
-      await turn.session.session.startTurn({ turnId: turn.id, text: message.text, files: [] });
+      // A message another bot's agent sent says whose it is.
+      const from =
+        message.fromBot && record.shell().bots.find((each) => each.id === message.fromBot);
+      const text = from ? `A message from the bot ${from.name}:\n\n${message.text}` : message.text;
+      await turn.session.session.startTurn({ turnId: turn.id, text, files: [] });
     } catch (error) {
       return finish(turn, "failed", { kind: "other", message: reason(error) });
     }

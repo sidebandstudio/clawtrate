@@ -155,6 +155,21 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE bots ADD COLUMN rename_id TEXT;
       ALTER TABLE tasks ADD COLUMN started_by_bot TEXT;
       ALTER TABLE tasks ADD COLUMN started_by_task TEXT;
+      ALTER TABLE tasks ADD COLUMN chain_depth INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE messages ADD COLUMN from_bot TEXT;
+      ALTER TABLE messages ADD COLUMN file_json TEXT;
+      CREATE TABLE files (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX files_by_task ON files (task_id);
+      CREATE INDEX files_by_hash ON files (hash);
     `,
   },
 ];

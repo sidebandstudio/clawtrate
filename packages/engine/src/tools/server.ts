@@ -12,7 +12,14 @@ import type { EngineRecord } from "../record.ts";
 import type { ToolGrants } from "../turns/runner.ts";
 import type { StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { BotError } from "../bots/files.ts";
+import { sentence } from "../bots/record.ts";
+import type { DirectRequest } from "../bots/work.ts";
 import { askQuestion } from "./ask-question.ts";
+import { createFileStore, taskFileReader } from "./files.ts";
+import { messageBot } from "./message-bot.ts";
+import { sendFile } from "./send-file.ts";
+import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
 import { renameBot } from "./rename-bot.ts";
 import { startTask } from "./start-task.ts";
@@ -26,10 +33,21 @@ export const MAX_CALLS_IN_FLIGHT = 4;
 /** A tool's result is cut to this many characters. */
 export const MAX_TOOL_RESULT_CHARS = 64 * 1024;
 
-export const TOOLS: readonly Tool[] = [renameBot, askQuestion, startTask, readTask];
+export const TOOLS: readonly Tool[] = [
+  renameBot,
+  setBotPicture,
+  sendFile,
+  askQuestion,
+  startTask,
+  messageBot,
+  readTask,
+];
 
 export interface ToolEndpointOptions {
   record: EngineRecord;
+  botsRoot: string;
+  /** The engine's own folder: handed-over files are stored under `files` in it. */
+  home: string;
   clock?: { now(): number };
 }
 
@@ -38,6 +56,8 @@ export interface ToolEndpoint extends ToolGrants {
   listening(url: string | undefined): void;
   /** Answers one request to `/mcp` that passed the server's own checks. */
   handle(request: IncomingMessage, response: ServerResponse): void;
+  /** The reads of handed-over files, for the engine server: `task.file`. */
+  readers(): Record<string, DirectRequest>;
   /** Ends every token and every call. */
   close(): void;
   /** The last error a tool threw; the agent is told only that it failed. */
@@ -64,7 +84,13 @@ const digest = (token: string): Buffer => createHash("sha256").update(token).dig
 const BEARER = /^Bearer ([A-Za-z0-9_-]{16,256})$/;
 
 export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
-  const { record, clock = { now: Date.now } } = options;
+  const { record, botsRoot, clock = { now: Date.now } } = options;
+  const files = createFileStore(options.home);
+  const sweepFiles = (): void =>
+    files.sweep((hash) => {
+      const used = record.readers()["file.used"]?.({ hash });
+      return used === undefined || !("value" in used) || used.value === true;
+    });
   /** By the hex of the token's hash: the token itself is never kept. */
   const grants = new Map<string, Grant>();
   /** Tool calls waiting on a person's answer, by turn and request. */
@@ -87,8 +113,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     return grant !== undefined && timingSafeEqual(grant.hash, hash) ? grant : undefined;
   };
 
-  // A turn's end ends what waits on it; a question it asked stays open.
+  // A turn's end ends what waits on it; a question it asked stays open. A deleted task's or a
+  // purged bot's files go.
   const unsubscribe = record.subscribe((event) => {
+    if (event.kind === "task.deleted" || event.kind === "bot.purged") sweepFiles();
     if (event.kind !== "turn.ended" && event.kind !== "task.deleted") return;
     for (const waiter of [...waiters.values()]) {
       const ended =
@@ -99,10 +127,16 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     }
   });
 
+  // What a stopped engine left: files no task holds.
+  sweepFiles();
+
   const contextFor = (grant: Grant, signal: AbortSignal): ToolContext => ({
     botId: grant.botId,
     taskId: grant.taskId,
     record,
+    botsRoot,
+    files,
+    sweepFiles,
     signal,
     commit: (kind, payload) =>
       record.commit({
@@ -163,6 +197,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         } catch (error) {
           isError = true;
           if (error instanceof ToolRefusal) text = error.message;
+          else if (error instanceof BotError) text = sentence(error.message);
           else {
             lastError = error;
             text = "The tool failed.";
@@ -223,6 +258,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       waiter?.resolve(answer);
       return waiter !== undefined;
     },
+    readers: () => ({ "task.file": taskFileReader(record, files) }),
     listening(address) {
       url = address;
     },
