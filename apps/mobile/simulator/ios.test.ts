@@ -3924,7 +3924,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-688: on iPhone, Settings names each provider limit in the app's words, not the gateway's label", async () => {
+  it("F-235: on iPhone, Settings names each provider limit in the app's words, not the gateway's label", async () => {
     // The development gateway reports no limits (F-131): a relay of the check's own answers
     // usage.status with two providers and passes every other request to the gateway.
     const now = Date.now();
