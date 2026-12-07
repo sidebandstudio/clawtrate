@@ -85,6 +85,26 @@
           "repoPath": "packages/core/src/composer-menus.ts",
           "upstream": "apps/web/src/components/ThreadLinkPicker.tsx (tasks in the mention list, commit e82da03f)",
           "shipsIn": ["desktop", "mobile"]
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/simple/codex_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/simple/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/claude_transcript.ndjson (commit c1c461d0)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/tool_call_read_only_on_request/codex_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/turn_interrupt/codex_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
+          "shipsIn": []
         }
       ]
     },
