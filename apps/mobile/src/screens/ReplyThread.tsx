@@ -6,7 +6,7 @@ import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { CloseIcon } from "../components/icons.tsx";
-import { useReduceMotion } from "../components/motion.ts";
+import { sheetAnimation, useReduceMotion } from "../components/motion.ts";
 import { Button, RoundButton, Txt } from "../components/ui.tsx";
 import { shownSource } from "../markdown.ts";
 import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
@@ -187,7 +187,7 @@ export function ReplyThread({
       visible
       presentationStyle="pageSheet"
       allowSwipeDismissal
-      animationType={reduce ? "fade" : "slide"}
+      animationType={sheetAnimation(reduce)}
       onRequestClose={onClose}
     >
       <ScreenFrame

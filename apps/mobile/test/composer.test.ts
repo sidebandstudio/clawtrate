@@ -71,6 +71,7 @@ vi.mock("react-native", async () => {
       return createElement("TextInput", { ...props, ref });
     }),
     KeyboardAvoidingView: "KeyboardAvoidingView",
+    Keyboard: { addListener: () => ({ remove: () => {} }) },
     useWindowDimensions: () => native.window,
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {

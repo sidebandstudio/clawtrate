@@ -50,6 +50,7 @@ vi.mock("react-native", async () => {
     ScrollView: "ScrollView",
     Pressable: "Pressable",
     KeyboardAvoidingView: "KeyboardAvoidingView",
+    Keyboard: { addListener: () => ({ remove: () => {} }) },
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),

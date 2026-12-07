@@ -34,6 +34,11 @@ export function useReduceMotion(animate: boolean): boolean {
   return reduce ?? true;
 }
 
+/** How a sheet comes and goes: under Reduce Motion, or until iOS has said, a short fade; else a slide. */
+export function sheetAnimation(reduce: boolean): "fade" | "slide" {
+  return reduce ? "fade" : "slide";
+}
+
 /** Whether the app is in front. Asked only while `active`; until then, not. */
 export function useInFront(active: boolean): boolean {
   // What iOS last said while asked; null until it says, and again once no longer asked.

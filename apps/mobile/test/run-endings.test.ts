@@ -65,7 +65,7 @@ vi.mock("react-native", async () => {
   return {
     ...motion,
     View: "View",
-    Keyboard: { dismiss: () => {} },
+    Keyboard: { dismiss: () => {}, addListener: () => ({ remove: () => {} }) },
     StyleSheet: { absoluteFill: {} },
     PanResponder: { create: (panHandlers: object) => ({ panHandlers }) },
     Text: "Text",

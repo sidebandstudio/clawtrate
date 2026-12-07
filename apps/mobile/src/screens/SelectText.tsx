@@ -7,9 +7,10 @@
 import { taskLinkMarkdown, type Task } from "@clawtrate/core";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-native";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
+import { sheetAnimation, useReduceMotion } from "../components/motion.ts";
 import { CloseIcon } from "../components/icons.tsx";
 import { Button, lineHeight, RoundButton, Txt } from "../components/ui.tsx";
 import { MESSAGE_ACTION_WORDS as W, selectedText } from "../presentation/message-actions.ts";
@@ -39,24 +40,6 @@ export async function copyTaskLink(
   }
 }
 
-/** Whether Reduce Motion is on; null until iOS has said. */
-function useReduceMotion(): boolean | null {
-  const [reduce, setReduce] = useState<boolean | null>(null);
-  useEffect(() => {
-    let open = true;
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduce);
-    void AccessibilityInfo.isReduceMotionEnabled().then(
-      (value) => open && setReduce(value),
-      () => {},
-    );
-    return () => {
-      open = false;
-      subscription.remove();
-    };
-  }, []);
-  return reduce;
-}
-
 export function SelectText({
   result,
   whole,
@@ -74,7 +57,7 @@ export function SelectText({
   onClose: () => void;
 }) {
   const { c, scheme } = useTheme();
-  const reduce = useReduceMotion();
+  const reduce = useReduceMotion(true);
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const field = result && (
     <TextInput
@@ -98,7 +81,7 @@ export function SelectText({
   return (
     <Modal
       visible
-      animationType={reduce === false ? "slide" : "fade"}
+      animationType={sheetAnimation(reduce)}
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >

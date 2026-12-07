@@ -8,7 +8,6 @@ import {
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
-  KeyboardAvoidingView,
   Modal,
   Pressable,
   ScrollView,
@@ -34,6 +33,8 @@ import {
 import { Access } from "../components/Access.tsx";
 import { BotJobInput } from "../components/BotJobInput.tsx";
 import { useKeyboardHeight } from "../components/ComposerMenu.tsx";
+import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
+import { sheetAnimation, useReduceMotion } from "../components/motion.ts";
 import { Creature } from "../components/Creature.tsx";
 import {
   capturePicture,
@@ -102,6 +103,7 @@ function NewBot({
   onCreated: (botId: string, ask?: SetupAsk) => void;
 }) {
   const { c, scheme } = useTheme();
+  const reduce = useReduceMotion(true);
   const { fontScale, width, height } = useWindowDimensions();
   const wide = width > height;
   const keyboard = useKeyboardHeight(wide);
@@ -345,13 +347,18 @@ function NewBot({
         : foot.note;
   return (
     // Keep the React Native root in the window to receive system appearance changes.
-    <Modal presentationStyle="overFullScreen" visible animationType="slide" onRequestClose={close}>
+    <Modal
+      presentationStyle="overFullScreen"
+      visible
+      animationType={sheetAnimation(reduce)}
+      onRequestClose={close}
+    >
       <ScreenFrame
         testID="new-bot"
         accessibilityViewIsModal
         style={{ flex: 1, backgroundColor: c.bg }}
       >
-        <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <KeyboardPadding style={{ flex: 1 }}>
           <ClockRow style={{ flexDirection: "row", gap: 12, alignItems: "center", padding: 16 }}>
             {onAccount && !foot.busy && canGoBack && (
               <RoundButton label="Back" testID="new-bot-back" onPress={() => changeStep("look")}>
@@ -589,7 +596,7 @@ function NewBot({
               </>
             )}
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardPadding>
       </ScreenFrame>
     </Modal>
   );

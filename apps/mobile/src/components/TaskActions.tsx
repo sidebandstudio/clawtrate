@@ -85,7 +85,7 @@ import {
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { useReduceMotion } from "./motion.ts";
+import { sheetAnimation, useReduceMotion } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Button, Name, Txt } from "./ui.tsx";
 
@@ -831,7 +831,7 @@ function RenameSheet({
   return (
     <Modal
       visible
-      animationType={reduce ? "none" : "slide"}
+      animationType={sheetAnimation(reduce)}
       presentationStyle="pageSheet"
       onRequestClose={onCancel}
     >

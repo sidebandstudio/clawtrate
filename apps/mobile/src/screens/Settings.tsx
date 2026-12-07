@@ -66,7 +66,7 @@ import { useRuntime } from "../runtime.ts";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
-import { useReduceMotion } from "../components/motion.ts";
+import { sheetAnimation, useReduceMotion } from "../components/motion.ts";
 import { FONTS, S, stacked, type BubblePreference, useTheme } from "../theme/index.ts";
 
 const LICENSES_TITLE = "Licenses";
@@ -837,7 +837,7 @@ export function Settings({
   return (
     <Modal
       visible={visible}
-      animationType={reduceMotion ? "none" : "slide"}
+      animationType={sheetAnimation(reduceMotion)}
       presentationStyle="pageSheet"
       allowSwipeDismissal
       onRequestClose={close}
