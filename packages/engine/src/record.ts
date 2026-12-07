@@ -1,0 +1,216 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { DECIDERS } from "./commands.ts";
+import { enqueueEffect } from "./effects.ts";
+import * as log from "./log.ts";
+import { openDatabase, transaction } from "./schema.ts";
+import { PROJECTORS, stateView } from "./state.ts";
+import type {
+  Command,
+  CommitResult,
+  Decider,
+  FollowCursor,
+  FollowResult,
+  NewEvent,
+  Projector,
+  Receipt,
+  Snapshot,
+  StoredEvent,
+} from "./types.ts";
+import { createWorker, type Worker, type WorkerOptions } from "./worker.ts";
+
+export interface RecordOptions {
+  /** Added to the built-in deciders, by command kind. */
+  deciders?: Record<string, Decider>;
+  /** Added to the built-in projectors, by event kind. */
+  projectors?: Record<string, Projector>;
+  /** Makes event, effect and decider ids. */
+  newId?: () => string;
+}
+
+export type EventListener = (event: StoredEvent) => void;
+
+/** Opens the record at `path`, creating it when it is not there. */
+export function openRecord(path: string, options: RecordOptions = {}): EngineRecord {
+  return new EngineRecord(openDatabase(path), options);
+}
+
+const toReceipt = (row: Record<string, unknown>): Receipt => ({
+  commandId: String(row.command_id),
+  kind: String(row.kind),
+  acceptedAt: Number(row.accepted_at),
+  resultSequence: Number(row.result_sequence),
+  status: row.status === "refused" ? "refused" : "accepted",
+  error: row.error === null ? null : String(row.error),
+});
+
+export class EngineRecord {
+  readonly #db: DatabaseSync;
+  readonly #deciders: Record<string, Decider>;
+  readonly #projectors: Record<string, Projector>;
+  readonly #newId: () => string;
+  readonly #listeners = new Set<EventListener>();
+  readonly #wakers = new Set<() => void>();
+  readonly #outbox: StoredEvent[] = [];
+  #delivering = false;
+  #worker: Worker | undefined;
+
+  constructor(db: DatabaseSync, options: RecordOptions) {
+    this.#db = db;
+    this.#deciders = { ...DECIDERS, ...options.deciders };
+    this.#projectors = { ...PROJECTORS, ...options.projectors };
+    this.#newId = options.newId ?? randomUUID;
+  }
+
+  /**
+   * Decides the command and, in one transaction, writes its receipt, its events, the state rows
+   * they change and its effects. A command id already decided writes nothing and returns the
+   * earlier result. Subscribers hear the events after the commit.
+   */
+  commit(command: Command): CommitResult {
+    return this.#commit(command, () => {});
+  }
+
+  eventsAfter(sequence: number, options: { taskId?: string } = {}): StoredEvent[] {
+    return log.eventsAfter(this.#db, sequence, options);
+  }
+
+  snapshot(taskId: string): Snapshot {
+    return transaction(this.#db, () => log.snapshot(this.#db, taskId), "DEFERRED");
+  }
+
+  follow(cursor: FollowCursor): FollowResult {
+    return transaction(this.#db, () => log.follow(this.#db, cursor), "DEFERRED");
+  }
+
+  /** Calls `listener` with each committed event, in sequence order, one at a time. */
+  subscribe(listener: EventListener): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  /** Deletes events older than a day that every state row reflects; receipts stay. */
+  prune(now: number): number {
+    return transaction(this.#db, () => log.prune(this.#db, now));
+  }
+
+  /** Starts the one worker that runs this record's effects. */
+  startWorker(options: WorkerOptions): Worker {
+    if (this.#worker !== undefined) throw new Error("This record already has a worker.");
+    this.#worker = createWorker(
+      {
+        db: this.#db,
+        commitInside: (command, alsoInside) => this.#commit(command, alsoInside),
+        onQueued: (wake) => {
+          this.#wakers.add(wake);
+          return () => this.#wakers.delete(wake);
+        },
+      },
+      options,
+    );
+    return this.#worker;
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+
+  #commit(command: Command, alsoInside: () => void): CommitResult {
+    const { result, queued } = transaction(this.#db, () => {
+      const written = this.#write(command);
+      alsoInside();
+      return written;
+    });
+    if (result.committed) this.#announce(result.events);
+    if (queued) for (const wake of [...this.#wakers]) wake();
+    return result;
+  }
+
+  #write(command: Command): { result: CommitResult; queued: boolean } {
+    const db = this.#db;
+    const reserved = db
+      .prepare(
+        `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status)
+         VALUES (?, ?, ?, 0, 'accepted') ON CONFLICT (command_id) DO NOTHING`,
+      )
+      .run(command.id, command.kind, command.at);
+    if (reserved.changes === 0) {
+      const receipt = this.#receipt(command.id);
+      const events = log.eventsOfCommand(db, command.id);
+      return { result: { committed: false, receipt, events }, queued: false };
+    }
+    const decide = this.#deciders[command.kind];
+    if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
+    const decision = decide(stateView(db), command, this.#newId);
+    const settle = db.prepare(
+      "UPDATE receipts SET status = ?, error = ?, result_sequence = ? WHERE command_id = ?",
+    );
+    if ("refused" in decision) {
+      settle.run("refused", decision.refused, log.headSequence(db), command.id);
+      return {
+        result: { committed: true, receipt: this.#receipt(command.id), events: [] },
+        queued: false,
+      };
+    }
+    const events = decision.events.map((event) => this.#append(command, event));
+    for (const effect of decision.effects) {
+      enqueueEffect(db, this.#newId(), command.id, effect, command.at);
+    }
+    settle.run("accepted", null, log.headSequence(db), command.id);
+    return {
+      result: { committed: true, receipt: this.#receipt(command.id), events },
+      queued: decision.effects.length > 0,
+    };
+  }
+
+  #append(command: Command, event: NewEvent): StoredEvent {
+    const project = this.#projectors[event.kind];
+    if (project === undefined) throw new Error(`No projector for ${event.kind}`);
+    const row = this.#db
+      .prepare(
+        `INSERT INTO events (event_id, command_id, task_id, kind, occurred_at, payload_json)
+         VALUES (?, ?, ?, ?, ?, ?) RETURNING *`,
+      )
+      .get(
+        this.#newId(),
+        command.id,
+        event.taskId ?? null,
+        event.kind,
+        command.at,
+        JSON.stringify(event.payload),
+      );
+    if (row === undefined) throw new Error("The event was not stored.");
+    const stored = log.toEvent(row);
+    project(this.#db, stored);
+    return stored;
+  }
+
+  #receipt(commandId: string): Receipt {
+    const row = this.#db.prepare("SELECT * FROM receipts WHERE command_id = ?").get(commandId);
+    if (row === undefined) throw new Error(`No receipt for ${commandId}`);
+    return toReceipt(row);
+  }
+
+  /** Delivers in sequence order, one at a time, even when a listener commits in turn. */
+  #announce(events: StoredEvent[]): void {
+    this.#outbox.push(...events);
+    if (this.#delivering) return;
+    this.#delivering = true;
+    try {
+      for (let event = this.#outbox.shift(); event; event = this.#outbox.shift()) {
+        for (const listener of [...this.#listeners]) {
+          try {
+            listener(event);
+          } catch (error) {
+            // The commit stands; a listener's failure is reported, not returned as the commit's.
+            queueMicrotask(() => {
+              throw error;
+            });
+          }
+        }
+      }
+    } finally {
+      this.#delivering = false;
+    }
+  }
+}
