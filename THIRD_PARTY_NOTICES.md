@@ -8,19 +8,21 @@ Code and assets brought into this repository from other projects, and the notice
 
 Source: https://github.com/openclaw/openclaw, versions 2026.10.6 and 2026.11.13. Licence: MIT.
 
-| File in this repository                                            | Ported from                                                                                                                       |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/core/src/desktop.ts`                                     | `src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6)`                                                                        |
-| `packages/core/src/computer-node.ts`                               | `src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6)`          |
-| `apps/desktop/packaging/mac/computer.swift`                        | `ScreenSnapshotService.swift, MacDesktopAvailabilityPlatform.swift, ComputerScreenActionExecutor.swift (v2026.10.6)`              |
-| `packages/core/test/task-actions.test.ts`                          | `dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)`                                                     |
-| `apps/desktop/test/fixtures/install-cli-6ea542f/install_node.sh`   | `scripts/install-cli.sh (install_node, v2026.11.13)`                                                                              |
-| `apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh` | `scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)`                                                                            |
-| `packages/import/src/agent-id.ts`                                  | `packages/normalization-core/src/agent-id.ts (normalizeAgentId, commit 82cdef4)`                                                  |
-| `packages/import/src/transcript-tree.ts`                           | `src/config/sessions/transcript-tree.ts (active branch selection, commit 82cdef4)`                                                |
-| `packages/import/src/schedules.ts`                                 | `src/cron/schedule-identity.ts, src/cron/stagger.ts, src/cron/store/paths.ts (schedule kinds and the live store, commit 82cdef4)` |
-| `packages/import/src/identity.ts`                                  | `src/agents/identity-file.ts (IDENTITY.md line parsing, commit 82cdef4)`                                                          |
-| `packages/import/test/openclaw-tables.ts`                          | `src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)`                    |
+| File in this repository                                            | Ported from                                                                                                                                    |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core/src/desktop.ts`                                     | `src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6)`                                                                                     |
+| `packages/core/src/computer-node.ts`                               | `src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6)`                       |
+| `apps/desktop/packaging/mac/computer.swift`                        | `ScreenSnapshotService.swift, MacDesktopAvailabilityPlatform.swift, ComputerScreenActionExecutor.swift (v2026.10.6)`                           |
+| `packages/core/test/task-actions.test.ts`                          | `dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)`                                                                  |
+| `apps/desktop/test/fixtures/install-cli-6ea542f/install_node.sh`   | `scripts/install-cli.sh (install_node, v2026.11.13)`                                                                                           |
+| `apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh` | `scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)`                                                                                         |
+| `packages/import/src/agent-id.ts`                                  | `packages/normalization-core/src/agent-id.ts (normalizeAgentId, commit 82cdef4)`                                                               |
+| `packages/import/src/transcript-tree.ts`                           | `src/config/sessions/transcript-tree.ts (active branch selection, commit 82cdef4)`                                                             |
+| `packages/import/src/schedules.ts`                                 | `src/cron/schedule-identity.ts, src/cron/stagger.ts, src/cron/store/paths.ts (schedule kinds and the live store, commit 82cdef4)`              |
+| `packages/import/src/identity.ts`                                  | `src/agents/identity-file.ts (IDENTITY.md line parsing, commit 82cdef4)`                                                                       |
+| `packages/import/src/cold-archive.ts`                              | `src/config/sessions/session-cold-storage-codec.ts, session-cold-storage-chunks.ts, paths.ts (cold archive layout and checks, commit 82cdef4)` |
+| `packages/import/src/file-chats.ts`                                | `src/config/sessions/paths.ts, legacy-store-inspection.ts, transcript-file-names.ts (older chat files, commit 82cdef4)`                        |
+| `packages/import/test/openclaw-tables.ts`                          | `src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)`                                 |
 
 ```text
 MIT License
