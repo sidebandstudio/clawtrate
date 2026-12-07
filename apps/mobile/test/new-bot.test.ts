@@ -747,6 +747,9 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
   expect(load).toHaveBeenCalledOnce();
   expect(find("bot-job-value")[0]!.props.children).toBe(JOB);
   expect(find("bot-job-change")).toHaveLength(0);
+  expect(find("bot-job-access")[0]?.props.accessibilityLabel).toBe(
+    "Admin access needed. Creating a bot changes the gateway's settings.",
+  );
   await press("bot-job-access-ask");
   expect(send).toHaveBeenCalledWith({ type: "requestAccess", tier: "admin" });
 

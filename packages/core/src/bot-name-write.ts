@@ -140,10 +140,21 @@ export function settingsEntry(answer: unknown, botId: string) {
   const text = (value: unknown) => (typeof value === "string" ? value : null);
   return {
     hash,
-    key: key ?? null,
+    // An entry that isn't a map (a list, a string such as "inherit") is no entry: a merge patch
+    // under it would replace the whole value, so neither the rename nor the picture writes there.
+    key: entry === null ? null : key!,
     name: text(entry?.name),
     identityName: text(asRecord(entry?.identity)?.name),
+    avatar: text(asRecord(entry?.identity)?.avatar),
   };
+}
+
+/**
+ * A `config.patch` of one bot's existing entry, `agents.entries.<key>`, holding only `fields`:
+ * the rename's and the picture's settings write, each sent with the `baseHash` of its read.
+ */
+export function entryPatch(key: string, fields: Record<string, unknown>): string {
+  return JSON.stringify({ agents: { entries: { [key]: fields } } });
 }
 
 /** IDENTITY.md as `agents.files.get` answered it, its text checked against the gateway's hash. */
@@ -273,9 +284,7 @@ export async function writeName(
   if (!ctx.mayWrite()) return unsent("stopped");
   try {
     await ctx.request("config.patch", {
-      raw: JSON.stringify({
-        agents: { entries: { [settings.key]: { name, identity: { name } } } },
-      }),
+      raw: entryPatch(settings.key, { name, identity: { name } }),
       baseHash: settings.hash,
     });
   } catch (error) {

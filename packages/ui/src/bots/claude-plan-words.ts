@@ -91,11 +91,13 @@ export const CLAUDE_PLAN_WORDS = {
   setUpUnfinished: "Claude Code didn't finish installing.",
   setUpRetryHint: "Try again, or install it from Claude Code's setup page, then press Check again.",
   setUpNoRetryHint: "Install it from Claude Code's setup page, then press Check again.",
+  /** Behind the "i" of a download that failed, since the card's grey line holds one sentence (rule 20). */
+  setUpNetworkCheck: "Check this Mac's internet connection.",
   tryAgain: "Try again",
   /** The cause, in plain words, when the end the app saw gave one (provisional, rule 10). */
   setUpCause: (cause: ClaudeCodeSetUpCause): string =>
     cause.kind === "network"
-      ? "The installer couldn't be downloaded. Check this Mac's internet connection."
+      ? "The installer couldn't be downloaded."
       : cause.kind === "room"
         ? "This Mac doesn't have enough free space for the install."
         : "This Mac didn't allow the installer to start.",

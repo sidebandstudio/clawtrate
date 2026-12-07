@@ -578,21 +578,22 @@ describe("F-674: a question after the gateway's wait", () => {
     expect(gateway.calls("chat.send")).toEqual([]);
   });
 
-  it("F-674: a default card names the option and still takes a typed answer", async () => {
+  it("F-674: a timed-out question states the default before the choices and takes no answer", async () => {
     const { client, gateway } = await expired("default");
     const drawn = await draw(client);
     const line = one(drawn, "late-question-line");
-    expect(textOf(line)).toBe('No answer in an hour. Otto said it would go with "A week".');
+    expect(textOf(line)).toBe("No answer in time. Otto went with A week.");
     expect(colourOf(line)).toBe(LIGHT["text-muted"]);
-    await act(async () => one(drawn, "question-own").props.onChangeText("Three days"));
-    await press(one(drawn, "question-send-own"));
-    await settle(() => gateway.calls("chat.send").length === 1);
-    expect(gateway.calls("chat.send")).toEqual([
-      expect.objectContaining({
-        message: 'About your question "How long should I keep the old cache?": Three days',
-        idempotencyKey: lateAnswerId(sessionId, RUN, callId),
-      }),
-    ]);
+    const ids = one(drawn, "late-question-card")
+      .findAll((node) => typeof node.type === "string")
+      .map((node) => node.props.testID);
+    expect(ids.indexOf("late-question-line")).toBeLessThan(ids.indexOf("question-option-A"));
+    expect(option(drawn, "A").props.disabled).toBe(true);
+    expect(option(drawn, "B").props.disabled).toBe(true);
+    expect(all(drawn, "question-own")).toHaveLength(0);
+    expect(all(drawn, "question-dismiss")).toHaveLength(0);
+    await press(option(drawn, "A"));
+    expect(gateway.calls("chat.send")).toEqual([]);
   });
 
   it("F-674: an unmarked late question says the bot was free to carry on", async () => {
