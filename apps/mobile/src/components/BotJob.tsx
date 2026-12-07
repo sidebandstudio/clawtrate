@@ -191,7 +191,12 @@ export function BotJob({
         <Txt color="text-muted">Loading…</Txt>
       )}
       {scope !== null && !connection.canAdmin && (
-        <Access connection={connection} testID="bot-job-access" need="admin" />
+        <Access
+          connection={connection}
+          testID="bot-job-access"
+          need="admin"
+          adminSummary="Creating a bot changes the gateway's settings."
+        />
       )}
     </View>
   );

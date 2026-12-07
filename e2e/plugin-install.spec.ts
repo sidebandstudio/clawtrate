@@ -19,7 +19,11 @@ import {
   PLUGINS_DIR,
   readRecord,
 } from "../apps/desktop/packaging/carried-plugins.ts";
-import { PluginInstaller, type PluginRecord } from "../packages/core/src/plugin-install.ts";
+import {
+  PluginInstaller,
+  STAGE_MS,
+  type PluginRecord,
+} from "../packages/core/src/plugin-install.ts";
 import { openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
 import { operatorContext, recordMap } from "../tools/dev-gateway/src/install-plugin.ts";
 import type { OperatorSession } from "../tools/dev-gateway/src/operator.ts";
@@ -67,18 +71,21 @@ function engine(before?: (method: string, params: Record<string, unknown>) => Pr
   );
   return new PluginInstaller({
     ...ctx,
-    request: async (method, params) => {
+    request: async (method, params, options) => {
       await before?.(method, (params ?? {}) as Record<string, unknown>);
-      return ctx.request(method, params);
+      return ctx.request(method, params, options);
     },
   });
 }
 
-/** Waits out the gateway's "already running" after a change, for the owner's own writes. */
+/**
+ * Waits out the gateway's "already running" after a change, for the owner's own writes. A stage is
+ * waited for as long as the engine waits for its own.
+ */
 async function ownerCall(method: string, params: unknown): Promise<Record<string, unknown>> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await owner.request(method, params, 120_000);
+      return await owner.request(method, params, method === "plugins.install" ? STAGE_MS : 120_000);
     } catch (error) {
       if (!/already running/.test(String(error)) || attempt >= 10) throw error;
       await new Promise((done) => setTimeout(done, 1000));
@@ -183,8 +190,10 @@ test.afterAll(async () => {
   }
 });
 
+// A row whose engine stages waits as long as the engine does for it, so that the check reports the
+// engine's outcome rather than its own limit.
 test("row 1: installs the app's tarball, off until the enable, with the source digest the record names", async () => {
-  test.setTimeout(240_000);
+  test.setTimeout(240_000 + STAGE_MS);
   expect(device.serverVersion, "a version the pin has a digest for").toBeTruthy();
   expect(pin.sourceDigests[device.serverVersion!], "carried-plugins.json's digest").toMatch(
     /^[0-9a-f]{64}$/,
@@ -232,7 +241,7 @@ test("row 3: taken off it stays installed and off; nothing installs it again; Tu
 });
 
 test("row 2: after an uninstall elsewhere, Add again installs it", async () => {
-  test.setTimeout(240_000);
+  test.setTimeout(240_000 + STAGE_MS);
   // Another tool uninstalls it: the gateway leaves the entry OFF.
   await ownerCall("plugins.uninstall", { pluginId: ID });
   expect(await state()).toMatchObject({ entry: { enabled: false }, listed: null });
@@ -241,7 +250,8 @@ test("row 2: after an uninstall elsewhere, Add again installs it", async () => {
 });
 
 test("row 4: an update the person asks for, from an older shipped release", async () => {
-  test.setTimeout(300_000);
+  // The owner's stage of the older release, then the engine's of the newer.
+  test.setTimeout(300_000 + 2 * STAGE_MS);
   // The older release, enabled with its grant, as an earlier Clawtrate left it.
   await ownerCall("plugins.setEnabled", {
     pluginId: ID,

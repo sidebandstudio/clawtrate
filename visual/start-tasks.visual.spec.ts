@@ -6,19 +6,21 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } fro
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 const PANE = `scene=main&${OTTO_DISK}&panel=open&tab=settings`;
-const LINE = "Otto can't start tasks. The gateway says: Not included in tools.allow.";
+/** The card's one row: its name, the gateway's reason as its grey line, and its state. */
+const REASON = "The gateway says: Not included in tools.allow.";
+const ROW = `Tasks${REASON}Can't start`;
 
 test.describe("whether a bot can start tasks", () => {
   test.use(contextFor(WIDE, "light"));
 
-  test("F-566: one line, with the gateway's reason, under its own heading, only when it can't", async ({
+  test("F-566: a card of one row, Tasks, with the gateway's reason and its state, only when it can't", async ({
     page,
   }) => {
     await openFixture(page, `${PANE}&starttasks=no`, "light");
     const tab = page.getByTestId("bot-settings");
-    await expect(tab.getByTestId("start-tasks")).toHaveText(LINE);
-    // A screen reader reaches it under its own heading, as text, with nothing to press.
-    await expect(tab.getByRole("heading", { name: "Tasks", level: 3 })).toBeVisible();
+    await expect(tab.getByTestId("start-tasks")).toHaveText(ROW);
+    // The row carries the card's name, so there is no label above it (rule 14); nothing to press.
+    await expect(tab.getByRole("heading", { name: "Tasks", level: 3 })).toHaveCount(0);
     await expect(tab.getByTestId("start-tasks").getByRole("button")).toHaveCount(0);
     await expect(tab.getByRole("switch", { name: /task/i })).toHaveCount(0);
     // Nothing was sent to the gateway for it. The page's own reads (the bot's voice, its job) aren't.
@@ -35,7 +37,7 @@ test.describe("whether a bot can start tasks", () => {
   test("F-566: without a reason from the gateway, none is made up", async ({ page }) => {
     await openFixture(page, `${PANE}&starttasks=noreason`, "light");
     await expect(page.getByTestId("start-tasks")).toHaveText(
-      "Otto can't start tasks: the gateway doesn't give it the tool for that.",
+      "TasksThe gateway doesn't give it the tool for that.Can't start",
     );
   });
 
@@ -48,7 +50,7 @@ test.describe("whether a bot can start tasks", () => {
     }
   });
 
-  test("F-566: the line is reached by keyboard order, after Memory", async ({ page }) => {
+  test("F-566: the row is reached by keyboard order, after Memory", async ({ page }) => {
     await openFixture(page, `${PANE}&starttasks=no`, "light");
     const tab = page.getByTestId("bot-settings");
     const order = await tab.evaluate((root) => {
@@ -68,11 +70,11 @@ for (const size of [WIDE, PHONE]) {
   for (const theme of THEMES) {
     test.describe(`${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
-      test("F-566: the can't-start-tasks line", async ({ page }) => {
+      test("F-566: the can't-start-tasks row", async ({ page }) => {
         await openFixture(page, `${PANE}&starttasks=no`, theme);
         const line = page.getByTestId("start-tasks");
         await line.scrollIntoViewIfNeeded();
-        await expect(line).toHaveText(LINE);
+        await expect(line).toHaveText(ROW);
         await settle(page);
         await expect(page).toHaveScreenshot(`start-tasks-${theme}-${size.name}.png`);
       });

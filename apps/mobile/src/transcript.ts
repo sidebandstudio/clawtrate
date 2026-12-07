@@ -59,7 +59,12 @@ import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
-import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
+import {
+  echoesRunError,
+  replyCutOff,
+  statusLineFor,
+  type AvatarState,
+} from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
 import {
@@ -680,7 +685,7 @@ export function chatRows(
   // (`heldByEngine`). The row keeps its id as the run ends, so it stays where it was.
   for (const run of transcript.runs) {
     if (run !== active && !replyAwaited(run, transcript.items)) continue;
-    if (run.text.trim() === "") continue;
+    if (run.text.trim() === "" || echoesRunError(run.text, run)) continue;
     const streaming =
       run === active && !run.textComplete && link.connected && link.current !== false;
     if (

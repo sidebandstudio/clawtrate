@@ -65,7 +65,7 @@
     - group: 2 actions · 1 unknown
     - status
   - status:
-    - paragraph: OpenAI reports 92% of a weekly limit used, as of 5:38 PM. It doesn't say which of your OpenAI accounts.
+    - paragraph: OpenAI reports 92% of its weekly limit used, as of 5:38 PM. It doesn't say which of your OpenAI accounts.
     - button "Close"
   - status:
     - paragraph: "Otto has reached its weekly warning budget. Runs continue when this warning appears: nothing stops Otto, here or in other apps, channels or routines."

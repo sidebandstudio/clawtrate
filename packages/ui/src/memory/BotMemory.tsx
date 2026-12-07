@@ -21,8 +21,8 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 export function MemoryRow({ onOpen }: { onOpen: () => void }) {
   return (
     <>
-      <h3 className="b-tabgroup">Memory</h3>
-      <dl className="facts">
+      {/* One row that carries the card's name: no label above it (rule 14). */}
+      <dl className="facts b-solo">
         <div>
           <button type="button" className="b-open" data-bs="memory" onClick={onOpen}>
             <span>Memory</span>
