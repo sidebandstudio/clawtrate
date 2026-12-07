@@ -99,7 +99,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       case "welcome": {
         ready = true;
         attempt = 0;
-        connection({ ...welcomed(store.get().connection, frame, clock.now()) });
+        update((state) => ({
+          ...state,
+          connection: welcomed(state.connection, frame, clock.now()),
+        }));
         send({ t: "follow", stream: "shell" });
         for (const taskId of follows.keys()) send(followFrame(taskId));
         return requests.resend(send);
@@ -197,7 +200,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (token) credential = token;
       const target = store.get().connection.target + 1;
       const fresh = url !== store.get().connection.gatewayUrl;
-      if (fresh) records.clear();
+      if (fresh) {
+        records.clear();
+        bots = [];
+      }
       address = url;
       attempt = 0;
       update((state) => ({
@@ -228,6 +234,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       close();
       address = null;
       records.clear();
+      bots = [];
       const { target } = store.get().connection;
       update(() => ({
         ...initialState,
