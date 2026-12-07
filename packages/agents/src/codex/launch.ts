@@ -23,9 +23,13 @@ export interface LaunchHost {
 
 const THIS_HOST: LaunchHost = { platform: process.platform, exists: existsSync };
 
+/** The variable Codex reads its home folder from: its settings, sign-in and conversations. */
+export const CODEX_HOME_VARIABLE = "CODEX_HOME";
+
 /**
  * `codex app-server` from the person's PATH (or `codexPath`), in the session's folder, with the
- * session's environment. Codex's home is never set: it runs on the person's own settings.
+ * session's environment. Codex's home is set only when the session names one; otherwise it runs
+ * on the person's own settings.
  */
 export function codexLaunch(
   input: OpenSessionInput,
@@ -34,6 +38,7 @@ export function codexLaunch(
 ): CodexLaunch {
   const args = ["app-server"];
   const env: Record<string, string> = { ...input.env };
+  if (input.home !== undefined) env[CODEX_HOME_VARIABLE] = input.home;
   if (input.toolServer) {
     // `-c` values are TOML; a JSON string is a valid TOML string.
     args.push(

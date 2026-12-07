@@ -33,6 +33,7 @@ export const RECORDINGS = [
   "resume_missing_stderr/claude_transcript.ndjson",
   "tool_server/claude_transcript.ndjson",
   "secret_echo/claude_transcript.ndjson",
+  "rate_limits/claude_transcript.ndjson",
 ];
 
 export function readRecording(name: string): string {

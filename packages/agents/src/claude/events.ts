@@ -7,7 +7,13 @@ import type {
   SDKRateLimitInfo,
   SDKResultMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentEvent, TurnFailure, WorkItemEvent, WorkItemKind } from "../adapter.ts";
+import type {
+  AgentEvent,
+  LimitWindow,
+  TurnFailure,
+  WorkItemEvent,
+  WorkItemKind,
+} from "../adapter.ts";
 import type { Secrets } from "../codex/scrub.ts";
 
 /** The tool whose call is a question to the person; it is shown as a request, not a work item. */
@@ -141,6 +147,20 @@ function resultText(content: unknown): string {
     .map((part: unknown) => (typeof part === "object" && part ? Reflect.get(part, "text") : null))
     .filter((text): text is string => typeof text === "string")
     .join("\n");
+}
+
+/**
+ * The window a rate limit event tells of, with what it gave: none when it names no window. Claude
+ * Code gives the share used from 0 to 1.
+ */
+export function limitWindow(info: SDKRateLimitInfo): LimitWindow | undefined {
+  const { rateLimitType: id, utilization, resetsAt } = info;
+  if (id === undefined) return undefined;
+  return {
+    id,
+    ...(utilization === undefined ? {} : { usedPercent: Math.round(utilization * 10_000) / 100 }),
+    ...(resetsAt === undefined ? {} : { resetsAt: new Date(resetsAt * 1000).toISOString() }),
+  };
 }
 
 /** Why a turn's result failed it. */

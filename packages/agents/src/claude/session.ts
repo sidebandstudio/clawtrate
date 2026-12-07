@@ -13,6 +13,7 @@ import type {
 import type {
   AgentEvent,
   AgentSession,
+  LimitWindow,
   OpenSessionInput,
   RequestAnswer,
   SessionEvent,
@@ -22,7 +23,7 @@ import type {
 import { Secrets } from "../codex/scrub.ts";
 import { OpenWork } from "../settle.ts";
 import { Asks } from "./asks.ts";
-import { failureOf, stampOf, Translator } from "./events.ts";
+import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
 import { queryOptions, TOOL_SERVER_NAME, type QueryLike, type RunQuery } from "./launch.ts";
 import { AsyncQueue } from "./queue.ts";
 
@@ -67,6 +68,8 @@ export class ClaudeSession implements AgentSession {
   #prompts = new AsyncQueue<SDKUserMessage>();
   #translator: Translator;
   #limit: SDKRateLimitInfo | undefined;
+  /** Each window Claude Code has told of, by its id, as last told. */
+  readonly #windows = new Map<string, LimitWindow>();
   #turn: Turn | null = null;
   /** Uuids of messages sent by turns that have ended: what answers them is dropped. */
   readonly #endedUuids = new Set<string>();
@@ -207,12 +210,23 @@ export class ClaudeSession implements AgentSession {
     }
     if (message.type === "rate_limit_event") {
       this.#limit = message.rate_limit_info;
+      this.#learnLimits(message.rate_limit_info);
       return;
     }
     if (message.type === "result") return this.#result(message, stamp);
     if (turn && this.#answering !== "ended") {
       for (const event of this.#translator.events(message, turn.id)) this.#emit(event);
     }
+  }
+
+  /** Reports the windows when one is new or a value in it changed. */
+  #learnLimits(info: SDKRateLimitInfo) {
+    const window = limitWindow(info);
+    if (window === undefined) return;
+    const known = this.#windows.get(window.id);
+    if (known !== undefined && JSON.stringify(known) === JSON.stringify(window)) return;
+    this.#windows.set(window.id, window);
+    this.#emit({ type: "limits", limits: { windows: [...this.#windows.values()] } });
   }
 
   /** The turn a stamp's uuids belong to; a stamp naming none of the running turn's is not its. */

@@ -252,6 +252,38 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(of(watched.events, "message")).toEqual([]);
   });
 
+  it("reports each limit window it is told of, once a value in it changes", async () => {
+    // Hand-made with made-up values: the recorded events name no window.
+    const played = play("rate_limits/claude_transcript.ndjson");
+    const watched = await open(played, { home: "/tmp/claude-adapter-test-home" });
+    await watched.session.startTurn({ turnId: "t1", text: "Say hi.", files: [] });
+    await watched.closed();
+    played.player.finish();
+    const fiveHour = {
+      id: "five_hour",
+      usedPercent: 82,
+      resetsAt: new Date(1790310000 * 1000).toISOString(),
+    };
+    const weekly = {
+      id: "seven_day",
+      usedPercent: 40,
+      resetsAt: new Date(1790900000 * 1000).toISOString(),
+    };
+    expect(of(watched.events, "limits")).toEqual([
+      { type: "limits", limits: { windows: [fiveHour] } },
+      { type: "limits", limits: { windows: [fiveHour, weekly] } },
+    ]);
+  });
+
+  it("reports no limits from an event that names no window", async () => {
+    const played = play("simple/claude_transcript.ndjson");
+    const watched = await open(played);
+    await watched.session.startTurn({ turnId: "t1", text: prompts(played.recording)[0]!, files: [] });
+    await watched.closed();
+    played.player.finish();
+    expect(of(watched.events, "limits")).toEqual([]);
+  });
+
   it("ends a turn Claude Code could not sign in for as not signed in, and the next runs", async () => {
     const played = play("claude_result_is_error/claude_transcript.ndjson");
     const [first, second] = prompts(played.recording);

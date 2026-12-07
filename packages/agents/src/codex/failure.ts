@@ -1,6 +1,6 @@
 // How a failed Codex turn is told: a usage limit with its reset time, not being signed in, or the rest.
 
-import type { TurnFailure } from "../adapter.ts";
+import type { AgentLimits, LimitWindow, TurnFailure } from "../adapter.ts";
 import type { CodexErrorInfo } from "./protocol/v2/CodexErrorInfo.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import type { TurnError } from "./protocol/v2/TurnError.ts";
@@ -28,6 +28,22 @@ export function mergeLimits(
   if (!known) return update;
   const kept = Object.entries(update).filter(([, value]) => value !== null);
   return { ...known, ...Object.fromEntries(kept) };
+}
+
+/** Codex's limits as the session reports them: its two windows and its plan, as it gave them. */
+export function codexLimits(limits: RateLimitSnapshot): AgentLimits {
+  const windows: LimitWindow[] = [];
+  for (const id of ["primary", "secondary"] as const) {
+    const window = limits[id];
+    if (window == null) continue;
+    windows.push({
+      id,
+      usedPercent: window.usedPercent,
+      ...(window.resetsAt == null ? {} : { resetsAt: new Date(window.resetsAt * 1000).toISOString() }),
+      ...(window.windowDurationMins == null ? {} : { windowMinutes: window.windowDurationMins }),
+    });
+  }
+  return { windows, ...(limits.planType == null ? {} : { plan: limits.planType }) };
 }
 
 /** When every exhausted window resets, the latest of them; unknown if one gives no time. */

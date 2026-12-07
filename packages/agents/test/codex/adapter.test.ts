@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CodexAdapter, type AgentEvent, type RequestEvent } from "../../src/index.ts";
-import { TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
+import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
 import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
 
 const turn = (text: string) => ({ turnId: "turn-1", text, files: [] });
@@ -202,6 +202,49 @@ describe("the Codex adapter", () => {
     expect(openAtTurnEnd(play.events.list)).toEqual([]);
     await play.events.until(closed);
     play.player.finish();
+  });
+
+  it("reports the limits Codex sends, and nothing again while they stay the same", async () => {
+    // Hand-made: the update comes during the turn that then fails on the limit.
+    const play = playCodex("usage_limit");
+    const session = await play.open();
+    await session.startTurn(turn("Summarise the notes."));
+    await play.events.until(ended);
+    await play.events.until(closed);
+    play.player.finish();
+    expect(play.events.of("limits")).toEqual([
+      {
+        type: "limits",
+        limits: {
+          windows: [
+            {
+              id: "primary",
+              usedPercent: 100,
+              resetsAt: new Date(1790310000 * 1000).toISOString(),
+              windowMinutes: 300,
+            },
+            {
+              id: "secondary",
+              usedPercent: 41,
+              resetsAt: new Date(1790900000 * 1000).toISOString(),
+              windowMinutes: 10080,
+            },
+          ],
+          plan: "plus",
+        },
+      },
+    ]);
+  });
+
+  it("starts Codex with its home set to the session's, on top of the environment as given", async () => {
+    const play = playCodex("simple");
+    const home = "/tmp/codex-adapter-test-home";
+    await play.open({ env: { PATH: "/usr/bin", [CODEX_HOME_VARIABLE]: "/elsewhere" }, home });
+    expect(play.launches[0]!.env).toEqual({ PATH: "/usr/bin", [CODEX_HOME_VARIABLE]: home });
+
+    const without = playCodex("simple");
+    await without.open({ env: { PATH: "/usr/bin" } });
+    expect(without.launches[0]!.env).toEqual({ PATH: "/usr/bin" });
   });
 
   it("ends the turn when the process ends, settles it, and never shows the tool server's token", async () => {

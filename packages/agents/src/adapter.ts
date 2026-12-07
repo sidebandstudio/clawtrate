@@ -25,6 +25,11 @@ export interface OpenSessionInput {
   readonly instructions: string;
   /** The environment the agent's program runs with. */
   readonly env: Readonly<Record<string, string>>;
+  /**
+   * The folder the agent's program keeps its settings and sign-in in, when not its own default.
+   * The adapter sets its program's variable for it on top of `env`; nothing reads inside it.
+   */
+  readonly home?: string;
   readonly toolServer?: ToolServer;
   /** The agent's own session id of a conversation to resume. */
   readonly resumeSessionId?: string;
@@ -125,6 +130,28 @@ export interface RequestEvent {
   readonly status: RequestStatus;
 }
 
+/** One window of a limit, with only what the program gave. */
+export interface LimitWindow {
+  /** Stable for the window, such as the five-hour or the weekly one. */
+  readonly id: string;
+  readonly usedPercent?: number;
+  /** An ISO 8601 time. */
+  readonly resetsAt?: string;
+  readonly windowMinutes?: number;
+}
+
+export interface AgentLimits {
+  readonly windows: readonly LimitWindow[];
+  /** The plan's name, when the program says it. */
+  readonly plan?: string;
+}
+
+/** The program's limits, when it first reports them and whenever a value in them changes. */
+export interface LimitsEvent {
+  readonly type: "limits";
+  readonly limits: AgentLimits;
+}
+
 export type TurnFailure =
   /** `resetsAt` is an ISO 8601 time, when the agent gives one. */
   | { readonly kind: "usage_limit"; readonly resetsAt?: string; readonly message?: string }
@@ -146,4 +173,10 @@ export type TurnEndedEvent =
     };
 
 export type AgentEvent =
-  SessionEvent | TurnStartedEvent | MessageEvent | WorkItemEvent | RequestEvent | TurnEndedEvent;
+  | SessionEvent
+  | TurnStartedEvent
+  | MessageEvent
+  | WorkItemEvent
+  | RequestEvent
+  | TurnEndedEvent
+  | LimitsEvent;
