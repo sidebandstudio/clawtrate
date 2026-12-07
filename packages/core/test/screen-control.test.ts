@@ -65,9 +65,27 @@ describe("F-690: the refused call's card", () => {
     }
     expect(noScreenControl(call({ name: "browser" }))).toBe(false);
   });
+
+  it("F-690: ignores a succeeded computer call whose text quotes the code", () => {
+    const okPlain = call({
+      details: { status: "ok" },
+      text: `${REFUSED}\nwindow Terminal`,
+    });
+    expect(noScreenControl(okPlain)).toBe(false);
+    const okJson = call({
+      details: { status: "ok" },
+      text: JSON.stringify({ status: "ok", message: REFUSED }),
+    });
+    expect(noScreenControl(okJson)).toBe(false);
+  });
 });
 
-function step(id: string, endedAt: number, details: Record<string, unknown>): Step {
+function step(
+  id: string,
+  endedAt: number,
+  details: Record<string, unknown>,
+  text = JSON.stringify(details),
+): Step {
   return {
     id,
     toolName: "computer",
@@ -77,7 +95,7 @@ function step(id: string, endedAt: number, details: Record<string, unknown>): St
     endedAt,
     args: { action: "screenshot" },
     details,
-    result: { text: JSON.stringify(details) },
+    result: { text },
   } as unknown as Step;
 }
 const runOf = (...steps: Step[]) => ({
@@ -94,6 +112,20 @@ describe("F-690: the Computer tab", () => {
     expect(screenControlRefused(runOf(step("tool:b", 1_000, { frameId: "f1" }), refused))).toBe(
       true,
     );
+    // A done step quoting the code in plain text or a JSON message is not a refusal.
+    expect(
+      screenControlRefused(
+        runOf(step("tool:c", 4_000, { status: "ok" }, `${REFUSED}\nwindow Terminal`)),
+      ),
+    ).toBe(false);
+    expect(
+      screenControlRefused(
+        runOf(
+          refused,
+          step("tool:d", 5_000, { status: "ok" }, JSON.stringify({ status: "ok", message: REFUSED })),
+        ),
+      ),
+    ).toBe(false);
     expect(screenControlRefused(undefined)).toBe(false);
   });
 });

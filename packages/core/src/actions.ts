@@ -1904,6 +1904,7 @@ function baseVerbOf(forms: VerbForms): string {
 export function noScreenControl(call: ActionCall): boolean {
   return (
     call.name === "computer" &&
+    outcomeOf(call).outcome === "failed" &&
     /\bCOMPUTER_DRIVER_UNAVAILABLE:/.test(reasonOf(call) || textReason(call.text))
   );
 }
