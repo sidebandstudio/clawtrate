@@ -1,6 +1,12 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
 import type { AgentAdapter } from "@clawtrate/agents";
-import { botCallers, botEffectHandlers, botReaders, checkBots, createBotResolver } from "./bots/work.ts";
+import {
+  botCallers,
+  botEffectHandlers,
+  botReaders,
+  checkBots,
+  createBotResolver,
+} from "./bots/work.ts";
 import { openHome, type EngineHome } from "./home.ts";
 import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";

@@ -40,14 +40,16 @@ export function readSecret(fd: number): Promise<string> {
     const stream = createReadStream("", { fd, autoClose: true });
     const chunks: Buffer[] = [];
     let size = 0;
-    let done = false;
+    let failure: Error | undefined;
     const finish = (error?: Error): void => {
-      if (done) return;
-      done = true;
+      failure ??= error;
       stream.destroy();
-      if (error !== undefined) return reject(error);
-      resolve(Buffer.concat(chunks).toString("utf8").replace(/\r$/, ""));
     };
+    // Settled once the descriptor is closed.
+    stream.on("close", () => {
+      if (failure !== undefined) reject(failure);
+      else resolve(Buffer.concat(chunks).toString("utf8").replace(/\r$/, ""));
+    });
     stream.on("data", (chunk: string | Buffer) => {
       const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
       const end = bytes.indexOf(0x0a);
