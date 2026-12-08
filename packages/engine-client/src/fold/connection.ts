@@ -17,7 +17,8 @@ type Welcome = Extract<ServerFrame, { t: "welcome" }>;
 export function computerOf(frame: Pick<Welcome, "scopes" | "computer">): string {
   const { computer } = frame;
   if (computer === undefined) return "this computer";
-  if (!frame.scopes.includes("owner")) return computer.host;
+  // A name of nothing would read "Not on ".
+  if (!frame.scopes.includes("owner")) return computer.host.trim() || "this computer";
   if (computer.os.startsWith("macOS")) return "this Mac";
   if (computer.os.startsWith("Windows")) return "this PC";
   return "this computer";

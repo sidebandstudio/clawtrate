@@ -75,6 +75,7 @@ import {
   defaultAccount,
   defaultRef,
   effortFor,
+  engineCreateLine,
   engineState,
   firstNewBotAccount,
   gatewayLine,
@@ -475,8 +476,11 @@ export function NewBot({
     preparing ||
     accounts.creation?.status === "creating" ||
     accounts.creation?.status === "checking";
+  // On the engine the person's choice stands while it can't answer: the other agent never takes
+  // its place by itself.
   const gone =
     first &&
+    !engine &&
     ready &&
     canSubmitHere &&
     admin &&
@@ -1354,7 +1358,7 @@ export function NewBot({
               list={sharedAccounts(accounts)}
               accounts={accounts}
               bots={bots}
-              chosen={firstChoice?.account.id ?? null}
+              chosen={firstChoice?.account.id ?? signedIn}
               onChoose={chooseFirstAccount}
               disabled={busy || preparing || creation?.uncertain === true}
               gatewayLine=""
@@ -1509,6 +1513,16 @@ export function NewBot({
         {existingBotError && <p role="alert">Couldn’t open a conversation. Try again.</p>}
       </>
     );
+    // On the engine, Create stands where an account is to be chosen, off until one that can
+    // answer is: the line under it says why.
+    const engineCreate = engine !== null && ready && canSubmitHere && admin;
+    const engineLine = engineCreate
+      ? engineCreateLine(
+          firstChoice?.account ?? accounts.accounts.find((each) => each.id === signedIn) ?? null,
+          candidates.length > 0,
+          engine.computer,
+        )
+      : null;
     // The bot made on the plan: its card ends the sheet, with no empty foot under it.
     foot = madeOnPlan ? null : (
       <>
@@ -1543,26 +1557,40 @@ export function NewBot({
               Start a conversation with this bot
             </button>
           )}
-        {!madeOnPlan && !partial && (onPlan || (firstChoice && problem !== "unusable")) && (
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            data-size="lg"
-            // Refused while a bot of the same id is still being removed: Finish removing and create
-            // is the press that can help.
-            disabled={busy || preparing || !canSubmitHere || !admin || pendingRemoval !== null}
-            onClick={() => void (onPlan ? createOnPlan() : create())}
-            data-testid="create"
-          >
-            {checking
-              ? "Checking…"
-              : busy || preparing
-                ? "Creating…"
-                : problem === "unchecked" && !onPlan
-                  ? "Try again"
-                  : createLabel(startersShown ? ticked.length : 0)}
-          </button>
+        {!madeOnPlan &&
+          !partial &&
+          (onPlan || (firstChoice && problem !== "unusable") || engineCreate) && (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-size="lg"
+              // Refused while a bot of the same id is still being removed: Finish removing and
+              // create is the press that can help.
+              disabled={
+                busy ||
+                preparing ||
+                !canSubmitHere ||
+                !admin ||
+                pendingRemoval !== null ||
+                (engineCreate && !firstChoice)
+              }
+              onClick={() => void (onPlan ? createOnPlan() : create())}
+              data-testid="create"
+            >
+              {checking
+                ? "Checking…"
+                : busy || preparing
+                  ? "Creating…"
+                  : problem === "unchecked" && !onPlan
+                    ? "Try again"
+                    : createLabel(startersShown ? ticked.length : 0)}
+            </button>
+          )}
+        {engineLine && !partial && !busy && !preparing && (
+          <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
+            {engineLine}
+          </p>
         )}
         {!engine &&
           ready &&
@@ -1692,6 +1720,16 @@ export function NewBot({
     const loading = accounts.status === "loading" || accounts.status === "idle";
     const failed = accounts.status === "error";
     const line = gatewayLine(accounts, gw?.provider ?? null, gw?.model ?? null, null);
+    // On the engine, why Create is off for want of an account that can answer.
+    const chosenAccount = shared.find((each) => each.id === draft.account) ?? null;
+    const engineLine =
+      engine && !loading && !failed && (draft.account === null || chosenAccount !== null)
+        ? engineCreateLine(
+            chosenAccount,
+            shared.some((each) => engineState(each, engine.computer) === null),
+            engine.computer,
+          )
+        : null;
     const who = provider ? providerName(provider) : null;
     // "No accounts yet", or, beside the plan found first, only a quiet Connect an account: one
     // element whichever, its button in one place, so a check that answers while it has focus
@@ -1953,6 +1991,11 @@ export function NewBot({
           {/* On the plan nothing is sent to the bot to set it up: the plain Create. */}
           {busy || preparing ? "Creating…" : onPlan ? "Create bot" : CREATE_AND_SET_UP}
         </button>
+        {engineLine && !busy && (
+          <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
+            {engineLine}
+          </p>
+        )}
         {!canSubmitHere && (
           <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
             {connection.gatewayUrl !== gateway ||

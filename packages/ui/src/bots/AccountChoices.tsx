@@ -117,7 +117,9 @@ export function AccountChoices({
     ),
     ...(engine ? [] : [GATEWAY_CHOICE]),
   ];
-  const stop = chosen && values.includes(chosen) ? chosen : values[0];
+  // With no row that can be chosen, the first still takes the tab stop, so its state can be read.
+  const stop =
+    chosen && values.includes(chosen) ? chosen : (values[0] ?? groups[0]?.accounts[0]?.id);
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = values.indexOf(
@@ -142,10 +144,10 @@ export function AccountChoices({
       type="button"
       className="b-choice"
       role="radio"
-      aria-checked={chosen === value && state === null}
+      aria-checked={chosen === value}
       aria-disabled={disabled || state !== null || undefined}
       aria-label={name}
-      tabIndex={value === stop && state === null ? 0 : -1}
+      tabIndex={value === stop ? 0 : -1}
       data-value={value}
       data-state={state === null ? undefined : "unready"}
       onClick={() => !disabled && state === null && onChoose(value)}
@@ -157,7 +159,7 @@ export function AccountChoices({
           {content}
           <span className="settings-card-state">
             <span className="settings-card-dot" aria-hidden="true" />
-            {state}
+            <span title={state}>{state}</span>
           </span>
         </span>
       )}

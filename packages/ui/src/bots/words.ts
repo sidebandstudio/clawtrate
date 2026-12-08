@@ -124,6 +124,33 @@ export function engineState(account: GatewayAccount, computer: string): string |
   return null;
 }
 
+/** The engine's agents, as a person reads them: the engine client's `AGENT_NAMES`. */
+export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
+  codex: "Codex",
+  claude: "Claude Code",
+};
+
+/**
+ * On the engine, the line under Create while it is off for want of an account that can answer:
+ * nothing chosen (`chosen` null), or the account chosen can't answer. Null otherwise.
+ */
+export function engineCreateLine(
+  chosen: GatewayAccount | null,
+  anyReady: boolean,
+  computer: string,
+): string | null {
+  if (chosen === null)
+    return anyReady
+      ? "Choose what this bot runs on."
+      : `Neither Claude Code nor Codex is ready on ${computer} yet.`;
+  const agent = ENGINE_AGENT_NAMES[chosen.provider] ?? providerName(chosen.provider);
+  if (chosen.status === "missing")
+    return `${agent} isn't signed in on ${computer}, so it can't run this bot.`;
+  if (chosen.status === "not-found")
+    return `${agent} isn't on ${computer}, so it can't run this bot.`;
+  return null;
+}
+
 /** How old a lock's evidence is, against the connection it is shown on. */
 export type EvidenceAge = { now: number; connected: boolean; connectedAt: number | null };
 

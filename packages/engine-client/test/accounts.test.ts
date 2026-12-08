@@ -7,10 +7,10 @@ import type { Shell, ShellAgent, ShellSubscription } from "@clawtrate/engine/wir
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
-import { engineState, firstBotModel } from "../../ui/src/bots/words.ts";
+import { ENGINE_AGENT_NAMES, engineState, firstBotModel } from "../../ui/src/bots/words.ts";
 import { foldAccounts } from "../src/fold/accounts.ts";
 import { welcomed } from "../src/fold/connection.ts";
-import { accountIdOf, DEFAULT_MODEL, defaultModelName } from "../src/index.ts";
+import { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "../src/index.ts";
 import { engine, peer, stamp, until } from "./engine.ts";
 
 const READ = { gatewayId: "engine", target: 1, connectedAt: 9 };
@@ -120,6 +120,8 @@ describe("accounts' words on the engine", () => {
     ).toBe("this PC");
     expect(where(welcomedOn(MAC, ["read", "operate"]))).toBe("studio");
     expect(where(welcomedOn(undefined))).toBe("this computer");
+    // A computer with no name is never "Not on ".
+    expect(where(welcomedOn({ ...MAC, host: " " }, ["read", "operate"]))).toBe("this computer");
 
     const shell = shellOf([subscription("claude")], [agentRow("claude")]);
     const paired = foldAccounts(welcomedOn(MAC, ["read", "operate"]), shell, READ, 10);
@@ -139,6 +141,8 @@ describe("accounts' words on the engine", () => {
     ]);
     // Neither is offered to the first bot.
     expect(firstBotModel(accounts, null)).toBeNull();
+    // New bot names the agents as the client does.
+    expect(ENGINE_AGENT_NAMES).toEqual(AGENT_NAMES);
   });
 
   it("stays ready when a subscription is added while a look runs: the new account takes its agent's state", () => {

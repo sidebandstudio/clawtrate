@@ -93,6 +93,15 @@ function draw(
   }: { engine: boolean; first?: boolean; chosen?: string | null },
   list: GatewayAccount[] = [CODEX, CLAUDE, WORK],
 ) {
+  // First setup keeps the person's choice for the gateway it was made on.
+  if (first && chosen)
+    remember("first-bot", {
+      target: READ.target,
+      url: "ws://127.0.0.1:1/ws",
+      gatewayId: READ.gatewayId,
+      name: "Juniper",
+      account: chosen,
+    });
   if (!first)
     remember("new-bot", {
       draft: {
@@ -131,6 +140,17 @@ const radios = (html: string) =>
 
 const create = (html: string) => /<button[^>]*data-testid="create"[^>]*>/.exec(html)?.[0];
 
+/** The line under Create, said as it changes. */
+const createLine = (html: string) =>
+  /<p class="b-hint" role="status"[^>]*>([^<]*)<\/p>/.exec(html)?.[1]?.replaceAll("&#x27;", "'") ??
+  null;
+
+/** The rows that take the tab stop. */
+const tabStops = (html: string) =>
+  [...html.matchAll(/<button[^>]*role="radio"[^>]*>/g)].filter(([tag]) =>
+    tag.includes('tabindex="0"'),
+  ).length;
+
 const GATEWAY_LINES = [
   "Let the gateway choose",
   "let the gateway choose",
@@ -143,7 +163,10 @@ const GATEWAY_LINES = [
 
 // The dialog keeps the control that opened it: none here.
 beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
-afterEach(() => remember("new-bot", null));
+afterEach(() => {
+  remember("new-bot", null);
+  remember("first-bot", null);
+});
 
 describe("New bot on the engine", () => {
   it("shows each account's title and line, why one can't answer, and the model as words", () => {
@@ -164,12 +187,26 @@ describe("New bot on the engine", () => {
     expect(html).not.toContain('data-testid="effort-select"');
     for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
     expect(create(html)).not.toContain("disabled");
+    expect(createLine(html)).toBeNull();
   });
 
-  it("can't create on an account that can't answer, chosen before it stopped", () => {
-    const html = draw({ engine: true, chosen: "codex:w1" });
-    expect(radios(html).some((each) => each.checked)).toBe(false);
-    expect(create(html)).toContain("disabled");
+  it("keeps a choice that stopped answering, with Create off and the line that says why", () => {
+    const signedOut = draw({ engine: true, chosen: "codex:w1" });
+    expect(radios(signedOut).find((each) => each.checked)?.name).toMatch(/^Work,/);
+    expect(create(signedOut)).toContain("disabled");
+    expect(createLine(signedOut)).toBe(
+      "Codex isn't signed in on this Mac, so it can't run this bot.",
+    );
+    const missing = draw({ engine: true, chosen: "claude:claude" });
+    expect(create(missing)).toContain("disabled");
+    expect(createLine(missing)).toBe("Claude Code isn't on this Mac, so it can't run this bot.");
+  });
+
+  it("says to choose while nothing is, and why when nothing can be", () => {
+    expect(createLine(draw({ engine: true }))).toBe("Choose what this bot runs on.");
+    expect(createLine(draw({ engine: true }, [CLAUDE, WORK]))).toBe(
+      "Neither Claude Code nor Codex is ready on this Mac yet.",
+    );
   });
 
   it("is unchanged on a gateway: the gateway's choice and lines stay", () => {
@@ -197,8 +234,44 @@ describe("first-bot setup on the engine", () => {
       },
       { name: "Work, Through Codex on this Mac., Not signed in", checked: false, disabled: true },
     ]);
-    expect(create(html)).toBeDefined();
+    expect(create(html)).not.toContain("disabled");
+    expect(createLine(html)).toBeNull();
     for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
+  });
+
+  it("keeps the person's choice when it stops answering: the other agent never takes its place", () => {
+    const ready = { ...CLAUDE, status: "ok" };
+    const both = draw({ engine: true, first: true, chosen: "claude:claude" }, [CODEX, ready]);
+    expect(
+      radios(both)
+        .filter((each) => each.checked)
+        .map((each) => each.name),
+    ).toEqual(["Your Claude plan, Through Claude Code on this Mac."]);
+    expect(create(both)).not.toContain("disabled");
+    // Claude signs out: its row stays chosen, Create is off, and Codex is not chosen instead.
+    const out = draw({ engine: true, first: true, chosen: "claude:claude" }, [
+      CODEX,
+      { ...CLAUDE, status: "missing" },
+    ]);
+    expect(
+      radios(out)
+        .filter((each) => each.checked)
+        .map((each) => each.name),
+    ).toEqual(["Your Claude plan, Through Claude Code on this Mac., Not signed in"]);
+    expect(create(out)).toContain("disabled");
+    expect(createLine(out)).toBe(
+      "Claude Code isn't signed in on this Mac, so it can't run this bot.",
+    );
+    // Back, the choice stands as it was.
+    const back = draw({ engine: true, first: true, chosen: "claude:claude" }, [CODEX, ready]);
+    expect(radios(back).find((each) => each.checked)?.name).toMatch(/^Your Claude plan/);
+  });
+
+  it("asks the person to choose among several that can answer", () => {
+    const html = draw({ engine: true, first: true }, [CODEX, { ...WORK, status: "ok" }]);
+    expect(radios(html).some((each) => each.checked)).toBe(false);
+    expect(create(html)).toContain("disabled");
+    expect(createLine(html)).toBe("Choose what this bot runs on.");
   });
 
   it("with no account that can answer, shows why for each and offers nothing", () => {
@@ -207,7 +280,10 @@ describe("first-bot setup on the engine", () => {
       ["Your ChatGPT plan, Through Codex on this Mac., Not signed in", true],
       ["Your Claude plan, Through Claude Code on this Mac., Not on this Mac", true],
     ]);
-    expect(create(html)).toBeUndefined();
+    expect(create(html)).toContain("disabled");
+    expect(createLine(html)).toBe("Neither Claude Code nor Codex is ready on this Mac yet.");
+    // A keyboard reaches the first row, to read its state.
+    expect(tabStops(html)).toBe(1);
     expect(html).not.toContain("No account is ready");
     for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
   });

@@ -717,6 +717,18 @@ button.b-choice[data-state="unready"]:hover {
   background: transparent;
 }
 
+/* Its state gives way before the row does: a long computer name ends in an ellipsis. */
+.b-choice[data-state="unready"] .settings-card-state {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.b-choice[data-state="unready"] .settings-card-state > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .b-pair {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
