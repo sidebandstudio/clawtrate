@@ -29,6 +29,36 @@ const lineSource = (product: string, importId: string): string =>
   `import-line:${product}:${importId}`;
 const LINE_SOURCE = /^import-line:(openclaw|hermes):/;
 
+/** Where a main chat read to its end leaves off: the import and product its line names. */
+interface LineFor {
+  importId: string;
+  product: string;
+}
+
+/**
+ * Whether a line goes after what the import wrote: in a task a person talks in, holding an imported
+ * message after its last line (`added`, one this commit adds), and none of this import's yet.
+ */
+const wantsLine = (state: ImportView, taskId: string, given: LineFor, added: boolean): boolean =>
+  !state.isImportedTask(taskId) &&
+  (added || state.needsLine(taskId)) &&
+  state.knownMessages(taskId, [lineSource(given.product, given.importId)]).size === 0;
+
+/** The line after an import's part of a task a person talks in, at `ordinal`. */
+const lineEvent = (taskId: string, given: LineFor, ordinal: number, at: number, id: string) => ({
+  kind: "message.sent",
+  taskId,
+  payload: {
+    messageId: id,
+    role: "system",
+    text: FRESH_START_TEXT,
+    status: "whole",
+    ordinal,
+    source: lineSource(given.product, given.importId),
+    line: { kind: "fresh-start", product: given.product, at },
+  },
+});
+
 /** A message row's line, read from its source: only a system line of an import has one. */
 export function lineOf(row: Record<string, unknown>): TaskLine | null {
   if (row.role !== "system" || typeof row.source !== "string") return null;
@@ -78,6 +108,8 @@ export interface ImportView {
   taskOfSource(source: string): string | undefined;
   /** Whether the task is an imported chat's own, rather than one a person talks in that holds one. */
   isImportedTask(taskId: string): boolean;
+  /** Whether the task holds an imported message after its last line, or imported messages and no line. */
+  needsLine(taskId: string): boolean;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
   /** Each of `sources` the task already has, with the turn its message belongs to or starts. */
@@ -129,6 +161,13 @@ export function importView(db: DatabaseSync): ImportView {
     taskOfSource: (source) => one("SELECT id FROM tasks WHERE source = ?", source)?.id as string,
     isImportedTask: (taskId) =>
       one("SELECT imported FROM tasks WHERE id = ?", taskId)?.imported === 1,
+    needsLine: (taskId) =>
+      one(
+        `SELECT COALESCE(MAX(CASE WHEN source NOT LIKE 'import-line:%' THEN ordinal END), 0) >
+           COALESCE(MAX(CASE WHEN source LIKE 'import-line:%' THEN ordinal END), 0) AS needs
+         FROM messages WHERE task_id = ? AND source IS NOT NULL`,
+        taskId,
+      )?.needs === 1,
     importedFiles(botId) {
       const rows = db.prepare("SELECT name, hash FROM imported_files WHERE bot_id = ?").all(botId);
       return Object.fromEntries(rows.map((row) => [String(row.name), String(row.hash)]));
@@ -416,28 +455,29 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     const open = end.open?.startsWith(NEW_TURN) ? started.get(end.open) : end.open;
     const next: Carry = { ...end, ...(open === undefined ? {} : { open }) };
     const payload = { turns, messages, items, results, carry: next };
-    return { events: [{ kind: "import.messages", taskId, payload }], effects: [] };
+    const events: NewEvent[] = [{ kind: "import.messages", taskId, payload }];
+    // The page that ends a main chat carries its line, in the same commit.
+    const ends = command.payload.line as LineFor | undefined;
+    if (ends !== undefined && wantsLine(state, taskId, ends, messages.length > 0)) {
+      events.push(lineEvent(taskId, ends, ordinal + 1, command.at, newId()));
+    }
+    return { events, effects: [] };
   },
 
-  /** After what an import wrote into a task a person talks in: one line, once an import. */
+  /**
+   * After a main chat was read to its end into a task a person talks in, when its last page had
+   * nothing new: the line, if the task holds an imported message after its last line.
+   */
   "import.line"(state, command, newId) {
     const taskId = textOf(command.payload, "taskId");
-    const importId = textOf(command.payload, "importId");
-    const product = textOf(command.payload, "product");
-    if (state.task(taskId) === undefined) return { refused: "That task does not exist." };
-    const source = lineSource(product, importId);
-    if (state.knownMessages(taskId, [source]).size > 0) return NOTHING;
-    const line = { kind: "fresh-start", product, at: command.at };
-    const payload = {
-      messageId: newId(),
-      role: "system",
-      text: FRESH_START_TEXT,
-      status: "whole",
-      ordinal: state.lastOrdinal(taskId) + 1,
-      source,
-      line,
+    const given = {
+      importId: textOf(command.payload, "importId"),
+      product: textOf(command.payload, "product"),
     };
-    return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
+    if (state.task(taskId) === undefined) return { refused: "That task does not exist." };
+    if (!wantsLine(state, taskId, given, false)) return NOTHING;
+    const event = lineEvent(taskId, given, state.lastOrdinal(taskId) + 1, command.at, newId());
+    return { events: [event], effects: [] };
   },
 
   "import.progress"(state, command) {

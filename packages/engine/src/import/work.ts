@@ -632,14 +632,14 @@ export function importEffectHandlers(options: {
         const taskId = task.receipt.made[0];
         if (taskId === undefined) return add(left, "chatsFailed");
         if (task.events.length > 0) add(came, "chats");
-        let added = 0;
         // Entries before any message of the chat belong to the task's first turn.
         const firstTurn = record.view((state) => state.firstTurn(taskId));
         let carry: Carry = firstTurn === undefined ? {} : { known: firstTurn };
         let page: ChatEntry[] = [];
         let first = "";
         let bytes = 0;
-        const flush = () => {
+        /** Writes the page; `ends`, for the last page of a main chat read to its end, its line. */
+        const flush = (ends?: Payload) => {
           const entries = page;
           page = [];
           bytes = 0;
@@ -647,30 +647,33 @@ export function importEffectHandlers(options: {
           const { placed, end } = record.view((state) => newEntries(state, taskId, entries, carry));
           if (placed.length === 0) {
             carry = end;
+            if (ends !== undefined) commit("import.line", `line:${taskId}`, { taskId, ...ends });
             return;
           }
           const written = commit("import.messages", hash(`${source}\n${first}`), {
             taskId,
             entries,
             carry,
+            ...(ends === undefined ? {} : { line: ends }),
           });
           const payload = written.events[0]?.payload ?? {};
           carry = (payload.carry as Carry | undefined) ?? end;
           const messages = (payload.messages as unknown[] | undefined)?.length ?? 0;
           add(came, "messages", messages);
-          added += messages;
           add(came, "workItems", (payload.items as unknown[] | undefined)?.length ?? 0);
           progress.messages.done += messages;
           report();
           checkStop();
         };
         const messages = chat.messages()[Symbol.asyncIterator]();
+        let whole = true;
         for (;;) {
           let next: IteratorResult<OpenClawMessage>;
           try {
             next = await messages.next();
           } catch {
             add(left, "chatsCutShort");
+            whole = false;
             break;
           }
           if (next.done) break;
@@ -684,10 +687,9 @@ export function importEffectHandlers(options: {
           );
           if (page.length >= CHAT_BATCH_MESSAGES || bytes >= CHAT_BATCH_BYTES) flush();
         }
-        flush();
-        if (added > 0 && !record.view((state) => state.isImportedTask(taskId))) {
-          commit("import.line", `line:${taskId}`, { taskId, importId, product });
-        }
+        // In a task a person talks in, a chat read to its end closes with a line.
+        const live = !record.view((state) => state.isImportedTask(taskId));
+        flush(whole && live ? { importId, product } : undefined);
       };
 
       /** Each schedule that comes over, as a check-in of the bot, off until the person turns it on. */

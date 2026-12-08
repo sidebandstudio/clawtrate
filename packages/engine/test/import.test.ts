@@ -71,6 +71,8 @@ const pulled = vi.hoisted(() => ({
   byChat: new Map<string, number>(),
   hold: undefined as
     { chat: string; at: number; reached: () => void; until: Promise<void> } | undefined,
+  /** The chat's reader fails before its `at`th message, once. */
+  fail: undefined as { chat: string; at: number } | undefined,
 }));
 vi.mock("@clawtrate/import", async (importOriginal) => {
   const original = await importOriginal<typeof Import>();
@@ -82,6 +84,10 @@ vi.mock("@clawtrate/import", async (importOriginal) => {
           for await (const message of messages()) {
             const count = (pulled.byChat.get(chat.key) ?? 0) + 1;
             pulled.byChat.set(chat.key, count);
+            if (pulled.fail?.chat === chat.key && pulled.fail.at === count) {
+              pulled.fail = undefined;
+              throw new Error("The reader could not go on.");
+            }
             const hold = pulled.hold;
             if (hold?.chat === chat.key && hold.at === count) {
               pulled.hold = undefined;
@@ -1075,6 +1081,22 @@ describe("a bot's main chat", () => {
     );
     db.close();
   };
+  /** `count` more short messages in Pebble's main chat, `x0` on, the person's and the bot's in turn. */
+  const fillMain = (made: MadeHome, count: number) =>
+    appendToMain(
+      made,
+      "m5",
+      Array.from({ length: count }, (_, index) => [
+        `x${index}`,
+        index % 2 === 0 ? "user" : "assistant",
+        `Line ${index}`,
+      ]),
+    );
+  /** The main task's lines, by their place among its messages. */
+  const linesAt = (e: Engine, taskId: string) =>
+    e.record
+      .snapshot(taskId)
+      .messages.flatMap((each, index) => (each.line === null ? [] : [index]));
   const MORE: [string, string, unknown][] = [
     ["m6", "user", "And tomorrow?"],
     ["m7", "assistant", "Nothing yet."],
@@ -1389,17 +1411,7 @@ describe("a bot's main chat", () => {
   for (const live of ["finished", "running"] as const) {
     it(`gives a page that starts with the bot's words a turn of its own, the live turn ${live}`, async () => {
       // 200 entries, a page of them: the follow-up starts the next page.
-      const fill = (made: MadeHome) =>
-        appendToMain(
-          made,
-          "m5",
-          Array.from({ length: CHAT_BATCH_MESSAGES - 5 }, (_, index) => [
-            `x${index}`,
-            index % 2 === 0 ? "user" : "assistant",
-            `Line ${index}`,
-          ]),
-        );
-      const setup = await withLiveTurn(live, fill);
+      const setup = await withLiveTurn(live, (made) => fillMain(made, CHAT_BATCH_MESSAGES - 5));
       await expectOwnTurn(setup, `x${CHAT_BATCH_MESSAGES - 6}`);
     });
 
@@ -1407,4 +1419,66 @@ describe("a bot's main chat", () => {
       await expectOwnTurn(await withLiveTurn(live), "m5");
     });
   }
+
+  /** Pebble's main chat, two pages long, and an engine to bring it over. */
+  async function twoPages() {
+    const made = makeHome();
+    fillMain(made, CHAT_BATCH_MESSAGES + 20);
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const mainOfBot = () => mainTask(e, e.record.shell().bots[0]?.id as string).id;
+    /** Runs `then` once, after the main task's `page`th page is written. */
+    const after = (page: number, then: () => void) => {
+      let pages = 0;
+      const stop = e.record.subscribe((event: StoredEvent) => {
+        if (event.kind !== "import.messages") return;
+        if (!e.record.view((state) => state.task(event.taskId ?? "")?.isMain)) return;
+        if (++pages < page) return;
+        stop();
+        then();
+      });
+    };
+    const stopImport = () =>
+      e.record.commit({
+        id: `stop-${randomUUID()}`,
+        kind: "import.stop",
+        payload: { importId: e.record.shell().import?.id },
+        at: Date.now(),
+      });
+    return { made, e, mainOfBot, after, stopImport };
+  }
+  const all = 3 + CHAT_BATCH_MESSAGES + 20;
+
+  it("adds the line once the main chat is whole, after a stop between its pages", async () => {
+    const { e, mainOfBot, after, stopImport } = await twoPages();
+    after(1, stopImport);
+    expect((await importAll(e)).status).toBe("stopped");
+    expect(linesAt(e, mainOfBot())).toEqual([]);
+    expect((await importAll(e)).status).toBe("done");
+    expect(linesAt(e, mainOfBot())).toEqual([all]);
+    await importAll(e);
+    expect(linesAt(e, mainOfBot())).toEqual([all]);
+  });
+
+  it("writes the line with the page that ends the chat, so a stop after it leaves one line", async () => {
+    const { e, mainOfBot, after, stopImport } = await twoPages();
+    after(2, stopImport);
+    await importAll(e);
+    expect(linesAt(e, mainOfBot())).toEqual([all]);
+    await importAll(e);
+    expect(linesAt(e, mainOfBot())).toEqual([all]);
+  });
+
+  it("adds no line to a main chat cut short, and one at its end once a later import finishes it", async () => {
+    const { e, mainOfBot } = await twoPages();
+    pulled.byChat.clear();
+    pulled.fail = { chat: "agent:main:main", at: 50 };
+    const first = await importAll(e);
+    expect(first.bots[0]?.left).toMatchObject({ chatsCutShort: 1 });
+    expect(e.record.snapshot(mainOfBot()).messages.length).toBeGreaterThan(0);
+    expect(linesAt(e, mainOfBot())).toEqual([]);
+    pulled.byChat.clear();
+    await importAll(e);
+    expect(linesAt(e, mainOfBot())).toEqual([all]);
+    expect(e.record.snapshot(mainOfBot()).messages).toHaveLength(all + 1);
+  });
 });
