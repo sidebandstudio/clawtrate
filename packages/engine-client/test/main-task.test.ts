@@ -20,7 +20,9 @@ async function opened(me: Peer, key: string, count: number) {
   return until(me.client, (state) => {
     const transcript = state.transcripts[key];
     const done = transcript?.runs.every((run) => run.state === "completed");
-    return transcript?.status === "ready" && transcript.items.length === count && done && transcript;
+    return (
+      transcript?.status === "ready" && transcript.items.length === count && done && transcript
+    );
   });
 }
 
