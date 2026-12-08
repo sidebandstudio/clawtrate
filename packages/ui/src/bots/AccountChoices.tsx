@@ -235,12 +235,15 @@ export function AccountRow({
   bots,
   now,
   onOpen,
+  engine = false,
 }: {
   account: GatewayAccount;
   accounts: AccountsState;
   bots: readonly Bot[];
   now: number;
   onOpen: () => void;
+  /** On the engine, which keeps no binding: who uses it isn't known, so it isn't said. */
+  engine?: boolean;
 }) {
   const state = stateWord(account, now);
   const { label } = accountParts(account, accounts);
@@ -258,7 +261,8 @@ export function AccountRow({
   const name = `${providerName(account.provider)}${part ? ` · ${part}` : ""}`;
   // Said in full to a screen reader: its kind, its state and who uses it; the row shows less.
   const line = accountLine(account, accounts, bots, now);
-  const spoken = [name, line.kind, line.state?.word, line.users].filter(Boolean).join(", ");
+  const users = engine ? null : line.users;
+  const spoken = [name, line.kind, line.state?.word, users].filter(Boolean).join(", ");
   const logo = KNOWN_PROVIDERS.find((each) => each.providers.includes(account.provider))?.logo;
   return (
     <li>
@@ -278,7 +282,9 @@ export function AccountRow({
             <span className="b-choice-title" title={name}>
               <span className="b-choice-name">{providerName(account.provider)}</span>
             </span>
-            <span className="b-choice-sub">{part ? `${part} · ${line.users}` : line.users}</span>
+            <span className="b-choice-sub">
+              {part && users ? `${part} · ${users}` : (part ?? users)}
+            </span>
           </span>
           <span className="settings-card-state">
             <span className="settings-card-dot" data-tone={state.tone ?? "ok"} aria-hidden="true" />

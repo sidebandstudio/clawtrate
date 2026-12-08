@@ -584,6 +584,7 @@ export function useAccountsSection({
                       bots={bots}
                       now={now}
                       onOpen={() => go({ page: "account", id: each.id })}
+                      engine={engine}
                     />
                   ))}
                 </ul>

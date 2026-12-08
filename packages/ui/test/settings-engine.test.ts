@@ -172,6 +172,7 @@ describe("Settings on the engine", () => {
     expect(gateway).toContain('data-testid="existing-sign-in"');
     expect(gateway).toContain('data-page="models"');
     expect(gateway).toContain("Your gateway signs in");
+    expect(gateway).toContain("Default · Not used yet");
 
     const html = draw("accounts", true);
     expect(html).not.toContain('data-open="connect"');
@@ -180,6 +181,7 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain("gateway");
     expect(html).toContain("Connecting an account isn't available yet.");
     expect(html).toContain("Default model isn't available yet.");
-    expect(html).toContain('data-account="codex:codex"');
+    // Who uses an account is the gateway's binding: the engine keeps none, so it isn't said.
+    expect(html).toContain('<span class="b-choice-sub">Default</span>');
   });
 });
