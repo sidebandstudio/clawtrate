@@ -34,20 +34,20 @@ describe("withLoginPath", () => {
     const { run, ran } = runner({
       "/bin/zsh": () =>
         `a greeting from the profile\n${printed({
-          PATH: "/opt/homebrew/bin:/Users/p/.local/bin:/usr/bin:/bin",
+          PATH: "/opt/homebrew/bin:/var/person/.local/bin:/usr/bin:/bin",
           JAVA_HOME: "/opt/jdk",
         })}`,
     });
     const env = withLoginPath(
-      { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", SHELL: "/bin/zsh", HOME: "/Users/p" },
+      { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", SHELL: "/bin/zsh", HOME: "/var/person" },
       "darwin",
       run,
       () => "/bin/zsh",
     );
     expect(env).toEqual({
-      PATH: "/opt/homebrew/bin:/Users/p/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+      PATH: "/opt/homebrew/bin:/var/person/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
       SHELL: "/bin/zsh",
-      HOME: "/Users/p",
+      HOME: "/var/person",
       JAVA_HOME: "/opt/jdk",
     });
     // One login shell, asked once, with a deadline.
@@ -65,11 +65,11 @@ describe("withLoginPath", () => {
   it("asks the next shell when one gives no PATH", () => {
     const { run } = runner({
       "/bin/fish": () => printed({ JAVA_HOME: "/opt/jdk" }),
-      "/bin/bash": () => printed({ PATH: "/home/p/.cargo/bin:/usr/bin" }),
+      "/bin/bash": () => printed({ PATH: "/var/person/.cargo/bin:/usr/bin" }),
     });
     expect(
       withLoginPath({ PATH: "/usr/bin", SHELL: "/bin/fish" }, "linux", run, () => undefined),
-    ).toMatchObject({ PATH: "/home/p/.cargo/bin:/usr/bin" });
+    ).toMatchObject({ PATH: "/var/person/.cargo/bin:/usr/bin" });
   });
 
   it("asks no shell on Windows", () => {
