@@ -40,6 +40,12 @@ export interface EngineClientOptions {
   open(url: string): EngineSocket;
   credential: string;
   clock?: EngineClock;
+  /**
+   * False when the host reconnects it: after a drop nothing is dialled until the host calls
+   * `connect` or `retry`, and `connect` keeps what waits for an answer and sends it again once on
+   * the next welcome, as a reconnect of the client's own does.
+   */
+  reconnect?: boolean;
 }
 
 export interface EngineClient extends HostClient {
@@ -67,7 +73,7 @@ export interface EngineClient extends HostClient {
 }
 
 export function createEngineClient(options: EngineClientOptions): EngineClient {
-  const { open, clock = SYSTEM_CLOCK } = options;
+  const { open, clock = SYSTEM_CLOCK, reconnect = true } = options;
   let credential = options.credential;
   const store = createStore<ClawtrateState>(initialState);
   const requests = createRequests(randomId());
@@ -171,6 +177,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     ready = false;
     if (address === null) return;
     requests.dropped();
+    if (!reconnect) return connection({ status: "reconnecting", retryAt: null });
     const wait = retryWait(attempt);
     attempt += 1;
     connection({ status: "reconnecting", retryAt: clock.now() + wait });
@@ -203,6 +210,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     ready = false;
     closing?.close();
     failAll();
+  };
+
+  /** The socket goes, as in a drop: what waits is sent again once on the next welcome. */
+  const drop = () => {
+    cancelRetry?.();
+    cancelRetry = null;
+    const closing = socket;
+    socket = null;
+    ready = false;
+    closing?.close();
+    requests.dropped();
   };
 
   /** The connection ended for good: what waits on an answer, or on the shell, will never know. */
@@ -256,7 +274,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return address === null ? null : { url: address, token: null };
     },
     async connect({ url, token }: ConnectOptions) {
-      close();
+      if (reconnect) close();
+      else drop();
       if (token) credential = token;
       const target = store.get().connection.target + 1;
       const fresh = url !== store.get().connection.gatewayUrl;
@@ -264,7 +283,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         records.clear();
         bots = [];
         shellSequence = 0;
-        engineId = null;
+        // What waits is sent only to the engine it was meant for: another one forgets it.
+        if (reconnect) engineId = null;
       }
       address = url;
       attempt = 0;

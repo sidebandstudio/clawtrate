@@ -973,6 +973,7 @@ const connection = object<ConnectionState>()({
   restart: ENUM,
   target: NUMBER,
   paired: FLAG,
+  engine: FLAG,
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,
     fileBytes: NUMBER,
