@@ -961,16 +961,28 @@ describe("schedules brought over", () => {
       }
       expect(fired()).toBe(0);
 
-      // The person turns one on and renames another.
+      // The person turns one on, renames another and removes a third.
       const byName = new Map((await listed()).map((each) => [each.name, each.id]));
       const inbox = byName.get("Inbox") as string;
       const brief = byName.get("Brief") as string;
       expect(await ask(e.peer, "command", "checkin.enable", { checkInId: inbox })).toEqual([]);
       await ask(e.peer, "command", "checkin.update", { checkInId: brief, name: "Weekdays" });
+      await ask(e.peer, "command", "checkin.remove", { checkInId: byName.get("Presents") });
+      byName.delete("Presents");
 
+      const ahead = (await ask(e.peer, "read", "import.preview", { home: homes[0]?.id })) as {
+        bots: { schedules: number; left: Record<string, number>; new: { schedules: number } }[];
+      };
+      expect(ahead.bots[0]).toMatchObject({
+        schedules: (preview.bots[0]?.schedules ?? 0) - 1,
+        left: { schedulesRemoved: 1 },
+        new: { schedules: 0 },
+      });
       const again = await importAll(e);
       expect(treeHash(root)).toEqual(before);
       expect(again.bots.map((each) => each.came.schedules ?? 0)).toEqual(bots.map(() => 0));
+      // The one removed here stays removed, counted as left behind for that.
+      expect(again.bots[0]?.left.schedulesRemoved).toBe(1);
       const after = await listed();
       expect(after.map((each) => each.id).sort()).toEqual([...byName.values()].sort());
       expect(after.find((each) => each.id === inbox)).toMatchObject({

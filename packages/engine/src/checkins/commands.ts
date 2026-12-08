@@ -230,6 +230,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const sourceId = text(payload, "source") ?? null;
     // Importing the same schedule again makes nothing.
     if (sourceId !== null && state.checkInOfSource(sourceId) !== undefined) return NOTHING;
+    // Nor one the person removed.
+    if (sourceId !== null && state.checkInSourceRemoved(sourceId)) return NOTHING;
     const schedule = fields.schedule as Schedule;
     // An imported schedule never fires until a person turns it on.
     const imported = sourceId !== null;
@@ -290,8 +292,10 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   "checkin.remove"(state, command) {
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
+    // An imported one keeps its source, so the next import leaves it out.
+    const source = checkIn.sourceId === null ? {} : { sourceId: checkIn.sourceId };
     return {
-      events: [{ kind: "checkin.removed", payload: { checkInId: checkIn.id } }],
+      events: [{ kind: "checkin.removed", payload: { checkInId: checkIn.id, ...source } }],
       effects: [],
     };
   },

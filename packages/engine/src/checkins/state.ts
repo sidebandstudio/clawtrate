@@ -101,6 +101,8 @@ export interface CheckInView {
   ranAt(checkInId: string, slot: number): boolean;
   /** How many check-ins the bot has that it made itself. */
   botMadeCheckIns(botId: string): number;
+  /** Whether the person removed the check-in an import made from `sourceId`. */
+  checkInSourceRemoved(sourceId: string): boolean;
 }
 
 export function checkInView(db: DatabaseSync): CheckInView {
@@ -124,6 +126,9 @@ export function checkInView(db: DatabaseSync): CheckInView {
       db
         .prepare("SELECT 1 FROM check_in_runs WHERE check_in_id = ? AND slot = ?")
         .get(checkInId, slot) !== undefined,
+    checkInSourceRemoved: (sourceId) =>
+      db.prepare("SELECT 1 FROM removed_check_in_sources WHERE source_id = ?").get(sourceId) !==
+      undefined,
     botMadeCheckIns: (botId) =>
       Number(
         db
@@ -263,6 +268,12 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
   },
   "checkin.removed"(db, event) {
     const id = idOf(event);
+    const { sourceId } = event.payload;
+    if (typeof sourceId === "string") {
+      db.prepare("INSERT OR IGNORE INTO removed_check_in_sources (source_id) VALUES (?)").run(
+        sourceId,
+      );
+    }
     db.prepare("DELETE FROM check_in_runs WHERE check_in_id = ?").run(id);
     db.prepare("DELETE FROM check_ins WHERE id = ?").run(id);
   },

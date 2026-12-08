@@ -266,6 +266,11 @@ export function importReaders(options: {
         const schedules = schedulesOf(found.product, home, bot, now);
         const left: Counts = { ...read };
         for (const [reason, count] of Object.entries(schedules.left)) add(left, reason, count);
+        const removed = record.view(
+          (state) =>
+            schedules.made.filter((each) => state.checkInSourceRemoved(each.source)).length,
+        );
+        add(left, "schedulesRemoved", removed);
         const picture =
           bot.picture === undefined ? "none" : bot.picture.kind === "file" ? "file" : "address";
         const since = record.view((state) => {
@@ -280,7 +285,9 @@ export function importReaders(options: {
               (chat) => state.taskOfSource(chatSource(source, chat)) === undefined,
             ).length,
             schedules: schedules.made.filter(
-              (each) => state.checkInOfSource(each.source) === undefined,
+              (each) =>
+                state.checkInOfSource(each.source) === undefined &&
+                !state.checkInSourceRemoved(each.source),
             ).length,
           };
         });
@@ -290,7 +297,7 @@ export function importReaders(options: {
           picture,
           files,
           skills,
-          schedules: schedules.made.length,
+          schedules: schedules.made.length - removed,
           chats,
           left,
           before: since !== undefined,
@@ -667,6 +674,10 @@ export function importEffectHandlers(options: {
         result: ImportedBot,
       ) => {
         for (const { source, checkIn } of made) {
+          if (record.view((state) => state.checkInSourceRemoved(source))) {
+            add(result.left, "schedulesRemoved");
+            continue;
+          }
           const payload = { botId, ...checkIn, target: "new-task", source };
           const created = commit("checkin.create", `schedule:${hash(source)}`, payload);
           if (created.receipt.status === "refused") add(result.left, "schedulesRefused");
