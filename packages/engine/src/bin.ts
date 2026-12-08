@@ -13,7 +13,14 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
 import { realEngineOptions } from "./real.ts";
-import { runPair, runServe, runSharingOff, runStatus, type TunnelStatus } from "./serve.ts";
+import {
+  personCommandUnavailable,
+  runPair,
+  runServe,
+  runSharingOff,
+  runStatus,
+  type TunnelStatus,
+} from "./serve.ts";
 import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
 
@@ -141,9 +148,9 @@ const fail = (error: unknown): never => {
 
 /** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
 async function personCommand(command: string, argv: readonly string[]): Promise<void> {
-  if (process.platform === "win32") {
-    return fail(new Error(`clawtrate-engine ${command} is not available on Windows yet.`));
-  }
+  const { platform } = process;
+  const unavailable = personCommandUnavailable(command, platform);
+  if (unavailable !== undefined) return fail(new Error(unavailable));
   const personHome = homedir();
   const { stdout } = process;
   if (command === "serve") {
@@ -154,17 +161,18 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       argv,
       ...realEngineOptions(process.env),
       personHome,
+      platform,
       setUp: { start: spawnSetUpProgram, home: personHome },
       stdout,
       stop: stop.signal,
     }).catch(fail);
     await closed.catch(fail);
   } else if (command === "pair") {
-    await runPair({ argv, personHome, stdout, tunnelStatus: readTunnel }).catch(fail);
+    await runPair({ argv, personHome, platform, stdout, tunnelStatus: readTunnel }).catch(fail);
   } else if (command === "status") {
-    await runStatus({ argv, personHome, stdout }).catch(fail);
+    await runStatus({ argv, personHome, platform, stdout }).catch(fail);
   } else if (argv[0] === "off") {
-    await runSharingOff({ argv: argv.slice(1), personHome, stdout }).catch(fail);
+    await runSharingOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
   } else {
     fail(new Error("Use: clawtrate-engine sharing off [--home <folder>]"));
   }

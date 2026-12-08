@@ -20,6 +20,7 @@ import type { ProgramLaunch } from "@clawtrate/agents";
 import type { AgentSetUp } from "../src/agents/setup.ts";
 import {
   askControl,
+  checkControlPath,
   CONTROL_DEADLINE_MS,
   CONTROL_SOCKET,
   MAX_CONTROL_CONNECTIONS,
@@ -27,6 +28,7 @@ import {
 } from "../src/control.ts";
 import {
   defaultServeHome,
+  personCommandUnavailable,
   pairLink,
   runPair,
   runServe,
@@ -36,7 +38,7 @@ import {
   tunnelHost,
 } from "../src/serve.ts";
 import { startEngine } from "../src/start.ts";
-import { connect, SECRET } from "./socket.ts";
+import { connect, manualClock, SECRET } from "./socket.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 
 /** The run's owner's secret, looked for afterwards in the home and the output. */
@@ -100,6 +102,7 @@ async function serveIn(personHome: string, argv: string[]) {
     agents: agents(),
     env: { ENGINE_TEST: "yes" },
     personHome,
+    platform: process.platform,
     setUp,
     stdout: out.stream,
     stop: stop.signal,
@@ -162,7 +165,7 @@ async function pairIn(
   tunnelStatus: () => Promise<string> = noTunnel,
 ) {
   const out = output();
-  await runPair({ argv, personHome, stdout: out.stream, tunnelStatus });
+  await runPair({ argv, personHome, platform: process.platform, stdout: out.stream, tunnelStatus });
   return out.text;
 }
 
@@ -242,7 +245,9 @@ describe("serve", () => {
       `Another engine is running in ${home}.`,
     );
     // The first one's socket still answers.
-    expect(await askControl(home, { request: "status" })).toMatchObject({ ok: true });
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      ok: true,
+    });
   });
 
   it("writes and prints nothing of its secret", async () => {
@@ -280,14 +285,14 @@ describe("the control socket", () => {
     const { personHome, home } = homes();
     const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
     const { port, engineId } = serving.engine;
-    expect(await askControl(home, { request: "status" })).toEqual({
+    expect(await askControl(home, { request: "status" }, process.platform)).toEqual({
       ok: true,
       port,
       engineId,
       sharing: false,
       devices: 0,
     });
-    const made = await askControl(home, { request: "code", host: HOST });
+    const made = await askControl(home, { request: "code", host: HOST }, process.platform);
     expect(made).toMatchObject({
       ok: true,
       host: HOST,
@@ -300,14 +305,16 @@ describe("the control socket", () => {
       pair: { code: (made as unknown as { code: string }).code, name: "Phone" },
     });
     expect(await peer.next()).toMatchObject({ t: "welcome" });
-    expect(await askControl(home, { request: "status" })).toMatchObject({
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
       sharing: true,
       devices: 1,
     });
 
-    expect(await askControl(home, { request: "sharing-off" })).toEqual({ ok: true });
+    expect(await askControl(home, { request: "sharing-off" }, process.platform)).toEqual({
+      ok: true,
+    });
     expect(await peer.next()).toMatchObject({ t: "refused", reason: "revoked" });
-    expect(await askControl(home, { request: "status" })).toMatchObject({
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
       sharing: false,
       devices: 0,
     });
@@ -324,7 +331,9 @@ describe("the control socket", () => {
     expect(await raw(path, `${"x".repeat(MAX_CONTROL_REQUEST_BYTES + 1)}`)).toBe(
       refused("too large"),
     );
-    expect(await askControl(home, { request: "status" })).toMatchObject({ sharing: false });
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      sharing: false,
+    });
   });
 
   it(
@@ -343,7 +352,9 @@ describe("the control socket", () => {
       expect(Date.now() - began).toBeLessThan(CONTROL_DEADLINE_MS / 2);
       expect(await Promise.all(silent)).toEqual(silent.map(() => ""));
       expect(Date.now() - began).toBeGreaterThan(CONTROL_DEADLINE_MS / 2);
-      expect(await askControl(home, { request: "status" })).toMatchObject({ ok: true });
+      expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+        ok: true,
+      });
     },
     CONTROL_DEADLINE_MS * 4,
   );
@@ -373,7 +384,9 @@ describe("the control socket", () => {
       for (const answer of answers) expect(answer).toContain('"ok":true');
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(await askControl(home, { request: "status" })).toMatchObject({ ok: true });
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      ok: true,
+    });
 
     // At the limit, one more is told the engine is busy, and the command says so plainly.
     const silent = Array.from({ length: MAX_CONTROL_CONNECTIONS }, () => {
@@ -385,7 +398,12 @@ describe("the control socket", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     const out = output();
     await expect(
-      runStatus({ argv: ["--home", home], personHome, stdout: out.stream }),
+      runStatus({
+        argv: ["--home", home],
+        personHome,
+        platform: process.platform,
+        stdout: out.stream,
+      }),
     ).rejects.toThrow(/^The engine is busy; try again in a moment\.$/);
   });
 
@@ -410,7 +428,9 @@ describe("the control socket", () => {
     await new Promise((resolve) => left.close(resolve));
     expect(lstatSync(path).isSocket()).toBe(true);
     const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
-    expect(await askControl(home, { request: "status" })).toMatchObject({ ok: true });
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      ok: true,
+    });
     await serving.stop();
 
     const elsewhere = join(tempDir("serve-elsewhere-"), "target");
@@ -428,6 +448,41 @@ describe("the control socket", () => {
       "is not a socket",
     );
     expect(readFileSync(path, "utf8")).toBe("kept");
+  });
+
+  it("cuts a silent connection by the engine's own clock", async () => {
+    const { home } = homes();
+    const clock = manualClock();
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: agents(),
+      env: {},
+      clock,
+      control: { platform: process.platform },
+    });
+    onTestFinished(() => engine.close());
+    const silent = raw(join(home, CONTROL_SOCKET));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    clock.advance(CONTROL_DEADLINE_MS);
+    const cut = await Promise.race([
+      silent.then(() => "cut"),
+      new Promise((resolve) => setTimeout(() => resolve("still open"), 1000)),
+    ]);
+    expect(cut).toBe("cut");
+  });
+
+  it("measures the socket's path by the system it is given", async () => {
+    // 104 bytes with its closing zero on macOS, 108 on Linux.
+    const path = `/${"p".repeat(104)}`;
+    expect(() => checkControlPath(path, "darwin")).toThrow("use a shorter --home");
+    expect(() => checkControlPath(path, "linux")).not.toThrow();
+    const { personHome } = homes();
+    const home = join(tempDir("s-"), "h".repeat(100)).slice(0, 104 - CONTROL_SOCKET.length - 1);
+    const status = (platform: NodeJS.Platform) =>
+      runStatus({ argv: ["--home", home], personHome, platform, stdout: output().stream });
+    await expect(status("darwin")).rejects.toThrow("use a shorter --home");
+    await expect(status("linux")).rejects.toThrow("No engine is running in");
   });
 
   it("is not opened by an engine started the app's way", async () => {
@@ -488,7 +543,9 @@ describe("pair", () => {
     expect(third).toContain(`Address: ${HOST}\n`);
     await pairThrough(codeOf(third));
     // The socket's own request takes the same rule.
-    expect(await askControl(home, { request: "code", host: `${HOST}:443` })).toMatchObject({
+    expect(
+      await askControl(home, { request: "code", host: `${HOST}:443` }, process.platform),
+    ).toMatchObject({
       host: HOST,
     });
   });
@@ -524,13 +581,21 @@ describe("pair", () => {
     for (const tunnel of others) {
       const out = output();
       await expect(
-        runPair({ argv: ["--home", home], personHome, stdout: out.stream, tunnelStatus: tunnel }),
+        runPair({
+          argv: ["--home", home],
+          personHome,
+          platform: process.platform,
+          stdout: out.stream,
+          tunnelStatus: tunnel,
+        }),
       ).rejects.toThrow(
         `This engine can only be reached from this computer. Give the address a tunnel serves port ${port} at: clawtrate-engine pair --home ${home} --host <name>`,
       );
       expect(out.text).toBe("");
     }
-    expect(await askControl(home, { request: "status" })).toMatchObject({ sharing: false });
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      sharing: false,
+    });
   });
 
   it("says to run serve when no engine runs in the home", async () => {
@@ -539,7 +604,9 @@ describe("pair", () => {
       `No engine is running in ${home}; start one with: clawtrate-engine serve --home ${home}`,
     );
     const out = output();
-    await expect(runStatus({ argv: [], personHome, stdout: out.stream })).rejects.toThrow(
+    await expect(
+      runStatus({ argv: [], personHome, platform: process.platform, stdout: out.stream }),
+    ).rejects.toThrow(
       `No engine is running in ${defaultServeHome(personHome)}; start one with: clawtrate-engine serve`,
     );
   });
@@ -547,7 +614,12 @@ describe("pair", () => {
   it("says what is wrong in one plain line, never the system's own error", async () => {
     const { personHome, home } = homes();
     const run = (argv: string[]) =>
-      runStatus({ argv: ["--home", home, ...argv], personHome, stdout: output().stream });
+      runStatus({
+        argv: ["--home", home, ...argv],
+        personHome,
+        platform: process.platform,
+        stdout: output().stream,
+      });
     const noEngine = `No engine is running in ${home}; start one with: clawtrate-engine serve --home ${home}`;
     // A regular file where the socket would be.
     mkdirSync(home, { mode: 0o700 });
@@ -556,7 +628,12 @@ describe("pair", () => {
     // A home whose path is too long for a socket: the line `serve` gives, before any connect.
     const long = join(tempDir("serve-long-"), "h".repeat(120));
     await expect(
-      runStatus({ argv: ["--home", long], personHome, stdout: output().stream }),
+      runStatus({
+        argv: ["--home", long],
+        personHome,
+        platform: process.platform,
+        stdout: output().stream,
+      }),
     ).rejects.toThrow("The home's path is too long for its control socket; use a shorter --home.");
   });
 
@@ -591,13 +668,36 @@ describe("pair", () => {
     const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
     await pairIn(personHome, ["--home", home, "--host", HOST]);
     const status = output();
-    await runStatus({ argv: ["--home", home], personHome, stdout: status.stream });
+    await runStatus({
+      argv: ["--home", home],
+      personHome,
+      platform: process.platform,
+      stdout: status.stream,
+    });
     expect(status.text).toBe(
       `The engine ${serving.engine.engineId} listens on 127.0.0.1:${serving.engine.port}.\nSharing is on, with 0 devices.\n`,
     );
     const off = output();
-    await runSharingOff({ argv: ["--home", home], personHome, stdout: off.stream });
+    await runSharingOff({
+      argv: ["--home", home],
+      personHome,
+      platform: process.platform,
+      stdout: off.stream,
+    });
     expect(off.text).toBe("Sharing is off. Every device has to pair again.\n");
+  });
+});
+
+describe("on Windows", () => {
+  it("says in one line that the commands are not available yet", () => {
+    expect(personCommandUnavailable("serve", "win32")).toBe(
+      "clawtrate-engine serve is not available on Windows yet.",
+    );
+    expect(personCommandUnavailable("pair", "win32")).toBe(
+      "clawtrate-engine pair is not available on Windows yet.",
+    );
+    expect(personCommandUnavailable("serve", "darwin")).toBeUndefined();
+    expect(personCommandUnavailable("pair", "linux")).toBeUndefined();
   });
 });
 

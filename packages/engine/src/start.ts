@@ -64,7 +64,7 @@ export interface StartEngineOptions {
    * Listens on `<home>/control.sock` as well, where the person at this computer may make a code,
    * read the status and turn sharing off, as the owner. Only `serve` asks for it.
    */
-  control?: boolean;
+  control?: { platform: NodeJS.Platform };
 }
 
 export interface Engine {
@@ -194,12 +194,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       programs,
     });
     // Only once the home's lock is held: a socket file left in the home is then this engine's.
-    if (options.control === true) {
-      control = await startControlSocket(folder, {
-        port: server.port,
-        engineId: record.engineId,
-        owner: server.owner,
-      });
+    if (options.control !== undefined) {
+      const { port, owner } = server;
+      const { platform } = options.control;
+      control = await startControlSocket(
+        folder,
+        { port, engineId: record.engineId, owner },
+        { clock, platform },
+      );
     }
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });

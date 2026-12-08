@@ -27,8 +27,8 @@ export class ControlPathTooLongError extends Error {
   }
 }
 
-/** Throws when `path` is longer than a socket's path may be here. */
-export function checkControlPath(path: string, platform: NodeJS.Platform = process.platform): void {
+/** Throws when `path` is longer than a socket's path may be on `platform`. */
+export function checkControlPath(path: string, platform: NodeJS.Platform): void {
   const limit = SOCKET_PATH_LIMIT[platform] ?? 104;
   if (Buffer.byteLength(path) >= limit) throw new ControlPathTooLongError();
 }
@@ -83,6 +83,12 @@ export interface ControlSocket {
   close(): Promise<void>;
 }
 
+/** The engine's clock, and the system the socket's path is measured for. */
+export interface ControlOptions {
+  clock: { after(ms: number, fn: () => void): () => void };
+  platform: NodeJS.Platform;
+}
+
 const socketAt = (path: string) => {
   try {
     return lstatSync(path);
@@ -99,9 +105,10 @@ const socketAt = (path: string) => {
 export async function startControlSocket(
   home: string,
   engine: ControlEngine,
+  { clock, platform }: ControlOptions,
 ): Promise<ControlSocket> {
   const path = controlPath(home);
-  checkControlPath(path);
+  checkControlPath(path, platform);
   const found = socketAt(path);
   if (found !== undefined) {
     if (!found.isSocket()) throw new Error(`${path} is not a socket; it is left as it is.`);
@@ -122,9 +129,9 @@ export async function startControlSocket(
     let size = 0;
     const answer = (given: ControlAnswer): void => reply(socket, given);
     // Until the connection is gone, whether or not it has its answer.
-    const deadline = setTimeout(() => socket.destroy(), CONTROL_DEADLINE_MS);
+    const cancelDeadline = clock.after(CONTROL_DEADLINE_MS, () => socket.destroy());
     socket.on("close", () => {
-      clearTimeout(deadline);
+      cancelDeadline();
       open.delete(socket);
     });
     socket.on("data", (chunk: Buffer) => {
@@ -175,10 +182,14 @@ export class NoEngineError extends Error {
  * Sends `request` to the engine serving `home` and resolves with its answer. With no socket
  * there, or nothing listening on it, it rejects with `NoEngineError`.
  */
-export function askControl(home: string, request: ControlRequest): Promise<ControlAnswer> {
+export function askControl(
+  home: string,
+  request: ControlRequest,
+  platform: NodeJS.Platform,
+): Promise<ControlAnswer> {
   const path = controlPath(home);
   try {
-    checkControlPath(path);
+    checkControlPath(path, platform);
     if (socketAt(path)?.isSocket() !== true) throw new NoEngineError(`${path} is not a socket.`);
   } catch (error) {
     return Promise.reject(error instanceof Error ? error : new Error(String(error)));

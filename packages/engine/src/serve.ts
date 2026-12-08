@@ -114,6 +114,8 @@ export interface RunServeOptions {
   env: Readonly<Record<string, string>>;
   /** The person's home folder: where the default home is. */
   personHome: string;
+  /** This computer's system: the control socket's path is measured for it. */
+  platform: NodeJS.Platform;
   /** What installs an agent's program and starts its sign-in. */
   setUp: AgentSetUp;
   importFrom?: ImportFrom;
@@ -149,7 +151,9 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   const taken = await Promise.all([answers("127.0.0.1", port), answers("::1", port)]);
   if (taken.includes(true)) {
     // The engine of this home itself: its own line.
-    const running = await askControl(home, { request: "status" }).catch(() => undefined);
+    const running = await askControl(home, { request: "status" }, options.platform).catch(
+      () => undefined,
+    );
     throw running?.ok === true ? new HomeInUseError(home) : portInUse();
   }
   let engine: Engine;
@@ -161,7 +165,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
       agents,
       env,
       setUp,
-      control: true,
+      control: { platform: options.platform },
       ...(importFrom === undefined ? {} : { importFrom }),
       ...(computer && { computer }),
     });
@@ -194,6 +198,13 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   return { engine, closed };
 }
 
+/** The line for a command that is not available on `platform`; undefined where it is. */
+export const personCommandUnavailable = (
+  command: string,
+  platform: NodeJS.Platform,
+): string | undefined =>
+  platform === "win32" ? `clawtrate-engine ${command} is not available on Windows yet.` : undefined;
+
 /** Reads what the tunnel serves; resolves with its status as JSON text. */
 export type TunnelStatus = () => Promise<string>;
 
@@ -201,6 +212,8 @@ export interface ControlCommandOptions {
   /** The arguments after the command. */
   argv: readonly string[];
   personHome: string;
+  /** This computer's system: the control socket's path is measured for it. */
+  platform: NodeJS.Platform;
   stdout: Writable;
 }
 
@@ -221,13 +234,12 @@ const homeFlag = (given: string | undefined): string =>
   given === undefined ? "" : ` --home ${given}`;
 
 async function ask(
-  home: string,
-  given: string | undefined,
+  { home, given, platform }: { home: string; given: string | undefined; platform: NodeJS.Platform },
   request: ControlRequest,
 ): Promise<ControlAnswer & { ok: true }> {
   let answer: ControlAnswer;
   try {
-    answer = await askControl(home, request);
+    answer = await askControl(home, request, platform);
   } catch (error) {
     if (error instanceof NoEngineError) {
       throw new Error(
@@ -293,7 +305,10 @@ export async function runPair(options: RunPairOptions): Promise<void> {
     if (given === undefined)
       throw new Error("--host takes a name, with a port when it is not 443.");
   }
-  const status = await ask(home, values.home, { request: "status" });
+  const status = await ask(
+    { home, given: values.home, platform: options.platform },
+    { request: "status" },
+  );
   const port = status.port as number;
   let host = given ?? readKept(home).host;
   if (host === undefined) {
@@ -306,7 +321,10 @@ export async function runPair(options: RunPairOptions): Promise<void> {
     );
   }
   if (given !== undefined) keep(home, { host: given });
-  const answer = await ask(home, values.home, { request: "code", host });
+  const answer = await ask(
+    { home, given: values.home, platform: options.platform },
+    { request: "code", host },
+  );
   const code = answer.code as string;
   const expires = new Date(answer.expiresAt as number).toLocaleTimeString([], {
     hour: "2-digit",
@@ -327,7 +345,10 @@ export async function runPair(options: RunPairOptions): Promise<void> {
 export async function runStatus(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
   const home = homeOf(values.home, options.personHome);
-  const status = await ask(home, values.home, { request: "status" });
+  const status = await ask(
+    { home, given: values.home, platform: options.platform },
+    { request: "status" },
+  );
   const devices = status.devices as number;
   const sharing =
     status.sharing === true
@@ -342,6 +363,6 @@ export async function runStatus(options: ControlCommandOptions): Promise<void> {
 export async function runSharingOff(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
   const home = homeOf(values.home, options.personHome);
-  await ask(home, values.home, { request: "sharing-off" });
+  await ask({ home, given: values.home, platform: options.platform }, { request: "sharing-off" });
   options.stdout.write("Sharing is off. Every device has to pair again.\n");
 }
