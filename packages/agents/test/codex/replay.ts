@@ -67,7 +67,8 @@ export function forOurClient(recording: Recording): Recording {
  *   (required by the protocol at rust-v0.171.0, absent from the 0.156.1 recordings).
  * - `turn/start`: `collaborationMode` when it is Codex's default mode, which is what Codex uses
  *   when none is sent (the field is not in the protocol at rust-v0.171.0). Plan mode is never
- *   dropped here.
+ *   dropped here. `serviceTier` when it is standard speed, which this client says on every turn
+ *   and the recorded client never did.
  * - `turn/steer`: `clientUserMessageId` (an id the recorded client made for its own messages).
  * - Text input: `text_elements` (required at rust-v0.171.0, absent from the 0.156.1 recordings).
  * - `thread/start` and `thread/resume`: `developerInstructions` (the recordings had none; the
@@ -84,6 +85,9 @@ export function normalize(frame: unknown): unknown {
   }
   if (copy.method === "turn/start" && params.collaborationMode?.mode === "default") {
     delete params.collaborationMode;
+  }
+  if (copy.method === "turn/start" && (params.serviceTier as unknown) === "default") {
+    delete params.serviceTier;
   }
   if (copy.method === "turn/steer") delete params.clientUserMessageId;
   if (copy.method === "thread/start" || copy.method === "thread/resume") {

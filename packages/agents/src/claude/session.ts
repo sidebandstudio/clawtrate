@@ -5,6 +5,7 @@
 
 import { readFileSync, statSync } from "node:fs";
 import type {
+  EffortLevel,
   SDKControlInterruptResponse,
   SDKMessage,
   SDKRateLimitInfo,
@@ -19,6 +20,7 @@ import type {
   RequestAnswer,
   SessionEvent,
   SteerInput,
+  TurnChoice,
   TurnEndedEvent,
   TurnFile,
   TurnInput,
@@ -34,6 +36,8 @@ import { AsyncQueue } from "./queue.ts";
 
 /** What Claude Code writes to standard error when a conversation to resume is gone. */
 const NOT_FOUND = "No conversation found with session ID:";
+/** What Claude Code writes to standard error when it refuses the model or effort it was started with. */
+const REFUSED_OPTION = /option '--(model|effort)\b/;
 /** How much of standard error is kept, only to look for known texts in. */
 const STDERR_TAIL = 4096;
 /**
@@ -108,6 +112,8 @@ export class ClaudeSession implements AgentSession {
   /** Opened on a stored conversation that Claude Code has not yet confirmed. */
   #resuming: boolean;
   #missing = false;
+  /** The model, effort and speed Claude Code was last told; a new start is given them. */
+  #inForce: TurnChoice;
 
   constructor(input: OpenSessionInput, deps: SessionDeps) {
     this.#input = input;
@@ -117,6 +123,11 @@ export class ClaudeSession implements AgentSession {
     this.#asks = new Asks((event) => this.#emit(event), input.permissionMode === "ask");
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
+    this.#inForce = {
+      ...(input.model === undefined ? {} : { model: input.model }),
+      ...(input.effort === undefined ? {} : { effort: input.effort }),
+      fast: input.fast === true,
+    };
     this.#state = {
       type: "session",
       status: "ready",
@@ -149,7 +160,43 @@ export class ClaudeSession implements AgentSession {
     this.#limit = undefined;
     this.#translator.lastError = undefined;
     this.#emit({ type: "turn_started", turnId: turn.id });
+    if (input.choice !== undefined) {
+      try {
+        await this.#choose(input.choice);
+      } catch {
+        // Claude Code would not take it; its words are not passed on.
+        return this.#endTurn(turn, { outcome: "failed", failure: { kind: "model_refused" } });
+      }
+      if (this.#turn !== turn) return;
+    }
     this.#push(turn, this.#message(input));
+  }
+
+  /**
+   * Tells the live session what differs in `choice`: the model by `setModel`, the effort and the
+   * speed by the flag-tier settings. An effort left out keeps the one in force.
+   */
+  async #choose(choice: TurnChoice) {
+    const query = this.#query;
+    const now = this.#inForce;
+    if (query === null) return;
+    if (choice.model !== now.model) {
+      await query.setModel(choice.model);
+      const { model: _model, ...rest } = this.#inForce;
+      this.#inForce = choice.model === undefined ? rest : { ...rest, model: choice.model };
+    }
+    const effort = choice.effort !== undefined && choice.effort !== now.effort;
+    const fast = choice.fast !== now.fast;
+    if (!effort && !fast) return;
+    await query.applyFlagSettings({
+      ...(effort ? { effortLevel: choice.effort as EffortLevel } : {}),
+      ...(fast ? { fastMode: choice.fast } : {}),
+    });
+    this.#inForce = {
+      ...this.#inForce,
+      ...(effort ? { effort: choice.effort } : {}),
+      fast: choice.fast,
+    };
   }
 
   async steerTurn(input: SteerInput): Promise<void> {
@@ -190,8 +237,9 @@ export class ClaudeSession implements AgentSession {
   }
 
   #start(resumeSessionId: string | undefined) {
-    const { resumeSessionId: _stored, ...fresh } = this.#input;
-    const input = resumeSessionId === undefined ? fresh : { ...fresh, resumeSessionId };
+    const { resumeSessionId: _stored, model: _model, effort: _effort, ...fresh } = this.#input;
+    const chosen = { ...fresh, ...this.#inForce };
+    const input = resumeSessionId === undefined ? chosen : { ...chosen, resumeSessionId };
     const options = queryOptions(input, this.#deps.executable, {
       canUseTool: (toolName, toolInput, options) =>
         this.#asks.decide(this.#turn?.id ?? null, toolName, toolInput, options),
@@ -334,11 +382,10 @@ export class ClaudeSession implements AgentSession {
     }
     this.#prompts.end();
     if (turn) {
+      const kind = REFUSED_OPTION.test(this.#stderr) ? "model_refused" : "process_ended";
       this.#endTurn(
         turn,
-        turn.stopping
-          ? { outcome: "stopped" }
-          : { outcome: "failed", failure: { kind: "process_ended" } },
+        turn.stopping ? { outcome: "stopped" } : { outcome: "failed", failure: { kind } },
       );
     }
     this.#emit({ type: "session", status: "closed" });

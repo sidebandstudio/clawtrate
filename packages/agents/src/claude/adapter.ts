@@ -5,6 +5,7 @@ import type {
   AgentAdapter,
   AgentCapabilities,
   AgentLook,
+  AgentModel,
   AgentSession,
   LookInput,
   NameTaskInput,
@@ -22,9 +23,11 @@ import {
   findClaude,
   hasManagedToolServers,
   loadQuery,
+  modelsQueryOptions,
   NO_SESSION_PERSISTENCE_REFUSED,
   type RunQuery,
 } from "./launch.ts";
+import { readClaudeModels } from "./models.ts";
 import { ClaudeSession } from "./session.ts";
 
 export interface ClaudeAdapterOptions {
@@ -46,7 +49,7 @@ const CAPABILITIES: AgentCapabilities = {
   canSteer: true,
   canResumeAfterRestart: true,
   permissionModes: CLAUDE_PERMISSION_MODES,
-  hasSpeedOption: false,
+  hasSpeedOption: true,
 };
 
 export class ClaudeAdapter implements AgentAdapter {
@@ -70,7 +73,10 @@ export class ClaudeAdapter implements AgentAdapter {
     return new ClaudeSession(input, { executable, run, log, newUuid });
   }
 
-  /** `claude --version` and `claude auth status --json` of the `claude` a session would start. */
+  /**
+   * `claude --version` and `claude auth status --json` of the `claude` a session would start, then,
+   * once signed in, its models, from a query opened only to ask for them.
+   */
   async look(input: LookInput): Promise<AgentLook> {
     const executable = await findClaude(input.env, this.#options.claudePath).catch(() => undefined);
     if (executable === undefined) return { found: false };
@@ -81,11 +87,26 @@ export class ClaudeAdapter implements AgentAdapter {
       const { code, stdout } = await runProgram(start, call, "Claude Code", input.signal);
       return { exitCode: code ?? -1, stdout };
     });
+    const models =
+      status.signedIn && !input.signal.aborted ? await this.#models(input, executable) : undefined;
     return {
       found: true,
       signedIn: status.signedIn,
       ...(status.plan === undefined ? {} : { plan: status.plan }),
+      ...(models === undefined ? {} : { models }),
     };
+  }
+
+  /** The models a query of `executable` reports; none when it gives none. */
+  async #models(input: LookInput, executable: string): Promise<AgentModel[] | undefined> {
+    try {
+      const run = this.#options.run ?? (await loadQuery());
+      const managed = await hasManagedToolServers(this.#options.managedToolServersPath);
+      const options = modelsQueryOptions(input, executable, managed);
+      return await readClaudeModels(run, options, input.signal);
+    } catch {
+      return undefined;
+    }
   }
 
   /** `claude auth login` of the `claude` a session would start. */

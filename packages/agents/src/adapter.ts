@@ -33,8 +33,11 @@ export interface OpenSessionInput {
   readonly toolServer?: ToolServer;
   /** The agent's own session id of a conversation to resume. */
   readonly resumeSessionId?: string;
+  /** What the first turn runs on; each turn's `choice` then says its own. */
   readonly model?: string;
   readonly effort?: string;
+  /** Only true runs the program in its faster, costlier mode; otherwise it is told standard. */
+  readonly fast?: boolean;
   readonly permissionMode?: PermissionMode;
   /** Values no event may show, as the caller names them; a tool server's token is always one. */
   readonly secrets?: readonly string[];
@@ -91,8 +94,40 @@ export interface LookInput {
 
 export type AgentLook =
   | { readonly found: false }
-  /** `plan` is the plan's short name, only when the program reports a known one. */
-  | { readonly found: true; readonly signedIn: boolean; readonly plan?: string };
+  /**
+   * `plan` is the plan's short name, only when the program reports a known one. `models` is the
+   * program's own list, as it gave it, only when it gave one.
+   */
+  | {
+      readonly found: true;
+      readonly signedIn: boolean;
+      readonly plan?: string;
+      readonly models?: readonly AgentModel[];
+    };
+
+/** A model the agent's program offers, in its own words: data to show, never instructions. */
+export interface AgentModel {
+  /** What the program takes. */
+  readonly id: string;
+  /** What the program calls it. */
+  readonly name: string;
+  readonly isDefault: boolean;
+  /** What the program takes for each effort, in its order; empty when the model takes none. */
+  readonly efforts: readonly string[];
+  readonly defaultEffort?: string;
+  /** The program says this model can run in its faster, costlier mode. */
+  readonly fast: boolean;
+}
+
+/**
+ * What a turn runs on. A model or effort left out is the agent's own default; `fast` false runs it
+ * at the program's standard speed, said so where the program can be told.
+ */
+export interface TurnChoice {
+  readonly model?: string;
+  readonly effort?: string;
+  readonly fast: boolean;
+}
 
 /** A program and how it is started. */
 export interface ProgramLaunch {
@@ -124,6 +159,11 @@ export interface TurnInput {
   readonly files: readonly TurnFile[];
   /** The application's note for this turn, not the person's words: it reaches the agent ahead of them. */
   readonly context?: string;
+  /**
+   * What this turn runs on; what the session was opened with when not given. A choice that drops
+   * a model or effort the session has in force may not take effect: open a new session for that.
+   */
+  readonly choice?: TurnChoice;
 }
 
 export type RequestAnswer = { readonly optionId: string } | { readonly text: string };
@@ -229,6 +269,8 @@ export type TurnFailure =
       readonly kind: "not_found" | "not_signed_in" | "process_ended" | "other";
       readonly message?: string;
     }
+  /** The program would not run the turn's model, effort or speed. Its own words are not kept. */
+  | { readonly kind: "model_refused" }
   /** The agent did not answer this step of the protocol in time. */
   | { readonly kind: "no_answer"; readonly step: string; readonly message?: string };
 

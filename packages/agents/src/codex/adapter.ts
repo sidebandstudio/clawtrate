@@ -49,7 +49,7 @@ const CAPABILITIES: AgentCapabilities = {
   canSteer: true,
   canResumeAfterRestart: true,
   permissionModes: CODEX_PERMISSION_MODES,
-  hasSpeedOption: false,
+  hasSpeedOption: true,
 };
 
 export class CodexAdapter implements AgentAdapter {
@@ -91,7 +91,10 @@ export class CodexAdapter implements AgentAdapter {
     return session;
   }
 
-  /** The account of the `codex` a session would start, read over a short-lived `codex app-server`. */
+  /**
+   * The account and the models of the `codex` a session would start, read over one short-lived
+   * `codex app-server`.
+   */
   async look(input: LookInput): Promise<AgentLook> {
     const codex = await findCodex(input.env, this.#options.codexPath);
     if (codex === undefined) return { found: false };
@@ -120,6 +123,7 @@ export class CodexAdapter implements AgentAdapter {
         found: true,
         signedIn: account.signedIn,
         ...(plan === undefined ? {} : { plan }),
+        ...(account.models === null ? {} : { models: account.models }),
       };
     } finally {
       process.stop();
