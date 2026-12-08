@@ -6,6 +6,7 @@ import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
 import type { BotSetup, TurnClock } from "./turns/runner.ts";
 import type { Message, Task } from "./types.ts";
+import { guardMarks, mark } from "@clawtrate/agents";
 
 /** The computer the engine runs on. */
 export interface Computer {
@@ -58,20 +59,14 @@ export const OTHER_BOT_MAX_BYTES = 160;
 /** A name or title a person or a bot gave is cut to this many bytes. */
 export const VALUE_MAX_BYTES = 160;
 /** Opens and closes the note at each turn. Where a person's text or a fact holds it, it is changed. */
-export const NOTE_OPEN = "<clawtrate-note>";
-export const NOTE_CLOSE = "</clawtrate-note>";
+export const NOTE_OPEN = mark("clawtrate-note").open;
+export const NOTE_CLOSE = mark("clawtrate-note").close;
 
-// What a reader may not see or may skip between a mark's characters: control and format
-// characters (zero-width ones, joiners, the direction overrides and isolates) and spaces.
-const IGNORED = "[\\p{Cc}\\p{Cf}\\s]*";
-/** The `<` of an opening or closing mark, whatever is ignored between its characters, in any case. */
-const MARK = new RegExp(
-  `<(?=${IGNORED}(?:/${IGNORED})?${[..."clawtrate-note"].join(IGNORED)})`,
-  "giu",
-);
-
-/** `text` with only the `<` of anything that reads as the note's mark changed, so it is no mark. */
-export const guardMark = (text: string): string => text.replace(MARK, "‹");
+/**
+ * `text` with the `<` of anything that reads as one of the application's marks changed, so it is no
+ * mark: the note's, a bot's message's, the attached files', the naming's (the one list is `MARKS`).
+ */
+export const guardMark = guardMarks;
 
 /** A fact as one line of data: spaces for line breaks, no control or format character, no mark. */
 const data = (text: string): string =>

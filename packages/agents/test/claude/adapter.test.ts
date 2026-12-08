@@ -536,7 +536,9 @@ describe("a person's files, sent to Claude Code", () => {
   };
   const line = (...files: { path: string }[]) =>
     "<attached-files>The person attached: " +
-    files.map((file) => `"${file.path.split("/").at(-1)}" at ${file.path}`).join("; ") +
+    files
+      .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
+      .join("; ") +
     "</attached-files>";
   const image = {
     type: "image",

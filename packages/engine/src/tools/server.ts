@@ -17,6 +17,7 @@ import { sentence } from "../bots/record.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import { askQuestion } from "./ask-question.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
+import { guardMark } from "../situation.ts";
 import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
 import { MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
 import { sendFile } from "./send-file.ts";
@@ -215,6 +216,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             text = "The tool failed.";
           }
         }
+        // What a tool returns holds words of people and other bots: none reads as the engine's mark.
+        text = guardMark(text);
         if (text.length > MAX_TOOL_RESULT_CHARS) {
           text = `${text.slice(0, MAX_TOOL_RESULT_CHARS)}\n[The rest is left out.]`;
         }

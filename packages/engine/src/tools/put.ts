@@ -24,14 +24,15 @@ const HASH = /^[0-9a-f]{64}$/;
 
 /**
  * Why a file's name is refused, or undefined for one kept as it is. It is a name only: it never
- * holds a separator, a control or format character, or a name a folder has of its own.
+ * holds a separator, a control or format character, a line or paragraph separator, or a name a
+ * folder has of its own.
  */
 export function nameRefusal(name: unknown): string | undefined {
   if (typeof name !== "string" || name.trim() === "") return "A file needs a name.";
   if (name.length > MAX_FILE_NAME_CHARS) {
     return `A file's name is at most ${MAX_FILE_NAME_CHARS} characters.`;
   }
-  if (/[/\\:\p{Cc}\p{Cf}]/u.test(name) || name === "." || name === "..") {
+  if (/[/\\:\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name) || name === "." || name === "..") {
     return "That file's name has a character a name can't have.";
   }
   return undefined;

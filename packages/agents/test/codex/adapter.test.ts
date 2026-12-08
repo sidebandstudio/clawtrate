@@ -372,8 +372,8 @@ describe("the Codex adapter", () => {
     const notes = { path: "/tmp/turn-files/t1/f2/notes.txt", mimeType: "text/plain" };
     const drawing = { path: "/tmp/turn-files/t1/f3/drawing.svg", mimeType: "image/svg+xml" };
     const line =
-      '<attached-files>The person attached: "notes.txt" at /tmp/turn-files/t1/f2/notes.txt; ' +
-      '"drawing.svg" at /tmp/turn-files/t1/f3/drawing.svg</attached-files>';
+      '<attached-files>The person attached: "notes.txt" at "/tmp/turn-files/t1/f2/notes.txt"; ' +
+      '"drawing.svg" at "/tmp/turn-files/t1/f3/drawing.svg"</attached-files>';
     /** Compared with the recording as the person's words alone; what was sent is checked after. */
     const asRecorded = (method: string) => (frame: unknown) => {
       const copy = normalize(frame) as { method?: string; params?: { input?: Frame[] } };
