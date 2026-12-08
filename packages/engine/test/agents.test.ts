@@ -2,8 +2,9 @@
 // program is ever started: each test gives its own stand-in starters, and the programs it finds
 // are files in temporary folders that nothing runs.
 import { EventEmitter } from "node:events";
-import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, openSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import {
   ClaudeAdapter,
   type AgentAdapter,
@@ -16,7 +17,9 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createAgentWork, setUpStarter, type SetUpChild } from "../src/agents/setup.ts";
+import { runEngine } from "../src/bin.ts";
 import {
+  FOLLOW_LOOK_MS,
   INSTALL_LIMIT_MS,
   LOOK_DEADLINE_MS,
   ownEnvironment,
@@ -497,7 +500,7 @@ describe("the calls' scopes", () => {
 });
 
 describe("the shell's agents", () => {
-  it("carries the list after the start's look and after an install ends", async () => {
+  it("carries the list after the first follow's look and after an install ends", async () => {
     const folder = tempDir("agents-path-");
     const stand = setUpStand();
     const claude = claudeChecks();
@@ -528,5 +531,114 @@ describe("the shell's agents", () => {
     placeProgram(folder, "claude");
     stand.children[0]!.exit(0);
     await shellUntil((agent) => agent.state === "not-signed-in" && !agent.installing);
+  });
+});
+
+/** Both real adapters on stand-in starters, with both programs on the PATH. */
+function standInAgents() {
+  const folder = tempDir("agents-path-");
+  placeProgram(folder, "claude");
+  placeProgram(folder, "codex");
+  const claude = claudeChecks();
+  const codex = codexChecks();
+  const agents = new Map<string, AgentAdapter>([
+    ["claude", new ClaudeAdapter({ startProgram: claude.start })],
+    ["codex", new CodexAdapter({ version: "0.0.0", start: codex.start })],
+  ]);
+  const started = () => claude.state.calls.length + codex.state.launches.length;
+  return { folder, claude, codex, agents, started };
+}
+
+describe("an engine nobody follows", () => {
+  async function engineWith() {
+    const stand = standInAgents();
+    const setUp = setUpStand();
+    const clock = manualClock();
+    const engine = await startEngine({
+      home: join(tempDir("engine-"), "home"),
+      ownerSecret: SECRET,
+      agents: stand.agents,
+      env: { PATH: stand.folder },
+      clock,
+      setUp: { start: setUp.start, platform: "darwin" },
+    });
+    onTestFinished(() => engine.close());
+    return { ...stand, setUp, clock, engine };
+  }
+
+  it("starts no agent program, however long it runs", async () => {
+    const { started, setUp, clock, engine } = await engineWith();
+    await owner(engine.port);
+    await settle();
+    clock.advance(60 * 60_000);
+    await settle();
+    expect(started()).toBe(0);
+    expect(setUp.launches).toEqual([]);
+  });
+
+  it("looks once when a client first follows the shell: looking, then each state", async () => {
+    const { claude, codex, engine } = await engineWith();
+    const peer = await owner(engine.port);
+    peer.send({ t: "follow", stream: "shell" });
+    const first = await peer.next();
+    expect((first.agents as ShellAgent[]).map(({ state }) => state)).toEqual([
+      "looking",
+      "looking",
+    ]);
+    for (;;) {
+      const frame = await peer.next();
+      const states = (frame.agents as ShellAgent[]).map(({ state }) => state);
+      if (states.every((state) => state === "not-signed-in")) break;
+    }
+    expect(claude.state.calls).toHaveLength(2);
+    expect(codex.state.launches).toHaveLength(1);
+  });
+
+  it("shares a look between followers that arrive together, and repeats none within a minute", async () => {
+    const { started, clock, engine } = await engineWith();
+    const first = await owner(engine.port);
+    const second = await owner(engine.port);
+    first.send({ t: "follow", stream: "shell" });
+    second.send({ t: "follow", stream: "shell" });
+    await until(() => expect(started()).toBe(3));
+    await settle();
+    expect(started()).toBe(3);
+
+    clock.advance(FOLLOW_LOOK_MS - 1);
+    const third = await owner(engine.port);
+    third.send({ t: "follow", stream: "shell" });
+    await third.next();
+    await settle();
+    expect(started()).toBe(3);
+
+    clock.advance(1);
+    const fourth = await owner(engine.port);
+    fourth.send({ t: "follow", stream: "shell" });
+    await until(() => expect(started()).toBe(6));
+  });
+
+  it("starts nothing through clawtrate-engine's own path with no client", async () => {
+    const stand = standInAgents();
+    const folder = tempDir("engine-run-");
+    writeFileSync(join(folder, "secret"), `${SECRET}\n`);
+    const stdin = new PassThrough();
+    const running = await runEngine({
+      argv: [
+        "--home",
+        join(folder, "home"),
+        "--secret-fd",
+        String(openSync(join(folder, "secret"), "r")),
+      ],
+      agents: stand.agents,
+      env: { PATH: stand.folder },
+      stdin,
+      stdout: new PassThrough(),
+    });
+    onTestFinished(() => running.engine.close());
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(stand.started()).toBe(0);
+    stdin.end();
+    await running.closed;
+    expect(stand.started()).toBe(0);
   });
 });

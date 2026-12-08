@@ -93,8 +93,11 @@ export interface EngineServerOptions {
   live?: Live;
   /** The tools for agents, answered at `/mcp`; told the address once the server listens. */
   tools?: ToolEndpoint;
-  /** The agents' programs as last looked at, sent in the shell, which is sent again on a change. */
-  programs?: Pick<AgentWork, "list" | "subscribe">;
+  /**
+   * The agents' programs as last looked at, sent in the shell, which is sent again on a change; told
+   * when a client follows the shell, which is when they are first looked at.
+   */
+  programs?: Pick<AgentWork, "list" | "subscribe" | "followed">;
 }
 
 type Answered = { value: unknown } | { refused: string };
@@ -290,7 +293,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
-      return send(connection, shellFrame());
+      send(connection, shellFrame());
+      return programs?.followed();
     }
     const { taskId } = frame;
     if (live !== undefined && !connection.live.has(taskId)) {

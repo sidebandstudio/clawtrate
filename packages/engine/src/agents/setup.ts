@@ -19,6 +19,8 @@ import { installCall, installLine, signInCommand } from "./installers.ts";
 
 /** How long a look's checks have before the look answers not signed in. */
 export const LOOK_DEADLINE_MS = 20_000;
+/** How recent a look at an agent must be for a client that follows the shell to get it without another. */
+export const FOLLOW_LOOK_MS = 60_000;
 /** How long an installer has before it is ended. */
 export const INSTALL_LIMIT_MS = 15 * 60_000;
 /** How often a sign-in under way looks again, and for how long at most it is waited on. */
@@ -139,6 +141,11 @@ export interface AgentWork {
   subscribe(listener: () => void): () => void;
   /** Looks at each agent's default subscription. */
   lookAll(): Promise<void>;
+  /**
+   * A client follows the shell: each agent not looked at in the last `FOLLOW_LOOK_MS` is looked at
+   * now, sharing a look under way. Until a client does, the engine starts no agent program itself.
+   */
+  followed(): void;
   readonly callers: Readonly<Record<string, DirectCall>>;
   /** Ends every look and sign-in under way; an install is left to finish. */
   close(): Promise<void>;
@@ -393,6 +400,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     },
     async lookAll() {
       await Promise.all(kinds.map((agent) => look(defaultTarget(agent))));
+    },
+    followed() {
+      const now = clock.now();
+      for (const agent of kinds) {
+        const seen = defaults.get(agent);
+        if (seen?.lookedAt != null && now - seen.lookedAt < FOLLOW_LOOK_MS) continue;
+        void look(defaultTarget(agent));
+      }
     },
     callers: {
       async "agents.look"(payload) {

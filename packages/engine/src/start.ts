@@ -218,8 +218,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // The check-ins that come due from now on.
     scheduler = createCheckInScheduler({ record, clock });
     scheduler.start();
-    // Once it listens, and never holding the start up.
-    void programs.lookAll();
+    // No agent program is looked at until a client follows the shell.
   } catch (error) {
     await shutDown();
     throw error;
