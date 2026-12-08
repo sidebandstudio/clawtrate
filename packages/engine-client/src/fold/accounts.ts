@@ -1,13 +1,17 @@
 // The engine's subscriptions, and how each agent's program was last found, as the state's accounts:
-// one account a subscription, each with one model, the agent's own default.
-import type {
-  AccountsState,
-  CatalogModel,
-  ClawtrateState,
-  GatewayAccount,
-  ReadStamp,
+// one account a subscription, each with one model, the agent's own default; and each bot's binding
+// to the account it runs on.
+import {
+  unreadEvidence,
+  type AccountsState,
+  type BotBinding,
+  type CatalogModel,
+  type ClawtrateState,
+  type GatewayAccount,
+  type ReadStamp,
 } from "@clawtrate/core";
-import type { BotAgent, Shell, ShellSubscription } from "@clawtrate/engine/wire";
+import type { BotAgent, Shell, ShellBot, ShellSubscription } from "@clawtrate/engine/wire";
+import { shownBots } from "./shell.ts";
 
 /** The agents' names, as a person reads them. */
 export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
@@ -92,6 +96,37 @@ const modelOf = (agent: BotAgent): CatalogModel => ({
   defaultLevel: null,
 });
 
+/** A bot's binding: the account of its subscription, and its model or the agent's default. */
+function bindingOf(bot: ShellBot, accounts: readonly GatewayAccount[]): BotBinding {
+  const account = accountIdOf({ agent: bot.agent, id: bot.subscription });
+  const model = bot.model ?? DEFAULT_MODEL;
+  return {
+    botId: bot.id,
+    primary: `${bot.agent}/${model}@${account}`,
+    provider: bot.agent,
+    model,
+    account,
+    mode: "account",
+    fallbacks: null,
+    suffixLost: false,
+    accountMissing: !accounts.some((each) => each.id === account),
+    effort: bot.effort,
+    fast: null,
+    order: null,
+    evidence: unreadEvidence,
+    fallbacksUnwritten: false,
+  };
+}
+
+/** `next`, with each binding equal to the one held for its bot kept; `held` itself when all are. */
+function keepBindings(held: BotBinding[], next: BotBinding[]): BotBinding[] {
+  const rows = next.map((row) => {
+    const old = held.find((each) => each.botId === row.botId);
+    return old !== undefined && JSON.stringify(old) === JSON.stringify(row) ? old : row;
+  });
+  return rows.length === held.length && rows.every((row, i) => row === held[i]) ? held : rows;
+}
+
 /**
  * The accounts as the shell has them, read on `read`. Ready once every account's program has been
  * found or not; the same object while nothing a screen reads has changed.
@@ -109,6 +144,10 @@ export function foldAccounts(
   );
   const agents = [...new Set(shell.subscriptions.map((each) => each.agent))];
   const status = accounts.every((account) => account.status !== null) ? "ready" : "loading";
+  const bindings = keepBindings(
+    held.bindings,
+    shownBots(shell).map((bot) => bindingOf(bot, accounts)),
+  );
   const next: AccountsState = {
     ...held,
     status,
@@ -118,9 +157,15 @@ export function foldAccounts(
     accounts,
     models: agents.map(modelOf),
     modelsStatus: status,
+    bindings,
   };
   const shown = (each: AccountsState) =>
     JSON.stringify([each.status, each.readOn, each.labels, each.accounts, each.models]);
-  if (held.modelsStatus === next.modelsStatus && shown(held) === shown(next)) return state;
+  if (
+    held.modelsStatus === next.modelsStatus &&
+    held.bindings === bindings &&
+    shown(held) === shown(next)
+  )
+    return state;
   return { ...state, accounts: { ...next, readAt: now } };
 }
