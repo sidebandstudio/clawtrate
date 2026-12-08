@@ -1,0 +1,89 @@
+// A device: paired with a one-time code, reconnecting with its token, told when its session ends.
+import { describe, expect, it, onTestFinished } from "vitest";
+import { WebSocket } from "ws";
+import {
+  createEngineClient,
+  DEVICE_SESSION_ENDED,
+  RETRY_FIRST_MS,
+  type EngineClient,
+  type EngineSocket,
+  type PairedDevice,
+} from "../src/index.ts";
+import { connected, engine, manualClock, peer, until } from "./engine.ts";
+
+type Way =
+  | { credential: string }
+  | { pair: { code: string; name: string }; onPaired(device: PairedDevice): void }
+  | { device: PairedDevice };
+
+/** A client for a device, and the frames each of its sockets sent. */
+function device(address: string, way: Way) {
+  const clock = manualClock();
+  const sockets: { socket: WebSocket; sent: Record<string, unknown>[] }[] = [];
+  const client = createEngineClient({
+    ...way,
+    clock,
+    open(url) {
+      const socket = new WebSocket(url);
+      const opened = { socket, sent: [] as Record<string, unknown>[] };
+      sockets.push(opened);
+      const send = socket.send.bind(socket);
+      socket.send = ((data: string) => {
+        opened.sent.push(JSON.parse(data) as Record<string, unknown>);
+        send(data);
+      }) as typeof socket.send;
+      return socket as unknown as EngineSocket;
+    },
+  });
+  onTestFinished(() => client.stop());
+  void client.connect({ url: address });
+  return { client, clock, sockets };
+}
+
+const ended = (client: EngineClient) =>
+  until(client, (state) => state.connection.status === "error" && state.connection.error);
+
+describe("a device's client", () => {
+  it("pairs, hands the token back once, reconnects with it, and reports a revoked session as its own error", async () => {
+    const { address } = await engine([]);
+    const owner = await peer(address);
+    await connected(owner.client);
+    const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
+
+    const handed: PairedDevice[] = [];
+    const phone = device(address, {
+      pair: { code, name: "Phone" },
+      onPaired: (paired: PairedDevice) => handed.push(paired),
+    });
+    await connected(phone.client);
+    expect(handed).toHaveLength(1);
+    const [paired] = handed as [PairedDevice];
+    expect(phone.client.state.connection.scopes).toEqual(["read", "operate", "manage"]);
+    expect(phone.sockets[0]!.sent[0]).toMatchObject({ t: "hello", pair: { code, name: "Phone" } });
+
+    // After a drop it says hello with the token, and hands nothing over again.
+    phone.sockets[0]!.socket.terminate();
+    await until(phone.client, (state) => state.connection.status === "reconnecting");
+    phone.clock.advance(RETRY_FIRST_MS);
+    await until(phone.client, (state) => state.connection.hello === 2);
+    expect(phone.sockets[1]!.sent[0]).toEqual({
+      t: "hello",
+      protocol: 1,
+      credential: paired.token,
+    });
+    expect(handed).toHaveLength(1);
+
+    // Revoked while connected: its own error, and no retry.
+    await owner.client.call("device.revoke", { deviceId: paired.id });
+    expect((await ended(phone.client)).code).toBe(DEVICE_SESSION_ENDED);
+    phone.clock.advance(60 * RETRY_FIRST_MS);
+    expect(phone.sockets).toHaveLength(2);
+
+    // An app that kept the token and starts again is told the same.
+    const again = device(address, { device: paired });
+    expect((await ended(again.client)).code).toBe(DEVICE_SESSION_ENDED);
+    // The owner's own refusal is not a device's.
+    const stranger = device(address, { credential: "not-the-owners-secret" });
+    expect((await ended(stranger.client)).code).toBe("AUTH_TOKEN_MISMATCH");
+  });
+});
