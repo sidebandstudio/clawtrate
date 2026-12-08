@@ -135,6 +135,9 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain('data-testid="turn-limit"');
     expect(html).toContain("Turn time limit isn't available yet.");
     expect(html).toContain("Check-ins isn't available yet.");
+    // The line names the thing itself: no title over it.
+    expect(html).not.toContain("<span>Turn time limit</span>");
+    expect(html).not.toContain("<span>Check-ins</span>");
     // Every card keeps a row: Conversation's switches, and Bots' Check-ins.
     expect(groups(html)).toEqual(["Conversation", "Bots"]);
   });
@@ -181,6 +184,8 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain("gateway");
     expect(html).toContain("Connecting an account isn't available yet.");
     expect(html).toContain("Default model isn't available yet.");
+    expect(html).not.toContain("<span>Default model</span>");
+    expect(html).not.toContain("Connect an account<");
     // Who uses an account is the gateway's binding: the engine keeps none, so it isn't said.
     expect(html).toContain('<span class="b-choice-sub">Default</span>');
   });

@@ -327,12 +327,11 @@ function SwitchRow({
   );
 }
 
-/** A row the engine doesn't answer yet: its name and one grey line, and nothing to press. */
-function NotYetRow({ name, thing = name }: { name: string; thing?: string }) {
+/** A row the engine doesn't answer yet: one grey line, which names it, and nothing to press. */
+function NotYetRow({ thing }: { thing: string }) {
   return (
     <div className="b-row" data-testid="not-yet">
       <span className="b-row-main">
-        <span>{name}</span>
         <small>{`${thing} isn't available yet.`}</small>
       </span>
     </div>
@@ -1675,7 +1674,7 @@ export function Settings({
               <h4 className="b-group">New bots</h4>
               <dl className="facts settings-card settings-new-bots">
                 {engine ? (
-                  <NotYetRow name={SETTINGS_PAGES.models[1]} />
+                  <NotYetRow thing={SETTINGS_PAGES.models[1]} />
                 ) : (
                   <OpenRow
                     name={SETTINGS_PAGES.models[1]}
@@ -1702,7 +1701,7 @@ export function Settings({
               <div className="facts settings-card">
                 <ShownSwitches announce={announce} />
                 {engine ? (
-                  <NotYetRow name="Turn time limit" />
+                  <NotYetRow thing="Turn time limit" />
                 ) : (
                   <TurnLimitRow announce={announce} />
                 )}
@@ -1719,7 +1718,7 @@ export function Settings({
                 )}
                 {!engine && botVoice.row}
                 {engine ? (
-                  <NotYetRow name={SETTINGS_PAGES.checkins[1]} />
+                  <NotYetRow thing={SETTINGS_PAGES.checkins[1]} />
                 ) : (
                   <OpenRow
                     name={SETTINGS_PAGES.checkins[1]}

@@ -468,7 +468,6 @@ export function useAccountsSection({
     (engine ? (
       <div className="settings-card-row">
         <span className="settings-card-text">
-          <span className="settings-card-title">Connect an account</span>
           <small>Connecting an account isn&apos;t available yet.</small>
         </span>
       </div>
