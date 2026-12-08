@@ -10,6 +10,7 @@ import {
   drawsDraftCard,
   MAX_OUTBOX,
   namesOutgoing,
+  saidErrorRows,
   type OutgoingMessage,
   type Transcript,
   type TranscriptItem,
@@ -758,6 +759,7 @@ const accepted = (message: OutgoingMessage) =>
  * names the message. Only what the gateway has counts as a reply (`count`).
  */
 export function repliesTo(transcript: Transcript, messageId: string) {
+  const hidden = saidErrorRows(transcript);
   // Each with its cut mark (#1257): a reply drawn in part says so in the thread too.
   const history: Array<{
     key: string;
@@ -766,6 +768,7 @@ export function repliesTo(transcript: Transcript, messageId: string) {
     cut?: CutRef | undefined;
   }> = [];
   for (const item of transcript.items) {
+    if (hidden.has(item.id)) continue;
     if (item.role === "user" && item.replyTo?.id === messageId)
       history.push({ key: item.id, role: "user", text: itemText(item), cut: userCut(item) });
     if (item.role !== "assistant") continue;

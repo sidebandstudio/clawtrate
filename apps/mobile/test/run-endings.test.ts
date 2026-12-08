@@ -752,6 +752,33 @@ describe("#55: how a run ended, in the chat's rows", () => {
       client.stop();
     }
   });
+
+  it("F-102: an anchored gateway time limit card on iPhone keeps the error row with the reason (#1277)", async () => {
+    const { client, transcript } = await opened([
+      person("u-1", 1, ASK, "run-h:user"),
+      { ...reply("a-2", 2, "run-h", [words(REASON)], "error"), errorMessage: REASON },
+    ]);
+    try {
+      const timedOut: Transcript = {
+        ...transcript(),
+        runs: transcript().runs.map((run) => ({
+          ...run,
+          ending: {
+            stopReason: "error",
+            timeoutPhase: "model",
+            providerStarted: true,
+            status: null,
+          },
+        })),
+      };
+      const rows = shown(timedOut);
+      expect(rows.map((row) => row.kind)).toContain("turn-error");
+      expect(rows.map((row) => row.kind)).toContain("bot");
+      expect(rows.filter((row) => JSON.stringify(row).includes(REASON))).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
 });
 
 // The presses -------------------------------------------------------------------------------

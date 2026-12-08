@@ -6,6 +6,7 @@
 
 import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";
 import {
+  echoesRunError,
   gatewayStamp,
   type ComputerUseChange,
   isTerminal,
@@ -25,7 +26,6 @@ import { CloseIcon, WarnIcon } from "./icons.tsx";
 import {
   botOfSession,
   endingOf,
-  echoesRunError,
   replyCutOff,
   steersMayRun,
   stoppedWithLines,

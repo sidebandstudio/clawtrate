@@ -3,6 +3,7 @@
 
 import {
   emptyActivity,
+  endingPlace,
   mapHistory,
   newRun,
   unansweredMessage,
@@ -12,7 +13,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { historyEnding } from "../src/Conversation.tsx";
-import { endingPlace, steersOutside } from "../src/live.ts";
+import { steersOutside } from "../src/live.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -127,7 +128,11 @@ const { steer: _joined, ...unjoined } = steer;
 describe("F-616: where the ending goes, and what it speaks for (#1244, review)", () => {
   it("a failed run whose steer is still a bubble: its ending in the foot, and its error row not drawn twice", () => {
     const run = finished("failed", ["steer-1"]);
-    const failed = { ...run, error: { message: "The model gave up.", kind: null } };
+    const failed: Run = {
+      ...run,
+      ranInHistory: true,
+      error: { message: "The model gave up.", kind: null },
+    };
     const t: Transcript = {
       ...transcript(failed, false, [steer]),
       items: mapHistory([
