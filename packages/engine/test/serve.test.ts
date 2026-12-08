@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -525,6 +526,36 @@ describe("pair", () => {
       `No engine is running in ${defaultServeHome(personHome)}; start one with: clawtrate-engine serve`,
     );
   });
+
+  it("says what is wrong in one plain line, never the system's own error", async () => {
+    const { personHome, home } = homes();
+    const run = (argv: string[]) =>
+      runStatus({ argv: ["--home", home, ...argv], personHome, stdout: output().stream });
+    const noEngine = `No engine is running in ${home}; start one with: clawtrate-engine serve --home ${home}`;
+    // A regular file where the socket would be.
+    mkdirSync(home, { mode: 0o700 });
+    writeFileSync(join(home, CONTROL_SOCKET), "");
+    await expect(run([])).rejects.toThrow(new Error(noEngine));
+    // A home whose path is too long for a socket: the line `serve` gives, before any connect.
+    const long = join(tempDir("serve-long-"), "h".repeat(120));
+    await expect(
+      runStatus({ argv: ["--home", long], personHome, stdout: output().stream }),
+    ).rejects.toThrow("The home's path is too long for its control socket; use a shorter --home.");
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "says plainly that the home's settings file cannot be read",
+    async () => {
+      const { personHome, home } = homes();
+      mkdirSync(home, { mode: 0o700 });
+      const file = join(home, SERVE_FILE);
+      writeFileSync(file, "{}", { mode: 0o600 });
+      chmodSync(file, 0o000);
+      onTestFinished(() => chmodSync(file, 0o600));
+      const line = `The engine's settings file ${file} cannot be read.`;
+      await expect(serveIn(personHome, ["--home", home])).rejects.toThrow(new Error(line));
+    },
+  );
 
   it("status and sharing off print their lines", async () => {
     const { personHome, home } = homes();

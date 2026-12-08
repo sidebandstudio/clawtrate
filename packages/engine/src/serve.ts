@@ -34,12 +34,19 @@ interface Kept {
 const validPort = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65_535;
 
-/** What the home keeps, or nothing when it keeps nothing readable. */
+/** What the home keeps; nothing when it keeps no file. */
 function readKept(home: string): Kept {
   const path = join(home, SERVE_FILE);
+  let text: string;
   try {
-    if (!lstatSync(path).isFile()) return {};
-    const kept = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    if (!lstatSync(path).isFile()) throw new Error("not a file");
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new Error(`The engine's settings file ${path} cannot be read.`, { cause: error });
+  }
+  try {
+    const kept = JSON.parse(text) as Record<string, unknown>;
     const host = hostName(kept.host);
     return {
       ...(validPort(kept.port) && { port: kept.port }),
@@ -52,13 +59,13 @@ function readKept(home: string): Kept {
 
 function keep(home: string, change: Kept): void {
   const path = join(home, SERVE_FILE);
+  const kept = readKept(home);
   try {
-    if (!lstatSync(path).isFile()) throw new Error(`${path} is not a file.`);
+    writeFileSync(path, `${JSON.stringify({ ...kept, ...change })}\n`, { mode: 0o600 });
+    chmodSync(path, 0o600);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    throw new Error(`The engine's settings file ${path} cannot be written.`, { cause: error });
   }
-  writeFileSync(path, `${JSON.stringify({ ...readKept(home), ...change })}\n`, { mode: 0o600 });
-  chmodSync(path, 0o600);
 }
 
 const parsePort = (value: string | undefined): number | undefined => {

@@ -171,16 +171,26 @@ export class NoEngineError extends Error {
   }
 }
 
-/** Sends `request` to the engine serving `home` and resolves with its answer. */
+/**
+ * Sends `request` to the engine serving `home` and resolves with its answer. With no socket
+ * there, or nothing listening on it, it rejects with `NoEngineError`.
+ */
 export function askControl(home: string, request: ControlRequest): Promise<ControlAnswer> {
+  const path = controlPath(home);
+  try {
+    checkControlPath(path);
+    if (socketAt(path)?.isSocket() !== true) throw new NoEngineError(`${path} is not a socket.`);
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  }
   return new Promise((resolve, reject) => {
-    const socket = connect(controlPath(home));
+    const socket = connect(path);
     const chunks: Buffer[] = [];
     socket.setTimeout(CONTROL_DEADLINE_MS * 2, () => socket.destroy(new Error("No answer came.")));
     socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
     socket.on("data", (chunk: Buffer) => chunks.push(chunk));
     socket.on("error", (error: NodeJS.ErrnoException) => {
-      const missing = error.code === "ENOENT" || error.code === "ECONNREFUSED";
+      const missing = ["ENOENT", "ECONNREFUSED", "ENOTSOCK"].includes(error.code ?? "");
       reject(missing ? new NoEngineError(error.message) : error);
     });
     socket.on("end", () => {
