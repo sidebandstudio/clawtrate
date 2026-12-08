@@ -246,6 +246,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
   };
   let t3Tls: ReturnType<typeof protectedCertificate> | undefined;
   let t3Approval: Awaited<ReturnType<typeof serveT3Approval>> | undefined;
+  let engine: { close(): Promise<void> } | undefined;
   let child: ChildProcess | null = null;
   let stopping = false;
   const stop = (signal: NodeJS.Signals) => {
@@ -308,7 +309,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     const fixtures = [
       {
         name: "ordinary",
-        filter: "!bot-profile && !bot-pictures && !host-desktop",
+        filter: "!bot-profile && !bot-pictures && !host-desktop && !engine",
         flags: [
           ...(t3SignIn ? ["--with-t3-code-sign-in"] : []),
           // These checks pair their own phone and use no sample chats.
@@ -320,12 +321,15 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
       { name: "profile", filter: "bot-profile", flags: ["--with-plugin", "clawtrate-bots"] },
       { name: "pictures", filter: "bot-pictures", flags: ["--with-images", "--with-message-tool"] },
       { name: "desktop", filter: "host-desktop", flags: ["--desktop", "none"] },
+      // These run on the engine, started here instead of the development gateway.
+      { name: "engine", filter: "engine", flags: [] },
     ];
     const selected = new Set<string>(
       titles.map((title) => {
         if (title.startsWith("F-037 F-038:")) return "profile";
         if (title.startsWith("F-535:")) return "pictures";
         if (title.startsWith("F-660 F-661:")) return "desktop";
+        if (title.startsWith("on the engine:")) return "engine";
         return "ordinary";
       }),
     );
@@ -342,50 +346,64 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
             `Could not reset the development gateway before the ${group.name} check.`,
           );
       }
-      const seeding = group.flags.includes("--no-seed")
-        ? ""
-        : " (it seeds its bots; a few minutes)";
-      console.log(`Starting the development gateway instance ${record.instance}${seeding}…`);
       const withT3Proof = group.flags.includes("--with-t3-code-sign-in");
-      if (withT3Proof) {
-        t3Tls = protectedCertificate();
-        simctl(env, "keychain", record.device, "add-root-cert", t3Tls.ca);
-        t3Approval = await serveT3Approval(t3Tls);
+      let target: NodeJS.ProcessEnv;
+      if (group.name === "engine") {
+        console.log("Starting the engine…");
+        // Loaded only here, so a run with no check on the engine never loads it.
+        const { serveEngine } = await import("../simulator/engine-fixture.ts");
+        const served = await serveEngine();
+        engine = served;
+        target = {
+          CLAWTRATE_IOS_ENGINE: served.url,
+          CLAWTRATE_IOS_ENGINE_CREDENTIAL: served.credential,
+        };
+      } else {
+        const seeding = group.flags.includes("--no-seed")
+          ? ""
+          : " (it seeds its bots; a few minutes)";
+        console.log(`Starting the development gateway instance ${record.instance}${seeding}…`);
+        if (withT3Proof) {
+          t3Tls = protectedCertificate();
+          simctl(env, "keychain", record.device, "add-root-cert", t3Tls.ca);
+          t3Approval = await serveT3Approval(t3Tls);
+        }
+        const start = () =>
+          devGateway(
+            "start",
+            "--instance",
+            record.instance,
+            "--run-id",
+            run,
+            // No check calls the coding agent, and its start held turns up to 30 s each (#1479).
+            "--no-coding-agent",
+            ...startFlags(
+              group.flags,
+              t3Tls && t3Approval
+                ? { ca: t3Tls.ca, origin: new URL(t3Approval.url).origin }
+                : undefined,
+            ),
+          );
+        let started = start();
+        // These are the gateway health wait's two failures (startProblem in the dev tool).
+        if (
+          !stopping &&
+          started.status === 1 &&
+          /^(?:the development gateway exited after \d+ s, before it answered|timed out after \d+ s waiting for the development gateway, which is still running)$/m.test(
+            started.stderr ?? "",
+          )
+        ) {
+          console.log(
+            "The development gateway did not answer during startup. Starting it once more.",
+          );
+          started = start();
+        }
+        if (started.status !== 0)
+          throw new Error("pnpm dev-gateway start failed; its output above says which step.");
+        const gateway = readDevConnection(REPO, { instance: record.instance });
+        if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);
+        target = { CLAWTRATE_IOS_GATEWAY: gateway.url, CLAWTRATE_IOS_TOKEN: gateway.token };
       }
-      const start = () =>
-        devGateway(
-          "start",
-          "--instance",
-          record.instance,
-          "--run-id",
-          run,
-          // No check calls the coding agent, and its start held turns up to 30 s each (#1479).
-          "--no-coding-agent",
-          ...startFlags(
-            group.flags,
-            t3Tls && t3Approval
-              ? { ca: t3Tls.ca, origin: new URL(t3Approval.url).origin }
-              : undefined,
-          ),
-        );
-      let started = start();
-      // These are the gateway health wait's two failures (startProblem in the dev tool).
-      if (
-        !stopping &&
-        started.status === 1 &&
-        /^(?:the development gateway exited after \d+ s, before it answered|timed out after \d+ s waiting for the development gateway, which is still running)$/m.test(
-          started.stderr ?? "",
-        )
-      ) {
-        console.log(
-          "The development gateway did not answer during startup. Starting it once more.",
-        );
-        started = start();
-      }
-      if (started.status !== 0)
-        throw new Error("pnpm dev-gateway start failed; its output above says which step.");
-      const gateway = readDevConnection(REPO, { instance: record.instance });
-      if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);
       const driverEnv = maestroEnv(await closedPort());
       if (stopping) return 130;
 
@@ -414,8 +432,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
             CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
             CLAWTRATE_IOS_APP: APP_PATH,
             CLAWTRATE_IOS_INSTANCE: record.instance,
-            CLAWTRATE_IOS_GATEWAY: gateway.url,
-            CLAWTRATE_IOS_TOKEN: gateway.token,
+            ...target,
             ...(withT3Proof && t3Tls && t3Approval
               ? {
                   NODE_EXTRA_CA_CERTS: t3Tls.ca,
@@ -429,10 +446,13 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
         child!.on("exit", (status) => resolve(status ?? 1)),
       );
       child = null;
+      await engine?.close();
+      engine = undefined;
       if (stopping || code !== 0) return stopping ? 130 : code;
     }
     return 0;
   } finally {
+    await engine?.close();
     await t3Approval?.close();
     t3Tls?.close();
     saveDevLogs(record.instance, record.run);

@@ -1,5 +1,6 @@
 // Core runs in the app's own JavaScript runtime: one `ClawtrateClient` on the
-// iOS host, and one bridge session, the app being its one viewer. Screens read
+// iOS host, or the engine's client when the app runs on an engine (`engine.ts`),
+// and one bridge session, the app being its one viewer. Screens read
 // the client's state, coalesced to one snapshot per 16 ms as the desktop's
 // hosts do, and act only through the session's validated commands.
 
@@ -13,6 +14,7 @@ import {
   type BridgeResultFor,
   type BridgeSession,
   type ClawtrateState,
+  type KeyValueStore,
   type Store,
   type TranscriptItem,
 } from "@clawtrate/core";
@@ -24,6 +26,7 @@ import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
 import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
+import { engineClient, type PhoneClient } from "./engine.ts";
 import { manageGateways, type Gateways } from "./gateways.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
@@ -55,7 +58,7 @@ export type Runtime = {
   /** Gateway and task keys with a Show all read still in flight, even after its sheet closes. */
   threadReads: Store<readonly string[]>;
   profilePictures: Store<readonly ProfilePictureSave[]>;
-  client: ClawtrateClient;
+  client: PhoneClient;
   gateways: Gateways;
   session: BridgeSession;
   devGateway: DevGatewayHint | null;
@@ -116,6 +119,12 @@ export async function eraseLocalGateway(
 
 let runtime: Runtime | null = null;
 
+const NOTHING_KEPT: KeyValueStore = {
+  get: async () => null,
+  set: async () => {},
+  delete: async () => {},
+};
+
 /**
  * The app's one client, with the phone's pairing and access options (`PHONE_CLIENT`).
  */
@@ -127,6 +136,7 @@ export function startRuntime(): Runtime {
     createSetupSocket,
     gateways: gatewayStore,
     devGateway,
+    devEngine,
     secrets,
     installedBefore,
     markInstalled,
@@ -138,15 +148,22 @@ export function startRuntime(): Runtime {
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
   const t3Return = createT3Return();
-  const client = new ClawtrateClient(host, {
-    ...PHONE_CLIENT,
-    devBuild: __DEV__ || devGateway !== null,
-    catchT3Return: t3Return.catchReturn,
-    readQuietTail: (gatewayId, key) => hasRead(READS_STORE, gatewayId, key),
-  });
   // Files a message is about to take, read into core's store as it is sent (`attached.ts`).
   const attachments = new AttachmentStore({ newId: host.randomId! });
-  const session = createBridgeSession(client, { attachments });
+  const gateway = devEngine
+    ? null
+    : new ClawtrateClient(host, {
+        ...PHONE_CLIENT,
+        devBuild: __DEV__ || devGateway !== null,
+        catchT3Return: t3Return.catchReturn,
+        readQuietTail: (gatewayId, key) => hasRead(READS_STORE, gatewayId, key),
+      });
+  const { client, session } = gateway
+    ? { client: gateway, session: createBridgeSession(gateway, { attachments }) }
+    : engineClient(host.createWebSocket, devEngine!);
+  // On an engine, nothing is kept in the Keychain or marks the install.
+  const kept = gateway ? host.storage : NOTHING_KEPT;
+  const installed = gateway ? markInstalled : () => {};
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
   // A chat and Search can hold one task at once (`holds.ts`).
@@ -173,20 +190,21 @@ export function startRuntime(): Runtime {
     )
       throw new Error("Wait for the current gateway change, then try again.");
     const result = await holds.apply(command);
-    if (command.type === "connect" || command.type === "retry") markInstalled();
+    if (command.type === "connect" || command.type === "retry") installed();
     return result;
   };
-  const drafts = createDrafts(host.storage, client.store);
+  const drafts = createDrafts(kept, client.store);
   const attached = createAttached(attachments, pickers);
   const questions = createQuestionDrafts(client.store);
   const arrangements = createArrangements(READS_STORE);
   const phoneReads = createReadsForget(READS_STORE);
   const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
+  // On an engine, no gateway is saved or offered.
   const gateways = manageGateways(
-    gatewayStore,
+    gateway ? gatewayStore : createGatewayStore(NOTHING_KEPT),
     client,
     installedBefore,
-    markInstalled,
+    installed,
     (id) =>
       eraseLocalGateway(id, {
         drafts,
@@ -232,13 +250,21 @@ export function startRuntime(): Runtime {
     drafts,
     pickers,
     prepareScan,
-    setupCodes: createSetupCodes(client, createSetupSocket, markInstalled, gateways.prepareSetup),
+    ...(gateway && {
+      setupCodes: createSetupCodes(
+        gateway,
+        createSetupSocket,
+        markInstalled,
+        gateways.prepareSetup,
+      ),
+    }),
     attached,
     questions,
     arrangements,
     reads: phoneReads,
   };
   void gateways.start();
+  if (devEngine) void client.connect({ url: devEngine.url });
   return runtime;
 }
 

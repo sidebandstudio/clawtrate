@@ -80,7 +80,7 @@ function Row({ row, onOpen, held, animate }: BotItem) {
       {row.time}
     </Txt>
   ) : null;
-  const preview = (
+  const preview = row.preview !== "" && (
     <Txt
       testID={`bot-preview-${redact(row.bot.id)}`}
       size={S["text-md"]}

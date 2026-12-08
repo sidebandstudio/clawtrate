@@ -39,6 +39,7 @@
     "test/run-endings.test.ts",
     "test/messaged.test.ts",
     "test/swipe-back.test.ts",
-    "test/swipe-back-native.ts"
+    "test/swipe-back-native.ts",
+    "test/engine.test.ts"
   ]
 }

@@ -8,7 +8,12 @@ export default defineConfig({
   test: {
     include: ["*.test.ts"],
     fileParallelism: false,
-    tags: [{ name: "bot-pictures" }, { name: "bot-profile" }, { name: "host-desktop" }],
+    tags: [
+      { name: "bot-pictures" },
+      { name: "bot-profile" },
+      { name: "host-desktop" },
+      { name: "engine" },
+    ],
     // A pairing request left to expire, or a run, can take long on a loaded machine.
     testTimeout: 45 * 60_000,
     hookTimeout: 5 * 60_000,

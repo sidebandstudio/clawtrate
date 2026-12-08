@@ -21,7 +21,6 @@ import {
   type ArchivedList,
   type ArchivedTask,
   type Bot,
-  type ClawtrateClient,
   type ClawtrateState,
   type GatewayStamp,
   type Store,
@@ -83,6 +82,7 @@ import {
   type TaskSheet,
 } from "../presentation/task-actions.ts";
 import { useRuntime } from "../runtime.ts";
+import type { PhoneClient } from "../engine.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { useReduceMotion } from "./motion.ts";
@@ -115,9 +115,9 @@ type NameRequest = {
 type NameRequests = ReadonlyMap<string, NameRequest>;
 
 // A list can close before an answer. Its result stays here until that list shows it.
-const namingByClient = new WeakMap<ClawtrateClient, Store<NameRequests>>();
+const namingByClient = new WeakMap<PhoneClient, Store<NameRequests>>();
 
-function taskNameRequests(client: ClawtrateClient): Store<NameRequests> {
+function taskNameRequests(client: PhoneClient): Store<NameRequests> {
   const existing = namingByClient.get(client);
   if (existing) return existing;
   const created = createStore<NameRequests>(new Map());

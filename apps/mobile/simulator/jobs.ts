@@ -196,6 +196,7 @@ export const OWN_START: readonly string[] = [
   "F-070 F-071:", // pairs with write at a protected address of its own
   "F-071:", // pairs with write to attach a library skill
   "F-061 F-096 F-281 F-282:", // pairs with write at a protected address of its own
+  "on the engine:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
