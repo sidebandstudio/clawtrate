@@ -31,10 +31,10 @@
 //   or environment, and the first prompt waits until Claude Code has taken the server.
 //
 // A task's name is asked of the same `claude` in one print-mode call (`claudeNameCall`), run
-// directly rather than through the SDK: the session's environment as given, the small model, no
-// tools (`--tools ""`), no hooks, no slash commands, no tool servers (`--strict-mcp-config` with
-// none given, left out where a managed tool-server file already decides them and would make
-// Claude Code refuse it), nothing saved (`--no-session-persistence`, left out on a version that
+// directly rather than through the SDK: the session's environment as given, the small model at
+// standard speed (`fastMode` false in its settings), no tools (`--tools ""`), no hooks, no slash
+// commands, no tool servers (`--strict-mcp-config` with none given, left out where a managed
+// tool-server file already decides them and would make Claude Code refuse it), nothing saved (`--no-session-persistence`, left out on a version that
 // refuses it), JSON output, the prompt on stdin.
 
 import { access } from "node:fs/promises";
@@ -261,7 +261,7 @@ export function claudeNameCall(
       "--tools",
       "",
       "--settings",
-      JSON.stringify({ disableAllHooks: true }),
+      JSON.stringify({ disableAllHooks: true, fastMode: false }),
       "--disable-slash-commands",
       ...(options.saveless ? [NO_SESSION_PERSISTENCE] : []),
       ...(options.managedToolServers ? [] : ["--strict-mcp-config"]),

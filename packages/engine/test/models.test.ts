@@ -44,7 +44,8 @@ const model = (id: string, more: Partial<ShellModel> = {}): ShellModel => ({
 
 /** A record and a turn runner over `agent`, standing in for Codex, its bot `BOT` unless given. */
 function engine(agent: ScriptedAgent, bot: () => BotSetup = () => BOT) {
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
   const clock = manualClock();
   clock.advance(10_000);
   const runner = createTurnRunner({
@@ -74,7 +75,16 @@ function engine(agent: ScriptedAgent, bot: () => BotSetup = () => BOT) {
     command("message.send", { taskId, text });
     return ended;
   };
-  return { record, command, listed, taskId, turn };
+  /** A second ready bot, put in as the helper puts `bot-1`. */
+  const addBot = (botId: string) => {
+    const db = new DatabaseSync(path);
+    db.prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+       VALUES (?, 'Other', 'null', 'codex', 'full', 0, 'ready')`,
+    ).run(botId);
+    db.close();
+  };
+  return { record, command, listed, taskId, turn, addBot };
 }
 
 const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
@@ -114,6 +124,35 @@ describe("what a turn runs on", () => {
     expect(agent.started[3]?.choice).toEqual({ model: "unlisted", effort: "low", fast: false });
     // Each change went with its turn: one session throughout.
     expect(agent.opened).toHaveLength(1);
+  });
+
+  it("is standard for a check-in's run and another bot's message as for a person's message", async () => {
+    const agent = new ScriptedAgent({ turns: [say("1"), say("2"), say("3")] });
+    const { model: _model, effort: _effort, ...plain } = BOT;
+    const e = engine(agent, () => plain);
+    await e.turn();
+    const ran = until(e.record, (event) => event.kind === "turn.ended");
+    const made = e.command("checkin.create", {
+      botId: "bot-1",
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    e.command("checkin.run", { checkInId: made.receipt.made[0] });
+    await ran;
+    const answered = until(e.record, (event) => event.kind === "turn.ended");
+    e.addBot("bot-2");
+    e.command("task.start", {
+      botId: "bot-1",
+      text: "From the other bot.",
+      startedBy: { botId: "bot-2", taskId: e.taskId },
+    });
+    await answered;
+    expect(agent.started.map((each) => each.choice)).toEqual([
+      { fast: false },
+      { fast: false },
+      { fast: false },
+    ]);
   });
 
   it("opens the session again, resuming its conversation, only when a choice is dropped", async () => {

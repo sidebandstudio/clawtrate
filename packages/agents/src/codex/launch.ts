@@ -5,6 +5,7 @@ import { win32 } from "node:path";
 import type { NameTaskInput, OpenSessionInput } from "../adapter.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
+import { CODEX_STANDARD_TIER } from "./models.ts";
 import type { PlanType } from "./protocol/PlanType.ts";
 
 /** The variable that carries the tool server's token to Codex, so it never sits on a command line. */
@@ -194,7 +195,8 @@ export function enabledToolServers(stdout: string): string[] {
 /**
  * One `codex exec` that answers with a task's name, with the prompt on stdin and the answer as
  * its last message on stdout: from the same `codex` and environment a session uses, the person's
- * default model (a fixed small one may not run on their sign-in), nothing saved (`--ephemeral`), a
+ * default model (a fixed small one may not run on their sign-in) at standard speed, so a model
+ * whose own default tier is the faster one does not run in it, nothing saved (`--ephemeral`), a
  * read-only sandbox, and no hooks, plugins, apps or connectors. No tool server is given to it, and
  * each of the person's own, `toolServers`, is turned off by name for this call: in one table
  * (which adds to theirs, never replaces it), and again one flag each for a name a flag can hold.
@@ -220,6 +222,8 @@ export function codexNameCall(
     "read-only",
     "-c",
     `model_reasoning_effort="${CODEX_NAME_EFFORT}"`,
+    "-c",
+    `service_tier="${CODEX_STANDARD_TIER}"`,
     "-c",
     "features.codex_hooks=false",
     "-c",
