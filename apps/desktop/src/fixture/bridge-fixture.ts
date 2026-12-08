@@ -1862,7 +1862,12 @@ export function createFixtureBridge(
       case "helpReadAgain":
       case "helpCheck":
       case "helpRepair": {
-        if (command.type === "helpReadAgain" && !state.help) return;
+        if (command.type === "helpReadAgain") {
+          if (!state.help) return;
+          // As core's Read again does: the accounts are read again first, then the checks.
+          await apply({ type: "refreshAccounts" }, view);
+          if (!state.help) return;
+        }
         const origin = state.help?.origin ?? {
           gatewayId: state.connection.gatewayId,
           target: state.connection.target,
