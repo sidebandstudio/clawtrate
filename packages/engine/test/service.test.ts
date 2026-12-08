@@ -145,6 +145,8 @@ const plist = (home: string, node = NODE) => `<?xml version="1.0" encoding="UTF-
     <string>/made/up/person</string>
     <key>PATH</key>
     <string>/made/up/person/bin:/usr/bin:/bin</string>
+    <key>CLAWTRATE_ENGINE_SERVICE</key>
+    <string>1</string>
   </dict>
   <key>WorkingDirectory</key>
   <string>/made/up/person</string>
@@ -173,6 +175,7 @@ Type=simple
 WorkingDirectory=%h
 Environment="HOME=/made/up/person"
 Environment="PATH=/made/up/person/bin:/usr/bin:/bin"
+Environment="CLAWTRATE_ENGINE_SERVICE=1"
 ExecStart="${node}" "${ENTRY}" "serve" "--home" "${home}"
 Restart=always
 RestartSec=5
@@ -744,17 +747,17 @@ describe("the service's log", () => {
     writeFileSync(log, "x".repeat(101));
     const fd = openSync(log, "a");
     try {
-      rotateServiceLog(home, fd, 100);
-      expect(readFileSync(`${log}.1`, "utf8")).toBe(`${"x".repeat(101)}\n`);
+      rotateServiceLog(home, true, fd, 100);
+      expect(readFileSync(`${log}.1`, "utf8")).toBe("x".repeat(101));
       expect(statSync(log).size).toBe(0);
       // Written on, the log stays where the service writes; under the size it is left.
       appendFileSync(fd, "y".repeat(50));
-      rotateServiceLog(home, fd, 100);
+      rotateServiceLog(home, true, fd, 100);
       expect(readFileSync(log, "utf8")).toBe("y".repeat(50));
-      expect(readFileSync(`${log}.1`, "utf8")).toBe(`${"x".repeat(101)}\n`);
+      expect(readFileSync(`${log}.1`, "utf8")).toBe("x".repeat(101));
       appendFileSync(fd, "z".repeat(51));
-      rotateServiceLog(home, fd, 100);
-      expect(readFileSync(`${log}.1`, "utf8")).toBe(`${"y".repeat(50)}${"z".repeat(51)}\n`);
+      rotateServiceLog(home, true, fd, 100);
+      expect(readFileSync(`${log}.1`, "utf8")).toBe(`${"y".repeat(50)}${"z".repeat(51)}`);
       appendFileSync(fd, "after");
       expect(readFileSync(log, "utf8")).toBe("after");
       expect(readdirSync(home).sort()).toEqual([SERVICE_LOG, `${SERVICE_LOG}.1`]);
@@ -763,21 +766,22 @@ describe("the service's log", () => {
     }
   });
 
-  it("is left alone when serve's output is the log but does not append to it", () => {
+  it("is never touched when serve was not started by the service, whatever its output", () => {
     const home = tempDir("service-log-");
     const log = join(home, SERVICE_LOG);
     writeFileSync(log, "");
-    // As `serve > service.log` would give, the output written on past the size.
+    // As `serve > service.log` by hand would give, the output written on past the size.
     const fd = openSync(log, "r+");
     try {
       writeSync(fd, "x".repeat(101));
-      rotateServiceLog(home, fd, 100);
+      rotateServiceLog(home, false, fd, 100);
       writeSync(fd, "next");
     } finally {
       closeSync(fd);
     }
     expect(existsSync(`${log}.1`)).toBe(false);
-    expect(readFileSync(log, "utf8")).toBe(`${"x".repeat(101)}\nnext`);
+    // Nothing was written into it to find anything out.
+    expect(readFileSync(log, "utf8")).toBe(`${"x".repeat(101)}next`);
   });
 
   it("is left alone when serve's output is not the log", () => {
@@ -786,7 +790,7 @@ describe("the service's log", () => {
     writeFileSync(log, "x".repeat(101));
     const other = openSync(join(home, "other"), "a");
     try {
-      rotateServiceLog(home, other, 100);
+      rotateServiceLog(home, true, other, 100);
     } finally {
       closeSync(other);
     }

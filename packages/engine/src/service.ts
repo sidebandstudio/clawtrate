@@ -35,6 +35,11 @@ export const SERVICE_LABEL = "dev.clawtrate.engine";
 export const SYSTEMD_UNIT = "clawtrate-engine.service";
 /** The service's output, in the engine's home. */
 export const SERVICE_LOG = "service.log";
+/**
+ * Set to `1` by our own unit and by nothing else: how `serve` knows it runs under the service. It
+ * is ours, not copied from the person's environment, of which only `HOME` and `PATH` are kept.
+ */
+export const SERVICE_ENV = "CLAWTRATE_ENGINE_SERVICE";
 /** Past this size, the log is moved aside when `serve` starts under the service. */
 export const SERVICE_LOG_LIMIT = 10 * 1024 * 1024;
 /** A unit larger than this is not one of ours. */
@@ -252,6 +257,8 @@ function macSystem(folder: string, uid: number): System {
         `    <string>${xml(personHome)}</string>`,
         `    <key>PATH</key>`,
         `    <string>${xml(path)}</string>`,
+        `    <key>${SERVICE_ENV}</key>`,
+        `    <string>1</string>`,
         `  </dict>`,
         `  <key>WorkingDirectory</key>`,
         `  <string>${xml(personHome)}</string>`,
@@ -339,6 +346,7 @@ function linuxSystem(folder: string): System {
         "WorkingDirectory=%h",
         `Environment=${systemdValue(`HOME=${personHome}`)}`,
         `Environment=${systemdValue(`PATH=${path}`)}`,
+        `Environment=${systemdValue(`${SERVICE_ENV}=1`)}`,
         `ExecStart=${[systemdProgram(program[0]!), ...program.slice(1).map(systemdWord)].join(" ")}`,
         "Restart=always",
         "RestartSec=5",
@@ -438,28 +446,21 @@ function writeUnit(file: string, text: string): void {
 }
 
 /**
- * Whether writes through `fd` go to the end of its file, as the service's own output does: the
- * file is made one byte longer and a newline written, which lands past that byte only when the
- * output appends. Either way the file ends as it was with a newline after it.
- */
-function appends(fd: number): boolean {
-  const { size } = fstatSync(fd);
-  ftruncateSync(fd, size + 1);
-  writeSync(fd, "\n");
-  if (fstatSync(fd).size !== size + 2) return false;
-  ftruncateSync(fd, size);
-  writeSync(fd, "\n");
-  return true;
-}
-
-/**
- * Moves the service's log aside, once, when `serve` starts under the service (its output, `fd`, is
- * the log in `home`, opened for appending) and the log is past `limit`. The log is copied to
+ * Moves the service's log aside, once, when `serve` runs under the service and the log is past
+ * `limit`. Under the service means both that the unit said so (`SERVICE_ENV`, which only our own
+ * unit sets) and that the output, `fd`, is the log in `home`: both service managers open that file
+ * for appending (systemd by `append:`; a launch agent's output path too, which could not be run
+ * here to confirm), so emptying it leaves the next write at its start. The log is copied to
  * `service.log.1`, the one older copy kept, and emptied in place: the service still holds it open.
- * An output not opened for appending is left alone, as emptying it would leave its next write at
- * the old offset, after a hole.
+ * A `serve` run by hand, redirected or not, has no such variable, and its output is never touched.
  */
-export function rotateServiceLog(home: string, fd = 1, limit = SERVICE_LOG_LIMIT): void {
+export function rotateServiceLog(
+  home: string,
+  underService: boolean,
+  fd = 1,
+  limit = SERVICE_LOG_LIMIT,
+): void {
+  if (!underService) return;
   const log = join(home, SERVICE_LOG);
   const aside = `${log}.1`;
   const fresh = `${aside}.${randomBytes(6).toString("hex")}.tmp`;
@@ -467,7 +468,7 @@ export function rotateServiceLog(home: string, fd = 1, limit = SERVICE_LOG_LIMIT
     const output = fstatSync(fd);
     const found = statOf(log);
     if (!found?.isFile() || found.ino !== output.ino || found.dev !== output.dev) return;
-    if (found.size <= limit || !appends(fd)) return;
+    if (found.size <= limit) return;
     copyFileSync(log, fresh, constants.COPYFILE_EXCL);
     renameSync(fresh, aside);
     ftruncateSync(fd, 0);
