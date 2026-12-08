@@ -1494,11 +1494,22 @@ describe("the iOS app", () => {
       );
       const time = positions.get(`bot-time-${agent.id}`)?.[0]?.text.replace(/\s+/g, " ");
       expect(expectedTimes, `latest activity for ${agent.id}`).toContain(time);
+      // A main conversation with nothing said in it gives no line; the newest other row gives it.
+      const shown = rows
+        .filter(
+          (r) =>
+            r.agentId === agent.id &&
+            !(isMainRow(r) && plainPreview(r.lastMessagePreview ?? null) === null),
+        )
+        .sort((a, b) => (interactionTime(b) ?? 0) - (interactionTime(a) ?? 0))[0];
       const preview = positions.get(`bot-preview-${agent.id}`)?.[0]?.text ?? "";
+      if (!shown) {
+        expect(preview, `no second line for ${agent.id}`).toBe("");
+        continue;
+      }
       expect(preview.length).toBeGreaterThan(0);
       const lastLine =
-        plainPreview(newest.lastMessagePreview ?? null) ??
-        (isMainRow(newest) ? name(agent) : (newest.label ?? newest.derivedTitle ?? ""));
+        plainPreview(shown.lastMessagePreview ?? null) ?? shown.label ?? shown.derivedTitle ?? "";
       expect(
         lastLine
           .replace(/\s+/g, " ")

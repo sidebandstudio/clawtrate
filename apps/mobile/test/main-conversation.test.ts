@@ -86,8 +86,8 @@ describe("F-427: a bot's main conversation on iPhone", () => {
     ]);
     expect(tasksForBotList(renamed, [task], true)[0]).toMatchObject({ key, title: renamed.name });
     expect(botRow(state([task, running]), renamed, {}, 0, {})).toMatchObject({
-      // Nothing said in it yet: no second line, never the name again.
-      preview: "",
+      // Nothing said in the main conversation yet: the other task gives the line, never the name.
+      preview: task.title,
       spoken: "New name, working, 1 task, unread, now",
       state: "working",
       unread: true,

@@ -152,16 +152,22 @@ export function botTime(tasks: Task[], summary: BotSummary, now: number): string
 
 /**
  * A bot's line two: what it waits for, else its latest task's line, else why there is none. The
- * bot's main conversation is titled with the bot's name, so with nothing said in it yet it gives
- * no line at all: the row would read its name twice.
+ * bot's main conversation is titled with the bot's name, so while nothing is said in it it gives
+ * no line: the newest other task gives it, else there is none. The row never reads its name twice.
  */
 export function botPreview(tasks: Task[], summary: BotSummary, loading: boolean): string {
   const latest = summary.latest;
-  if (latest?.isMain && latest.preview === null) return waitingWords(tasks) ?? "";
-  return (
-    waitingWords(tasks) ??
-    (latest ? (latest.preview ?? latest.title) : loading ? TASK_WORDS.loading : TASK_WORDS.none)
-  );
+  const waiting = waitingWords(tasks);
+  if (waiting) return waiting;
+  if (latest?.isMain && latest.preview === null) {
+    const shown = summarize(
+      tasks.filter((task) => !(task.isMain && task.preview === null)),
+      {},
+      null,
+    ).latest;
+    return shown ? (shown.preview ?? shown.title) : "";
+  }
+  return latest ? (latest.preview ?? latest.title) : loading ? TASK_WORDS.loading : TASK_WORDS.none;
 }
 
 /** A task row's time: "now" while it runs, else its latest activity. */

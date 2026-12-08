@@ -24,6 +24,20 @@ describe("a bot's line two", () => {
     expect(line([task({ isMain: true })], true)).toBe("");
   });
 
+  it("takes the newest other task's line while the main conversation is empty", () => {
+    expect(
+      line([
+        task({ isMain: true, updatedAt: 3_000 }),
+        task({
+          key: "agent:otto:fix",
+          title: "Fix the build",
+          preview: "Fixed.",
+          updatedAt: 2_000,
+        }),
+      ]),
+    ).toBe("Fixed.");
+  });
+
   it("still says why there is no line when the bot has no task at all", () => {
     expect(line([])).toBe("No tasks yet");
     expect(line([], true)).toBe("Loading tasks");
