@@ -6,7 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { AGENTS } from "../bots/bot.ts";
 import { BOT_DECIDERS } from "../bots/record.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
-import type { ImportProgress, ShellImport } from "../wire/frames.ts";
+import type { ImportProgress, ShellImport, TaskLine } from "../wire/frames.ts";
 
 export type { ImportProgress, ShellImport };
 
@@ -19,6 +19,54 @@ export const HOME_ID = /^(openclaw|hermes)-[0-9a-f]{16}$/;
 /** The most bots one import may name. */
 export const MAX_IMPORT_BOTS = 500;
 const MAX_SOURCE_CHARS = 512;
+
+/** The text kept for a `fresh-start` line: a plain fallback for a reader that cannot draw its kind. */
+export const FRESH_START_TEXT =
+  "The conversation above was brought over from another app. The bot starts fresh from here.";
+
+/** A fresh-start line's source: one a task for each import, so a second write adds none. */
+const lineSource = (product: string, importId: string): string =>
+  `import-line:${product}:${importId}`;
+const LINE_SOURCE = /^import-line:(openclaw|hermes):/;
+
+/** Where a main chat read to its end leaves off: the import and product its line names. */
+interface LineFor {
+  importId: string;
+  product: string;
+}
+
+/**
+ * Whether a line goes after what the import wrote: in a task a person talks in, holding an imported
+ * message after its last line (`added`, one this commit adds), and none of this import's yet.
+ */
+const wantsLine = (state: ImportView, taskId: string, given: LineFor, added: boolean): boolean =>
+  !state.isImportedTask(taskId) &&
+  (added || state.needsLine(taskId)) &&
+  state.knownMessages(taskId, [lineSource(given.product, given.importId)]).size === 0;
+
+/** The line after an import's part of a task a person talks in, at `ordinal`. */
+const lineEvent = (taskId: string, given: LineFor, ordinal: number, at: number, id: string) => ({
+  kind: "message.sent",
+  taskId,
+  payload: {
+    messageId: id,
+    role: "system",
+    text: FRESH_START_TEXT,
+    status: "whole",
+    ordinal,
+    source: lineSource(given.product, given.importId),
+    line: { kind: "fresh-start", product: given.product, at },
+  },
+});
+
+/** A message row's line, read from its source: only a system line of an import has one. */
+export function lineOf(row: Record<string, unknown>): TaskLine | null {
+  if (row.role !== "system" || typeof row.source !== "string") return null;
+  const product = LINE_SOURCE.exec(row.source)?.[1] as TaskLine["product"] | undefined;
+  return product === undefined
+    ? null
+    : { kind: "fresh-start", product, at: Number(row.created_at) };
+}
 
 /** How many of something, by code: what came over, or what stayed behind and why. */
 export type Counts = Record<string, number>;
@@ -58,12 +106,16 @@ export interface ImportView {
   /** The bot brought over from `source`, whatever its status. */
   botOfSource(source: string): string | undefined;
   taskOfSource(source: string): string | undefined;
+  /** Whether the task is an imported chat's own, rather than one a person talks in that holds one. */
+  isImportedTask(taskId: string): boolean;
+  /** Whether the task holds an imported message after its last line, or imported messages and no line. */
+  needsLine(taskId: string): boolean;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
   /** Each of `sources` the task already has, with the turn its message belongs to or starts. */
   knownMessages(taskId: string, sources: readonly string[]): Map<string, string | undefined>;
   lastOrdinal(taskId: string): number;
-  lastTurn(taskId: string): string | undefined;
+  firstTurn(taskId: string): string | undefined;
   /** The work item `id` of the turn, and whether it has its result. */
   itemOf(turnId: string, id: string): { done: boolean } | undefined;
 }
@@ -107,6 +159,15 @@ export function importView(db: DatabaseSync): ImportView {
     },
     botOfSource: (source) => one("SELECT id FROM bots WHERE source = ?", source)?.id as string,
     taskOfSource: (source) => one("SELECT id FROM tasks WHERE source = ?", source)?.id as string,
+    isImportedTask: (taskId) =>
+      one("SELECT imported FROM tasks WHERE id = ?", taskId)?.imported === 1,
+    needsLine: (taskId) =>
+      one(
+        `SELECT COALESCE(MAX(CASE WHEN source NOT LIKE 'import-line:%' THEN ordinal END), 0) >
+           COALESCE(MAX(CASE WHEN source LIKE 'import-line:%' THEN ordinal END), 0) AS needs
+         FROM messages WHERE task_id = ? AND source IS NOT NULL`,
+        taskId,
+      )?.needs === 1,
     importedFiles(botId) {
       const rows = db.prepare("SELECT name, hash FROM imported_files WHERE bot_id = ?").all(botId);
       return Object.fromEntries(rows.map((row) => [String(row.name), String(row.hash)]));
@@ -125,9 +186,8 @@ export function importView(db: DatabaseSync): ImportView {
     },
     lastOrdinal: (taskId) =>
       Number(one("SELECT MAX(ordinal) AS last FROM messages WHERE task_id = ?", taskId)?.last ?? 0),
-    lastTurn: (taskId) =>
-      one("SELECT id FROM turns WHERE task_id = ? ORDER BY rowid DESC LIMIT 1", taskId)
-        ?.id as string,
+    firstTurn: (taskId) =>
+      one("SELECT id FROM turns WHERE task_id = ? ORDER BY rowid LIMIT 1", taskId)?.id as string,
     itemOf(turnId, id) {
       const row = one("SELECT detail_json FROM items WHERE turn_id = ? AND id = ?", turnId, id);
       return row === undefined ? undefined : { done: row.detail_json !== "null" };
@@ -164,35 +224,54 @@ export interface PlacedEntry {
 }
 
 /**
- * The entries not in the task yet, in order, each with the turn it belongs to: a person's message
- * starts one, and what follows belongs to it. A call is known by its turn and its id together, so
- * a call already there, or a result already given, is left out, and an id used again in a later
- * turn is another call.
+ * Where one page of a chat leaves off, for the next page of the same run: `open`, the turn this
+ * run made that new entries still go in; `known`, the turn of the last entry already in the task,
+ * where a call or result already there is looked for.
+ */
+export interface Carry {
+  open?: string;
+  known?: string;
+}
+
+/**
+ * The entries not in the task yet, in order, each with the turn it belongs to, and where the page
+ * leaves off. New entries go only in turns this run makes: a person's message starts one, and so
+ * does the first new entry after what is already there; a turn an earlier run made, or one the
+ * person's own message started, is never given anything. A call is known by its turn and its id
+ * together, so a call already there, or a result already given, is left out, and an id used again
+ * in a later turn is another call.
  */
 export function newEntries(
   view: ImportView,
   taskId: string,
   entries: readonly ChatEntry[],
-): PlacedEntry[] {
+  carry: Carry = {},
+): { placed: PlacedEntry[]; end: Carry } {
   const sources = entries.flatMap((entry) => (entry.type === "message" ? [entry.source] : []));
-  const known = view.knownMessages(taskId, sources);
+  const there = view.knownMessages(taskId, sources);
   const placed: PlacedEntry[] = [];
   const calls = new Set<string>();
   const results = new Set<string>();
-  let turn: string | undefined;
+  let { open: turn, known } = carry;
   entries.forEach((entry, index) => {
     const fresh = `${NEW_TURN}${index}`;
     if (entry.type === "message") {
-      if (known.has(entry.source)) {
-        turn = known.get(entry.source) ?? turn;
+      if (there.has(entry.source)) {
+        known = there.get(entry.source) ?? known;
+        turn = undefined;
         return;
       }
       if (entry.role === "person") turn = fresh;
-      else turn ??= view.lastTurn(taskId) ?? fresh;
+      else turn ??= fresh;
       placed.push({ entry, turn });
       return;
     }
-    turn ??= view.lastTurn(taskId) ?? fresh;
+    if (turn === undefined) {
+      // Right after what is already there: a call or result already in that turn is left out.
+      const item = known === undefined ? undefined : view.itemOf(known, entry.id);
+      if (entry.type === "call" ? item !== undefined : item?.done === true) return;
+      turn = fresh;
+    }
     const key = `${turn}\n${entry.id}`;
     const item = turn.startsWith(NEW_TURN) ? undefined : view.itemOf(turn, entry.id);
     if (entry.type === "call") {
@@ -204,7 +283,13 @@ export function newEntries(
     }
     placed.push({ entry, turn });
   });
-  return placed;
+  return {
+    placed,
+    end: {
+      ...(turn === undefined ? {} : { open: turn }),
+      ...(known === undefined ? {} : { known }),
+    },
+  };
 }
 
 /** The wire's import commands. */
@@ -270,13 +355,21 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "import.files", payload: command.payload }], effects: [] };
   },
 
-  /** A finished task for one chat, once a source. */
+  /**
+   * A finished task for one chat, once a source. The bot's main chat (`main`) is written into its
+   * main task instead while that is still empty: it stays the bot's live conversation.
+   */
   "import.task"(state, command, newId) {
     const source = textOf(command.payload, "source");
     const found = state.taskOfSource(source);
     if (found !== undefined) return { ...NOTHING, made: [found] };
     const botId = textOf(command.payload, "botId");
     if (state.bot(botId)?.status !== "ready") return { refused: "That bot is not ready." };
+    const main = command.payload.main === true ? state.mainTask(botId) : undefined;
+    if (main !== undefined && state.messages(main.id).length === 0) {
+      const claimed: NewEvent = { kind: "import.main", taskId: main.id, payload: { source } };
+      return { events: [claimed], effects: [], made: [main.id] };
+    }
     const taskId = newId();
     const { title, createdAt } = command.payload;
     return {
@@ -296,7 +389,13 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.messages"(state, command, newId) {
     const taskId = textOf(command.payload, "taskId");
     if (state.task(taskId) === undefined) return { refused: "That task does not exist." };
-    const placed = newEntries(state, taskId, command.payload.entries as ChatEntry[]);
+    const carry = (command.payload.carry ?? {}) as Carry;
+    const { placed, end } = newEntries(
+      state,
+      taskId,
+      command.payload.entries as ChatEntry[],
+      carry,
+    );
     if (placed.length === 0) return NOTHING;
     const turns: Payload[] = [];
     const messages: Payload[] = [];
@@ -352,8 +451,33 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       }
       results.push({ turnId, id: entry.id, text: entry.text, status, at: entry.at });
     }
-    const payload = { turns, messages, items, results };
-    return { events: [{ kind: "import.messages", taskId, payload }], effects: [] };
+    // Where the next page goes on from, with the turn this page started as its id.
+    const open = end.open?.startsWith(NEW_TURN) ? started.get(end.open) : end.open;
+    const next: Carry = { ...end, ...(open === undefined ? {} : { open }) };
+    const payload = { turns, messages, items, results, carry: next };
+    const events: NewEvent[] = [{ kind: "import.messages", taskId, payload }];
+    // The page that ends a main chat carries its line, in the same commit.
+    const ends = command.payload.line as LineFor | undefined;
+    if (ends !== undefined && wantsLine(state, taskId, ends, messages.length > 0)) {
+      events.push(lineEvent(taskId, ends, ordinal + 1, command.at, newId()));
+    }
+    return { events, effects: [] };
+  },
+
+  /**
+   * After a main chat was read to its end into a task a person talks in, when its last page had
+   * nothing new: the line, if the task holds an imported message after its last line.
+   */
+  "import.line"(state, command, newId) {
+    const taskId = textOf(command.payload, "taskId");
+    const given = {
+      importId: textOf(command.payload, "importId"),
+      product: textOf(command.payload, "product"),
+    };
+    if (state.task(taskId) === undefined) return { refused: "That task does not exist." };
+    if (!wantsLine(state, taskId, given, false)) return NOTHING;
+    const event = lineEvent(taskId, given, state.lastOrdinal(taskId) + 1, command.at, newId());
+    return { events: [event], effects: [] };
   },
 
   "import.progress"(state, command) {
@@ -434,6 +558,13 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
        WHERE id = ?`,
     ).run(String(event.payload.source), at, at, event.taskId);
   },
+  /** The bot's main task holds its main chat from now on; it stays a task the person talks in. */
+  "import.main"(db, event) {
+    db.prepare("UPDATE tasks SET source = ? WHERE id = ?").run(
+      String(event.payload.source),
+      event.taskId,
+    );
+  },
   "import.messages"(db, event) {
     const { turns, messages, items, results } = event.payload as Record<string, Payload[]>;
     const taskId = event.taskId;
@@ -499,7 +630,11 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
     }
     const changed = db
       .prepare(
-        `UPDATE tasks SET updated_at = MAX(updated_at, ?), last_sequence = ?, status = 'done'
+        `UPDATE tasks SET updated_at = MAX(updated_at, ?), last_sequence = ?,
+           status = CASE WHEN EXISTS (
+             SELECT 1 FROM turns
+               JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
+             WHERE turns.task_id = tasks.id) THEN status ELSE 'done' END
          WHERE id = ?`,
       )
       .run(last, event.sequence, taskId);

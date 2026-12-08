@@ -132,10 +132,13 @@ export function refreshTask(db: DatabaseSync, event: StoredEvent): void {
   else if (turnWith("queued") !== undefined) status = "queued";
   else if (asking !== undefined) status = "waiting";
   else {
+    // The latest live turn that ended: one a message sent here started, never an imported one.
     const last = db
       .prepare(
-        `SELECT status FROM turns WHERE task_id = ? AND status IN ('finished', 'failed', 'stopped')
-         ORDER BY rowid DESC`,
+        `SELECT turns.status FROM turns
+           JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
+         WHERE turns.task_id = ? AND turns.status IN ('finished', 'failed', 'stopped')
+         ORDER BY turns.rowid DESC`,
       )
       .get(taskId);
     status = last === undefined ? "idle" : (ENDED[String(last.status)] ?? "idle");

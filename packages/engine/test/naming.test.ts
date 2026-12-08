@@ -523,4 +523,32 @@ describe("task.name.again", () => {
     const { again } = engine(async () => "A name");
     await expect(again("no-such-task")).resolves.toEqual({ refused: "That task does not exist." });
   });
+
+  it("names a task holding a conversation brought over only from what came after it", async () => {
+    const name = heldName();
+    const { record, worker, again } = engine(name.nameTask);
+    const taskId = newTask(record);
+    // What an import writes: an earlier conversation, then the line where it ends.
+    const at = 2000;
+    const entries = [
+      { type: "message", source: "s:1", role: "person", text: "What about my taxes?", at },
+      { type: "message", source: "s:2", role: "bot", text: "File by April.", at },
+    ];
+    command(record, "import.messages", { taskId, entries });
+    command(record, "import.line", { taskId, importId: "import-1", product: "openclaw" });
+    await expect(again(taskId)).resolves.toEqual({ value: { status: "failed", reason: "empty" } });
+    expect(name.asked).toEqual([]);
+
+    send(record, taskId, "plan the garden beds");
+    await name.called();
+    expect(name.asked[0]?.text).toContain("plan the garden beds");
+    expect(name.asked[0]?.text).not.toMatch(/taxes|April/);
+    name.answer("Garden beds");
+    await worker.drain();
+    const pressed = again(taskId);
+    await name.called(2);
+    expect(name.asked[1]?.text).not.toMatch(/taxes|April/);
+    name.answer("Garden beds");
+    await pressed;
+  });
 });

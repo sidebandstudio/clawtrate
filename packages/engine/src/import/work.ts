@@ -10,6 +10,7 @@ import {
   findOpenClawHomes,
   readHermesHome,
   readOpenClawHome,
+  storeKey,
   summarize,
   type OpenClawBot,
   type OpenClawChat,
@@ -35,6 +36,7 @@ import {
 } from "../worker.ts";
 import {
   newEntries,
+  type Carry,
   type ChatEntry,
   type Counts,
   type ImportedBot,
@@ -606,12 +608,18 @@ export function importEffectHandlers(options: {
         }
       };
 
-      /** One chat as a finished task: its messages written a page at a time, as the reader gives them. */
+      /**
+       * One chat as a finished task, or the bot's main chat in its main task: its messages written
+       * a page at a time, as the reader gives them. In a task the person talks in, what this import
+       * added is closed by a line.
+       */
       const copyChat = async (
         chat: OpenClawChat,
         source: string,
         botId: string,
         result: ImportedBot,
+        product: Product,
+        main: boolean,
       ) => {
         const { came, left } = result;
         const task = commit("import.task", `task:${hash(source)}`, {
@@ -619,24 +627,37 @@ export function importEffectHandlers(options: {
           source,
           title: cut(chat.title?.trim() ?? "", TITLE_MAX_CHARS),
           createdAt: chat.startedAt ?? chat.updatedAt ?? now(),
+          ...(main ? { main: true } : {}),
         });
         const taskId = task.receipt.made[0];
         if (taskId === undefined) return add(left, "chatsFailed");
         if (task.events.length > 0) add(came, "chats");
+        // Entries before any message of the chat belong to the task's first turn.
+        const firstTurn = record.view((state) => state.firstTurn(taskId));
+        let carry: Carry = firstTurn === undefined ? {} : { known: firstTurn };
         let page: ChatEntry[] = [];
         let first = "";
         let bytes = 0;
-        const flush = () => {
+        /** Writes the page; `ends`, for the last page of a main chat read to its end, its line. */
+        const flush = (ends?: Payload) => {
           const entries = page;
           page = [];
           bytes = 0;
           // A page the task already has is not written again.
-          if (record.view((state) => newEntries(state, taskId, entries)).length === 0) return;
+          const { placed, end } = record.view((state) => newEntries(state, taskId, entries, carry));
+          if (placed.length === 0) {
+            carry = end;
+            if (ends !== undefined) commit("import.line", `line:${taskId}`, { taskId, ...ends });
+            return;
+          }
           const written = commit("import.messages", hash(`${source}\n${first}`), {
             taskId,
             entries,
+            carry,
+            ...(ends === undefined ? {} : { line: ends }),
           });
           const payload = written.events[0]?.payload ?? {};
+          carry = (payload.carry as Carry | undefined) ?? end;
           const messages = (payload.messages as unknown[] | undefined)?.length ?? 0;
           add(came, "messages", messages);
           add(came, "workItems", (payload.items as unknown[] | undefined)?.length ?? 0);
@@ -645,12 +666,14 @@ export function importEffectHandlers(options: {
           checkStop();
         };
         const messages = chat.messages()[Symbol.asyncIterator]();
+        let whole = true;
         for (;;) {
           let next: IteratorResult<OpenClawMessage>;
           try {
             next = await messages.next();
           } catch {
             add(left, "chatsCutShort");
+            whole = false;
             break;
           }
           if (next.done) break;
@@ -664,7 +687,9 @@ export function importEffectHandlers(options: {
           );
           if (page.length >= CHAT_BATCH_MESSAGES || bytes >= CHAT_BATCH_BYTES) flush();
         }
-        flush();
+        // In a task a person talks in, a chat read to its end closes with a line.
+        const live = !record.view((state) => state.isImportedTask(taskId));
+        flush(whole && live ? { importId, product } : undefined);
       };
 
       /** Each schedule that comes over, as a check-in of the bot, off until the person turns it on. */
@@ -690,6 +715,7 @@ export function importEffectHandlers(options: {
         source: string,
         result: ImportedBot,
         schedules: ReturnType<typeof schedulesOf>,
+        product: Product,
       ) => {
         let botId = record.view((state) => state.botOfSource(source));
         if (botId === undefined) {
@@ -709,9 +735,12 @@ export function importEffectHandlers(options: {
         await copyFiles(bot, botId, result);
         await copySkills(bot, botId, result);
         copySchedules(schedules.made, botId, result);
+        // An OpenClaw bot's main chat has the key OpenClaw stores "main" under; Hermes has none.
+        const mainKey = product === "openclaw" ? storeKey(bot.id, "main") : undefined;
         for (const chat of bot.chats) {
           checkStop();
-          await copyChat(chat, chatSource(source, chat), botId, result);
+          const main = mainKey !== undefined && storeKey(bot.id, chat.key) === mainKey;
+          await copyChat(chat, chatSource(source, chat), botId, result, product, main);
           progress.chats.done += 1;
           report();
         }
@@ -740,7 +769,7 @@ export function importEffectHandlers(options: {
           results.push(result);
           const schedules = schedulesOf(found.product, home, bot, now());
           try {
-            await copyBot(bot, source, result, schedules);
+            await copyBot(bot, source, result, schedules, found.product);
           } catch (error) {
             // A bot that cannot be made or written is counted, and the import goes on.
             if (!(error instanceof BotError)) throw error;

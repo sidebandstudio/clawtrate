@@ -208,8 +208,29 @@ describe("the text a bot's session starts with", () => {
     expect(Buffer.byteLength(note)).toBeLessThan(600);
   });
 
+  it("says a conversation brought over was never seen, and names read_task only when told of it", () => {
+    const TASK = "0f8e2a52-9c1d-4b7e-8a3f-5d6c7b8a9e01";
+    const unseen = "You have not seen it, and what you kept from it is in your memory files";
+    const readable = `You can read its last messages with read_task, task id ${TASK}.`;
+    const withTools = buildSituation({ ...FACTS, tools: TOOLS_RULES, imported: { taskId: TASK } });
+    expect(count(withTools, unseen)).toBe(1);
+    expect(count(withTools, readable)).toBe(1);
+    // In the part about this task, right after it is named.
+    const task = lines(withTools).findIndex((line) => line.startsWith("This task is"));
+    expect(lines(withTools)[task + 1]).toContain(unseen);
+    expect(lines(withTools)[task + 2]).toBe(readable);
+    const { tools: _tools, ...noTools } = FACTS;
+    const without = buildSituation({ ...noTools, imported: { taskId: TASK } });
+    expect(without).toContain(unseen);
+    expect(without).not.toContain("read_task");
+    const plain = buildSituation({ ...FACTS, tools: TOOLS_RULES });
+    expect(plain).not.toContain(unseen);
+    expect(plain).not.toContain(readable);
+    for (const text of [withTools, without]) expect(text).not.toMatch(/openclaw|hermes/i);
+  });
+
   it(`stays under ${SITUATION_MAX_BYTES} bytes, with the engine's rules, for the largest bot`, () => {
-    const text = buildSituation({
+    const full = buildSituation({
       name: botName,
       folder: `/${"f".repeat(400)}`,
       computer: { host: "h".repeat(255), os: `${"o".repeat(60)} 99.99.99`, arch: "arm64" },
@@ -218,7 +239,13 @@ describe("the text a bot's session starts with", () => {
       startedBy: { by: "check-in", name: checkInName },
       others: Array.from({ length: 500 }, () => ({ name: botName, job: longest })),
       rules: ENGINE_RULES,
+      // Told of a conversation brought over, and that read_task reads it.
+      tools: TOOLS_RULES,
+      imported: { taskId: "0f8e2a52-9c1d-4b7e-8a3f-5d6c7b8a9e01" },
     });
+    expect(full).toContain("with read_task, task id");
+    // The tools text has its own size.
+    const text = full.slice(0, -`\n${TOOLS_RULES}`.length);
     expect(Buffer.byteLength(text)).toBeLessThan(SITUATION_MAX_BYTES);
   });
 });
