@@ -52,7 +52,9 @@ describe("the task list on the engine", () => {
     // The older task, pinned, is listed first.
     expect(me.client.state.tasksByBot[botId]?.[0]?.key).toBe(second);
     await me.apply({ type: "pinTask", key: first, pinned: true, stamp: stamp(me.client) });
-    expect(me.client.state.tasksByBot[botId]?.map((task) => [task.key, task.pinned])).toEqual([
+    // The bot's main task aside.
+    const listed = me.client.state.tasksByBot[botId]?.filter((task) => task.isMain !== true);
+    expect(listed?.map((task) => [task.key, task.pinned])).toEqual([
       [first, true],
       [second, undefined],
     ]);
@@ -213,11 +215,13 @@ describe("the task list on the engine", () => {
     const { key } = await me.apply({ type: "createTask", botId, text: "Only", label: null });
     await settled(me, botId, [key]);
     await me.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
-    expect(me.client.state.tasksByBot[botId]).toEqual([]);
+    // Only the bot's main task is left.
+    expect(me.client.state.tasksByBot[botId]?.filter((task) => task.isMain !== true)).toEqual([]);
 
     const made = await me.apply({ type: "newMainTask", botId });
     expect(made.key).not.toBe(key);
-    expect(me.client.state.tasksByBot[botId]?.map((task) => task.key)).toEqual([made.key]);
+    const listed = me.client.state.tasksByBot[botId]?.filter((task) => task.isMain !== true);
+    expect(listed?.map((task) => task.key)).toEqual([made.key]);
   });
 
   it("stops reading earlier messages at what a transcript keeps, and says so", async () => {

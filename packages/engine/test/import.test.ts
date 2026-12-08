@@ -178,18 +178,21 @@ function filesUnder(folder: string): Record<string, Buffer> {
 /** What the record holds of the imported tasks, by title: their messages and work items. */
 function tasksOf(e: Engine) {
   const shell = e.record.shell();
-  return shell.tasks.map((task) => {
-    const { messages, items, turns } = e.record.snapshot(task.id);
-    return {
-      bot: task.botId,
-      title: task.title,
-      status: task.status,
-      messages: messages.map((message) => `${message.role}: ${message.text}`),
-      ordinals: messages.map((message) => message.ordinal),
-      items: items.map((item) => `${item.title} ${item.status}: ${String(item.detail)}`),
-      turns: turns.map((turn) => turn.status),
-    };
-  });
+  // The chats brought over: each bot's main task, made with it, aside.
+  return shell.tasks
+    .filter((task) => !task.isMain)
+    .map((task) => {
+      const { messages, items, turns } = e.record.snapshot(task.id);
+      return {
+        bot: task.botId,
+        title: task.title,
+        status: task.status,
+        messages: messages.map((message) => `${message.role}: ${message.text}`),
+        ordinals: messages.map((message) => message.ordinal),
+        items: items.map((item) => `${item.title} ${item.status}: ${String(item.detail)}`),
+        turns: turns.map((turn) => turn.status),
+      };
+    });
 }
 
 /** The engine's queued work of a kind, read from its record file. */
@@ -289,7 +292,7 @@ describe("bringing bots over", () => {
     expect(effectsOf(e, "turn.start")).toBe(0);
     expect(e.opened).toEqual([]);
     expect(e.record.view((state) => state.unfinishedTurns())).toEqual([]);
-    expect(e.record.shell().tasks.map((task) => task.unread)).toEqual([false, false]);
+    expect(e.record.shell().tasks.map((task) => task.unread)).toEqual([false, false, false, false]);
     expect(e.record.shell().import).toBeUndefined();
     expectNoDecoy(e);
     expect(e.peer.texts.join("\n")).not.toContain(DECOY);

@@ -46,6 +46,8 @@ export interface Task {
    * another led to it; null when a person started it.
    */
   startedBy: { botId: string; taskId: string; depth: number } | null;
+  /** The bot's main conversation: each bot has exactly one. */
+  isMain: boolean;
   createdAt: number;
   updatedAt: number;
   lastSequence: number;

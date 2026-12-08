@@ -18,7 +18,9 @@ import {
 } from "./import/work.ts";
 import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
+import { createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
+import { checkMainTasks } from "./tasks/main.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { Live } from "./turns/live.ts";
@@ -47,6 +49,8 @@ export interface StartEngineOptions {
   /** Where other products' homes are looked for; without it, importing is not available. */
   importFrom?: ImportFrom;
   clock?: TurnClock;
+  /** The computer the engine runs on, which each bot is told; left out when unknown. */
+  computer?: Computer;
 }
 
 export interface Engine {
@@ -152,11 +156,23 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
+    checkMainTasks(record, clock.now());
     // An import left running by a process that ended has stopped, whether or not this one imports.
     checkImports({ record, at: clock.now() });
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const resolveBot = createBotResolver({ record, botsRoot, rules });
-    runner = createTurnRunner({ record, agents, resolveBot, live, clock, env: { ...env }, tools });
+    const { computer } = options;
+    const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
+    runner = createTurnRunner({
+      record,
+      agents,
+      resolveBot,
+      live,
+      clock,
+      env: { ...env },
+      situation,
+      tools,
+    });
     worker = record.startWorker({
       handlers: {
         ...runner.handlers,

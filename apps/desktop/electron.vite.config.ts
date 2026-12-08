@@ -17,7 +17,16 @@ export default defineConfig({
     // The parse worker is an entry of its own, beside the app's (settings-reader.ts).
     build: {
       externalizeDeps: {
-        exclude: ["@clawtrate/core", "@clawtrate/ui", "ws", "undici", "json5"],
+        exclude: [
+          "@clawtrate/core",
+          "@clawtrate/ui",
+          "@clawtrate/engine",
+          "@clawtrate/engine-client",
+          "@clawtrate/agents",
+          "ws",
+          "undici",
+          "json5",
+        ],
       },
       rolldownOptions: {
         input: { index: "src/main/index.ts", "settings-parse": "src/setup/settings-parse.ts" },

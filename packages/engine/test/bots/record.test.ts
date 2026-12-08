@@ -142,7 +142,10 @@ const commit = (record: EngineRecord, kind: string, payload: Frame, id = `${kind
 describe("bots in the record", () => {
   it("creates a bot through the socket: creating, then ready with its folder", async () => {
     const e = await engine();
-    expect(await e.command("bot.create", NOTES)).toMatchObject({ ok: true, made: ["notes"] });
+    expect(await e.command("bot.create", NOTES)).toMatchObject({
+      ok: true,
+      made: ["notes", expect.any(String)],
+    });
     expect(await e.settle("notes")).toMatchObject({ status: "ready", name: "Notes" });
     expect(e.history("notes").map((bot) => bot.status)).toEqual(["creating", "ready"]);
     expect(readFileSync(join(e.root, "notes", "SOUL.md"), "utf8")).toBe("Keeps notes.\n");
@@ -150,8 +153,12 @@ describe("bots in the record", () => {
 
   it("gives two creates of one name two ids", async () => {
     const e = await engine();
-    expect(await e.command("bot.create", NOTES)).toMatchObject({ made: ["notes"] });
-    expect(await e.command("bot.create", NOTES)).toMatchObject({ made: ["notes-2"] });
+    expect(await e.command("bot.create", NOTES)).toMatchObject({
+      made: ["notes", expect.any(String)],
+    });
+    expect(await e.command("bot.create", NOTES)).toMatchObject({
+      made: ["notes-2", expect.any(String)],
+    });
     await e.settle("notes");
     expect([e.history("notes").at(-1)?.status, e.history("notes-2").at(-1)?.status]).toEqual([
       "ready",
@@ -601,7 +608,8 @@ describe("bots in the record", () => {
       folder: join(root, "notes"),
       agent: "codex",
       permissions: "full-access",
-      instructions: "Your name is Notes.\n\nKeeps notes.\n\nThe engine's rules.",
+      instructions: "Keeps notes.\n",
+      rules: "The engine's rules.",
     });
     expect(await resolve("nobody")).toBeUndefined();
     expect(await resolve("later")).toBeUndefined();

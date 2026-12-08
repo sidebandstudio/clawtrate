@@ -95,6 +95,8 @@ export const INSTANCE_SUFFIXES = [
   "-help",
   "-helpbot",
   "-found",
+  // The engine's own runs (e2e-engine/global-setup.ts): an engine's home, with no gateway.
+  "-engine",
 ] as const;
 
 export function readRecord(path: string): RunRecord | null {

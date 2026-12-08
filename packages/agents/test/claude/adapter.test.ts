@@ -43,6 +43,31 @@ describe("the Claude Code adapter, against recordings", () => {
     ]);
   });
 
+  it("appends the start text to Claude Code's own and puts a turn's note ahead of the person's words", async () => {
+    const note = "<clawtrate-note>\nToday is Monday, December 7, 2026.\n</clawtrate-note>";
+    const recording = loadRecording("simple/claude_transcript.ndjson");
+    const [text] = prompts(recording);
+    // The recording as it is, but for the note ahead of its prompt.
+    const entries = recording.entries.map((entry) => {
+      if (entry.type !== "expect_outbound" || entry.label !== "prompt.offer:1") return entry;
+      const frame = structuredClone(entry.frame) as { message: { message: { content: string } } };
+      frame.message.message.content = `${note}\n\n${text}`;
+      return { ...entry, frame };
+    });
+    const played = play({ ...recording, entries });
+    const watched = await open(played, { instructions: "You are Ada, a bot in Clawtrate." });
+    await watched.session.startTurn({ turnId: "t1", text: text!, files: [], context: note });
+    await watched.closed();
+    played.player.finish();
+    expect(played.replay.opened[0]?.systemPrompt).toEqual({
+      type: "preset",
+      preset: "claude_code",
+      append: "You are Ada, a bot in Clawtrate.",
+    });
+    expect(JSON.stringify(watched.events)).not.toContain("clawtrate-note");
+    expect(of(watched.events, "message").at(-1)?.text).toBe("fixture simple ok");
+  });
+
   it("shows a command and its result as a work item, and text as it streams", async () => {
     const played = play("command_output_streaming/claude_transcript.ndjson");
     const watched = await open(played);

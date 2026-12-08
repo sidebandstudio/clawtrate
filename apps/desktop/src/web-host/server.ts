@@ -22,7 +22,7 @@ import type { AddressInfo } from "node:net";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { HostRuntime } from "../host/runtime.ts";
+import type { EngineHostRuntime, HostRuntime } from "../host/runtime.ts";
 import {
   createAttemptLimit,
   hostNames,
@@ -326,7 +326,7 @@ function signInPage(problem: string | null): string {
 }
 
 export type WebHostOptions = {
-  runtime: HostRuntime;
+  runtime: HostRuntime | EngineHostRuntime;
   staticDir: string;
   host: string;
   port: number;
@@ -692,10 +692,9 @@ export function startWebHost(options: WebHostOptions) {
     ws.once("close", () => (viewers -= 1));
     // Each tab is its own viewer: its open transcripts are released when it goes away.
     // A whole value this channel cannot carry is not given, so it is never recorded as read.
-    const session = createBridgeSession(runtime.client, {
-      ...runtime.policy,
-      maxResultChars: MAX_RESULT_CHARS - RESULT_ENVELOPE_CHARS,
-    });
+    const policy = { ...runtime.policy, maxResultChars: MAX_RESULT_CHARS - RESULT_ENVELOPE_CHARS };
+    const session =
+      "session" in runtime ? runtime.session(policy) : createBridgeSession(runtime.client, policy);
     // Its snapshots carry only the tasks it has open; they go out through the host's snapshot gate.
     const channel = createViewerChannel(
       ws,

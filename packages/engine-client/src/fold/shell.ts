@@ -50,6 +50,7 @@ export function taskOf(task: ShellTask): Task {
     status: TASK_STATUS[task.status] ?? "idle",
     unread: task.unread,
     ...(task.pinned ? { pinned: true } : {}),
+    ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
   };
 }
