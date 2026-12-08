@@ -155,6 +155,24 @@ node packages/engine/src/bin.ts tunnel off [--home <folder>]
 - `tunnel off` removes the entry the engine added. It leaves an entry it did not add, and one it added for an earlier port, and prints the command that removes each by hand.
 - `status` prints the port, the engine's id and whether sharing is on; `sharing off` turns every device out.
 
+#### Kept running: `service`
+
+```sh
+node packages/engine/src/bin.ts service install [--home <folder>]
+node packages/engine/src/bin.ts service uninstall [--home <folder>]
+node packages/engine/src/bin.ts service status [--home <folder>]
+```
+
+- `service install` makes `serve` a service of the person's own, started at login and started again when it stops. It installs a user-level service only, and nothing here needs or asks for administrator rights. On Windows it says it is not available yet.
+- On macOS it is a launch agent, `~/Library/LaunchAgents/dev.clawtrate.engine.plist` (a label apart from the app's `dev.clawtrate.desktop`): run at load, kept alive, 5 seconds between starts, working in the person's home. It is loaded with `launchctl bootstrap gui/<uid>`, into the person's own session, so it runs while they are logged in on that Mac.
+- On Linux it is a systemd user unit, `~/.config/systemd/user/clawtrate-engine.service` (or under `XDG_CONFIG_HOME`): restarted always, 5 seconds apart, at most 5 starts in 300 seconds, wanted by `default.target`. It is enabled and started with `systemctl --user`. It keeps running after a logout only with lingering on; `install` and `status` say when it is off, and the command that turns it on, `sudo loginctl enable-linger <user>`, is the person's to run.
+- The service runs the program it was installed from: the Node program and the engine's entry file that ran `install`, with `serve --home <home>`. Moving or deleting either breaks it; `status` says so, and installing again repairs it.
+- Its environment is the `PATH` that `install` was run with, so it finds the same agent programs as that terminal, and `HOME`. No other variable is carried.
+- Its output goes to `service.log` in the engine's home. When `serve` starts under the service and the log is past 10 MB, the log is copied to `service.log.1`, the one older copy kept, and emptied.
+- `install` writes nothing while an engine already runs on the home, unless it is the service's own. The same unit already there is left as it is; a different one of ours (the program moved, the home changed) is rewritten and the service restarted. A link, a folder, or a file it did not write at the unit's path is left as it is. The unit is written to a new file and renamed into place, readable by all and owned by the person.
+- `service uninstall` stops the service and removes its unit. The engine's home, its record and its bots stay.
+- `service status` says whether the unit is installed and what it runs, whether the system says it is running, and whether the engine answers on its socket, with its port and sharing.
+
 ## The record
 
 Everything that changes the record is a command: `{ id, kind, payload, at }`. The caller gives the id and the time.
