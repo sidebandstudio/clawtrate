@@ -1,0 +1,45 @@
+import { z } from "zod";
+import { PICTURE_MAX_BYTES, readBotBytes } from "../bots/index.ts";
+import { defineTool, refuse } from "./tool.ts";
+
+export const setBotPicture = defineTool({
+  name: "set_bot_picture",
+  description:
+    "Changes your own picture, the one the person sees for you: either a drawn creature in a " +
+    "colour, or a PNG, JPEG or WebP file in your own folder (at most 2 MB). Give creature and " +
+    "colour, or file, not both. Returns once the picture is saved, or why it was refused.",
+  input: {
+    creature: z.string().max(100).optional().describe("A creature to draw, in a word or two."),
+    colour: z.string().max(100).optional().describe("Its colour, in a word or two."),
+    file: z
+      .string()
+      .max(1024)
+      .optional()
+      .describe("A picture file's path inside your folder, such as images/me.png."),
+  },
+  async run({ creature, colour, file }, context) {
+    const drawn = creature !== undefined || colour !== undefined;
+    if (drawn === (file !== undefined)) {
+      return refuse("Give a creature and a colour, or a file, not both.");
+    }
+    const picture =
+      file === undefined
+        ? { creature, colour }
+        : {
+            bytes: Buffer.from(
+              readBotBytes(context.botsRoot, context.botId, file, PICTURE_MAX_BYTES),
+            ).toString("base64"),
+          };
+    const { botId } = context;
+    const result = context.commit("bot.picture", { botId, picture });
+    if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    const id = result.receipt.commandId;
+    const settled = await context.nextEvent(
+      (event) => event.kind === "bot.settled" && event.payload.requestId === id,
+    );
+    if (settled === undefined) return "Your picture is being changed.";
+    if (typeof settled.payload.failure === "string")
+      return refuse("Your picture could not be saved.");
+    return "Your picture is changed.";
+  },
+});

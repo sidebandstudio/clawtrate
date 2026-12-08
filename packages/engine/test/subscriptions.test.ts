@@ -36,7 +36,7 @@ import {
   type Payload,
   type Shell,
 } from "../src/index.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve } from "./socket.ts";
 
 /** A folder this test owns, as the system names it: its links resolved and its true case. */
@@ -647,7 +647,7 @@ describe("limits", () => {
   });
 });
 
-describe("migration 10", () => {
+describe("migration 11", () => {
   it("puts every bot behind its agent's default and changes nothing else about it", () => {
     const path = recordPath();
     testRecord(path).close();
@@ -658,10 +658,7 @@ describe("migration 10", () => {
       INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence,
           agent_session_id)
         VALUES ('t1', 'ada', 'Plan', 'idle', 1, 1, 0, 'conversation-1');
-      ALTER TABLE bots DROP COLUMN subscription;
-      ALTER TABLE tasks DROP COLUMN agent_subscription;
-      DROP TABLE subscriptions;
-      DROP TABLE subscription_state;
+      ${BEFORE_SUBSCRIPTIONS}
       UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';
     `);
     const before = db.prepare("SELECT * FROM bots ORDER BY id").all();

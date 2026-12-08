@@ -36,11 +36,14 @@ const entryOf = (payload: Payload): string | null =>
 function report(work: BotWork, run: (payload: Payload) => Payload): EffectHandler {
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
+    const { requestId } = effect.payload;
+    const asked = typeof requestId === "string" ? { requestId } : {};
     try {
-      return { kind: "bot.settle", payload: { botId, work, ok: true, ...run(effect.payload) } };
+      const done = run(effect.payload);
+      return { kind: "bot.settle", payload: { botId, work, ok: true, ...asked, ...done } };
     } catch (error) {
       const failure = error instanceof BotError ? error.code : "unavailable";
-      return { kind: "bot.settle", payload: { botId, work, ok: false, failure } };
+      return { kind: "bot.settle", payload: { botId, work, ok: false, failure, ...asked } };
     }
   };
 }
@@ -80,6 +83,7 @@ export function botEffectHandlers(botsRoot: string): Record<string, EffectHandle
     "bot.change": report("change", (payload) => ({
       bot: updateBot(botsRoot, text(payload, "botId"), payload.change as BotChange),
       ...(typeof payload.subscription === "string" ? { subscription: payload.subscription } : {}),
+      ...(payload.rename === undefined ? {} : { rename: payload.rename }),
     })),
     "bot.picture": report("change", (payload) => ({
       bot: setPicture(botsRoot, text(payload, "botId"), pictureInput(payload.picture)),
@@ -125,8 +129,8 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
 
 /**
  * Answers how a ready bot runs, or undefined when the bot is not ready. Its instructions are the
- * bot's start-of-turn text followed by `rules`, the engine's own. It runs on its subscription, or
- * on its agent's default when that subscription is not of the agent its folder names.
+ * text of its own files; `rules`, the engine's own, go with them. It runs on its subscription,
+ * or on its agent's default when that subscription is not of the agent its folder names.
  */
 export function createBotResolver(options: {
   record: EngineRecord;
@@ -157,7 +161,8 @@ export function createBotResolver(options: {
       ...(bot.model === null ? {} : { model: bot.model }),
       ...(bot.effort === null ? {} : { effort: bot.effort }),
       permissions: bot.permissions === "full" ? "full-access" : "ask",
-      instructions: rules === "" ? instructions : `${instructions}\n${rules}`,
+      instructions,
+      ...(rules === "" ? {} : { rules }),
     };
   };
 }

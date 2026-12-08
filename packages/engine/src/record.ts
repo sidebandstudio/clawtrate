@@ -206,7 +206,7 @@ export class EngineRecord {
         queued: false,
       };
     }
-    made.push(...(decision.made ?? []));
+    made.unshift(...(decision.made ?? []));
     const events = decision.events.map((event) => this.#append(command, event));
     for (const effect of decision.effects) {
       enqueueEffect(db, this.#newId(), command.id, effect, command.at);

@@ -36,6 +36,32 @@ describe("the Codex adapter", () => {
     expect(openAtTurnEnd(play.events.list)).toEqual([]);
   });
 
+  it("starts a conversation with the start text and puts a turn's note ahead of the person's words", async () => {
+    const note = "<clawtrate-note>\nToday is Monday, December 7, 2026.\n</clawtrate-note>";
+    // Compared with the recording as the person's words alone; what was sent is checked below.
+    const withoutNote = (frame: unknown): unknown => {
+      const copy = normalize(frame) as { method?: string; params?: { input?: { text: string }[] } };
+      const first = copy.method === "turn/start" ? copy.params?.input?.[0] : undefined;
+      if (first?.text.startsWith(`${note}\n\n`)) first.text = first.text.slice(note.length + 2);
+      return copy;
+    };
+    const play = playCodex("simple", { normalize: withoutNote });
+    const session = await play.open({ instructions: "You are Ada, a bot in Clawtrate." });
+    const text = recordedText(play.recording, "turn/start");
+    await session.startTurn({ ...turn(text), context: note });
+    await play.events.until(ended);
+    await play.events.until(closed);
+    play.player.finish();
+    expect(play.sent.find((frame) => frame.method === "thread/start")?.params).toMatchObject({
+      developerInstructions: "You are Ada, a bot in Clawtrate.",
+    });
+    const started = play.sent.find((frame) => frame.method === "turn/start")?.params;
+    expect(started?.input).toEqual([
+      { type: "text", text: `${note}\n\n${text}`, text_elements: [] },
+    ]);
+    expect(JSON.stringify(play.events.list)).not.toContain("clawtrate-note");
+  });
+
   it("asks before a command and passes the answer through", async () => {
     const play = playCodex("tool_call_read_only_on_request");
     const session = await play.open({ permissionMode: "ask" });

@@ -3,13 +3,14 @@
 // Standard output carries one line, `{"port":…,"engineId":…}`, once it listens; the engine closes
 // when its standard input ends or it is asked to stop.
 import { createReadStream } from "node:fs";
-import { homedir } from "node:os";
+import { arch, homedir, hostname, release, type } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
-import { ClaudeAdapter, CodexAdapter, type AgentAdapter } from "@clawtrate/agents";
-import engine from "../package.json" with { type: "json" };
+import type { AgentAdapter } from "@clawtrate/agents";
 import type { ImportFrom } from "./import/work.ts";
+import { ownEnvironment, realAgents } from "./real.ts";
+import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
 
 /** The owner's secret is refused past this many bytes. */
@@ -88,6 +89,7 @@ export interface RunEngineOptions {
   importFrom?: ImportFrom;
   stdin: Readable;
   stdout: Writable;
+  computer?: Computer;
 }
 
 export interface RunningEngine {
@@ -100,13 +102,14 @@ export interface RunningEngine {
 export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
-  const { agents, env, importFrom, stdin } = options;
+  const { agents, env, importFrom, stdin, computer } = options;
   const engine = await startEngine({
     home,
     ownerSecret,
     agents,
     env,
     ...(importFrom === undefined ? {} : { importFrom }),
+    ...(computer && { computer }),
   });
   const { port, engineId } = engine;
   options.stdout.write(`${JSON.stringify({ port, engineId })}\n`);
@@ -119,11 +122,18 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
   return { engine, closed };
 }
 
-/** The environment as the agents' programs get it: this process's own, its values set. */
-export const ownEnvironment = (env: NodeJS.ProcessEnv): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
-  );
+const SYSTEM_NAMES: Readonly<Record<string, string>> = { Darwin: "macOS", Windows_NT: "Windows" };
+
+/** This computer: its host name, operating system with its version, and processor architecture. */
+export function thisComputer(): Computer {
+  const kernel = `${type()} ${release()}`;
+  const name = SYSTEM_NAMES[type()];
+  return {
+    host: hostname(),
+    os: name === undefined ? kernel : `${name} (${kernel})`,
+    arch: arch(),
+  };
+}
 
 async function main(): Promise<void> {
   const fail = (error: unknown): never => {
@@ -136,19 +146,15 @@ async function main(): Promise<void> {
     void started.running?.then(({ engine }) => engine.close()).then(() => process.exit(0), fail);
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
-  // The only place the agents' real programs can be reached from.
-  const agents = new Map<string, AgentAdapter>([
-    ["codex", new CodexAdapter({ version: engine.version })],
-    ["claude", new ClaudeAdapter()],
-  ]);
   const running = (started.running = runEngine({
     argv: process.argv.slice(2),
-    agents,
+    agents: realAgents(),
     env: ownEnvironment(process.env),
     // The only place the person's own home folder is named.
     importFrom: { home: homedir(), env: { ...process.env } },
     stdin: process.stdin,
     stdout: process.stdout,
+    computer: thisComputer(),
   }));
   const { closed } = await running.catch(fail);
   await closed.catch(fail);

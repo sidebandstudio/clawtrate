@@ -26,13 +26,20 @@ const text = (command: Command, key: string): string | undefined => {
 const nextOrdinal = (state: StateView, taskId: string): number =>
   (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1;
 
+/** What starts a queued turn, in its task's lane. A turn runs inside the agent process, so it cannot outlive it. */
+const startOf = (taskId: string, turnId: string, messageId: string): NewEffect => ({
+  kind: "turn.start",
+  taskId,
+  payload: { turnId, messageId },
+  diesWithAgent: true,
+});
+
 /** A turn for the message, waiting in its task's lane. */
 function queueTurn(taskId: string, messageId: string, newId: () => string): Decided {
   const turnId = newId();
   return {
     events: [{ kind: "turn.queued", taskId, payload: { turnId, messageId } }],
-    // A turn runs inside the agent process, so it cannot outlive it.
-    effects: [{ kind: "turn.start", taskId, payload: { turnId, messageId }, diesWithAgent: true }],
+    effects: [startOf(taskId, turnId, messageId)],
   };
 }
 
@@ -45,7 +52,7 @@ export function sendToTask(
   taskId: string,
   body: string,
   newId: () => string,
-  from: { checkInId?: string } = {},
+  from: { checkInId?: string; fromBot?: string } = {},
 ): Decided {
   const messageId = newId();
   const ordinal = nextOrdinal(state, taskId);
@@ -53,7 +60,14 @@ export function sendToTask(
   const startsTurn = events[0]?.payload.turnId;
   const sent = { messageId, role: "person", text: body, ordinal, startsTurn, ...from };
   const named = from.checkInId === undefined ? titleEvents(state.task(taskId), body) : [];
-  return { events: [{ kind: "message.sent", taskId, payload: sent }, ...named], effects };
+  // Its bot's agent is asked for a better name, in a lane of its own so the turn never waits. A
+  // call cut short by a restart is not asked again.
+  const naming =
+    named.length === 0 ? [] : [{ kind: "task.name", payload: { taskId }, diesWithAgent: true }];
+  return {
+    events: [{ kind: "message.sent", taskId, payload: sent }, ...named],
+    effects: [...effects, ...naming],
+  };
 }
 
 /** The answer to a question whose turn has ended, sent as a new message: questions never expire. */
@@ -173,6 +187,49 @@ const PERSON: Record<string, Decider> = {
     if (turn?.status !== "queued") return { refused: "That message is not waiting." };
     const payload = { turnId: turn.id, messageId: turn.messageId };
     return { events: [{ kind: "turn.cancelled", taskId: turn.taskId, payload }], effects: [] };
+  },
+
+  /**
+   * A queued message of the person's own, sent ahead of its turn: to the running turn when it can
+   * take it, or, with none running, as the next turn to start.
+   */
+  "queued.send-now"(state, command) {
+    const turn = state.turnOfMessage(text(command, "messageId") ?? "");
+    const message = turn === undefined ? undefined : state.message(turn.messageId);
+    if (turn?.status !== "queued" || message === undefined) {
+      return { refused: "That message is not waiting." };
+    }
+    if (message.role !== "person" || message.checkInId !== null) {
+      return { refused: "Only a message you wrote can be sent now." };
+    }
+    const { taskId } = turn;
+    const running = state.runningTurn(taskId);
+    if (running !== undefined) {
+      if (!running.canSteer || running.stopRequested) {
+        return { refused: "The running turn can't take a message now. This one waits for it." };
+      }
+      const payload = { messageId: message.id, queuedTurnId: turn.id, turnId: running.id };
+      return {
+        events: [{ kind: "message.steered", taskId, payload }],
+        effects: [
+          {
+            kind: "turn.steer",
+            payload: { taskId, turnId: running.id, messageId: message.id, text: message.text },
+          },
+        ],
+      };
+    }
+    // A task's turns start in the order their starts were queued: each other waiting turn keeps
+    // its id and its order, and gets a new start behind this one's. One event, so a follower
+    // never sees the turns half reordered.
+    const queued = state.activeTurns(taskId).filter((each) => each.status === "queued");
+    if (queued[0]?.id === turn.id) return NOTHING;
+    const behind = queued.filter((each) => each.id !== turn.id);
+    const payload = { turnId: turn.id, behind: behind.map((each) => each.id) };
+    return {
+      events: [{ kind: "turn.moved-first", taskId, payload }],
+      effects: behind.map((each) => startOf(taskId, each.id, each.messageId)),
+    };
   },
 
   "request.answer"(state, command, newId) {

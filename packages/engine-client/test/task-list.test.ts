@@ -1,6 +1,6 @@
 // The task list's commands, search and earlier messages through the session, against a real
 // engine in this process.
-import { ActiveRunError, MAX_HISTORY_ITEMS, type Task } from "@clawtrate/core";
+import { ActiveRunError, MAX_HISTORY_ITEMS, tasksUnderBot, type Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { NO_SUCH_TASK } from "../src/fold/transcript.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
@@ -52,7 +52,8 @@ describe("the task list on the engine", () => {
     // The older task, pinned, is listed first.
     expect(me.client.state.tasksByBot[botId]?.[0]?.key).toBe(second);
     await me.apply({ type: "pinTask", key: first, pinned: true, stamp: stamp(me.client) });
-    expect(me.client.state.tasksByBot[botId]?.map((task) => [task.key, task.pinned])).toEqual([
+    const listed = tasksUnderBot(me.client.state.tasksByBot[botId] ?? []);
+    expect(listed.map((task) => [task.key, task.pinned])).toEqual([
       [first, true],
       [second, undefined],
     ]);
@@ -204,20 +205,6 @@ describe("the task list on the engine", () => {
     const botId = await bot(me);
     const { key } = await me.apply({ type: "newTask", botId, label: null });
     expect(row(me, botId, key)?.title).toBe("New task");
-  });
-
-  it("gives a bot a new task after its only one is archived", async () => {
-    const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
-    const me = await peer(address);
-    const botId = await bot(me);
-    const { key } = await me.apply({ type: "createTask", botId, text: "Only", label: null });
-    await settled(me, botId, [key]);
-    await me.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
-    expect(me.client.state.tasksByBot[botId]).toEqual([]);
-
-    const made = await me.apply({ type: "newMainTask", botId });
-    expect(made.key).not.toBe(key);
-    expect(me.client.state.tasksByBot[botId]?.map((task) => task.key)).toEqual([made.key]);
   });
 
   it("stops reading earlier messages at what a transcript keeps, and says so", async () => {

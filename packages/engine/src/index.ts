@@ -43,6 +43,15 @@ export {
 } from "./wire/protocol.ts";
 export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
 export { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/commands.ts";
+export { checkMainTasks, MAIN_TASK_STAYS } from "./tasks/main.ts";
+export {
+  createNamer,
+  NAME_CALLS_AT_ONCE,
+  NAME_FROM_CHARS,
+  type NameFailure,
+  type Namer,
+  type NameOutcome,
+} from "./tasks/naming.ts";
 export {
   DEFAULT_PAGE,
   EXCERPT_CHARS,
@@ -57,6 +66,7 @@ export {
   SESSION_OPEN_WAIT_MS,
   STREAM_WRITE_MS,
   type BotSetup,
+  type ToolGrants,
   type TurnClock,
   type TurnRunner,
   type TurnRunnerOptions,
@@ -99,6 +109,7 @@ export type {
   ImportStatus,
   ShellImport,
 } from "./import/record.ts";
+export * from "./tools/index.ts";
 export * from "./checkins/index.ts";
 export {
   DEFAULT_SUBSCRIPTION_NAME,
@@ -112,3 +123,20 @@ export type { LimitWindow, ShellSubscription, SubscriptionLimits } from "./wire/
 export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
 export { HomeInUseError } from "./home.ts";
 export { ENGINE_RULES } from "./rules.ts";
+export {
+  buildSituation,
+  buildTurnNote,
+  guardMark,
+  NOTE_CLOSE,
+  NOTE_OPEN,
+  OTHER_BOT_MAX_BYTES,
+  OTHERS_SHOWN,
+  SITUATION_MAX_BYTES,
+  VALUE_MAX_BYTES,
+  type Computer,
+  type OtherBot,
+  type SituationFacts,
+  type StartedBy,
+  type Told,
+} from "./situation.ts";
+export { ownEnvironment, realAgents } from "./real.ts";

@@ -1,0 +1,331 @@
+// What only the engine's tools commit and read. None of these kinds is in the scope table, so no
+// client can send one; the tool endpoint commits them for the bot its token stands for.
+import type { DatabaseSync } from "node:sqlite";
+import { CHECKIN_DECIDERS, clockTime, lineZone, nameFrom } from "../checkins/commands.ts";
+import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import type { CheckIn } from "../checkins/state.ts";
+import { guardMark } from "../situation.ts";
+import { cutAtWord, titleFrom } from "../tasks/commands.ts";
+import { sendToTask } from "../turns/commands.ts";
+import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
+
+/**
+ * A task a tool started is one deeper than the task that started it, whichever bot each is of; a
+ * task started by a person is at depth 0. A tool starts no task deeper than this.
+ */
+export const MAX_TASK_CHAIN = 3;
+/** The files handed over in one task add up to at most this many bytes. */
+export const MAX_TASK_FILE_BYTES = 256 * 1024 * 1024;
+
+/** The line saying a bot scheduled a check-in shows its text cut to this many characters. */
+export const LINE_TEXT_CHARS = 60;
+
+/** `text` as one line of data: spaces for line breaks, no control or format character. */
+const oneLine = (text: string): string =>
+  text
+    .replace(/\s+/gu, " ")
+    .replace(/[\p{Cc}\p{Cf}]/gu, "")
+    .trim();
+
+/** A bot holds at most this many check-ins it scheduled itself. */
+export const MAX_BOT_CHECKINS = 10;
+/**
+ * The values a cron field of numbers (minute or hour) takes, from 0 to `max`. A part it cannot read
+ * is taken as every value, so the gap it gives is never longer than the real one.
+ */
+function fieldValues(field: string, max: number): number[] {
+  const values = new Set<number>();
+  for (const part of field.split(",")) {
+    const match = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
+    if (match === null) return Array.from({ length: max + 1 }, (_, value) => value);
+    const step = Number(match[4] ?? 1);
+    const from = match[2] === undefined ? 0 : Number(match[2]);
+    const to =
+      match[3] !== undefined ? Number(match[3]) : match[2] === undefined || match[4] ? max : from;
+    for (let value = from; value <= Math.min(to, max); value += Math.max(step, 1))
+      values.add(value);
+  }
+  return [...values].sort((a, b) => a - b);
+}
+
+/**
+ * The shortest gap between two runs of the schedule on the clock, in any year: from its minute and
+ * hour fields for a cron (a change of the clock is left to the check at each fire).
+ */
+function shortestGap(schedule: Schedule): number | undefined {
+  if (schedule.kind === "once") return undefined;
+  if (schedule.kind === "every") return schedule.ms;
+  const [minuteField = "*", hourField = "*"] = schedule.expression.split(" ");
+  const minutes = fieldValues(minuteField, 59);
+  const hours = new Set(fieldValues(hourField, 23));
+  const first = minutes[0] ?? 0;
+  const last = minutes.at(-1) ?? 0;
+  let gap = Infinity;
+  for (let index = 1; index < minutes.length; index++) {
+    gap = Math.min(gap, (minutes[index] as number) - (minutes[index - 1] as number));
+  }
+  // From the last minute of an hour to the first of the next, across midnight too.
+  for (const hour of hours) if (hours.has((hour + 1) % 24)) gap = Math.min(gap, 60 - last + first);
+  return gap === Infinity ? undefined : gap * 60_000;
+}
+
+/** How a line says when a check-in runs. */
+function howOften(schedule: Schedule): string {
+  if (schedule.kind === "once") return "once";
+  if (schedule.kind === "cron") return `on the cron schedule ${schedule.expression}`;
+  const minutes = schedule.ms / 60_000;
+  if (minutes % 60 !== 0) return `every ${minutes} minutes`;
+  return minutes === 60 ? "every hour" : `every ${minutes / 60} hours`;
+}
+
+const words = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+
+export function toolView(db: DatabaseSync): Pick<StateView, "taskFileBytes"> {
+  return {
+    taskFileBytes(taskId) {
+      const row = db
+        .prepare("SELECT COALESCE(SUM(size), 0) AS bytes FROM files WHERE task_id = ?")
+        .get(taskId);
+      return Number(row?.bytes ?? 0);
+    },
+  };
+}
+
+/** Marks the block of another bot's message; the mark that ends it never occurs inside it. */
+const OPEN_MARK = "<bot-message>";
+const CLOSE_MARK = "</bot-message>";
+
+/**
+ * A message another bot's agent sent, as its task's agent is given it: a label saying whose it is,
+ * outside a marked block that holds the body. `name` is the sending bot's, or undefined once that
+ * bot has been removed.
+ */
+export function fromBotText(name: string | undefined, body: string): string {
+  const label =
+    name === undefined
+      ? "A message from a bot that has since been removed, not from the person:"
+      : `A message from the bot ${name}, not from the person:`;
+  // The ending mark, in any case or spacing, loses its brackets: nothing inside can end the block.
+  return `${label}\n${marked(body)}`;
+}
+
+/** `body` in the marked block; the ending mark, in any case or spacing, loses its brackets inside. */
+const marked = (body: string): string =>
+  `${OPEN_MARK}\n${body.replace(/<\s*\/\s*bot-message\s*>/gi, "(/bot-message)")}\n${CLOSE_MARK}`;
+
+/**
+ * A run of a check-in the bot scheduled for itself, as its agent is given it: its own words from
+ * before, in the marked block, never the person's. `name` is the check-in's, or undefined once it
+ * has been removed.
+ */
+export function checkInText(name: string | undefined, body: string): string {
+  const label =
+    name === undefined
+      ? "A check-in you scheduled for yourself, since removed; not a message from the person:"
+      : `Your check-in "${guardMark(name)}", which you scheduled for yourself; not a message from the person:`;
+  return `${label}\n${marked(body)}`;
+}
+
+/** How a task started at a depth past the chain's limit is refused, by every tool. */
+const CHAIN_FULL =
+  `This task was started by a chain of ${MAX_TASK_CHAIN} tasks, each started from the ` +
+  "one before by a tool, the most there may be: it cannot start another.";
+
+export const TOOL_DECIDERS: Record<string, Decider> = {
+  /**
+   * A new task of a ready bot with its first message, which starts a turn, all in one commit. The
+   * task keeps which bot and task started it and is one deeper than that task; a message from
+   * another bot is marked as that bot's. Its name is the one given, else made from the message.
+   */
+  "task.start"(state, command, newId) {
+    const { botId, text, title, startedBy } = command.payload;
+    if (typeof botId !== "string" || state.bot(botId)?.status !== "ready") {
+      return { refused: "That bot is not ready." };
+    }
+    const body = words(text);
+    if (body === undefined) return { refused: "A message needs text." };
+    const by = (startedBy ?? {}) as { botId?: unknown; taskId?: unknown };
+    const parent = typeof by.taskId === "string" ? state.task(by.taskId) : undefined;
+    if (typeof by.botId !== "string" || parent === undefined) {
+      return { refused: "A started task names the task that started it." };
+    }
+    const fromBot = botId === by.botId ? undefined : by.botId;
+    const depth = (parent.startedBy?.depth ?? 0) + 1;
+    if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
+    const taskId = newId();
+    const named = words(title);
+    const sent = sendToTask(state, taskId, body, newId);
+    const [message, ...rest] = sent.events;
+    if (message === undefined) throw new Error("A sent message has its event.");
+    const events: NewEvent[] = [
+      { kind: "task.created", taskId, payload: { botId, title: "" } },
+      { kind: "task.origin", taskId, payload: { botId: by.botId, taskId: by.taskId, depth } },
+      fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
+      ...rest,
+      {
+        kind: "task.titled",
+        taskId,
+        payload:
+          named === undefined
+            ? { title: titleFrom(body), source: "first-message" }
+            : { title: named, source: "agent" },
+      },
+    ];
+    return { events, effects: sent.effects };
+  },
+
+  /**
+   * A check-in the bot schedules for itself from a task of its own: made by the bot, on, going to
+   * that task unless it asks for a new task each run, with a line in the task saying when it runs.
+   * An `every` counts from now. Held to the bot's own limits: how many, and how often.
+   */
+  "checkin.schedule"(state, command, newId) {
+    const { botId, taskId, text, target } = command.payload;
+    const task = typeof taskId === "string" ? state.task(taskId) : undefined;
+    const bot = typeof botId === "string" ? state.bot(botId) : undefined;
+    if (task === undefined || bot === undefined || task.botId !== bot.id) {
+      return { refused: "That task is not yours." };
+    }
+    if (task.archivedAt !== null) return { refused: "This task is archived." };
+    // The tasks its runs make are started by this one, and held to the same chain.
+    const depth = (task.startedBy?.depth ?? 0) + 1;
+    if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
+    if (state.botMadeCheckIns(bot.id) >= MAX_BOT_CHECKINS) {
+      return {
+        refused:
+          `You already have ${MAX_BOT_CHECKINS} check-ins you scheduled, the most a bot may. ` +
+          "The person can remove one.",
+      };
+    }
+    const given = { ...(command.payload.schedule as Payload) };
+    if (given.kind === "every") given.anchor = command.at;
+    if (given.kind === "cron" && typeof given.timeZone === "string") {
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: given.timeZone });
+      } catch {
+        return { refused: `The time zone ${given.timeZone} is not known.` };
+      }
+    }
+    const schedule = parseSchedule(given);
+    if ("refused" in schedule) return schedule;
+    const gap = shortestGap(schedule);
+    if (gap !== undefined && gap < BOT_MIN_EVERY_MS) {
+      return {
+        refused: `A check-in you schedule runs at most every ${BOT_MIN_EVERY_MS / 60_000} minutes.`,
+      };
+    }
+    const body = words(text) ?? "";
+    // A name given is checked as every check-in's is; without one, it is made from the text.
+    const named = command.payload.name;
+    const name = typeof named === "string" ? named : nameFrom(titleFrom(body)) || "Check-in";
+    const create = CHECKIN_DECIDERS["checkin.create"] as Decider;
+    const payload = { botId: bot.id, name, text: body, schedule, target, madeBy: "bot" };
+    const created = create(state, { ...command, payload }, newId);
+    if ("refused" in created) return created;
+    const made = created.events[0]?.payload.checkIn as CheckIn;
+    const checkIn = {
+      ...made,
+      // Its runs go to this task, or to new ones started from it.
+      taskId: made.target === "one-task" ? task.id : null,
+      startedByTask: task.id,
+      chainDepth: depth,
+    };
+    const events: NewEvent[] = [{ kind: "checkin.created", payload: { checkIn } }];
+    const first = clockTime(Number(checkIn.nextRunAt), lineZone(schedule));
+    const line =
+      `${bot.name} scheduled the check-in "${checkIn.name}", ${howOften(schedule)}` +
+      `${checkIn.target === "new-task" ? ", each run in a new task" : ""}: ` +
+      `"${cutAtWord(oneLine(body), LINE_TEXT_CHARS)}" Its first run is ${first}.`;
+    const ordinal = (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1;
+    events.push({
+      kind: "message.sent",
+      taskId: task.id,
+      payload: { messageId: newId(), role: "system", text: line, status: "whole", ordinal },
+    });
+    return { events, effects: [] };
+  },
+
+  /** A file the endpoint has stored, handed over in the task as a bot's message. */
+  "file.send"(state, command, newId) {
+    const { taskId, name, type, size, hash, caption } = command.payload;
+    const task = typeof taskId === "string" ? state.task(taskId) : undefined;
+    if (task === undefined) return { refused: "That task does not exist." };
+    if (typeof size !== "number" || typeof hash !== "string") return { refused: "Bad file." };
+    if (state.taskFileBytes(task.id) + size > MAX_TASK_FILE_BYTES) {
+      return { refused: "This task has no room for more files." };
+    }
+    const file = { id: newId(), name: String(name), type: String(type), size };
+    const payload = {
+      messageId: newId(),
+      text: typeof caption === "string" ? caption : "",
+      ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
+      file,
+      hash,
+    };
+    return { events: [{ kind: "file.sent", taskId: task.id, payload }], effects: [] };
+  },
+};
+
+export const TOOL_PROJECTORS: Record<string, Projector> = {
+  "task.origin"(db, event) {
+    const changed = db
+      .prepare(
+        `UPDATE tasks SET started_by_bot = ?, started_by_task = ?, chain_depth = ?,
+           updated_at = ?, last_sequence = ? WHERE id = ?`,
+      )
+      .run(
+        String(event.payload.botId),
+        String(event.payload.taskId),
+        Number(event.payload.depth ?? 0),
+        event.occurredAt,
+        event.sequence,
+        event.taskId,
+      );
+    if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
+  },
+  "file.sent"(db, event) {
+    const { messageId, text, ordinal, file, hash } = event.payload as {
+      messageId: string;
+      text: string;
+      ordinal: number;
+      file: { id: string; name: string; type: string; size: number };
+      hash: string;
+    };
+    db.prepare(
+      `INSERT INTO messages (id, task_id, role, text, status, file_json, created_at, ordinal)
+       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?)`,
+    ).run(messageId, event.taskId, text, JSON.stringify(file), event.occurredAt, ordinal);
+    db.prepare(
+      `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      file.id,
+      event.taskId,
+      messageId,
+      file.name,
+      file.type,
+      file.size,
+      hash,
+      event.occurredAt,
+    );
+    const changed = db
+      .prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?")
+      .run(event.occurredAt, event.sequence, event.taskId);
+    if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
+  },
+};
+
+/** The endpoint's own reads of the files table; not in the scope table, so no client's. */
+export const TOOL_READERS: Record<string, Reader> = {
+  "file.stored"(db, payload) {
+    const row = db
+      .prepare("SELECT name, type, size, hash FROM files WHERE id = ? AND task_id = ?")
+      .get(String(payload.fileId), String(payload.taskId));
+    return { value: row ?? null };
+  },
+  "file.used"(db, payload) {
+    const row = db.prepare("SELECT 1 FROM files WHERE hash = ?").get(String(payload.hash));
+    return { value: row !== undefined };
+  },
+};

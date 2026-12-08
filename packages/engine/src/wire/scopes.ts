@@ -10,6 +10,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "message.send": "operate",
   "turn.stop": "operate",
   "queued.cancel": "operate",
+  "queued.send-now": "operate",
   "request.answer": "operate",
   "request.skip": "operate",
   "task.rename": "operate",
@@ -18,8 +19,10 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "task.archive": "operate",
   "task.restore": "operate",
   "task.delete": "operate",
+  "task.main.new": "operate",
   "bot.create": "manage",
   "bot.rename": "manage",
+  "bot.rename.undo": "manage",
   "bot.update": "manage",
   "bot.picture": "manage",
   "bot.remove": "manage",
@@ -50,6 +53,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "import.homes": "manage",
   "import.preview": "manage",
   "import.result": "manage",
+  "task.file": "read",
   "checkins.list": "read",
   "checkin.get": "read",
   "checkin.runs": "read",
@@ -61,6 +65,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
  */
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file.write": "manage",
+  "task.name.again": "operate",
 };
 
 /** What following a stream needs. */

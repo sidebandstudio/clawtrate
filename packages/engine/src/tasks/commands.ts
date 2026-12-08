@@ -1,4 +1,5 @@
 import { stopTurn } from "../turns/commands.ts";
+import { MAIN_TASK_STAYS } from "./main.ts";
 import type { Command, Decider, Decision, NewEffect, NewEvent, StateView, Task } from "../types.ts";
 
 /** A title made from a message is cut to this many characters. */
@@ -82,6 +83,18 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "task.titled", taskId: task.id, payload }], effects: [] };
   },
 
+  /** The bot's agent's name for it. The engine sends this; it is not in the scope table. */
+  "task.named"(state, command) {
+    const task = taskOf(state, command);
+    if (task === undefined) return { refused: "That task does not exist." };
+    const title = typeof command.payload.title === "string" ? command.payload.title.trim() : "";
+    if (title === "") return { refused: "A name needs text." };
+    // A name the person typed since the agent was asked wins.
+    if (flag(command, "overPerson") !== true && task.titleSource === "person") return NOTHING;
+    const payload = { title, source: "agent" };
+    return { events: [{ kind: "task.titled", taskId: task.id, payload }], effects: [] };
+  },
+
   "task.pin"(state, command) {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
@@ -104,6 +117,7 @@ export const TASK_DECIDERS: Record<string, Decider> = {
   "task.archive"(state, command) {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
+    if (task.isMain) return { refused: MAIN_TASK_STAYS };
     if (task.archivedAt !== null) return NOTHING;
     const open = state.openRequests(task.id);
     if (flag(command, "stop") !== true) {
@@ -132,6 +146,7 @@ export const TASK_DECIDERS: Record<string, Decider> = {
   "task.delete"(state, command) {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
+    if (task.isMain) return { refused: MAIN_TASK_STAYS };
     const { events, effects } = stopTurns(state, task.id);
     const deleted: NewEvent = { kind: "task.deleted", taskId: task.id, payload: {} };
     return { events: [...events, deleted], effects };

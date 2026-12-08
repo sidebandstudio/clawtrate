@@ -4,6 +4,7 @@ import { IMPORT_PROJECTORS, importView } from "./import/record.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
+import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import { queueTurn, refreshTask, TURN_PROJECTORS, turnView } from "./turns/state.ts";
 import type { Message, Projector, StateView, StoredEvent } from "./types.ts";
 
@@ -16,6 +17,8 @@ export const toMessage = (row: Row): Message => ({
   text: String(row.text),
   status: String(row.status),
   turnId: row.turn_id === null ? null : String(row.turn_id),
+  fromBot: row.from_bot == null ? null : String(row.from_bot),
+  file: row.file_json == null ? null : (JSON.parse(String(row.file_json)) as Message["file"]),
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
@@ -26,6 +29,10 @@ export function stateView(db: DatabaseSync): StateView {
   return {
     task(id) {
       const row = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+      return row === undefined ? undefined : toTask(row);
+    },
+    mainTask(botId) {
+      const row = db.prepare("SELECT * FROM tasks WHERE bot_id = ? AND main = 1").get(botId);
       return row === undefined ? undefined : toTask(row);
     },
     messages(taskId) {
@@ -41,6 +48,7 @@ export function stateView(db: DatabaseSync): StateView {
     ...turnView(db),
     ...botView(db),
     ...importView(db),
+    ...toolView(db),
     ...checkInView(db),
     ...subscriptionView(db),
   };
@@ -63,6 +71,8 @@ function touchTask(db: DatabaseSync, event: StoredEvent): void {
 const PERSON_TURN_EVENTS = [
   "turn.stopping",
   "turn.cancelled",
+  "message.steered",
+  "turn.moved-first",
   "request.answered",
   "request.skipped",
 ];
@@ -72,8 +82,8 @@ export const PROJECTORS: Record<string, Projector> = {
   "task.created"(db, event) {
     db.prepare(
       `INSERT INTO tasks (id, bot_id, title, title_source, status, created_at, updated_at,
-         last_sequence)
-       VALUES (?, ?, ?, ?, 'idle', ?, ?, ?)`,
+         last_sequence, main)
+       VALUES (?, ?, ?, ?, 'idle', ?, ?, ?, ?)`,
     ).run(
       event.taskId,
       text(event, "botId"),
@@ -82,13 +92,14 @@ export const PROJECTORS: Record<string, Projector> = {
       event.occurredAt,
       event.occurredAt,
       event.sequence,
+      event.payload.main === true ? 1 : 0,
     );
   },
   "message.sent"(db, event) {
     db.prepare(
-      `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal,
-         check_in_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
+         ordinal, check_in_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -96,6 +107,7 @@ export const PROJECTORS: Record<string, Projector> = {
       text(event, "text"),
       typeof event.payload.status === "string" ? event.payload.status : "sent",
       typeof event.payload.turnId === "string" ? event.payload.turnId : null,
+      typeof event.payload.fromBot === "string" ? event.payload.fromBot : null,
       event.occurredAt,
       Number(event.payload.ordinal),
       typeof event.payload.checkInId === "string" ? event.payload.checkInId : null,
@@ -122,6 +134,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...TASK_PROJECTORS,
   ...BOT_PROJECTORS,
   ...IMPORT_PROJECTORS,
+  ...TOOL_PROJECTORS,
   ...CHECKIN_PROJECTORS,
   ...SUBSCRIPTION_PROJECTORS,
 };

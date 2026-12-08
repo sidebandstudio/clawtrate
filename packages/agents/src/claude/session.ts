@@ -21,6 +21,7 @@ import type {
   TurnInput,
 } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
+import { withContext } from "../context.ts";
 import { OpenWork } from "../settle.ts";
 import { Asks } from "./asks.ts";
 import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
@@ -120,7 +121,7 @@ export class ClaudeSession implements AgentSession {
     this.#limit = undefined;
     this.#translator.lastError = undefined;
     this.#emit({ type: "turn_started", turnId: turn.id });
-    this.#push(turn, this.#message(input.text));
+    this.#push(turn, this.#message(withContext(input)));
   }
 
   async steerTurn(input: { readonly text: string }): Promise<void> {

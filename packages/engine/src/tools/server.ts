@@ -1,0 +1,296 @@
+// The engine's tools for agents: an MCP endpoint at `/mcp` on the engine's own HTTP server,
+// stateless, one MCP server a request. Each agent session gets its own token; only its SHA-256 is
+// kept, in memory, with the bot and task it stands for, and every tool acts as that bot in that
+// task. The engine server checks `Host` and refuses an `Origin` before a request reaches here.
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { RequestAnswer } from "@clawtrate/agents";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import engine from "../../package.json" with { type: "json" };
+import type { EngineRecord } from "../record.ts";
+import type { ToolGrants } from "../turns/runner.ts";
+import type { StoredEvent } from "../types.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
+import { BotError } from "../bots/files.ts";
+import { sentence } from "../bots/record.ts";
+import type { DirectRequest } from "../bots/work.ts";
+import { askQuestion } from "./ask-question.ts";
+import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
+import { createFileStore, taskFileReader } from "./files.ts";
+import { MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
+import { sendFile } from "./send-file.ts";
+import { setBotPicture } from "./set-bot-picture.ts";
+import { readTask } from "./read-task.ts";
+import { renameBot } from "./rename-bot.ts";
+import { scheduleCheckIn } from "./schedule-check-in.ts";
+import { startTask } from "./start-task.ts";
+import { ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
+
+export const MCP_PATH = "/mcp";
+/** A request's body is read up to this many bytes; a longer one is answered 413. */
+export const MAX_TOOL_REQUEST_BYTES = 256 * 1024;
+/** One agent session has at most this many requests in flight; past it they are answered 429. */
+export const MAX_CALLS_IN_FLIGHT = 4;
+
+export const TOOLS: readonly Tool[] = [
+  renameBot,
+  setBotPicture,
+  sendFile,
+  askQuestion,
+  startTask,
+  messageBot,
+  readTask,
+  scheduleCheckIn,
+];
+
+export interface ToolEndpointOptions {
+  record: EngineRecord;
+  botsRoot: string;
+  /** The engine's own folder: handed-over files are stored under `files` in it. */
+  home: string;
+  clock?: { now(): number };
+}
+
+export interface ToolEndpoint extends ToolGrants {
+  /** Set by the engine server once it listens; until then no session gets a token. */
+  listening(url: string | undefined): void;
+  /** Answers one request to `/mcp` that passed the server's own checks. */
+  handle(request: IncomingMessage, response: ServerResponse): void;
+  /** The reads of handed-over files, for the engine server: `task.file`. */
+  readers(): Record<string, DirectRequest>;
+  /** Ends every token and every call. */
+  close(): void;
+  /** The last error a tool threw; the agent is told only that it failed. */
+  readonly lastError: unknown;
+}
+
+interface Grant {
+  readonly hash: Buffer;
+  readonly botId: string;
+  readonly taskId: string;
+  /** Each request in flight, by its abort. */
+  readonly calls: Set<AbortController>;
+  /** `start_task`'s count, for the turn that last used it. */
+  started: { turnId: string; count: number } | undefined;
+}
+
+interface Waiter {
+  readonly taskId: string;
+  readonly turnId: string;
+  resolve(answer: RequestAnswer | undefined): void;
+}
+
+const digest = (token: string): Buffer => createHash("sha256").update(token).digest();
+const BEARER = /^Bearer ([A-Za-z0-9_-]{16,256})$/;
+
+export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
+  const { record, botsRoot, clock = { now: Date.now } } = options;
+  const files = createFileStore(options.home);
+  const sweepFiles = (): void =>
+    files.sweep((hash) => {
+      const used = record.readers()["file.used"]?.({ hash });
+      return used === undefined || !("value" in used) || used.value === true;
+    });
+  /** By the hex of the token's hash: the token itself is never kept. */
+  const grants = new Map<string, Grant>();
+  /** Tool calls waiting on a person's answer, by turn and request. */
+  const waiters = new Map<string, Waiter>();
+  /** Calls waiting on another task's turn, across the engine. */
+  let waitingOnTasks = 0;
+  let url: string | undefined;
+  let closed = false;
+  let lastError: unknown;
+
+  const end = (grant: Grant): void => {
+    grants.delete(grant.hash.toString("hex"));
+    for (const call of grant.calls) call.abort();
+  };
+
+  /** The grant a request's bearer token stands for, compared by its hash in constant time. */
+  const authenticate = (header: string | undefined): Grant | undefined => {
+    const token = BEARER.exec(header ?? "")?.[1];
+    if (token === undefined) return undefined;
+    const hash = digest(token);
+    const grant = grants.get(hash.toString("hex"));
+    return grant !== undefined && timingSafeEqual(grant.hash, hash) ? grant : undefined;
+  };
+
+  // A turn's end ends what waits on it; a question it asked stays open. A deleted task's or a
+  // purged bot's files go.
+  const unsubscribe = record.subscribe((event) => {
+    if (event.kind === "task.deleted" || event.kind === "bot.purged") sweepFiles();
+    if (event.kind !== "turn.ended" && event.kind !== "task.deleted") return;
+    for (const waiter of [...waiters.values()]) {
+      const ended =
+        event.kind === "turn.ended"
+          ? waiter.turnId === event.payload.turnId
+          : waiter.taskId === event.taskId;
+      if (ended) waiter.resolve(undefined);
+    }
+  });
+
+  // What a stopped engine left: files no task holds.
+  sweepFiles();
+
+  const contextFor = (grant: Grant, signal: AbortSignal): ToolContext => ({
+    botId: grant.botId,
+    taskId: grant.taskId,
+    record,
+    botsRoot,
+    files,
+    sweepFiles,
+    signal,
+    commit: (kind, payload) =>
+      record.commit({
+        id: `${REPORT_ID_PREFIX}tool:${randomUUID()}`,
+        kind,
+        payload,
+        at: clock.now(),
+      }),
+    nextEvent: (match) =>
+      new Promise<StoredEvent | undefined>((resolve) => {
+        const done = (event: StoredEvent | undefined) => {
+          stop();
+          signal.removeEventListener("abort", aborted);
+          resolve(event);
+        };
+        const aborted = () => done(undefined);
+        const stop = record.subscribe((event) => {
+          if (match(event)) done(event);
+        });
+        if (signal.aborted) return aborted();
+        signal.addEventListener("abort", aborted);
+      }),
+    awaitAnswer: (turnId, requestId, open) =>
+      new Promise<RequestAnswer | undefined>((resolve) => {
+        const key = `${turnId}\n${requestId}`;
+        const done = (answer: RequestAnswer | undefined) => {
+          waiters.delete(key);
+          signal.removeEventListener("abort", aborted);
+          resolve(answer);
+        };
+        const aborted = () => done(undefined);
+        if (signal.aborted) return aborted();
+        // Waiting before it opens, so an answer can never come before anyone waits.
+        waiters.set(key, { taskId: grant.taskId, turnId, resolve: done });
+        signal.addEventListener("abort", aborted);
+        try {
+          if (!open()) done(undefined);
+        } catch (error) {
+          done(undefined);
+          throw error;
+        }
+      }),
+    holdWait() {
+      if (waitingOnTasks >= MAX_WAITING_CALLS) return undefined;
+      waitingOnTasks += 1;
+      let held = true;
+      return () => {
+        if (held) waitingOnTasks -= 1;
+        held = false;
+      };
+    },
+    startedThisTurn(turnId) {
+      if (grant.started?.turnId !== turnId) grant.started = { turnId, count: 0 };
+      return grant.started;
+    },
+  });
+
+  const register = (server: McpServer, tool: Tool, context: ToolContext): void => {
+    server.registerTool(
+      tool.name,
+      { description: tool.description, inputSchema: tool.input },
+      async (input: Record<string, unknown>) => {
+        let text: string;
+        let isError = false;
+        try {
+          text = await tool.run(input as never, context);
+        } catch (error) {
+          isError = true;
+          if (error instanceof ToolRefusal) text = error.message;
+          else if (error instanceof BotError) text = sentence(error.message);
+          else {
+            lastError = error;
+            text = "The tool failed.";
+          }
+        }
+        if (text.length > MAX_TOOL_RESULT_CHARS) {
+          text = `${text.slice(0, MAX_TOOL_RESULT_CHARS)}\n[The rest is left out.]`;
+        }
+        return { content: [{ type: "text" as const, text }], ...(isError ? { isError } : {}) };
+      },
+    );
+  };
+
+  const serve = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    const grant = closed ? undefined : authenticate(request.headers.authorization);
+    // Nothing else is said to a caller without a live token.
+    if (grant === undefined) return void response.writeHead(401).end();
+    // Stateless: no stream of the server's own to open, no session to end.
+    if (request.method !== "POST") return void response.writeHead(405, { Allow: "POST" }).end();
+    if (grant.calls.size >= MAX_CALLS_IN_FLIGHT) return void response.writeHead(429).end();
+    const call = new AbortController();
+    grant.calls.add(call);
+    const server = new McpServer({ name: "clawtrate", version: engine.version });
+    const context = contextFor(grant, call.signal);
+    for (const tool of TOOLS) register(server, tool, context);
+    // Plain JSON: no tool sends anything before its result, so no call needs a stream.
+    const transport = new StreamableHTTPServerTransport({
+      maxRequestBodySize: MAX_TOOL_REQUEST_BYTES,
+      enableJsonResponse: true,
+    });
+    response.once("close", () => {
+      call.abort();
+      grant.calls.delete(call);
+      void server.close().catch(() => {});
+    });
+    // A token ended while the call ran closes its connection.
+    call.signal.addEventListener("abort", () => {
+      if (!response.writableEnded) response.destroy();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(request, response);
+  };
+
+  return {
+    grant(botId, taskId) {
+      if (closed || url === undefined) return undefined;
+      const token = randomBytes(32).toString("base64url");
+      const hash = digest(token);
+      const grant: Grant = { hash, botId, taskId, calls: new Set(), started: undefined };
+      grants.set(hash.toString("hex"), grant);
+      return {
+        toolServer: { url, bearerToken: token },
+        revoke: () => {
+          if (grants.get(hash.toString("hex")) === grant) end(grant);
+        },
+      };
+    },
+    answer(turnId, requestId, answer) {
+      const waiter = waiters.get(`${turnId}\n${requestId}`);
+      waiter?.resolve(answer);
+      return waiter !== undefined;
+    },
+    readers: () => ({ "task.file": taskFileReader(record, files) }),
+    listening(address) {
+      url = address;
+    },
+    handle(request, response) {
+      serve(request, response).catch((error: unknown) => {
+        lastError = error;
+        if (!response.headersSent) response.writeHead(500).end();
+        else response.destroy();
+      });
+    },
+    close() {
+      closed = true;
+      unsubscribe();
+      for (const grant of [...grants.values()]) end(grant);
+      for (const waiter of [...waiters.values()]) waiter.resolve(undefined);
+    },
+    get lastError() {
+      return lastError;
+    },
+  };
+}

@@ -26,6 +26,13 @@
 // - mcpServers with mcpServersDelivery "initialize": the bot's tool server, sent in the start
 //   request over Claude Code's standard input, so its token is never in the program's arguments
 //   or environment, and the first prompt waits until Claude Code has taken the server.
+//
+// A task's name is asked of the same `claude` in one print-mode call (`claudeNameCall`), run
+// directly rather than through the SDK: the session's environment as given, the small model, no
+// tools (`--tools ""`), no hooks, no slash commands, no tool servers (`--strict-mcp-config` with
+// none given, left out where a managed tool-server file already decides them and would make
+// Claude Code refuse it), nothing saved (`--no-session-persistence`, left out on a version that
+// refuses it), JSON output, the prompt on stdin.
 
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
@@ -39,7 +46,8 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { OpenSessionInput, PermissionMode } from "../adapter.ts";
+import type { NameTaskInput, OpenSessionInput, PermissionMode } from "../adapter.ts";
+import { namePrompt, type ProgramCall } from "../name.ts";
 
 /** What the adapter uses of the SDK's `Query`. */
 export interface QueryLike extends AsyncIterable<SDKMessage> {
@@ -183,4 +191,76 @@ export function queryOptions(
           mcpServersDelivery: "initialize",
         }),
   };
+}
+
+/** The small model a task's name is asked of. */
+export const CLAUDE_NAME_MODEL = "claude-haiku-5-5";
+
+/** Where an administrator's tool-server file for every Claude Code on this computer is kept. */
+export const MANAGED_TOOL_SERVERS_PATH =
+  process.platform === "darwin"
+    ? "/Library/Application Support/ClaudeCode/managed-mcp.json"
+    : process.platform === "win32"
+      ? "C:\\Program Files\\ClaudeCode\\managed-mcp.json"
+      : "/etc/claude-code/managed-mcp.json";
+
+/** Whether the file exists; it is never read. */
+export async function hasManagedToolServers(path = MANAGED_TOOL_SERVERS_PATH): Promise<boolean> {
+  return access(path).then(
+    () => true,
+    () => false,
+  );
+}
+
+export const NO_SESSION_PERSISTENCE = "--no-session-persistence";
+/** What a Claude Code too old for the flag prints on stderr; the call is made again without it. */
+export const NO_SESSION_PERSISTENCE_REFUSED = `error: unknown option '${NO_SESSION_PERSISTENCE}'`;
+
+/**
+ * One print-mode call of `executable` that answers with a task's name. `managedToolServers`: an
+ * administrator's file decides the tool servers, and Claude Code refuses `--strict-mcp-config`
+ * beside it. `saveless`: false for a version that refuses `--no-session-persistence`.
+ */
+export function claudeNameCall(
+  input: NameTaskInput,
+  executable: string,
+  options: { readonly managedToolServers: boolean; readonly saveless: boolean },
+): ProgramCall {
+  return {
+    command: executable,
+    args: [
+      "-p",
+      "--output-format",
+      "json",
+      "--model",
+      CLAUDE_NAME_MODEL,
+      "--tools",
+      "",
+      "--settings",
+      JSON.stringify({ disableAllHooks: true }),
+      "--disable-slash-commands",
+      ...(options.saveless ? [NO_SESSION_PERSISTENCE] : []),
+      ...(options.managedToolServers ? [] : ["--strict-mcp-config"]),
+      "--permission-mode",
+      "dontAsk",
+    ],
+    cwd: input.cwd,
+    env: input.env,
+    stdin: namePrompt(input.text),
+  };
+}
+
+/** The reply in a print-mode call's JSON: its result, or nothing when it failed or printed none. */
+export function claudeNameOf(stdout: string): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return undefined;
+  }
+  // `--verbose` makes it a list of messages that ends with the result.
+  const result: unknown = Array.isArray(parsed) ? parsed.at(-1) : parsed;
+  if (typeof result !== "object" || result === null) return undefined;
+  const { type, is_error: failed, result: text } = result as Record<string, unknown>;
+  return type === "result" && failed !== true && typeof text === "string" ? text : undefined;
 }

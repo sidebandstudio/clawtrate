@@ -29,6 +29,8 @@ import {
   RESTARTED_LINE,
   SESSION_OPEN_WAIT_MS,
   startEngine,
+  TICK_MS,
+  TOOLS_RULES,
   type StartEngineOptions,
 } from "../src/index.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -205,7 +207,7 @@ describe("starting the engine", () => {
     expect(existsSync(join(home, "bots", botId, "SOUL.md"))).toBe(true);
     const opened = first.agent.opened[0];
     expect(opened?.cwd).toBe(join(home, "bots", botId));
-    expect(opened?.instructions.endsWith(`\n${ENGINE_RULES}`)).toBe(true);
+    expect(opened?.instructions.endsWith(`\n${ENGINE_RULES}\n${TOOLS_RULES}`)).toBe(true);
     // The agent's program gets the environment the engine was given, and only that.
     expect(opened?.env).toEqual(ENV);
     await engine.close();
@@ -217,7 +219,7 @@ describe("starting the engine", () => {
     peer.send({ t: "follow", stream: "shell" });
     const shell = await until(peer, (frame) => frame.t === "shell");
     expect(shell.bots).toMatchObject([{ id: botId, status: "ready" }]);
-    expect(shell.tasks).toMatchObject([{ id: taskId }]);
+    expect(shell.tasks).toMatchObject([{ id: taskId }, { isMain: true }]);
     expect((await snapshot(peer, taskId)).messages.at(-1)?.text).toBe("Hello there");
     await sent(peer, taskId, "Still there?");
     await eventOf(peer, "turn.ended");
@@ -225,6 +227,45 @@ describe("starting the engine", () => {
       role: "bot",
       text: "Again",
     });
+  });
+
+  it("gives a turn's session the tool endpoint and a token, which gets no answer once the engine closes", async () => {
+    const first = scripted([say("Hello there")]);
+    const { engine } = await start(newHome(), first.agents);
+    const peer = await owner(engine.port);
+    const { taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Hi");
+    await eventOf(peer, "turn.ended");
+    const opened = first.agent.opened[0];
+    const tools = opened?.toolServer;
+    if (tools === undefined) throw new Error("no tool server was given");
+    expect(tools.url).toBe(`http://127.0.0.1:${engine.port}/mcp`);
+    expect(opened?.secrets).toContain(tools.bearerToken);
+    const call = () =>
+      fetch(tools.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${tools.bearerToken}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "read_task", arguments: { task_id: taskId } },
+        }),
+      });
+    const answered = await call();
+    expect(answered.status).toBe(200);
+    const { result } = (await answered.json()) as {
+      result: { content: { text: string }[]; isError?: boolean };
+    };
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.content[0]?.text ?? "")).toMatchObject({ id: taskId, title: "Plan" });
+
+    await engine.close();
+    await expect(call()).rejects.toThrow();
   });
 
   it("closes with a turn in flight by ending its session; the next start stops it with its line and runs nothing by itself", async () => {
@@ -267,6 +308,30 @@ describe("starting the engine", () => {
     expect(await child(home, "exit")).toBe("started");
     const next = (await start(home, scripted([]).agents)).engine;
     await next.close();
+  });
+
+  it("ends a name call at once when it closes, without waiting on it", async () => {
+    const home = newHome();
+    const { agents } = scripted([[]]);
+    const asked: AbortSignal[] = [];
+    const adapter = agents.get("codex")!;
+    const naming: AgentAdapter = {
+      kind: adapter.kind,
+      capabilities: () => adapter.capabilities(),
+      openSession: (input) => adapter.openSession(input),
+      // Never answers, and does not listen to its signal either.
+      nameTask: (input) => (asked.push(input.signal!), new Promise(() => {})),
+    };
+    const { engine } = await start(home, new Map([["codex", naming]]));
+    const peer = await owner(engine.port);
+    const { botId } = await botAndTask(peer);
+    // A task with no name yet, so its first message asks for one.
+    const task = await command(peer, "task.create", { botId });
+    await sent(peer, (task.made as string[])[0] as string, "plan the release");
+    await expect.poll(() => asked.length).toBe(1);
+    // The clock is never moved: the close does not wait for anything to give up.
+    await engine.close();
+    expect(asked[0]?.aborted).toBe(true);
   });
 
   it("gives up on a session that never opens once its wait is over, and the next start stops its turn with its line", async () => {
@@ -431,6 +496,57 @@ describe("starting the engine", () => {
     mkdirSync(other);
     symlinkSync(join(home, "bots"), join(other, "bots"));
     await expect(start(other, scripted([]).agents)).rejects.toThrow("is a link");
+  });
+});
+
+describe("check-ins in a running engine", () => {
+  it("fires a check-in due after start once, as a turn; nothing after the close, and no slot twice on the next start", async () => {
+    const home = newHome();
+    const first = scripted([say("Inbox checked")]);
+    const { engine, clock } = await start(home, first.agents);
+    let peer = await owner(engine.port);
+    const { botId } = await botAndTask(peer);
+    const { made } = await command(peer, "checkin.create", {
+      botId,
+      name: "Inbox",
+      text: "Check the inbox.",
+      schedule: { kind: "every", ms: 60_000, anchor: 0 },
+    });
+    const checkInId = (made as string[])[0];
+    /** Moves the clock a tick at a time, as time passes. */
+    const pass = (clock: { advance(ms: number): void }, ms: number) => {
+      for (let gone = 0; gone < ms; gone += TICK_MS) clock.advance(TICK_MS);
+    };
+    const runs = async () => {
+      peer.send({ t: "read", id: `runs-${++ids}`, kind: "checkin.runs", payload: { checkInId } });
+      const answer = await until(peer, (frame) => frame.t === "answer");
+      return (answer.value as { runs: { slot: number; status: string; taskId: string }[] }).runs;
+    };
+
+    pass(clock, 55_000);
+    expect(await runs()).toEqual([]);
+    pass(clock, 5000);
+    const [run] = await runs();
+    expect(run).toMatchObject({ slot: 60_000, status: "sent" });
+    const shown = await snapshotWhen(peer, String(run?.taskId), replied("Inbox checked"));
+    expect(shown.messages.map((message) => [message.role, message.text])).toEqual([
+      ["person", "Check the inbox."],
+      ["bot", "Inbox checked"],
+    ]);
+    expect(first.counts.started).toBe(1);
+
+    await engine.close();
+    // The closed engine's clock moves past the next slot: nothing fires.
+    pass(clock, 120_000);
+    const second = scripted([say("Again")]);
+    const again = await start(home, second.agents);
+    peer = await owner(again.engine.port);
+    // The new clock starts before the slot that fired: it is not fired again.
+    pass(again.clock, 65_000);
+    expect((await runs()).map((each) => each.slot)).toEqual([60_000]);
+    pass(again.clock, 55_000);
+    expect((await runs()).map((each) => each.slot)).toEqual([120_000, 60_000]);
+    expect(first.counts.started).toBe(1);
   });
 });
 

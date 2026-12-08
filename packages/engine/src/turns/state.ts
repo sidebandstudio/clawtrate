@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type {
   AgentRequest,
   FailureKind,
@@ -216,6 +216,34 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "turn.cancelled"(db, event) {
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
     db.prepare("DELETE FROM messages WHERE id = ?").run(value(event, "messageId"));
+  },
+  "message.steered"(db, event) {
+    db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "queuedTurnId"));
+    db.prepare("UPDATE messages SET status = 'steered', turn_id = ? WHERE id = ?").run(
+      value(event, "turnId"),
+      value(event, "messageId"),
+    );
+  },
+  /**
+   * The turn goes first: each turn `behind` keeps its id and its row and moves after it, in order.
+   * Their starts still waiting are cancelled; the event's command queues new ones behind.
+   */
+  "turn.moved-first"(db, event) {
+    for (const turnId of event.payload.behind as string[]) {
+      const row = db.prepare("SELECT * FROM turns WHERE id = ?").get(turnId);
+      if (row === undefined) continue;
+      const columns = Object.keys(row);
+      db.prepare("DELETE FROM turns WHERE id = ?").run(turnId);
+      db.prepare(
+        `INSERT INTO turns (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+      ).run(...(Object.values(row) as SQLInputValue[]));
+      db.prepare(
+        `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
+           updated_at = ?, last_error = 'Moved behind a message sent now.'
+         WHERE kind = 'turn.start' AND status = 'pending'
+           AND json_extract(payload_json, '$.turnId') = ?`,
+      ).run(event.occurredAt, event.occurredAt, turnId);
+    }
   },
   "agent.session"(db, event) {
     const { subscription } = event.payload;

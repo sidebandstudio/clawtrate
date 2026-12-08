@@ -79,6 +79,8 @@ export interface Receipt {
 /** What a decider may read. */
 export interface StateView extends BotView, CheckInView, ImportView, SubscriptionView {
   task(id: string): Task | undefined;
+  /** The bot's main task, if it has one. */
+  mainTask(botId: string): Task | undefined;
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
   turn(id: string): Turn | undefined;
@@ -92,10 +94,12 @@ export interface StateView extends BotView, CheckInView, ImportView, Subscriptio
   openRequests(taskId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
+  /** The bytes of the files handed over in the task so far. */
+  taskFileBytes(taskId: string): number;
 }
 
 export type Decision =
-  /** `made`: ids the decider chose itself, given back with those `newId` made. */
+  /** `made`: ids the decider chose itself, given back before those `newId` made. */
   { events: NewEvent[]; effects: NewEffect[]; made?: string[] } | { refused: string };
 
 /** Pure: no I/O, no clock, no ids of its own. The time is the command's and ids come from `newId`. */

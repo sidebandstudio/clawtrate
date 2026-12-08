@@ -7,6 +7,7 @@ import {
   checkBots,
   createBotResolver,
 } from "./bots/work.ts";
+import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import { openHomeRecord, prepareHome } from "./home.ts";
 import {
   checkImports,
@@ -17,8 +18,13 @@ import {
 } from "./import/work.ts";
 import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
+import { createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
+import { checkMainTasks } from "./tasks/main.ts";
+import { createNamer, type Namer } from "./tasks/naming.ts";
+import { TOOLS_RULES } from "./tools/index.ts";
+import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { Live } from "./turns/live.ts";
 import {
   createTurnRunner,
@@ -45,6 +51,8 @@ export interface StartEngineOptions {
   /** Where other products' homes are looked for; without it, importing is not available. */
   importFrom?: ImportFrom;
   clock?: TurnClock;
+  /** The computer the engine runs on, which each bot is told; left out when unknown. */
+  computer?: Computer;
 }
 
 export interface Engine {
@@ -90,13 +98,22 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   let record: EngineHomeRecord | undefined;
   let runner: TurnRunner | undefined;
+  let namer: Namer | undefined;
   let worker: Worker | undefined;
   let server: EngineServer | undefined;
+  let tools: ToolEndpoint | undefined;
+  let scheduler: CheckInScheduler | undefined;
 
   const shutDown = async (): Promise<void> => {
     try {
+      // No check-in fires once the close has begun.
+      scheduler?.stop();
+      // Name calls end first and at once: none is waited on, and none touches the record after.
+      namer?.close();
       // All begin at once, so nothing new starts once the close has begun.
       const serverClosed = server?.close();
+      // Every token ends with the engine.
+      tools?.close();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
       // The work in hand ends with its agent's session; work that would not end is given up on.
@@ -123,6 +140,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     };
     record = new EngineHomeRecord(openHomeRecord(folder, recordPath), { deciders });
     const live = new Live();
+    const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
+    const resolveBot = createBotResolver({ record, botsRoot, rules });
+    namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
+    // The agents' tools, on the socket's listener; handed-over files are kept in the home.
+    tools = createToolEndpoint({ record, botsRoot, home: folder, clock });
     server = await startEngineServer({
       record,
       ownerSecret,
@@ -132,23 +154,37 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       readers: {
         ...botReaders({ record, botsRoot }),
+        ...tools.readers(),
         ...(importFrom === undefined
           ? IMPORT_UNAVAILABLE.readers
           : importReaders({ record, importFrom })),
       },
-      callers: botCallers({ record, botsRoot }),
+      callers: { ...botCallers({ record, botsRoot }), ...namer.callers },
       clock,
       live,
+      tools,
     });
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
+    checkMainTasks(record, clock.now());
     // An import left running by a process that ended has stopped, whether or not this one imports.
     checkImports({ record, at: clock.now() });
-    const resolveBot = createBotResolver({ record, botsRoot, rules: ENGINE_RULES });
-    runner = createTurnRunner({ record, agents, resolveBot, live, clock, env: { ...env } });
+    const { computer } = options;
+    const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
+    runner = createTurnRunner({
+      record,
+      agents,
+      resolveBot,
+      live,
+      clock,
+      env: { ...env },
+      situation,
+      tools,
+    });
     worker = record.startWorker({
       handlers: {
         ...runner.handlers,
+        ...namer.handlers,
         ...botEffectHandlers(botsRoot),
         ...(importFrom === undefined
           ? {}
@@ -156,7 +192,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       now: clock.now,
       wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
+      pools: namer.pools,
     });
+    // The check-ins that come due from now on.
+    scheduler = createCheckInScheduler({ record, clock });
+    scheduler.start();
   } catch (error) {
     await shutDown();
     throw error;
