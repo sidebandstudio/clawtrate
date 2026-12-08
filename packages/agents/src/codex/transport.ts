@@ -1,6 +1,7 @@
 // One JSON object a line over a child process's standard input and output.
 
-import { spawn } from "node:child_process";
+import { spawn as nodeSpawn } from "node:child_process";
+import { stopThenKill } from "../name.ts";
 import type { AgentTransport, ProgramExit } from "../transport.ts";
 import type { CodexLaunch } from "./launch.ts";
 
@@ -10,7 +11,7 @@ export interface CodexProcess {
   stop(): void;
 }
 
-export function spawnCodex(launch: CodexLaunch): CodexProcess {
+export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSpawn): CodexProcess {
   const child = spawn(launch.command, [...launch.args], {
     cwd: launch.cwd,
     env: launch.env,
@@ -74,7 +75,7 @@ export function spawnCodex(launch: CodexLaunch): CodexProcess {
     stop() {
       if (exited || stopped) return;
       stopped = true;
-      child.kill();
+      stopThenKill(child);
     },
   };
 }
