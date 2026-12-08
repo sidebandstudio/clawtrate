@@ -12,8 +12,8 @@ import {
   CHECKS_ENV,
   checksSetting,
   deviceSetting,
+  localeCommands,
   pinDiffers,
-  pinLocale,
   SIMULATOR_ENV,
 } from "../scripts/pin.ts";
 
@@ -100,21 +100,10 @@ describe("the checks' time zone and locale", () => {
 
 describe("the Simulator's locale", () => {
   it("is written to the device's global domain, its locale and then its language", () => {
-    const device = simctl(answer(""), answer(""));
-    pinLocale(DEVICE, device.run);
-    expect(device.runs).toEqual([
+    expect(localeCommands(DEVICE)).toEqual([
       ["spawn", DEVICE, "defaults", "write", "-globalDomain", "AppleLocale", "-string", "en_US"],
       ["spawn", DEVICE, "defaults", "write", "-globalDomain", "AppleLanguages", "-array", "en-US"],
     ]);
-    expect(device.limits).toEqual([6 * 60_000, 6 * 60_000]);
-  });
-
-  it("fails a write that fails, naming it, and writes nothing more", () => {
-    const device = simctl({ status: 1, stdout: "", stderr: "Unable to write\n" });
-    expect(() => pinLocale(DEVICE, device.run)).toThrow(
-      `simctl spawn ${DEVICE} defaults write -globalDomain AppleLocale -string en_US: Unable to write`,
-    );
-    expect(device.runs).toHaveLength(1);
   });
 });
 

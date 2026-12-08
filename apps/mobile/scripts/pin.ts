@@ -55,14 +55,6 @@ export function localeCommands(udid: string): string[][] {
   ];
 }
 
-/**
- * The device's locale and language, in its global domain, which an app reads as it starts. Written
- * once the device has booted and before the app is installed.
- */
-export function pinLocale(udid: string, run: SimctlRun): void {
-  for (const args of localeCommands(udid)) output(args, run(args, LIMIT_MS));
-}
-
 /** A side's time zone and locale (BCP 47), each null when it has none. */
 export type Setting = { zone: string | null; locale: string | null };
 

@@ -136,10 +136,10 @@ function simulator(...results: Answer[]) {
     clock += result.error === TIMED_OUT ? limitMs : (result.took ?? 0);
     return result;
   };
-  const boot = (command: string[] | readonly string[][] = UI[0]) =>
+  const boot = (commands: readonly string[][] = [UI[0]]) =>
     bootDevice(
       UDID,
-      command,
+      commands,
       run,
       (line) => logged.push(line),
       () => clock,
@@ -770,7 +770,7 @@ describe("bootDevice within its 30-minute budget", () => {
       return ok();
     };
     try {
-      expect(() => bootDevice(UDID, UI[0], run, () => {})).toThrow(OUT_OF_TIME);
+      expect(() => bootDevice(UDID, [UI[0]], run, () => {})).toThrow(OUT_OF_TIME);
     } finally {
       monotonic.mockRestore();
       system.mockRestore();

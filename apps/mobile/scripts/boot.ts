@@ -227,8 +227,8 @@ function listedState(stdout: string, udid: string): string | undefined {
 }
 
 /**
- * Boot the device, wait for it, and run `command` (one command or several in order), each of which
- * must give the same result however often it runs. If the wait is stopped at its limit, shut the
+ * Boot the device, wait for it, and run `commands` in order, each of which must give the same
+ * result however often it runs. If the wait is stopped at its limit, shut the
  * device down, boot it once more and wait again before running the commands. If a command finds the
  * device not booted, read its state with `simctl list` when stderr did not name it, wait for or run
  * a shutdown unless it is already `Shutdown`, boot it once more, wait, and redo the commands from
@@ -242,7 +242,7 @@ function listedState(stdout: string, udid: string): string | undefined {
  */
 export function bootDevice(
   udid: string,
-  command: string[] | readonly string[][],
+  commands: readonly string[][],
   run: SimctlRun,
   log: (line: string) => void = console.log,
   // Monotonic, so a change of the system clock can't move the budget, in whole milliseconds.
@@ -252,12 +252,6 @@ export function bootDevice(
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   },
 ): void {
-  const commands: readonly string[][] =
-    command.length === 0
-      ? []
-      : typeof command[0] === "string"
-        ? [command as string[]]
-        : (command as readonly string[][]);
   const deadline = now() + BUDGET_MS;
   const seen: string[] = [];
   /** Failures that already say what was seen. */
