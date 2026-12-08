@@ -322,7 +322,7 @@ test("makes a bot and a task on its engine, from its window", async () => {
     avatar: null,
     account: null,
     provider: "codex",
-    model: "",
+    model: "gpt-5",
     effort: null,
     job: "Keeps the launch check company.",
     stamp: { gatewayId, target },

@@ -826,7 +826,7 @@ async function openNewBot(page: Page) {
       avatar: null,
       account: null,
       provider: "codex",
-      model: "",
+      model: "gpt-5",
       effort: null,
       stamp: { gatewayId, target },
     });
