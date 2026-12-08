@@ -162,10 +162,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         for (const taskId of follows.keys()) send(followFrame(taskId));
         return requests.resend(send);
       }
-      case "refused":
+      case "refused": {
         address = null;
-        connection({ status: "error", error: refusal(frame.reason, device), retryAt: null });
+        const as = pair !== null ? "pairing" : device ? "device" : "owner";
+        connection({ status: "error", error: refusal(frame.reason, as), retryAt: null });
         return failAll();
+      }
       case "result":
       case "answer":
         return requests.settle(frame);

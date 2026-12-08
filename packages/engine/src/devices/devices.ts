@@ -13,6 +13,11 @@ export const PAIR_CODE_TTL_MS = 5 * 60_000;
 export const MAX_LIVE_CODES = 5;
 /** A device session is refused this long after its last use. */
 export const DEVICE_SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
+/**
+ * A session no device has taken up (its `welcome` was lost) ends this long after it was made. A
+ * device takes it up by saying hello with its token, or by any frame on the socket that paired.
+ */
+export const UNCLAIMED_SESSION_MS = 10 * 60_000;
 /** A session's `lastSeenAt` is written at most once in this long. */
 export const LAST_SEEN_WRITE_MS = 60 * 60_000;
 /** What every device session has, for now. Never `owner`. */
@@ -58,6 +63,7 @@ interface Session {
   lastSeenAt: number;
   /** The last use this process saw, which may be later. */
   lastUse: number;
+  claimed: boolean;
 }
 
 /** The time and the timers devices use: the server's own. */
@@ -151,7 +157,9 @@ export function createDevices(options: DevicesOptions): Devices {
   };
   /** The last moment the session is good. */
   const endsAt = (session: Session): number =>
-    Math.max(session.lastSeenAt, session.lastUse) + DEVICE_SESSION_TTL_MS;
+    session.claimed
+      ? Math.max(session.lastSeenAt, session.lastUse) + DEVICE_SESSION_TTL_MS
+      : session.createdAt + UNCLAIMED_SESSION_MS;
   const expired = (session: Session): boolean => now() > endsAt(session);
 
   /** The one way a session ends: its row goes, its sockets are closed, the shell is told. */
@@ -205,6 +213,10 @@ export function createDevices(options: DevicesOptions): Devices {
 
   /** A use of a live session: its last use moves, and is written once in a while. */
   const touch = (session: Session): void => {
+    if (!session.claimed) {
+      session.claimed = true;
+      rows.claim(session.id);
+    }
     session.lastUse = now();
     if (session.lastUse - session.lastSeenAt < LAST_SEEN_WRITE_MS) return;
     session.lastSeenAt = session.lastUse;
@@ -241,6 +253,7 @@ export function createDevices(options: DevicesOptions): Devices {
         createdAt: at,
         lastSeenAt: at,
         lastUse: at,
+        claimed: false,
       };
       rows.insert({ ...session, tokenHash: session.hash.toString("hex") });
       sessions.set(session.id, session);

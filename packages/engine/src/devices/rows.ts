@@ -12,6 +12,8 @@ export interface DeviceRow {
   host: string | null;
   createdAt: number;
   lastSeenAt: number;
+  /** Once the device has shown it holds the token. */
+  claimed: boolean;
 }
 
 export interface DeviceRows {
@@ -20,6 +22,7 @@ export interface DeviceRows {
   remove(id: string): void;
   rename(id: string, name: string): void;
   seen(id: string, at: number): void;
+  claim(id: string): void;
   sharing(): boolean;
   /** Off removes every row with it. */
   setSharing(on: boolean): void;
@@ -35,6 +38,7 @@ const toRow = (row: Record<string, unknown>): DeviceRow => ({
   host: row.host === null ? null : String(row.host),
   createdAt: Number(row.created_at),
   lastSeenAt: Number(row.last_seen_at),
+  claimed: row.claimed === 1,
 });
 
 export function deviceRows(db: DatabaseSync): DeviceRows {
@@ -42,8 +46,9 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
     all: () => db.prepare("SELECT * FROM devices ORDER BY created_at, id").all().map(toRow),
     insert(row) {
       db.prepare(
-        `INSERT INTO devices (id, name, scopes_json, token_hash, host, created_at, last_seen_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO devices
+           (id, name, scopes_json, token_hash, host, created_at, last_seen_at, claimed)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         row.id,
         row.name,
@@ -52,12 +57,14 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
         row.host,
         row.createdAt,
         row.lastSeenAt,
+        row.claimed ? 1 : 0,
       );
     },
     remove: (id) => void db.prepare("DELETE FROM devices WHERE id = ?").run(id),
     rename: (id, name) => void db.prepare("UPDATE devices SET name = ? WHERE id = ?").run(name, id),
     seen: (id, at) =>
       void db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(at, id),
+    claim: (id) => void db.prepare("UPDATE devices SET claimed = 1 WHERE id = ?").run(id),
     sharing: () => readMeta(db, SHARING) === "on",
     setSharing(on) {
       transaction(db, () => {

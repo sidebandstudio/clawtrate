@@ -161,7 +161,7 @@ A client opens `ws://127.0.0.1:<port>/ws`. The `Host` header must be a loopback 
 - `device.code.create` `{ host? }` (call, `manage`) answers `{ code, expiresAt, host }`: 20 characters of base32, good once for 5 minutes, kept only as a hash in memory, at most 5 alive. Making one turns sharing on. A device's code is for the host its own socket came in by; the owner may name any host or none.
 - A `host` is answered for device sessions only, while a live code or a session holds it. The owner's secret is refused through it. A code that names a host is redeemed only through it, and its session is let in only through it; a code with none, and its session, only through the owner's hosts.
 - `hello` with `pair` exchanges a code for a session; its token is in that `welcome` only, and kept only as a hash. Later hellos say the token as `credential`. A wrong, used or expired code is refused as a wrong credential is.
-- A session is refused 30 days after its last use. `devices.list` (read, `manage`), `device.rename` and `device.revoke` (calls, `manage`); a revoked session's sockets get `refused` with `revoked` and close.
+- A session no device takes up (by a hello with its token, or any frame on the socket that paired) ends 10 minutes after it was made. A session is refused 30 days after its last use, and ends then even with a socket open. `devices.list` (read, `manage`), `device.rename` and `device.revoke` (calls, `manage`); a revoked session's sockets get `refused` with `revoked` and close.
 - `sharing.off` (call, `owner`) revokes every session and drops every code. With sharing off only the owner's secret is taken. The shell carries `sharing: { on, devices }`.
 
 An exchange with a scripted agent, trimmed (`>` is the client):

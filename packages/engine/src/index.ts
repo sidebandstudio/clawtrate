@@ -48,6 +48,7 @@ export {
   LAST_SEEN_WRITE_MS,
   MAX_LIVE_CODES,
   PAIR_CODE_TTL_MS,
+  UNCLAIMED_SESSION_MS,
 } from "./devices/devices.ts";
 export { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/commands.ts";
 export { checkMainTasks, MAIN_TASK_STAYS } from "./tasks/main.ts";

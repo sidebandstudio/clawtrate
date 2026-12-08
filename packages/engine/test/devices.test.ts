@@ -6,6 +6,7 @@ import {
   ENGINE_PROTOCOL,
   LAST_SEEN_WRITE_MS,
   PAIR_CODE_TTL_MS,
+  UNCLAIMED_SESSION_MS,
   SCHEMA_VERSION,
   type EngineRecord,
 } from "../src/index.ts";
@@ -189,6 +190,7 @@ describe("device sessions", () => {
     const path = recordPath();
     const { port, me, clock } = await setUp(testRecord(path));
     const { id, token } = await paired(port, (await makeCode(me)).code);
+    (await hello(port, token)).peer.socket.close();
     clock.advance(DEVICE_SESSION_TTL_MS - 1);
     const { peer: phone } = await hello(port, token);
     const used = clock.now();
@@ -425,6 +427,23 @@ async function untilPong(peer: Peer): Promise<unknown[]> {
 }
 
 describe("a session's end", () => {
+  it("comes a few minutes after pairing to a session no device took up: its welcome was lost", async () => {
+    const { port, me, clock } = await setUp();
+    const lost = await pair(port, (await makeCode(me)).code);
+    const { token } = (lost.frame as { device: { token: string } }).device;
+    const pinged = await pair(port, (await makeCode(me)).code);
+    expect(await untilPong(pinged.peer)).toEqual([]);
+    const said = await paired(port, (await makeCode(me)).code, { name: "Said hello" });
+    (await hello(port, said.token)).peer.socket.close();
+    clock.advance(UNCLAIMED_SESSION_MS);
+    expect(await ask(me, "read", "devices.list")).toMatchObject({ value: [{}, {}, {}] });
+    clock.advance(1);
+    expect(await lost.peer.next()).toEqual({ t: "refused", reason: "revoked" });
+    expect((await hello(port, token)).frame).toEqual(REFUSED);
+    const { value } = (await ask(me, "read", "devices.list")) as { value: Frame[] };
+    expect(value.map((each) => each.name)).toEqual(["Ada's phone", "Said hello"]);
+  });
+
   it("comes at its time: an idle open socket is closed with revoked, and nothing more reaches it", async () => {
     const { port, me, clock, record } = await setUp();
     const { token } = await paired(port, (await makeCode(me)).code);

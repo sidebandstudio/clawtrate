@@ -4,7 +4,7 @@ export {
   type EngineClientOptions,
   type PairedDevice,
 } from "./client.ts";
-export { DEVICE_NAME_INVALID, DEVICE_SESSION_ENDED } from "./fold/connection.ts";
+export { DEVICE_NAME_INVALID, DEVICE_SESSION_ENDED, PAIR_CODE_REFUSED } from "./fold/connection.ts";
 export { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "./clock.ts";
 export { EngineRefusal, NOT_CONNECTED, type Committed } from "./requests.ts";
 export { createEngineSession, ANSWERED, type Kind } from "./session.ts";

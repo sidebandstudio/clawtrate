@@ -36,8 +36,10 @@ export function welcomed(
   };
 }
 
-/** The code of the error for a device whose session was revoked or expired, or whose code was not taken. */
+/** The code of the error for a device whose session was revoked or expired. */
 export const DEVICE_SESSION_ENDED = "DEVICE_SESSION_ENDED";
+/** The code of the error for a pairing code the engine did not take: wrong, used or expired. */
+export const PAIR_CODE_REFUSED = "PAIR_CODE_REFUSED";
 /** The code of the error for a device name the engine would not take: nothing is dialled. */
 export const DEVICE_NAME_INVALID = "DEVICE_NAME_INVALID";
 
@@ -48,11 +50,22 @@ export const DEVICE_NAME_ERROR: ConnectionError = {
 };
 
 /**
- * A refusal is not retried: the person has to act. `device` says the client spoke for a device
- * session, whose credential is refused only once it has ended: it is paired again.
+ * A refusal is not retried: the person has to act. `as` says who the client spoke for: a device
+ * pairing with a code, whose code was not taken, or a device with a session, whose credential is
+ * refused only once the session has ended; either is paired again.
  */
-export function refusal(reason: RefusedReason, device = false): ConnectionError {
-  if (reason === "revoked" || (device && reason === "credential")) {
+export function refusal(
+  reason: RefusedReason,
+  as: "owner" | "pairing" | "device" = "owner",
+): ConnectionError {
+  if (as === "pairing" && reason === "credential") {
+    return {
+      code: PAIR_CODE_REFUSED,
+      message: "The engine didn't take this code: it is wrong, used or expired. Ask for a new one.",
+      hint: null,
+    };
+  }
+  if (reason === "revoked" || (as === "device" && reason === "credential")) {
     return {
       code: DEVICE_SESSION_ENDED,
       message: "This device is no longer let in to the engine. Pair it again.",

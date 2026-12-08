@@ -325,7 +325,8 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: 13,
     // The device sessions: a token's hash, never the token. `host` is the name the device was let
-    // in by, answered for device sessions while a device holds it.
+    // in by, answered for device sessions while a device holds it. `claimed` once the device has
+    // shown it holds the token.
     sql: `
       CREATE TABLE IF NOT EXISTS devices (
         id TEXT PRIMARY KEY,
@@ -334,7 +335,8 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         token_hash TEXT NOT NULL UNIQUE,
         host TEXT,
         created_at INTEGER NOT NULL,
-        last_seen_at INTEGER NOT NULL
+        last_seen_at INTEGER NOT NULL,
+        claimed INTEGER NOT NULL DEFAULT 0
       );
     `,
   },

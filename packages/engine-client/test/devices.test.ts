@@ -5,6 +5,7 @@ import {
   createEngineClient,
   DEVICE_NAME_INVALID,
   DEVICE_SESSION_ENDED,
+  PAIR_CODE_REFUSED,
   RETRY_FIRST_MS,
   type EngineClient,
   type EngineSocket,
@@ -92,6 +93,9 @@ describe("a device's client", () => {
     // An app that kept the token and starts again is told the same.
     const again = device(address, { device: paired });
     expect((await ended(again.client)).code).toBe(DEVICE_SESSION_ENDED);
+    // A code that is not taken is its own error, not a session's end.
+    const late = device(address, { pair: { code, name: "Late" }, onPaired() {} });
+    expect((await ended(late.client)).code).toBe(PAIR_CODE_REFUSED);
     // The owner's own refusal is not a device's.
     const stranger = device(address, { credential: "not-the-owners-secret" });
     expect((await ended(stranger.client)).code).toBe("AUTH_TOKEN_MISMATCH");
