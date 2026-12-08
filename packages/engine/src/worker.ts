@@ -26,6 +26,11 @@ export interface WorkerOptions {
   now?: () => number;
   /** How the worker waits for a retry; tests pass one that moves their clock. */
   wait?: (ms: number) => Promise<void>;
+  /**
+   * Effect kinds with a pool of their own: at most this many of a kind run at once, the rest wait
+   * in the order they were queued, and none takes a lane from anything else.
+   */
+  pools?: Readonly<Record<string, number>>;
 }
 
 export interface Worker {
@@ -89,7 +94,14 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   const marks = new Map<string, { status: "succeeded" | "failed"; error: string | null }>();
   /** The effect each busy lane is running. */
   const busy = new Map<string, Promise<void>>();
-  /** How many busy lanes are of effects with no task. */
+  const pools = options.pools ?? {};
+  /** An effect's own pool, if its kind has one. */
+  const poolOf = (effect: Effect): string | undefined =>
+    Object.hasOwn(pools, effect.kind) ? effect.kind : undefined;
+  /** How many busy lanes are of each pool, and of all pools together. */
+  const pooled = new Map<string, number>();
+  let inPools = 0;
+  /** How many busy lanes are of effects with no task, outside the pools. */
   let taskless = 0;
   /** A database error met in a lane, raised by the round. */
   let laneError: unknown;
@@ -164,17 +176,30 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     }
   };
 
-  const hasRoom = (effect: Effect): boolean =>
-    effect.taskId === null ? taskless < MAX_TASKLESS_LANES : busy.size - taskless < MAX_LANES;
+  const hasRoom = (effect: Effect): boolean => {
+    const pool = poolOf(effect);
+    if (pool !== undefined) return (pooled.get(pool) ?? 0) < (pools[pool] ?? 0);
+    if (effect.taskId === null) return taskless < MAX_TASKLESS_LANES;
+    return busy.size - taskless - inPools < MAX_LANES;
+  };
+
+  /** Counts the lane `effect` takes, or gives it back. */
+  const count = (effect: Effect, by: 1 | -1): void => {
+    const pool = poolOf(effect);
+    if (pool !== undefined) {
+      pooled.set(pool, (pooled.get(pool) ?? 0) + by);
+      inPools += by;
+    } else if (effect.taskId === null) taskless += by;
+  };
 
   const start = (effect: Effect): void => {
     const lane = laneOf(effect);
-    if (effect.taskId === null) taskless += 1;
+    count(effect, 1);
     const done = run(effect)
       .catch((error: unknown) => void (laneError ??= error))
       .finally(() => {
         busy.delete(lane);
-        if (effect.taskId === null) taskless -= 1;
+        count(effect, -1);
         poke();
       });
     busy.set(lane, done);

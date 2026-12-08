@@ -2,6 +2,15 @@ export type * from "./adapter.ts";
 export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
+export {
+  cleanName,
+  NAME_DEADLINE_MS,
+  NAME_MAX_CHARS,
+  type ProgramCall,
+  type ProgramResult,
+  type StartedProgram,
+  type StartProgram,
+} from "./name.ts";
 export { ScriptedAgent, type ScriptStep, type ScriptedAgentOptions } from "./scripted.ts";
 export {
   parseRecording,
