@@ -320,3 +320,25 @@ describe("Settings' parts on the engine", () => {
     expect(settingEntries(false)).toEqual(SETTINGS_SECTIONS);
   });
 });
+
+describe("the engine's first launch on a clean Mac", () => {
+  /** No bots and no computer yet, the owner's scopes not yet arrived: connecting, then welcomed. */
+  const launch =
+    (status: "connecting" | "connected", scopes: string[]) =>
+    (state: ClawtrateState): ClawtrateState => {
+      const connection = { ...state.connection, status, scopes };
+      delete connection.computer;
+      return { ...state, connection, bots: [], tasksByBot: {} };
+    };
+
+  it("draws the rail and its connection while connecting and once welcomed", () => {
+    const connecting = draw(true, READS, launch("connecting", []));
+    expect(connecting).toContain('aria-label="Bots"');
+    expect(connecting).toContain('aria-label="This computer, reconnecting."');
+    for (const scopes of [[], ["owner", "operate", "manage"]]) {
+      const welcomed = draw(true, READS, launch("connected", scopes));
+      expect(welcomed).toContain('aria-label="Bots"');
+      expect(welcomed).toContain('aria-label="This computer, running."');
+    }
+  });
+});
