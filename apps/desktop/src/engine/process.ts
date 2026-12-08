@@ -46,6 +46,8 @@ export interface EngineProcess {
 export const STOP_WAIT_MS = 5_000;
 /** How long the end of the process is waited for after that. */
 export const KILL_WAIT_MS = 2_000;
+/** How long the engine stays up before an exit counts as a fresh one, its wait from the start. */
+export const STEADY_MS = 60_000;
 
 const SYSTEM_CLOCK: EngineClock = {
   now: () => Date.now(),
@@ -68,6 +70,8 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
   let first: { resolve(ready: EngineReady): void; reject(error: Error): void };
   const ready = new Promise<EngineReady>((resolve, reject) => (first = { resolve, reject }));
   let listened = false;
+  /** When the running engine last said it listens; null until it has. */
+  let upAt: number | null = null;
   let port: number | undefined;
   let child: { process: EngineChild<Port>; port: EngineChannelPort; exited: Promise<void> } | null =
     null;
@@ -87,7 +91,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       port1.close();
       if (stopping !== null) return;
       if (!listened) return first.reject(new Error("The engine stopped before it listened."));
-      // Unasked: again, with the same home and secret, after a wait that grows to a cap.
+      // Unasked: again, with the same home and secret, after a wait that grows to a cap. Only an
+      // engine that stayed up a while starts the wait over; one that ends soon after it listens
+      // waits longer each time.
+      if (upAt !== null && clock.now() - upAt >= STEADY_MS) attempt = 0;
+      upAt = null;
       const delay = Math.min(RETRY_FIRST_MS * 2 ** attempt, RETRY_MAX_MS);
       attempt += 1;
       cancelRestart = clock.after(delay, () => {
@@ -98,7 +106,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     port1.on("message", ({ data }) => {
       if (!isReady(data) || stopping !== null || child?.process !== forked) return;
       listened = true;
-      attempt = 0;
+      upAt = clock.now();
       port = data.port;
       first.resolve(data);
       options.listening(data);
@@ -117,6 +125,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     stop: () =>
       (stopping ??= (async () => {
         cancelRestart?.();
+        if (!listened) first.reject(new Error("The engine was stopped before it listened."));
         const running = child;
         if (running === null) return;
         running.port.postMessage({ type: "stop" });
@@ -132,35 +141,50 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
   };
 }
 
+export interface DesktopEngine {
+  /** The runtime, once its client is on the engine; rejects when that never comes or a stop did. */
+  started: Promise<EngineHostRuntime>;
+  /** Closes the client once there is one, then stops the engine's process, from its very start. */
+  stop(): Promise<void>;
+}
+
 /**
  * The desktop app's runtime on the engine in its own process: the client connects once it listens
- * and follows it after each restart; `stop` closes the client, then stops the process.
+ * and follows it after each restart. The process can be stopped from the moment it starts.
  */
-export async function startDesktopEngine<Port>(
+export function startDesktopEngine<Port>(
   options: Omit<EngineProcessOptions<Port>, "listening">,
-): Promise<EngineHostRuntime> {
+): DesktopEngine {
   let runtime: EngineHostRuntime | undefined;
+  let stopping: Promise<void> | null = null;
   const engine = startEngineProcess({
     ...options,
     listening: ({ port }) => runtime?.reattach(port),
   });
-  try {
-    const { port } = await engine.ready;
-    runtime = await startHostRuntime({
-      kind: "desktop",
-      displayName: "Clawtrate Desktop",
-      engine: { port, ownerSecret: engine.secret },
-    });
-  } catch (error) {
-    await engine.stop();
-    throw error;
-  }
-  const { stop } = runtime;
-  return {
-    ...runtime,
-    async stop() {
-      await stop();
+  const started = (async () => {
+    try {
+      const { port } = await engine.ready;
+      const made = await startHostRuntime({
+        kind: "desktop",
+        displayName: "Clawtrate Desktop",
+        engine: { port, ownerSecret: engine.secret },
+      });
+      if (stopping !== null) {
+        await made.stop();
+        throw new Error("The engine was stopped while it started.");
+      }
+      return (runtime = made);
+    } catch (error) {
       await engine.stop();
-    },
+      throw error;
+    }
+  })();
+  return {
+    started,
+    stop: () =>
+      (stopping ??= (async () => {
+        await runtime?.stop();
+        await engine.stop();
+      })()),
   };
 }

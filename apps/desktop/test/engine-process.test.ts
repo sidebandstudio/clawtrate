@@ -13,6 +13,7 @@ import {
   KILL_WAIT_MS,
   startDesktopEngine,
   startEngineProcess,
+  STEADY_MS,
   STOP_WAIT_MS,
   type EngineChannelPort,
   type EngineChild,
@@ -213,18 +214,90 @@ describe("the engine's process, from the main process", () => {
     expect(waits[0]).toBe(RETRY_FIRST_MS);
     expect(waits.at(-1)).toBe(RETRY_MAX_MS);
 
-    // Listening again starts the wait over.
+    // Listening for a moment doesn't start the wait over.
     children.at(-1)!.listening(4100);
     await settle();
     expect(listened).toHaveLength(2);
+    await move(1_000);
     children.at(-1)!.emit("exit", 1);
     await settle();
-    expect(pending()).toEqual([RETRY_FIRST_MS]);
+    expect(pending()).toEqual([RETRY_MAX_MS]);
 
     // A quit while it waits starts nothing more.
     await engine.stop();
     await move(RETRY_MAX_MS);
     expect(children).toHaveLength(9);
+  });
+
+  it("backs off to the cap when the engine ends just after it listens, and starts over after a long run", async () => {
+    const { engine, children, move, pending } = supervised();
+    const waits: number[] = [];
+    for (let crash = 0; crash < 8; crash += 1) {
+      children.at(-1)!.listening(4100);
+      await settle();
+      // Up for a second, then gone.
+      await move(1_000);
+      children.at(-1)!.emit("exit", 1);
+      await settle();
+      const [wait] = pending();
+      waits.push(wait!);
+      await move(wait!);
+    }
+    expect(waits).toEqual([500, 1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+
+    // Up a long while, then gone: the wait starts over.
+    children.at(-1)!.listening(4100);
+    await settle();
+    await move(STEADY_MS);
+    children.at(-1)!.emit("exit", 1);
+    await settle();
+    expect(pending()).toEqual([RETRY_FIRST_MS]);
+    await engine.stop();
+  });
+
+  it("asks an engine still starting to stop on quit, and starts nothing more", async () => {
+    const { engine, children, channels, move, pending } = supervised();
+    const ready = expect(engine.ready).rejects.toThrow(
+      "The engine was stopped before it listened.",
+    );
+    let stopped = false;
+    void engine.stop().then(() => (stopped = true));
+    await ready;
+    expect(channels[0]!.port1.sent).toEqual([{ type: "stop" }]);
+    expect(stopped).toBe(false);
+    children[0]!.emit("exit", 0);
+    await settle();
+    expect(stopped).toBe(true);
+    expect(children[0]!.kills).toBe(0);
+    await move(RETRY_MAX_MS);
+    expect(pending()).toEqual([]);
+    expect(children).toHaveLength(1);
+  });
+
+  it("stops the desktop's engine from its start, before its client exists", async () => {
+    const children: FakeChild[] = [];
+    const channels: ReturnType<typeof fakeChannel>[] = [];
+    const desktop = startDesktopEngine({
+      home: "/data/engine",
+      fork: () => {
+        const child = new FakeChild();
+        children.push(child);
+        return child;
+      },
+      channel: () => {
+        const channel = fakeChannel();
+        channels.push(channel);
+        return channel;
+      },
+    });
+    const started = expect(desktop.started).rejects.toThrow();
+    const stopped = desktop.stop();
+    await settle();
+    expect(channels[0]!.port1.sent).toEqual([{ type: "stop" }]);
+    children[0]!.emit("exit", 0);
+    await stopped;
+    await started;
+    expect(children).toHaveLength(1);
   });
 
   it("fails its start when the process ends before the engine listens", async () => {
@@ -295,8 +368,9 @@ async function newBot(runtime: EngineHostRuntime) {
 describe("the desktop app on its engine", () => {
   it("connects once the engine listens, takes a window's commands, and refuses its connect elsewhere", async () => {
     const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
-    const runtime = await startDesktopEngine(engine);
-    onTestFinished(() => runtime.stop());
+    const desktop = startDesktopEngine(engine);
+    onTestFinished(() => desktop.stop());
+    const runtime = await desktop.started;
     expect(runtime.client.state.connection.status).toBe("connected");
     expect(runtime.info).toMatchObject({ kind: "desktop", deviceName: "Clawtrate Desktop" });
 
@@ -326,8 +400,9 @@ describe("the desktop app on its engine", () => {
 
   it("after the engine's process ends unasked, starts it again where it was and reconnects", async () => {
     const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
-    const runtime = await startDesktopEngine(engine);
-    onTestFinished(() => runtime.stop());
+    const desktop = startDesktopEngine(engine);
+    onTestFinished(() => desktop.stop());
+    const runtime = await desktop.started;
     const url = runtime.client.state.connection.gatewayUrl;
     const { botId } = await newBot(runtime);
 

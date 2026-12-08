@@ -21,7 +21,6 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
 import { join } from "node:path";
-import { sidebarGateway } from "../apps/desktop/test/update/sidebar-gateway.ts";
 import { captureHostState } from "../apps/desktop/test/update/host-state.ts";
 import { readSteps } from "../apps/desktop/test/update/screen-test-steps.ts";
 import { observeRefusal } from "../apps/desktop/test/update/refusal-observation.ts";
@@ -353,7 +352,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   const checking = "Checking the downloaded update for Clawtrate 1.1.0…";
   await expect(line).toHaveText(checking);
   await expect(page.locator(".updates-section").getByRole("status")).toHaveText(checking);
-  await expect(page.getByRole("button", { name: "Restart to Update" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(0);
   // The log shows the held inspection still running, after both read-backs and the watch (#577).
   await expect
     .poll(
@@ -376,7 +375,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
     "Clawtrate 1.1.0 is downloaded and checked. Ready to install.",
     longWait(checkWait),
   );
-  await expect(page.getByRole("button", { name: "Restart to Update" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toBeVisible();
   const nightly = page.getByRole("radio", { name: "Beta" });
   await nightly.click();
   await expect(nightly).toBeChecked();
@@ -398,7 +397,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   await page.getByRole("button", { name: "Check for Updates" }).click();
   await page.getByRole("button", { name: "Download", exact: true }).click();
   await expect(line).toHaveText("The downloaded file doesn't match the update source.");
-  await expect(page.getByRole("button", { name: "Restart to Update" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(0);
   const key = fileKeyFor(process.platform, process.arch)!;
   const files = manifest.files as Record<string, { size: number; sha512: string; url: string }>;
   server.route(
@@ -419,7 +418,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
 
   await download.click();
   await expect(line).toHaveText("The downloaded file doesn't match the update source.");
-  await expect(page.getByRole("button", { name: "Restart to Update" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(0);
   const reading = await page.evaluate(() =>
     (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.get(),
   );
@@ -724,7 +723,7 @@ test("F-231: an older Check on the same track preserves the verified download", 
       (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.get(),
     ),
   ).toEqual(verified.snapshot);
-  await expect(page.getByRole("button", { name: "Restart to Update" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toBeVisible();
   expect(readFileSync(artifact).equals(body)).toBe(true);
   expect(feedRequests(server)).toEqual(["/stable", filePath]);
 });
@@ -734,14 +733,9 @@ if (process.platform !== "win32")
     desktopApp,
   }) => {
     const { page, profile, server } = desktopApp;
-    const gateway = await sidebarGateway();
     const mode = statSync(profile).mode & 0o777;
     try {
-      // The first screen asks where OpenClaw runs; the address-and-token form is under Advanced.
-      await page.getByRole("button", { name: "Advanced" }).click();
-      await page.getByPlaceholder("Gateway address").fill(gateway.url);
-      await page.getByRole("button", { name: "Connect a gateway", exact: true }).click();
-      await expect(page.locator(".rail")).toBeVisible();
+      await openShell(page);
       const entry = page.getByRole("button", { name: "Open Updates" });
       await expect(entry).toHaveCount(0);
       await page.keyboard.press("ControlOrMeta+,");
@@ -768,7 +762,6 @@ if (process.platform !== "win32")
       expect(feedRequests(server)).toEqual(["/stable"]);
     } finally {
       chmodSync(profile, mode);
-      await gateway.close();
     }
   });
 
@@ -810,12 +803,38 @@ async function pressAt(pid: number, page: Page, x: number, y: number) {
   ]);
 }
 
-/** Connects the app to an in-memory gateway, so the shell and its title bar show. */
-async function connect(page: Page, url: string) {
-  await page.getByRole("button", { name: "Advanced" }).click();
-  await page.getByPlaceholder("Gateway address").fill(url);
-  await page.getByRole("button", { name: "Connect a gateway", exact: true }).click();
+/** The shell and its title bar, as the app opens them on its own engine. */
+async function openShell(page: Page) {
   await expect(page.locator(".rail")).toBeVisible();
+}
+
+/** A bot made on the app's engine, as New bot sends it, then opened from the rail. */
+async function openNewBot(page: Page) {
+  await page.evaluate(async () => {
+    const host = (
+      window as unknown as {
+        clawtrateHost: {
+          hello(): Promise<{ state: { connection: { gatewayId: string; target: number } } }>;
+          send(command: object): Promise<unknown>;
+        };
+      }
+    ).clawtrateHost;
+    const { gatewayId, target } = (await host.hello()).state.connection;
+    await host.send({
+      type: "createBot",
+      name: "Juniper",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "",
+      effort: null,
+      stamp: { gatewayId, target },
+    });
+  });
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Juniper\b/ })
+    .click();
 }
 
 test.describe("the app's own checks", () => {
@@ -825,29 +844,24 @@ test.describe("the app's own checks", () => {
   }) => {
     const { page, server, filePath, rendererRequests } = desktopApp;
     desktopApp.resume();
-    const gateway = await sidebarGateway();
-    try {
-      // Nobody pressed anything: the check at launch read the feed and nothing else.
-      await expect.poll(() => feedRequests(server)).toEqual(["/stable"]);
-      await connect(page, gateway.url);
-      const button = page.getByTestId("titlebar").getByRole("button", {
-        name: "Update available: Clawtrate 1.1.0",
-      });
-      await expect(button).toBeVisible();
-      expect(feedRequests(server)).toEqual(["/stable"]);
-      await button.click();
-      const panel = page.getByTestId("titlebar").getByRole("dialog", { name: "Clawtrate 1.1.0" });
-      await panel.getByRole("button", { name: "Download", exact: true }).click();
-      await expect(
-        page
-          .getByTestId("titlebar")
-          .getByRole("button", { name: "Restart to Update: Clawtrate 1.1.0" }),
-      ).toBeVisible(longWait(checkWait));
-      expect(feedRequests(server)).toEqual(["/stable", filePath]);
-      expect(rendererRequests).toEqual([]);
-    } finally {
-      await gateway.close();
-    }
+    // Nobody pressed anything: the check at launch read the feed and nothing else.
+    await expect.poll(() => feedRequests(server)).toEqual(["/stable"]);
+    await openShell(page);
+    const button = page.getByTestId("titlebar").getByRole("button", {
+      name: "Update available: Clawtrate 1.1.0",
+    });
+    await expect(button).toBeVisible();
+    expect(feedRequests(server)).toEqual(["/stable"]);
+    await button.click();
+    const panel = page.getByTestId("titlebar").getByRole("dialog", { name: "Clawtrate 1.1.0" });
+    await panel.getByRole("button", { name: "Download", exact: true }).click();
+    await expect(
+      page
+        .getByTestId("titlebar")
+        .getByRole("button", { name: "Restart to Update: Clawtrate 1.1.0" }),
+    ).toBeVisible(longWait(checkWait));
+    expect(feedRequests(server)).toEqual(["/stable", filePath]);
+    expect(rendererRequests).toEqual([]);
   });
 });
 
@@ -865,9 +879,8 @@ if (hostedMac)
     }) => {
       const { page, pid, profile } = desktopApp;
       desktopApp.resume();
-      const gateway = await sidebarGateway();
       try {
-        await connect(page, gateway.url);
+        await openShell(page);
         await openUpdates(page);
         await requestFile(page);
         await expect(
@@ -894,7 +907,6 @@ if (hostedMac)
         await expect.poll(() => existsSync(join(profile, "restart-calls"))).toBe(true);
       } finally {
         rmSync(join(profile, "hold-inspect"), { force: true });
-        await gateway.close();
       }
     });
 
@@ -904,43 +916,35 @@ if (hostedMac)
       desktopApp,
     }) => {
       const { page, pid } = desktopApp;
-      const gateway = await sidebarGateway();
-      try {
-        await page.getByRole("button", { name: "Advanced" }).click();
-        await page.getByPlaceholder("Gateway address").fill(gateway.url);
-        await page.getByRole("button", { name: "Connect a gateway", exact: true }).click();
-        await expect(page.locator(".rail")).toBeVisible();
-        // The window's smallest size, Work closed: the menu is moved up over the header.
-        execFileSync("/usr/bin/osascript", [
-          "-e",
-          `tell application "System Events" to tell (first application process whose unix id is ${pid()}) to set size of front window to {900, 560}`,
-        ]);
-        await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(560);
-        if (await page.getByRole("button", { name: "Hide work panel" }).isVisible())
-          await page.getByRole("button", { name: "Hide work panel" }).click();
-        const row = page.getByTestId("bot").first();
-        const rowBox = (await row.boundingBox())!;
-        await page.mouse.click(rowBox.x + rowBox.width - 8, rowBox.y + rowBox.height / 2, {
-          button: "right",
-        });
-        const menu = page.getByRole("menu");
-        await expect(menu).toBeVisible();
-        const item = (await menu.getByRole("menuitem").first().boundingBox())!;
-        const header = (await page.locator(".conversation-header").boundingBox())!;
-        const left = Math.max(item.x, header.x);
-        const right = Math.min(item.x + item.width, header.x + header.width);
-        const top = Math.max(item.y, header.y);
-        const bottom = Math.min(item.y + item.height, header.y + header.height);
-        expect(right - left, "the menu's first item reaches across the header").toBeGreaterThan(8);
-        expect(bottom - top, "the menu's first item reaches down over the header").toBeGreaterThan(
-          4,
-        );
-        // Chosen, the item closes the menu; a press taken as window dragging never reaches it.
-        await pressAt(pid(), page, (left + right) / 2, (top + bottom) / 2);
-        await expect(menu).toHaveCount(0);
-      } finally {
-        await gateway.close();
-      }
+      await openShell(page);
+      // A bot of its own, open, for its menu over its conversation's header.
+      await openNewBot(page);
+      // The window's smallest size, Work closed: the menu is moved up over the header.
+      execFileSync("/usr/bin/osascript", [
+        "-e",
+        `tell application "System Events" to tell (first application process whose unix id is ${pid()}) to set size of front window to {900, 560}`,
+      ]);
+      await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(560);
+      if (await page.getByRole("button", { name: "Hide work panel" }).isVisible())
+        await page.getByRole("button", { name: "Hide work panel" }).click();
+      const row = page.getByTestId("bot").first();
+      const rowBox = (await row.boundingBox())!;
+      await page.mouse.click(rowBox.x + rowBox.width - 8, rowBox.y + rowBox.height / 2, {
+        button: "right",
+      });
+      const menu = page.getByRole("menu");
+      await expect(menu).toBeVisible();
+      const item = (await menu.getByRole("menuitem").first().boundingBox())!;
+      const header = (await page.locator(".conversation-header").boundingBox())!;
+      const left = Math.max(item.x, header.x);
+      const right = Math.min(item.x + item.width, header.x + header.width);
+      const top = Math.max(item.y, header.y);
+      const bottom = Math.min(item.y + item.height, header.y + header.height);
+      expect(right - left, "the menu's first item reaches across the header").toBeGreaterThan(8);
+      expect(bottom - top, "the menu's first item reaches down over the header").toBeGreaterThan(4);
+      // Chosen, the item closes the menu; a press taken as window dragging never reaches it.
+      await pressAt(pid(), page, (left + right) / 2, (top + bottom) / 2);
+      await expect(menu).toHaveCount(0);
     });
   });
 

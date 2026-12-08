@@ -123,7 +123,8 @@ import {
   type EngineHostRuntime,
   type HostRuntime,
 } from "../host/runtime.ts";
-import { startDesktopEngine } from "../engine/process.ts";
+import { ON_ENGINE } from "../engine/mode.ts";
+import { startDesktopEngine, type DesktopEngine } from "../engine/process.ts";
 import { computerHost, PILL_FADE, PILL_STOP, PILL_WINDOW } from "./computer.ts";
 import {
   messageBoxOptions,
@@ -186,8 +187,8 @@ function openExternally(raw: string): void {
 }
 
 let runtime: HostRuntime | null = null;
-/** The app runs on its engine. The gateway's path stays in the code, not taken, until it goes. */
-const ON_ENGINE: boolean = true;
+/** The engine's process and its client, from the moment it starts: what a quit stops. */
+let engineProcess: DesktopEngine | null = null;
 /** The engine, in a process of its own, and its client, once it listens. */
 let engine: EngineHostRuntime | null = null;
 
@@ -743,7 +744,7 @@ function privateDataDir(): string {
 /** The engine in its own process, in the app's own folder; false when the app is leaving. */
 async function startOnEngine(): Promise<boolean> {
   try {
-    engine = await startDesktopEngine({
+    engineProcess = startDesktopEngine({
       home: join(app.getPath("userData"), "engine"),
       // The engine's entry, built beside the app's (electron.vite.config.ts).
       fork: () =>
@@ -752,8 +753,11 @@ async function startOnEngine(): Promise<boolean> {
         }),
       channel: () => new MessageChannelMain(),
     });
+    engine = await engineProcess.started;
     return true;
   } catch (error) {
+    // A quit while it started stopped it: nothing to say.
+    if (quitting) return false;
     console.error(`[engine] ${error instanceof Error ? error.message : String(error)}`);
     dialog.showErrorBox("Clawtrate couldn't start", "Open Clawtrate again.");
     app.exit(1);
@@ -1207,9 +1211,9 @@ app.on("before-quit", (event) => {
     return;
   }
   // The engine stops with the app: asked first, its process ended only past the deadline.
-  if (!engineStopped && engine) {
+  if (!engineStopped && engineProcess) {
     event.preventDefault();
-    void engine.stop().finally(() => {
+    void engineProcess.stop().finally(() => {
       engineStopped = true;
       app.quit();
     });

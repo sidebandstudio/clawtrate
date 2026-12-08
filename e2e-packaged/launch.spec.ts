@@ -38,6 +38,7 @@ import { newerCopy, packagedManifest } from "../apps/desktop/packaging/newer-cop
 import { parseVersion } from "../apps/desktop/src/main/update/version.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
+import { ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
@@ -89,6 +90,8 @@ function holds(path: string, value: string): string[] {
 }
 const WINDOWS = process.platform === "win32";
 const NO_GATEWAY = "no development gateway runs on Windows";
+/** Why a check of pairing with a gateway is skipped while the app runs on its engine. */
+const ON_ENGINE_SKIP = "the app runs on its engine and pairs with no gateway";
 
 type Hello = { state: ClawtrateState };
 /** The window's own state, as its page has it from the main process. */
@@ -277,7 +280,10 @@ test("opens dark, with no theme chosen yet", async () => {
 });
 
 test("looks on this computer only in the sandbox the launch check gave it", async () => {
-  test.skip(true, "the setup look is a gateway's: the app on its engine shows no connect screen");
+  test.skip(
+    ON_ENGINE,
+    "the setup look is a gateway's: the app on its engine shows no connect screen",
+  );
   await page.getByRole("button", { name: "Back" }).click();
   await page
     .getByRole("list", { name: "Where does OpenClaw run?" })
@@ -543,6 +549,7 @@ async function pair(): Promise<void> {
 
 test("pairs with its own development gateway instance and shows the seeded bots", async () => {
   test.skip(WINDOWS, NO_GATEWAY);
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   await pair();
   await page.getByRole("button", { name: /^Otto, \d+ tasks?/ }).click();
   await page
@@ -555,6 +562,7 @@ test("pairs with its own development gateway instance and shows the seeded bots"
 
 test("sends a key typed into it to the gateway, and keeps it in none of its logs or data", async () => {
   test.skip(WINDOWS, NO_GATEWAY);
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   // Admin access first: only admin connections start a sign-in.
   await page.keyboard.press("Meta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
@@ -605,8 +613,9 @@ test("F-561: carries the build's date and commit, and shows them under Settings 
     releaseDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
     commit,
   });
-  // Settings opens once the app is paired, which needs the development gateway.
-  if (WINDOWS) return;
+  // The rest is walked once the app has paired with the development gateway: not on Windows,
+  // and not while the app runs on its engine.
+  if (WINDOWS || ON_ENGINE) return;
   await page.keyboard.press("Meta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Updates", exact: true }).click();
@@ -672,6 +681,7 @@ test("F-023: the dock badge counts the unread tasks, and follows what the gatewa
 
 test("keeps the device key and tokens in its own data folder, readable by the user only", () => {
   test.skip(WINDOWS, `${NO_GATEWAY}, so the app has paired with none and written no key`);
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   const dir = join(USER_DATA, "gateway");
   expect(statSync(dir).mode & 0o777).toBe(0o700);
   const files = readdirSync(dir);
@@ -856,6 +866,7 @@ test("opens with the same pairing and tasks after a newer build takes its place"
   // one with only its version raised and an ad hoc signature, so this shows
   // the paths a signed update keeps, not Squirrel's handoff itself.
   test.skip(WINDOWS, NO_GATEWAY);
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   test.setTimeout(300_000);
   const gateway = join(USER_DATA, "gateway");
   const state = () =>
@@ -1171,6 +1182,7 @@ async function deviceIdUnderKeychainCheck(
 
 test("keeps this device's credentials in the Keychain: a fresh build moves them out of its files once, and a relaunch reads them back and reconnects", async () => {
   test.skip(WINDOWS, "Windows keeps credentials in its files until DPAPI is turned on");
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   test.skip(
     !KEYCHAIN_CHECK || !KEYCHAIN_PATH,
     "run by hand with CLAWTRATE_CHECK_KEYCHAIN=1 and CLAWTRATE_CHECK_KEYCHAIN_PATH, as a test account whose default login keychain is that disposable one",
