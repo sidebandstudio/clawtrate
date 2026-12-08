@@ -124,6 +124,14 @@ describe.each(Object.entries(ADAPTERS))("a task's name from %s", (_kind, { adapt
     ['"Fix the login page."', "Fix the login page"],
     ["“Login failure”!\nBecause the token expired.", "Login failure"],
     ["\n  'Deploy checklist'  \n", "Deploy checklist"],
+    ["Fix\u0000 the \u001b[31mlogin\u001b[0m page\u202e", "Fix the login page"],
+    ["Login failure\rBecause the token expired", "Login failure"],
+    ["Login failure\u2028Because the token expired", "Login failure"],
+    ['\u200b"Login failure"\u200b', "Login failure"],
+    [
+      "A name far longer than any task title should ever be allowed to become here",
+      "A name far longer than any task title should ever be",
+    ],
   ])("cleans %j to its first line without quotes or a full stop", async (said, name) => {
     const { start } = standIn({ code: 0, stdout: answer(said) });
     await expect(adapter(start).nameTask(input)).resolves.toBe(name);

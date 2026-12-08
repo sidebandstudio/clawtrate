@@ -70,15 +70,44 @@ export function namePrompt(text: string): string {
   ].join("\n");
 }
 
+/** A name is cut to this many characters, as the engine cuts a task's title. */
+export const NAME_MAX_CHARS = 60;
+
 const QUOTES = /^["'`“”‘’«»]+|["'`“”‘’«»]+$/gu;
 const TRAILING = /[\s.,;:!?…。]+$/u;
+/** Any line break: a carriage return, a line or paragraph separator, a form feed. */
+const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/u;
+/** A terminal's escape sequence, taken out whole rather than leaving its letters behind. */
+// eslint-disable-next-line no-control-regex
+const ESCAPE_SEQUENCE = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
+/** Control and format characters: NUL, escapes, direction overrides, zero-width marks. */
+const INVISIBLE = /[\p{Cc}\p{Cf}]/gu;
 
-/** The first line of `output` without quotes or trailing punctuation; undefined when it has no words. */
-export function cleanName(output: string): string | undefined {
-  let name = output.trim().split(/\r?\n/u)[0] ?? "";
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** `text` cut to `max` characters as a person sees them, at the last space when one is near. */
+function cut(text: string, max: number): string {
+  const chars = Array.from(GRAPHEMES.segment(text), (part) => part.segment);
+  if (chars.length <= max) return text;
+  const kept = chars.slice(0, max).join("");
+  const space = kept.lastIndexOf(" ");
+  return space >= kept.length / 2 ? kept.slice(0, space) : kept;
+}
+
+/**
+ * The first line of `output` with words, without control or format characters, quotes or
+ * trailing punctuation, cut to `maxChars`; undefined when nothing with words is left.
+ */
+export function cleanName(output: string, maxChars = NAME_MAX_CHARS): string | undefined {
+  const line = output
+    .replace(ESCAPE_SEQUENCE, "")
+    .split(LINE_BREAK)
+    .map((each) => each.replace(INVISIBLE, "").trim())
+    .find((each) => each !== "");
+  let name = line ?? "";
   for (let before = ""; before !== name;) {
     before = name;
-    name = name.trim().replace(QUOTES, "").replace(TRAILING, "");
+    name = cut(name.trim().replace(QUOTES, "").replace(TRAILING, ""), maxChars);
   }
   return /[\p{L}\p{N}]/u.test(name) ? name : undefined;
 }
