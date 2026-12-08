@@ -5,6 +5,7 @@ import type {
   AgentAdapter,
   AgentCapabilities,
   AgentEvent,
+  AgentLimits,
   AgentSession,
   NameTaskInput,
   OpenSessionInput,
@@ -41,6 +42,8 @@ export type ScriptStep =
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
+  /** Reports limits, as a program does when it learns them. */
+  | { readonly type: "limits"; readonly limits: AgentLimits }
   | { readonly type: "end"; readonly outcome: "finished" | "stopped" }
   | { readonly type: "end"; readonly outcome: "failed"; readonly failure: TurnFailure };
 
@@ -219,6 +222,8 @@ class ScriptedSession implements AgentSession {
         this.#emitFor(turn, turn.asking);
         await answered;
         turn.wake = null;
+      } else if (step.type === "limits") {
+        this.#emit({ type: "limits", limits: step.limits });
       } else {
         await this.#options.clock!.sleep(step.ms);
       }

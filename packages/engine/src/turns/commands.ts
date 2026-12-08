@@ -336,8 +336,10 @@ const RUNNER: Record<string, Decider> = {
     const taskId = text(command, "taskId");
     const agentSessionId = text(command, "agentSessionId");
     if (taskId === undefined || agentSessionId === undefined || !state.task(taskId)) return NOTHING;
+    const subscription = text(command, "subscriptionId");
+    const payload = { agentSessionId, ...(subscription === undefined ? {} : { subscription }) };
     return {
-      events: [{ kind: "agent.session", taskId, payload: { agentSessionId } }],
+      events: [{ kind: "agent.session", taskId, payload }],
       effects: [],
     };
   },

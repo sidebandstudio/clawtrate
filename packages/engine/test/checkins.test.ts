@@ -13,7 +13,7 @@ import {
   type ListedCheckIn,
   type Message,
 } from "../src/index.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -731,6 +731,7 @@ describe("check-ins a bot made, and cron's fields", () => {
     first.command("checkin.run", { checkInId: id });
     first.record.close();
     const db = new DatabaseSync(path);
+    db.exec(BEFORE_SUBSCRIPTIONS);
     db.exec("UPDATE meta SET value = '9' WHERE key = 'schema_version'");
     db.close();
     const again = engine(path);

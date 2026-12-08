@@ -20,6 +20,7 @@ import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
+import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { checkMainTasks } from "./tasks/main.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
@@ -132,10 +133,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   try {
     const { recordPath, botsRoot } = prepareHome(folder);
-    record = new EngineHomeRecord(
-      openHomeRecord(folder, recordPath),
-      importFrom === undefined ? { deciders: IMPORT_UNAVAILABLE.deciders } : {},
-    );
+    // A subscription's home is never the engine's own folder or inside it.
+    const deciders = {
+      ...subscriptionDeciders({ engineHome: folder }),
+      ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
+    };
+    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), { deciders });
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const resolveBot = createBotResolver({ record, botsRoot, rules });

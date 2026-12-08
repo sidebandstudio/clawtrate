@@ -35,6 +35,8 @@ export interface Task {
   waitingFor: string | null;
   /** The agent's own id of the conversation, so the next turn resumes it. */
   agentSessionId: string | null;
+  /** The subscription that conversation was made under: it resumes only under that one. */
+  agentSubscription: string | null;
   /** Where the title came from: first-message, person or agent; null until it has one. */
   titleSource: string | null;
   pinned: boolean;
@@ -154,6 +156,8 @@ export interface ShellBot {
   model: string | null;
   effort: string | null;
   permissions: BotPermissions;
+  /** The subscription it runs on; its agent's default (whose id is the agent) unless one is named. */
+  subscription: string;
   /** When it was made, from its `bot.json`: a bot made again under the same id has another. */
   createdAt: number;
   status: BotStatus;
@@ -183,6 +187,40 @@ export interface ImportProgress {
 
 /** What the shell carries of the running import. */
 export type ShellImport = ImportProgress & { id: string; product: "openclaw" | "hermes" };
+/** One window of a limit, as the agent's program gave it. */
+export interface LimitWindow {
+  /** Stable for the window, such as the five-hour or the weekly one. */
+  id: string;
+  usedPercent?: number;
+  /** An ISO 8601 time. */
+  resetsAt?: string;
+  windowMinutes?: number;
+}
+
+/** The latest limits a program reported for a subscription, and when they were seen. */
+export interface SubscriptionLimits {
+  windows: LimitWindow[];
+  plan?: string;
+  seenAt: number;
+}
+
+/**
+ * What the shell carries of a subscription: an agent's program with a home of its own, or, with
+ * `isDefault`, on its own default home.
+ */
+export interface ShellSubscription {
+  /** The agent kind for a default one. */
+  id: string;
+  agent: BotAgent;
+  name: string;
+  /** None for a default one. */
+  home?: string;
+  isDefault: boolean;
+  /** Null until a session on it has reported them. */
+  limits: SubscriptionLimits | null;
+  /** Set while a turn on it last stopped on a usage limit; `until` when that limit resets. */
+  out: { until: number | null } | null;
+}
 
 /** A task as the list shows it. */
 export interface ShellTask extends Task {
@@ -204,6 +242,8 @@ export interface Shell {
   bots: (ShellBot & BotCheckIns)[];
   /** The running import's counts, while one runs. */
   import?: ShellImport;
+  /** Every subscription, the defaults first, with the limits each last reported. */
+  subscriptions: ShellSubscription[];
 }
 
 /** A reply while it streams: its whole text so far. It is not stored; the whole message follows. */

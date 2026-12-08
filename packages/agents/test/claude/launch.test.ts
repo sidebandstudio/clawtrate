@@ -30,7 +30,7 @@ const INPUT: OpenSessionInput = {
 const callbacks = { canUseTool: async () => ({ behavior: "allow" as const }), stderr: () => {} };
 
 describe("how Claude Code is started", () => {
-  it("always names the executable and the three setting sources, and never a config folder", async () => {
+  it("always names the executable and the three setting sources, and no config folder unless given a home", async () => {
     const played = play("simple/claude_transcript.ndjson");
     const watched = await open(played);
     await watched.session.startTurn({
@@ -54,6 +54,22 @@ describe("how Claude Code is started", () => {
     expect(typeof options!.canUseTool).toBe("function");
     expect(typeof options!.stderr).toBe("function");
     expect(JSON.stringify(options)).not.toMatch(/CLAUDE_CONFIG_DIR|\.claude/);
+  });
+
+  it("sets the config folder to the session's home, on top of the environment as given", async () => {
+    // Hand-made: its query.open is compared whole, the folder included.
+    const played = play("rate_limits/claude_transcript.ndjson");
+    const home = "/tmp/claude-adapter-test-home";
+    const watched = await open(played, { home });
+    await watched.session.startTurn({ turnId: "t1", text: "Say hi.", files: [] });
+    await watched.closed();
+    played.player.finish();
+    expect(played.replay.opened[0]!.env).toEqual({
+      PATH: claude.dir,
+      HOME: "/nonexistent",
+      CLAUDE_CONFIG_DIR: home,
+      CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+    });
   });
 
   it("maps asking to Claude Code's own asking mode and refuses modes it does not enforce", () => {
