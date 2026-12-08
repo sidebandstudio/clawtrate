@@ -7,9 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
 import { ScriptedAgent } from "../../../packages/agents/src/index.ts";
+import type { BridgeSession } from "@clawtrate/core";
 import {
   createEngineClient,
   createEngineSession,
+  type EngineClient,
   type EngineSocket,
 } from "../../../packages/engine-client/src/index.ts";
 import { startEngine } from "../../../packages/engine/src/index.ts";
@@ -60,12 +62,12 @@ export async function serveEngine() {
   }
 }
 
-/** Makes a bot for each name on the engine, as its owner, and resolves with their ids in order. */
-export async function engineBots(
+/** Runs `work` as the engine's owner, once let in, and lets go after. */
+async function asOwner<T>(
   url: string,
   credential: string,
-  names: readonly string[],
-): Promise<string[]> {
+  work: (client: EngineClient, session: BridgeSession) => Promise<T>,
+): Promise<T> {
   const client = createEngineClient({
     credential,
     open: (address) => new WebSocket(address) as unknown as EngineSocket,
@@ -91,6 +93,16 @@ export async function engineBots(
       const stop = client.store.subscribe(check);
       check();
     });
+    return await work(client, session);
+  } finally {
+    session.dispose();
+    client.stop();
+  }
+}
+
+/** Makes a bot for each name on the engine, as its owner, and resolves with their ids in order. */
+export function engineBots(url: string, credential: string, names: readonly string[]) {
+  return asOwner(url, credential, async (client, session) => {
     const ids: string[] = [];
     for (const name of names) {
       const { gatewayId, target } = client.state.connection;
@@ -108,8 +120,23 @@ export async function engineBots(
       ids.push(botId);
     }
     return ids;
-  } finally {
-    session.dispose();
-    client.stop();
-  }
+  });
+}
+
+/** The link the computer's Clawtrate shows for a new code, made as the owner makes one. */
+export function engineLink(url: string, credential: string): Promise<string> {
+  const host = new URL(url).host;
+  return asOwner(url, credential, async (client) => {
+    const { code } = (await client.call("device.code.create", { host })) as { code: string };
+    return `clawtrate://pair?host=${host}#code=${code}`;
+  });
+}
+
+/** Removes every device the engine let in, as its owner does on the computer. */
+export function revokeDevices(url: string, credential: string): Promise<number> {
+  return asOwner(url, credential, async (client) => {
+    const devices = (await client.read("devices.list", {})) as { id: string }[];
+    for (const { id } of devices) await client.call("device.revoke", { deviceId: id });
+    return devices.length;
+  });
 }

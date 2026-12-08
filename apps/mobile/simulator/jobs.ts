@@ -198,6 +198,7 @@ export const OWN_START: readonly string[] = [
   "F-061 F-096 F-281 F-282:", // pairs with write at a protected address of its own
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: hidden controls:", // runs on an engine, with no gateway
+  "on the engine: joins by a setup code:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
