@@ -1,4 +1,9 @@
-import { type BridgeCommand, type ClawtrateState, type DesktopPane } from "@clawtrate/core";
+import {
+  noDesktop,
+  type BridgeCommand,
+  type ClawtrateState,
+  type DesktopPane,
+} from "@clawtrate/core";
 import { initialComputerState, type ComputerPane } from "../../../packages/core/src/computer.ts";
 import { initialState } from "../../../packages/core/src/types.ts";
 import { createElement, Fragment, type ComponentProps } from "react";
@@ -271,3 +276,52 @@ it.each(["watching", "back", "background"])(
     });
   },
 );
+
+it("on the engine draws the page with no Computer row and asks for no picture; a gateway still draws it", async () => {
+  for (const engine of [false, true]) {
+    const send = vi.fn(async (_command: BridgeCommand) => {});
+    const state: ClawtrateState = {
+      ...initialState,
+      connection: {
+        ...initialState.connection,
+        ...stamp,
+        gatewayName: "Studio",
+        status: "connected",
+        connectedAt: 1,
+      },
+      discovery: { ...initialState.discovery, tasksRead: { ...stamp, connectedAt: 1 } },
+      computer: {
+        ...initialComputerState,
+        desktop: true,
+        panes: {
+          [viewer]: { key: taskKey, desktop: { ...noDesktop, status: "off" } } as ComputerPane,
+        },
+      },
+    };
+    runtime.value = {
+      ...(engine && { engine: true }),
+      send,
+      client: { store: { get: () => state } },
+      session: { computerViewer: () => viewer },
+      redact: (text: string) => text,
+    };
+    let drawn!: ReactTestRenderer;
+    await act(async () => {
+      drawn = create(
+        createElement(TaskComputer, {
+          state,
+          opened: stamp,
+          taskKey,
+          onExpanded,
+          children: (row, signIn) => createElement("Page", null, row, signIn),
+        }),
+        { createNodeMock: () => ({ measureLayout: () => {} }) },
+      );
+    });
+    renders.push(drawn);
+    expect(drawn.root.findAll((node) => String(node.type) === "Page")).toHaveLength(1);
+    const rows = drawn.root.findAll((node) => node.props.testID === "phone-computer-row");
+    expect(rows.length > 0).toBe(!engine);
+    expect(send.mock.calls.some(([command]) => command.type === "computerShow")).toBe(!engine);
+  }
+});

@@ -28,7 +28,7 @@ export function useComposerSkill(
   opened: GatewayStamp,
   connection: Pick<ConnectionState, "hello" | "status" | "canWrite" | "gatewayId" | "target">,
 ) {
-  const { client, send, drafts, redact } = useRuntime();
+  const { client, send, drafts, redact, engine } = useRuntime();
   const hello =
     connection.status === "connected" && connection.canWrite && sameStamp(opened, connection)
       ? connection.hello
@@ -76,6 +76,8 @@ export function useComposerSkill(
   };
   const available = (row: MenuRow) => {
     if (row.kind !== "your-skill") return true;
+    // An engine has no library skills to attach.
+    if (engine && row.attach) return false;
     const undoing = selection.get()?.phase === "detaching";
     return (
       !(row.attach && undoing) &&

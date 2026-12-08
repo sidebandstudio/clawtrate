@@ -984,3 +984,55 @@ async function checkProfileEffort(available: boolean) {
     client.stop();
   }
 }
+
+it("on the engine the profile has no Usage row, since one bot's usage is counts the engine doesn't keep", async () => {
+  const { client, open } = fixture();
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    const session = createBridgeSession(client);
+    const bot = client.state.bots[0]!;
+    const rows = async (engine: boolean) => {
+      runtime.mockReturnValue({
+        client,
+        send: (command: BridgeCommand) => session.apply(command),
+        redact: String,
+        redactExcerpt: String,
+        ...(engine && { engine: true }),
+      });
+      const element = createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(BotProfile, {
+          bot,
+          state: client.state,
+          stamp,
+          reader: createProfileReader(),
+          visible: true,
+          left: 0,
+          preview: null,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+        }),
+      );
+      await act(async () => {
+        if (view) view.update(element);
+        else view = create(element);
+      });
+      return view!.root
+        .findAll((n) => typeof n.type === "string" && typeof n.props.testID === "string")
+        .map((n) => n.props.testID as string);
+    };
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    const engine = await rows(true);
+    expect(engine).not.toContain("profile-usage");
+    expect(engine).toContain("profile-routines");
+    expect(engine).toContain("profile-files");
+    expect(await rows(false)).toContain("profile-usage");
+  } finally {
+    if (view) await act(async () => view!.unmount());
+    client.stop();
+  }
+});

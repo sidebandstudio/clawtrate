@@ -218,7 +218,7 @@ export function BotProfile({
   onFiles,
 }: Props) {
   const runtime = useRuntime();
-  const { client, send } = runtime;
+  const { client, send, engine } = runtime;
   const { c } = useTheme();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [reveal, setReveal] = useState<BackReveal | null>(null);
@@ -439,7 +439,8 @@ export function BotProfile({
               />
               <View style={{ gap: gap }}>
                 <Row name="Routines" onPress={onRoutines} id="profile-routines" />
-                <Row name="Usage" onPress={onUsage} id="profile-usage" />
+                {/* One bot's usage is its counts, which the engine doesn't keep: no row to an empty page. */}
+                {!engine && <Row name="Usage" onPress={onUsage} id="profile-usage" />}
                 <Row name="Files" onPress={onFiles} id="profile-files" />
               </View>
               <View style={{ gap: gap }}>
