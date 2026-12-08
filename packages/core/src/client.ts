@@ -331,6 +331,7 @@ import {
 import {
   connectHistory,
   failedAttempt,
+  GENERIC_CONNECT_REFUSAL,
   NAMED_CONNECT_CODES,
   PAIRING_ENDED,
   pairingEnded,
@@ -14860,7 +14861,7 @@ export class ClawtrateClient {
       ? code === "AUTH_BOOTSTRAP_TOKEN_INVALID"
         ? "The one-time code didn't work."
         : "The gateway refused the setup connection."
-      : (gatewayWords(error.message, this.secrets()) ?? "The gateway refused this connection.");
+      : (gatewayWords(error.message, this.secrets()) ?? GENERIC_CONNECT_REFUSAL);
     // A setup connection keeps its code only while the gateway waits for its owner's approval.
     if (setup && code !== "PAIRING_REQUIRED") this.dropSetupCredentials();
     // A refused code ends this new pairing, apart from the code being used: a Retry can't reuse
