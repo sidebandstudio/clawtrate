@@ -37,10 +37,7 @@ function statusOf(shell: Shell, agent: BotAgent, held: GatewayAccount | undefine
   return "missing";
 }
 
-function accountOf(
-  subscription: ShellSubscription,
-  status: string | null,
-): GatewayAccount {
+function accountOf(subscription: ShellSubscription, status: string | null): GatewayAccount {
   return {
     id: accountIdOf(subscription),
     provider: subscription.agent,
