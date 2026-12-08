@@ -20,6 +20,7 @@ import {
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
+import type { Sharing } from "./wire/frames.ts";
 import {
   callScope,
   commandScope,
@@ -111,6 +112,14 @@ export interface EngineServer {
   close(): Promise<void>;
   /** The last error a command threw; a client is told only that it failed. */
   readonly lastError: unknown;
+  /** The device calls as the owner makes them, and what the shell says of sharing. */
+  readonly owner: OwnerDevices;
+}
+
+/** What the person at this computer may do without a socket of the server's own. */
+export interface OwnerDevices {
+  call(kind: "device.code.create" | "sharing.off", payload: Payload): Answered;
+  sharing(): Sharing;
 }
 
 interface Connection {
@@ -639,6 +648,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     close: () => (closing ??= shutDown()),
     get lastError() {
       return lastError;
+    },
+    owner: {
+      call: (kind, payload) =>
+        deviceCallTable[kind]!(payload, { deviceId: undefined, host: local }),
+      sharing: () => devices.sharing(),
     },
   };
 }

@@ -9,6 +9,7 @@ import {
   createBotResolver,
 } from "./bots/work.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
+import { startControlSocket, type ControlSocket } from "./control.ts";
 import { openHomeRecord, prepareHome } from "./home.ts";
 import {
   checkImports,
@@ -59,6 +60,11 @@ export interface StartEngineOptions {
    * the person at this computer. Without it, both are refused; nothing a client sends turns them on.
    */
   setUp?: AgentSetUp;
+  /**
+   * Listens on `<home>/control.sock` as well, where the person at this computer may make a code,
+   * read the status and turn sharing off, as the owner. Only `serve` asks for it.
+   */
+  control?: boolean;
 }
 
 export interface Engine {
@@ -110,11 +116,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let tools: ToolEndpoint | undefined;
   let scheduler: CheckInScheduler | undefined;
   let programs: AgentWork | undefined;
+  let control: ControlSocket | undefined;
 
   const shutDown = async (): Promise<void> => {
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
+      const controlClosed = control?.close();
       // Name calls end first and at once: none is waited on, and none touches the record after.
       namer?.close();
       // Looks and sign-ins end with the engine; an install runs on to its end.
@@ -132,6 +140,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve);
       });
       await serverClosed;
+      await controlClosed;
       await sessionsClosed;
       await programsClosed;
       await Promise.race([stopped, giveUp]);
@@ -184,6 +193,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       tools,
       programs,
     });
+    // Only once the home's lock is held: a socket file left in the home is then this engine's.
+    if (options.control === true) {
+      control = await startControlSocket(folder, {
+        port: server.port,
+        engineId: record.engineId,
+        owner: server.owner,
+      });
+    }
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
     checkMainTasks(record, clock.now());
