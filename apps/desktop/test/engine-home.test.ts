@@ -56,7 +56,7 @@ function inProcess() {
 
 describe("the engine's home", () => {
   it("is a person's app's data folder only for a person's own launch", () => {
-    const ordinary = vi.fn(() => "/Users/someone/Library/Application Support/Clawtrate");
+    const ordinary = vi.fn(() => "/var/person/ordinary");
     expect(engineHome("production", null, ordinary)).toBe(join(ordinary(), "engine"));
     ordinary.mockClear();
     for (const kind of ["refused", "windows", "sandbox"] as const) {
