@@ -1,0 +1,113 @@
+// Each bot's account binding on the engine: the account of its subscription and its model, as Settings
+// reads them, against a real engine in this process.
+import { realpathSync } from "node:fs";
+import type { BotBinding, ClawtrateState } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { accountIdOf, DEFAULT_MODEL } from "../src/index.ts";
+import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+const bindingOf = (state: ClawtrateState, botId: string) =>
+  state.accounts.bindings.find((each) => each.botId === botId);
+
+/** Resolves with the bot's binding once `done` holds of it. */
+const bindingWhen = (me: Peer, botId: string, done: (binding: BotBinding) => boolean) =>
+  until(me.client, (state) => {
+    const binding = bindingOf(state, botId);
+    return binding !== undefined && done(binding) && binding;
+  });
+
+/** A subscription on `codex` added to the engine, as its account id. */
+async function workAccount(me: Peer): Promise<string> {
+  const { made } = await me.client.command("subscription.add", {
+    agent: "codex",
+    name: "Work",
+    home: realpathSync(tempDir("engine-client-codex-")),
+  });
+  const id = accountIdOf({ agent: "codex", id: made[0]! });
+  await until(me.client, (state) => state.accounts.accounts.some((each) => each.id === id));
+  return id;
+}
+
+describe("bots' account bindings on the engine", () => {
+  it("binds a new bot to its agent's default account with the default model", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const binding = await bindingWhen(me, botId, () => true);
+    expect(binding).toMatchObject({
+      botId,
+      provider: "codex",
+      account: "codex:codex",
+      model: DEFAULT_MODEL,
+      mode: "account",
+      accountMissing: false,
+      effort: null,
+      order: null,
+    });
+  });
+
+  it("binds a bot made on an added subscription to that account", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    const { botId } = await me.apply({
+      type: "createBot",
+      name: "Ada",
+      avatar: null,
+      account: work,
+      provider: "codex",
+      model: DEFAULT_MODEL,
+      effort: null,
+      job: "Helps with the garden.",
+      stamp: stamp(me.client),
+    });
+    const binding = await bindingWhen(me, botId, () => true);
+    expect(binding).toMatchObject({ account: work, model: DEFAULT_MODEL, accountMissing: false });
+  });
+
+  it("moves the binding to the account Change account chose once the shell has it", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    const botId = await bot(me);
+    await bindingWhen(me, botId, (binding) => binding.account === "codex:codex");
+    await me.apply({
+      type: "changeBotAccount",
+      botId,
+      account: work,
+      provider: "codex",
+      model: DEFAULT_MODEL,
+      effort: null,
+      stamp: stamp(me.client),
+    });
+    const moved = await bindingWhen(me, botId, (binding) => binding.account === work);
+    expect(moved).toMatchObject({ provider: "codex", model: DEFAULT_MODEL, mode: "account" });
+  });
+
+  it("gives the binding the model set for the bot", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await me.apply({
+      type: "setBotModel",
+      botId,
+      model: "gpt-5.5",
+      effort: "high",
+      stamp: stamp(me.client),
+    });
+    const binding = await bindingWhen(me, botId, (each) => each.model === "gpt-5.5");
+    expect(binding).toMatchObject({ account: "codex:codex", effort: "high" });
+  });
+
+  it("keeps the bindings the same object through a shell that changes no bot", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await bindingWhen(me, botId, () => true);
+    const held = me.client.state.accounts.bindings;
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Garden" });
+    await until(me.client, (state) => state.tasksByBot[botId]?.some((task) => task.key === key));
+    expect(me.client.state.accounts.bindings).toBe(held);
+  });
+});
