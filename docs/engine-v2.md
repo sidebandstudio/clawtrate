@@ -8,7 +8,7 @@ The engine is a local program. It keeps a record of bots, tasks, messages and tu
 
 What it never does:
 
-- It holds no sign-in. An agent program runs on the person's own settings and sign-in: the Codex adapter never sets Codex's home, and the Claude adapter adds no `CLAUDE_CONFIG_DIR`.
+- It holds no sign-in and reads none. An agent program runs on the person's own settings and sign-in. The engine only starts it, and never opens anything inside an agent program's home.
 - It calls no model itself. Even a task's name is asked of the bot's own agent program.
 - It never takes the owner's secret from an argument, an environment variable or a file, only from a pipe (see [Run the engine](#run-the-engine)).
 - It listens on `127.0.0.1` unless told otherwise.
