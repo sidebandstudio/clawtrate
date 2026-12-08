@@ -95,8 +95,8 @@ export interface EngineServerOptions {
 }
 
 type Answered = { value: unknown } | { refused: string };
-/** A call answered once its work ends. */
-export type DirectCall = (payload: Payload) => Promise<Answered>;
+/** A call answered once its work ends; `signal` aborts when its socket closes first. */
+export type DirectCall = (payload: Payload, signal: AbortSignal) => Promise<Answered>;
 
 export interface EngineServer {
   port: number;
@@ -119,6 +119,8 @@ interface Connection {
   live: Map<string, () => void>;
   /** The size of the last frame sent while nothing was waiting: it may still be going out. */
   inFlight: number;
+  /** Aborts when the socket closes: a call still running for it is ended. */
+  gone: AbortController;
 }
 
 const STATUS_TEXT: Record<number, string> = {
@@ -252,6 +254,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const direct = (
     scopes: readonly Scope[],
     frame: ClientFrame & { t: "read" | "call" },
+    gone: AbortSignal,
   ): ServerFrame | Promise<ServerFrame> => {
     const { id, kind, payload } = frame;
     const [needs, table] =
@@ -270,7 +273,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ? { t: "answer", id, ok: false, reason: answered.refused }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
-      const answered = answer(payload);
+      const answered = (answer as DirectCall)(payload, gone);
       return answered instanceof Promise ? answered.then(framed, failed) : framed(answered);
     } catch (error) {
       return failed(error);
@@ -351,7 +354,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
           send(connection, { t: "answer", id: frame.id, ok: false, reason: "too large" });
         };
-        const answer = direct(scopes, frame);
+        const answer = direct(scopes, frame, connection.gone.signal);
         if (answer instanceof Promise) return void answer.then(reply);
         return reply(answer);
       }
@@ -377,6 +380,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       tasks: new Map(),
       live: new Map(),
       inFlight: 0,
+      gone: new AbortController(),
     };
     connections.add(connection);
     const cancelDeadline = clock.after(HELLO_DEADLINE_MS, () => {
@@ -392,6 +396,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     });
     socket.on("close", () => {
       cancelDeadline();
+      connection.gone.abort();
       for (const taskId of [...connection.live.keys()]) unfollowTask(connection, taskId);
       connections.delete(connection);
     });

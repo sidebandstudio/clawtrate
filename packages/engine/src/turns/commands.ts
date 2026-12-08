@@ -53,8 +53,10 @@ export function sendToTask(
   const startsTurn = events[0]?.payload.turnId;
   const sent = { messageId, role: "person", text: body, ordinal, startsTurn, ...from };
   const named = from.checkInId === undefined ? titleEvents(state.task(taskId), body) : [];
-  // Its bot's agent is asked for a better name, in a lane of its own so the turn never waits.
-  const naming = named.length === 0 ? [] : [{ kind: "task.name", payload: { taskId } }];
+  // Its bot's agent is asked for a better name, in a lane of its own so the turn never waits. A
+  // call cut short by a restart is not asked again.
+  const naming =
+    named.length === 0 ? [] : [{ kind: "task.name", payload: { taskId }, diesWithAgent: true }];
   return {
     events: [{ kind: "message.sent", taskId, payload: sent }, ...named],
     effects: [...effects, ...naming],

@@ -1,7 +1,7 @@
 // A task's name from its bot's agent, through the engine, with a scripted agent that names.
 import { randomUUID } from "node:crypto";
 import { ScriptedAgent, type NameTaskInput } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   createNamer,
   createTurnRunner,
@@ -18,9 +18,12 @@ const ENV = { PATH: "/usr/bin" };
 
 type NameTask = (input: NameTaskInput) => Promise<string>;
 
-/** A record with a turn runner, a namer and their worker; each turn says "Sure, on it." */
-function engine(nameTask?: NameTask) {
-  const record = testRecord(recordPath(), { newId: randomUUID });
+/**
+ * A record with a turn runner, a namer and their worker; each turn says "Sure, on it." With
+ * `later`, the worker waits for `startWorker`.
+ */
+function engine(nameTask?: NameTask, options: { path?: string; later?: boolean } = {}) {
+  const record = testRecord(options.path ?? recordPath(), { newId: randomUUID });
   const clock = manualClock();
   clock.advance(10_000);
   const turns = Array.from({ length: 5 }, () => [
@@ -32,13 +35,15 @@ function engine(nameTask?: NameTask) {
   const runner = createTurnRunner({ record, agents, resolveBot, live: new Live(), clock });
   const namer = createNamer({ record, agents, resolveBot, env: ENV, now: clock.now });
   const handlers = { ...runner.handlers, ...namer.handlers };
-  const worker = record.startWorker({ handlers, now: clock.now });
+  const startWorker = () => record.startWorker({ handlers, now: clock.now });
+  const worker = options.later === true ? undefined : startWorker();
   onTestFinished(async () => {
     namer.close();
     await runner.close();
   });
-  const again = (taskId: string) => namer.callers["task.name.again"]!({ taskId });
-  return { record, clock, worker, again, namer };
+  const again = (taskId: string, signal?: AbortSignal) =>
+    namer.callers["task.name.again"]!({ taskId }, signal);
+  return { record, clock, worker: worker!, startWorker, again, namer };
 }
 
 let commands = 0;
@@ -81,6 +86,15 @@ function heldName() {
       setTimeout(() => check(resolve), 1);
     });
   return { nameTask, asked, called, answer: (name: string) => answer(name), fail: () => fail() };
+}
+
+/** Name calls that each wait until the test answers that one. */
+function heldNames() {
+  const asked: { input: NameTaskInput; answer(name: string): void }[] = [];
+  const nameTask: NameTask = (input) =>
+    new Promise((resolve) => asked.push({ input, answer: resolve }));
+  const called = (count: number) => expect.poll(() => asked.length).toBe(count);
+  return { nameTask, asked, called };
 }
 
 /** A task with no name yet, so its first message names it. */
@@ -152,7 +166,7 @@ describe("a task named by its bot's agent", () => {
     send(record, taskId, "plan the release");
     expect((await ended).payload.status).toBe("finished");
     // The turn ran and ended with the clock where it was, the name call still waiting on it.
-    expect(asked).toBe(true);
+    await expect.poll(() => asked).toBe(true);
     expect(clock.now()).toBe(startedAt);
     expect(titleOf(record, taskId).source).toBe("first-message");
     clock.advance(60_000);
@@ -169,7 +183,163 @@ describe("a task named by its bot's agent", () => {
   });
 });
 
+describe("a name call is ended", () => {
+  it("when its task is deleted, and commits nothing", async () => {
+    const name = heldNames();
+    const { record, worker } = engine(name.nameTask);
+    const taskId = newTask(record);
+    send(record, taskId, "plan the release");
+    await name.called(1);
+    const { signal } = name.asked[0]!.input;
+    expect(signal?.aborted).toBe(false);
+    command(record, "task.delete", { taskId });
+    expect(signal?.aborted).toBe(true);
+    // The effect ends without waiting for an answer that never comes.
+    await worker.drain();
+  });
+
+  it("when its bot is purged", async () => {
+    const name = heldNames();
+    const { record, worker } = engine(name.nameTask);
+    const taskId = newTask(record);
+    send(record, taskId, "plan the release");
+    await name.called(1);
+    record.commit({
+      id: "purge-1",
+      kind: "bot.settle",
+      payload: { botId: "bot-1", work: "purge", ok: true },
+      at: 6000,
+    });
+    expect(name.asked[0]?.input.signal?.aborted).toBe(true);
+    await worker.drain();
+  });
+
+  it("when the engine closes: at once, and nothing touches the record after", async () => {
+    const name = heldNames();
+    const { record, worker, namer, again } = engine(name.nameTask);
+    const taskId = newTask(record);
+    send(record, taskId, "plan the release");
+    await name.called(1);
+    // A press waits behind the automatic call.
+    const pressed = again(taskId);
+    namer.close();
+    expect(name.asked[0]?.input.signal?.aborted).toBe(true);
+    await expect(pressed).resolves.toEqual({ value: { status: "failed", reason: "notSaved" } });
+    await worker.drain();
+    expect(name.asked).toHaveLength(1);
+    const commit = vi.spyOn(record, "commit");
+    const view = vi.spyOn(record, "view");
+    name.asked[0]?.answer("Release plan");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(commit).not.toHaveBeenCalled();
+    expect(view).not.toHaveBeenCalled();
+  });
+
+  it("when the socket that pressed it closes, and commits nothing", async () => {
+    const name = heldNames();
+    const { record, worker, namer } = engine(name.nameTask);
+    const taskId = newTask(record);
+    send(record, taskId, "plan the release");
+    await name.called(1);
+    name.asked[0]?.answer("Release plan");
+    await worker.drain();
+    const server = await serve(record, { callers: namer.callers });
+    const peer = await owner(server.port);
+    peer.send({ t: "call", id: "c1", kind: "task.name.again", payload: { taskId } });
+    await name.called(2);
+    peer.socket.close();
+    await expect.poll(() => name.asked[1]?.input.signal?.aborted).toBe(true);
+    name.asked[1]?.answer("Release checklist");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(titleOf(record, taskId)).toEqual({ title: "Release plan", source: "agent" });
+  });
+
+  it("by a restart, and is not asked again", async () => {
+    const path = recordPath();
+    const first = heldNames();
+    const before = engine(first.nameTask, { path });
+    const taskId = newTask(before.record);
+    send(before.record, taskId, "plan the release");
+    await first.called(1);
+    // The process ends here, its call unanswered; the next one opens the same record.
+    const next = heldNames();
+    const after = engine(next.nameTask, { path });
+    await after.worker.drain();
+    expect(next.asked).toHaveLength(0);
+    expect(titleOf(after.record, taskId)).toEqual({
+      title: "plan the release",
+      source: "first-message",
+    });
+  });
+});
+
+describe("the automatic name call", () => {
+  it("asks nothing once the person has typed a name", async () => {
+    const name = heldNames();
+    const { record, startWorker } = engine(name.nameTask, { later: true });
+    const taskId = newTask(record);
+    send(record, taskId, "plan the release");
+    command(record, "task.rename", { taskId, title: "Mine" });
+    await startWorker().drain();
+    expect(name.asked).toHaveLength(0);
+    expect(titleOf(record, taskId)).toEqual({ title: "Mine", source: "person" });
+  });
+
+  it("does not overwrite a name asked for again before it ran", async () => {
+    const asked: NameTaskInput[] = [];
+    const { record, startWorker, again } = engine(
+      async (input) => (asked.push(input), asked.length === 1 ? "Release checklist" : "Plan it"),
+      { later: true },
+    );
+    const taskId = newTask(record);
+    send(record, taskId, "plan the release");
+    await expect(again(taskId)).resolves.toEqual({
+      value: { status: "renamed", name: "Release checklist" },
+    });
+    await startWorker().drain();
+    expect(asked).toHaveLength(1);
+    expect(titleOf(record, taskId)).toEqual({ title: "Release checklist", source: "agent" });
+  });
+
+  it("keeps a name typed while it runs, even with it asked for again meanwhile", async () => {
+    const name = heldNames();
+    const { record, worker, again } = engine(name.nameTask);
+    const taskId = newTask(record);
+    send(record, taskId, "plan the release");
+    await name.called(1);
+    // Pressed while the automatic call runs, then a name typed while the press waits its turn.
+    const pressed = again(taskId);
+    command(record, "task.rename", { taskId, title: "Mine" });
+    name.asked[0]?.answer("Release plan");
+    await name.called(2);
+    name.asked[1]?.answer("Release checklist");
+    await expect(pressed).resolves.toEqual({ value: { status: "failed", reason: "renamed" } });
+    await worker.drain();
+    expect(titleOf(record, taskId)).toEqual({ title: "Mine", source: "person" });
+  });
+});
+
 describe("task.name.again", () => {
+  it("of two presses with a name typed between, the later one wins over it", async () => {
+    const name = heldNames();
+    const { record, worker, again } = engine(name.nameTask);
+    const taskId = newTask(record);
+    send(record, taskId, "plan the release");
+    await name.called(1);
+    name.asked[0]?.answer("Release plan");
+    await worker.drain();
+    const first = again(taskId);
+    command(record, "task.rename", { taskId, title: "Mine" });
+    const second = again(taskId);
+    await name.called(2);
+    name.asked[1]?.answer("Release checklist");
+    await expect(first).resolves.toEqual({ value: { status: "failed", reason: "renamed" } });
+    await name.called(3);
+    name.asked[2]?.answer("Release steps");
+    await expect(second).resolves.toEqual({ value: { status: "renamed", name: "Release steps" } });
+    expect(titleOf(record, taskId)).toEqual({ title: "Release steps", source: "agent" });
+  });
+
   it("renames from the first message and the first reply, over a name typed before", async () => {
     const asked: NameTaskInput[] = [];
     const { record, worker, again } = engine(async (input) => {

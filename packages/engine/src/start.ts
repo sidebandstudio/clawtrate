@@ -99,6 +99,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   const shutDown = async (): Promise<void> => {
     try {
+      // Name calls end first and at once: none is waited on, and none touches the record after.
+      namer?.close();
       // All begin at once, so nothing new starts once the close has begun.
       const serverClosed = server?.close();
       // Every token ends with the engine.
@@ -116,7 +118,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await Promise.race([stopped, giveUp]);
       cancel();
     } finally {
-      namer?.close();
       record?.close();
     }
   };

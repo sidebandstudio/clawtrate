@@ -309,6 +309,30 @@ describe("starting the engine", () => {
     await next.close();
   });
 
+  it("ends a name call at once when it closes, without waiting on it", async () => {
+    const home = newHome();
+    const { agents } = scripted([[]]);
+    const asked: AbortSignal[] = [];
+    const adapter = agents.get("codex")!;
+    const naming: AgentAdapter = {
+      kind: adapter.kind,
+      capabilities: () => adapter.capabilities(),
+      openSession: (input) => adapter.openSession(input),
+      // Never answers, and does not listen to its signal either.
+      nameTask: (input) => (asked.push(input.signal!), new Promise(() => {})),
+    };
+    const { engine } = await start(home, new Map([["codex", naming]]));
+    const peer = await owner(engine.port);
+    const { botId } = await botAndTask(peer);
+    // A task with no name yet, so its first message asks for one.
+    const task = await command(peer, "task.create", { botId });
+    await sent(peer, (task.made as string[])[0] as string, "plan the release");
+    await expect.poll(() => asked.length).toBe(1);
+    // The clock is never moved: the close does not wait for anything to give up.
+    await engine.close();
+    expect(asked[0]?.aborted).toBe(true);
+  });
+
   it("gives up on a session that never opens once its wait is over, and the next start stops its turn with its line", async () => {
     const home = newHome();
     const opening = reached(() => new Promise(() => {}));
