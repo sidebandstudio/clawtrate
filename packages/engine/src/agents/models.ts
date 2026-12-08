@@ -82,3 +82,64 @@ export const shownModels = (models: readonly KeptModel[]): ShellModel[] =>
  */
 export const entryFor = (models: readonly KeptModel[] | null, model: string | undefined) =>
   models?.find((each) => (model === undefined ? each.isDefault : each.id === model));
+
+/** How long a list that was read is kept before a look reads it again. */
+export const MODELS_KEEP_MS = 24 * 60 * 60_000;
+/** How long a read that gave no list, or failed, counts as kept: so it is not tried at each look. */
+export const MODELS_EMPTY_KEEP_MS = 60 * 60_000;
+
+/** What a look found of the program, as the record keeps it with the list it read. */
+export interface ReadFacts {
+  version: string | null;
+  signedIn: boolean;
+  plan: string | null;
+}
+
+/** What is kept of the last read: the list, what the program was then, and when. */
+export interface KeptRead {
+  listed: boolean;
+  seen: ReadFacts | null;
+  readAt: number | null;
+}
+
+/** Why a look reads the models again, each a reason of the rule. */
+export type ReadReason = "nothing-kept" | "program-changed" | "asked-again" | "kept-too-long";
+
+/**
+ * Whether a look reads the models: only when the list could have changed. Nothing is kept yet; the
+ * program's version or sign-in differs from what was kept with the list; a person asked to look
+ * again; or the list is older than `MODELS_KEEP_MS` (`MODELS_EMPTY_KEEP_MS` for none). Undefined:
+ * the kept list stands.
+ */
+export function whyReadModels(
+  kept: KeptRead | undefined,
+  seen: ReadFacts,
+  options: { readonly now: number; readonly askedAgain: boolean },
+): ReadReason | undefined {
+  if (kept === undefined || kept.readAt === null) return "nothing-kept";
+  const was = kept.seen;
+  if (
+    was === null ||
+    was.version !== seen.version ||
+    was.signedIn !== seen.signedIn ||
+    was.plan !== seen.plan
+  ) {
+    return "program-changed";
+  }
+  if (options.askedAgain) return "asked-again";
+  const keep = kept.listed ? MODELS_KEEP_MS : MODELS_EMPTY_KEEP_MS;
+  return options.now - kept.readAt >= keep ? "kept-too-long" : undefined;
+}
+
+/** What a look saw, cleaned as every text from a program is. */
+export const seenOf = (given: {
+  readonly version?: string;
+  readonly signedIn: boolean;
+  readonly plan?: string;
+}): ReadFacts => {
+  const text = (value: string | undefined) => {
+    const cleaned = typeof value === "string" ? cleanText(value) : "";
+    return cleaned === "" ? null : cleaned;
+  };
+  return { version: text(given.version), signedIn: given.signedIn, plan: text(given.plan) };
+};

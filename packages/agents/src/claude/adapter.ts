@@ -81,7 +81,8 @@ export class ClaudeAdapter implements AgentAdapter {
 
   /**
    * `claude --version` and `claude auth status --json` of the `claude` a session would start, then,
-   * once signed in, its models, from a query opened only to ask for them.
+   * once signed in and when `readModels` says so, its models, from a query opened only to ask for
+   * them: a program the look would not otherwise start.
    */
   async look(input: LookInput): Promise<AgentLook> {
     const executable = await findClaude(input.env, this.#options.claudePath).catch(() => undefined);
@@ -93,8 +94,16 @@ export class ClaudeAdapter implements AgentAdapter {
       const { code, stdout } = await runProgram(start, call, "Claude Code", input.signal);
       return { exitCode: code ?? -1, stdout };
     });
+    const seen = {
+      ...(status.version === undefined ? {} : { version: status.version }),
+      signedIn: status.signedIn,
+      ...(status.plan === undefined ? {} : { plan: status.plan }),
+    };
+    const wanted = input.readModels?.(seen) ?? true;
     const models =
-      status.signedIn && !input.signal.aborted ? await this.#models(input, executable) : undefined;
+      wanted && status.signedIn && !input.signal.aborted
+        ? await this.#models(input, executable)
+        : undefined;
     return {
       found: true,
       signedIn: status.signedIn,

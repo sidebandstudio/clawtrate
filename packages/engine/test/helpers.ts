@@ -9,6 +9,7 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
  * turns' table keeps the failure kind it allows: nothing before it wrote one.
  */
 export const BEFORE_MODELS = `
+  ALTER TABLE subscription_state DROP COLUMN models_seen_json;
   ALTER TABLE bots DROP COLUMN fast;
   ALTER TABLE tasks DROP COLUMN model;
   ALTER TABLE tasks DROP COLUMN effort;

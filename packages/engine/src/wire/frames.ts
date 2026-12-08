@@ -311,7 +311,7 @@ export interface ShellAgent {
    */
   models: ShellModel[];
   modelsListed: boolean;
-  /** When that list was first seen; null before any look has written one. */
+  /** When that list was read; null before any look has read one. */
   modelsAt: number | null;
   /** When the last look at it ended; null before the first. */
   lookedAt: number | null;

@@ -278,7 +278,7 @@ describe("a record from before models", () => {
       )
       .run(taskId);
     expect(after.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-      value: "15",
+      value: "16",
     });
   });
 });

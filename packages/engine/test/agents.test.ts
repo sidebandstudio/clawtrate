@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
 import {
   ClaudeAdapter,
@@ -47,6 +48,8 @@ import {
 import { runEngine } from "../src/bin.ts";
 import {
   FOLLOW_LOOK_MS,
+  MODELS_EMPTY_KEEP_MS,
+  MODELS_KEEP_MS,
   INSTALL_HOLD_MS,
   INSTALL_LIMIT_MS,
   LOOK_AGAIN_MS,
@@ -89,6 +92,9 @@ function claudeChecks() {
     gate: undefined as Promise<void> | undefined,
     models: undefined as unknown[] | "never" | undefined,
     queries: 0,
+    /** What `--version` prints first, and the plan `auth status` names. */
+    version: "2.1.326",
+    plan: "max",
     /** The look's waits for the models, each released by the test. */
     waits: [] as (() => void)[],
   };
@@ -112,7 +118,8 @@ function claudeChecks() {
   const start: StartProgram = (call) => {
     state.calls.push(call);
     if (call.args[0] === "--version") {
-      return { ended: Promise.resolve({ code: 0, stdout: "2.1.326 (Claude Code)\n" }), stop() {} };
+      const stdout = `${state.version} (Claude Code)\n`;
+      return { ended: Promise.resolve({ code: 0, stdout }), stop() {} };
     }
     if (state.signed === "slow") return { ended: new Promise(() => {}), stop() {} };
     const gate = state.gate ?? Promise.resolve();
@@ -120,7 +127,7 @@ function claudeChecks() {
     const stdout = JSON.stringify({
       loggedIn,
       authMethod: "claude.ai",
-      subscriptionType: "max",
+      subscriptionType: state.plan,
       email: PRINTED,
     });
     return { ended: gate.then(() => ({ code: loggedIn ? 0 : 1, stdout })), stop() {} };
@@ -286,7 +293,8 @@ function setUpWork(
 ) {
   const folder = tempDir("agents-path-");
   const cwd = tempDir("engine-home-");
-  const record = testRecord(recordPath(), { deciders: subscriptionDeciders({ engineHome: cwd }) });
+  const path = recordPath();
+  const record = testRecord(path, { deciders: subscriptionDeciders({ engineHome: cwd }) });
   const claude = claudeChecks();
   const codex = codexChecks();
   const stand = setUpStand();
@@ -335,7 +343,7 @@ function setUpWork(
   };
   return {
     ...{ work, folder, cwd, env, home, claude, codex, stand, fetcher, clock, call, entry },
-    ...{ addSubscription, lockFile, records, attempts, record },
+    ...{ addSubscription, lockFile, records, attempts, record, path },
   };
 }
 
@@ -354,7 +362,7 @@ describe("the models a look finds", () => {
   });
 
   it("shows each agent's list in its row, keeps it for a later start, and a new look replaces it", async () => {
-    const { work, record, folder, claude, codex, cwd, env, clock, entry } = setUpWork();
+    const { work, record, folder, claude, codex, cwd, env, clock, entry, call } = setUpWork();
     placeProgram(folder, "claude");
     placeProgram(folder, "codex");
     claude.state.signed = "yes";
@@ -426,10 +434,12 @@ describe("the models a look finds", () => {
     expect(row).toMatchObject({ agent: "claude", state: "looking", modelsListed: true });
     expect(row?.models.map((each) => each.id)).toEqual(["opus"]);
 
-    // A list that does not come in time is none: the row keeps what the look found.
+    // A list that does not come in time is none: the row keeps what the look found. A person's
+    // look reads the models again.
     claude.state.models = "never";
     claude.state.waits.length = 0;
-    const looking = work.lookAll();
+    clock.advance(LOOK_AGAIN_MS);
+    const looking = call("agents.look");
     await until(() => expect(claude.state.waits).toHaveLength(1));
     for (const wake of claude.state.waits.splice(0)) wake();
     await looking;
@@ -438,9 +448,98 @@ describe("the models a look finds", () => {
     // A look whose program gives no list, and one not signed in, each replace it with none.
     claude.state.models = undefined;
     codex.state.signed = "no";
-    await work.lookAll();
+    clock.advance(LOOK_AGAIN_MS);
+    await call("agents.look");
     expect(entry("claude")).toMatchObject({ models: [], modelsListed: false });
     expect(entry("codex")).toMatchObject({ models: [], modelsListed: false });
+  });
+});
+
+describe("when a look reads the models again", () => {
+  const OPUS = [{ value: "opus", displayName: "Opus", description: "" }];
+
+  /** Claude Code signed in with a list read by a first look at time 0, and Codex not there. */
+  async function read() {
+    const set = setUpWork();
+    placeProgram(set.folder, "claude");
+    set.claude.state.signed = "yes";
+    set.claude.state.models = OPUS;
+    await set.work.lookAll();
+    expect(set.claude.state.queries).toBe(1);
+    return set;
+  }
+
+  it("keeps the list for a look inside a day with the same version and sign-in", async () => {
+    const { work, claude, clock, entry } = await read();
+    claude.state.models = [{ value: "sonnet", displayName: "Sonnet", description: "" }];
+    clock.advance(FOLLOW_LOOK_MS);
+    work.followed();
+    await until(() => expect(entry("claude").lookedAt).toBe(FOLLOW_LOOK_MS));
+    expect(claude.state.queries).toBe(1);
+    expect(entry("claude")).toMatchObject({ state: "ready", modelsListed: true, modelsAt: 0 });
+    expect(entry("claude").models.map((each) => each.id)).toEqual(["opus"]);
+  });
+
+  it("reads again when the version or the sign-in changed", async () => {
+    const { work, claude, clock } = await read();
+    claude.state.version = "2.1.400";
+    clock.advance(1_000);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(2);
+    claude.state.plan = "pro";
+    clock.advance(1_000);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(3);
+    clock.advance(1_000);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(3);
+  });
+
+  it("reads again when a person asks, or the list is older than a day", async () => {
+    const { work, claude, clock, call, entry } = await read();
+    clock.advance(LOOK_AGAIN_MS);
+    await call("agents.look");
+    expect(claude.state.queries).toBe(2);
+    expect(entry("claude").modelsAt).toBe(LOOK_AGAIN_MS);
+    clock.advance(MODELS_KEEP_MS - 1);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(2);
+    clock.advance(1);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(3);
+  });
+
+  it("does not retry a read that gave nothing at the next follow's look, but does when asked", async () => {
+    const set = setUpWork();
+    placeProgram(set.folder, "claude");
+    set.claude.state.signed = "yes";
+    await set.work.lookAll();
+    expect(set.claude.state.queries).toBe(1);
+    expect(set.entry("claude")).toMatchObject({ modelsListed: false, modelsAt: 0 });
+    set.clock.advance(FOLLOW_LOOK_MS);
+    set.work.followed();
+    await until(() => expect(set.entry("claude").lookedAt).toBe(FOLLOW_LOOK_MS));
+    expect(set.claude.state.queries).toBe(1);
+    set.clock.advance(LOOK_AGAIN_MS);
+    await set.call("agents.look");
+    expect(set.claude.state.queries).toBe(2);
+    // Past the shorter time kept for none, a look reads again by itself.
+    set.clock.advance(MODELS_EMPTY_KEEP_MS);
+    await set.work.lookAll();
+    expect(set.claude.state.queries).toBe(3);
+  });
+
+  it("reads once a list this engine kept before it kept the version, then keeps it", async () => {
+    const { work, claude, clock, path } = await read();
+    const db = new DatabaseSync(path);
+    db.exec("UPDATE subscription_state SET models_seen_json = NULL");
+    db.close();
+    clock.advance(1_000);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(2);
+    clock.advance(1_000);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(2);
   });
 });
 

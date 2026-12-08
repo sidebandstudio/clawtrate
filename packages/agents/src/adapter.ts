@@ -90,6 +90,20 @@ export interface LookInput {
   readonly cwd: string;
   /** Ends the look's checks; the look then answers not signed in. */
   readonly signal: AbortSignal;
+  /**
+   * Asked once the version and the sign-in are known, by an adapter whose models need a program
+   * the look would not otherwise start: whether to read them now. Not given: they are read.
+   */
+  readonly readModels?: (seen: ProgramSeen) => boolean;
+}
+
+/** What a look found of the program before reading its models. */
+export interface ProgramSeen {
+  /** What the program says its version is, as it printed it. */
+  readonly version?: string;
+  readonly signedIn: boolean;
+  /** The plan's short name, as the look shows it. */
+  readonly plan?: string;
 }
 
 export type AgentLook =

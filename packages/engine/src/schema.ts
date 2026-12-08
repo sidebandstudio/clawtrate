@@ -432,6 +432,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX turns_by_task ON turns (task_id, status);
     `,
   },
+  {
+    version: 16,
+    // What the program was when its models were last read (its version and sign-in), so a look
+    // reads them again only when the list could have changed.
+    sql: "ALTER TABLE subscription_state ADD COLUMN models_seen_json TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

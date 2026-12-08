@@ -93,7 +93,8 @@ export class CodexAdapter implements AgentAdapter {
 
   /**
    * The account and the models of the `codex` a session would start, read over one short-lived
-   * `codex app-server`.
+   * `codex app-server`. The models ride on the program the look starts anyway, so they are read
+   * at every look and `readModels` is not asked.
    */
   async look(input: LookInput): Promise<AgentLook> {
     const codex = await findCodex(input.env, this.#options.codexPath);
