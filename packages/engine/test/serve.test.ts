@@ -37,6 +37,7 @@ import {
   runServe,
   runSharingOff,
   runStatus,
+  runTunnelOff,
   SERVE_FILE,
   tunnelHost,
 } from "../src/serve.ts";
@@ -771,6 +772,98 @@ describe("the tunnel through the control socket", () => {
     });
     expect(await ask("tunnel-off")).toMatchObject({ ok: false });
     expect((await ask("status")).tunnel).toBeNull();
+  });
+});
+
+describe("pair --tailscale and tunnel off", () => {
+  const tunnelOff = async (personHome: string, home: string) => {
+    const out = output();
+    await runTunnelOff({
+      argv: ["--home", home],
+      personHome,
+      platform: process.platform,
+      stdout: out.stream,
+    });
+    return out.text;
+  };
+
+  it("turns the engine's tunnel on, makes a code that carries its host, and off again", async () => {
+    const { personHome, home } = homes();
+    const stand = tunnelStand();
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+    );
+    const text = await pairIn(personHome, ["--home", home, "--tailscale"]);
+    expect(text).toContain(`Address: ${HOST}\n`);
+    expect(text).toContain(`Link: ${pairLink(HOST, codeOf(text))}\n`);
+    const peer = await connect(serving.engine.port, { host: HOST });
+    peer.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      pair: { code: codeOf(text), name: "Phone" },
+    });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
+
+    expect(await tunnelOff(personHome, home)).toBe("The engine's entry on Tailscale is removed.\n");
+    expect(await tunnelOff(personHome, home)).toBe("No entry on Tailscale serves this engine.\n");
+  });
+
+  it("makes no code when the tunnel is not available, and says what to run by hand", async () => {
+    const { personHome, home } = homes();
+    const stand = tunnelStand({ found: false });
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+    );
+    const out = output();
+    await expect(
+      runPair({
+        argv: ["--home", home, "--tailscale"],
+        personHome,
+        platform: process.platform,
+        stdout: out.stream,
+        tunnelStatus: noTunnel,
+      }),
+    ).rejects.toThrow(
+      new Error(
+        `Tailscale is not on this computer. To serve the engine by hand: tailscale serve --bg --https=443 http://127.0.0.1:${serving.engine.port}`,
+      ),
+    );
+    expect(out.text).toBe("");
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      sharing: false,
+    });
+    await expect(
+      pairIn(personHome, ["--home", home, "--tailscale", "--host", HOST]),
+    ).rejects.toThrow("--tailscale and --host can't be given together.");
+  });
+
+  it("leaves an entry it did not add, and names a leftover, each with its command", async () => {
+    const { personHome, home } = homes();
+    const stand = tunnelStand();
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+    );
+    stand.byHand(8443, `http://127.0.0.1:${serving.engine.port}`);
+    expect(await tunnelOff(personHome, home)).toBe(
+      "The entry serving this engine on Tailscale was not added by it; to remove it by hand: tailscale serve --https=8443 --set-path=/ off\n",
+    );
+    // An entry the engine added for a port it no longer listens on, still served.
+    stand.byHand(10000, "http://127.0.0.1:1");
+    writeFileSync(
+      join(home, "tunnel.json"),
+      JSON.stringify({
+        added: [{ httpsPort: 10000, target: "http://127.0.0.1:1", confirmed: true, writtenAt: 0 }],
+      }),
+    );
+    expect(await tunnelOff(personHome, home)).toContain(
+      "\nAn entry the engine added for an earlier port is still there; to remove it by hand: tailscale serve --https=10000 --set-path=/ off\n",
+    );
   });
 });
 

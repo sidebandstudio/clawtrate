@@ -226,13 +226,35 @@ export interface RunPairOptions extends ControlCommandOptions {
   tunnelStatus: TunnelStatus;
 }
 
-const parseControlArgs = (argv: readonly string[], withHost: boolean) =>
+const parseControlArgs = (argv: readonly string[], forPair: boolean) =>
   parseArgs({
     args: [...argv],
-    options: { home: { type: "string" }, ...(withHost && { host: { type: "string" } }) },
+    options: {
+      home: { type: "string" },
+      ...(forPair && { host: { type: "string" }, tailscale: { type: "boolean" } }),
+    },
     strict: true,
     allowPositionals: false,
-  }).values as { home?: string; host?: string };
+  }).values as { home?: string; host?: string; tailscale?: boolean };
+
+/** Why the tunnel can't be turned on or off, as a sentence. */
+const TUNNEL_REASONS: Readonly<Record<string, string>> = {
+  "not-found": "Tailscale is not on this computer.",
+  "not-signed-in": "Tailscale is not signed in.",
+  "not-running": "Tailscale is not running.",
+  "no-https": "Tailscale has no HTTPS name for this computer.",
+  version: "This version of Tailscale is not one the engine can use.",
+  "not-supported": "The engine does not use Tailscale on this system.",
+  failed: "Tailscale did not answer as the engine expected.",
+  "no-port": "Every port the engine may use on Tailscale already serves something.",
+  pending: "The entry the engine added does not show yet; try again in a moment.",
+};
+const tunnelReason = (reason: unknown): string =>
+  TUNNEL_REASONS[String(reason)] ?? TUNNEL_REASONS.failed!;
+
+/** The tunnel as `status` shows it; undefined for an engine without one. */
+const tunnelOf = (status: Record<string, unknown>) =>
+  (status.tunnel ?? undefined) as { command: string; leftover?: { command: string } } | undefined;
 
 const homeFlag = (given: string | undefined): string =>
   given === undefined ? "" : ` --home ${given}`;
@@ -303,6 +325,10 @@ export function tunnelHost(status: string, port: number): string | undefined {
 export async function runPair(options: RunPairOptions): Promise<void> {
   const values = parseControlArgs(options.argv, true);
   const home = homeOf(values.home, options.personHome);
+  const { platform } = options;
+  if (values.tailscale === true && values.host !== undefined) {
+    throw new Error("--tailscale and --host can't be given together.");
+  }
   let given: string | undefined;
   if (values.host !== undefined) {
     given = hostName(values.host);
@@ -314,8 +340,17 @@ export async function runPair(options: RunPairOptions): Promise<void> {
     { request: "status" },
   );
   const port = status.port as number;
-  let host = given ?? readKept(home).host;
-  if (host === undefined) {
+  let host = given ?? (values.tailscale === true ? undefined : readKept(home).host);
+  if (values.tailscale === true) {
+    const on = await ask({ home, given: values.home, platform }, { request: "tunnel-on" });
+    if (on.result !== "on") {
+      const again = await ask({ home, given: values.home, platform }, { request: "status" });
+      const command = tunnelOf(again)?.command;
+      const byHand = command === undefined ? "" : ` To serve the engine by hand: ${command}`;
+      throw new Error(`${tunnelReason(on.reason)}${byHand}`);
+    }
+    host = on.host as string;
+  } else if (host === undefined) {
     const read = await options.tunnelStatus().catch(() => undefined);
     host = read === undefined ? undefined : tunnelHost(read, port);
   }
@@ -361,6 +396,33 @@ export async function runStatus(options: ControlCommandOptions): Promise<void> {
   options.stdout.write(
     `The engine ${String(status.engineId)} listens on 127.0.0.1:${String(status.port)}.\n${sharing}\n`,
   );
+}
+
+/** Removes the engine's own entry on Tailscale, and names what it leaves for a person to remove. */
+export async function runTunnelOff(options: ControlCommandOptions): Promise<void> {
+  const values = parseControlArgs(options.argv, false);
+  const home = homeOf(values.home, options.personHome);
+  const where = { home, given: values.home, platform: options.platform };
+  const off = await ask(where, { request: "tunnel-off" });
+  const lines =
+    off.result === "failed"
+      ? [`${tunnelReason(off.reason)} Nothing was removed.`]
+      : off.removed === true
+        ? ["The engine's entry on Tailscale is removed."]
+        : off.entry === "not-ours"
+          ? [
+              `The entry serving this engine on Tailscale was not added by it; to remove it by hand: ${String(off.command)}`,
+            ]
+          : off.entry === "none"
+            ? ["No entry on Tailscale serves this engine."]
+            : ["The entry the engine added is no longer there as it was; nothing was removed."];
+  const leftover = tunnelOf(await ask(where, { request: "status" }))?.leftover;
+  if (leftover !== undefined) {
+    lines.push(
+      `An entry the engine added for an earlier port is still there; to remove it by hand: ${leftover.command}`,
+    );
+  }
+  options.stdout.write(`${lines.join("\n")}\n`);
 }
 
 /** Turns sharing off: every device is let go. */

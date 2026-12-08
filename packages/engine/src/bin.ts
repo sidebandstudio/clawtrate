@@ -2,7 +2,8 @@
 // `clawtrate-engine --home <folder> --secret-fd <n>`: runs the engine for the app that starts it.
 // Standard output carries one line, `{"port":…,"engineId":…}`, once it listens; the engine closes
 // when its standard input ends or it is asked to stop.
-// `clawtrate-engine serve`, `pair`, `status` and `sharing off`: the engine with no app (`serve.ts`).
+// `clawtrate-engine serve`, `pair`, `status`, `sharing off` and `tunnel off`: the engine with no app
+// (`serve.ts`).
 import { execFile } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { homedir } from "node:os";
@@ -19,6 +20,7 @@ import {
   runServe,
   runSharingOff,
   runStatus,
+  runTunnelOff,
   type TunnelStatus,
 } from "./serve.ts";
 import type { Computer } from "./situation.ts";
@@ -177,15 +179,17 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     await runPair({ argv, personHome, platform, stdout, tunnelStatus: readTunnel }).catch(fail);
   } else if (command === "status") {
     await runStatus({ argv, personHome, platform, stdout }).catch(fail);
-  } else if (argv[0] === "off") {
-    await runSharingOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+  } else if (argv[0] !== "off") {
+    fail(new Error(`Use: clawtrate-engine ${command} off [--home <folder>]`));
+  } else if (command === "tunnel") {
+    await runTunnelOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
   } else {
-    fail(new Error("Use: clawtrate-engine sharing off [--home <folder>]"));
+    await runSharingOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
   }
   process.exit(0);
 }
 
-const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing"]);
+const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel"]);
 
 async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
