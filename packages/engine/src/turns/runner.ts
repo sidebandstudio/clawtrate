@@ -11,7 +11,8 @@ import type {
   TurnFailure,
 } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
-import type { CommitResult, FailureKind, Payload, Task } from "../types.ts";
+import { guardMark, type Situation, type Told } from "../situation.ts";
+import type { CommitResult, FailureKind, Message, Payload, Task } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { fromBotText } from "../tools/record.ts";
 import type { Live } from "./live.ts";
@@ -36,7 +37,10 @@ export interface BotSetup {
   readonly model?: string;
   readonly effort?: string;
   readonly permissions?: PermissionMode;
+  /** The bot's own text. */
   readonly instructions: string;
+  /** The engine's rules, which follow it. */
+  readonly rules?: string;
   /** Values no event may show. */
   readonly secrets?: readonly string[];
 }
@@ -46,6 +50,8 @@ export interface TurnClock {
   now(): number;
   /** Calls `fn` after `ms`; what it returns cancels that. */
   after(ms: number, fn: () => void): () => void;
+  /** The time zone, by its name; the system's when unset. */
+  readonly timeZone?: string;
 }
 
 export interface TurnRunnerOptions {
@@ -57,6 +63,8 @@ export interface TurnRunnerOptions {
   clock: TurnClock;
   /** The environment an agent's program runs with. */
   env?: Readonly<Record<string, string>>;
+  /** Tells each session where its bot is; without it a session gets the bot's text and rules only. */
+  situation?: Situation;
   /** The engine's tools for agents; without it a session is opened with none. */
   tools?: ToolGrants;
 }
@@ -100,6 +108,8 @@ interface Held {
   readonly botId: string;
   sessionId: string | null;
   closeIdle?: (() => void) | undefined;
+  /** What the session was last told of what can change; nothing yet when it resumed a conversation. */
+  told?: Told | undefined;
   /** Ends the session's tool token. */
   revoke?: () => void;
 }
@@ -113,6 +123,8 @@ interface Running {
   session?: Held;
   /** The agent said it started: from then on it can be stopped or steered. */
   started: boolean;
+  /** What the session knows once the agent has taken this turn and its note. */
+  told?: Told;
   readonly whenStarted: Promise<void>;
   readonly markStarted: () => void;
   stopRequested: boolean;
@@ -154,7 +166,7 @@ function newRunning(id: string, taskId: string): Running {
  * as it goes. At creation it stops what the last process left running.
  */
 export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
-  const { record, agents, resolveBot, live, clock, env = {}, tools } = options;
+  const { record, agents, resolveBot, live, clock, env = {}, situation, tools } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
   /**
@@ -282,6 +294,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     switch (event.type) {
       case "turn_started":
         turn.started = true;
+        if (turn.told !== undefined) held.told = turn.told;
         turn.markStarted();
         // A stop sent before the agent had the turn is given once it has it.
         if (turn.stopRequested) interrupt(turn);
@@ -305,7 +318,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
 
-  const sessionFor = async (task: Task, bot: BotSetup, adapter: AgentAdapter): Promise<Held> => {
+  const sessionFor = async (
+    task: Task,
+    messages: readonly Message[],
+    bot: BotSetup,
+    adapter: AgentAdapter,
+  ): Promise<Held> => {
     const key = JSON.stringify(bot);
     const kept = sessions.get(task.id);
     if (kept?.key === key) {
@@ -316,12 +334,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (kept !== undefined) await closeSession(task.id, kept);
     if (closing) throw new EngineClosingError();
     const resume = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
+    const start = situation?.start(task, messages, bot);
+    const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session.
     const granted = tools?.grant(task.botId, task.id);
     const secrets = [...(bot.secrets ?? []), ...(granted ? [granted.toolServer.bearerToken] : [])];
     const opened = adapter.openSession({
       cwd: bot.folder,
-      instructions: bot.instructions,
+      instructions: start?.text ?? ownAndRules.join("\n"),
       env,
       ...(resume ? { resumeSessionId: resume } : {}),
       ...(bot.model === undefined ? {} : { model: bot.model }),
@@ -341,6 +361,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         }
         const kept: Held = { session, key, botId: task.botId, sessionId: task.agentSessionId };
         if (granted !== undefined) kept.revoke = granted.revoke;
+        // A resumed conversation keeps what it was told when it began: it is told everything again.
+        if (!resume) kept.told = start?.told;
         held = kept;
         sessions.set(task.id, kept);
         session.subscribe((event) => onEvent(task.id, kept, event));
@@ -382,12 +404,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (!begun?.events.length) return;
     active.set(turn.taskId, turn);
     try {
-      turn.session = await sessionFor(task, bot, adapter);
+      const held = (turn.session = await sessionFor(task, messages, bot, adapter));
       if (turn.stopRequested) return finish(turn, "stopped");
+      const note = situation?.note(task, held.told);
+      if (note !== undefined) turn.told = note.told;
       // A message another bot's agent sent says whose it is, even once that bot is gone.
       const from = record.shell().bots.find((each) => each.id === message.fromBot);
-      const text = message.fromBot ? fromBotText(from?.name, message.text) : message.text;
-      await turn.session.session.startTurn({ turnId: turn.id, text, files: [] });
+      const body = guardMark(message.text);
+      await held.session.startTurn({
+        turnId: turn.id,
+        text: message.fromBot ? fromBotText(from?.name, body) : body,
+        files: [],
+        ...(note === undefined ? {} : { context: note.context }),
+      });
     } catch (error) {
       if (!(error instanceof EngineClosingError)) {
         return finish(turn, "failed", { kind: "other", message: reason(error) });
@@ -438,7 +467,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         await turn.whenStarted;
         try {
           if (!turn.ended && turn.session !== undefined) {
-            await turn.session.session.steerTurn({ text });
+            await turn.session.session.steerTurn({ text: guardMark(text) });
             return undefined;
           }
         } catch {

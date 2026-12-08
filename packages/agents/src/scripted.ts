@@ -67,6 +67,8 @@ export class ScriptedAgent implements AgentAdapter {
   readonly opened: OpenSessionInput[] = [];
   /** The text given to running turns, in order. */
   readonly steered: string[] = [];
+  /** Each turn started, as it was given, in order. */
+  readonly started: TurnInput[] = [];
   readonly #options: ScriptedAgentOptions;
 
   constructor(options: ScriptedAgentOptions) {
@@ -81,7 +83,8 @@ export class ScriptedAgent implements AgentAdapter {
     if (input) this.opened.push(input);
     const sessionId = input?.resumeSessionId ?? this.#options.sessionId;
     const { canSteer } = this.capabilities();
-    return new ScriptedSession(this.#options, sessionId, canSteer ? this.steered : undefined);
+    const steered = canSteer ? this.steered : undefined;
+    return new ScriptedSession(this.#options, sessionId, steered, this.started);
   }
 }
 
@@ -98,6 +101,7 @@ class ScriptedSession implements AgentSession {
   readonly #options: ScriptedAgentOptions;
   /** Where steered text goes; none when it cannot steer. */
   readonly #steered: string[] | undefined;
+  readonly #started: TurnInput[];
   readonly #listeners = new Set<(event: AgentEvent) => void>();
   readonly #open = new OpenWork();
   #state: SessionEvent;
@@ -109,9 +113,11 @@ class ScriptedSession implements AgentSession {
     options: ScriptedAgentOptions,
     sessionId: string | undefined,
     steered: string[] | undefined,
+    started: TurnInput[],
   ) {
     this.#options = options;
     this.#steered = steered;
+    this.#started = started;
     const id = sessionId ? { agentSessionId: sessionId } : {};
     this.#state = { type: "session", status: "ready", ...id };
   }
@@ -131,6 +137,7 @@ class ScriptedSession implements AgentSession {
       throw new Error("a script that pauses needs a clock");
     }
     this.#turnsStarted += 1;
+    this.#started.push(input);
     const turn: Turn = { id: input.turnId, messages: 0, asking: null, wake: null };
     this.#turn = turn;
     this.#emit({ type: "turn_started", turnId: turn.id });

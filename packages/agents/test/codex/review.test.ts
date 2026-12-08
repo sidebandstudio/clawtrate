@@ -64,6 +64,8 @@ describe("the Codex adapter's turns", () => {
       outcome: "failed",
       failure: { kind: "no_answer", step: "turn/start" },
     });
+    // Codex never had the turn, so it never shows as started.
+    expect(play.events.of("turn_started")).toEqual([]);
   });
 
   it("starts a new conversation when the one to resume is gone, and says so", async () => {

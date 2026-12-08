@@ -68,7 +68,18 @@ const CREATING = ".creating-";
 /** An entry of `.removed`: the bot's folder, a dash and the time it was removed. */
 const REMOVED_ENTRY = /^([a-z0-9]+(?:-[a-z0-9]+)*)-(\d+)$/;
 const CLAUDE_MD = "@AGENTS.md\n";
-const OWN_FILES = new Set(["AGENTS.md", "SOUL.md", "MEMORY.md", "USER.md", "IDENTITY.md"]);
+/** The bot's own files at the top of its folder; `memory/` and `skills/` below it are its own too. */
+export const BOT_OWN_FILES = [
+  "AGENTS.md",
+  "SOUL.md",
+  "MEMORY.md",
+  "USER.md",
+  "IDENTITY.md",
+] as const;
+export const BOT_OWN_FOLDERS = ["memory/", "skills/"] as const;
+/** The files in a bot's folder the engine writes. */
+export const BOT_ENGINE_FILES = ["bot.json", "CLAUDE.md"] as const;
+const OWN_FILES = new Set<string>(BOT_OWN_FILES);
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export interface NewBot {
@@ -566,13 +577,13 @@ export function readBotPicture(
 }
 
 /**
- * What an agent is told about the bot at the start of a turn: its name, `SOUL.md`, then
+ * What an agent is told from the bot's own files when its session opens: `SOUL.md`, then
  * `MEMORY.md` up to `TURN_MEMORY_MAX_BYTES`, as notes, closed by a line that ends them. A file
- * that is missing or cannot be read is skipped. The caller appends its own rules.
+ * that is missing or cannot be read is skipped. The caller appends its own text, the bot's name in it.
  */
 export function turnText(root: string, id: string): string {
   return guard(label(id), () => {
-    const { folder, bot } = openBot(root, id);
+    const { folder } = openBot(root, id);
     const read = (name: string, max: number, cut: boolean): ReadResult | undefined => {
       try {
         return readOwn(folder, name, max, cut);
@@ -580,7 +591,7 @@ export function turnText(root: string, id: string): string {
         return undefined;
       }
     };
-    const parts = [`Your name is ${bot.name}.`];
+    const parts: string[] = [];
     const soul = read("SOUL.md", BOT_FILE_MAX_BYTES, false)?.text.trim() ?? "";
     if (soul !== "") parts.push(soul);
     const memoryFile = read("MEMORY.md", TURN_MEMORY_MAX_BYTES, true);
@@ -592,7 +603,7 @@ export function turnText(root: string, id: string): string {
           "End of the notes from MEMORY.md.",
       );
     }
-    return `${parts.join("\n\n")}\n`;
+    return parts.length === 0 ? "" : `${parts.join("\n\n")}\n`;
   });
 }
 

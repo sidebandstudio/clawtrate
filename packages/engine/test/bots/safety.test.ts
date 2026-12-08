@@ -105,7 +105,7 @@ describe("bot folder safety", () => {
     expect(refusal(() => writeBotFile(root, id, "MEMORY.md", "x", null))).toBe("invalid");
     expect(refusal(() => readBotFile(root, id, "memory/secret.md"))).toBe("invalid");
     expect(refusal(() => writeBotFile(root, id, "memory/new.md", "x", null))).toBe("invalid");
-    expect(turnText(root, id)).toBe("Your name is Ada.\n\nJob.\n");
+    expect(turnText(root, id)).toBe("Job.\n");
     // A picture that replaces a linked one removes the link, not what it points at.
     setPicture(root, id, { creature: "owl", colour: "teal" });
     expect(existsSync(join(folder, "picture.png"))).toBe(false);
@@ -156,7 +156,7 @@ describe("bot folder safety", () => {
     rmSync(join(folder, "MEMORY.md"));
     linkSync(join(root, "bea", "MEMORY.md"), join(folder, "MEMORY.md"));
     expect(refusal(() => readBotFile(root, id, "MEMORY.md"))).toBe("invalid");
-    expect(turnText(root, id)).toBe("Your name is Ada.\n\nJob.\n");
+    expect(turnText(root, id)).toBe("Job.\n");
     outsideIsUntouched(outside);
   });
 
