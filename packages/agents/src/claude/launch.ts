@@ -8,8 +8,9 @@
 // - cwd: the bot's folder, where Claude Code works.
 // - env: the environment the session was opened with, plus CLAUDE_CODE_STARTUP_FAILURE_RESULTS,
 //   which makes Claude Code report a failed start (such as a conversation to resume that is gone)
-//   as a result message rather than only on standard error. No CLAUDE_CONFIG_DIR is added: Claude
-//   Code runs on the person's own settings and sign-in, and nothing here opens them.
+//   as a result message rather than only on standard error. CLAUDE_CONFIG_DIR is set only when the
+//   session names a home: then Claude Code runs on that folder's settings and sign-in, otherwise
+//   on the person's own. Nothing here opens either.
 // - systemPrompt: Claude Code's own instructions, with the bot's instructions appended.
 // - settingSources: the person's, the project's and the local settings, written out rather than
 //   left to the SDK's default, so the person's tool servers, skills and plugins load. Know that
@@ -33,9 +34,8 @@
 // Claude Code refuse it), nothing saved (`--no-session-persistence`, left out on a version that
 // refuses it), JSON output, the prompt on stdin.
 
-import { constants } from "node:fs";
-import { access, stat } from "node:fs/promises";
-import { delimiter, isAbsolute, join } from "node:path";
+import { access } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import type {
   CanUseTool,
   EffortLevel,
@@ -46,6 +46,7 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { NameTaskInput, OpenSessionInput, PermissionMode } from "../adapter.ts";
+import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 
 /** What the adapter uses of the SDK's `Query`. */
@@ -104,33 +105,32 @@ export async function findClaude(
     throw new Error(`Claude Code's path must be absolute, not ${explicitPath}`);
   }
   const name = process.platform === "win32" ? "claude.exe" : "claude";
-  const path = Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1] ?? "";
-  const candidates =
+  const found =
     explicitPath === undefined
-      ? path
-          .split(delimiter)
-          .filter((dir) => isAbsolute(dir))
-          .map((dir) => join(dir, name))
-      : [explicitPath];
-  for (const candidate of candidates) {
-    if (await isProgram(candidate)) return candidate;
-  }
-  throw new Error(
+      ? await programOnPath(name, env)
+      : (await isProgram(explicitPath))
+        ? explicitPath
+        : undefined;
+  if (found !== undefined) return found;
+  throw new ProgramNotFoundError(
     explicitPath === undefined
       ? "Claude Code is not installed: there is no `claude` on the PATH"
       : `Claude Code was not found at ${explicitPath}`,
   );
 }
 
-/** A regular file that may be executed: a folder passes `X_OK` too. */
-async function isProgram(path: string): Promise<boolean> {
-  try {
-    if (!(await stat(path)).isFile()) return false;
-    await access(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
+/** Claude Code's own sign-in, with no flags. */
+export const CLAUDE_SIGN_IN: readonly string[] = ["auth", "login"];
+
+/** The variable Claude Code reads its configuration folder from: its settings and sign-in. */
+export const CLAUDE_HOME_VARIABLE = "CLAUDE_CONFIG_DIR";
+
+/** The environment with Claude Code's folder set to `home`, when there is one; every start uses it. */
+export function claudeEnv(
+  env: Readonly<Record<string, string>>,
+  home: string | undefined,
+): Record<string, string> {
+  return home === undefined ? { ...env } : { ...env, [CLAUDE_HOME_VARIABLE]: home };
 }
 
 /** The name Claude Code knows the bot's tool server by. */
@@ -155,7 +155,7 @@ export function queryOptions(
   return {
     pathToClaudeCodeExecutable: executable,
     cwd: input.cwd,
-    env: { ...input.env, CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1" },
+    env: { ...claudeEnv(input.env, input.home), CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1" },
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
@@ -237,7 +237,7 @@ export function claudeNameCall(
       "dontAsk",
     ],
     cwd: input.cwd,
-    env: input.env,
+    env: claudeEnv(input.env, input.home),
     stdin: namePrompt(input.text),
   };
 }

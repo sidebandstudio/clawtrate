@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentAdapter } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
+import { ownFolder } from "../subscriptions/record.ts";
 import type { BotSetup } from "../turns/runner.ts";
 import type { Message, Payload } from "../types.ts";
 import { REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
@@ -41,8 +42,12 @@ export interface Namer {
 
 type NameAnswer = { value: NameOutcome } | { refused: string };
 
-/** What the agent names the task from: what the person asked and how the bot began. */
-function nameFrom(messages: readonly Message[]): string | undefined {
+/**
+ * What the agent names the task from: what the person asked and how the bot began. In a task
+ * holding a conversation brought over, only what came after its last line counts.
+ */
+function nameFrom(all: readonly Message[]): string | undefined {
+  const messages = all.slice(all.findLastIndex((message) => message.line !== null) + 1);
   const asked = messages.find((message) => message.role === "person");
   if (asked === undefined || asked.text.trim() === "") return undefined;
   const reply = messages.find(
@@ -139,9 +144,14 @@ export function createNamer(options: NamerOptions): Namer {
       if (bot === undefined || adapter?.nameTask === undefined) {
         return { status: "failed", reason: "noModel" };
       }
+      // Under the bot's subscription, as its sessions run; never on a folder that moved or changed.
+      if (bot.home !== undefined && ownFolder(bot.home) === undefined) {
+        return { status: "failed", reason: "noModel" };
+      }
       const asked = adapter.nameTask({
         text: found.from,
         env,
+        ...(bot.home === undefined ? {} : { home: bot.home }),
         cwd: bot.folder,
         signal,
         maxChars: TITLE_MAX_CHARS,

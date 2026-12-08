@@ -33,13 +33,16 @@ const entryOf = (payload: Payload): string | null =>
   typeof payload.entry === "string" ? payload.entry : null;
 
 /** The report of a bot's file work: what it left, or the code of why it failed. Never retried. */
-function report(work: BotWork, run: (payload: Payload) => Payload): EffectHandler {
+function report(
+  work: BotWork,
+  run: (payload: Payload) => Payload | Promise<Payload>,
+): EffectHandler {
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
     const { requestId } = effect.payload;
     const asked = typeof requestId === "string" ? { requestId } : {};
     try {
-      const done = run(effect.payload);
+      const done = await run(effect.payload);
       return { kind: "bot.settle", payload: { botId, work, ok: true, ...asked, ...done } };
     } catch (error) {
       const failure = error instanceof BotError ? error.code : "unavailable";
@@ -58,8 +61,14 @@ function madeBefore(root: string, payload: Payload): Bot | undefined {
   }
 }
 
-/** The worker's handlers for the bots' effects, over the folders under `botsRoot`. */
-export function botEffectHandlers(botsRoot: string): Record<string, EffectHandler> {
+/**
+ * The worker's handlers for the bots' effects, over the folders under `botsRoot`. A removal waits
+ * for `closeBot` to close the bot's open sessions before it moves the folder.
+ */
+export function botEffectHandlers(
+  botsRoot: string,
+  closeBot: (botId: string) => Promise<void> = async () => {},
+): Record<string, EffectHandler> {
   return {
     "bot.create": report("create", (payload) => {
       const bot =
@@ -82,13 +91,15 @@ export function botEffectHandlers(botsRoot: string): Record<string, EffectHandle
     })),
     "bot.change": report("change", (payload) => ({
       bot: updateBot(botsRoot, text(payload, "botId"), payload.change as BotChange),
+      ...(typeof payload.subscription === "string" ? { subscription: payload.subscription } : {}),
       ...(payload.rename === undefined ? {} : { rename: payload.rename }),
     })),
     "bot.picture": report("change", (payload) => ({
       bot: setPicture(botsRoot, text(payload, "botId"), pictureInput(payload.picture)),
     })),
-    "bot.remove": report("remove", (payload) => {
+    "bot.remove": report("remove", async (payload) => {
       const botId = text(payload, "botId");
+      await closeBot(botId);
       try {
         return { entry: removeBot(botsRoot, botId, payload.at as number) };
       } catch (error) {
@@ -128,7 +139,8 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
 
 /**
  * Answers how a ready bot runs, or undefined when the bot is not ready. Its instructions are the
- * text of its own files; `rules`, the engine's own, go with them.
+ * text of its own files; `rules`, the engine's own, go with them. It runs on its subscription,
+ * or on its agent's default when that subscription is not of the agent its folder names.
  */
 export function createBotResolver(options: {
   record: EngineRecord;
@@ -137,7 +149,9 @@ export function createBotResolver(options: {
 }): (botId: string) => Promise<BotSetup | undefined> {
   const { record, botsRoot, rules } = options;
   return async (botId) => {
-    if (!isReady(record, botId)) return undefined;
+    const shell = record.shell();
+    const row = shell.bots.find((each) => each.id === botId && each.status === "ready");
+    if (row === undefined) return undefined;
     let bot: Bot;
     let instructions: string;
     try {
@@ -146,9 +160,14 @@ export function createBotResolver(options: {
     } catch {
       return undefined;
     }
+    const subscription = shell.subscriptions.find(
+      (each) => each.id === row.subscription && each.agent === bot.agent,
+    );
     return {
       folder: join(botsRoot, botId),
       agent: bot.agent,
+      subscription: subscription?.id ?? bot.agent,
+      ...(subscription?.home === undefined ? {} : { home: subscription.home }),
       ...(bot.model === null ? {} : { model: bot.model }),
       ...(bot.effort === null ? {} : { effort: bot.effort }),
       permissions: bot.permissions === "full" ? "full-access" : "ask",

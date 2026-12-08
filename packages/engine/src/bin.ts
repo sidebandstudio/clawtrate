@@ -3,13 +3,12 @@
 // Standard output carries one line, `{"port":…,"engineId":…}`, once it listens; the engine closes
 // when its standard input ends or it is asked to stop.
 import { createReadStream } from "node:fs";
-import { arch, homedir, hostname, release, type } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
 import type { ImportFrom } from "./import/work.ts";
-import { ownEnvironment, realAgents } from "./real.ts";
+import { realEngineOptions } from "./real.ts";
 import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
 
@@ -122,19 +121,6 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
   return { engine, closed };
 }
 
-const SYSTEM_NAMES: Readonly<Record<string, string>> = { Darwin: "macOS", Windows_NT: "Windows" };
-
-/** This computer: its host name, operating system with its version, and processor architecture. */
-export function thisComputer(): Computer {
-  const kernel = `${type()} ${release()}`;
-  const name = SYSTEM_NAMES[type()];
-  return {
-    host: hostname(),
-    os: name === undefined ? kernel : `${name} (${kernel})`,
-    arch: arch(),
-  };
-}
-
 async function main(): Promise<void> {
   const fail = (error: unknown): never => {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
@@ -148,13 +134,9 @@ async function main(): Promise<void> {
   process.once("SIGINT", stop);
   const running = (started.running = runEngine({
     argv: process.argv.slice(2),
-    agents: realAgents(),
-    env: ownEnvironment(process.env),
-    // The only place the person's own home folder is named.
-    importFrom: { home: homedir(), env: { ...process.env } },
+    ...realEngineOptions(process.env),
     stdin: process.stdin,
     stdout: process.stdout,
-    computer: thisComputer(),
   }));
   const { closed } = await running.catch(fail);
   await closed.catch(fail);

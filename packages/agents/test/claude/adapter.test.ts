@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { AgentEvent, Recording } from "../../src/index.ts";
+import { limitWindow } from "../../src/claude/events.ts";
 import { loadRecording } from "../recordings.ts";
 import { claude, open, play, prompts } from "./harness.ts";
 
@@ -275,6 +276,62 @@ describe("the Claude Code adapter, against recordings", () => {
     });
     played.player.finish();
     expect(of(watched.events, "message")).toEqual([]);
+  });
+
+  it("reports each limit window it is told of, once a value in it changes", async () => {
+    // Hand-made with made-up values: the recorded events name no window.
+    const played = play("rate_limits/claude_transcript.ndjson");
+    const watched = await open(played, { home: "/tmp/claude-adapter-test-home" });
+    await watched.session.startTurn({ turnId: "t1", text: "Say hi.", files: [] });
+    await watched.closed();
+    played.player.finish();
+    const fiveHour = {
+      id: "five_hour",
+      usedPercent: 82,
+      resetsAt: new Date(1790310000 * 1000).toISOString(),
+    };
+    const weekly = {
+      id: "seven_day",
+      usedPercent: 40,
+      resetsAt: new Date(1790900000 * 1000).toISOString(),
+    };
+    expect(of(watched.events, "limits")).toEqual([
+      { type: "limits", limits: { windows: [fiveHour] } },
+      { type: "limits", limits: { windows: [weekly] } },
+    ]);
+  });
+
+  it("leaves out a limit's value that is null, missing or not a number, and a window with no id", () => {
+    const window = (info: Record<string, unknown>) =>
+      limitWindow({ status: "allowed", ...info } as never);
+    expect(window({ rateLimitType: "five_hour", utilization: null, resetsAt: null })).toEqual({
+      id: "five_hour",
+    });
+    expect(
+      window({ rateLimitType: "five_hour", utilization: Number.NaN, resetsAt: "soon" }),
+    ).toEqual({ id: "five_hour" });
+    expect(window({ rateLimitType: "seven_day", utilization: 0.5, resetsAt: 1790900000 })).toEqual({
+      id: "seven_day",
+      usedPercent: 50,
+      resetsAt: new Date(1790900000 * 1000).toISOString(),
+    });
+    expect(window({ rateLimitType: "five_hour", resetsAt: 1e20 })).toEqual({ id: "five_hour" });
+    expect(window({ rateLimitType: null, utilization: 0.5 })).toBeUndefined();
+    expect(window({ rateLimitType: "", utilization: 0.5 })).toBeUndefined();
+    expect(window({ utilization: 0.5 })).toBeUndefined();
+  });
+
+  it("reports no limits from an event that names no window", async () => {
+    const played = play("simple/claude_transcript.ndjson");
+    const watched = await open(played);
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    await watched.closed();
+    played.player.finish();
+    expect(of(watched.events, "limits")).toEqual([]);
   });
 
   it("ends a turn Claude Code could not sign in for as not signed in, and the next runs", async () => {

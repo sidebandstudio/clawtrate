@@ -1,6 +1,6 @@
 // An engine started in this process for one test, and clients that reach it through `ws`.
 import { join } from "node:path";
-import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import { ScriptedAgent, type ScriptedAgentOptions, type ScriptStep } from "@clawtrate/agents";
 import type {
   BridgeCommand,
   BridgeResultFor,
@@ -46,22 +46,24 @@ export function manualClock(): EngineClock & { advance(ms: number): void } {
 /**
  * An engine whose bots' `codex` plays `turns`, one script a turn of each task. `home` and `port`
  * start one again where another was: the same engine with the same home, another with a new one.
+ * `agent` gives the scripted agent more of its options.
  */
 export async function engine(
   turns: (readonly ScriptStep[])[],
-  options: { home?: string; port?: number } = {},
+  options: { home?: string; port?: number; agent?: Omit<ScriptedAgentOptions, "turns"> } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-client-"), "home");
+  const agent = new ScriptedAgent({ ...options.agent, turns });
   const started = await startEngine({
     home,
     ownerSecret: SECRET,
-    agents: new Map([["codex", new ScriptedAgent({ turns })]]),
+    agents: new Map([["codex", agent]]),
     env: {},
     clock: manualClock(),
     ...(options.port === undefined ? {} : { port: options.port }),
   });
   onTestFinished(() => started.close());
-  return { ...started, home, address: `ws://127.0.0.1:${started.port}/ws` };
+  return { ...started, home, agent, address: `ws://127.0.0.1:${started.port}/ws` };
 }
 
 export interface Peer {
@@ -107,10 +109,17 @@ function apart(socket: WebSocket): EngineSocket {
   return shown as unknown as EngineSocket;
 }
 
-/** A client connected to `address` with a session of its own; `rewrite` changes what it sends. */
+/**
+ * A client connected to `address` with a session of its own; `rewrite` changes what it sends, and
+ * `reconnect` is the client's own option.
+ */
 export async function peer(
   address: string,
-  options: { credential?: string; rewrite?: (frame: Record<string, unknown>) => void } = {},
+  options: {
+    credential?: string;
+    rewrite?: (frame: Record<string, unknown>) => void;
+    reconnect?: boolean;
+  } = {},
 ): Promise<Peer> {
   const clock = manualClock();
   const sockets: Peer["sockets"] = [];
@@ -118,6 +127,7 @@ export async function peer(
   const client = createEngineClient({
     credential: options.credential ?? SECRET,
     clock,
+    ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
     open(url) {
       const socket = new WebSocket(url);
       const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));

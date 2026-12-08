@@ -10,6 +10,8 @@ import type { AccountRateLimitsUpdatedNotification } from "../../src/codex/proto
 import type { AgentMessageDeltaNotification } from "../../src/codex/protocol/v2/AgentMessageDeltaNotification.ts";
 import type { CommandExecutionRequestApprovalParams } from "../../src/codex/protocol/v2/CommandExecutionRequestApprovalParams.ts";
 import type { CommandExecutionRequestApprovalResponse } from "../../src/codex/protocol/v2/CommandExecutionRequestApprovalResponse.ts";
+import type { PlanType } from "../../src/codex/protocol/PlanType.ts";
+import type { RateLimitWindow } from "../../src/codex/protocol/v2/RateLimitWindow.ts";
 import type { ErrorNotification } from "../../src/codex/protocol/v2/ErrorNotification.ts";
 import type { FileChangeRequestApprovalParams } from "../../src/codex/protocol/v2/FileChangeRequestApprovalParams.ts";
 import type { FileChangeRequestApprovalResponse } from "../../src/codex/protocol/v2/FileChangeRequestApprovalResponse.ts";
@@ -299,6 +301,54 @@ function usageLimit(): Entry[] {
   ];
 }
 
+function limitsAtOpen(): Entry[] {
+  const { threadId, turnId } = ids(4);
+  const both = { threadId, turnId };
+  const limits = (
+    primary: RateLimitWindow | null,
+    secondary: RateLimitWindow | null,
+    planType: PlanType | null,
+  ): AccountRateLimitsUpdatedNotification => ({
+    rateLimits: {
+      limitId: null,
+      limitName: null,
+      normalModelSlug: null,
+      primary,
+      secondary,
+      credits: null,
+      individualLimit: null,
+      spendControlReached: null,
+      planType,
+      rateLimitReachedType: null,
+    },
+  });
+  const open = opening(threadId);
+  return [
+    ...open.slice(0, -1),
+    // Before the conversation is started: nobody is listening yet.
+    note(
+      "account/rateLimits/updated",
+      limits(
+        { usedPercent: 20, windowDurationMins: 300, resetsAt: 1790310000 },
+        { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1790900000 },
+        "plus",
+      ),
+    ),
+    open.at(-1)!,
+    ...startTurn(3, threadId, turnId, "Say hi.", { approvalPolicy: "never", sandboxPolicy: FULL }),
+    // Sparse: one window, no plan.
+    note(
+      "account/rateLimits/updated",
+      limits({ usedPercent: 30, windowDurationMins: 300, resetsAt: 1790310000 }, null, null),
+    ),
+    // Says nothing.
+    note("account/rateLimits/updated", limits(null, null, null)),
+    note("item/completed", { item: message("msg-1", "Hi."), ...both, completedAtMs: later() }),
+    note("turn/completed", { threadId, turn: turn(turnId, "completed") }),
+    exit("success"),
+  ];
+}
+
 const commandItem = (id: string, command: string, output: string | null): ThreadItem => ({
   type: "commandExecution",
   id,
@@ -472,6 +522,11 @@ export const HAND_MADE: Record<
   resume_gone: {
     description: "A resume of a conversation Codex no longer has, then a new conversation.",
     entries: resumeGone,
+  },
+  limits_at_open: {
+    description:
+      "Limits sent while the conversation starts, then a sparse update and an empty one.",
+    entries: limitsAtOpen,
   },
   secrets_in_output: {
     description: "Secrets in a command's output and in streamed text split across two pieces.",

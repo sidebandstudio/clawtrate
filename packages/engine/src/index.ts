@@ -101,6 +101,7 @@ export {
   SKILL_MAX_BYTES,
   type ImportFrom,
 } from "./import/work.ts";
+export { FRESH_START_TEXT } from "./import/record.ts";
 export type {
   Counts,
   ImportedBot,
@@ -111,6 +112,36 @@ export type {
 } from "./import/record.ts";
 export * from "./tools/index.ts";
 export * from "./checkins/index.ts";
+export {
+  DEFAULT_SUBSCRIPTION_NAME,
+  SUBSCRIPTION_HOME_CHANGED,
+  SUBSCRIPTION_NAME_MAX_CHARS,
+  subscriptionDeciders,
+  type Subscription,
+  type SubscriptionOptions,
+} from "./subscriptions/record.ts";
+export type { LimitWindow, ShellSubscription, SubscriptionLimits } from "./wire/frames.ts";
+export type { AgentState, ShellAgent, SignInEnd } from "./wire/frames.ts";
+export {
+  FOLLOW_LOOK_MS,
+  INSTALL_HOLD_MS,
+  INSTALL_LIMIT_MS,
+  LOOK_AGAIN_MS,
+  LOOK_DEADLINE_MS,
+  SIGN_IN_LIMIT_MS,
+  SIGN_IN_LOOK_MS,
+  setUpStarter,
+  spawnSetUpProgram,
+  type AgentSetUp,
+  type InstallAnswer,
+  type SetUpChild,
+  type SetUpEnd,
+  type SignInAnswer,
+  type StartSetUpProgram,
+  type SubscriptionLook,
+} from "./agents/setup.ts";
+export { installLine, signInCommand, withInstallerFolders } from "./agents/installers.ts";
+export { INSTALLER_FETCH_MS, INSTALLER_MAX_BYTES, type InstallerGet } from "./agents/install.ts";
 export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
 export { HomeInUseError } from "./home.ts";
 export { ENGINE_RULES } from "./rules.ts";
@@ -130,4 +161,10 @@ export {
   type StartedBy,
   type Told,
 } from "./situation.ts";
-export { ownEnvironment, realAgents } from "./real.ts";
+export {
+  ownEnvironment,
+  realAgents,
+  realEngineOptions,
+  thisComputer,
+  type RealEngineOptions,
+} from "./real.ts";

@@ -12,7 +12,7 @@ import {
   type Shell,
   type ShellTask,
 } from "../src/index.ts";
-import { testRecord } from "./helpers.ts";
+import { BEFORE_SUBSCRIPTIONS, testRecord } from "./helpers.ts";
 import { owner, SECRET, serve, type Frame } from "./socket.ts";
 
 let commands = 0;
@@ -58,6 +58,7 @@ describe("a bot's main task", () => {
     const path = join(home, "record.sqlite");
     const raw = new DatabaseSync(path);
     raw.exec(`
+      ${BEFORE_SUBSCRIPTIONS}
       DROP INDEX tasks_one_main;
       ALTER TABLE tasks DROP COLUMN main;
       UPDATE meta SET value = '8' WHERE key = 'schema_version';

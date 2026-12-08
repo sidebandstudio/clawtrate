@@ -27,6 +27,7 @@ export function welcomed(
     connectedAt: now,
     hello: connection.hello + 1,
     paired: true,
+    engine: true,
   };
 }
 

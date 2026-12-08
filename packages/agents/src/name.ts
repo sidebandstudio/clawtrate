@@ -1,7 +1,7 @@
 // A task's name, asked of the agent's own program in one short call. Each adapter builds its call
 // in its own start file; running it, its deadline and cleaning its answer are here.
 
-import { spawn } from "node:child_process";
+import { spawn as nodeSpawn } from "node:child_process";
 
 /** How long a name call has, unless the caller gives a deadline. */
 export const NAME_DEADLINE_MS = 30_000;
@@ -36,37 +36,57 @@ export interface StartedProgram {
 /** Starts a program; tests give a stand-in. */
 export type StartProgram = (call: ProgramCall) => StartedProgram;
 
-export const spawnProgram: StartProgram = (call) => {
-  const child = spawn(call.command, [...call.args], {
-    cwd: call.cwd,
-    env: call.env,
-    stdio: ["pipe", "pipe", "pipe"],
-    ...(call.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-  });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (chunk: string) => {
-    if (stdout.length < MAX_OUTPUT_CHARS) stdout += chunk;
-  });
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk: string) => {
-    if (stderr.length < MAX_OUTPUT_CHARS) stderr += chunk;
-  });
-  // A write after the program ended fails here instead of throwing.
-  child.stdin.on("error", () => {});
-  child.stdin.end(call.stdin);
-  const ended = new Promise<ProgramResult>((resolve, reject) => {
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
-  });
-  return {
-    ended,
-    stop() {
-      if (child.exitCode === null && child.signalCode === null) child.kill();
-    },
+/** How long a program asked to stop has before it is killed, by its own handle. */
+export const STOP_KILL_MS = 2_000;
+
+/** Asked to stop, and killed if it has not ended `STOP_KILL_MS` later; the timer holds nothing open. */
+export function stopThenKill(child: {
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  kill(signal?: NodeJS.Signals): boolean;
+}): void {
+  const running = () => child.exitCode === null && child.signalCode === null;
+  if (!running()) return;
+  child.kill();
+  setTimeout(() => {
+    if (running()) child.kill("SIGKILL");
+  }, STOP_KILL_MS).unref();
+}
+
+/** Starts programs with `spawn`; tests give their own. */
+export const programStarter =
+  (spawn: typeof nodeSpawn = nodeSpawn): StartProgram =>
+  (call) => {
+    const child = spawn(call.command, [...call.args], {
+      cwd: call.cwd,
+      env: call.env,
+      stdio: ["pipe", "pipe", "pipe"],
+      ...(call.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      if (stdout.length < MAX_OUTPUT_CHARS) stdout += chunk;
+    });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      if (stderr.length < MAX_OUTPUT_CHARS) stderr += chunk;
+    });
+    // A write after the program ended fails here instead of throwing.
+    child.stdin.on("error", () => {});
+    child.stdin.end(call.stdin);
+    const ended = new Promise<ProgramResult>((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, stdout, stderr }));
+    });
+    return {
+      ended,
+      stop: () => stopThenKill(child),
+    };
   };
-};
+
+export const spawnProgram: StartProgram = programStarter();
 
 /** What the program is asked, with the text it names from. */
 export function namePrompt(text: string): string {

@@ -23,6 +23,7 @@ export const toTask = (row: Row): Task => ({
   status: String(row.status),
   waitingFor: row.waiting_for === null ? null : String(row.waiting_for),
   agentSessionId: row.agent_session_id === null ? null : String(row.agent_session_id),
+  agentSubscription: row.agent_subscription == null ? null : String(row.agent_subscription),
   titleSource: row.title_source === null ? null : String(row.title_source),
   pinned: row.pinned === 1,
   unread: row.unread === 1,
@@ -225,12 +226,14 @@ export const TASK_READERS: Record<string, Reader> = {
     }
     const folded = fold(text);
     // The newest messages after the cursor, at most `SEARCH_SCAN_ROWS`; the text only of a match.
+    // The engine's own lines are not searched.
     const scanned = withFold(db)
       .prepare(
         `SELECT messages.id, messages.task_id, messages.role, messages.created_at, tasks.bot_id,
            tasks.title, CASE WHEN instr(fold(messages.text), ?) > 0 THEN messages.text END AS hit
          FROM messages JOIN tasks ON tasks.id = messages.task_id
-         WHERE (? IS NULL OR tasks.bot_id = ?) AND (? IS NULL OR messages.created_at < ?
+         WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
+           AND (? IS NULL OR messages.created_at < ?
            OR (messages.created_at = ? AND messages.id < ?))
          ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?`,
       )

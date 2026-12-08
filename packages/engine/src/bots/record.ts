@@ -47,6 +47,8 @@ export interface BotRow {
   model: string | null;
   effort: string | null;
   permissions: BotPermissions;
+  /** The subscription it runs on; its agent's default unless one is named. */
+  subscription: string;
   createdAt: number;
   status: BotStatus;
   /** Null once a piece of work succeeds. */
@@ -82,6 +84,7 @@ const toBot = (row: Row): BotRow => ({
   model: row.model === null ? null : String(row.model),
   effort: row.effort === null ? null : String(row.effort),
   permissions: String(row.permissions) as BotPermissions,
+  subscription: row.subscription == null ? String(row.agent) : String(row.subscription),
   createdAt: Number(row.created_at),
   status: String(row.status) as BotStatus,
   failure: row.failure === null ? null : (String(row.failure) as BotFailure),
@@ -98,8 +101,8 @@ export function listBotRows(db: DatabaseSync): BotRow[] {
 }
 
 export const toShellBot = (row: BotRow): ShellBot => {
-  const { id, name, picture, agent, model, effort, permissions, createdAt, status, failure } = row;
-  const { nameBy, previousName, renameId } = row;
+  const { id, name, picture, agent, model, effort, permissions, subscription, createdAt } = row;
+  const { status, failure, nameBy, previousName, renameId } = row;
   return {
     id,
     name,
@@ -108,6 +111,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     model,
     effort,
     permissions,
+    subscription,
     createdAt,
     status,
     failure,
@@ -251,6 +255,15 @@ function line(state: StateView, taskId: string, text: string, newId: () => strin
   return { kind: "message.sent", taskId, payload };
 }
 
+/** The subscription a command names for a bot of `agent`: its default when it names none. */
+function subscriptionFor(state: StateView, value: unknown, agent: BotAgent): string {
+  if (value === undefined || value === null) return agent;
+  const found = typeof value === "string" ? state.subscription(value) : undefined;
+  if (found === undefined) throw new BotError("invalid", "that subscription does not exist");
+  if (found.agent !== agent) throw new BotError("invalid", "that subscription is another agent's");
+  return found.id;
+}
+
 export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.create": (state, command, newId) =>
     decide(() => {
@@ -261,11 +274,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         throw new BotError("too-large", "the job is too long");
       }
       const { picture, stored } = storedPicture(payload.picture);
+      const agent = checkOneOf(AGENTS, payload.agent, "agent");
+      const subscription = subscriptionFor(state, payload.subscription, agent);
       const bot: Bot = {
         id: freeId((id) => state.bot(id) !== undefined, folderFor(name)),
         name,
         picture,
-        agent: checkOneOf(AGENTS, payload.agent, "agent"),
+        agent,
         model: checkSetting(payload.model ?? null, "model"),
         effort: checkSetting(payload.effort ?? null, "effort"),
         permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "full", "permissions"),
@@ -273,7 +288,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       };
       const work = { ...bot, botId: bot.id, job: payload.job, picture: stored };
       return {
-        events: [{ kind: "bot.reserved", payload: { bot } }, mainTaskCreated(bot.id, newId())],
+        events: [
+          { kind: "bot.reserved", payload: { bot, subscription } },
+          mainTaskCreated(bot.id, newId()),
+        ],
         effects: [{ kind: "bot.create", payload: work }],
         made: [bot.id],
       };
@@ -324,10 +342,26 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("permissions" in payload) {
         change.permissions = checkOneOf(PERMISSIONS, payload.permissions, "permissions");
       }
-      if (Object.keys(change).length === 0) return { refused: "Nothing to change." };
-      return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
+      const row = state.bot(botIdOf(command));
+      if (row === undefined) return { refused: "That bot does not exist." };
+      const agent = (change.agent ?? row.agent) as BotAgent;
+      // A new agent without a subscription named runs on that agent's default.
+      const subscription =
+        "subscription" in payload
+          ? subscriptionFor(state, payload.subscription, agent)
+          : agent === row.agent
+            ? undefined
+            : agent;
+      if (Object.keys(change).length === 0) {
+        if (subscription === undefined) return { refused: "Nothing to change." };
+        if (row.status !== "ready") return { refused: `That bot is ${row.status}.` };
+        const subscribed = { kind: "bot.subscribed", payload: { botId: row.id, subscription } };
+        return { events: [subscribed], effects: [] };
+      }
+      // With a new agent, the subscription changes when its bot.json does.
+      return request(row, ["ready"], ({ id }) => ({
         kind: "bot.change",
-        payload: { botId: row.id, change },
+        payload: { botId: id, change, ...(subscription === undefined ? {} : { subscription }) },
       }));
     }),
 
@@ -374,16 +408,18 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
   "bot.settle"(state, command, newId) {
-    const { botId, work, ok, bot, entry, failure, rename, requestId } = command.payload as {
-      botId: string;
-      work: BotWork;
-      ok: boolean;
-      bot?: Bot;
-      entry?: string | null;
-      failure?: BotFailure;
-      rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string };
-      requestId?: string;
-    };
+    const { botId, work, ok, bot, entry, failure, rename, requestId, subscription } =
+      command.payload as {
+        botId: string;
+        work: BotWork;
+        ok: boolean;
+        bot?: Bot;
+        entry?: string | null;
+        failure?: BotFailure;
+        rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string };
+        requestId?: string;
+        subscription?: string;
+      };
     const row = state.bot(botId);
     if (row === undefined) return NOTHING;
     const failed = ok ? null : (failure ?? "unavailable");
@@ -400,6 +436,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     // The command the work was for, so what waits on it knows its own report.
     if (typeof requestId === "string") patch.requestId = requestId;
     if (ok && bot !== undefined) patch.bot = bot;
+    if (ok && subscription !== undefined) patch.subscription = subscription;
     if (ok && work === "remove") Object.assign(patch, { status: "removed", entry: entry ?? null });
     if (ok && work === "restore") Object.assign(patch, { status: "ready", entry: null });
     if (!ok || rename === undefined || bot === undefined) return settled(patch);
@@ -469,10 +506,16 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   },
 };
 
-const insertBot = (db: DatabaseSync, bot: Bot, status: BotStatus): void => {
+const insertBot = (
+  db: DatabaseSync,
+  bot: Bot,
+  status: BotStatus,
+  subscription: string = bot.agent,
+): void => {
   db.prepare(
-    `INSERT INTO bots (id, name, picture_json, agent, model, effort, permissions, created_at, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO bots (id, name, picture_json, agent, model, effort, permissions, created_at, status,
+       subscription)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     bot.id,
     bot.name,
@@ -483,8 +526,18 @@ const insertBot = (db: DatabaseSync, bot: Bot, status: BotStatus): void => {
     bot.permissions,
     bot.createdAt,
     status,
+    subscription,
   );
 };
+
+/** A bot whose subscription is not of its agent, or no longer exists, runs on its agent's default. */
+function keepSubscription(db: DatabaseSync, id: string): void {
+  db.prepare(
+    `UPDATE bots SET subscription = agent WHERE id = ? AND subscription IS NOT agent
+       AND NOT EXISTS (SELECT 1 FROM subscriptions
+         WHERE subscriptions.id = bots.subscription AND subscriptions.agent = bots.agent)`,
+  ).run(id);
+}
 
 const botOf = (event: StoredEvent): Bot => event.payload.bot as Bot;
 
@@ -492,7 +545,21 @@ const botOf = (event: StoredEvent): Bot => event.payload.bot as Bot;
 const TASKS = "SELECT id FROM tasks WHERE bot_id = ?";
 
 export const BOT_PROJECTORS: Record<string, Projector> = {
-  "bot.reserved": (db, event) => insertBot(db, botOf(event), "creating"),
+  "bot.reserved": (db, event) => {
+    const { subscription } = event.payload;
+    insertBot(
+      db,
+      botOf(event),
+      "creating",
+      typeof subscription === "string" ? subscription : undefined,
+    );
+  },
+  "bot.subscribed"(db, event) {
+    db.prepare("UPDATE bots SET subscription = ? WHERE id = ?").run(
+      String(event.payload.subscription),
+      String(event.payload.botId),
+    );
+  },
   "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready"),
   "bot.requested"(db, event) {
     db.prepare("UPDATE bots SET pending = pending + 1 WHERE id = ?").run(
@@ -518,6 +585,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
         id,
       );
     }
+    if (typeof payload.subscription === "string") {
+      db.prepare("UPDATE bots SET subscription = ? WHERE id = ?").run(payload.subscription, id);
+    }
+    keepSubscription(db, id);
     db.prepare(
       `UPDATE bots SET status = COALESCE(?, status), pending = MAX(0, pending - ?),
          failure = CASE WHEN ? THEN ? ELSE failure END,

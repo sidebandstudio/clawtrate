@@ -96,6 +96,10 @@ export const TASK_COMMANDS = {
     mine(command.key);
     await client.command("queued.cancel", { messageId: command.messageId });
   },
+  async sendQueuedNow(command, { client, mine }) {
+    mine(command.key);
+    await client.command("queued.send-now", { messageId: command.messageId });
+  },
 
   async answerQuestion(command, { client, mine }) {
     const request = requestOf(client, mine(command.key), command.questionId, "question");

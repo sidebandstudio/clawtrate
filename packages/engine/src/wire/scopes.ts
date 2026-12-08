@@ -30,6 +30,9 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.purge": "manage",
   "import.start": "manage",
   "import.stop": "manage",
+  "subscription.add": "manage",
+  "subscription.rename": "manage",
+  "subscription.remove": "manage",
   "checkin.create": "manage",
   "checkin.update": "manage",
   "checkin.enable": "manage",
@@ -63,6 +66,11 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file.write": "manage",
   "task.name.again": "operate",
+  "agents.look": "read",
+  // They install programs and start a program's own sign-in on the engine's computer.
+  "agent.install": "manage",
+  "agent.sign-in": "manage",
+  "agent.sign-in.stop": "manage",
 };
 
 /** What following a stream needs. */
