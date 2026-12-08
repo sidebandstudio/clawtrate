@@ -2,13 +2,18 @@
 // `clawtrate-engine --home <folder> --secret-fd <n>`: runs the engine for the app that starts it.
 // Standard output carries one line, `{"port":…,"engineId":…}`, once it listens; the engine closes
 // when its standard input ends or it is asked to stop.
+// `clawtrate-engine serve`, `pair`, `status` and `sharing off`: the engine with no app (`serve.ts`).
+import { execFile } from "node:child_process";
 import { createReadStream } from "node:fs";
+import { homedir } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
+import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
 import { realEngineOptions } from "./real.ts";
+import { runPair, runServe, runSharingOff, runStatus, type TunnelStatus } from "./serve.ts";
 import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
 
@@ -121,11 +126,56 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
   return { engine, closed };
 }
 
+/** The person's tunnel program, asked what it serves: read-only, it changes nothing. */
+const readTunnel: TunnelStatus = () =>
+  new Promise((resolve, reject) => {
+    execFile("tailscale", ["serve", "status", "--json"], { timeout: 10_000 }, (error, stdout) =>
+      error === null ? resolve(stdout) : reject(error),
+    );
+  });
+
+const fail = (error: unknown): never => {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(1);
+};
+
+/** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
+async function personCommand(command: string, argv: readonly string[]): Promise<void> {
+  if (process.platform === "win32") {
+    return fail(new Error(`clawtrate-engine ${command} is not available on Windows yet.`));
+  }
+  const personHome = homedir();
+  const { stdout } = process;
+  if (command === "serve") {
+    const stop = new AbortController();
+    process.once("SIGTERM", () => stop.abort());
+    process.once("SIGINT", () => stop.abort());
+    const { closed } = await runServe({
+      argv,
+      ...realEngineOptions(process.env),
+      personHome,
+      setUp: { start: spawnSetUpProgram, home: personHome },
+      stdout,
+      stop: stop.signal,
+    }).catch(fail);
+    await closed.catch(fail);
+  } else if (command === "pair") {
+    await runPair({ argv, personHome, stdout, tunnelStatus: readTunnel }).catch(fail);
+  } else if (command === "status") {
+    await runStatus({ argv, personHome, stdout }).catch(fail);
+  } else if (argv[0] === "off") {
+    await runSharingOff({ argv: argv.slice(1), personHome, stdout }).catch(fail);
+  } else {
+    fail(new Error("Use: clawtrate-engine sharing off [--home <folder>]"));
+  }
+  process.exit(0);
+}
+
+const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing"]);
+
 async function main(): Promise<void> {
-  const fail = (error: unknown): never => {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    process.exit(1);
-  };
+  const [command, ...rest] = process.argv.slice(2);
+  if (command !== undefined && PERSON_COMMANDS.has(command)) return personCommand(command, rest);
   const started: { running?: Promise<RunningEngine> } = {};
   // First, so a stop asked for while the engine starts still closes what it started.
   const stop = (): void =>
