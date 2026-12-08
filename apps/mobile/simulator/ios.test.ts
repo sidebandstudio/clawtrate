@@ -2671,8 +2671,13 @@ describe("the iOS app", () => {
       expect(front.setupTraffic()).toEqual({
         upgrades: label === "redirect" ? 1 : 0,
         bootstrapFrames: 0,
+        firstCloser: null,
       });
-      expect(target.setupTraffic()).toEqual({ upgrades: 0, bootstrapFrames: 0 });
+      expect(target.setupTraffic()).toEqual({
+        upgrades: 0,
+        bootstrapFrames: 0,
+        firstCloser: null,
+      });
       expect(target.requests).toHaveLength(0);
     }
   });
@@ -2718,7 +2723,14 @@ describe("the iOS app", () => {
       tap({ id: "connect-setup-code" }),
       waitFor({ id: "pairing-device-code" }, 90_000),
       see(lit(CONNECT_WORDS.waitingStep)),
-    ]);
+    ]).catch((error: unknown) => {
+      const { upgrades, bootstrapFrames, firstCloser } = front.setupTraffic();
+      const closed = firstCloser ? `${firstCloser.side} (${firstCloser.code})` : "none";
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}\nSetup traffic: upgrades=${upgrades}, bootstrapFrames=${bootstrapFrames}, firstCloser=${closed}`,
+        { cause: error },
+      );
+    });
     const request = await until("the phone's setup-code pairing request", async () =>
       (await devices()).pending.find((entry) => entry.requestId && !before.has(entry.requestId)),
     );
