@@ -64,6 +64,7 @@ export {
   SESSION_OPEN_WAIT_MS,
   STREAM_WRITE_MS,
   type BotSetup,
+  type ToolGrants,
   type TurnClock,
   type TurnRunner,
   type TurnRunnerOptions,
@@ -106,6 +107,7 @@ export type {
   ImportStatus,
   ShellImport,
 } from "./import/record.ts";
+export * from "./tools/index.ts";
 export * from "./checkins/index.ts";
 export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
 export { HomeInUseError } from "./home.ts";

@@ -86,6 +86,8 @@ export const PROJECT: Record<string, Projector> = {
       text: text(payload, "text"),
       status: typeof payload.status === "string" ? payload.status : "sent",
       turnId: typeof payload.turnId === "string" ? payload.turnId : null,
+      fromBot: typeof payload.fromBot === "string" ? payload.fromBot : null,
+      file: null,
       checkInId: typeof payload.checkInId === "string" ? payload.checkInId : null,
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
@@ -93,6 +95,24 @@ export const PROJECT: Record<string, Projector> = {
     const next = { ...record, messages: [...record.messages, message].sort(byOrdinal) };
     const { startsTurn } = payload;
     return typeof startsTurn === "string" ? queue(next, event, startsTurn, message.id) : next;
+  },
+  /** A file a bot's agent handed over: a whole bot message that carries it. */
+  "file.sent"(record, event) {
+    const { payload } = event;
+    const message: Message = {
+      id: text(payload, "messageId"),
+      taskId: event.taskId ?? "",
+      role: "bot",
+      text: text(payload, "text"),
+      status: "whole",
+      turnId: null,
+      fromBot: null,
+      file: payload.file as Message["file"],
+      checkInId: null,
+      createdAt: event.occurredAt,
+      ordinal: Number(payload.ordinal),
+    };
+    return { ...record, messages: [...record.messages, message].sort(byOrdinal) };
   },
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
@@ -179,6 +199,8 @@ export const PROJECT: Record<string, Projector> = {
       text: text(payload, "text"),
       status: text(payload, "status"),
       turnId: text(payload, "turnId"),
+      fromBot: null,
+      file: null,
       checkInId: known?.checkInId ?? null,
       createdAt: known?.createdAt ?? event.occurredAt,
       ordinal: known?.ordinal ?? Number(payload.ordinal),

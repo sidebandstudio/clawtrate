@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import engine from "../package.json" with { type: "json" };
 import type { DirectRequest } from "./bots/work.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
+import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
 import {
@@ -89,6 +90,8 @@ export interface EngineServerOptions {
   bufferedAmount?: (socket: WebSocket) => number;
   /** What streams but is not stored, sent as `task.live` to the followers of its task. */
   live?: Live;
+  /** The tools for agents, answered at `/mcp`; told the address once the server listens. */
+  tools?: ToolEndpoint;
 }
 
 type Answered = { value: unknown } | { refused: string };
@@ -173,6 +176,7 @@ export function checkOwnerSecret(secret: unknown): void {
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
+  const { tools } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
@@ -406,21 +410,24 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return key === originKey(`${new URL(origin).protocol}//${request.headers.host ?? ""}`);
   };
 
-  const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
-    // Node keeps the first of a repeated header, so a second one could hide behind it.
-    const named = (header: string) =>
-      request.rawHeaders.filter((value, index) => index % 2 === 0 && value.toLowerCase() === header)
-        .length;
-    if (named("host") !== 1 || named("origin") > 1) return answerAndClose(socket, 403);
-    if (!hosts.includes(request.headers.host?.toLowerCase() ?? "")) {
-      return answerAndClose(socket, 403);
-    }
-    let path: string;
+  // Node keeps the first of a repeated header, so a second one could hide behind it.
+  const named = (request: IncomingMessage, header: string) =>
+    request.rawHeaders.filter((value, index) => index % 2 === 0 && value.toLowerCase() === header)
+      .length;
+  const hostAllowed = (request: IncomingMessage): boolean =>
+    named(request, "host") === 1 && hosts.includes(request.headers.host?.toLowerCase() ?? "");
+  const pathOf = (request: IncomingMessage): string | undefined => {
     try {
-      path = new URL(request.url ?? "/", "http://engine").pathname;
+      return new URL(request.url ?? "/", "http://engine").pathname;
     } catch {
-      return answerAndClose(socket, 400);
+      return undefined;
     }
+  };
+
+  const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
+    if (!hostAllowed(request) || named(request, "origin") > 1) return answerAndClose(socket, 403);
+    const path = pathOf(request);
+    if (path === undefined) return answerAndClose(socket, 400);
     if (path !== "/ws") return answerAndClose(socket, 404);
     if (!originAllowed(request)) return answerAndClose(socket, 403);
     const pending = [...connections].filter(
@@ -430,7 +437,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     sockets.handleUpgrade(request, socket, head, (ws) => accept(ws));
   };
 
-  const http = createServer((_request, response) => void response.writeHead(404).end());
+  /** The tools' requests: the same host check as an upgrade, and no browser page at all. */
+  const plain = (request: IncomingMessage, response: ServerResponse): void => {
+    if (tools === undefined || pathOf(request) !== MCP_PATH) {
+      return void response.writeHead(404).end();
+    }
+    const toolHost = named(request, "host") === 1 && request.headers.host?.toLowerCase() === local;
+    if (!(hostAllowed(request) || toolHost) || named(request, "origin") > 0) {
+      return void response.writeHead(403, { Connection: "close" }).end();
+    }
+    tools.handle(request, response);
+  };
+
+  const http = createServer(plain);
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_HELLO_BYTES });
   http.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     socket.on("error", () => socket.destroy());
@@ -453,6 +472,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   if (address === null || typeof address === "string") throw new Error("The server has no port.");
   const loopback = ["127.0.0.1", "localhost", "[::1]"].map((name) => `${name}:${address.port}`);
   const hosts = (options.allowedHosts ?? loopback).map((host) => host.toLowerCase());
+  // An agent reaches the tools on the loopback name of the address listened on, and `/mcp` answers
+  // to that name and port as well as to the allowed hosts.
+  const name = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  const local = `${name.includes(":") ? `[${name}]` : name}:${address.port}`.toLowerCase();
+  tools?.listening(`http://${local}${MCP_PATH}`);
 
   /** A bot's whole message or an open request, in a task no socket follows, leaves it unread. */
   const markUnread = (event: StoredEvent): void => {

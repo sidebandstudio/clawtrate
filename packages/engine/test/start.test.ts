@@ -29,6 +29,7 @@ import {
   RESTARTED_LINE,
   SESSION_OPEN_WAIT_MS,
   startEngine,
+  TOOLS_RULES,
   type StartEngineOptions,
 } from "../src/index.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -205,7 +206,7 @@ describe("starting the engine", () => {
     expect(existsSync(join(home, "bots", botId, "SOUL.md"))).toBe(true);
     const opened = first.agent.opened[0];
     expect(opened?.cwd).toBe(join(home, "bots", botId));
-    expect(opened?.instructions.endsWith(`\n${ENGINE_RULES}`)).toBe(true);
+    expect(opened?.instructions.endsWith(`\n${ENGINE_RULES}\n${TOOLS_RULES}`)).toBe(true);
     // The agent's program gets the environment the engine was given, and only that.
     expect(opened?.env).toEqual(ENV);
     await engine.close();
@@ -225,6 +226,45 @@ describe("starting the engine", () => {
       role: "bot",
       text: "Again",
     });
+  });
+
+  it("gives a turn's session the tool endpoint and a token, which gets no answer once the engine closes", async () => {
+    const first = scripted([say("Hello there")]);
+    const { engine } = await start(newHome(), first.agents);
+    const peer = await owner(engine.port);
+    const { taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Hi");
+    await eventOf(peer, "turn.ended");
+    const opened = first.agent.opened[0];
+    const tools = opened?.toolServer;
+    if (tools === undefined) throw new Error("no tool server was given");
+    expect(tools.url).toBe(`http://127.0.0.1:${engine.port}/mcp`);
+    expect(opened?.secrets).toContain(tools.bearerToken);
+    const call = () =>
+      fetch(tools.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${tools.bearerToken}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "read_task", arguments: { task_id: taskId } },
+        }),
+      });
+    const answered = await call();
+    expect(answered.status).toBe(200);
+    const { result } = (await answered.json()) as {
+      result: { content: { text: string }[]; isError?: boolean };
+    };
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.content[0]?.text ?? "")).toMatchObject({ id: taskId, title: "Plan" });
+
+    await engine.close();
+    await expect(call()).rejects.toThrow();
   });
 
   it("closes with a turn in flight by ending its session; the next start stops it with its line and runs nothing by itself", async () => {

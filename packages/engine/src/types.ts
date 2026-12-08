@@ -91,6 +91,8 @@ export interface StateView extends BotView, CheckInView, ImportView {
   openRequests(taskId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
+  /** The bytes of the files handed over in the task so far. */
+  taskFileBytes(taskId: string): number;
 }
 
 export type Decision =
