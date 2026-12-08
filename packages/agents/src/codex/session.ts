@@ -6,17 +6,17 @@ import type {
   OpenSessionInput,
   RequestAnswer,
   SessionEvent,
+  SteerInput,
   TurnFailure,
   TurnInput,
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
-import { withContext } from "../context.ts";
 import { OpenWork } from "../settle.ts";
 import type { ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
 import { openConversation } from "./conversation.ts";
 import { codexLimits, mergeLimits, turnFailure } from "./failure.ts";
-import { textInput, turnInput } from "./items.ts";
+import { turnInput } from "./items.ts";
 import { permissionPolicy } from "./permissions.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
@@ -96,7 +96,7 @@ export class CodexSession implements AgentSession {
     try {
       const response = await this.#rpc.request<TurnStartResponse>("turn/start", {
         threadId: this.#threadId,
-        input: turnInput(withContext(input), input.files),
+        input: turnInput(input),
         cwd,
         ...permissionPolicy(permissionMode),
         approvalsReviewer: "user",
@@ -117,14 +117,14 @@ export class CodexSession implements AgentSession {
     }
   }
 
-  async steerTurn(input: { readonly text: string }): Promise<void> {
+  async steerTurn(input: SteerInput): Promise<void> {
     const turn = this.#turn;
     if (!turn) throw new Error("no turn is running");
     try {
       const expectedTurnId = await turn.known;
       await this.#rpc.request("turn/steer", {
         threadId: this.#threadId,
-        input: [textInput(input.text)],
+        input: turnInput(input),
         expectedTurnId,
       });
     } catch (error) {

@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import {
   ScriptedAgent,
@@ -27,6 +28,8 @@ const MINUTE = 60_000;
 const PICTURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6]);
 const TEXT = Buffer.from("made-up notes for a test\n");
 const SAY: ScriptStep[] = [{ type: "say", pieces: ["Got it"] }];
+/** A turn that waits until the test lets it go. */
+const HOLD: ScriptStep[] = [{ type: "pause", ms: 1 }, ...SAY];
 
 /** What each turn of the scripted agent was given, with each file's bytes as they were then. */
 interface Given {
@@ -71,7 +74,10 @@ async function engine(
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn: (turn) => (given.push(seen(turn.text, turn.files)), session.startTurn(turn)),
-        steerTurn: (steer) => (steered.push(seen(steer.text)), session.steerTurn(steer)),
+        steerTurn: (steer) => (
+          steered.push(seen(steer.text, steer.files)),
+          session.steerTurn(steer)
+        ),
         interruptTurn: () => session.interruptTurn(),
         respond: (answer) => session.respond(answer),
         close: () => session.close(),
@@ -498,3 +504,150 @@ async function started(options: Parameters<typeof engine>[0] = {}) {
   const made = await engine(options);
   return { ...made, port: made.engine.port };
 }
+
+/** The task's turns, once each has ended. */
+async function ended(peer: Peer, taskId: string, count: number): Promise<Frame> {
+  for (;;) {
+    const shown = await snapshot(peer, taskId);
+    const turns = shown.turns as Frame[];
+    if (turns.length === count && turns.every((turn) => turn.status === "finished")) return shown;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+const sentId = (result: Frame): string => (result.made as string[])[0] as string;
+
+describe("the agent's files", () => {
+  it("hands the turn its files by path and type, as copies under their own names", async () => {
+    const { home, port, given } = await started();
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const picture = await putFile(peer, taskId, "photo.png", PICTURE);
+    const notes = await putFile(peer, taskId, "notes.txt", TEXT);
+    await command(peer, "message.send", { taskId, text: "Look", files: [picture, notes] });
+    const shown = await ended(peer, taskId, 1);
+    const turnId = String((shown.turns as Frame[])[0]?.id);
+    const folder = join(home, "turn-files", turnId);
+    expect(given).toEqual([
+      {
+        text: "Look",
+        files: [
+          {
+            path: join(folder, picture, "photo.png"),
+            mimeType: "image/png",
+            bytes: PICTURE.toString("base64"),
+          },
+          {
+            path: join(folder, notes, "notes.txt"),
+            mimeType: "text/plain",
+            bytes: TEXT.toString("base64"),
+          },
+        ],
+      },
+    ]);
+    // The copies go with the turn; the stored message is the person's words and the files' facts.
+    expect(existsSync(folder)).toBe(false);
+    const person = messagesOf(shown).find((each) => each.role === "person");
+    expect(person?.text).toBe("Look");
+    expect(JSON.stringify(person)).not.toContain(home);
+  });
+
+  it("runs a queued message with its files, and a cancelled one's files are gone", async () => {
+    const { home, port, given, release } = await started({
+      turns: [HOLD, SAY, SAY],
+    });
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    await command(peer, "message.send", { taskId, text: "First" });
+    await vi.waitFor(() => expect(given).toHaveLength(1));
+    const queued = await putFile(peer, taskId, "queued.txt", TEXT);
+    await command(peer, "message.send", { taskId, text: "Second", files: [queued] });
+    const dropped = await putFile(peer, taskId, "dropped.png", PICTURE);
+    const third = await command(peer, "message.send", { taskId, text: "Third", files: [dropped] });
+    expect(listed(join(home, "files"))).toHaveLength(2);
+    expect(await command(peer, "queued.cancel", { messageId: sentId(third) })).toMatchObject({
+      ok: true,
+    });
+    expect(await readAll(peer, taskId, dropped)).toMatchObject({ ok: false });
+    expect(listed(join(home, "files"))).toHaveLength(1);
+    release();
+    await ended(peer, taskId, 2);
+    expect(given[1]).toMatchObject({
+      text: "Second",
+      files: [{ mimeType: "text/plain", bytes: TEXT.toString("base64") }],
+    });
+  });
+
+  it("carries a steered message's files into the running turn", async () => {
+    const { port, given, steered, release } = await started({
+      turns: [HOLD],
+      capabilities: { canSteer: true },
+    });
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    await command(peer, "message.send", { taskId, text: "First" });
+    await vi.waitFor(() => expect(given).toHaveLength(1));
+    const file = await putFile(peer, taskId, "late.png", PICTURE);
+    await command(peer, "message.send", { taskId, text: "Also this", files: [file] });
+    await vi.waitFor(() => expect(steered).toHaveLength(1));
+    expect(steered[0]).toMatchObject({
+      text: "Also this",
+      files: [{ mimeType: "image/png", bytes: PICTURE.toString("base64") }],
+    });
+    release();
+    await ended(peer, taskId, 1);
+  });
+
+  it("removes a task's files when it is deleted, and a bot's when it is purged", async () => {
+    const { home, port } = await started();
+    const peer = await owner(port);
+    const { botId, taskId } = await botAndTask(peer);
+    const other = await newTask(peer, botId);
+    await command(peer, "message.send", {
+      taskId,
+      files: [await putFile(peer, taskId, "a.txt", TEXT)],
+    });
+    await putFile(peer, other, "b.png", PICTURE);
+    await ended(peer, taskId, 1);
+    expect(listed(join(home, "files"))).toHaveLength(2);
+    expect(await command(peer, "task.delete", { taskId })).toMatchObject({ ok: true });
+    expect(listed(join(home, "files"))).toHaveLength(1);
+
+    peer.send({ t: "follow", stream: "shell" });
+    await command(peer, "bot.remove", { botId });
+    await until(
+      peer,
+      (frame) =>
+        frame.t === "shell" &&
+        (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "removed"),
+    );
+    expect(await command(peer, "bot.purge", { botId })).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(listed(join(home, "files"))).toEqual([]));
+  });
+
+  it("keeps no file's bytes and no path in the store in any event, receipt or effect", async () => {
+    const { home, port, engine: running } = await started();
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const unique = Buffer.from("a made-up line no one else writes, 7f3a\n".repeat(4));
+    const file = await putFile(peer, taskId, "secret.txt", unique);
+    await command(peer, "message.send", { taskId, text: "Read", files: [file] });
+    await ended(peer, taskId, 1);
+    await call(peer, "file.drop", { fileId: await putFile(peer, taskId, "later.txt", unique) });
+    await running.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+    onTestFinished(() => db.close());
+    const kept = [
+      ...db.prepare("SELECT payload_json AS text FROM events").all(),
+      ...db.prepare("SELECT payload_json AS text FROM effects").all(),
+      ...db.prepare("SELECT kind || ' ' || COALESCE(error, '') AS text FROM receipts").all(),
+    ].map((row) => String(row.text));
+    expect(kept.length).toBeGreaterThan(0);
+    for (const text of kept) {
+      expect(text).not.toContain(home);
+      expect(text).not.toContain("turn-files");
+      expect(text).not.toContain("made-up line");
+      expect(text).not.toContain(unique.toString("base64").slice(0, 24));
+    }
+  });
+});

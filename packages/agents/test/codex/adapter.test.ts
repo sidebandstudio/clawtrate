@@ -4,6 +4,7 @@ import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex
 import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
 
 const turn = (text: string) => ({ turnId: "turn-1", text, files: [] });
+type Frame = Record<string, unknown>;
 const asked = (event: AgentEvent): event is RequestEvent =>
   event.type === "request" && event.status === "open";
 
@@ -364,5 +365,52 @@ describe("the Codex adapter", () => {
     await expect(
       adapter.openSession({ cwd: "/", instructions: "", env: {}, permissionMode: "auto-edit" }),
     ).rejects.toThrow('Codex does not offer the permission mode "auto-edit"');
+  });
+
+  describe("a person's files", () => {
+    const picture = { path: "/tmp/turn-files/t1/f1/photo.png", mimeType: "image/png" };
+    const notes = { path: "/tmp/turn-files/t1/f2/notes.txt", mimeType: "text/plain" };
+    const drawing = { path: "/tmp/turn-files/t1/f3/drawing.svg", mimeType: "image/svg+xml" };
+    const line =
+      '<attached-files>The person attached: "notes.txt" at /tmp/turn-files/t1/f2/notes.txt; ' +
+      '"drawing.svg" at /tmp/turn-files/t1/f3/drawing.svg</attached-files>';
+    /** Compared with the recording as the person's words alone; what was sent is checked after. */
+    const asRecorded = (method: string) => (frame: unknown) => {
+      const copy = normalize(frame) as { method?: string; params?: { input?: Frame[] } };
+      if (copy.method !== method || copy.params?.input === undefined) return copy;
+      copy.params.input = copy.params.input
+        .filter((item) => item.type === "text")
+        .map((item) => ({ ...item, text: String(item.text).replace(`${line}\n\n`, "") }));
+      return copy;
+    };
+
+    it("sends a picture as a picture and names any other file ahead of the words", async () => {
+      const play = playCodex("simple", { normalize: asRecorded("turn/start") });
+      const session = await play.open();
+      const text = recordedText(play.recording, "turn/start");
+      await session.startTurn({ ...turn(text), files: [picture, notes, drawing] });
+      await play.events.until(ended);
+      await play.events.until(closed);
+      play.player.finish();
+      expect(play.sent.find((frame) => frame.method === "turn/start")?.params?.input).toEqual([
+        { type: "text", text: `${line}\n\n${text}`, text_elements: [] },
+        { type: "localImage", path: picture.path },
+      ]);
+    });
+
+    it("carries a steer's files into the running turn", async () => {
+      const play = playCodex("message_steering", { normalize: asRecorded("turn/steer") });
+      const session = await play.open();
+      await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+      const text = recordedText(play.recording, "turn/steer");
+      await session.steerTurn({ text, files: [picture, notes, drawing] });
+      expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+      await play.events.until(closed);
+      play.player.finish();
+      expect(play.sent.find((frame) => frame.method === "turn/steer")?.params?.input).toEqual([
+        { type: "text", text: `${line}\n\n${text}`, text_elements: [] },
+        { type: "localImage", path: picture.path },
+      ]);
+    });
   });
 });

@@ -104,9 +104,16 @@ export interface ProgramLaunch {
   readonly windowsVerbatimArguments?: true;
 }
 
+/** A file the person sent with the turn: an absolute path whose last part is the file's name. */
 export interface TurnFile {
   readonly path: string;
   readonly mimeType?: string;
+}
+
+/** What a person sends into a running turn. */
+export interface SteerInput {
+  readonly text: string;
+  readonly files?: readonly TurnFile[];
 }
 
 export interface TurnInput {
@@ -124,7 +131,7 @@ export interface AgentSession {
   subscribe(listener: (event: AgentEvent) => void): () => void;
   startTurn(input: TurnInput): Promise<void>;
   /** Rejects when the adapter's capabilities say it cannot steer. */
-  steerTurn(input: { readonly text: string }): Promise<void>;
+  steerTurn(input: SteerInput): Promise<void>;
   interruptTurn(): Promise<void>;
   respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void>;
   close(): Promise<void>;

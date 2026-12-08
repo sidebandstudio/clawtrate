@@ -29,6 +29,7 @@ import { TOOLS_RULES } from "./tools/index.ts";
 import { createFileStore, sweepUnused } from "./tools/files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
+import { createTurnFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
 import {
   createTunnel,
@@ -315,6 +316,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       env: { ...env },
       situation,
       tools,
+      files: createTurnFiles(folder, record, files),
     });
     const turns = runner;
     worker = record.startWorker({

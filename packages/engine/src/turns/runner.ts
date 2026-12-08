@@ -17,6 +17,7 @@ import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
+import type { TurnFiles } from "./files.ts";
 import type { Live } from "./live.ts";
 
 /** A task's agent session is closed after this long without a turn. */
@@ -73,6 +74,8 @@ export interface TurnRunnerOptions {
   situation?: Situation;
   /** The engine's tools for agents; without it a session is opened with none. */
   tools?: ToolGrants;
+  /** Hands the agent the files a person's message carries; without it, a turn gets none. */
+  files?: TurnFiles;
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -195,7 +198,7 @@ function newRunning(id: string, taskId: string): Running {
  * as it goes. At creation it stops what the last process left running.
  */
 export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
-  const { record, agents, resolveBot, live, clock, env = {}, situation, tools } = options;
+  const { record, agents, resolveBot, live, clock, env = {}, situation, tools, files } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
   /**
@@ -284,6 +287,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
     if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
+    files?.remove(turn.id);
     const held = turn.session;
     if (held !== undefined && sessions.get(turn.taskId) === held) {
       held.closeIdle = clock.after(SESSION_IDLE_MS, () => void closeSession(turn.taskId, held));
@@ -301,6 +305,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const marked = record.view((state) => state.subscriptionState(subscriptionId)?.outAt != null);
     if (marked) commitAs(turn.taskId, `${turn.id}:back`, "subscription.back", { subscriptionId });
   };
+
+  /** The files the message carries, as the turn's agent is handed them. */
+  const given = (turn: Running, message: Message) =>
+    files === undefined || message.files.length === 0
+      ? []
+      : files.give(
+          turn.id,
+          turn.taskId,
+          message.files.map((file) => file.id),
+        );
 
   const interrupt = (turn: Running): void => {
     void turn.session?.session.interruptTurn().catch(() => {});
@@ -501,7 +515,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : message.fromBot
             ? fromBotText(from?.name, body)
             : body,
-        files: [],
+        files: given(turn, message),
         ...(note === undefined ? {} : { context: note.context }),
       });
     } catch (error) {
@@ -552,7 +566,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         await turn.whenStarted;
         try {
           if (!turn.ended && turn.session !== undefined) {
-            await turn.session.session.steerTurn({ text: guardMark(text) });
+            // A steer carries its message's files into the turn: both agents take them mid-turn.
+            const message = record.view((state) => state.message(messageId));
+            const steered = message === undefined ? [] : given(turn, message);
+            const input = { text: guardMark(text), ...(steered.length > 0 && { files: steered }) };
+            await turn.session.session.steerTurn(input);
             return undefined;
           }
         } catch {
