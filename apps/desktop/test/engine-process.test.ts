@@ -20,9 +20,11 @@ import {
   KILL_WAIT_MS,
   startDesktopEngine,
   startEngineProcess,
+  quitWord,
   startSayingWhy,
   STEADY_MS,
   STOP_WAIT_MS,
+  tryAgainOnTakenPort,
   type EngineChannelPort,
   type EngineChild,
   type StartFailureDialog,
@@ -101,7 +103,7 @@ class FakeChild extends EventEmitter implements EngineChild<FakePort> {
   }
 }
 
-function supervised() {
+function supervised(portTaken?: (port: number) => boolean) {
   const { clock, move, pending } = handClock();
   const children: FakeChild[] = [];
   const forkArgs: unknown[][] = [];
@@ -124,6 +126,7 @@ function supervised() {
     },
     listening: (ready) => listened.push(ready),
     down: () => (downs += 1),
+    ...(portTaken === undefined ? {} : { portTaken }),
     clock,
   });
   return { engine, children, forkArgs, channels, listened, downs: () => downs, move, pending };
@@ -345,6 +348,35 @@ describe("the engine's process, from the main process", () => {
     children[0]!.emit("exit", 1);
     expect(children).toHaveLength(1);
   });
+
+  it("asks, and starts no more by itself, when a restart finds its kept port taken", async () => {
+    for (const again of [false, true]) {
+      const asked: number[] = [];
+      const { children, channels, move, pending, downs } = supervised((port) => {
+        asked.push(port);
+        return again;
+      });
+      children[0]!.listening(4100);
+      // Up, then ended unasked: started again after the first wait.
+      children[0]!.emit("exit", 1);
+      await settle();
+      await move(RETRY_FIRST_MS);
+      expect(children).toHaveLength(2);
+      // That start finds the port taken: its process is stopped, and its end asks the person.
+      channels[1]!.port2.postMessage({ type: "failed", code: "PORT_TAKEN", port: 4100 });
+      await settle();
+      expect(channels[1]!.port1.sent).toEqual([{ type: "stop" }]);
+      children[1]!.emit("exit", 1);
+      await settle();
+      expect(asked).toEqual([4100]);
+      expect(downs()).toBe(2);
+      // No wait is set: "Try again" starts it once more at once, and the other button not at all.
+      expect(pending()).toEqual([]);
+      expect(children).toHaveLength(again ? 3 : 2);
+      await move(RETRY_MAX_MS * 2);
+      expect(children).toHaveLength(again ? 3 : 2);
+    }
+  });
 });
 
 /** The app's log of a failed start, kept out of the test's output for this test. */
@@ -372,7 +404,7 @@ const takenWords = (port: number) => ({
   title: "Clawtrate couldn't start",
   message: "Clawtrate couldn't start",
   detail: `Another program is using port ${port}, which your phone and other apps connect through. Close it, then try again.`,
-  buttons: ["Try again"],
+  buttons: ["Try again", quitWord(process.platform)],
   defaultId: 0,
   cancelId: 1,
 });
@@ -392,7 +424,22 @@ describe("what the app says when its engine can't start", () => {
     expect(errors).toEqual([]);
   });
 
-  it("leaves when the message is closed", async () => {
+  it("names its other button as the menu does on each system, and Esc and a close box press it", () => {
+    for (const [platform, word] of [
+      ["win32", "Exit"],
+      ["darwin", "Quit"],
+      ["linux", "Quit"],
+    ] as const) {
+      expect(quitWord(platform)).toBe(word);
+      // 1 is what Electron answers for the cancel button, so for Esc and a close box too.
+      const { dialog, boxes } = fakeDialog([1, 0]);
+      expect(tryAgainOnTakenPort(dialog, 4100, platform)).toBe(false);
+      expect(tryAgainOnTakenPort(dialog, 4100, platform)).toBe(true);
+      expect(boxes[0]).toMatchObject({ buttons: ["Try again", word], defaultId: 0, cancelId: 1 });
+    }
+  });
+
+  it("leaves on its other button, Esc or a close box", async () => {
     quietErrors();
     const { dialog, boxes } = fakeDialog([1]);
     const start = vi.fn(() => Promise.reject(new EnginePortTakenError(4100)));

@@ -124,7 +124,12 @@ import {
   type HostRuntime,
 } from "../host/runtime.ts";
 import { engineAgents, engineHome, engineReachesHome, ON_ENGINE } from "../engine/mode.ts";
-import { startDesktopEngine, startSayingWhy, type DesktopEngine } from "../engine/process.ts";
+import {
+  startDesktopEngine,
+  startSayingWhy,
+  tryAgainOnTakenPort,
+  type DesktopEngine,
+} from "../engine/process.ts";
 import { computerHost, PILL_FADE, PILL_STOP, PILL_WINDOW } from "./computer.ts";
 import {
   messageBoxOptions,
@@ -760,6 +765,12 @@ async function startOnEngine(): Promise<boolean> {
           serviceName: "Clawtrate Engine",
         }),
       channel: () => new MessageChannelMain(),
+      // A restart that finds its port taken asks as the first start does; the other button quits.
+      portTaken: (port) => {
+        const again = tryAgainOnTakenPort(dialog, port);
+        if (!again) app.exit(1);
+        return again;
+      },
     });
     return engineProcess.started;
   };
