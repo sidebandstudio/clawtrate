@@ -137,6 +137,14 @@ async function isProgram(path: string): Promise<boolean> {
 /** The variable Claude Code reads its configuration folder from: its settings and sign-in. */
 export const CLAUDE_HOME_VARIABLE = "CLAUDE_CONFIG_DIR";
 
+/** The environment with Claude Code's folder set to `home`, when there is one; every start uses it. */
+export function claudeEnv(
+  env: Readonly<Record<string, string>>,
+  home: string | undefined,
+): Record<string, string> {
+  return home === undefined ? { ...env } : { ...env, [CLAUDE_HOME_VARIABLE]: home };
+}
+
 /** The name Claude Code knows the bot's tool server by. */
 export const TOOL_SERVER_NAME = "clawtrate";
 
@@ -159,11 +167,7 @@ export function queryOptions(
   return {
     pathToClaudeCodeExecutable: executable,
     cwd: input.cwd,
-    env: {
-      ...input.env,
-      ...(input.home === undefined ? {} : { [CLAUDE_HOME_VARIABLE]: input.home }),
-      CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
-    },
+    env: { ...claudeEnv(input.env, input.home), CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1" },
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
@@ -245,7 +249,7 @@ export function claudeNameCall(
       "dontAsk",
     ],
     cwd: input.cwd,
-    env: input.env,
+    env: claudeEnv(input.env, input.home),
     stdin: namePrompt(input.text),
   };
 }

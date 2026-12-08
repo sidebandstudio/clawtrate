@@ -16,6 +16,7 @@ import {
   type AgentAdapter,
   type AgentEvent,
   type AgentLimits,
+  type NameTaskInput,
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
@@ -25,6 +26,7 @@ import {
   botEffectHandlers,
   COMMAND_SCOPES,
   createBotResolver,
+  createNamer,
   createTurnRunner,
   FRESH_CONVERSATION_LINE,
   Live,
@@ -287,6 +289,7 @@ type Scripts = Record<string, (readonly ScriptStep[])[]>;
 /** A Codex stand-in: each session plays its home's scripts and reports a session id of its own. */
 function agentByHome(scripts: Scripts) {
   const opened: OpenSessionInput[] = [];
+  const named: NameTaskInput[] = [];
   let sessions = 0;
   const adapter: AgentAdapter = {
     kind: "codex",
@@ -301,8 +304,12 @@ function agentByHome(scripts: Scripts) {
       const turns = scripts[input.home ?? "default"] ?? [];
       return new ScriptedAgent({ turns, sessionId: `session-${++sessions}` }).openSession(input);
     },
+    async nameTask(input) {
+      named.push(input);
+      return `Named under ${input.home === undefined ? "the default" : "its own"}`;
+    },
   };
-  return { adapter, opened };
+  return { adapter, opened, named };
 }
 
 /**
@@ -316,25 +323,30 @@ function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
   clock.advance(10_000);
   const byHome = agentByHome(scripts);
   const adapter = agent ?? byHome.adapter;
-  const { opened } = byHome;
+  const { opened, named } = byHome;
+  const resolveBot = createBotResolver({ record, botsRoot: root, rules: "" });
   const runner = createTurnRunner({
     record,
     agents: new Map([["codex", adapter]]),
-    resolveBot: createBotResolver({ record, botsRoot: root, rules: "" }),
+    resolveBot,
     live: new Live(),
     clock,
     env: { ENGINE_TEST: "yes" },
   });
-  onTestFinished(() => runner.close());
+  const agents = new Map([["codex", adapter]]);
+  const namer = createNamer({ record, agents, resolveBot, env: { ENGINE_TEST: "yes" } });
+  onTestFinished(() => (namer.close(), runner.close()));
   const worker = record.startWorker({
-    handlers: { ...runner.handlers, ...botEffectHandlers(root) },
+    handlers: { ...runner.handlers, ...namer.handlers, ...botEffectHandlers(root) },
     now: clock.now,
+    pools: namer.pools,
   });
   const subscription = (name: string) => {
     const home = folder(`codex-${name.toLowerCase()}-`);
     return { id: madeId(commit(record, "subscription.add", { agent: "codex", name, home })), home };
   };
-  const bot = async (name: string, subscription?: string) => {
+  /** A bot and a task of it, titled `title` (none: it is named from its first message). */
+  const bot = async (name: string, subscription?: string, title = name) => {
     const made = commit(record, "bot.create", {
       name,
       job: "Helps.",
@@ -343,7 +355,7 @@ function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
     });
     await worker.drain();
     const botId = madeId(made);
-    return madeId(commit(record, "task.create", { botId, title: name }));
+    return madeId(commit(record, "task.create", { botId, title }));
   };
   const send = (taskId: string) => commit(record, "message.send", { taskId, text: "Hello" });
   const turn = async (taskId: string) => {
@@ -352,7 +364,7 @@ function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
   };
   const lines = (taskId: string) =>
     record.snapshot(taskId).messages.filter((message) => message.role === "system");
-  return { record, clock, worker, opened, scripts, subscription, bot, send, turn, lines };
+  return { record, clock, worker, opened, named, scripts, subscription, bot, send, turn, lines };
 }
 
 const SAY: ScriptStep = { type: "say", pieces: ["Hi."] };
@@ -379,6 +391,36 @@ describe("a bot behind a subscription", () => {
     await e.turn(taskId);
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
     expect(e.opened).toEqual([]);
+  });
+
+  it("names each bot's task under its own subscription, and not on a folder that has moved", async () => {
+    const e = engine();
+    const a = e.subscription("A");
+    const b = e.subscription("B");
+    e.scripts[a.home] = [[SAY]];
+    e.scripts[b.home] = [[SAY]];
+    e.scripts.default = [[SAY]];
+    const onA = await e.bot("Ada", a.id, "");
+    const onB = await e.bot("Bob", b.id, "");
+    const onDefault = await e.bot("Cy", undefined, "");
+    await Promise.all([e.turn(onA), e.turn(onB), e.turn(onDefault)]);
+    expect(e.named.map((input) => input.home).sort()).toEqual([a.home, b.home, undefined].sort());
+    expect(e.named.every((input) => input.env.ENGINE_TEST === "yes")).toBe(true);
+    const titleOf = (taskId: string) => e.record.snapshot(taskId).task?.title;
+    expect([titleOf(onA), titleOf(onB), titleOf(onDefault)]).toEqual([
+      "Named under its own",
+      "Named under its own",
+      "Named under the default",
+    ]);
+
+    const moved = e.subscription("Moved");
+    const onMoved = await e.bot("Dee", moved.id, "");
+    renameSync(moved.home, `${moved.home}-gone`);
+    onTestFinished(() => rmSync(`${moved.home}-gone`, { recursive: true, force: true }));
+    const asked = e.named.length;
+    await e.turn(onMoved);
+    expect(e.named).toHaveLength(asked);
+    expect(e.record.snapshot(onMoved).task).toMatchObject({ titleSource: "first-message" });
   });
 
   it("starts its agent with that subscription's home, and one on the default with none", async () => {

@@ -278,9 +278,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const markAnswered = (turn: Running): void => {
     if (turn.answered || turn.session === undefined) return;
     turn.answered = true;
-    commitAs(turn.taskId, `${turn.id}:back`, "subscription.back", {
-      subscriptionId: turn.session.subscription,
-    });
+    const subscriptionId = turn.session.subscription;
+    // Read first, so a turn on a subscription in use writes nothing more.
+    const marked = record.view((state) => state.subscriptionState(subscriptionId)?.outAt != null);
+    if (marked) commitAs(turn.taskId, `${turn.id}:back`, "subscription.back", { subscriptionId });
   };
 
   const interrupt = (turn: Running): void => {

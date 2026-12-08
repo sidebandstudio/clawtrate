@@ -45,6 +45,8 @@ export interface NameTaskInput {
   readonly text: string;
   /** The environment the agent's program runs with: nothing else reaches it. */
   readonly env: Readonly<Record<string, string>>;
+  /** The folder the program keeps its settings and sign-in in, as for a session; none for its own. */
+  readonly home?: string;
   /** The folder the program runs in. */
   readonly cwd: string;
   /** How long the program has to answer; `NAME_DEADLINE_MS` when not given. */
