@@ -20,7 +20,111 @@ afterAll(() => claude.remove());
 const of = <T extends AgentEvent["type"]>(events: AgentEvent[], type: T) =>
   events.filter((event): event is Extract<AgentEvent, { type: T }> => event.type === type);
 
+/** A tool call of a stand-in turn: its tool, its input, and its result as Claude Code gives it. */
+interface FileTool {
+  name: string;
+  input: Record<string, unknown>;
+  output?: Record<string, unknown>;
+  failed?: true;
+}
+
+/** The recorded turn with its one command call replaced by these calls, each with its result. */
+function withFileTools(calls: FileTool[]): Recording {
+  const recording = loadRecording("command_output_streaming/claude_transcript.ndjson");
+  type Frame = { type?: string; message: { id?: string; content: Record<string, unknown>[] } };
+  const entries = recording.entries.flatMap((entry) => {
+    const frame = (entry as { frame?: Frame }).frame;
+    const block = frame?.message?.content?.[0];
+    if (frame?.type === "assistant" && block?.type === "tool_use") {
+      return calls.map((call, n) => ({
+        ...entry,
+        frame: {
+          ...frame,
+          message: {
+            ...frame.message,
+            id: `${frame.message.id}-${n}`,
+            content: [{ ...block, id: `toolu_file_${n}`, name: call.name, input: call.input }],
+          },
+        },
+      }));
+    }
+    if (frame?.type === "user" && block?.type === "tool_result") {
+      return calls.map((call, n) => ({
+        ...entry,
+        frame: {
+          ...frame,
+          message: {
+            ...frame.message,
+            content: [
+              {
+                ...block,
+                tool_use_id: `toolu_file_${n}`,
+                content: "Done.",
+                is_error: !!call.failed,
+              },
+            ],
+          },
+          tool_use_result: call.output,
+        },
+      }));
+    }
+    return [entry];
+  });
+  return { ...recording, entries } as Recording;
+}
+
 describe("the Claude Code adapter, against recordings", () => {
+  it("reports what its write and edit tools did to each file, in the agents' one shape", async () => {
+    const at = (name: string) => `/tmp/claude-adapter-test/${name}`;
+    const played = play(
+      withFileTools([
+        { name: "Write", input: { file_path: at("notes.md") }, output: { type: "create" } },
+        { name: "Write", input: { file_path: at("plan.md") }, output: { type: "update" } },
+        { name: "Edit", input: { file_path: at("notes.md") }, output: {} },
+        { name: "MultiEdit", input: { file_path: at("app.ts") }, output: {} },
+        { name: "NotebookEdit", input: { notebook_path: at("cells.ipynb") }, output: {} },
+        { name: "Edit", input: { file_path: at("held.md") }, output: { staged: true } },
+        {
+          name: "Write",
+          input: { file_path: "/elsewhere/outside.txt" },
+          output: { type: "update" },
+        },
+        { name: "Write", input: { file_path: at("refused.md") }, failed: true },
+      ]),
+    );
+    const watched = await open(played);
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    expect(await watched.ended("t1")).toMatchObject({ outcome: "finished" });
+    played.player.finish();
+    const items = of(watched.events, "work_item").filter((item) => item.kind === "file_change");
+    // While each runs, its file is named; what it did is known once it ends.
+    expect(items.filter((item) => item.status === "running").map((item) => item.changes)).toEqual([
+      [{ path: at("notes.md"), kind: "changed" }],
+      [{ path: at("plan.md"), kind: "changed" }],
+      [{ path: at("notes.md"), kind: "changed" }],
+      [{ path: at("app.ts"), kind: "changed" }],
+      [{ path: at("cells.ipynb"), kind: "changed" }],
+      [{ path: at("held.md"), kind: "changed" }],
+      [{ path: "/elsewhere/outside.txt", kind: "changed" }],
+      [{ path: at("refused.md"), kind: "changed" }],
+    ]);
+    const ended = items.filter((item) => item.status !== "running");
+    expect(ended.map((item) => [item.status, item.changes])).toEqual([
+      ["completed", [{ path: at("notes.md"), kind: "made" }]],
+      ["completed", [{ path: at("plan.md"), kind: "changed" }]],
+      ["completed", [{ path: at("notes.md"), kind: "changed" }]],
+      ["completed", [{ path: at("app.ts"), kind: "changed" }]],
+      ["completed", [{ path: at("cells.ipynb"), kind: "changed" }]],
+      ["completed", []],
+      ["completed", [{ path: "/elsewhere/outside.txt", kind: "changed" }]],
+      ["failed", undefined],
+    ]);
+  });
+
   it("plays a simple turn and learns the session id", async () => {
     const played = play("simple/claude_transcript.ndjson");
     const watched = await open(played);

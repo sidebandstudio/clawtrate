@@ -210,6 +210,29 @@ describe("the Codex adapter", () => {
     play.player.finish();
   });
 
+  it("reports each file a patch made, changed, removed or moved, one outside the folder too", async () => {
+    // Hand-made: no recording has a patch that does all of these.
+    const play = playCodex("file_changes");
+    const session = await play.open();
+    await session.startTurn(turn("Tidy the notes."));
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    const items = play.events.of("work_item");
+    expect(items.map((item) => item.status)).toEqual(["running", "completed"]);
+    expect(items.at(-1)).toMatchObject({
+      kind: "file_change",
+      changes: [
+        { path: "<workspace>/notes.txt", kind: "made" },
+        { path: "<workspace>/plan.md", kind: "changed" },
+        { path: "<workspace>/old.txt", kind: "removed" },
+        { path: "<workspace>/draft.md", kind: "removed" },
+        { path: "<workspace>/final.md", kind: "made" },
+        { path: "/elsewhere/outside.txt", kind: "changed" },
+      ],
+    });
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
   it("ends a turn on a usage limit with its reset time, and settles what it left open", async () => {
     // Hand-made: no recording has a usage limit.
     const play = playCodex("usage_limit");
