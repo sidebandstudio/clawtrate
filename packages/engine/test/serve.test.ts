@@ -21,6 +21,9 @@ import type { AgentSetUp } from "../src/agents/setup.ts";
 import {
   askControl,
   checkControlPath,
+  CONTROL_DRAIN_MS,
+  controlFailure,
+  finishConnection,
   CONTROL_DEADLINE_MS,
   CONTROL_SOCKET,
   MAX_CONTROL_CONNECTIONS,
@@ -448,6 +451,115 @@ describe("the control socket", () => {
       "is not a socket",
     );
     expect(readFileSync(path, "utf8")).toBe("kept");
+  });
+
+  it("answers in full a client that reads only once the engine is done with it", async () => {
+    const { home } = homes();
+    const clock = manualClock();
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: agents(),
+      env: {},
+      clock,
+      control: { platform: process.platform },
+    });
+    onTestFinished(() => engine.close());
+    const socket = connectSocket(join(home, CONTROL_SOCKET));
+    onTestFinished(() => void socket.destroy());
+    socket.pause();
+    socket.write('{"request":"status"}\n');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    clock.advance(CONTROL_DRAIN_MS);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const got = new Promise<string>((resolve, reject) => {
+      let text = "";
+      socket.on("data", (data) => (text += String(data)));
+      socket.once("end", () => resolve(text));
+      socket.once("error", reject);
+    });
+    socket.resume();
+    expect(JSON.parse(await got)).toMatchObject({ ok: true, engineId: engine.engineId });
+  });
+
+  it("says busy to a client whose request it never reads", async () => {
+    const { personHome, home } = homes();
+    await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const path = join(home, CONTROL_SOCKET);
+    const silent = Array.from({ length: MAX_CONTROL_CONNECTIONS }, () => {
+      const socket = connectSocket(path);
+      onTestFinished(() => void socket.destroy());
+      return new Promise<void>((resolve) => socket.once("connect", () => resolve()));
+    });
+    await Promise.all(silent);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Far more than the engine reads before it answers: much of it is certainly unread.
+    const got = await new Promise<string>((resolve, reject) => {
+      const socket = connectSocket(path, () => socket.write(Buffer.alloc(256 * 1024, 0x61)));
+      onTestFinished(() => void socket.destroy());
+      let text = "";
+      socket.on("data", (data) => (text += String(data)));
+      socket.once("end", () => resolve(text));
+      socket.once("error", reject);
+    });
+    expect(got).toBe(`${JSON.stringify({ ok: false, reason: "busy" })}\n`);
+  });
+
+  it("writes the answer, then ends, then drains, and only then destroys", () => {
+    const steps: string[] = [];
+    const listeners: { data?: (chunk: Buffer) => void; close?: () => void } = {};
+    let flushed = () => {};
+    const socket = {
+      end: (text: string, done: () => void) => (steps.push(`end ${text.trim()}`), (flushed = done)),
+      on: (_event: "data", listener: (chunk: Buffer) => void) => (listeners.data = listener),
+      once: (_event: "close", listener: () => void) => (listeners.close = listener),
+      removeAllListeners: () => steps.push("stop reading the request"),
+      resume: () => steps.push("read and drop"),
+      destroy: () => steps.push("destroy"),
+    };
+    const clock = manualClock();
+    finishConnection(socket, { ok: false, reason: "busy" }, clock, () => steps.push("release"));
+    listeners.data?.(Buffer.from("more"));
+    expect(steps).toEqual([
+      "stop reading the request",
+      "read and drop",
+      'end {"ok":false,"reason":"busy"}',
+    ]);
+    clock.advance(CONTROL_DRAIN_MS);
+    expect(steps).not.toContain("destroy");
+    flushed();
+    expect(steps.at(-1)).toBe("release");
+    clock.advance(CONTROL_DRAIN_MS - 1);
+    expect(steps).not.toContain("destroy");
+    clock.advance(1);
+    expect(steps.at(-1)).toBe("destroy");
+
+    // A client that closes first ends the drain: nothing is destroyed after.
+    const second: string[] = [];
+    let close = () => {};
+    finishConnection(
+      {
+        ...socket,
+        end: (_text: string, done: () => void) => done(),
+        once: (_event: "close", listener: () => void) => (close = listener),
+        destroy: () => second.push("destroy"),
+      },
+      { ok: true },
+      clock,
+      () => {},
+    );
+    close();
+    clock.advance(CONTROL_DRAIN_MS);
+    expect(second).toEqual([]);
+  });
+
+  it("reads a reset before any answer as busy, and keeps any other failure", () => {
+    const failure = (code: string) => Object.assign(new Error(`${code} from the system`), { code });
+    expect(controlFailure(failure("ECONNRESET"), false)).toEqual({ ok: false, reason: "busy" });
+    expect(controlFailure(failure("EPIPE"), false)).toEqual({ ok: false, reason: "busy" });
+    expect(controlFailure(failure("ECONNRESET"), true)).toMatchObject({ code: "ECONNRESET" });
+    expect(controlFailure(failure("ENOENT"), false)).toMatchObject({ name: "NoEngineError" });
+    expect(controlFailure(failure("EACCES"), false)).toMatchObject({ code: "EACCES" });
   });
 
   it("cuts a silent connection by the engine's own clock", async () => {

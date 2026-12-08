@@ -14,6 +14,8 @@ export const MAX_CONTROL_REQUEST_BYTES = 1024;
 export const CONTROL_DEADLINE_MS = 5000;
 /** At most this many connections at once; another is told the engine is busy. */
 export const MAX_CONTROL_CONNECTIONS = 4;
+/** After its answer, what a connection still sends is read and dropped this long at most. */
+export const CONTROL_DRAIN_MS = 1000;
 
 /** The longest socket path the system takes, its closing zero byte included. */
 const SOCKET_PATH_LIMIT: Partial<Record<NodeJS.Platform, number>> = { darwin: 104, linux: 108 };
@@ -83,6 +85,39 @@ export interface ControlSocket {
   close(): Promise<void>;
 }
 
+/** What `finishConnection` does with a connection: a socket's own methods and events. */
+export interface Finishing {
+  end(text: string, flushed: () => void): unknown;
+  on(event: "data", listener: (chunk: Buffer) => void): unknown;
+  once(event: "close", listener: () => void): unknown;
+  removeAllListeners(event: "data"): unknown;
+  resume(): unknown;
+  destroy(): unknown;
+}
+
+/**
+ * Gives a connection its one answer and lets it go. The answer is written and the writing side
+ * ended; once the answer is flushed, `release` gives the connection's place back, and what the
+ * client still sends is read and dropped until it closes or `CONTROL_DRAIN_MS` pass, and only then
+ * is it destroyed. A socket destroyed with input unread is reset on Linux, and the reset can reach
+ * the client before the answer does.
+ */
+export function finishConnection(
+  socket: Finishing,
+  answer: ControlAnswer,
+  clock: ControlOptions["clock"],
+  release: () => void,
+): void {
+  socket.removeAllListeners("data");
+  socket.on("data", () => {});
+  socket.resume();
+  socket.end(`${JSON.stringify(answer)}\n`, () => {
+    release();
+    const cancel = clock.after(CONTROL_DRAIN_MS, () => socket.destroy());
+    socket.once("close", cancel);
+  });
+}
+
 /** The engine's clock, and the system the socket's path is measured for. */
 export interface ControlOptions {
   clock: { after(ms: number, fn: () => void): () => void };
@@ -115,25 +150,32 @@ export async function startControlSocket(
     unlinkSync(path);
   }
 
+  /** Every connection, to be cut when the socket closes. */
   const open = new Set<Socket>();
-  /** The one answer a connection gets: once it is written, the connection is cut. */
-  const reply = (socket: Socket, answer: ControlAnswer): void => {
-    socket.removeAllListeners("data");
-    socket.end(`${JSON.stringify(answer)}\n`, () => socket.destroy());
-  };
+  /** The connections that hold a place: from their start until their answer is written. */
+  const placed = new Set<Socket>();
   const serve = (socket: Socket): void => {
-    socket.on("error", () => socket.destroy());
-    if (open.size >= MAX_CONTROL_CONNECTIONS) return reply(socket, { ok: false, reason: "busy" });
     open.add(socket);
+    socket.on("error", () => socket.destroy());
+    socket.once("close", () => {
+      open.delete(socket);
+      placed.delete(socket);
+    });
+    const release = (): void => void placed.delete(socket);
+    if (placed.size >= MAX_CONTROL_CONNECTIONS) {
+      return finishConnection(socket, { ok: false, reason: "busy" }, clock, release);
+    }
+    placed.add(socket);
     const chunks: Buffer[] = [];
     let size = 0;
-    const answer = (given: ControlAnswer): void => reply(socket, given);
-    // Until the connection is gone, whether or not it has its answer.
+    // A connection that has not sent its request in time. All it sent has been read.
     const cancelDeadline = clock.after(CONTROL_DEADLINE_MS, () => socket.destroy());
-    socket.on("close", () => {
+    socket.once("close", cancelDeadline);
+    // One that has is let go by its drain.
+    const answer = (given: ControlAnswer): void => {
       cancelDeadline();
-      open.delete(socket);
-    });
+      finishConnection(socket, given, clock, release);
+    };
     socket.on("data", (chunk: Buffer) => {
       const end = chunk.indexOf(0x0a);
       const part = end === -1 ? chunk : chunk.subarray(0, end);
@@ -185,6 +227,23 @@ export class NoEngineError extends Error {
 }
 
 /**
+ * What a client's socket error means: no engine, the engine's busy answer (a reset or a broken
+ * pipe before any answer was read is a connection refused at the limit), or the error itself.
+ */
+export function controlFailure(
+  error: NodeJS.ErrnoException,
+  answerRead: boolean,
+): ControlAnswer | Error {
+  const code = error.code ?? "";
+  if (["ENOENT", "ECONNREFUSED", "ENOTSOCK"].includes(code))
+    return new NoEngineError(error.message);
+  if (!answerRead && (code === "ECONNRESET" || code === "EPIPE")) {
+    return { ok: false, reason: "busy" };
+  }
+  return error;
+}
+
+/**
  * Sends `request` to the engine serving `home` and resolves with its answer. With no socket
  * there, or nothing listening on it, it rejects with `NoEngineError`.
  */
@@ -207,8 +266,9 @@ export function askControl(
     socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
     socket.on("data", (chunk: Buffer) => chunks.push(chunk));
     socket.on("error", (error: NodeJS.ErrnoException) => {
-      const missing = ["ENOENT", "ECONNREFUSED", "ENOTSOCK"].includes(error.code ?? "");
-      reject(missing ? new NoEngineError(error.message) : error);
+      const failure = controlFailure(error, chunks.length > 0);
+      if (failure instanceof Error) reject(failure);
+      else resolve(failure);
     });
     socket.on("end", () => {
       try {
