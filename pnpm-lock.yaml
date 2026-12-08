@@ -119,6 +119,9 @@ importers:
       '@clawtrate/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@clawtrate/engine-client':
+        specifier: workspace:*
+        version: link:../../packages/engine-client
       '@clawtrate/ui':
         specifier: workspace:*
         version: link:../../packages/ui
