@@ -112,6 +112,8 @@ It prints one line once it listens, then stops when its standard input ends:
 
 The `3< <(…)` form is bash. A parent program passes the pipe as a fourth entry of the child's standard streams instead.
 
+`clawtrate-engine code --port <n> --secret-fd <n> [--host <name[:port]>]` asks the engine already running on `127.0.0.1` at that port for a one-time code (see [Devices](#devices)), with the owner's secret read the same way. It prints `{"code":…,"expiresAt":…,"host":…}` on one line and exits with 0, or prints the reason on standard error and exits with 1. It never opens the home.
+
 An empty home has no bots, so the run above starts no agent program. Once a bot exists and gets a message, the program uses `realAgents()`, which starts the person's own `codex` or `claude`. That needs the program installed and signed in on your computer.
 
 A program that runs the engine in its own process calls `startEngine` (`start.ts`) instead:
@@ -146,7 +148,7 @@ A client opens `ws://127.0.0.1:<port>/ws`. The `Host` header must be a loopback 
 
 | The client sends                                                                            | The engine answers                                                                                                                                                                                                                                                                                                               |
 | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello` (first, once, within 10 s)                                                          | `welcome` with `engineId`, `startId`, `version` and `scopes`, or `refused` (`protocol`, `credential` or `malformed`) and the socket closes.                                                                                                                                                                                      |
+| `hello` (first, once, within 10 s) with a `credential`, or `pair: { code, name }`           | `welcome` with `engineId`, `startId`, `version` and `scopes` (and `device: { id, token }` after a `pair`), or `refused` (`protocol`, `credential` or `malformed`) and the socket closes.                                                                                                                                         |
 | `command`: changes the record                                                               | `result`: `ok`, `committed`, `sequence` and the ids it `made`, or `ok: false` with a `reason`.                                                                                                                                                                                                                                   |
 | `read`: changes nothing                                                                     | `answer` with a `value`, or a `reason`.                                                                                                                                                                                                                                                                                          |
 | `call`: changes something outside the record, at once (`bot.file.write`, `task.name.again`) | `answer`, once its work ends.                                                                                                                                                                                                                                                                                                    |
@@ -154,13 +156,21 @@ A client opens `ws://127.0.0.1:<port>/ws`. The `Host` header must be a loopback 
 | `follow` a task                                                                             | `task.snapshot` with its newest messages, turns at work and open requests. With `after`, the `task.events` since that sequence instead, unless they are more than 128 or 1 MiB, or already pruned. Then `task.events` as they commit, and `task.live` pieces of a reply while it streams (never stored; a piece may be dropped). |
 | `unfollow`, `ping`                                                                          | Nothing, `pong`.                                                                                                                                                                                                                                                                                                                 |
 
-**Scopes** are `read`, `operate` and `manage`. `src/wire/scopes.ts` gives the scope each command, read and call kind needs. A kind missing from those tables is refused, even when the record has a decider for it. Today the only credential is the owner's secret, which gives all three scopes. Command ids that start with `effect:` are kept for the worker.
+**Scopes** are `read`, `operate`, `manage` and `owner`. `src/wire/scopes.ts` gives the scope each command, read and call kind needs. A kind missing from those tables is refused, even when the record has a decider for it. The owner's secret gives all four; a device session gives `read`, `operate` and `manage`, never `owner`. Command ids that start with `effect:` are kept for the worker.
+
+### Devices
+
+- `device.code.create` `{ host? }` (call, `manage`) answers `{ code, expiresAt, host }`: 20 characters of base32, good once for 5 minutes, kept only as a hash in memory, at most 5 alive. Making one turns sharing on. A device's code is for the host its own socket came in by; the owner may name any host or none.
+- A `host` is answered for device sessions only, while a live code or a session holds it. The owner's secret is refused through it.
+- `hello` with `pair` exchanges a code for a session; its token is in that `welcome` only, and kept only as a hash. Later hellos say the token as `credential`. A wrong, used or expired code is refused as a wrong credential is; 5 failures within a minute drop every live code.
+- A session is refused 30 days after its last use. `devices.list` (read, `manage`), `device.rename` and `device.revoke` (calls, `manage`); a revoked session's sockets get `refused` with `revoked` and close.
+- `sharing.off` (call, `owner`) revokes every session and drops every code. With sharing off only the owner's secret is taken. The shell carries `sharing: { on, devices }`.
 
 An exchange with a scripted agent, trimmed (`>` is the client):
 
 ```text
 > {"t":"hello","protocol":1,"credential":"<owner's secret>"}
-< {"t":"welcome","protocol":1,"engineId":"5a2f…","startId":"4f05…","version":"0.0.0","scopes":["read","operate","manage"]}
+< {"t":"welcome","protocol":1,"engineId":"5a2f…","startId":"4f05…","version":"0.0.0","scopes":["read","operate","manage","owner"]}
 > {"t":"follow","stream":"shell"}
 < {"t":"shell","sequence":0,"tasks":[],"bots":[]}
 > {"t":"command","id":"c-1","kind":"bot.create","payload":{"name":"Ada","job":"","agent":"codex"}}

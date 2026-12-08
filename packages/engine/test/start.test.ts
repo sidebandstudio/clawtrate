@@ -22,8 +22,16 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { MAX_SECRET_BYTES, parseEngineArgs, readSecret, runEngine } from "../src/bin.ts";
 import {
+  MAX_SECRET_BYTES,
+  parseCodeArgs,
+  parseEngineArgs,
+  readSecret,
+  runCode,
+  runEngine,
+} from "../src/bin.ts";
+import {
+  ENGINE_PROTOCOL,
   ENGINE_RULES,
   HomeInUseError,
   RESTARTED_LINE,
@@ -33,7 +41,7 @@ import {
   TOOLS_RULES,
   type StartEngineOptions,
 } from "../src/index.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 /** The environment the agents get in these tests. */
 const ENV = { ENGINE_TEST: "yes" };
@@ -634,6 +642,85 @@ describe("the engine's command", () => {
     expect(await peer.closed).toBe(1001);
     // The home is free again.
     await (await start(home, scripted([]).agents)).engine.close();
+  });
+
+  it("code: takes the engine's port, the descriptor of the owner's secret and an optional host", () => {
+    expect(parseCodeArgs(["--port", "4100", "--secret-fd", "3"])).toEqual({
+      port: 4100,
+      secretFd: 3,
+    });
+    expect(parseCodeArgs(["--port", "1", "--secret-fd", "9", "--host", "studio:4100"])).toEqual({
+      port: 1,
+      secretFd: 9,
+      host: "studio:4100",
+    });
+    expect(() => parseCodeArgs(["--secret-fd", "3"])).toThrow("--port");
+    expect(() => parseCodeArgs(["--port", "65536", "--secret-fd", "3"])).toThrow("--port");
+    expect(() => parseCodeArgs(["--port", "0", "--secret-fd", "3"])).toThrow("--port");
+    expect(() => parseCodeArgs(["--port", "4100", "--secret-fd", "2"])).toThrow("3 or more");
+    expect(() => parseCodeArgs(["--port", "4100", "--secret-fd", "3", "--home", "/e"])).toThrow();
+  });
+
+  it("code: asks the running engine for a one-time code, prints it on one line, and a device pairs with it", async () => {
+    const { engine } = await run(new PassThrough());
+    const folder = tempDir("engine-code-");
+    const fdOf = (text: string) => {
+      const path = join(folder, `secret-${++ids}`);
+      writeFileSync(path, text);
+      return String(openSync(path, "r"));
+    };
+    const code = async (...argv: string[]) => {
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      const status = await runCode({ argv, stdout, stderr });
+      return { status, out: String(stdout.read() ?? ""), err: String(stderr.read() ?? "") };
+    };
+    const port = String(engine.port);
+
+    const host = "studio.example:4100";
+    const made = await code("--port", port, "--secret-fd", fdOf(`${SECRET}\n`), "--host", host);
+    expect(made).toMatchObject({ status: 0, err: "" });
+    expect(made.out.endsWith("\n")).toBe(true);
+    const printed = JSON.parse(made.out) as { code: string; expiresAt: number; host: string };
+    expect(printed).toEqual({
+      code: expect.stringMatching(/^[A-Z2-7]{20}$/) as string,
+      expiresAt: expect.any(Number) as number,
+      host,
+    });
+    const phone = await connect(engine.port, { host });
+    phone.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      pair: { code: printed.code, name: "Phone" },
+    });
+    expect(await phone.next()).toMatchObject({
+      t: "welcome",
+      scopes: ["read", "operate", "manage"],
+    });
+
+    // Without a host the owner adds none.
+    const plain = await code("--port", port, "--secret-fd", fdOf(SECRET));
+    expect(JSON.parse(plain.out)).toMatchObject({ host: null });
+
+    // A failure is one plain line on standard error, and never the secret.
+    const failures = [
+      await code("--port", port, "--secret-fd", fdOf("not-the-owners-secret-at-all-0123456789")),
+      await code("--port", port, "--secret-fd", fdOf(SECRET), "--host", "not a host"),
+      await code("--port", port),
+    ];
+    const closed = createServer();
+    await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+    const { port: unused } = closed.address() as { port: number };
+    await new Promise((resolve) => closed.close(resolve));
+    failures.push(await code("--port", String(unused), "--secret-fd", fdOf(SECRET)));
+    expect(failures.map(({ status, out }) => [status, out])).toEqual(Array(4).fill([1, ""]));
+    expect(failures.map(({ err }) => err)).toEqual([
+      "The engine did not take the owner's secret.\n",
+      "The engine made no code: The host is not a name or address with a port.\n",
+      "--secret-fd <n> is needed.\n",
+      `No engine answered on port ${unused}.\n`,
+    ]);
+    for (const { err } of failures) expect(err).not.toContain(SECRET);
   });
 
   it("closes at once when its input ended before it listened", async () => {
