@@ -5,7 +5,6 @@ import {
   DEVICE_SESSION_TTL_MS,
   ENGINE_PROTOCOL,
   LAST_SEEN_WRITE_MS,
-  MAX_FAILED_PAIRINGS,
   PAIR_CODE_TTL_MS,
   SCHEMA_VERSION,
   type EngineRecord,
@@ -109,18 +108,13 @@ describe("one-time codes", () => {
     await paired(port, code, { name: "é".repeat(60) });
   });
 
-  it("drops every live code after a few failed pairings; the owner and the devices keep working", async () => {
+  it("is not dropped by wrong guesses, so no other program can keep the owner from pairing", async () => {
     const { port, me } = await setUp();
-    const device = await paired(port, (await makeCode(me)).code);
     const live = await makeCode(me);
-    for (let failure = 0; failure < MAX_FAILED_PAIRINGS; failure += 1) {
+    for (let failure = 0; failure < 20; failure += 1) {
       expect((await pair(port, `GUESS${failure}`)).frame).toEqual(REFUSED);
     }
-    expect((await pair(port, live.code)).frame).toEqual(REFUSED);
-    await owner(port);
-    expect(await ask(me, "read", "devices.list")).toMatchObject({ value: [{ id: device.id }] });
-    expect((await hello(port, device.token)).frame).toMatchObject({ t: "welcome" });
-    await paired(port, (await makeCode(me)).code);
+    await paired(port, live.code);
   });
 
   it("appears, as does the token, in no table, event, receipt, log line or frame but the one answer that carries each", async () => {

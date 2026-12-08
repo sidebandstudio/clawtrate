@@ -11,9 +11,6 @@ import type { DeviceRows } from "./rows.ts";
 export const PAIR_CODE_TTL_MS = 5 * 60_000;
 /** At most this many codes are alive at once; making another drops the oldest. */
 export const MAX_LIVE_CODES = 5;
-/** This many failed pairings within `FAILED_PAIRINGS_WINDOW_MS` drop every live code. */
-export const MAX_FAILED_PAIRINGS = 5;
-export const FAILED_PAIRINGS_WINDOW_MS = 60_000;
 /** A device session is refused this long after its last use. */
 export const DEVICE_SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
 /** A session's `lastSeenAt` is written at most once in this long. */
@@ -66,7 +63,7 @@ interface Session {
 export interface Devices {
   /** A new code, good once, for `PAIR_CODE_TTL_MS`. Sharing is on from now. */
   makeCode(host: string | null): { code: string; expiresAt: number };
-  /** The live code `given` is, or undefined after counting a failure. */
+  /** The live code `given` is, or undefined. */
   findCode(given: string): Code | undefined;
   /** Uses `code` up and opens a session for the device that gave it. */
   redeem(code: Code, name: string): { id: string; token: string; scopes: Scope[] };
@@ -99,8 +96,9 @@ export function createDevices(rows: DeviceRows, now: () => number): Devices {
     ]),
   );
   let sharing = rows.sharing();
+  // No count of failed pairings is kept: a 100-bit code cannot be guessed, and dropping codes
+  // after failures would let any program on the network keep the owner from pairing at all.
   let codes: Code[] = [];
-  let failures: number[] = [];
   const listeners = new Set<() => void>();
   const changed = (): void => {
     for (const listener of [...listeners]) listener();
@@ -122,15 +120,6 @@ export function createDevices(rows: DeviceRows, now: () => number): Devices {
     }
     return [...sessions.values()];
   };
-  const failed = (): void => {
-    const at = now();
-    failures = failures.filter((when) => at - when < FAILED_PAIRINGS_WINDOW_MS);
-    failures.push(at);
-    if (failures.length < MAX_FAILED_PAIRINGS) return;
-    codes = [];
-    failures = [];
-    changed();
-  };
 
   return {
     makeCode(host) {
@@ -147,7 +136,6 @@ export function createDevices(rows: DeviceRows, now: () => number): Devices {
       // Every live code is compared, in constant time, whichever matches.
       let found: Code | undefined;
       for (const code of liveCodes()) if (timingSafeEqual(code.hash, hash)) found = code;
-      if (found === undefined) failed();
       return found;
     },
     redeem(code, name) {
@@ -212,7 +200,6 @@ export function createDevices(rows: DeviceRows, now: () => number): Devices {
       const revoked = [...sessions.keys()];
       sessions.clear();
       codes = [];
-      failures = [];
       rows.setSharing((sharing = false));
       changed();
       return revoked;
