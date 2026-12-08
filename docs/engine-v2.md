@@ -126,22 +126,33 @@ It resolves with `{ port, engineId, close() }` once the socket listens.
 
 ### With no app: `serve` and `pair`
 
-On a computer nobody sits at, two commands run the engine and let the first device in. They work on macOS and Linux; on Windows they say they are not available yet.
+On a computer nobody sits at, these commands run the engine and let the first device in. They work on macOS and Linux; on Windows they say they are not available yet.
 
 ```sh
 node packages/engine/src/bin.ts serve [--home <folder>] [--port <n>]
-node packages/engine/src/bin.ts pair [--home <folder>] [--host <name[:port]>]
+node packages/engine/src/bin.ts pair [--home <folder>] [--host <name[:port]> | --tailscale]
+node packages/engine/src/bin.ts status [--home <folder>]
+node packages/engine/src/bin.ts sharing off [--home <folder>]
+node packages/engine/src/bin.ts tunnel off [--home <folder>]
 ```
 
 - `serve` runs the engine in the foreground until `SIGTERM` or `SIGINT`, with the person's real agents and with agent set-up on, so a paired device may install an agent. It prints the home, the port, and that `pair` lets a device in.
+- `serve` also lets the engine use Tailscale on that computer, through its tunnel (`src/tunnel/`, the calls `tunnel.on`, `tunnel.off` and `tunnel.look`). The engine changes what Tailscale serves only when the person asks: `pair --tailscale` adds its entry, and `tunnel off` removes it. `pair` with no address only looks.
 - Nobody holds the owner's secret under `serve`, so no app can start an agent's sign-in there. An agent installed from a paired app is signed in by running its own sign-in command in a terminal on that computer. The agent's entry in the shell shows that command as `signInCommand` (`codex login` or `claude auth login`).
-- Its home is `--home`, else `~/.clawtrate-engine`, apart from the app's own engine. Besides the record and `bots/`, it keeps `serve.json` (`0600`: the port in use, and the host `pair` was last given) and, while it runs, `control.sock`. A `serve.json` that cannot be read or understood fails `serve`, and the file is left as it is.
-- Its port is `--port`, else the one kept in `serve.json`, else 4790. A port in use fails the start, and so does one that anything answers on at `127.0.0.1` or `::1`, such as a program listening on every address. A tunnel points at one port, so another is never picked.
+- Its home is `--home`, else `~/.clawtrate-engine`, apart from the app's own engine. Besides the record and `bots/`, it keeps `serve.json` (`0600`: the host `pair` was last given) and, while it runs, `control.sock`. A `serve.json` that cannot be read or understood fails `serve`, and the file is left as it is.
+- Its port is `--port`, else the last one, else 4790. The engine keeps it in its record whether or not anything points at it, because a person's own tunnel may. A port in use fails the start, and so does one that anything answers on at `127.0.0.1` or `::1`, such as a program listening on every address. Either way `serve` prints the engine's one line and exits with 3. It never moves to another port.
 - No owner's secret is kept or asked for. `serve` makes one at random for the run, in memory only, and nothing uses it.
 - `control.sock` is how `pair` reaches a running engine. The home is `0700` and the socket `0600`, so being able to open it is the proof: the same user on the same computer, with no secret.
-- That proof reaches further than `pair`. A code asked for with no address can be used on that computer itself, so any program running as that user, a bot's agent included, can let itself in as a device, with everything a paired device may do, across every bot. A bot whose agent already has the run of the computer gains nothing it did not have. An engine started by the app has no such socket.
-- The socket takes one line of JSON and answers one, then closes: `{"request":"code","host":…}`, `{"request":"status"}` or `{"request":"sharing-off"}`, each as the owner. Anything else is refused. A request is at most 1024 bytes and must come within 5 seconds, and a connection gives its place back once its answer is written. What it sends after that is read and dropped until it closes, for a second at most, so the answer is never lost to a reset. At most 4 connections hold a place at once; one more is answered `busy`. A socket file left by an engine that died is removed once the home's lock is held; a link or a file at that path is refused. An engine started with `--secret-fd` opens no socket.
-- `pair` prints a code, when it expires, the address, and a link a phone opens (`clawtrate://pair?host=<host>&code=<code>`). The address is `--host` (kept for next time), else the kept one, else the HTTPS address the person's tunnel already serves the engine's port at, read from the tunnel's status and never changed. A host is kept as a client sends it: lower case, and without `:443`. With none, no code is made and `pair` says what to pass.
+- That proof reaches further than `pair`. A code can be asked for this computer itself (`"host": null`), so any program running as that user, a bot's agent included, can let itself in as a device, with everything a paired device may do, across every bot. A bot whose agent already has the run of the computer gains nothing it did not have. An engine started by the app has no such socket.
+- The socket takes one line of JSON and answers one, then closes. Each request is done as the owner:
+  - `{"request":"code","host":…}` makes a code. With no `host`, the code carries the host the engine's tunnel serves it at; with none, the answer is `no-address` and no code is made.
+  - `{"request":"status"}` answers the port, the engine's id, sharing, and the tunnel as the shell shows it, or `null` for an engine without one.
+  - `{"request":"sharing-off"}` turns every device out.
+  - `{"request":"tunnel-on"}` and `{"request":"tunnel-off"}` answer what `tunnel.on` and `tunnel.off` answer.
+- Anything else is refused. A request is at most 1024 bytes and must come within 5 seconds. A connection keeps its place while its answer is made, and gives it back once the answer is written or the connection closes; one that closes first is written nothing. What it sends after its answer is read and dropped until it closes, for a second at most, so the answer is never lost to a reset. At most 4 connections hold a place at once; one more is answered `busy`. A socket file left by an engine that died is removed once the home's lock is held; a link or a file at that path is refused. An engine started with `--secret-fd` opens no socket.
+- `pair` prints a code, when it expires, the address, and a link a phone opens (`clawtrate://pair?host=<host>&code=<code>`). The address is `--host` (kept for next time), else the kept one, else the host the engine's own look finds serving its port on Tailscale, whether the engine added that entry or a person did by hand. A host is kept as a client sends it: lower case, and without `:443`. With none, no code is made and `pair` says what to pass.
+- `pair --tailscale` turns the engine's entry on first and makes a code that carries its host. When Tailscale can't serve the engine, `pair` names the reason and the command to run by hand, and makes no code.
+- `tunnel off` removes the entry the engine added. It leaves an entry it did not add, and one it added for an earlier port, and prints the command that removes each by hand.
 - `status` prints the port, the engine's id and whether sharing is on; `sharing off` turns every device out.
 
 ## The record
