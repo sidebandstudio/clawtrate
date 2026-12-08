@@ -398,6 +398,33 @@ describe("starting the engine", () => {
     expect(late.counts).toEqual({ started: 0, closed: 1 });
   });
 
+  it("closes a removed bot's idle session before its folder moves", async () => {
+    const home = newHome();
+    let folder = "";
+    let folderAtClose: boolean | undefined;
+    const kept = scripted([say("Hello there")], {
+      close: () => (folderAtClose ??= existsSync(folder)),
+    });
+    const { engine } = await start(home, kept.agents);
+    const peer = await owner(engine.port);
+    const { botId, taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Hi");
+    await eventOf(peer, "turn.ended");
+    folder = String(kept.agent.opened[0]?.cwd);
+    expect(kept.counts.closed).toBe(0);
+
+    await command(peer, "bot.remove", { botId });
+    await until(
+      peer,
+      (frame) =>
+        frame.t === "shell" &&
+        (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "removed"),
+    );
+    expect(kept.counts.closed).toBe(1);
+    expect(folderAtClose).toBe(true);
+    expect(existsSync(folder)).toBe(false);
+  });
+
   it("keeps a steered message the closing engine could not hand on, and gives it its own turn at the next start", async () => {
     const home = newHome();
     const gate = deferred();

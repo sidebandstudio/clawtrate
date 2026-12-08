@@ -229,6 +229,7 @@ Verified by reading the code:
 - `packages/agents/src/claude/launch.ts` looks for `claude.exe` on Windows, and uses a different path per system for the managed tool-server file.
 - `packages/import/src/hermes/homes.ts` also looks under `%LOCALAPPDATA%` on Windows. Its test passes `platform: "win32"`, so it runs anywhere.
 - `packages/engine/src/bin.ts` stops on `SIGTERM` and `SIGINT`. On Windows, ending its standard input is the way to stop it.
+- `packages/engine/src/bots/index.ts` makes a bot's folder by renaming a temporary folder into place, onto the empty folder that holds its name. Windows does not rename a folder onto one that is there, so there the empty folder is removed first.
 
 Not settled by reading the code. A Windows contributor should check these first:
 
