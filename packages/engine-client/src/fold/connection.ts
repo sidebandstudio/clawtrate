@@ -10,6 +10,19 @@ import {
 
 type Welcome = Extract<ServerFrame, { t: "welcome" }>;
 
+/**
+ * The computer the engine's bots run on, as the app says it. The engine's owner is on that
+ * computer: "this Mac" or "this PC". A paired app is on another, said by its name.
+ */
+export function computerOf(frame: Pick<Welcome, "scopes" | "computer">): string {
+  const { computer } = frame;
+  if (computer === undefined) return "this computer";
+  if (!frame.scopes.includes("owner")) return computer.host;
+  if (computer.os.startsWith("macOS")) return "this Mac";
+  if (computer.os.startsWith("Windows")) return "this PC";
+  return "this computer";
+}
+
 export function welcomed(
   connection: ConnectionState,
   frame: Welcome,
@@ -33,6 +46,7 @@ export function welcomed(
     hello: connection.hello + 1,
     paired: true,
     engine: true,
+    computer: computerOf(frame),
   };
 }
 

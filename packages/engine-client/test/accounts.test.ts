@@ -2,19 +2,171 @@
 // model, and a bot made through one of them, against a real engine in this process.
 import { realpathSync } from "node:fs";
 import type { AgentLook } from "@clawtrate/agents";
-import type { Transcript } from "@clawtrate/core";
+import { initialState, type ClawtrateState, type Transcript } from "@clawtrate/core";
+import type { Shell, ShellAgent, ShellSubscription } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
-import { firstBotModel } from "../../ui/src/bots/words.ts";
+import { engineState, firstBotModel } from "../../ui/src/bots/words.ts";
+import { foldAccounts } from "../src/fold/accounts.ts";
+import { welcomed } from "../src/fold/connection.ts";
 import { accountIdOf, DEFAULT_MODEL, defaultModelName } from "../src/index.ts";
 import { engine, peer, stamp, until } from "./engine.ts";
+
+const READ = { gatewayId: "engine", target: 1, connectedAt: 9 };
+
+const subscription = (
+  agent: ShellSubscription["agent"],
+  more: Partial<ShellSubscription> = {},
+): ShellSubscription => ({
+  id: agent,
+  agent,
+  name: "Default",
+  isDefault: true,
+  limits: null,
+  out: null,
+  ...more,
+});
+
+const agentRow = (agent: ShellAgent["agent"], more: Partial<ShellAgent> = {}): ShellAgent => ({
+  agent,
+  state: "ready",
+  lookedAt: 1,
+  canInstall: false,
+  canSignIn: false,
+  installCommand: null,
+  signInCommand: null,
+  installing: false,
+  installUnfinished: false,
+  signingIn: false,
+  lastSignIn: null,
+  ...more,
+});
+
+const shellOf = (subscriptions: ShellSubscription[], agents: ShellAgent[]): Shell => ({
+  sequence: 1,
+  tasks: [],
+  bots: [],
+  subscriptions,
+  agents,
+});
+
+/** The state after a welcome from an engine on `computer`, to a client with `scopes`. */
+function welcomedOn(
+  computer: { host: string; os: string; arch: string } | undefined,
+  scopes: ("read" | "operate" | "manage" | "owner")[] = ["read", "operate", "manage", "owner"],
+): ClawtrateState {
+  const frame = {
+    t: "welcome" as const,
+    protocol: 1,
+    engineId: "engine",
+    startId: "s",
+    version: "0.0.0",
+    scopes,
+    ...(computer ? { computer } : {}),
+  };
+  return { ...initialState, connection: welcomed(initialState.connection, frame, 9) };
+}
+
+const MAC = { host: "studio", os: "macOS (Darwin 24.6.0)", arch: "arm64" };
 
 const replied = (transcript: Transcript | undefined, text: string) =>
   transcript?.items.some(
     (item) =>
       item.role === "assistant" && item.blocks[0]?.kind === "text" && item.blocks[0].text === text,
   ) === true;
+
+describe("accounts' words on the engine", () => {
+  const rows = (state: ClawtrateState) =>
+    state.accounts.accounts.map((each) => [each.id, each.title, each.detail, each.status]);
+
+  it("titles each default plan, a Max plan and a named subscription, said on the engine's computer", () => {
+    const shell = shellOf(
+      [
+        subscription("codex"),
+        subscription("claude"),
+        subscription("codex", { id: "w1", name: "Work", isDefault: false, home: "/w" }),
+      ],
+      [agentRow("codex", { plan: "plus" }), agentRow("claude")],
+    );
+    const state = foldAccounts(welcomedOn(MAC), shell, READ, 10);
+    expect(rows(state)).toEqual([
+      ["codex:codex", "Your ChatGPT plan", "Through Codex on this Mac.", "ok"],
+      ["claude:claude", "Your Claude plan", "Through Claude Code on this Mac.", "ok"],
+      ["codex:w1", "Work", "Through Codex on this Mac.", "ok"],
+    ]);
+
+    const max = shellOf(shell.subscriptions, [
+      agentRow("codex"),
+      agentRow("claude", { plan: "max" }),
+    ]);
+    const onMax = foldAccounts(state, max, READ, 11);
+    expect(onMax.accounts.accounts[1]?.title).toBe("Your Claude Max plan");
+    // A look under way reports no plan: the title stays until the look ends.
+    const looking = shellOf(shell.subscriptions, [
+      agentRow("codex"),
+      agentRow("claude", { state: "looking" }),
+    ]);
+    expect(foldAccounts(onMax, looking, READ, 12).accounts.accounts[1]?.title).toBe(
+      "Your Claude Max plan",
+    );
+  });
+
+  it("names the computer as this Mac or this PC to its owner, by its name to a paired app, and as this computer when not told", () => {
+    const where = (state: ClawtrateState) => state.connection.computer;
+    expect(where(welcomedOn(MAC))).toBe("this Mac");
+    expect(
+      where(welcomedOn({ host: "tower", os: "Windows (Windows_NT 10.0.26100)", arch: "x64" })),
+    ).toBe("this PC");
+    expect(where(welcomedOn(MAC, ["read", "operate"]))).toBe("studio");
+    expect(where(welcomedOn(undefined))).toBe("this computer");
+
+    const shell = shellOf([subscription("claude")], [agentRow("claude")]);
+    const paired = foldAccounts(welcomedOn(MAC, ["read", "operate"]), shell, READ, 10);
+    expect(paired.accounts.accounts[0]?.detail).toBe("Through Claude Code on studio.");
+  });
+
+  it("tells a program that isn't there from one that isn't signed in", () => {
+    const shell = shellOf(
+      [subscription("codex"), subscription("claude")],
+      [agentRow("codex", { state: "not-found" }), agentRow("claude", { state: "not-signed-in" })],
+    );
+    const { accounts } = foldAccounts(welcomedOn(MAC), shell, READ, 10);
+    expect(accounts.accounts.map((each) => each.status)).toEqual(["not-found", "missing"]);
+    expect(accounts.accounts.map((each) => engineState(each, "this Mac"))).toEqual([
+      "Not on this Mac",
+      "Not signed in",
+    ]);
+    // Neither is offered to the first bot.
+    expect(firstBotModel(accounts, null)).toBeNull();
+  });
+
+  it("stays ready when a subscription is added while a look runs: the new account takes its agent's state", () => {
+    const defaults = [subscription("codex"), subscription("claude")];
+    const ready = foldAccounts(
+      welcomedOn(MAC),
+      shellOf(defaults, [agentRow("codex"), agentRow("claude", { state: "not-signed-in" })]),
+      READ,
+      10,
+    );
+    expect(ready.accounts.status).toBe("ready");
+    const added = foldAccounts(
+      ready,
+      shellOf(
+        [...defaults, subscription("claude", { id: "w1", name: "Work", isDefault: false })],
+        [agentRow("codex", { state: "looking" }), agentRow("claude", { state: "looking" })],
+      ),
+      READ,
+      11,
+    );
+    expect(added.accounts.status).toBe("ready");
+    expect(added.accounts.accounts.map((each) => each.status)).toEqual([
+      "ok",
+      "missing",
+      "missing",
+    ]);
+  });
+});
 
 describe("accounts on the engine", () => {
   it("lists each default subscription as an account with the agent's default model", async () => {
@@ -120,7 +272,7 @@ describe("accounts on the engine", () => {
     found = { found: false };
     clock.advance(LOOK_AGAIN_MS);
     await me.apply({ type: "findAccounts" });
-    await until(me.client, () => codex() === "missing");
+    await until(me.client, () => codex() === "not-found");
   });
 
   it("shows a turn that ended because the agent's program is missing as that failure", async () => {

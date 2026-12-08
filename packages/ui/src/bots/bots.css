@@ -704,6 +704,19 @@ button.b-choice:hover {
 }
 
 /* new: model and effort, side by side. Two pill buttons that open menus. */
+/* The engine's one model for an account, as words: nothing opens. */
+.b-model-plain {
+  margin: 0 2px;
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--text);
+}
+
+/* An account on the engine that can't answer: no hover, as nothing is chosen by pressing it. */
+button.b-choice[data-state="unready"]:hover {
+  background: transparent;
+}
+
 .b-pair {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);

@@ -532,6 +532,8 @@ export function ModelPair({
   // an update stands, or nothing. The result points to it only as it is.
   const state = useClawtrateState();
   const note = noteBelow(state, updateRun, update);
+  // On the engine a model goes by its name where it has one; on a gateway, by its id.
+  const shownName = (each: CatalogModel) => (state.connection.engine && each.name) || each.id;
   // What a Refresh found: one line under the row, the rest behind "Why". Nothing before a
   // press, so the menu at rest has no paragraph; the config's model list is said with a result.
   const shownResult =
@@ -648,7 +650,7 @@ export function ModelPair({
           : held.total > held.models.length
             ? `The gateway lists ${count(held.total - held.models.length)} more of ${who}'s models that can't be shown here.`
             : `The gateway lists no more models for ${who}.`,
-      choices: menu.more.map((each) => ({ value: each.id, label: each.id })),
+      choices: menu.more.map((each) => ({ value: each.id, label: shownName(each) })),
       rows: [
         ...(held.total > held.models.length
           ? [
@@ -697,7 +699,7 @@ export function ModelPair({
             ...(menu.pinned ? [{ value: menu.pinned, label: menu.pinned }] : []),
             ...menu.picker.map((each) => ({
               value: each.id,
-              label: each.id,
+              label: shownName(each),
               disabled: !each.available,
               ...(each.available ? {} : { note: "Not available" }),
             })),
