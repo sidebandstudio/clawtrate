@@ -26,10 +26,9 @@ export const SEARCH_PAGES = 5;
 
 const ROLES: Record<string, MessageHit["role"]> = { person: "user", bot: "assistant" };
 
-/** The engine's answer to `task.name.again`; it never fails for `history` or `reset`. */
+/** The engine's answer to `task.name.again`: `empty`, `noModel`, `renamed` or `notSaved` when it fails. */
 type NameAgain =
-  | { status: "renamed" | "unchanged"; name: string }
-  | { status: "failed"; reason: "empty" | "noModel" | "renamed" | "notSaved" };
+  { status: "renamed" | "unchanged"; name: string } | { status: "failed"; reason: string };
 
 type Hit = {
   taskId: string;
@@ -69,7 +68,10 @@ export const TASK_LIST_COMMANDS = {
     heldTo(client, command.stamp);
     const answer = (await client.call("task.name.again", { taskId: command.key })) as NameAgain;
     if (answer.status !== "failed") return answer;
-    return { status: "failed", reason: REGENERATE_FAILED[answer.reason] };
+    // A reason this app doesn't know reads as a name the model didn't write.
+    const known = Object.hasOwn(REGENERATE_FAILED, answer.reason);
+    const reason = known ? (answer.reason as keyof typeof REGENERATE_FAILED) : "noModel";
+    return { status: "failed", reason: REGENERATE_FAILED[reason] };
   },
   async pinTask(command, { client }) {
     heldTo(client, command.stamp);

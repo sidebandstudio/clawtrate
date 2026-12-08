@@ -40,6 +40,8 @@ export interface EngineClientOptions {
   open(url: string): EngineSocket;
   credential: string;
   clock?: EngineClock;
+  /** False when the host reconnects itself: after a drop, nothing is dialled until `connect`. */
+  reconnect?: boolean;
 }
 
 export interface EngineClient extends HostClient {
@@ -67,7 +69,7 @@ export interface EngineClient extends HostClient {
 }
 
 export function createEngineClient(options: EngineClientOptions): EngineClient {
-  const { open, clock = SYSTEM_CLOCK } = options;
+  const { open, clock = SYSTEM_CLOCK, reconnect = true } = options;
   let credential = options.credential;
   const store = createStore<ClawtrateState>(initialState);
   const requests = createRequests(randomId());
@@ -171,6 +173,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     ready = false;
     if (address === null) return;
     requests.dropped();
+    if (!reconnect) return connection({ status: "reconnecting", retryAt: null });
     const wait = retryWait(attempt);
     attempt += 1;
     connection({ status: "reconnecting", retryAt: clock.now() + wait });

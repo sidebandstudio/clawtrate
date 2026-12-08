@@ -75,16 +75,20 @@ function writing(record: TaskRecord, turn: Turn): { messageId: string; text: str
 }
 
 export function transcriptOf(key: string, record: TaskRecord, loadedAt: number | null): Transcript {
-  const running = record.turns.some((turn) => turn.status === "running");
+  // A queued message waits in the outbox, also while nothing runs in its task (the engine's
+  // lanes are all busy), so Send now and Cancel stay within reach.
   const waiting = new Map<string, Turn>();
   for (const turn of record.turns) {
-    if (running && turn.status === "queued") waiting.set(turn.messageId, turn);
+    if (turn.status === "queued") waiting.set(turn.messageId, turn);
   }
   const outbox: OutgoingMessage[] = [];
   const shown: TranscriptItem[] = [];
   for (const message of record.messages) {
     const turn = waiting.get(message.id);
     if (turn !== undefined) outbox.push(outgoing(message, turn));
+    // A system line (an import's fresh start) is drawn from its fields, which an item has no
+    // place for yet: it is left out, never shown as its fallback text.
+    else if (message.line) continue;
     else if (message.role !== "bot" || message.status !== "streaming") shown.push(itemOf(message));
   }
   const runs = record.turns.map((turn) =>

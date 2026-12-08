@@ -1,6 +1,6 @@
 // The connection: catching up after a drop, a command sent again with its id, and refusals.
 import { describe, expect, it } from "vitest";
-import { OutcomeUnknownError, RETRY_FIRST_MS } from "../src/index.ts";
+import { OutcomeUnknownError, RETRY_FIRST_MS, RETRY_MAX_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 
 const texts = (me: Peer, key: string) =>
@@ -122,6 +122,34 @@ describe("the connection to the engine", () => {
     );
     expect(now.items.slice(0, held.items.length)).toEqual(held.items);
     expect(me.client.state.connection.gatewayId).toBe(first.engineId);
+  });
+
+  it("dials nothing after a drop when its host reconnects it, and reconnects by itself otherwise", async () => {
+    const first = await engine([]);
+    const own = await peer(first.address);
+    const held = await peer(first.address, { reconnect: false });
+    await connected(own.client);
+    await connected(held.client);
+
+    await first.close();
+    await until(own.client, (state) => state.connection.status === "reconnecting");
+    const dropped = await until(
+      held.client,
+      (state) => state.connection.status === "reconnecting" && state.connection,
+    );
+    expect(dropped.retryAt).toBeNull();
+    await engine([], { home: first.home, port: first.port });
+    own.clock.advance(RETRY_MAX_MS);
+    held.clock.advance(RETRY_MAX_MS);
+    await connected(own.client);
+    expect(own.sockets).toHaveLength(2);
+    expect(held.sockets).toHaveLength(1);
+    expect(held.client.state.connection.status).toBe("reconnecting");
+
+    // Until the host connects it again.
+    await held.client.connect({ url: first.address });
+    await connected(held.client);
+    expect(held.sockets).toHaveLength(2);
   });
 
   it("ends a refused credential or protocol in the connection's error, and does not try again", async () => {

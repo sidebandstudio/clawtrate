@@ -1,8 +1,18 @@
 // "Regenerate name" and a queued message's "Send now" through the session, against a real engine
 // in this process.
 import type { NameTaskInput, ScriptStep } from "@clawtrate/agents";
-import { REGENERATE_FAILED, type Task } from "@clawtrate/core";
+import {
+  noDesktopUpdates,
+  REGENERATE_FAILED,
+  type ClawtrateBridge,
+  type OutgoingMessage,
+  type Task,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { BridgeProvider } from "../../ui/src/bridge.tsx";
+import { ShelfRow } from "../../ui/src/Composer.tsx";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const row = (me: Peer, botId: string, key: string): Task | undefined =>
@@ -42,6 +52,35 @@ async function fillLanes(me: Peer, botId: string): Promise<string[]> {
   return turns;
 }
 
+/** A queued message's row as the composer's shelf draws it, as text. */
+function shelfRow(message: OutgoingMessage, taskKey: string): string {
+  const refuse = () => Promise.reject(new Error("not in this test"));
+  const bridge: ClawtrateBridge = {
+    desktopUpdates: noDesktopUpdates,
+    info: { kind: "desktop", version: "test", devGateway: null },
+    getState: () => {
+      throw new Error("not in this test");
+    },
+    subscribe: () => () => {},
+    send: refuse,
+    invoke: refuse,
+    attach: refuse,
+  };
+  const row = createElement(ShelfRow, {
+    message,
+    taskKey,
+    stopping: false,
+    asking: false,
+    act: () => {},
+    onTakenBack: () => {},
+    onNotice: () => {},
+  });
+  return renderToStaticMarkup(createElement(BridgeProvider, { bridge, children: row }))
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 const sendText = (me: Peer, key: string, text: string) =>
   me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
 
@@ -57,9 +96,19 @@ describe("Regenerate name on the engine", () => {
     const me = await peer(address);
     const botId = await bot(me);
     const { key } = await me.apply({ type: "createTask", botId, text: "Water", label: "Beds" });
+    await until(me.client, () => row(me, botId, key)?.title === "Beds");
 
-    expect(await again(me, key)).toEqual({ status: "renamed", name: "Watering the beds" });
-    expect(row(me, botId, key)?.title).toBe("Watering the beds");
+    // Each frame reaches the client on a turn of its own: the new title is in the store before
+    // the answer settles the call.
+    const order: string[] = [];
+    const stop = me.client.store.subscribe(() => {
+      if (row(me, botId, key)?.title === "Watering the beds" && !order.includes("title"))
+        order.push("title");
+    });
+    const outcome = await again(me, key).finally(() => order.push("answer"));
+    stop();
+    expect(outcome).toEqual({ status: "renamed", name: "Watering the beds" });
+    expect(order).toEqual(["title", "answer"]);
   });
 
   it("says why a name was not made, in the words the menu shows", async () => {
@@ -109,6 +158,16 @@ describe("Regenerate name on the engine", () => {
     await askedAgain;
     await me.apply({ type: "deleteTask", key, stamp: stamp(me.client) });
     expect(await deleted).toEqual(failed("notSaved"));
+
+    // A reason the engine doesn't send reads as a name the model didn't write.
+    const other = await me.apply({ type: "createTask", botId, text: "Weed", label: "Rows" });
+    given.naming = async () => "Weeding the rows";
+    const call = me.client.call;
+    me.client.call = async (kind, payload) =>
+      kind === "task.name.again"
+        ? { ...((await call(kind, payload)) as object), status: "failed", reason: "busy" }
+        : call(kind, payload);
+    expect(await again(me, other.key)).toEqual(failed("noModel"));
   });
 
   it("lists the name a bot gives a task after its first message", async () => {
@@ -155,9 +214,41 @@ describe("Send now on the engine", () => {
     expect(started.map((turn) => turn.turnId)).toEqual([three, one, two]);
   });
 
+  it("lists a message queued in a task with nothing running, with Send now, and starts it first", async () => {
+    const turns = held();
+    const { address } = await engine(turns.turns, { agent: { clock: turns.clock } });
+    const me = await peer(address);
+    const botId = await bot(me);
+    const busy = await fillLanes(me, botId);
+    const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+    await me.apply({ type: "openSession", key });
+    const two = await sendText(me, key, "Two");
+    const three = await sendText(me, key, "Three");
+    const queued = await until(me.client, (state) => {
+      const transcript = state.transcripts[key];
+      return transcript?.outbox.length === 2 && transcript;
+    });
+    expect(queued.runs.every((run) => run.state !== "running")).toBe(true);
+    expect(queued.outbox.map((message) => [message.id, message.status])).toEqual([
+      [two.messageId, "queued"],
+      [three.messageId, "queued"],
+    ]);
+    expect(shelfRow(queued.outbox[1]!, key)).toBe("Queued Three Send now Cancel");
+
+    await me.apply({ type: "sendQueuedNow", key, messageId: three.messageId });
+    await me.client.command("turn.stop", { turnId: busy[0]! });
+    const started = await until(me.client, (state) => {
+      const transcript = state.transcripts[key];
+      return transcript?.runs.some((run) => run.state === "running") && transcript;
+    });
+    expect(started.outbox.map((message) => message.id)).toEqual([two.messageId]);
+    expect(started.items.map((item) => item.id)).toEqual([three.messageId]);
+    turns.release();
+  });
+
   it("gives a queued message to the running turn when it can take one", async () => {
     const turns = held();
-    const { address } = await engine(turns.turns, {
+    const { address, agent } = await engine(turns.turns, {
       agent: { clock: turns.clock, capabilities: { canSteer: true } },
     });
     const me = await peer(address);
@@ -176,6 +267,7 @@ describe("Send now on the engine", () => {
     });
     expect(joined.items.find((item) => item.id === messageId)?.steered).toBe(true);
     expect(joined.runs).toHaveLength(1);
+    expect(agent.steered).toContain("Two");
     turns.release();
   });
 

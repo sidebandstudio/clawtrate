@@ -163,6 +163,8 @@ export type ConnectionState = {
    * before the first hello.
    */
   sendLimits: SendLimits | null;
+  /** The connection is to Clawtrate's own engine rather than a gateway. Present and true only then. */
+  engine?: true;
 };
 
 /**
