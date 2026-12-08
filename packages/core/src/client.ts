@@ -3973,6 +3973,18 @@ export class ClawtrateClient {
   }
 
   /**
+   * Read again: the accounts, then the checks, on the panel still open. One closed or replaced
+   * while the accounts were read is left alone: a check then would open Help with no subject, and
+   * the next failure's panel would keep that (#1761).
+   */
+  async readHelpAgain(): Promise<void> {
+    if (!this.state.help) return;
+    const epoch = this.helpEpoch;
+    await this.refreshAccounts().catch(() => {});
+    if (epoch === this.helpEpoch && this.state.help) await this.checkHelp();
+  }
+
+  /**
    * Each check from what is known now and the reads just made, published with `repair`. `desktop`
    * is what they found about screen control, null where Help isn't about a refusal of it.
    */
