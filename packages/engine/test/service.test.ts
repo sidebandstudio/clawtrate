@@ -49,6 +49,8 @@ interface Stand {
   /** What the engine on the home answers; undefined when none does. */
   answer: ControlAnswer | undefined;
   stopFails: boolean;
+  /** What `systemctl show` prints, in place of what `state` gives. */
+  show?: string;
 }
 
 function stand(platform: "darwin" | "linux", home?: string): Stand {
@@ -86,6 +88,7 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
           return run(0, `\tstate = ${s.state === "running" ? "running" : "not running"}\n`);
         }
         if (command[2] === "show") {
+          if (s.show !== undefined) return run(0, s.show);
           if (s.state === "unknown") return run(1);
           return run(
             0,
@@ -530,15 +533,36 @@ describe("service uninstall", () => {
     expect(s.commands).toEqual([]);
   });
 
-  it("keeps the unit when the service could not be stopped", async () => {
+  it("removes the unit after a failed stop only when the system says the service is not loaded or inactive", async () => {
+    const cases = [
+      ["darwin", "unloaded", true],
+      ["darwin", "stopped", false],
+      ["darwin", "unknown", false],
+      ["linux", "unloaded", true],
+      ["linux", "stopped", false],
+      ["linux", "unknown", false],
+    ] as const;
+    for (const [platform, state, removed] of cases) {
+      const s = stand(platform);
+      await runService(s.options(["install", "--home", s.home]));
+      s.state = state;
+      s.stopFails = true;
+      const uninstalling = runService(s.options(["uninstall"]));
+      if (removed) await uninstalling;
+      else {
+        await expect(uninstalling).rejects.toThrow(
+          `The service could not be stopped, so ${s.file} is left as it is: ${platform === "darwin" ? `launchctl bootout gui/501/${SERVICE_LABEL}` : `systemctl --user disable --now ${SYSTEMD_UNIT}`} failed: it failed.`,
+        );
+      }
+      expect(existsSync(s.file)).toBe(!removed);
+    }
+    // A unit the user manager no longer knows is gone too.
     const s = stand("linux");
     await runService(s.options(["install", "--home", s.home]));
-    s.state = "running";
     s.stopFails = true;
-    await expect(runService(s.options(["uninstall"]))).rejects.toThrow(
-      "The service could not be stopped",
-    );
-    expect(existsSync(s.file)).toBe(true);
+    s.show = "LoadState=not-found\nActiveState=inactive\nUnitFileState=\n";
+    await runService(s.options(["uninstall"]));
+    expect(existsSync(s.file)).toBe(false);
   });
 });
 

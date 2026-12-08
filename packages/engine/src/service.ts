@@ -93,6 +93,8 @@ interface System {
   /** Asks the system, read only, whether the service is loaded and running. */
   state: string[];
   stateOf(run: ServiceRun): ServiceState;
+  /** Whether the system's answer to `state` says the service is not loaded or not active. */
+  gone(run: ServiceRun): boolean;
 }
 
 /** Loaded and running; loaded and not running; not loaded; or the system did not say. */
@@ -225,7 +227,19 @@ function macSystem(folder: string, uid: number): System {
         : run.code === LAUNCHCTL_NOT_FOUND
           ? "unloaded"
           : "unknown",
+    gone: (run) => run.code === LAUNCHCTL_NOT_FOUND,
   };
+}
+
+/** The properties `systemctl show` printed; undefined when it failed or printed none. */
+function systemdSaid(run: ServiceRun): Map<string, string> | undefined {
+  const said = new Map(
+    run.stdout.split("\n").map((line) => {
+      const at = line.indexOf("=");
+      return [line.slice(0, at), line.slice(at + 1).trim()] as const;
+    }),
+  );
+  return run.code === 0 && said.has("LoadState") ? said : undefined;
 }
 
 function linuxSystem(folder: string): System {
@@ -281,18 +295,17 @@ function linuxSystem(folder: string): System {
       "--property=UnitFileState",
     ),
     stateOf(run) {
-      const said = new Map(
-        run.stdout.split("\n").map((line) => {
-          const at = line.indexOf("=");
-          return [line.slice(0, at), line.slice(at + 1).trim()] as const;
-        }),
-      );
-      if (run.code !== 0 || !said.has("LoadState")) return "unknown";
+      const said = systemdSaid(run);
+      if (said === undefined) return "unknown";
       // Not known to the user manager, or not set to start with it.
       if (said.get("LoadState") !== "loaded" || said.get("UnitFileState") !== "enabled") {
         return "unloaded";
       }
       return said.get("ActiveState") === "active" ? "running" : "stopped";
+    },
+    gone(run) {
+      const said = systemdSaid(run);
+      return said?.get("LoadState") === "not-found" || said?.get("ActiveState") === "inactive";
     },
   };
 }
@@ -549,10 +562,11 @@ async function uninstall(
   if (found.kind === "other") throw leftAlone(system, found.what);
   const { starter } = options;
   const stopped = await starter(system.stop);
-  // A stop that fails for a service that is not loaded is no failure; one still running is.
-  if (stopped.code !== 0 && system.stateOf(await starter(system.state)) === "running") {
+  // A stop that failed counts as done only when the system says the service is not loaded or
+  // not active; when it can't tell, the unit stays.
+  if (stopped.code !== 0 && !system.gone(await starter(system.state))) {
     throw new Error(
-      `The service could not be stopped, and ${system.file} is left: ${failed(system.stop, stopped)}.`,
+      `The service could not be stopped, so ${system.file} is left as it is: ${failed(system.stop, stopped)}.`,
     );
   }
   unlinkSync(system.file);
