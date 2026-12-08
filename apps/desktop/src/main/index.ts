@@ -124,7 +124,12 @@ import {
   type HostRuntime,
 } from "../host/runtime.ts";
 import { engineAgents, engineHome, engineReachesHome, ON_ENGINE } from "../engine/mode.ts";
-import { startDesktopEngine, type DesktopEngine } from "../engine/process.ts";
+import {
+  startDesktopEngine,
+  startSayingWhy,
+  tryAgainOnTakenPort,
+  type DesktopEngine,
+} from "../engine/process.ts";
 import { computerHost, PILL_FADE, PILL_STOP, PILL_WINDOW } from "./computer.ts";
 import {
   messageBoxOptions,
@@ -747,7 +752,7 @@ async function startOnEngine(): Promise<boolean> {
   const agents = engineAgents(SETUP.kind, process.env);
   // Which, in the app's log: never a path or a secret.
   console.warn(`[engine agents] ${typeof agents === "string" ? agents : `only:${agents.only}`}`);
-  try {
+  const start = () => {
     engineProcess = startDesktopEngine({
       // An automated launch's own data folder, never a person's (`engineHome`).
       home: engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData")),
@@ -760,17 +765,23 @@ async function startOnEngine(): Promise<boolean> {
           serviceName: "Clawtrate Engine",
         }),
       channel: () => new MessageChannelMain(),
+      // A restart that finds its port taken asks as the first start does; the other button quits.
+      portTaken: (port) => {
+        const again = tryAgainOnTakenPort(dialog, port);
+        if (!again) app.exit(1);
+        return again;
+      },
     });
-    engine = await engineProcess.started;
-    return true;
-  } catch (error) {
-    // A quit while it started stopped it: nothing to say.
-    if (quitting) return false;
-    console.error(`[engine] ${error instanceof Error ? error.message : String(error)}`);
-    dialog.showErrorBox("Clawtrate couldn't start", "Open Clawtrate again.");
-    app.exit(1);
+    return engineProcess.started;
+  };
+  // A quit while it started stopped it: nothing to say.
+  const started = await startSayingWhy(start, dialog, () => quitting);
+  if (started === null) {
+    if (!quitting) app.exit(1);
     return false;
   }
+  engine = started;
+  return true;
 }
 
 /** The gateway's runtime, not used while the app runs on its engine; false when the app is leaving. */

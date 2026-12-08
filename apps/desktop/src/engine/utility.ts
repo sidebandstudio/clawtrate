@@ -9,6 +9,7 @@ import {
   realEngineOptions,
   setUpStarter,
   startEngine,
+  tailscaleStarter,
   thisComputer,
   type Engine,
   type StartEngineOptions,
@@ -36,11 +37,21 @@ export interface EngineReady {
   engineId: string;
 }
 
+/**
+ * Sent back when the engine can't start because another program holds the port it keeps: the
+ * process then waits for the main process's stop, so this reaches it before the process ends.
+ */
+export interface EnginePortTaken {
+  type: "failed";
+  code: "PORT_TAKEN";
+  port: number;
+}
+
 /** The main process's port, given with the start. */
 export interface MainPort {
   on(event: "message", listener: (event: { data: unknown }) => void): unknown;
   on(event: "close", listener: () => void): unknown;
-  postMessage(message: EngineReady): void;
+  postMessage(message: EngineReady | EnginePortTaken): void;
   start(): void;
 }
 
@@ -80,20 +91,36 @@ function readStart(data: unknown): EngineStart | null {
 }
 
 /** What the engine gets of this computer besides its agents and their environment. */
-export type FromThisComputer = Pick<StartEngineOptions, "computer" | "importFrom" | "setUp">;
+export type FromThisComputer = Pick<
+  StartEngineOptions,
+  "computer" | "importFrom" | "setUp" | "tunnel"
+>;
 
 /**
  * What a start gets of this computer: every one, what it is; only one that reaches the person's
- * own home, that home to import from and the installs and sign-ins of agents' programs there.
+ * own home, that home to import from, the installs and sign-ins of agents' programs there, and
+ * the person's tunnel program, run with `programs`, the environment the engine's programs get.
  */
 export function fromThisComputer(
   reachesHome: boolean,
   env: NodeJS.ProcessEnv,
-  real = { realEngineOptions, setUpStarter, thisComputer },
+  programs: Readonly<Record<string, string>>,
+  real = { realEngineOptions, setUpStarter, tailscaleStarter, thisComputer },
 ): FromThisComputer {
   if (!reachesHome) return { computer: real.thisComputer() };
   const { importFrom, computer } = real.realEngineOptions(env);
-  return { computer, importFrom, setUp: { home: importFrom.home, start: real.setUpStarter() } };
+  return {
+    computer,
+    importFrom,
+    setUp: { home: importFrom.home, start: real.setUpStarter() },
+    tunnel: real.tailscaleStarter(programs),
+  };
+}
+
+/** The port the engine kept when another program holds it (`PortTakenError`); else undefined. */
+function takenPort(error: unknown): number | undefined {
+  const { code, port } = (error ?? {}) as { code?: unknown; port?: unknown };
+  return code === "PORT_TAKEN" && Number.isInteger(port) ? (port as number) : undefined;
 }
 
 function listen(
@@ -122,7 +149,10 @@ export function serveEngine(
   agents: (choice: EngineAgents) => ReadonlyMap<string, AgentAdapter>,
   env: () => Readonly<Record<string, string>>,
   /** What the start gets of this computer, for whether it reaches the person's home. */
-  machine: (reachesHome: boolean) => FromThisComputer = () => ({}),
+  machine: (
+    reachesHome: boolean,
+    env: Readonly<Record<string, string>>,
+  ) => FromThisComputer = () => ({}),
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     parent.once("message", ({ data, ports }) => {
@@ -131,9 +161,18 @@ export function serveEngine(
       if (start === null || main === undefined)
         return reject(new Error("The engine was started without its start."));
       let stopped = false;
-      const engine = listen(start, agents(start.agents), env(), machine(start.reachesHome));
+      /** A taken port, said to the main process: its stop ends this process with the error. */
+      let failed: { error: unknown } | null = null;
+      const programs = env();
+      const engine = listen(
+        start,
+        agents(start.agents),
+        programs,
+        machine(start.reachesHome, programs),
+      );
       // A stop during start-up waits for the start, then closes what it started.
       const stop = () => {
+        if (failed !== null) return reject(failed.error);
         if (stopped) return;
         stopped = true;
         void engine.then((started) => started.close()).then(resolve, reject);
@@ -148,8 +187,14 @@ export function serveEngine(
           if (!stopped) main.postMessage({ type: "ready", port, engineId });
         },
         (error: unknown) => {
+          const port = takenPort(error);
+          if (stopped || port === undefined) {
+            stopped = true;
+            return reject(error);
+          }
           stopped = true;
-          reject(error);
+          failed = { error };
+          main.postMessage({ type: "failed", code: "PORT_TAKEN", port });
         },
       );
     });
@@ -163,7 +208,7 @@ if (parentPort !== undefined) {
     parentPort,
     (choice) => agentsFor(choice, realAgents, scriptedAgents),
     () => ownEnvironment(withLoginPath(process.env, process.platform)),
-    (reachesHome) => fromThisComputer(reachesHome, process.env),
+    (reachesHome, programs) => fromThisComputer(reachesHome, process.env, programs),
   ).then(
     () => process.exit(0),
     (error: unknown) => {
