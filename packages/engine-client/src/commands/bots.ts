@@ -17,6 +17,7 @@ import {
 import { AGENTS, type BotAgent, type ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
+import { DEFAULT_MODEL } from "../fold/accounts.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 
@@ -45,7 +46,23 @@ function agentOf(provider: string): BotAgent {
 }
 
 /** No model named: the agent's own default. */
-const modelOf = (model: string): string | null => (model === "" ? null : model);
+const modelOf = (model: string): string | null =>
+  model === "" || model === DEFAULT_MODEL ? null : model;
+
+/** An account that is no longer listed, or is another agent's. */
+export const ACCOUNT_GONE = "That account isn't listed any more.";
+
+/**
+ * The agent, and the subscription an account names, as the accounts were last folded; no
+ * subscription for none, which is the agent's default.
+ */
+function runsOn(client: EngineClient, account: string | null, provider: string) {
+  const agent = agentOf(provider);
+  if (account === null) return { agent };
+  const found = client.state.accounts.accounts.find((each) => each.id === account);
+  if (found === undefined || found.provider !== agent) throw new Error(ACCOUNT_GONE);
+  return { agent, subscription: account.slice(agent.length + 1) };
+}
 
 /** A PNG, JPEG or WebP data URL's base64, as the engine takes a picture's bytes. */
 export function pictureOf(avatar: string | null): { bytes: string } | null {
@@ -137,7 +154,7 @@ export const BOT_COMMANDS = {
     const { made: ids } = await client.command("bot.create", {
       name: command.name,
       job: command.job ?? "",
-      agent: agentOf(command.provider),
+      ...runsOn(client, command.account, command.provider),
       model: modelOf(command.model),
       effort: command.effort,
       picture: pictureOf(command.avatar),
@@ -162,8 +179,8 @@ export const BOT_COMMANDS = {
   async changeBotAccount(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, effort } = command;
-    const agent = agentOf(command.provider);
-    await client.command("bot.update", { botId, agent, model: modelOf(command.model), effort });
+    const on = runsOn(client, command.account, command.provider);
+    await client.command("bot.update", { botId, ...on, model: modelOf(command.model), effort });
   },
 
   async readBotInstructions(command, { client }) {

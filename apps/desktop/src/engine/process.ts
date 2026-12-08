@@ -27,6 +27,8 @@ export interface EngineProcessOptions<Port> {
   home: string;
   /** Which agents the engine gets, the same at every start (`engineAgents`). */
   agents: EngineAgents;
+  /** Whether it reaches the person's own home, the same at every start (`engineReachesHome`). */
+  reachesHome?: boolean;
   /** Starts the utility process, with no arguments of ours. */
   fork(): EngineChild<Port>;
   /** A new channel: the first port stays here, the second goes to the engine. */
@@ -138,6 +140,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         secret,
         ...(port === undefined ? {} : { port }),
         agents: options.agents,
+        reachesHome: options.reachesHome === true,
       },
       [port2],
     );

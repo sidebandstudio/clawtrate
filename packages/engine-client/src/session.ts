@@ -11,6 +11,7 @@ import {
   type BridgeSession,
 } from "@clawtrate/core";
 import type { EngineClient } from "./client.ts";
+import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
@@ -47,6 +48,7 @@ export const ANSWERED: Handlers = {
   ...TASK_LIST_COMMANDS,
   ...BOT_COMMANDS,
   ...BOT_ADMIN_COMMANDS,
+  ...ACCOUNT_COMMANDS,
 };
 
 export function createEngineSession(

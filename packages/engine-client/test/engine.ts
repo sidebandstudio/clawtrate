@@ -1,6 +1,11 @@
 // An engine started in this process for one test, and clients that reach it through `ws`.
 import { join } from "node:path";
-import { ScriptedAgent, type ScriptedAgentOptions, type ScriptStep } from "@clawtrate/agents";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type ScriptedAgentOptions,
+  type ScriptStep,
+} from "@clawtrate/agents";
 import type {
   BridgeCommand,
   BridgeResultFor,
@@ -46,24 +51,31 @@ export function manualClock(): EngineClock & { advance(ms: number): void } {
 /**
  * An engine whose bots' `codex` plays `turns`, one script a turn of each task. `home` and `port`
  * start one again where another was: the same engine with the same home, another with a new one.
- * `agent` gives the scripted agent more of its options.
+ * `agent` gives the scripted agent more of its options, and `look` how its program is found.
  */
 export async function engine(
   turns: (readonly ScriptStep[])[],
-  options: { home?: string; port?: number; agent?: Omit<ScriptedAgentOptions, "turns"> } = {},
+  options: {
+    home?: string;
+    port?: number;
+    agent?: Omit<ScriptedAgentOptions, "turns">;
+    look?: AgentAdapter["look"];
+  } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-client-"), "home");
   const agent = new ScriptedAgent({ ...options.agent, turns });
+  if (options.look !== undefined) Object.assign(agent, { look: options.look });
+  const clock = manualClock();
   const started = await startEngine({
     home,
     ownerSecret: SECRET,
     agents: new Map([["codex", agent]]),
     env: {},
-    clock: manualClock(),
+    clock,
     ...(options.port === undefined ? {} : { port: options.port }),
   });
   onTestFinished(() => started.close());
-  return { ...started, home, agent, address: `ws://127.0.0.1:${started.port}/ws` };
+  return { ...started, home, agent, clock, address: `ws://127.0.0.1:${started.port}/ws` };
 }
 
 export interface Peer {

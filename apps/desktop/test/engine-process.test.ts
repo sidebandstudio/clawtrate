@@ -137,7 +137,7 @@ describe("the engine's process, from the main process", () => {
     // One message, with the port the rest goes over.
     expect(children[0]!.posted).toEqual([
       {
-        message: { home: "/data/engine", secret, agents: "scripted" },
+        message: { home: "/data/engine", secret, agents: "scripted", reachesHome: false },
         transfer: [channels[0]!.port2],
       },
     ]);
@@ -228,6 +228,7 @@ describe("the engine's process, from the main process", () => {
         secret: expect.any(String),
         port: 4100,
         agents: "scripted",
+        reachesHome: false,
       });
       expect(secrets.has(message.secret)).toBe(false);
       secrets.add(message.secret);

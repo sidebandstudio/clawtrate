@@ -30,6 +30,7 @@ import {
   type EarlierPage,
   type TaskRecord,
 } from "./fold/record.ts";
+import { foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
 import { loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
@@ -185,7 +186,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           wait.done();
         }
         const { gatewayId, target, connectedAt } = store.get().connection;
-        update((state) => foldShell(state, frame, { gatewayId, target, connectedAt }));
+        const read = { gatewayId, target, connectedAt };
+        update((state) => foldAccounts(foldShell(state, frame, read), frame, read, clock.now()));
         for (const listener of [...shellListeners]) listener();
         return;
       }
