@@ -2131,6 +2131,7 @@ export class AccountsEngine {
   private async startSetupSignIn(signIn: SignInState): Promise<boolean> {
     const { ctx } = this;
     // A token the earlier sign-in saved is told from this one's only before this one can save.
+    this.dropLeftover();
     await this.leftoverDrop;
     const opened = ctx.readStamp();
     const config = asRecord(asRecord(await ctx.request("config.get", {}))?.config);
@@ -2848,11 +2849,12 @@ export class AccountsEngine {
     let overtaken = false;
     try {
       if (ended.flow === "token" && stage !== "connected") {
-        const removed = await this.dropSetupLeftovers(
-          () => this.onSetupGateway(id) && ctx.get().signIn?.id === id,
-          ended.forBot,
-          result.added,
-        );
+        const removed =
+          (await this.dropSetupLeftovers(
+            () => this.onSetupGateway(id) && ctx.get().signIn?.id === id,
+            ended.forBot,
+            result.added,
+          )) ?? [];
         // A Check again begun while the leftovers were removed is newer: it publishes, not this.
         if (ctx.get().signIn?.id !== id || turn !== this.signInReads) {
           overtaken = true;
@@ -2880,14 +2882,16 @@ export class AccountsEngine {
 
   /**
    * A setup sign-in that did not connect may leave its saved token behind, inactive (OpenClaw
-   * saves it before checking it). Removed again, so nothing of it stays on the gateway.
+   * saves it before checking it). Removed again, so nothing of it stays on the gateway. Null when
+   * that couldn't be finished: the read failed, or it no longer belongs to `owned`.
    */
   private async dropSetupLeftovers(
     owned: () => boolean,
     botId: string,
     added: string[],
-  ): Promise<string[]> {
-    if (!this.setupTokenEnabled() || !owned()) return [];
+  ): Promise<string[] | null> {
+    if (!this.setupTokenEnabled()) return [];
+    if (!owned()) return null;
     const candidates = added.filter((profile) => profile.startsWith("anthropic:setup-"));
     if (candidates.length === 0) return [];
 
@@ -2900,7 +2904,7 @@ export class AccountsEngine {
       const config = asRecord(snapshot?.config);
       const now = ctx.readStamp();
       if (!config || !owned() || !sameStamp(stamp, now) || stamp.connectedAt !== now.connectedAt)
-        return [];
+        return null;
       const profiles = asRecord(asRecord(config.auth)?.profiles) ?? {};
       const entries = asRecord(asRecord(config.agents)?.entries);
       const primary = readModelConfig(asRecord(entries?.[botId])?.model).primary;
@@ -2917,7 +2921,7 @@ export class AccountsEngine {
       return inactive;
     } catch {
       this.log("a setup sign-in's saved token was not removed");
-      return [];
+      return null;
     }
   }
 
@@ -2954,35 +2958,51 @@ export class AccountsEngine {
     if (this.ctx.connected()) this.dropLeftover();
   }
 
-  /** The kept setup sign-in's session is ended and its saved token removed, on its own gateway. */
+  /**
+   * The kept setup sign-in's session is ended and its saved token removed, on its own gateway. One
+   * that can't be finished is kept, and tried again when that gateway greets or names itself, or
+   * before a setup session opens.
+   */
   private dropLeftover(): void {
     const { ctx } = this;
     const kept = this.leftover;
-    if (!kept || !this.setupTokenEnabled() || kept.gateway !== ctx.gatewayNow()) return;
+    if (!kept || !this.setupTokenEnabled() || !ctx.connected() || kept.gateway !== ctx.gatewayNow())
+      return;
+    // A setup session under way here may have saved its own token: its end comes first.
+    const current = ctx.get().signIn;
+    if (current && isActive(current) && this.modelBefore?.id === current.id) return;
     this.leftover = null;
     const owned = () => ctx.connected() && ctx.gatewayNow() === kept.gateway;
+    let finished = false;
     this.leftoverDrop = (async () => {
       try {
         await ctx.request("wizard.cancel", { sessionId: kept.id }).catch(() => undefined);
         if (!owned()) return;
-        const view = readBotView(
-          await ctx.request("models.authStatus", {
-            ...(ctx.bots().length > 0 ? { agentId: kept.botId } : {}),
-            refresh: true,
-          }),
-          "anthropic",
+        const answer = await ctx.readAgain(
+          () =>
+            this.statusRead(ctx, [kept.botId], () =>
+              ctx.request("models.authStatus", {
+                ...(ctx.bots().length > 0 ? { agentId: kept.botId } : {}),
+                refresh: true,
+              }),
+            ).out,
+          owned,
+          { notReady: (each) => unavailableReason(each) !== null },
         );
+        const view = readBotView(answer, "anthropic");
+        if (view.unavailable) return;
         const known = new Set(kept.known);
         const added = view.profiles
           .filter((p) => p.provider === "anthropic" && !known.has(p.id))
           .map((p) => p.id);
         const removed = await this.dropSetupLeftovers(owned, kept.botId, added);
+        if (removed === null) return;
+        finished = true;
         if (removed.length > 0 && ctx.get().status !== "idle") await this.load();
       } catch {
         this.log("a setup sign-in's saved token was not removed");
       } finally {
-        // Cut off by its connection's end: tried again at the next greeting from its gateway.
-        if (!owned()) this.leftover ??= kept;
+        if (!finished) this.leftover ??= kept;
       }
     })();
   }
@@ -4348,6 +4368,10 @@ export class AccountsEngine {
    * gateway's alone: it is not shown, kept or finished here. The same gateway back keeps it.
    */
   onGateway(gatewayId: string): void {
+    // A kept setup sign-in waits for its gateway to name itself, which the connection publishes
+    // just after this.
+    if (this.leftover?.gateway === gatewayId)
+      void Promise.resolve().then(() => this.dropLeftover());
     // An Unlock's line is about the gateway it was pressed for, even one at the same address.
     const clear = this.ctx.get().clear;
     if (clear && clear.gatewayId !== gatewayId) this.ctx.update((a) => ({ ...a, clear: null }));

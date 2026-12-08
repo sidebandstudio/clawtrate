@@ -751,31 +751,15 @@ describe("a Claude plan's setup token (#932)", () => {
     client.stop();
   });
 
-  it.each([
-    [
-      "another gateway answering at the same address: its sessions and sign-ins are left alone",
-      "gateway-b",
-      false,
-    ],
-    [
-      "the same gateway after a reconnect: the session is ended and the saved token removed",
-      "gateway-a",
-      false,
-    ],
-    [
-      "#2045: dismissed while the connection is down, then another gateway at the address: nothing is sent to it",
-      "gateway-b",
-      true,
-    ],
-    [
-      "#2045: dismissed while the connection is down, then the same gateway: the session is ended and the saved token removed",
-      "gateway-a",
-      true,
-    ],
-  ] as const)("%s", async (_, next, dismissed) => {
+  /**
+   * The engine over the fake setup gateway, with its connection and the gateway answering it in
+   * the test's hands, and a setup sign-in at its token step that saved its token before the
+   * connection went.
+   */
+  async function lostMidSetup() {
     const { fake, anthropic } = setupGateway();
     const g = fake.gateway;
-    let gateway = "gateway-a";
+    let gateway: string | null = "gateway-a";
     let up = true;
     let state: AccountsState = initialAccountsState;
     const sent: string[] = [];
@@ -810,21 +794,57 @@ describe("a Claude plan's setup token (#932)", () => {
     await until(() => state.signIn?.stage === "entering");
     // As if the token was taken and saved, inactive, just before the connection went.
     anthropic.push({ id: SAVED, status: "static" });
-    // The connection goes, and the next hello at that address is `next`'s.
     engine.onClose();
     up = false;
+    return {
+      engine,
+      anthropic,
+      g,
+      sent,
+      state: () => state,
+      /** The connection is back, to `next`, before its greeting. */
+      back: (next: string | null) => {
+        gateway = next;
+        up = true;
+        sent.length = 0;
+      },
+    };
+  }
+
+  it.each([
+    [
+      "another gateway answering at the same address: its sessions and sign-ins are left alone",
+      "gateway-b",
+      false,
+    ],
+    [
+      "the same gateway after a reconnect: the session is ended and the saved token removed",
+      "gateway-a",
+      false,
+    ],
+    [
+      "#2045: dismissed while the connection is down, then another gateway at the address: nothing is sent to it",
+      "gateway-b",
+      true,
+    ],
+    [
+      "#2045: dismissed while the connection is down, then the same gateway: the session is ended and the saved token removed",
+      "gateway-a",
+      true,
+    ],
+  ] as const)("%s", async (_, next, dismissed) => {
+    const { engine, anthropic, sent, state, back } = await lostMidSetup();
     if (dismissed) expect(await engine.dismissSignIn()).toEqual({ dismissed: true });
-    gateway = next;
-    up = true;
-    sent.length = 0;
+    // The next hello at that address is `next`'s.
+    back(next);
     engine.onHello();
     if (dismissed) {
       await until(() =>
         next === "gateway-b" ? sent.length > 0 : sent.includes("models.authLogout"),
       );
       await sleep(50);
-      expect(state.signIn).toBeNull();
-    } else await until(() => state.signIn?.result != null);
+      expect(state().signIn).toBeNull();
+    } else await until(() => state().signIn?.result != null);
     if (next === "gateway-b") {
       expect(sent).not.toContain("wizard.cancel");
       expect(sent).not.toContain("models.authLogout");
@@ -834,6 +854,59 @@ describe("a Claude plan's setup token (#932)", () => {
       expect(sent).toContain("models.authLogout");
       expect(anthropic).toEqual([]);
     }
+  });
+
+  it("#2045: Start again once the connection is back, before its greeting, removes the token before the new session opens", async () => {
+    const { engine, anthropic, sent, state, back } = await lostMidSetup();
+    expect(await engine.dismissSignIn()).toEqual({ dismissed: true });
+    back("gateway-a");
+    await engine.startSignIn(SETUP_TOKEN_METHOD, null);
+    await until(() => state().signIn?.stage === "entering");
+    expect(anthropic).toEqual([]);
+    expect(sent.indexOf("models.authLogout")).toBeGreaterThanOrEqual(0);
+    expect(sent.indexOf("models.authLogout")).toBeLessThan(sent.indexOf(SETUP_AUTH_START));
+  });
+
+  it("#2045: a gateway that names itself only after its greeting still has the token removed, and another never does", async () => {
+    const { engine, anthropic, sent, back } = await lostMidSetup();
+    expect(await engine.dismissSignIn()).toEqual({ dismissed: true });
+    back(null);
+    engine.onHello();
+    await sleep(50);
+    expect(sent).not.toContain("wizard.cancel");
+    // As the client names it: `onGateway`, then the connection's identity.
+    const named = (gatewayId: string) => {
+      engine.onGateway(gatewayId);
+      back(gatewayId);
+    };
+    named("gateway-b");
+    await sleep(50);
+    expect(sent).not.toContain("wizard.cancel");
+    named("gateway-a");
+    await until(() => sent.includes("models.authLogout"));
+    expect(sent).toContain("wizard.cancel");
+    expect(anthropic).toEqual([]);
+  });
+
+  it("#2045: an accounts read the gateway answers as not ready keeps the token for the next greeting", async () => {
+    const { engine, anthropic, g, sent, back } = await lostMidSetup();
+    expect(await engine.dismissSignIn()).toEqual({ dismissed: true });
+    const status = g.handlers["models.authStatus"]!;
+    g.handlers["models.authStatus"] = () => ({
+      providers: [],
+      unavailable: { code: "REBUILDING" },
+    });
+    back("gateway-a");
+    engine.onHello();
+    await until(() => sent.includes("models.authStatus"));
+    await sleep(50);
+    expect(sent).not.toContain("models.authLogout");
+    expect(anthropic.map((profile) => profile.id)).toEqual([SAVED]);
+    g.handlers["models.authStatus"] = status;
+    back("gateway-a");
+    engine.onHello();
+    await until(() => sent.includes("models.authLogout"));
+    expect(anthropic).toEqual([]);
   });
 
   it('a check that fails after the token was saved is a failure, never "saved, not confirmed": the token is removed', async () => {
