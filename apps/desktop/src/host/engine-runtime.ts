@@ -66,6 +66,8 @@ export async function startEngineRuntime(
   const client = createEngineClient({
     credential: listening.ownerSecret,
     open: (url) => new WebSocket(url),
+    // The host brings it back to an engine of its own process: it never dials the old address.
+    reconnect: attached === null,
   });
   /** Connects to `next` with its secret, and keeps the client there only if that engine answers. */
   const attach = async (next: typeof listening) => {
@@ -92,16 +94,15 @@ export async function startEngineRuntime(
     await engine?.close();
     throw error;
   }
-  if (attached !== null)
-    // The client's own reconnect, which would dial the old address with the secret, never fires: a
-    // drop schedules it (`retryAt`), and this lets go first, once the drop has finished.
-    client.store.subscribe(({ connection }) => {
-      if (connection.status !== "reconnecting" || connection.retryAt === null) return;
-      queueMicrotask(() => {
-        detach();
-        attached.dropped();
-      });
+  if (attached !== null) {
+    // A drop of the client's socket, which leaves it waiting: the host says where to go back to.
+    let was = client.state.connection.status;
+    client.store.subscribe(({ connection: { status } }) => {
+      const drop = status === "reconnecting" && (was === "connected" || was === "connecting");
+      was = status;
+      if (drop) attached.dropped();
     });
+  }
   return {
     client,
     info: {

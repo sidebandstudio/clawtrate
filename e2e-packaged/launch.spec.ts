@@ -306,7 +306,6 @@ test("looks on this computer only in the sandbox the launch check gave it", asyn
 });
 
 test("makes a bot, gets its reply and makes a task on its engine, from its window", async () => {
-  test.skip(WINDOWS, "the engine can't yet make a bot's folder on Windows");
   // A launch check isn't a person's own launch: its engine has the scripted agent, never a real
   // one. The bot is made as New bot sends it, over the window's own bridge.
   const send = (command: object) =>
@@ -727,13 +726,8 @@ test("stays on its own content", async () => {
       botsStill: bots() === shown,
     };
   });
-  // The bot made above is still shown; on Windows no bot is made yet.
-  expect(result).toEqual({
-    windowRefused: true,
-    stayed: true,
-    shown: WINDOWS ? 0 : 1,
-    botsStill: true,
-  });
+  // The bot made above is still shown.
+  expect(result).toEqual({ windowRefused: true, stayed: true, shown: 1, botsStill: true });
   expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
 });
 
