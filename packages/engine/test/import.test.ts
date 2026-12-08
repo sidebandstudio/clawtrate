@@ -2,12 +2,23 @@ import { randomUUID } from "node:crypto";
 import { linkSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ScriptedAgent } from "@clawtrate/agents";
+import { ScriptedAgent, type OpenSessionInput, type ScriptStep } from "@clawtrate/agents";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type * as Import from "@clawtrate/import";
 import { readOpenClawHome, summarize } from "@clawtrate/import";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { DECOY, makeHome, treeHash, write } from "../../import/test/make-home.ts";
+import {
+  DECOY,
+  makeHome,
+  message,
+  treeHash,
+  write,
+  writeChat,
+  writeEvents,
+  type MadeHome,
+} from "../../import/test/make-home.ts";
 import { makeHermesHome } from "../../import/test/hermes/make-hermes-home.ts";
 import {
   botEffectHandlers,
@@ -18,6 +29,7 @@ import {
   createCheckInScheduler,
   createTurnRunner,
   ENGINE_PROTOCOL,
+  FRESH_START_TEXT,
   importEffectHandlers,
   importReaders,
   Live,
@@ -29,6 +41,7 @@ import {
   type ImportFrom,
   type ImportRow,
   type ListedCheckIn,
+  type ShellTask,
   type StoredEvent,
 } from "../src/index.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
@@ -90,17 +103,23 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2
 const T0 = 1_764_500_000;
 
 /** An engine in a temporary home: its record, bots, turns on the scripted agent, and a socket. */
-async function engine(from: ImportFrom, home = tempDir("engine-")) {
+async function engine(
+  from: ImportFrom,
+  home = tempDir("engine-"),
+  turns: (readonly ScriptStep[])[] = [],
+) {
   const record = openRecord(join(home, "record.sqlite"), { newId: randomUUID });
   onTestFinished(() => record.close());
   const botsRoot = join(home, "bots");
   mkdirSync(botsRoot, { recursive: true });
   const opened: string[] = [];
-  const agent = new ScriptedAgent({ turns: [] });
+  const agent = new ScriptedAgent({ turns });
   const watched = new Proxy(agent, {
-    get(target, key, receiver) {
+    get(target, key) {
       if (key === "openSession") opened.push("session");
-      return Reflect.get(target, key, receiver) as unknown;
+      const value = Reflect.get(target, key) as unknown;
+      // Called on the agent itself, which keeps its fields private.
+      return typeof value === "function" ? (value as () => unknown).bind(target) : value;
     },
   });
   const agents = new Map([
@@ -126,7 +145,7 @@ async function engine(from: ImportFrom, home = tempDir("engine-")) {
   };
   const worker = record.startWorker({ handlers });
   const server = await serve(record, { readers: importReaders({ record, importFrom: from }) });
-  return { home, record, botsRoot, worker, opened, peer: await owner(server.port) };
+  return { home, record, botsRoot, worker, opened, agent, peer: await owner(server.port) };
 }
 
 type Engine = Awaited<ReturnType<typeof engine>>;
@@ -175,24 +194,33 @@ function filesUnder(folder: string): Record<string, Buffer> {
   return files;
 }
 
+/** What the record holds of a task: its messages and work items. */
+function taskOf(e: Engine, task: ShellTask) {
+  const { messages, items, turns } = e.record.snapshot(task.id);
+  return {
+    bot: task.botId,
+    title: task.title,
+    status: task.status,
+    messages: messages.map((message) => `${message.role}: ${message.text}`),
+    ordinals: messages.map((message) => message.ordinal),
+    items: items.map((item) => `${item.title} ${item.status}: ${String(item.detail)}`),
+    turns: turns.map((turn) => turn.status),
+  };
+}
+
 /** What the record holds of the imported tasks, by title: their messages and work items. */
 function tasksOf(e: Engine) {
-  const shell = e.record.shell();
   // The chats brought over: each bot's main task, made with it, aside.
-  return shell.tasks
-    .filter((task) => !task.isMain)
-    .map((task) => {
-      const { messages, items, turns } = e.record.snapshot(task.id);
-      return {
-        bot: task.botId,
-        title: task.title,
-        status: task.status,
-        messages: messages.map((message) => `${message.role}: ${message.text}`),
-        ordinals: messages.map((message) => message.ordinal),
-        items: items.map((item) => `${item.title} ${item.status}: ${String(item.detail)}`),
-        turns: turns.map((turn) => turn.status),
-      };
-    });
+  return e.record
+    .shell()
+    .tasks.filter((task) => !task.isMain)
+    .map((task) => taskOf(e, task));
+}
+
+/** The bot's main task, as `taskOf` gives it. */
+function mainOf(e: Engine, botId: string) {
+  const main = e.record.shell().tasks.find((task) => task.botId === botId && task.isMain);
+  return taskOf(e, main as ShellTask);
 }
 
 /** The engine's queued work of a kind, read from its record file. */
@@ -269,15 +297,20 @@ describe("bringing bots over", () => {
     expect(row.bots[0]?.left).toMatchObject({ skillSecretFiles: 1, messagePictures: 1 });
     expect(row.bots[1]?.left).toMatchObject({ pictureAddress: 1 });
 
-    // The chats: finished tasks, their messages in order, a tool call and its result as one item.
-    const tasks = tasksOf(e);
-    expect(tasks).toHaveLength(2);
-    expect(tasks.find((task) => task.title === "Morning plans")).toEqual({
+    // The chats: the main chat in the bot's main task, its messages in order and a line after
+    // them, a tool call and its result as one item; the other chat a finished task.
+    expect(tasksOf(e).map((task) => task.title)).toEqual(["Telegram"]);
+    expect(mainOf(e, pebble)).toEqual({
       bot: pebble,
-      title: "Morning plans",
+      title: "",
       status: "done",
-      messages: ["person: What's on today?", "bot: Two meetings.", "bot: Standup at ten."],
-      ordinals: [1, 2, 3],
+      messages: [
+        "person: What's on today?",
+        "bot: Two meetings.",
+        "bot: Standup at ten.",
+        `system: ${FRESH_START_TEXT}`,
+      ],
+      ordinals: [1, 2, 3, 4],
       items: ["calendar completed: 10:00 standup"],
       turns: ["finished"],
     });
@@ -292,7 +325,7 @@ describe("bringing bots over", () => {
     expect(effectsOf(e, "turn.start")).toBe(0);
     expect(e.opened).toEqual([]);
     expect(e.record.view((state) => state.unfinishedTurns())).toEqual([]);
-    expect(e.record.shell().tasks.map((task) => task.unread)).toEqual([false, false, false, false]);
+    expect(e.record.shell().tasks.map((task) => task.unread)).toEqual([false, false, false]);
     expect(e.record.shell().import).toBeUndefined();
     expectNoDecoy(e);
     expect(e.peer.texts.join("\n")).not.toContain(DECOY);
@@ -997,4 +1030,276 @@ describe("schedules brought over", () => {
       expect(fired()).toBe(1);
     },
   );
+});
+
+describe("a bot's main chat", () => {
+  const say = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
+  const IMPORTED = ["person: What's on today?", "bot: Two meetings.", "bot: Standup at ten."];
+  const LINE = `system: ${FRESH_START_TEXT}`;
+  const agentDatabase = (made: MadeHome) =>
+    join(made.dir, "agents/main/agent/openclaw-agent.sqlite");
+  /** A third chat for Pebble, beside its main chat and its Telegram chat. */
+  const addDiscord = (made: MadeHome) => {
+    const db = new DatabaseSync(agentDatabase(made), { enableForeignKeyConstraints: false });
+    const rows = [
+      { seq: 1, event: message("c1", "user", "Ping") },
+      { seq: 2, event: message("c2", "assistant", "Pong") },
+    ];
+    const entry = { sessionId: "s-c", label: "Discord", updatedAt: 12 };
+    writeChat(db, "agent:main:discord:channel:7", entry, [{ id: "s-c", rows }], 10);
+    db.close();
+  };
+  /** Two more messages at the end of Pebble's main chat, as OpenClaw appends them. */
+  const appendToMain = (made: MadeHome) => {
+    const db = new DatabaseSync(agentDatabase(made), { enableForeignKeyConstraints: false });
+    writeEvents(db, "s-a", [
+      { seq: 6, event: { ...message("m6", "user", "And tomorrow?"), parentId: "m5" } },
+      { seq: 7, event: message("m7", "assistant", "Nothing yet.") },
+    ]);
+    db.close();
+  };
+  const mainTask = (e: Engine, botId: string) =>
+    e.record.shell().tasks.find((task) => task.botId === botId && task.isMain) as ShellTask;
+  const until = async (peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> => {
+    for (;;) {
+      const frame = await peer.next();
+      if (match(frame)) return frame;
+    }
+  };
+  const FRESH = { kind: "fresh-start", product: "openclaw", at: expect.any(Number) as number };
+
+  it("is written into the bot's main task, which stays the bot's live conversation", async () => {
+    const made = makeHome();
+    addDiscord(made);
+    let before = treeHash(made.root);
+    const from = { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } };
+    const e = await engine(from, undefined, [say("Glad to help.")]);
+    const row = await importAll(e);
+    expect(row.status).toBe("done");
+    expect(treeHash(made.root)).toEqual(before);
+    const pebble = row.bots[0]?.botId as string;
+    // The main chat counts as one chat brought over, beside the other two.
+    expect(row.bots[0]?.came.chats).toBe(3);
+    expect(
+      e.record.shell().tasks.filter((task) => task.botId === pebble && task.isMain),
+    ).toHaveLength(1);
+    expect(mainOf(e, pebble)).toMatchObject({ messages: [...IMPORTED, LINE], turns: ["finished"] });
+    const others = tasksOf(e).filter((task) => task.bot === pebble);
+    expect(others.map((task) => task.title).sort()).toEqual(["Discord", "Telegram"]);
+    const main = mainTask(e, pebble);
+    // Not unread, not waiting, and no agent session from the source.
+    expect(e.record.view((state) => state.task(main.id))).toMatchObject({
+      status: "done",
+      unread: false,
+      waitingFor: null,
+      agentSessionId: null,
+    });
+    expect(effectsOf(e, "turn.start")).toBe(0);
+
+    // The line, with its kind and fields, in a fresh snapshot.
+    e.peer.send({ t: "follow", stream: "task", taskId: main.id });
+    const shown = await until(e.peer, (frame) => frame.t === "task.snapshot");
+    const lines = (shown.messages as Frame[]).filter((each) => each.line !== null);
+    expect(lines).toEqual([
+      expect.objectContaining({ role: "system", text: FRESH_START_TEXT, line: FRESH, ordinal: 4 }),
+    ]);
+
+    // The person talks in it at once, and a turn starts on a fresh session.
+    await ask(e.peer, "command", "message.send", { taskId: main.id, text: "Thanks!" });
+    await e.worker.drain();
+    expect(e.agent.started.map((turn) => turn.text)).toEqual(["Thanks!"]);
+    expect(e.agent.opened).toHaveLength(1);
+    expect(e.agent.opened[0]?.resumeSessionId).toBeUndefined();
+    // Neither the line nor the imported part is sent to the agent.
+    const given = JSON.stringify([e.agent.opened, e.agent.started]);
+    expect(given).not.toContain(FRESH_START_TEXT);
+    expect(given).not.toContain("Two meetings.");
+
+    // New messages in the source's main chat come after everything already in the task, the
+    // person's own messages included, with a line of this import after them: the task's order is
+    // what the person saw happen here, and what is already shown never moves.
+    appendToMain(made);
+    before = treeHash(made.root);
+    const second = await importAll(e);
+    expect(treeHash(made.root)).toEqual(before);
+    expect(second.bots[0]?.came).toMatchObject({ messages: 2 });
+    expect(second.bots[0]?.came.chats).toBeUndefined();
+    expect(mainOf(e, pebble).messages).toEqual([
+      ...IMPORTED,
+      LINE,
+      "person: Thanks!",
+      "bot: Glad to help.",
+      "person: And tomorrow?",
+      "bot: Nothing yet.",
+      LINE,
+    ]);
+    // A follower is sent the new line as it is written, with its kind and fields.
+    const sent = await until(
+      e.peer,
+      (frame) =>
+        frame.t === "task.events" &&
+        (frame.events as Frame[]).some((event) => event.kind === "message.sent"),
+    );
+    const event = (sent.events as Frame[]).find((each) => each.kind === "message.sent");
+    expect(event?.payload).toMatchObject({ role: "system", text: FRESH_START_TEXT, line: FRESH });
+    expect(e.record.view((state) => state.task(main.id))?.unread).toBe(false);
+
+    // Run again with nothing new: nothing is added, no line either.
+    const sequence = e.record.shell().sequence;
+    await importAll(e);
+    const kinds = e.record.eventsAfter(sequence).map((each) => each.kind);
+    expect(kinds).toEqual(["import.started", "import.ended"]);
+    expect(e.agent.started).toHaveLength(1);
+    expect(treeHash(made.root)).toEqual(before);
+  });
+
+  it("comes over as a chat of its own when the person already talked in the main task", async () => {
+    const made = makeHome();
+    // The source's main chat is not there at the first import.
+    const db = new DatabaseSync(agentDatabase(made), { enableForeignKeyConstraints: false });
+    const key = "agent:main:main";
+    const node = db.prepare("SELECT * FROM session_nodes WHERE session_key = ?").get(key);
+    const windows = db.prepare("SELECT * FROM session_windows WHERE session_key = ?").all(key);
+    db.prepare("DELETE FROM session_windows WHERE session_key = ?").run(key);
+    db.prepare("DELETE FROM session_nodes WHERE session_key = ?").run(key);
+    db.close();
+    const from = { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } };
+    const e = await engine(from, undefined, [say("Hello to you.")]);
+    const pebble = (await importAll(e)).bots[0]?.botId as string;
+    const main = mainTask(e, pebble);
+    expect(mainOf(e, pebble).messages).toEqual([]);
+    await ask(e.peer, "command", "message.send", { taskId: main.id, text: "Hello here" });
+    await e.worker.drain();
+    const own = ["person: Hello here", "bot: Hello to you."];
+    expect(mainOf(e, pebble).messages).toEqual(own);
+
+    const restore = new DatabaseSync(agentDatabase(made), { enableForeignKeyConstraints: false });
+    for (const row of [node, ...windows]) {
+      const table = row === node ? "session_nodes" : "session_windows";
+      const columns = Object.keys(row as object);
+      restore
+        .prepare(
+          `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+        )
+        .run(...(Object.values(row as object) as (string | number | null)[]));
+    }
+    restore.close();
+    const row = await importAll(e);
+    expect(row.bots[0]?.came.chats).toBe(1);
+    expect(mainOf(e, pebble).messages).toEqual(own);
+    const chat = tasksOf(e).find((task) => task.title === "Morning plans");
+    expect(chat).toMatchObject({ status: "done", messages: IMPORTED });
+
+    // A later import adds to that task, never to the main one.
+    appendToMain(made);
+    await importAll(e);
+    expect(mainOf(e, pebble).messages).toEqual(own);
+    expect(tasksOf(e).find((task) => task.title === "Morning plans")?.messages).toEqual([
+      ...IMPORTED,
+      "person: And tomorrow?",
+      "bot: Nothing yet.",
+    ]);
+    expect(e.record.view((state) => state.task(main.id))?.isMain).toBe(true);
+    for (const task of e.record.shell().tasks) {
+      expect(e.record.snapshot(task.id).messages.every((each) => each.line === null)).toBe(true);
+    }
+  });
+
+  it("leaves each main task empty for a Hermes home, which has no main chat", async () => {
+    const made = makeHermesHome();
+    const before = treeHash(made.root);
+    const e = await engine({ home: made.root, env: {} });
+    const row = await importAll(e);
+    expect(row.bots[0]?.came.chats).toBe(3);
+    const mains = e.record.shell().tasks.filter((task) => task.isMain);
+    expect(mains).toHaveLength(3);
+    for (const main of mains) expect(e.record.snapshot(main.id).messages).toEqual([]);
+    expect(treeHash(made.root)).toEqual(before);
+  });
+
+  it("tells the bot in the main task that it never saw the imported part, and read_task reads it", async () => {
+    const made = makeHome();
+    const agent = new ScriptedAgent({ turns: [say("Hi."), say("Hi.")] });
+    const opened: OpenSessionInput[] = [];
+    const adapter = new Proxy(agent, {
+      get(target, key) {
+        if (key === "openSession") {
+          return (input: OpenSessionInput) => (opened.push(input), agent.openSession(input));
+        }
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === "function" ? (value as () => unknown).bind(target) : value;
+      },
+    });
+    const started = await startEngine({
+      home: join(tempDir("engine-main-"), "home"),
+      ownerSecret: SECRET,
+      agents: new Map([["codex", adapter]]),
+      env: {},
+      importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+    });
+    onTestFinished(() => started.close());
+    const peer = await owner(started.port);
+    peer.send({ t: "follow", stream: "shell" });
+    const { homes } = (await ask(peer, "read", "import.homes", {})) as { homes: { id: string }[] };
+    const home = homes[0]?.id as string;
+    const preview = (await ask(peer, "read", "import.preview", { home })) as Preview;
+    const bots = preview.bots.map((bot) => bot.source);
+    const [importId] = (await ask(peer, "command", "import.start", {
+      home,
+      bots,
+      agent: "codex",
+    })) as string[];
+    for (;;) {
+      const result = (await ask(peer, "read", "import.result", { importId })) as Frame;
+      if (result.status !== "running") break;
+      while ((await peer.next()).t !== "shell");
+    }
+    // Pebble's main task and Telegram chat, and Scout's main task.
+    peer.send({ t: "follow", stream: "shell" });
+    const { tasks, bots: found } = (await until(
+      peer,
+      (frame) => frame.t === "shell" && (frame.tasks as Frame[]).length === 3,
+    )) as { tasks: Frame[]; bots: Frame[] };
+    const pebble = found.find((bot) => bot.name === "Pebble")?.id as string;
+    const main = tasks.find((task) => task.botId === pebble && task.isMain)?.id as string;
+    const other = tasks.find((task) => task.botId === pebble && !task.isMain)?.id as string;
+
+    /** Sends a message to the task and gives what its session opened with. */
+    const open = async (taskId: string) => {
+      const count = agent.started.length + 1;
+      await ask(peer, "command", "message.send", { taskId, text: "Hello" });
+      await vi.waitFor(() => expect(agent.started).toHaveLength(count));
+      expect(opened).toHaveLength(count);
+      return opened.at(-1) as OpenSessionInput;
+    };
+    const told = "You have not seen it, and what you kept from it is in your memory files";
+    const inMain = await open(main);
+    expect(inMain.instructions).toContain(told);
+    expect(inMain.instructions).toContain(`with read_task, task id ${main}.`);
+    expect(inMain.instructions).not.toContain(FRESH_START_TEXT);
+    expect(agent.started.at(-1)?.text).toBe("Hello");
+
+    // The tool its session was given reads the imported messages of the main task.
+    const server = inMain.toolServer as NonNullable<OpenSessionInput["toolServer"]>;
+    const mcp = new Client({ name: "test", version: "1" });
+    const headers = { Authorization: `Bearer ${server.bearerToken}` };
+    await mcp.connect(
+      new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers } }),
+    );
+    onTestFinished(() => mcp.close());
+    const result = await mcp.callTool({ name: "read_task", arguments: { task_id: main } });
+    expect(result.isError).not.toBe(true);
+    const read = JSON.parse((result.content as { text: string }[])[0]?.text ?? "") as {
+      messages: { role: string; text: string }[];
+    };
+    expect(read.messages.map((each) => `${each.role}: ${each.text}`).slice(0, 4)).toEqual([
+      ...IMPORTED,
+      LINE,
+    ]);
+
+    // A session in any other task is told none of it.
+    const inOther = await open(other);
+    expect(inOther.instructions).not.toContain(told);
+    expect(inOther.instructions).not.toContain("read_task, task id");
+  });
 });

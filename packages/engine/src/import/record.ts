@@ -6,7 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { AGENTS } from "../bots/bot.ts";
 import { BOT_DECIDERS } from "../bots/record.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
-import type { ImportProgress, ShellImport } from "../wire/frames.ts";
+import type { ImportProgress, ShellImport, TaskLine } from "../wire/frames.ts";
 
 export type { ImportProgress, ShellImport };
 
@@ -19,6 +19,24 @@ export const HOME_ID = /^(openclaw|hermes)-[0-9a-f]{16}$/;
 /** The most bots one import may name. */
 export const MAX_IMPORT_BOTS = 500;
 const MAX_SOURCE_CHARS = 512;
+
+/** The text kept for a `fresh-start` line: a plain fallback for a reader that cannot draw its kind. */
+export const FRESH_START_TEXT =
+  "The conversation above was brought over from another app. The bot starts fresh from here.";
+
+/** A fresh-start line's source: one a task for each import, so a second write adds none. */
+const lineSource = (product: string, importId: string): string =>
+  `import-line:${product}:${importId}`;
+const LINE_SOURCE = /^import-line:(openclaw|hermes):/;
+
+/** A message row's line, read from its source: only a system line of an import has one. */
+export function lineOf(row: Record<string, unknown>): TaskLine | null {
+  if (row.role !== "system" || typeof row.source !== "string") return null;
+  const product = LINE_SOURCE.exec(row.source)?.[1] as TaskLine["product"] | undefined;
+  return product === undefined
+    ? null
+    : { kind: "fresh-start", product, at: Number(row.created_at) };
+}
 
 /** How many of something, by code: what came over, or what stayed behind and why. */
 export type Counts = Record<string, number>;
@@ -58,6 +76,8 @@ export interface ImportView {
   /** The bot brought over from `source`, whatever its status. */
   botOfSource(source: string): string | undefined;
   taskOfSource(source: string): string | undefined;
+  /** Whether the task is an imported chat's own, rather than one a person talks in that holds one. */
+  isImportedTask(taskId: string): boolean;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
   /** Each of `sources` the task already has, with the turn its message belongs to or starts. */
@@ -107,6 +127,8 @@ export function importView(db: DatabaseSync): ImportView {
     },
     botOfSource: (source) => one("SELECT id FROM bots WHERE source = ?", source)?.id as string,
     taskOfSource: (source) => one("SELECT id FROM tasks WHERE source = ?", source)?.id as string,
+    isImportedTask: (taskId) =>
+      one("SELECT imported FROM tasks WHERE id = ?", taskId)?.imported === 1,
     importedFiles(botId) {
       const rows = db.prepare("SELECT name, hash FROM imported_files WHERE bot_id = ?").all(botId);
       return Object.fromEntries(rows.map((row) => [String(row.name), String(row.hash)]));
@@ -270,13 +292,21 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "import.files", payload: command.payload }], effects: [] };
   },
 
-  /** A finished task for one chat, once a source. */
+  /**
+   * A finished task for one chat, once a source. The bot's main chat (`main`) is written into its
+   * main task instead while that is still empty: it stays the bot's live conversation.
+   */
   "import.task"(state, command, newId) {
     const source = textOf(command.payload, "source");
     const found = state.taskOfSource(source);
     if (found !== undefined) return { ...NOTHING, made: [found] };
     const botId = textOf(command.payload, "botId");
     if (state.bot(botId)?.status !== "ready") return { refused: "That bot is not ready." };
+    const main = command.payload.main === true ? state.mainTask(botId) : undefined;
+    if (main !== undefined && state.messages(main.id).length === 0) {
+      const claimed: NewEvent = { kind: "import.main", taskId: main.id, payload: { source } };
+      return { events: [claimed], effects: [], made: [main.id] };
+    }
     const taskId = newId();
     const { title, createdAt } = command.payload;
     return {
@@ -354,6 +384,27 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     }
     const payload = { turns, messages, items, results };
     return { events: [{ kind: "import.messages", taskId, payload }], effects: [] };
+  },
+
+  /** After what an import wrote into a task a person talks in: one line, once an import. */
+  "import.line"(state, command, newId) {
+    const taskId = textOf(command.payload, "taskId");
+    const importId = textOf(command.payload, "importId");
+    const product = textOf(command.payload, "product");
+    if (state.task(taskId) === undefined) return { refused: "That task does not exist." };
+    const source = lineSource(product, importId);
+    if (state.knownMessages(taskId, [source]).size > 0) return NOTHING;
+    const line = { kind: "fresh-start", product, at: command.at };
+    const payload = {
+      messageId: newId(),
+      role: "system",
+      text: FRESH_START_TEXT,
+      status: "whole",
+      ordinal: state.lastOrdinal(taskId) + 1,
+      source,
+      line,
+    };
+    return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
   },
 
   "import.progress"(state, command) {
@@ -434,6 +485,13 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
        WHERE id = ?`,
     ).run(String(event.payload.source), at, at, event.taskId);
   },
+  /** The bot's main task holds its main chat from now on; it stays a task the person talks in. */
+  "import.main"(db, event) {
+    db.prepare("UPDATE tasks SET source = ? WHERE id = ?").run(
+      String(event.payload.source),
+      event.taskId,
+    );
+  },
   "import.messages"(db, event) {
     const { turns, messages, items, results } = event.payload as Record<string, Payload[]>;
     const taskId = event.taskId;
@@ -499,7 +557,8 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
     }
     const changed = db
       .prepare(
-        `UPDATE tasks SET updated_at = MAX(updated_at, ?), last_sequence = ?, status = 'done'
+        `UPDATE tasks SET updated_at = MAX(updated_at, ?), last_sequence = ?,
+           status = CASE WHEN status IN ('queued', 'running', 'waiting') THEN status ELSE 'done' END
          WHERE id = ?`,
       )
       .run(last, event.sequence, taskId);

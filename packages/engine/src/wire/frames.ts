@@ -69,8 +69,20 @@ export interface Message {
   file: { id: string; name: string; type: string; size: number } | null;
   /** The check-in that sent it, or whose missed run it tells of. */
   checkInId: string | null;
+  /** A system line's kind and fields, which the app draws it from; its text is a plain fallback. */
+  line: TaskLine | null;
   createdAt: number;
   ordinal: number;
+}
+
+/**
+ * `fresh-start`: what is above it in the task was brought over by an import from `product`, and the
+ * bot starts fresh from here. `at` is when the import wrote it.
+ */
+export interface TaskLine {
+  kind: "fresh-start";
+  product: "openclaw" | "hermes";
+  at: number;
 }
 
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";

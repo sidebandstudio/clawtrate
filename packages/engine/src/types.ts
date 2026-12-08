@@ -21,6 +21,7 @@ export type {
   ShellTask,
   StoredEvent,
   Task,
+  TaskLine,
   Turn,
   TurnStatus,
   WorkItem,

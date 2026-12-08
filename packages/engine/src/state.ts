@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
-import { IMPORT_PROJECTORS, importView } from "./import/record.ts";
+import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
@@ -19,6 +19,7 @@ export const toMessage = (row: Row): Message => ({
   fromBot: row.from_bot == null ? null : String(row.from_bot),
   file: row.file_json == null ? null : (JSON.parse(String(row.file_json)) as Message["file"]),
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
+  line: lineOf(row),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
 });
@@ -96,8 +97,8 @@ export const PROJECTORS: Record<string, Projector> = {
   "message.sent"(db, event) {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
-         ordinal, check_in_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ordinal, check_in_id, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -109,6 +110,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.occurredAt,
       Number(event.payload.ordinal),
       typeof event.payload.checkInId === "string" ? event.payload.checkInId : null,
+      typeof event.payload.source === "string" ? event.payload.source : null,
     );
     touchTask(db, event);
     // A check-in's message is sent by itself, not by a person reading the task.

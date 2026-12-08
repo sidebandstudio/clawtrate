@@ -101,6 +101,7 @@ export {
   SKILL_MAX_BYTES,
   type ImportFrom,
 } from "./import/work.ts";
+export { FRESH_START_TEXT } from "./import/record.ts";
 export type {
   Counts,
   ImportedBot,

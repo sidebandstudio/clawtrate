@@ -10,6 +10,7 @@ import {
   findOpenClawHomes,
   readHermesHome,
   readOpenClawHome,
+  storeKey,
   summarize,
   type OpenClawBot,
   type OpenClawChat,
@@ -606,12 +607,18 @@ export function importEffectHandlers(options: {
         }
       };
 
-      /** One chat as a finished task: its messages written a page at a time, as the reader gives them. */
+      /**
+       * One chat as a finished task, or the bot's main chat in its main task: its messages written
+       * a page at a time, as the reader gives them. In a task the person talks in, what this import
+       * added is closed by a line.
+       */
       const copyChat = async (
         chat: OpenClawChat,
         source: string,
         botId: string,
         result: ImportedBot,
+        product: Product,
+        main: boolean,
       ) => {
         const { came, left } = result;
         const task = commit("import.task", `task:${hash(source)}`, {
@@ -619,10 +626,12 @@ export function importEffectHandlers(options: {
           source,
           title: cut(chat.title?.trim() ?? "", TITLE_MAX_CHARS),
           createdAt: chat.startedAt ?? chat.updatedAt ?? now(),
+          ...(main ? { main: true } : {}),
         });
         const taskId = task.receipt.made[0];
         if (taskId === undefined) return add(left, "chatsFailed");
         if (task.events.length > 0) add(came, "chats");
+        let added = 0;
         let page: ChatEntry[] = [];
         let first = "";
         let bytes = 0;
@@ -639,6 +648,7 @@ export function importEffectHandlers(options: {
           const payload = written.events[0]?.payload ?? {};
           const messages = (payload.messages as unknown[] | undefined)?.length ?? 0;
           add(came, "messages", messages);
+          added += messages;
           add(came, "workItems", (payload.items as unknown[] | undefined)?.length ?? 0);
           progress.messages.done += messages;
           report();
@@ -665,6 +675,9 @@ export function importEffectHandlers(options: {
           if (page.length >= CHAT_BATCH_MESSAGES || bytes >= CHAT_BATCH_BYTES) flush();
         }
         flush();
+        if (added > 0 && !record.view((state) => state.isImportedTask(taskId))) {
+          commit("import.line", `line:${taskId}`, { taskId, importId, product });
+        }
       };
 
       /** Each schedule that comes over, as a check-in of the bot, off until the person turns it on. */
@@ -690,6 +703,7 @@ export function importEffectHandlers(options: {
         source: string,
         result: ImportedBot,
         schedules: ReturnType<typeof schedulesOf>,
+        product: Product,
       ) => {
         let botId = record.view((state) => state.botOfSource(source));
         if (botId === undefined) {
@@ -709,9 +723,12 @@ export function importEffectHandlers(options: {
         await copyFiles(bot, botId, result);
         await copySkills(bot, botId, result);
         copySchedules(schedules.made, botId, result);
+        // An OpenClaw bot's main chat has the key OpenClaw stores "main" under; Hermes has none.
+        const mainKey = product === "openclaw" ? storeKey(bot.id, "main") : undefined;
         for (const chat of bot.chats) {
           checkStop();
-          await copyChat(chat, chatSource(source, chat), botId, result);
+          const main = mainKey !== undefined && storeKey(bot.id, chat.key) === mainKey;
+          await copyChat(chat, chatSource(source, chat), botId, result, product, main);
           progress.chats.done += 1;
           report();
         }
@@ -740,7 +757,7 @@ export function importEffectHandlers(options: {
           results.push(result);
           const schedules = schedulesOf(found.product, home, bot, now());
           try {
-            await copyBot(bot, source, result, schedules);
+            await copyBot(bot, source, result, schedules, found.product);
           } catch (error) {
             // A bot that cannot be made or written is counted, and the import goes on.
             if (!(error instanceof BotError)) throw error;
