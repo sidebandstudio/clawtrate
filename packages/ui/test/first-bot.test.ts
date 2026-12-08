@@ -1,5 +1,17 @@
-import { initialAccountsState, type AccountsState, type GatewayAccount } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import {
+  initialAccountsState,
+  initialState,
+  noDesktopUpdates,
+  type AccountsState,
+  type ClawtrateBridge,
+  type ConnectionState,
+  type GatewayAccount,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { NewBot } from "../src/bots/NewBot.tsx";
 import { firstBotModel, recoveredSignInAccount } from "../src/bots/words.ts";
 import { settlement } from "../src/bots/settings-request.ts";
 
@@ -132,4 +144,55 @@ it("F-504: setup resumes only after its interrupted sign-in reads back one share
       "acme/sign-in",
     ),
   ).toBeNull();
+});
+
+it("first setup on the engine, with every account unavailable, doesn't open or offer Connect an account", () => {
+  const connection: ConnectionState = {
+    ...initialState.connection,
+    status: "connected",
+    canWrite: true,
+    canAdmin: true,
+    gatewayId: "engine-1",
+    connectedAt: 1,
+  };
+  const read = { gatewayId: "engine-1", target: connection.target, connectedAt: 1 };
+  const accounts: AccountsState = {
+    ...initialAccountsState,
+    status: "ready",
+    modelsStatus: "ready",
+    readOn: read,
+    labels: true,
+    accounts: [account("claude:plan", { status: "missing" })],
+    models: [catalog("claude", "default")],
+  };
+  const info = { kind: "desktop", version: "test", devGateway: null } as const;
+  const bridge: ClawtrateBridge = {
+    desktopUpdates: noDesktopUpdates,
+    info,
+    getState: () => ({ ...initialState, connection, accounts }),
+    subscribe: () => () => {},
+    send: () => Promise.resolve(),
+    invoke: () => Promise.reject(new Error("not in this test")),
+    attach: () => Promise.reject(new Error("not in this test")),
+  } as unknown as ClawtrateBridge;
+  vi.stubGlobal("document", { activeElement: null });
+  const sheet = (on: ConnectionState) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(NewBot, {
+          accounts,
+          bots: [],
+          connection: on,
+          info,
+          first: true,
+          onClose: () => {},
+          onCreated: () => {},
+        }),
+      }),
+    );
+  // On a gateway the same state opens it by itself.
+  expect(sheet(connection)).toContain("Connect an account");
+  expect(sheet({ ...connection, engine: true })).not.toContain("Connect an account");
+  vi.unstubAllGlobals();
 });

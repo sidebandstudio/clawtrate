@@ -258,6 +258,8 @@ export function NewBot({
   const previewRef = useRef<HTMLSpanElement>(null);
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
+  // On the engine, Connect an account (the gateway's sign-ins) is never opened or offered here.
+  const onEngine = connection.engine === true;
   const [now] = useState(() => Date.now());
   const keepFirstDraft = (
     name: string,
@@ -507,7 +509,8 @@ export function NewBot({
     setConnectReadAt(connection.connectedAt);
     setKnownAtConnect(candidates.map((account) => account.id));
     setFirstConnect(
-      attempt === null &&
+      !onEngine &&
+        attempt === null &&
         // The sheet's own sign-in's ending is shown again on the tiles; another screen's isn't,
         // and the account it may have saved is offered to be named instead.
         ((signInUnsure && !foreignSignIn && signedIn === null) ||
@@ -1401,7 +1404,9 @@ export function NewBot({
                   ? "Your gateway doesn’t list the account this bot was being created with right now. Clawtrate checks again by itself."
                   : signedInAccount
                     ? `Your gateway has no ${providerName(signedInAccount.provider)} model this bot can use. Connect another account.`
-                    : "No account is ready to use. Connect an account to continue."}
+                    : onEngine
+                      ? "No account is ready to use."
+                      : "No account is ready to use. Connect an account to continue."}
             </p>
           </Note>
         )}
@@ -1528,6 +1533,7 @@ export function NewBot({
           !busy &&
           !preparing &&
           attempt === null &&
+          !onEngine &&
           (canRecover ||
             (!partial &&
               (!firstChoice || (creation?.status === "failed" && !creation.uncertain)))) && (
