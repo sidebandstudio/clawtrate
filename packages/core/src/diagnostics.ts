@@ -17,7 +17,7 @@ import {
   type HelpSubject,
 } from "./diagnostics-bot.ts";
 import { INSTALL_OPENCLAW_VERSIONS, TESTED_OPENCLAW_VERSION, type SetupState } from "./setup.ts";
-import type { ConnectionState } from "./types.ts";
+import type { ConnectionState, Transcript, TranscriptItem } from "./types.ts";
 
 /**
  * The checks, in the order they are shown. The two `local-` ones only where the host looks here;
@@ -181,6 +181,85 @@ export function scrubHeld(
       end = to;
     } else end = Math.max(end, to);
   return out + text.slice(Math.max(end, 0));
+}
+
+/** What a credential this device holds shows as in a message, on every screen. */
+export const HELD_MARK = "•••";
+
+/** `item` with each of `held` shown as `HELD_MARK` in its text and reply quote (`scrubHeld`). */
+export function itemWithoutHeld(item: TranscriptItem, held: readonly string[]): TranscriptItem {
+  let blocksChanged = false;
+  const blocks = item.blocks.map((block) => {
+    if (block.kind !== "text") return block;
+    const text = scrubHeld(block.text, held, HELD_MARK);
+    if (text === block.text) return block;
+    blocksChanged = true;
+    return { ...block, text };
+  });
+  const replyText =
+    item.replyTo && item.replyTo.text !== null
+      ? scrubHeld(item.replyTo.text, held, HELD_MARK)
+      : null;
+  const replyChanged = item.replyTo !== undefined && replyText !== item.replyTo.text;
+  if (!blocksChanged && !replyChanged) return item;
+  return {
+    ...item,
+    ...(blocksChanged ? { blocks } : {}),
+    ...(replyChanged ? { replyTo: { ...item.replyTo!, text: replyText } } : {}),
+  };
+}
+
+function mapKept<T>(
+  list: readonly T[],
+  before: readonly T[] | undefined,
+  scrub: (entry: T) => T,
+): T[] {
+  if (list === before) return list as T[];
+  const kept = before && before.length > 0 ? new Set(before) : null;
+  let changed = false;
+  const out = list.map((entry) => {
+    if (kept?.has(entry)) return entry;
+    const next = scrub(entry);
+    if (next !== entry) changed = true;
+    return next;
+  });
+  return changed ? out : (list as T[]);
+}
+
+/**
+ * `transcript` with each of `held` shown as `HELD_MARK` in its messages, reply quotes,
+ * inter-session messages and runs' replies, so a bot that repeats a token this device holds never
+ * shows it, nor does Copy (#1955). Lists and entries `before` holds are so already and stay as
+ * they are, so a streamed word scrubs one run.
+ */
+export function withoutHeld(
+  transcript: Transcript,
+  held: readonly string[],
+  before?: Transcript,
+): Transcript {
+  if (transcript === before || held.length === 0) return transcript;
+  const items = mapKept(transcript.items, before?.items, (item) => itemWithoutHeld(item, held));
+  const runs = mapKept(transcript.runs, before?.runs, (run) => {
+    const text = scrubHeld(run.text, held, HELD_MARK);
+    return text === run.text ? run : { ...run, text };
+  });
+  const interSession = mapKept(transcript.interSession, before?.interSession, (message) => {
+    const text = scrubHeld(message.text, held, HELD_MARK);
+    return text === message.text ? message : { ...message, text };
+  });
+  let live = transcript.live;
+  if (live && live !== before?.live) {
+    const text = scrubHeld(live.text, held, HELD_MARK);
+    if (text !== live.text) live = { ...live, text };
+  }
+  if (
+    items === transcript.items &&
+    runs === transcript.runs &&
+    interSession === transcript.interSession &&
+    live === transcript.live
+  )
+    return transcript;
+  return { ...transcript, items, runs, interSession, live };
 }
 
 /**

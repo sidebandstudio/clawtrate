@@ -2038,9 +2038,21 @@ button.thread-link:hover {
   display: none;
 }
 
-.form-error strong {
+.form-error strong,
+.form-error-line {
   display: block;
+}
+
+.form-error strong {
   font-weight: var(--weight-medium);
+}
+
+.form-error + .info-tip-card p {
+  margin: 0;
+}
+
+.form-error + .info-tip-card p:not(:first-child) {
+  margin-top: var(--space-2);
 }
 
 /* One command to run, with a copy button. */

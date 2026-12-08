@@ -947,6 +947,7 @@ const upgrade = object<ScopeUpgradeState>()({
   approveCommand: text(MAX_MESSAGE_LINE_CHARS),
   approveNote: text(MAX_MESSAGE_LINE_CHARS),
   error: text(MAX_MESSAGE_LINE_CHARS),
+  stopped: FLAG,
 });
 const connection = object<ConnectionState>()({
   status: ENUM,
@@ -1501,6 +1502,7 @@ const account = object<GatewayAccount>()({
   kind: ENUM,
   made: ENUM,
   keptBy: ID,
+  keptStatuses: map(MAX_BOTS, MAX_ID_CHARS, ENUM),
   logoutSupported: FLAG,
 });
 const signInMethod = object<SignInMethod>()({

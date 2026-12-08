@@ -54,8 +54,18 @@ vi.mock("react-native", () => ({
   AccessibilityInfo: {
     announceForAccessibilityWithOptions: vi.fn(),
     sendAccessibilityEvent: vi.fn(),
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => false,
   },
-  KeyboardAvoidingView: "KeyboardAvoidingView",
+  Keyboard: { addListener: () => ({ remove: () => {} }) },
+  Animated: {
+    View: "AnimatedView",
+    Value: class {
+      setValue() {}
+    },
+    timing: () => ({ start: () => {} }),
+  },
+  Easing: { linear: (value: number) => value, bezier: () => (value: number) => value },
   Modal: "Modal",
   Pressable: "Pressable",
   ScrollView: "ScrollView",
@@ -226,6 +236,9 @@ async function sheet(
     send,
     created,
     focus,
+    /** The sheet's large creature: the picker's are still. */
+    face: () =>
+      renderer.root.find((node) => node.type === Creature && node.props.animate !== false).props,
     picture: () =>
       renderer.root.find((node) => node.type === Creature && node.props.animate !== false).props
         .choice as AvatarChoice,
@@ -286,6 +299,7 @@ describe("New bot on iPhone", () => {
 
   it("F-035: each family offers its own parts and fourteen colours in order, and every choice reaches the live picture", async () => {
     const ui = await sheet("openai/model");
+    expect(ui.face()).toMatchObject({ size: 104, centred: true });
     const families = ["clawling", "shellfolk", "lantern"] as const;
     expect(AVATAR_ALL_COLOR_NAMES).toHaveLength(14);
     for (const family of families) {

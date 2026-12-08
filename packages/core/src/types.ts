@@ -82,7 +82,15 @@ export type ScopeUpgradeState = {
   approveCommand: string | null;
   approveNote: string | null;
   error: string | null;
+  /**
+   * The connection stopped for good while the request waited (#2006): no answer can reach this
+   * device now, whatever the gateway decided. Cleared when the next connection starts.
+   */
+  stopped?: boolean;
 };
+
+/** The lead every screen gives a request its connection's stop ended (`stopped`). */
+export const UPGRADE_STOPPED = "The connection stopped before an answer came.";
 
 export type ConnectionState = {
   status: ConnectionStatus;
@@ -957,6 +965,7 @@ export const initialScopeUpgrade: ScopeUpgradeState = {
   approveCommand: null,
   approveNote: null,
   error: null,
+  stopped: false,
 };
 
 export const initialConnectionState: ConnectionState = {

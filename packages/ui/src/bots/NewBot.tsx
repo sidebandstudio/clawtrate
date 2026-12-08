@@ -955,8 +955,11 @@ export function NewBot({
   };
   // A create the gateway refused while a bot of the same id is still being removed (#1648): Finish
   // removing asks it to end that removal, once, and then Create runs again for what was chosen.
+  // Only while the name is the one refused: another name is another bot, which Create makes.
   const pendingRemoval =
-    creation?.status === "failed" && creation.pendingRemoval ? creation.pendingRemoval : null;
+    creation?.status === "failed" && creation.pendingRemoval && creation.name === name
+      ? creation.pendingRemoval
+      : null;
   const [removal, setRemoval] = useState<
     | { for: string; at: "finishing" }
     | { for: string; at: "again" }
@@ -1835,7 +1838,7 @@ export function NewBot({
             )}
           </Note>
         )}
-        {creation?.status === "failed" && pendingRemoval === null && (
+        {creation?.status === "failed" && !creation.pendingRemoval && (
           <Note tone="danger" testId="create-failed">
             <p>
               <b>Could not create the bot.</b>{" "}

@@ -51,7 +51,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { actionWords, isTerminal } from "@clawtrate/core";
+import { actionWords, echoesRunError, isTerminal } from "@clawtrate/core";
 import { redactCall } from "./presentation/action-details.ts";
 import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentation/endings.ts";
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
@@ -59,12 +59,7 @@ import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
-import {
-  echoesRunError,
-  replyCutOff,
-  statusLineFor,
-  type AvatarState,
-} from "../../../packages/ui/src/live.ts";
+import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
 import {

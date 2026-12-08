@@ -305,6 +305,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bounds.ts:bounded": "weak, keyed by retained objects",
   "packages/core/src/bounds.ts:draws": "weak, keyed by bounds, which are static",
   "packages/core/src/runs.ts:sizes": "weak, keyed by retained objects",
+  "packages/core/src/runs.ts:saidRows": "weak, keyed by retained transcripts",
   "packages/core/src/bounds.ts:drawsOn>out":
     "static, one set of pool names per bound, kept in `draws`",
   // One call: made and dropped within one pure function.

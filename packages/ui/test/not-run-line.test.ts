@@ -23,6 +23,7 @@ import {
   type Run,
   type TaskActivity,
   type Transcript,
+  userMessageAfter,
   wordsCut,
 } from "@clawtrate/core";
 import { createElement } from "react";
@@ -41,7 +42,6 @@ import {
   forEarlierMessage,
   notRunWords,
   type RunEnding,
-  userMessageAfter,
 } from "../src/live.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {

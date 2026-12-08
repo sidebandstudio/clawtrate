@@ -1,0 +1,75 @@
+// A creature drawn large with no round crop (`Creature`'s `centred`): its body on the centre line,
+// its drawing widened so a big claw is not cut off, its box unchanged.
+import { avatarScene, avatarVariation, type AvatarChoice } from "@clawtrate/core";
+import { createElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { expect, it, vi } from "vitest";
+import { Creature } from "../src/components/Creature.tsx";
+import { fitTransform } from "../src/presentation/avatar.ts";
+
+vi.mock("react-native", async () => ({
+  ...(await import("./animated-native.ts")).animatedNative(),
+  View: "View",
+}));
+vi.mock("react-native-svg", () => ({
+  default: "Svg",
+  Circle: "Circle",
+  ClipPath: "ClipPath",
+  Defs: "Defs",
+  Ellipse: "Ellipse",
+  G: "G",
+  Path: "Path",
+  Rect: "Rect",
+}));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const fiddler: AvatarChoice = {
+  family: "clawling",
+  body: "dome",
+  eyes: "pair",
+  claws: "fiddler",
+  color: "blue",
+};
+const variation = avatarVariation("pip");
+
+async function drawn(centred?: boolean) {
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      createElement(Creature, {
+        choice: fiddler,
+        variation,
+        size: 80,
+        animate: false,
+        ...(centred !== undefined && { centred }),
+      }),
+    );
+  });
+  const { width, height, viewBox, style } = renderer.root.find(
+    (node) => (node.type as unknown) === "Svg",
+  ).props;
+  const svg = { width, height, viewBox, style };
+  const fitted = renderer.root.find((node) => (node.type as unknown) === "G").props.transform;
+  renderer.unmount();
+  return { svg, fitted };
+}
+
+it("without centred, the creature is drawn in its square with the measured fit", async () => {
+  const { svg, fitted } = await drawn();
+  expect(svg).toEqual({ width: 80, height: 80, viewBox: "0 0 40 40", style: undefined });
+  expect(fitted).toBe(fitTransform(avatarScene(fiddler, "idle", variation)));
+  expect(await drawn(false)).toEqual({ svg, fitted });
+});
+
+it("centred, it drops the sideways shift and widens its drawing by it on both sides", async () => {
+  const { svg, fitted } = await drawn(true);
+  const { fit, shift } = avatarScene(fiddler, "idle", variation);
+  // 3.284 grid units each side, 2 points a unit at 80 points.
+  expect(svg).toEqual({
+    width: 80 + 4 * 3.284,
+    height: 80,
+    viewBox: "-3.284 0 46.568 40",
+    style: { marginHorizontal: -2 * 3.284 },
+  });
+  expect(fitted).toBe(fitTransform({ fit, shift: [0, shift[1]] }));
+});

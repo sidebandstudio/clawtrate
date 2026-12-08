@@ -11,6 +11,7 @@ import {
   protectedGatewayUrl,
   QUESTIONS_SCOPE,
   scopeSatisfied,
+  UPGRADE_STOPPED,
   WRITE_SCOPE,
   type ConnectionState,
 } from "@clawtrate/core";
@@ -222,6 +223,13 @@ function wordsFor(
         action: ACCESS_WORDS.again,
       };
     case "failed":
+      // Asking again waits for a connection; the stop's own notice offers that.
+      if (connection.upgrade.stopped)
+        return {
+          lead: UPGRADE_STOPPED,
+          rest: connection.upgrade.error ? ` ${connection.upgrade.error}` : "",
+          action: null,
+        };
       if (need === "admin")
         return {
           lead: "Couldn't send the request.",

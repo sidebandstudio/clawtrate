@@ -123,6 +123,97 @@ test("F-009: unreachable, and a pairing request that was rejected or expired, ea
   expect(await sent(page)).toContain("retry");
 });
 
+test("F-009: Connect shows fixed refusal sentences and puts the gateway's scrubbed words behind the info tip", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=connect-error", "dark");
+  const key = ["sk", "live", "9b1e4c2d7f3a6b8c"].join("-");
+  const token = ["hunter", "two", "marker"].join("-");
+  const setRefusal = (
+    status: "error" | "connecting",
+    code: string,
+    message: string,
+    hint: string | null,
+  ) =>
+    page.evaluate(
+      ([nextStatus, nextCode, nextMessage, nextHint]) => {
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: {
+              setState(f: (s: { connection: object }) => object): void;
+            };
+          }
+        ).clawtrateFixture;
+        fixture.setState((state) => ({
+          ...state,
+          connection: {
+            ...state.connection,
+            status: nextStatus,
+            error: { code: nextCode, message: nextMessage, hint: nextHint },
+          },
+        }));
+      },
+      [status, code, message, hint] as const,
+    );
+
+  // Pausing refusal on the form: code and scrubbed words sit behind the "i", never on the first level.
+  await setRefusal(
+    "error",
+    "AUTH_DEVICE_TOKEN_MISMATCH",
+    `refused: ${key}; token=${token}`,
+    `Check token=${token} on the gateway.`,
+  );
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText(
+    "The gateway refused this device's saved pairing. Enter the gateway token to pair again.",
+  );
+  await expect(alert).not.toContainText("AUTH_DEVICE_TOKEN_MISMATCH");
+  await expect(alert).not.toContainText("refused:");
+  await expect(alert).not.toContainText(key);
+  await expect(alert).not.toContainText(token);
+
+  const card = page.locator("#connect-error-words");
+  await expect(card).toBeHidden();
+  await page.getByTestId("connect-error-words-i").click();
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("What the gateway said: “refused: [removed]; token=[removed]”");
+  await expect(card).toContainText("The gateway's hint: “Check token=[removed] on the gateway.”");
+  await expect(card).toContainText("The gateway's code: AUTH_DEVICE_TOKEN_MISMATCH");
+  await expect(card).not.toContainText(key);
+  await expect(card).not.toContainText(token);
+
+  // Generic refusal: no code on either level, scrubbed words behind the "i".
+  await setRefusal("error", "CONNECT_REFUSED", `rejected by gateway: ${key}`, null);
+  await expect(alert).toContainText("The gateway refused this connection.");
+  await expect(alert).not.toContainText("CONNECT_REFUSED");
+  await expect(alert).not.toContainText("rejected by gateway");
+  await expect(card).toContainText("What the gateway said: “rejected by gateway: [removed]”");
+  await expect(card).not.toContainText("CONNECT_REFUSED");
+
+  // Local stop: never labelled as the gateway's words.
+  await setRefusal("error", "STOPPED", `socket failed: ${key}`, null);
+  await expect(alert).toContainText("The connection stopped. Try again.");
+  await expect(alert).not.toContainText("STOPPED");
+  await expect(page.getByTestId("connect-error-words-i")).toHaveAttribute(
+    "aria-label",
+    "About why the connection stopped",
+  );
+  await expect(card).toContainText("This device reported: “socket failed: [removed]”");
+  await expect(card).not.toContainText("What the gateway said");
+
+  // Non-pausing token refusal while connecting: setup panel points to Use another gateway.
+  await setRefusal("connecting", "AUTH_TOKEN_MISMATCH", `refused: ${key}`, null);
+  await expect(alert).toContainText(
+    "The gateway refused the token. Choose Use another gateway to enter another token.",
+  );
+  await expect(alert).not.toContainText("AUTH_TOKEN_MISMATCH");
+  await page.getByTestId("setup-error-words-i").click();
+  const setupCard = page.locator("#setup-error-words");
+  await expect(setupCard).toBeVisible();
+  await expect(setupCard).toContainText("What the gateway said: “refused: [removed]”");
+  await expect(setupCard).toContainText("The gateway's code: AUTH_TOKEN_MISMATCH");
+});
+
 test("F-263: a gateway on another protocol gets a full-window notice naming both versions, with Retry and Choose another gateway", async ({
   page,
 }) => {

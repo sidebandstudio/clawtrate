@@ -6,6 +6,7 @@
 import {
   GATEWAY_CUT_NOTE,
   OVERSIZED_PLACEHOLDER,
+  saidErrorRows,
   textBlockCut,
   type MessageReaction,
   type ReplyReference,
@@ -95,7 +96,9 @@ export function messageOf(
   messageId: string,
   bubbleKey?: string,
 ): MessageRef | null {
+  const hidden = saidErrorRows(transcript);
   for (const item of transcript.items) {
+    if (hidden.has(item.id)) continue;
     if (item.role === "user" && item.messageId === messageId)
       return { messageId, role: "user", text: itemText(item), cut: userCut(item) };
     if (item.role !== "assistant") continue;

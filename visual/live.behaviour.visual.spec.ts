@@ -2393,6 +2393,41 @@ test.describe("the phone", () => {
     expect(sizes.length).toBeGreaterThan(4);
     expect(sizes.filter((each) => each.width < 44 || each.height < 44)).toEqual([]);
   });
+
+  test("F-480 F-654: a failed turn's Get help and Details stay on the same line at phone width", async ({
+    page,
+  }) => {
+    await open(page, "not-run-computer-use-off");
+    const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+    const box = async (name: string) => (await card.getByRole("button", { name }).boundingBox())!;
+    await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
+    const [tryBox, putBox, helpBox, detailsBox] = await Promise.all([
+      box("Try again"),
+      box("Put back"),
+      box("Get help"),
+      box("Details"),
+    ]);
+    expect(Math.abs(tryBox.y - putBox.y)).toBeLessThanOrEqual(2);
+    expect(Math.abs(helpBox.y - detailsBox.y)).toBeLessThanOrEqual(2);
+    expect(detailsBox.x).toBeGreaterThan(helpBox.x);
+    expect(helpBox.y).toBeGreaterThan(tryBox.y);
+  });
+});
+
+test("F-480 F-654: a failed turn's actions stay on one line at desktop widths", async ({
+  page,
+}) => {
+  await open(page, "not-run-computer-use-off");
+  const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+  const buttons = card.locator(".turn-error-actions button");
+  await expect(buttons).toHaveText(["Try again", "Put back", "Get help", "Details"]);
+  for (const size of SIZES.filter((each) => !each.phone)) {
+    await page.setViewportSize({ width: size.width, height: size.height });
+    await settle(page);
+    const boxes = await Promise.all([0, 1, 2, 3].map((i) => buttons.nth(i).boundingBox()));
+    const ys = boxes.map((box) => box!.y);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(2);
+  }
 });
 
 test("F-480 #988: an unknown reason is behind Details", async ({ page }) => {
