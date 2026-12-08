@@ -530,21 +530,36 @@ export async function runService(options: ServiceOptions): Promise<void> {
   const found = readUnit(system);
   const unitHome = found.kind === "ours" ? found.program?.at(-1) : undefined;
   const given = values.home === undefined ? undefined : resolve(values.home);
-  const homeFlag = values.home === undefined ? "" : ` --home ${values.home}`;
+  // With no --home, the home our unit names: a command never moves the service unasked.
+  const fallback = defaultServeHome(options.personHome);
+  const home = given ?? unitHome ?? fallback;
+  const homeFlag = home === fallback ? "" : ` --home ${shellWord(home)}`;
+  const repair = `clawtrate-engine service install --home ${shellWord(home)}`;
   if (command === "install") {
-    return install(options, system, found, given ?? defaultServeHome(options.personHome), homeFlag);
+    const moves = unitHome !== undefined && unitHome !== home ? unitHome : undefined;
+    return install(options, system, found, { home, homeFlag, moves });
   }
-  const home = given ?? unitHome ?? defaultServeHome(options.personHome);
   if (command === "uninstall") return uninstall(options, system, found, home);
-  return status(options, system, found, home, homeFlag);
+  return status(options, system, found, home, repair);
+}
+
+/** `value` as one word a shell reads back as it is. */
+const shellWord = (value: string): string =>
+  /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+
+interface InstallHome {
+  home: string;
+  /** What `pair` needs to find this home: nothing for the default one. */
+  homeFlag: string;
+  /** The home our unit names now, when the service moves from it to `home`. */
+  moves: string | undefined;
 }
 
 async function install(
   options: ServiceOptions,
   system: System,
   found: Found,
-  home: string,
-  homeFlag: string,
+  { home, homeFlag, moves }: InstallHome,
 ): Promise<void> {
   const { personHome, path, starter } = options;
   const log = join(home, SERVICE_LOG);
@@ -587,6 +602,9 @@ async function install(
     const servicesOwn =
       found.kind === "ours" && found.program?.at(-1) === home && (await stateNow()) === "running";
     if (!servicesOwn) throw runningAlready(home);
+  }
+  if (moves !== undefined) {
+    options.stdout.write(`The service runs on ${moves}; it moves to ${home}.\n`);
   }
   prepareHome(home);
   writeUnit(system.file, text);
@@ -651,17 +669,16 @@ async function status(
   system: System,
   found: Found,
   home: string,
-  homeFlag: string,
+  repair: string,
 ): Promise<void> {
   let unit: string;
   if (found.kind === "none") unit = "The engine is not installed as a service.";
   else if (found.kind === "other") {
     unit = `${system.file} ${found.what}; the engine is not installed as a service.`;
   } else if (found.program === undefined || found.program.length < 2) {
-    unit = `The service in ${system.file} can't be read; install again to repair it: clawtrate-engine service install${homeFlag}`;
+    unit = `The service in ${system.file} can't be read; install again to repair it: ${repair}`;
   } else {
     const program = shown(found.program);
-    const repair = `clawtrate-engine service install${homeFlag}`;
     const missing = found.program.slice(0, 2).find((each) => !existsSync(each));
     if (missing !== undefined) {
       unit = `The service is installed to run ${program}, but ${missing} is no longer there; install again to repair it: ${repair}`;

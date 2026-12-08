@@ -229,7 +229,7 @@ describe("service install", () => {
       [
         `The service is in ${s.file}.`,
         `The engine is starting in ${s.home}; its log is ${s.home}/service.log.`,
-        `To let a device in, run: clawtrate-engine pair --home ${s.home}`,
+        `To let a device in, run: clawtrate-engine pair --home '${s.home}'`,
         "It runs while you are logged in on this Mac.",
         "",
       ].join("\n"),
@@ -255,7 +255,7 @@ describe("service install", () => {
     await runService(s.options(["install", "--home", s.home]));
     expect(s.printed()).not.toContain("Lingering");
     expect(s.printed().split("\n").at(-2)).toBe(
-      `To let a device in, run: clawtrate-engine pair --home ${s.home}`,
+      `To let a device in, run: clawtrate-engine pair --home '${s.home}'`,
     );
   });
 
@@ -445,6 +445,22 @@ describe("service install", () => {
     expect(linux.commands).toEqual([...LINUX_START, LINGER]);
   });
 
+  it("keeps the home the unit names when no --home is given, and says when another moves it", async () => {
+    const s = stand("linux");
+    await runService(s.options(["install", "--home", s.home]));
+    s.commands.length = 0;
+    await runService(s.options(["install"], { node: "/made/up/moved/node" }));
+    expect(readFileSync(s.file, "utf8")).toBe(unit(s.home, "/made/up/moved/node"));
+    const other = join(s.root, "other home");
+    const before = s.printed().length;
+    await runService(s.options(["install", "--home", other], { node: "/made/up/moved/node" }));
+    expect(s.printed().slice(before).split("\n").slice(0, 2)).toEqual([
+      `The service runs on ${s.home}; it moves to ${other}.`,
+      `The service in ${s.file} is rewritten.`,
+    ]);
+    expect(readFileSync(s.file, "utf8")).toBe(unit(other, "/made/up/moved/node"));
+  });
+
   it("refuses a different unit of ours while an engine the service does not run holds the home", async () => {
     const s = stand("darwin");
     await runService(s.options(["install", "--home", s.home]));
@@ -591,7 +607,7 @@ describe("service status", () => {
             // With no --home, the unit's own home, else the default one.
             const home = installed ? s.home : join(PERSON, ".clawtrate-engine");
             const program = shown([node, entry, "serve", "--home", home]);
-            const repair = "clawtrate-engine service install";
+            const repair = `clawtrate-engine service install --home '${home}'`;
             const unitLine = !installed
               ? "The engine is not installed as a service."
               : {
@@ -622,7 +638,7 @@ describe("service status", () => {
     await runService(s.options(["install", "--home", s.home], { entry }));
     await runService(s.options(["status", "--home", s.home], { entry }));
     expect(s.printed().split("\n").at(-3)).toBe(
-      `The service is installed to run ${shown([NODE, entry, "serve", "--home", s.home])}, but ${NODE} is no longer there; install again to repair it: clawtrate-engine service install --home ${s.home} Lingering is on, so it keeps running after a logout.`,
+      `The service is installed to run ${shown([NODE, entry, "serve", "--home", s.home])}, but ${NODE} is no longer there; install again to repair it: clawtrate-engine service install --home '${s.home}' Lingering is on, so it keeps running after a logout.`,
     );
   });
 });
