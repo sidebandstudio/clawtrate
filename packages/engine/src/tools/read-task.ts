@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { cutAtWord } from "../tasks/commands.ts";
+import type { Message } from "../types.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { defineTool, refuse } from "./tool.ts";
 
@@ -17,7 +18,8 @@ export const readTask = defineTool({
     `JSON: its id, title and status, and up to its last ${READ_TASK_MESSAGES} messages, oldest ` +
     "first, each with its role (person, bot or system), its text and when it was sent in " +
     "milliseconds since 1970. A message another bot sent has the role bot and from_bot, that " +
-    "bot's id and name (null once it is removed). left_out says how many of the last messages " +
+    "bot's id and name (null once it is removed). A run of a check-in you scheduled has the role " +
+    "check-in and check_in, its id and name (null once it is removed). left_out says how many of the last messages " +
     "did not fit.",
   input: { task_id: z.string().min(1).max(256).describe("The task's id.") },
   run({ task_id: id }, context) {
@@ -25,16 +27,19 @@ export const readTask = defineTool({
     const mine = task?.botId === context.botId || task?.startedBy?.botId === context.botId;
     if (task === undefined || !mine) return refuse(NOT_YOURS);
     const { bots } = context.record.shell();
+    const whose = (message: Message) => {
+      if (message.fromBot === null) return { role: message.role };
+      // A bot's own check-in, never the person's words.
+      if (message.checkInId !== null && message.fromBot === task.botId) {
+        const id = message.checkInId;
+        const name = context.record.view((state) => state.checkIn(id))?.name ?? null;
+        return { role: "check-in", check_in: { id, name } };
+      }
+      const name = bots.find((bot) => bot.id === message.fromBot)?.name ?? null;
+      return { role: "bot", from_bot: { id: message.fromBot, name } };
+    };
     const shown = messages.map((message) => ({
-      role: message.fromBot === null ? message.role : "bot",
-      ...(message.fromBot === null
-        ? {}
-        : {
-            from_bot: {
-              id: message.fromBot,
-              name: bots.find((bot) => bot.id === message.fromBot)?.name ?? null,
-            },
-          }),
+      ...whose(message),
       text: cutAtWord(message.text, READ_TASK_MESSAGE_CHARS),
       at: message.createdAt,
     }));

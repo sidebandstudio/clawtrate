@@ -1,3 +1,5 @@
+import { NOT_ONE_LINE } from "../bots/bot.ts";
+import { cutAtWord, graphemes } from "../tasks/commands.ts";
 import { sendToTask } from "../turns/commands.ts";
 import type {
   Command,
@@ -8,11 +10,28 @@ import type {
   Payload,
   StateView,
 } from "../types.ts";
-import { nextRun, parseSchedule, slotToFire, type Schedule } from "./schedule.ts";
+import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, slotToFire, type Schedule } from "./schedule.ts";
 import type { CheckIn, CheckInRun, CheckInTarget, RunStatus } from "./state.ts";
 
-/** A check-in's name is at most this many characters. */
+/** A check-in's name is at most this many characters, as a person sees them. */
 export const CHECKIN_NAME_MAX_CHARS = 80;
+const NAME_REFUSED =
+  `A check-in's name is one line of at most ${CHECKIN_NAME_MAX_CHARS} characters, ` +
+  "with no control or hidden characters.";
+
+/** `value` as a check-in's name, or undefined when it is not one. Every maker's is held to this. */
+export function checkInName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const name = value.trim();
+  const fits = name !== "" && graphemes(name).length <= CHECKIN_NAME_MAX_CHARS;
+  return fits && !NOT_ONE_LINE.test(name) ? name : undefined;
+}
+
+/** A check-in's name made from any text: one line, what breaks or hides taken out, cut to fit. */
+export function nameFrom(text: string): string {
+  const line = text.replace(/\s+/gu, " ").replace(new RegExp(NOT_ONE_LINE.source, "gu"), "").trim();
+  return line === "" ? "" : cutAtWord(line, CHECKIN_NAME_MAX_CHARS);
+}
 /** A check-in's text is at most this many bytes. */
 export const CHECKIN_TEXT_MAX_BYTES = 64 * 1024;
 
@@ -33,9 +52,13 @@ const changed = (checkIn: CheckIn, fields: Payload): NewEvent => ({
   payload: { checkInId: checkIn.id, fields },
 });
 
-/** The line a run of missed runs leaves in the check-in's task. */
-export function missedLine(checkIn: CheckIn, slot: number): string {
-  const timeZone = checkIn.schedule.kind === "cron" ? checkIn.schedule.timeZone : "UTC";
+/** The time zone a check-in's lines give its times in. */
+export const lineZone = (schedule: Schedule): string =>
+  schedule.kind === "cron" ? schedule.timeZone : "UTC";
+
+/** `at` as a line gives it: `2026-12-24 09:00 (UTC)`. */
+export function clockTime(at: number, timeZone: string): string {
+  if (Number.isNaN(new Date(at).getTime())) return "a time past what a date holds";
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-GB", {
       timeZone,
@@ -46,11 +69,16 @@ export function missedLine(checkIn: CheckIn, slot: number): string {
       minute: "2-digit",
       hourCycle: "h23",
     })
-      .formatToParts(new Date(slot))
+      .formatToParts(new Date(at))
       .map((part) => [part.type, part.value]),
   );
-  const when = `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
-  return `The check-in "${checkIn.name}" was missed at ${when} (${timeZone}).`;
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} (${timeZone})`;
+}
+
+/** The line a run of missed runs leaves in the check-in's task. */
+export function missedLine(checkIn: CheckIn, slot: number): string {
+  const when = clockTime(slot, lineZone(checkIn.schedule));
+  return `The check-in "${checkIn.name}" was missed at ${when}.`;
 }
 
 /**
@@ -64,6 +92,7 @@ function run(
   due: number,
   newId: () => string,
   next?: number | null,
+  tooSoon = false,
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
@@ -82,6 +111,15 @@ function run(
     const made = newId();
     const payload = { botId: checkIn.botId, title: checkIn.name };
     events.push({ kind: "task.created", taskId: made, payload });
+    // A run of a check-in a bot made is that bot's start, one deeper than where it was scheduled.
+    if (checkIn.madeBy === "bot" && checkIn.startedByTask !== null) {
+      const origin = {
+        botId: checkIn.botId,
+        taskId: checkIn.startedByTask,
+        depth: checkIn.chainDepth,
+      };
+      events.push({ kind: "task.origin", taskId: made, payload: origin });
+    }
     return (taskId = made);
   };
   let status: RunStatus = "sent";
@@ -100,6 +138,9 @@ function run(
       const payload = { messageId: newId(), ...line, ordinal, checkInId: checkIn.id };
       events.push({ kind: "message.sent", taskId: at, payload });
     }
+  } else if (tooSoon) {
+    status = "skipped-too-soon";
+    reason = `It ran less than ${BOT_MIN_EVERY_MS / 60_000} minutes before.`;
   } else if (lastTurn?.status === "queued" || lastTurn?.status === "running") {
     status = "skipped-busy";
     reason = "Its last run has not finished.";
@@ -107,7 +148,9 @@ function run(
     status = "failed";
     reason = NOT_READY;
   } else {
-    const sent = sendToTask(state, task(), checkIn.text, newId, { checkInId: checkIn.id });
+    // A bot's own check-in is its words, never the person's.
+    const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
+    const sent = sendToTask(state, task(), checkIn.text, newId, { checkInId: checkIn.id, ...from });
     events.push(...sent.events);
     effects = sent.effects;
     turnId = String(sent.events[0]?.payload.startsTurn);
@@ -135,18 +178,18 @@ function fieldsOf(
   partial: boolean,
 ): { name?: string; text?: string; schedule?: Schedule; target?: CheckInTarget } | string {
   const out: { name?: string; text?: string; schedule?: Schedule; target?: CheckInTarget } = {};
-  for (const key of ["name", "text"] as const) {
-    if (!(key in payload) && partial) continue;
-    const value = text(payload, key);
-    if (value === undefined)
-      return key === "name" ? "A check-in needs a name." : "A check-in needs text.";
-    if (key === "name" && [...value].length > CHECKIN_NAME_MAX_CHARS) {
-      return "That name is too long.";
-    }
-    if (key === "text" && Buffer.byteLength(value) > CHECKIN_TEXT_MAX_BYTES) {
-      return "That text is too long.";
-    }
-    out[key] = value;
+  if ("name" in payload || !partial) {
+    if (text(payload, "name") === undefined) return "A check-in needs a name.";
+    const name = checkInName(payload.name);
+    if (name === undefined) return NAME_REFUSED;
+    out.name = name;
+  }
+  if ("text" in payload || !partial) {
+    const value = text(payload, "text");
+    if (value === undefined) return "A check-in needs text.";
+    if (Buffer.byteLength(value) > CHECKIN_TEXT_MAX_BYTES) return "That text is too long.";
+    if (value.includes("\u0000")) return "A check-in's text cannot hold a NUL character.";
+    out.text = value;
   }
   if ("schedule" in payload || !partial) {
     const schedule = parseSchedule(payload.schedule);
@@ -188,6 +231,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const sourceId = text(payload, "source") ?? null;
     // Importing the same schedule again makes nothing.
     if (sourceId !== null && state.checkInOfSource(sourceId) !== undefined) return NOTHING;
+    // Nor one the person removed.
+    if (sourceId !== null && state.checkInSourceRemoved(sourceId)) return NOTHING;
     const schedule = fields.schedule as Schedule;
     // An imported schedule never fires until a person turns it on.
     const imported = sourceId !== null;
@@ -248,8 +293,10 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   "checkin.remove"(state, command) {
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
+    // An imported one keeps its source, so the next import leaves it out.
+    const source = checkIn.sourceId === null ? {} : { sourceId: checkIn.sourceId };
     return {
-      events: [{ kind: "checkin.removed", payload: { checkInId: checkIn.id } }],
+      events: [{ kind: "checkin.removed", payload: { checkInId: checkIn.id, ...source } }],
       effects: [],
     };
   },
@@ -275,7 +322,11 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const { schedule } = checkIn;
     if (schedule.kind === "once" && due !== schedule.at) return NOTHING;
     const slot = slotToFire(schedule, due, command.at);
-    return run(state, checkIn, slot, due, newId, afterFiring(checkIn, command.at));
+    // One a bot made fires no sooner than the bot's minimum after its last fire, whatever its
+    // schedule or a change of the clock says.
+    const last = checkIn.madeBy === "bot" ? state.lastSentRun(checkIn.id) : undefined;
+    const tooSoon = last !== undefined && command.at - last.firedAt < BOT_MIN_EVERY_MS;
+    return run(state, checkIn, slot, due, newId, afterFiring(checkIn, command.at), tooSoon);
   },
 
   /**

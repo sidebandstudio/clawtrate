@@ -20,6 +20,7 @@ import type {
 import {
   AGENTS,
   checkName,
+  NOT_ONE_LINE,
   checkOneOf,
   checkPicture,
   checkSetting,
@@ -281,12 +282,17 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.rename": (state, command) =>
     decide(() => {
       const name = checkName(command.payload.name);
+      const rename = renameOf(command);
+      // A bot's own name goes into a line in its task.
+      if (rename.by === "bot" && NOT_ONE_LINE.test(name)) {
+        throw new BotError("invalid", "a bot's name is one line of text");
+      }
       return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.change",
         payload: {
           botId: row.id,
           change: { name },
-          rename: renameOf(command),
+          rename,
           requestId: command.id,
         },
       }));

@@ -23,6 +23,7 @@ import { sendFile } from "./send-file.ts";
 import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
 import { renameBot } from "./rename-bot.ts";
+import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startTask } from "./start-task.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
 
@@ -40,6 +41,7 @@ export const TOOLS: readonly Tool[] = [
   startTask,
   messageBot,
   readTask,
+  scheduleCheckIn,
 ];
 
 export interface ToolEndpointOptions {

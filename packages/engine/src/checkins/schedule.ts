@@ -9,9 +9,17 @@ export type Schedule =
 export const MISSED_GRACE_MS = 10 * 60_000;
 /** The shortest `every`. */
 export const MIN_EVERY_MS = 60_000;
+/** The longest `every`: a year. */
+export const MAX_EVERY_MS = 365 * 24 * 60 * 60_000;
+/** The last time a date can hold. */
+const MAX_TIME = 8.64e15;
+/** The shortest time between two runs of a check-in a bot made: checked as it is made and as it fires. */
+export const BOT_MIN_EVERY_MS = 10 * 60_000;
+/** A cron expression's fields: minute, hour, day of the month, month and day of the week. */
+export const CRON_FIELDS = 5;
 
 const isTime = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_TIME;
 
 function cronOf(expression: string, timeZone: string): Cron {
   return new Cron(expression, { timezone: timeZone, paused: true });
@@ -27,16 +35,27 @@ export function parseSchedule(value: unknown): Schedule | { refused: string } {
     case "once":
       return isTime(given.at) ? { kind: "once", at: given.at } : { refused: "A time is needed." };
     case "every":
+      if (typeof given.ms === "number" && given.ms > MAX_EVERY_MS) {
+        return { refused: "Every is at most a year." };
+      }
       if (!isTime(given.ms) || given.ms < MIN_EVERY_MS) {
         return { refused: "Every needs at least a minute." };
       }
       if (!isTime(given.anchor)) return { refused: "A time to count from is needed." };
       return { kind: "every", ms: given.ms, anchor: given.anchor };
     case "cron": {
-      const { expression, timeZone } = given;
-      if (typeof expression !== "string" || typeof timeZone !== "string") {
+      const { timeZone } = given;
+      if (typeof given.expression !== "string" || typeof timeZone !== "string") {
         return { refused: "A cron schedule needs an expression and a time zone." };
       }
+      const fields = given.expression.trim().split(/\s+/);
+      if (fields.length !== CRON_FIELDS) {
+        return {
+          refused:
+            "A cron expression has five fields: minute, hour, day of the month, month and day of the week.",
+        };
+      }
+      const expression = fields.join(" ");
       try {
         new Intl.DateTimeFormat("en", { timeZone });
         cronOf(expression, timeZone);

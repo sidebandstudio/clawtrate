@@ -14,7 +14,7 @@ import type { EngineRecord } from "../record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
-import { fromBotText } from "../tools/record.ts";
+import { checkInText, fromBotText } from "../tools/record.ts";
 import type { Live } from "./live.ts";
 
 /** A task's agent session is closed after this long without a turn. */
@@ -408,12 +408,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn.stopRequested) return finish(turn, "stopped");
       const note = situation?.note(task, held.told);
       if (note !== undefined) turn.told = note.told;
-      // A message another bot's agent sent says whose it is, even once that bot is gone.
+      // A message another bot's agent sent says whose it is, even once that bot is gone; a run of
+      // a check-in the bot scheduled is its own words from before.
       const from = record.shell().bots.find((each) => each.id === message.fromBot);
       const body = guardMark(message.text);
+      const ownCheckIn = message.checkInId !== null && message.fromBot === task.botId;
+      const checkIn = ownCheckIn
+        ? record.view((state) => state.checkIn(message.checkInId as string))
+        : undefined;
       await held.session.startTurn({
         turnId: turn.id,
-        text: message.fromBot ? fromBotText(from?.name, body) : body,
+        text: ownCheckIn
+          ? checkInText(checkIn?.name, body)
+          : message.fromBot
+            ? fromBotText(from?.name, body)
+            : body,
         files: [],
         ...(note === undefined ? {} : { context: note.context }),
       });

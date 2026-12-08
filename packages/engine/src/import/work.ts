@@ -15,11 +15,15 @@ import {
   type OpenClawChat,
   type OpenClawHome,
   type OpenClawMessage,
+  type OpenClawSchedule,
 } from "@clawtrate/import";
 import { checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
 import { BotError, codeOf, hashText } from "../bots/files.ts";
 import { addSkillFile, BOT_FILE_MAX_BYTES, readBotFileBytes, writeBotFile } from "../bots/index.ts";
 import type { BotRow } from "../bots/record.ts";
+import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
+import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import type { EngineRecord } from "../record.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
@@ -122,6 +126,79 @@ const upper = (word: string): string =>
 const cut = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
+/** A schedule kept by its home and job, whichever bot runs it. */
+const scheduleSource = (product: Product, home: OpenClawHome, schedule: OpenClawSchedule): string =>
+  `${product}:${home.id}:schedule:${schedule.source.agent ?? ""}:${schedule.source.job ?? ""}`;
+
+/** A schedule's own time zone, or this computer's: the one the other product ran it in. */
+const zoneOf = (tz: string | undefined): string =>
+  tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** The check-in a schedule comes over as, or the reason code it stays behind under. */
+function checkInFrom(
+  schedule: OpenClawSchedule,
+  now: number,
+): { name: string; text: string; schedule: Schedule } | string {
+  const { when, message } = schedule;
+  const tooLong = Buffer.byteLength(message) > CHECKIN_TEXT_MAX_BYTES;
+  if (message.trim() === "" || tooLong || message.includes("\u0000")) {
+    return "scheduleTexts";
+  }
+  let given: Payload;
+  switch (when.kind) {
+    case "at":
+      given = { kind: "once", at: Date.parse(when.at) };
+      if (!Number.isSafeInteger(given.at) || (given.at as number) < 0) return "scheduleTimes";
+      break;
+    case "every":
+      if (when.everyMs < MIN_EVERY_MS) return "scheduleIntervals";
+      // Counted from its own anchor when it has one, else from now.
+      given = { kind: "every", ms: when.everyMs, anchor: Math.max(when.anchorMs ?? now, 0) };
+      break;
+    case "cron": {
+      const timeZone = zoneOf(when.tz);
+      try {
+        new Intl.DateTimeFormat("en", { timeZone });
+      } catch {
+        return "scheduleZones";
+      }
+      given = { kind: "cron", expression: when.expr, timeZone };
+      break;
+    }
+    default:
+      return "scheduleKinds";
+  }
+  const parsed = parseSchedule(given);
+  if ("refused" in parsed) return when.kind === "cron" ? "scheduleExpressions" : "scheduleTimes";
+  // The source's name made one line, else one made from its text.
+  const name = nameFrom(schedule.name) || nameFrom(titleFrom(message)) || "Check-in";
+  return { name, text: message, schedule: parsed };
+}
+
+/**
+ * The bot's schedules, as `summarize` gives them to it (one naming no bot is the default bot's):
+ * each that comes over as a check-in, by its source, and the reasons the others stay behind.
+ */
+function schedulesOf(
+  product: Product,
+  home: OpenClawHome,
+  bot: OpenClawBot,
+  now: number,
+): {
+  made: { source: string; checkIn: Exclude<ReturnType<typeof checkInFrom>, string> }[];
+  left: Counts;
+} {
+  const made = [];
+  const left: Counts = {};
+  for (const schedule of home.schedules) {
+    if ((schedule.agentId ?? home.defaultBot) !== bot.id) continue;
+    const checkIn = checkInFrom(schedule, now);
+    if (typeof checkIn === "string") add(left, checkIn);
+    else made.push({ source: scheduleSource(product, home, schedule), checkIn });
+  }
+  return { made, left };
+}
+
 const NOT_AVAILABLE = "Importing is not available.";
 
 /** For an engine given nowhere to look: the import's reads and commands, each refused. */
@@ -175,12 +252,25 @@ export function importReaders(options: {
       }
       const counts = summarize(home).each;
       const start = after as number;
+      const now = Date.now();
       const page = home.bots.slice(start, start + PREVIEW_PAGE);
       const bots = page.map((bot) => {
         const source = botSource(found.product, home, bot);
-        const { files, skills, schedules, chats, left } = counts.find(
-          (each) => each.id === bot.id,
-        ) as (typeof counts)[number];
+        const {
+          files,
+          skills,
+          chats,
+          left: read,
+        } = counts.find((each) => each.id === bot.id) as (typeof counts)[number];
+        // What an import makes of the schedules: check-ins, and the reasons the rest stay.
+        const schedules = schedulesOf(found.product, home, bot, now);
+        const left: Counts = { ...read };
+        for (const [reason, count] of Object.entries(schedules.left)) add(left, reason, count);
+        const removed = record.view(
+          (state) =>
+            schedules.made.filter((each) => state.checkInSourceRemoved(each.source)).length,
+        );
+        add(left, "schedulesRemoved", removed);
         const picture =
           bot.picture === undefined ? "none" : bot.picture.kind === "file" ? "file" : "address";
         const since = record.view((state) => {
@@ -194,6 +284,11 @@ export function importReaders(options: {
             chats: bot.chats.filter(
               (chat) => state.taskOfSource(chatSource(source, chat)) === undefined,
             ).length,
+            schedules: schedules.made.filter(
+              (each) =>
+                state.checkInOfSource(each.source) === undefined &&
+                !state.checkInSourceRemoved(each.source),
+            ).length,
           };
         });
         return {
@@ -202,7 +297,7 @@ export function importReaders(options: {
           picture,
           files,
           skills,
-          schedules,
+          schedules: schedules.made.length - removed,
           chats,
           left,
           before: since !== undefined,
@@ -572,7 +667,30 @@ export function importEffectHandlers(options: {
         flush();
       };
 
-      const copyBot = async (bot: OpenClawBot, source: string, result: ImportedBot) => {
+      /** Each schedule that comes over, as a check-in of the bot, off until the person turns it on. */
+      const copySchedules = (
+        made: ReturnType<typeof schedulesOf>["made"],
+        botId: string,
+        result: ImportedBot,
+      ) => {
+        for (const { source, checkIn } of made) {
+          if (record.view((state) => state.checkInSourceRemoved(source))) {
+            add(result.left, "schedulesRemoved");
+            continue;
+          }
+          const payload = { botId, ...checkIn, target: "new-task", source };
+          const created = commit("checkin.create", `schedule:${hash(source)}`, payload);
+          if (created.receipt.status === "refused") add(result.left, "schedulesRefused");
+          else if (created.events.length > 0) add(result.came, "schedules");
+        }
+      };
+
+      const copyBot = async (
+        bot: OpenClawBot,
+        source: string,
+        result: ImportedBot,
+        schedules: ReturnType<typeof schedulesOf>,
+      ) => {
         let botId = record.view((state) => state.botOfSource(source));
         if (botId === undefined) {
           const made = commit("import.bot", `bot:${hash(source)}`, {
@@ -590,6 +708,7 @@ export function importEffectHandlers(options: {
         result.botId = botId;
         await copyFiles(bot, botId, result);
         await copySkills(bot, botId, result);
+        copySchedules(schedules.made, botId, result);
         for (const chat of bot.chats) {
           checkStop();
           await copyChat(chat, chatSource(source, chat), botId, result);
@@ -619,8 +738,9 @@ export function importEffectHandlers(options: {
           const source = botSource(found.product, home, bot);
           const result: ImportedBot = { source, botId: null, came: {}, left: {} };
           results.push(result);
+          const schedules = schedulesOf(found.product, home, bot, now());
           try {
-            await copyBot(bot, source, result);
+            await copyBot(bot, source, result, schedules);
           } catch (error) {
             // A bot that cannot be made or written is counted, and the import goes on.
             if (!(error instanceof BotError)) throw error;
@@ -630,8 +750,8 @@ export function importEffectHandlers(options: {
             const counts = summarize(home).each.find((each) => each.id === bot.id);
             for (const [reason, count] of Object.entries(counts?.left ?? {}))
               add(result.left, reason, count);
-            // Schedules wait for check-ins.
-            add(result.left, "schedulesWaiting", counts?.schedules ?? 0);
+            for (const [reason, count] of Object.entries(schedules.left))
+              add(result.left, reason, count);
           }
           progress.bots.done += 1;
           report();
