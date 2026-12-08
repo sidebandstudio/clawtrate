@@ -83,7 +83,7 @@ export interface ImportView {
   /** Each of `sources` the task already has, with the turn its message belongs to or starts. */
   knownMessages(taskId: string, sources: readonly string[]): Map<string, string | undefined>;
   lastOrdinal(taskId: string): number;
-  lastTurn(taskId: string): string | undefined;
+  firstTurn(taskId: string): string | undefined;
   /** The work item `id` of the turn, and whether it has its result. */
   itemOf(turnId: string, id: string): { done: boolean } | undefined;
 }
@@ -147,9 +147,8 @@ export function importView(db: DatabaseSync): ImportView {
     },
     lastOrdinal: (taskId) =>
       Number(one("SELECT MAX(ordinal) AS last FROM messages WHERE task_id = ?", taskId)?.last ?? 0),
-    lastTurn: (taskId) =>
-      one("SELECT id FROM turns WHERE task_id = ? ORDER BY rowid DESC LIMIT 1", taskId)
-        ?.id as string,
+    firstTurn: (taskId) =>
+      one("SELECT id FROM turns WHERE task_id = ? ORDER BY rowid LIMIT 1", taskId)?.id as string,
     itemOf(turnId, id) {
       const row = one("SELECT detail_json FROM items WHERE turn_id = ? AND id = ?", turnId, id);
       return row === undefined ? undefined : { done: row.detail_json !== "null" };
@@ -186,35 +185,54 @@ export interface PlacedEntry {
 }
 
 /**
- * The entries not in the task yet, in order, each with the turn it belongs to: a person's message
- * starts one, and what follows belongs to it. A call is known by its turn and its id together, so
- * a call already there, or a result already given, is left out, and an id used again in a later
- * turn is another call.
+ * Where one page of a chat leaves off, for the next page of the same run: `open`, the turn this
+ * run made that new entries still go in; `known`, the turn of the last entry already in the task,
+ * where a call or result already there is looked for.
+ */
+export interface Carry {
+  open?: string;
+  known?: string;
+}
+
+/**
+ * The entries not in the task yet, in order, each with the turn it belongs to, and where the page
+ * leaves off. New entries go only in turns this run makes: a person's message starts one, and so
+ * does the first new entry after what is already there; a turn an earlier run made, or one the
+ * person's own message started, is never given anything. A call is known by its turn and its id
+ * together, so a call already there, or a result already given, is left out, and an id used again
+ * in a later turn is another call.
  */
 export function newEntries(
   view: ImportView,
   taskId: string,
   entries: readonly ChatEntry[],
-): PlacedEntry[] {
+  carry: Carry = {},
+): { placed: PlacedEntry[]; end: Carry } {
   const sources = entries.flatMap((entry) => (entry.type === "message" ? [entry.source] : []));
-  const known = view.knownMessages(taskId, sources);
+  const there = view.knownMessages(taskId, sources);
   const placed: PlacedEntry[] = [];
   const calls = new Set<string>();
   const results = new Set<string>();
-  let turn: string | undefined;
+  let { open: turn, known } = carry;
   entries.forEach((entry, index) => {
     const fresh = `${NEW_TURN}${index}`;
     if (entry.type === "message") {
-      if (known.has(entry.source)) {
-        turn = known.get(entry.source) ?? turn;
+      if (there.has(entry.source)) {
+        known = there.get(entry.source) ?? known;
+        turn = undefined;
         return;
       }
       if (entry.role === "person") turn = fresh;
-      else turn ??= view.lastTurn(taskId) ?? fresh;
+      else turn ??= fresh;
       placed.push({ entry, turn });
       return;
     }
-    turn ??= view.lastTurn(taskId) ?? fresh;
+    if (turn === undefined) {
+      // Right after what is already there: a call or result already in that turn is left out.
+      const item = known === undefined ? undefined : view.itemOf(known, entry.id);
+      if (entry.type === "call" ? item !== undefined : item?.done === true) return;
+      turn = fresh;
+    }
     const key = `${turn}\n${entry.id}`;
     const item = turn.startsWith(NEW_TURN) ? undefined : view.itemOf(turn, entry.id);
     if (entry.type === "call") {
@@ -226,7 +244,13 @@ export function newEntries(
     }
     placed.push({ entry, turn });
   });
-  return placed;
+  return {
+    placed,
+    end: {
+      ...(turn === undefined ? {} : { open: turn }),
+      ...(known === undefined ? {} : { known }),
+    },
+  };
 }
 
 /** The wire's import commands. */
@@ -326,7 +350,13 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.messages"(state, command, newId) {
     const taskId = textOf(command.payload, "taskId");
     if (state.task(taskId) === undefined) return { refused: "That task does not exist." };
-    const placed = newEntries(state, taskId, command.payload.entries as ChatEntry[]);
+    const carry = (command.payload.carry ?? {}) as Carry;
+    const { placed, end } = newEntries(
+      state,
+      taskId,
+      command.payload.entries as ChatEntry[],
+      carry,
+    );
     if (placed.length === 0) return NOTHING;
     const turns: Payload[] = [];
     const messages: Payload[] = [];
@@ -382,7 +412,10 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       }
       results.push({ turnId, id: entry.id, text: entry.text, status, at: entry.at });
     }
-    const payload = { turns, messages, items, results };
+    // Where the next page goes on from, with the turn this page started as its id.
+    const open = end.open?.startsWith(NEW_TURN) ? started.get(end.open) : end.open;
+    const next: Carry = { ...end, ...(open === undefined ? {} : { open }) };
+    const payload = { turns, messages, items, results, carry: next };
     return { events: [{ kind: "import.messages", taskId, payload }], effects: [] };
   },
 

@@ -36,6 +36,7 @@ import {
 } from "../worker.ts";
 import {
   newEntries,
+  type Carry,
   type ChatEntry,
   type Counts,
   type ImportedBot,
@@ -632,6 +633,9 @@ export function importEffectHandlers(options: {
         if (taskId === undefined) return add(left, "chatsFailed");
         if (task.events.length > 0) add(came, "chats");
         let added = 0;
+        // Entries before any message of the chat belong to the task's first turn.
+        const firstTurn = record.view((state) => state.firstTurn(taskId));
+        let carry: Carry = firstTurn === undefined ? {} : { known: firstTurn };
         let page: ChatEntry[] = [];
         let first = "";
         let bytes = 0;
@@ -640,12 +644,18 @@ export function importEffectHandlers(options: {
           page = [];
           bytes = 0;
           // A page the task already has is not written again.
-          if (record.view((state) => newEntries(state, taskId, entries)).length === 0) return;
+          const { placed, end } = record.view((state) => newEntries(state, taskId, entries, carry));
+          if (placed.length === 0) {
+            carry = end;
+            return;
+          }
           const written = commit("import.messages", hash(`${source}\n${first}`), {
             taskId,
             entries,
+            carry,
           });
           const payload = written.events[0]?.payload ?? {};
+          carry = (payload.carry as Carry | undefined) ?? end;
           const messages = (payload.messages as unknown[] | undefined)?.length ?? 0;
           add(came, "messages", messages);
           added += messages;
