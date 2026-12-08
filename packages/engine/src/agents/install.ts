@@ -136,8 +136,13 @@ export async function fetchInstaller(
   after: (ms: number, fn: () => void) => () => void,
   get: InstallerGet = httpsGet,
   deadlineMs = INSTALLER_FETCH_MS,
+  /** Ends the fetch at once: the engine is closing. */
+  stopped?: AbortSignal,
 ): Promise<Uint8Array> {
   const controller = new AbortController();
+  const stop = (): void => controller.abort(new InstallerFetchError("the fetch was stopped"));
+  if (stopped?.aborted === true) stop();
+  stopped?.addEventListener("abort", stop, { once: true });
   const cancel = after(deadlineMs, () =>
     controller.abort(new InstallerFetchError("the installer took too long to download")),
   );
@@ -194,6 +199,7 @@ export async function fetchInstaller(
     throw new InstallerFetchError("the installer couldn't be downloaded");
   } finally {
     cancel();
+    stopped?.removeEventListener("abort", stop);
     controller.abort();
   }
 }

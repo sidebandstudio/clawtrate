@@ -124,7 +124,9 @@ export type { LimitWindow, ShellSubscription, SubscriptionLimits } from "./wire/
 export type { AgentState, ShellAgent, SignInEnd } from "./wire/frames.ts";
 export {
   FOLLOW_LOOK_MS,
+  INSTALL_HOLD_MS,
   INSTALL_LIMIT_MS,
+  LOOK_AGAIN_MS,
   LOOK_DEADLINE_MS,
   SIGN_IN_LIMIT_MS,
   SIGN_IN_LOOK_MS,

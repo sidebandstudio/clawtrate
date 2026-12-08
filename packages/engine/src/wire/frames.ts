@@ -236,8 +236,12 @@ export interface ShellSubscription {
 }
 
 /**
- * An agent's program on the engine's computer, for its default subscription: `looking` until the
- * engine's first look at it ends.
+ * An agent's program on the engine's computer, for its default subscription. `looking` until its
+ * first look ends, and again while a look runs that a client asked for (a shell follow or
+ * `agents.look`). The looks the engine makes for its own work (while a sign-in is under way, and
+ * at the end of an install or a sign-in) never show `looking`: the row keeps its state, with
+ * `installing` or `signingIn` true, and changes once, when the result differs. A shell frame goes
+ * out only when something shown changes; `lookedAt` moving alone sends none.
  */
 export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found";
 
@@ -259,7 +263,14 @@ export interface ShellAgent {
   installCommand: string | null;
   /** The one command a person runs to sign in on this computer, as text to show. */
   signInCommand: string | null;
+  /** While the installer the engine started runs; not while it fetches or looks first. */
   installing: boolean;
+  /**
+   * A start of an install is on record, older than the engine's hold, and no program is found:
+   * one that did not finish. The person can run `installCommand` by hand.
+   */
+  installUnfinished: boolean;
+  /** While the sign-in program the engine started runs. */
   signingIn: boolean;
   /** How the last sign-in the engine started for it ended; null before one has. */
   lastSignIn: SignInEnd | null;
