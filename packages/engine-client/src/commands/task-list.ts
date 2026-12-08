@@ -4,10 +4,12 @@ import {
   ActiveRunError,
   MAX_ARCHIVED_LISTED,
   MESSAGE_SEARCH_LIMIT,
+  REGENERATE_FAILED,
   taskLabel,
   type ArchivedTask,
   type MessageHit,
   type MessageSearch,
+  type TaskNameOutcome,
 } from "@clawtrate/core";
 import type { Task } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
@@ -23,6 +25,11 @@ const STILL_WORKING = new Set(["That task has a turn running.", "That task has a
 export const SEARCH_PAGES = 5;
 
 const ROLES: Record<string, MessageHit["role"]> = { person: "user", bot: "assistant" };
+
+/** The engine's answer to `task.name.again`; it never fails for `history` or `reset`. */
+type NameAgain =
+  | { status: "renamed" | "unchanged"; name: string }
+  | { status: "failed"; reason: "empty" | "noModel" | "renamed" | "notSaved" };
 
 type Hit = {
   taskId: string;
@@ -56,6 +63,13 @@ export const TASK_LIST_COMMANDS = {
   async renameTask(command, { client }) {
     heldTo(client, command.stamp);
     await client.command("task.rename", { taskId: command.key, title: taskLabel(command.label) });
+  },
+  // The engine sends the shell of its commit before this answer: a new name is listed by now.
+  async regenerateTaskName(command, { client }): Promise<TaskNameOutcome> {
+    heldTo(client, command.stamp);
+    const answer = (await client.call("task.name.again", { taskId: command.key })) as NameAgain;
+    if (answer.status !== "failed") return answer;
+    return { status: "failed", reason: REGENERATE_FAILED[answer.reason] };
   },
   async pinTask(command, { client }) {
     heldTo(client, command.stamp);
