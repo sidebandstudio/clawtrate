@@ -5,7 +5,30 @@ import { MAX_BOT_CHECKINS } from "./record.ts";
 import { defineTool, refuse } from "./tool.ts";
 
 /** A time with its offset from UTC, or `Z`: never one read in this computer's own zone. */
-const ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i;
+const ZONED =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|([+-])(\d{2}):(\d{2}))$/i;
+
+/** The time `text` names, or undefined when it has no offset or is not on the calendar or clock. */
+function zonedTime(text: string): number | undefined {
+  const parts = ZONED.exec(text);
+  if (parts === null) return undefined;
+  const [year, month, day, hour, minute, second = 0, , offsetHour = 0, offsetMinute = 0] = parts
+    .slice(1)
+    .map((part) => (part === undefined || part === "+" || part === "-" ? undefined : Number(part)));
+  const date = new Date(Date.UTC(year as number, (month as number) - 1, day, hour, minute, second));
+  // 30 February would roll on to March: only a date that exists is taken.
+  const real =
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === (month as number) - 1 &&
+    date.getUTCDate() === day &&
+    date.getUTCHours() === hour &&
+    date.getUTCMinutes() === minute &&
+    date.getUTCSeconds() === second &&
+    (offsetHour as number) < 24 &&
+    (offsetMinute as number) < 60;
+  if (!real) return undefined;
+  return Date.parse(text);
+}
 
 export const scheduleCheckIn = defineTool({
   name: "schedule_check_in",
@@ -48,9 +71,11 @@ export const scheduleCheckIn = defineTool({
     if (given.length !== 1) return refuse("Give exactly one of at, every_minutes or cron.");
     let schedule;
     if (input.at !== undefined) {
-      const at = Date.parse(input.at);
-      if (!ZONED.test(input.at) || Number.isNaN(at)) {
-        return refuse("at needs a time in ISO 8601 with its offset, such as 2026-12-24T09:00Z.");
+      const at = zonedTime(input.at);
+      if (at === undefined || Number.isNaN(at)) {
+        return refuse(
+          "at needs a real date and time in ISO 8601 with its offset, such as 2026-12-24T09:00Z.",
+        );
       }
       schedule = { kind: "once", at };
     } else if (input.every_minutes !== undefined) {

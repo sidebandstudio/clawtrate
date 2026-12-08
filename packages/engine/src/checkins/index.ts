@@ -6,6 +6,7 @@ export {
 } from "./commands.ts";
 export {
   BOT_MIN_EVERY_MS,
+  MAX_EVERY_MS,
   MIN_EVERY_MS,
   MISSED_GRACE_MS,
   nextRun,

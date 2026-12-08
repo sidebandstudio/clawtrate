@@ -540,7 +540,7 @@ describe("tools for agents", () => {
       "The time zone Mars/Olympus is not known.",
     );
     expect(await refused({ cron: "0 8 * * *" })).toBe("A cron schedule needs its time_zone.");
-    expect(await refused({ at: "2026-12-24T09:00:00" })).toMatch(/^at needs a time/);
+    expect(await refused({ at: "2026-12-24T09:00:00" })).toMatch(/^at needs a real date/);
     expect(await refused({ at: "1970-01-01T00:00:00Z" })).toBe("That time has passed.");
     expect(await refused({ every_minutes: 30, cron: "0 8 * * *" })).toBe(
       "Give exactly one of at, every_minutes or cron.",
@@ -558,6 +558,13 @@ describe("tools for agents", () => {
       text: "A bot's name is one line of text.",
       error: true,
     });
+
+    // Nothing the clock cannot hold, no day that is not on the calendar, nothing that throws.
+    expect(await refused({ every_minutes: 150_000_000_000 })).toBe("Every is at most a year.");
+    expect(await refused({ every_minutes: 366 * 24 * 60 })).toBe("Every is at most a year.");
+    expect(await refused({ at: "2026-02-30T09:00:00Z" })).toMatch(/^at needs a real date/);
+    expect(await refused({ at: "2026-12-24T24:00:00Z" })).toMatch(/^at needs a real date/);
+    expect(await refused({ at: "9999-12-31T23:59:59+25:00" })).toMatch(/^at needs a real date/);
 
     // A person's check-in is not counted against the bot's own.
     e.commit("checkin.create", {
@@ -642,6 +649,19 @@ describe("tools for agents", () => {
     });
     expect(deepest).toMatchObject({ error: true });
     expect(deepest.text).toMatch(/chain of 3 tasks.*cannot start another/);
+  });
+
+  it("schedules nothing from a task that was archived while its session was open", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working("ada");
+    const { call } = await e.client(token);
+    expect(e.commit("task.archive", { taskId, stop: true }).receipt.error).toBeNull();
+    const lines = e.record.snapshot(taskId).messages.length;
+    expect(await call("schedule_check_in", { text: "Later.", every_minutes: 30 })).toEqual({
+      text: "This task is archived.",
+      error: true,
+    });
+    expect(e.record.snapshot(taskId).messages).toHaveLength(lines);
   });
 
   it("hands over a file of its own folder only, read back whole, and gone with its task", async () => {

@@ -58,6 +58,7 @@ export const lineZone = (schedule: Schedule): string =>
 
 /** `at` as a line gives it: `2026-12-24 09:00 (UTC)`. */
 export function clockTime(at: number, timeZone: string): string {
+  if (Number.isNaN(new Date(at).getTime())) return "a time past what a date holds";
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-GB", {
       timeZone,

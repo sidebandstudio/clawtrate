@@ -187,6 +187,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (task === undefined || bot === undefined || task.botId !== bot.id) {
       return { refused: "That task is not yours." };
     }
+    if (task.archivedAt !== null) return { refused: "This task is archived." };
     // The tasks its runs make are started by this one, and held to the same chain.
     const depth = (task.startedBy?.depth ?? 0) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
