@@ -119,6 +119,80 @@ export const PROJECT: Record<string, Projector> = {
     };
     return { ...record, messages: [...record.messages, message].sort(byOrdinal) };
   },
+  /** A page of an imported chat: finished turns, their messages and work items, as stored. */
+  "import.messages"(record, event) {
+    const { turns, messages, items, results } = event.payload as Record<string, Payload[]>;
+    const taskId = event.taskId ?? "";
+    const ends = new Map<string, number>();
+    const ended = (turnId: string, at: number) =>
+      ends.set(turnId, Math.max(ends.get(turnId) ?? at, at));
+    const made: Turn[] = (turns ?? []).map((each) => {
+      const at = Number(each.at);
+      ended(String(each.id), at);
+      return {
+        ...queuedTurn(event, String(each.id), String(each.messageId)),
+        status: "finished",
+        createdAt: at,
+        startedAt: at,
+        endedAt: at,
+      };
+    });
+    const written: Message[] = (messages ?? []).map((each) => {
+      const turnId = each.turnId === null ? null : String(each.turnId);
+      if (turnId !== null) ended(turnId, Number(each.at));
+      return {
+        id: String(each.id),
+        taskId,
+        role: String(each.role),
+        text: String(each.text),
+        status: String(each.status),
+        turnId,
+        fromBot: null,
+        file: null,
+        checkInId: null,
+        line: null,
+        createdAt: Number(each.at),
+        ordinal: Number(each.ordinal),
+      };
+    });
+    const added: WorkItem[] = [...record.items];
+    for (const each of items ?? []) {
+      const turnId = String(each.turnId);
+      const last = Math.max(0, ...added.filter((i) => i.turnId === turnId).map((i) => i.ordinal));
+      added.push({
+        id: String(each.id),
+        turnId,
+        taskId,
+        kind: "tool_call",
+        status: "completed",
+        title: String(each.title),
+        detail: null,
+        ordinal: last + 1,
+      });
+      ended(turnId, Number(each.at));
+    }
+    let all: readonly WorkItem[] = added;
+    for (const each of results ?? []) {
+      const turnId = String(each.turnId);
+      const id = String(each.id);
+      all = change(
+        all,
+        (item) => item.turnId === turnId && item.id === id,
+        (item) => ({ ...item, status: String(each.status), detail: each.text }),
+      );
+      ended(turnId, Number(each.at));
+    }
+    const finish = (turn: Turn): Turn => {
+      const at = ends.get(turn.id);
+      return at === undefined ? turn : { ...turn, endedAt: Math.max(turn.endedAt ?? at, at) };
+    };
+    return {
+      ...record,
+      messages: [...record.messages, ...written].sort(byOrdinal),
+      turns: [...record.turns, ...made].map(finish),
+      items: all,
+    };
+  },
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
   "turn.began": (record, event) =>
