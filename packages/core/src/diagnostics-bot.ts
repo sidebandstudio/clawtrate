@@ -6,7 +6,12 @@
 // tell, the line says Clawtrate hasn't checked. Each repair is one the app already has, opened for
 // the person (`HelpFix`), never done here.
 
-import { parseModelRef, type AccountsState, type BotBinding } from "./accounts.ts";
+import {
+  parseModelRef,
+  type AccountsState,
+  type BotBinding,
+  type GatewayAccount,
+} from "./accounts.ts";
 import { gatewayWords, type HelpCheck, type HelpFix } from "./diagnostics.ts";
 import { asRecord } from "./mapping.ts";
 import type { NotRunKind } from "./not-run.ts";
@@ -211,6 +216,51 @@ export function accountCheck(facts: BotFacts): HelpCheck {
       );
 }
 
+const isUsableBy = (account: GatewayAccount, botId: string): boolean =>
+  account.keptBy === null ||
+  account.keptBy === botId ||
+  (account.keptStatuses !== undefined && Object.hasOwn(account.keptStatuses, botId));
+
+const statusForBot = (account: GatewayAccount, botId: string): string | null =>
+  account.keptStatuses !== undefined && Object.hasOwn(account.keptStatuses, botId)
+    ? (account.keptStatuses[botId] ?? null)
+    : account.status;
+
+/**
+ * The account(s) whose sign-in governs `binding`, from what the gateway reported: the bot's own
+ * bound account, the default model's `@account` when it runs on the default, or the model
+ * provider's accounts usable by this bot narrowed by an explicit `profileOrder`. As OpenClaw
+ * resolves an explicit order, ids missing from the bot's usable accounts are dropped, and an order
+ * whose ids are all missing falls back to the stored usable accounts. Null when the gateway's
+ * config chooses the provider's credential, which can be a key no stored account holds.
+ */
+function signInCandidates(facts: BotFacts, binding: BotBinding): GatewayAccount[] | null {
+  const usable = (each: GatewayAccount) => isUsableBy(each, facts.botId);
+  if (binding.mode === "account" && binding.account !== null) {
+    return facts.accounts.accounts.filter((each) => each.id === binding.account && usable(each));
+  }
+  const defaultRef =
+    binding.mode === "default-model" ? parseModelRef(facts.accounts.defaultModel) : null;
+  if (defaultRef?.account) {
+    return facts.accounts.accounts.filter((each) => each.id === defaultRef.account && usable(each));
+  }
+  const model = modelOf(facts, binding);
+  if (!model) return [];
+  const ofProvider = facts.accounts.accounts.filter(
+    (each) => each.provider === model.provider && usable(each),
+  );
+  // `models.providers.<p>.apiKey` outranks every stored account's order.
+  if (binding.order?.configured === "provider-config") return null;
+  const orderIds = binding.order ? [...new Set(binding.order.ids)] : [];
+  if (orderIds.length > 0) {
+    const ordered = orderIds
+      .map((id) => ofProvider.find((each) => each.id === id))
+      .filter((each): each is GatewayAccount => each !== undefined);
+    return ordered.length > 0 ? ordered : ofProvider;
+  }
+  return ofProvider;
+}
+
 /** Check 8: whether the gateway confirmed the sign-in, or it needs signing in again. */
 export function signInCheck(facts: BotFacts): HelpCheck {
   const attempt = facts.attempt;
@@ -239,11 +289,15 @@ export function signInCheck(facts: BotFacts): HelpCheck {
   const binding = bindingOf(facts);
   if (!binding) return unread("sign-in");
   if (binding.mode === "waiting") return waitingBinding("sign-in");
-  const model = modelOf(facts, binding);
-  const accounts =
-    binding.mode === "account" && binding.account !== null
-      ? facts.accounts.accounts.filter((each) => each.id === binding.account)
-      : facts.accounts.accounts.filter((each) => each.provider === model?.provider);
+  const accounts = signInCandidates(facts, binding);
+  if (accounts === null)
+    return check(
+      "sign-in",
+      "unknown",
+      "Clawtrate couldn't tell which account the gateway uses for this bot.",
+      "The gateway's configuration sets the key for this bot's provider.",
+      ACCOUNTS_SOURCE,
+    );
   if (accounts.length === 0)
     return check(
       "sign-in",
@@ -252,8 +306,8 @@ export function signInCheck(facts: BotFacts): HelpCheck {
       "No account of your gateway's is the bot's, or one it can use.",
       ACCOUNTS_SOURCE,
     );
-  const statuses = accounts.map((each) => each.status);
-  if (statuses.some((status) => status === "expired" || status === "missing"))
+  const statuses = accounts.map((each) => statusForBot(each, facts.botId));
+  if (statuses.every((status) => status === "expired" || status === "missing"))
     return check(
       "sign-in",
       "problem",
@@ -262,12 +316,25 @@ export function signInCheck(facts: BotFacts): HelpCheck {
       ACCOUNTS_SOURCE,
       "connect",
     );
-  if (statuses.some((status) => status === "expiring"))
+  if (statuses.every((status) => status === "expiring"))
     return check(
       "sign-in",
       "note",
       "This account's sign-in expires soon.",
       "The gateway reports the account's sign-in as expiring.",
+      ACCOUNTS_SOURCE,
+      "connect",
+    );
+  if (
+    statuses.every(
+      (status) => status === "expired" || status === "missing" || status === "expiring",
+    )
+  )
+    return check(
+      "sign-in",
+      "problem",
+      "This account needs you to sign in again.",
+      "Every account the gateway can pick for this bot has a sign-in that is expired, missing, or expiring.",
       ACCOUNTS_SOURCE,
       "connect",
     );
@@ -277,6 +344,15 @@ export function signInCheck(facts: BotFacts): HelpCheck {
       "ok",
       "The gateway confirmed the sign-in.",
       "The gateway reports the account's sign-in or key as saved and current.",
+      ACCOUNTS_SOURCE,
+    );
+  const known = ["ok", "static", "expiring", "expired", "missing"];
+  if (accounts.length > 1 && statuses.every((status) => status !== null && known.includes(status)))
+    return check(
+      "sign-in",
+      "unknown",
+      "Clawtrate couldn't tell which account the gateway uses for this bot.",
+      "The gateway chooses among more than one account for this model's provider, and their sign-ins aren't in the same state.",
       ACCOUNTS_SOURCE,
     );
   return check(

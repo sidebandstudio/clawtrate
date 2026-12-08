@@ -1501,6 +1501,7 @@ const account = object<GatewayAccount>()({
   kind: ENUM,
   made: ENUM,
   keptBy: ID,
+  keptStatuses: map(MAX_BOTS, MAX_ID_CHARS, ENUM),
   logoutSupported: FLAG,
 });
 const signInMethod = object<SignInMethod>()({
