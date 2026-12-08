@@ -235,6 +235,30 @@ describe("Send now on the engine", () => {
     ]);
     expect(shelfRow(queued.outbox[1]!, key)).toBe("Queued Three Send now Cancel");
 
+    // A check-in's message queued the same way is drawn as a message: it can't be sent now.
+    const { made } = await me.client.command("checkin.create", {
+      botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      target: "one-task",
+    });
+    const known = new Set(me.client.state.tasksByBot[botId]?.map((task) => task.key));
+    await me.client.command("checkin.run", { checkInId: made[0]! });
+    const checkIn = await until(me.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => !known.has(task.key)),
+    );
+    await me.apply({ type: "openSession", key: checkIn.key });
+    const asked = await until(me.client, (state) => {
+      const transcript = state.transcripts[checkIn.key];
+      return transcript?.status === "ready" && transcript.runs.length === 1 && transcript;
+    });
+    expect(asked.runs[0]?.state).not.toBe("running");
+    expect(asked.outbox).toEqual([]);
+    expect(asked.items.map((item) => item.blocks[0])).toEqual([
+      { kind: "text", text: "Plan the day." },
+    ]);
+
     await me.apply({ type: "sendQueuedNow", key, messageId: three.messageId });
     await me.client.command("turn.stop", { turnId: busy[0]! });
     const started = await until(me.client, (state) => {

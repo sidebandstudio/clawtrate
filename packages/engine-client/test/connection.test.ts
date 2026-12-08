@@ -1,4 +1,5 @@
 // The connection: catching up after a drop, a command sent again with its id, and refusals.
+import type { ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { OutcomeUnknownError, RETRY_FIRST_MS, RETRY_MAX_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
@@ -150,6 +151,57 @@ describe("the connection to the engine", () => {
     await held.client.connect({ url: first.address });
     await connected(held.client);
     expect(held.sockets).toHaveLength(2);
+  });
+
+  it("sends what waited once more when its host connects it again, to the same engine at a new address", async () => {
+    const first = await engine([
+      [{ type: "say", pieces: ["One."] }],
+      [{ type: "say", pieces: ["Two."] }],
+      [{ type: "say", pieces: ["Three."] }],
+    ]);
+    const me = await peer(first.address, { reconnect: false });
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "One", label: null });
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+
+    // One message goes out and the socket drops before its result; another is typed meanwhile.
+    me.cut.after = (frame) => frame.kind === "message.send";
+    const cutOff = me.apply({
+      type: "sendMessage",
+      key,
+      text: "Two",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    const typed = me.apply({
+      type: "sendMessage",
+      key,
+      text: "Three",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await first.close();
+    const again = await engine(
+      [[{ type: "say", pieces: ["Two."] }], [{ type: "say", pieces: ["Three."] }]],
+      { home: first.home },
+    );
+    expect(again.address).not.toBe(first.address);
+
+    await me.client.connect({ url: again.address });
+    const [two, three] = await Promise.all([cutOff, typed]);
+    const sent = (state: ClawtrateState) =>
+      state.transcripts[key]?.items.filter((item) => item.role === "user").map((item) => item.id);
+    await until(me.client, (state) => sent(state)?.length === 3);
+    expect(sent(me.client.state)).toEqual([expect.any(String), two.messageId, three.messageId]);
+    // The cut-off one went again under its id, once: the engine took it once.
+    const sends = (at: number) =>
+      me.sockets[at]!.sent.filter((frame) => frame.kind === "message.send").map(
+        (frame) => frame.id,
+      );
+    const cutId = sends(0).at(-1);
+    expect(me.sockets).toHaveLength(2);
+    expect(sends(1).filter((id) => id === cutId)).toHaveLength(1);
   });
 
   it("ends a refused credential or protocol in the connection's error, and does not try again", async () => {
