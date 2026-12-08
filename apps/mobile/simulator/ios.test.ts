@@ -11092,20 +11092,12 @@ describe("the iOS app", () => {
       const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
       const host = new URL(engine.url).host;
       const computer = new URL(engine.url).hostname;
-      const paste = [
-        // At the largest text size the keyboard covers the field once it is focused.
-        {
-          retry: {
-            maxRetries: 2,
-            commands: [
-              tap({ id: "setup-code-field" }),
-              scrollTo({ id: "setup-code-field" }, "DOWN", 10_000),
-              { longPressOn: { id: "setup-code-field" } },
-              waitFor("Paste", 5_000),
-            ],
-          },
-        },
-        tap("Paste"),
+      // The link goes in from the pasteboard. At the largest text size the keyboard covers the
+      // field and its edit menu, so it is typed there instead, checked to its last character.
+      const enter = (tag: string, link: string): Step[] => [
+        ...(tag === "default"
+          ? [{ longPressOn: { id: "setup-code-field" } }, waitFor("Paste"), tap("Paste")]
+          : [typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" })]),
         waitFor({ id: "review-setup-code", enabled: true }),
         // The keyboard's Go: at the largest size the keyboard covers Review code.
         { pressKey: "Enter" },
@@ -11130,7 +11122,7 @@ describe("the iOS app", () => {
             steps(`engine-join-review-${tag}`, [
               scrollTo({ id: "paste-setup-code" }, "UP"),
               tap({ id: "paste-setup-code" }),
-              ...paste,
+              ...enter(tag, link),
               see(lit(SETUP_CODE_WORDS.connectTo(host))),
               // At the largest text size the lines are under the fold.
               scrollTo(
@@ -11197,7 +11189,7 @@ describe("the iOS app", () => {
                 },
               },
               waitFor({ id: "setup-code-field" }, 20_000),
-              ...paste,
+              ...enter(tag, link),
               scrollTo({ id: "connect-setup-code" }, "DOWN"),
               tap({ id: "connect-setup-code" }),
               waitFor({ id: "setup-code-paste" }, 60_000),
