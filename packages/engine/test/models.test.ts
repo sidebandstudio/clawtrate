@@ -278,6 +278,18 @@ describe("the models the engine keeps of a look", () => {
     expect(kept?.defaultEffort).toBeNull();
   });
 
+  it("bounds every text by code points, a character of many marks included", () => {
+    const heavy = `a${"\u0301".repeat(200_000)}`;
+    const [kept] = shellModels([
+      given("m", { name: heavy, efforts: [heavy, "low"], defaultEffort: heavy }),
+      given(heavy),
+    ])!;
+    expect([...kept!.name].length).toBeLessThanOrEqual(MODEL_TEXT_MAX_CHARS);
+    expect(kept).toMatchObject({ efforts: ["low"], defaultEffort: null });
+    expect(shellModels([given(heavy)])).toEqual([]);
+    expect(Buffer.byteLength(JSON.stringify(kept))).toBeLessThan(2_000);
+  });
+
   it("makes a hostile name one line and cuts it, and leaves out an id it cannot name", () => {
     const long = "Ünïcode ".repeat(40);
     const models = shellModels([

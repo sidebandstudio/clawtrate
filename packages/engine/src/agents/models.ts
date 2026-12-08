@@ -13,20 +13,25 @@ import {
 
 const BREAKS = new RegExp(NOT_ONE_LINE.source, "gu");
 
-/** An id as the program takes it: one line of at most `MODEL_TEXT_MAX_CHARS`, nothing to trim. */
-const isId = (value: unknown): value is string =>
-  typeof value === "string" &&
-  value !== "" &&
-  value.trim() === value &&
-  [...value].length <= MODEL_TEXT_MAX_CHARS &&
-  !NOT_ONE_LINE.test(value);
-
-/** A name on one line, cut to `MODEL_TEXT_MAX_CHARS`; `fallback` when nothing of it shows. */
-function nameOf(value: unknown, fallback: string): string {
-  if (typeof value !== "string") return fallback;
+/**
+ * Every text taken from a program, made one line and cut: to `MODEL_TEXT_MAX_CHARS` characters as
+ * a person sees them, then to as many code points, since one character can hold any number of
+ * marks. Empty when nothing of it is left.
+ */
+function cleanText(value: string): string {
   const line = value.replace(BREAKS, " ").replace(/\s+/gu, " ").trim();
-  if (line === "") return fallback;
-  return graphemes(line).slice(0, MODEL_TEXT_MAX_CHARS).join("").trim();
+  const seen = graphemes(line).slice(0, MODEL_TEXT_MAX_CHARS).join("");
+  return [...seen].slice(0, MODEL_TEXT_MAX_CHARS).join("").trim();
+}
+
+/** An id as the program takes it: text that cleaning leaves as it is. */
+const isId = (value: unknown): value is string =>
+  typeof value === "string" && value !== "" && cleanText(value) === value;
+
+/** A name, cleaned; `fallback` when nothing of it shows. */
+function nameOf(value: unknown, fallback: string): string {
+  const name = typeof value === "string" ? cleanText(value) : "";
+  return name === "" ? fallback : name;
 }
 
 /** The program's list as the shell shows it; null when the program gave none. */
