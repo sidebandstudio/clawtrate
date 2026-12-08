@@ -753,7 +753,7 @@ export function Settings({
             ) : page === "gateway" ? (
               gatewayPage(
                 <SettingsHeading
-                  title={W.gateway}
+                  title={engineSession ? W.computer : W.gateway}
                   testID="gateway-details-heading"
                   ref={gatewayHeading}
                 />,
