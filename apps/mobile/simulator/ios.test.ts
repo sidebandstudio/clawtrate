@@ -11093,12 +11093,13 @@ describe("the iOS app", () => {
       const host = new URL(engine.url).host;
       const computer = new URL(engine.url).hostname;
       const paste = [
-        // At the largest text size the edit menu can miss a long press on a field not yet focused.
+        // At the largest text size the keyboard covers the field once it is focused.
         {
           retry: {
             maxRetries: 2,
             commands: [
               tap({ id: "setup-code-field" }),
+              scrollTo({ id: "setup-code-field" }, "DOWN", 10_000),
               { longPressOn: { id: "setup-code-field" } },
               waitFor("Paste", 5_000),
             ],
