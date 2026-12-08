@@ -23,7 +23,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
-import { notAvailable } from "./NotAvailable.tsx";
+import { isNotAvailable, notAvailable } from "./NotAvailable.tsx";
 import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
 import { levelWord, modelsOf } from "./bots/words.ts";
@@ -90,6 +90,19 @@ export function failedWords(error: unknown): string {
   )
     return UNCONFIRMED;
   return `Couldn't change the model: ${message}`;
+}
+
+/**
+ * The Details group's form: selects where the connection writes; else the task's model and effort
+ * as facts. `unavailable` is facts too, with the grey line, while the engine doesn't list a task's
+ * models: the selects that read fills are left out.
+ */
+export function modelForm(
+  interactive: boolean,
+  models: { status: string; failure?: unknown },
+): "selects" | "facts" | "unavailable" {
+  if (!interactive) return "facts";
+  return models.status === "error" && isNotAvailable(models.failure) ? "unavailable" : "selects";
 }
 
 export function TaskModel({
@@ -268,7 +281,8 @@ export function TaskModel({
     </h3>
   );
 
-  if (!interactive)
+  const form = modelForm(interactive, models);
+  if (form !== "selects")
     return (
       <>
         {head}
@@ -283,22 +297,13 @@ export function TaskModel({
             <dd>{effortWord}</dd>
           </div>
         </dl>
-        {/* No model list is read here: the gateway's picker says whether the model takes it. */}
-        {fastSwitch(
-          modelsOf(accounts, ref.provider).find((m) => m.id === ref.model),
-          false,
-        )}
-      </>
-    );
-
-  // The engine doesn't list a task's models yet: its line, and none of the choices it would fill.
-  const unanswered = models.status === "error" && notAvailable("Choosing a model", models.failure);
-  if (unanswered)
-    return (
-      <>
-        {head}
-        {info}
-        {unanswered}
+        {form === "unavailable"
+          ? notAvailable("Choosing a model", models.status === "error" ? models.failure : null)
+          : // No model list is read here: the gateway's picker says whether the model takes it.
+            fastSwitch(
+              modelsOf(accounts, ref.provider).find((m) => m.id === ref.model),
+              false,
+            )}
       </>
     );
 

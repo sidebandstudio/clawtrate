@@ -1,13 +1,28 @@
 // The main window and a task on the engine: what only a gateway answers is not drawn (the Computer
 // tab, Request access, the full-control offer, the rail button's "Open the gateway menu."), and on a
 // gateway everything is as it was.
-import { initialState, type ClawtrateBridge, type ClawtrateState } from "@clawtrate/core";
+import {
+  emptyActivity,
+  initialState,
+  newRun,
+  type Bot,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type HostInfo,
+  type Run,
+  type Transcript,
+} from "@clawtrate/core";
 import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { AdminBar } from "../src/bots/parts.tsx";
+import { RunEnding } from "../src/LiveTurn.tsx";
+import { settingEntries } from "../src/search/SearchPalette.tsx";
+import { SETTINGS_SECTIONS } from "../src/Settings.tsx";
 import { Shell } from "../src/Shell.tsx";
+import { checkoutCompared } from "../src/work/Reader.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
 vi.mock("react", async (importOriginal) => {
@@ -74,8 +89,12 @@ function stateOn(engine: boolean, may: { write: boolean }): ClawtrateState {
   };
 }
 
-function draw(engine: boolean, may = { write: true }): string {
-  const state = stateOn(engine, may);
+function draw(
+  engine: boolean,
+  may = { write: true },
+  change: (state: ClawtrateState) => ClawtrateState = (state) => state,
+): string {
+  const state = change(stateOn(engine, may));
   const bridge = {
     send: () => Promise.resolve(),
     invoke: () => new Promise(() => {}),
@@ -143,6 +162,38 @@ describe("the main window and a task on the engine", () => {
   });
 });
 
+/** No bots yet: read and none listed, or still being read. */
+const noBots =
+  (status: "loading" | "ready") =>
+  (state: ClawtrateState): ClawtrateState => ({
+    ...state,
+    bots: [],
+    tasksByBot: {},
+    discovery: { ...state.discovery, status },
+  });
+
+/** The page's text with its apostrophes as written. */
+const text = (html: string) => html.replaceAll("&#x27;", "'");
+const READS = { write: false };
+
+describe("no bots on the engine", () => {
+  it("says it is loading, and that there are none, without the gateway's lines", () => {
+    const loading = text(draw(true, READS, noBots("loading")));
+    expect(loading).toContain("<strong>Loading bots</strong></li>");
+    expect(loading).toContain('<h1 tabindex="-1">Loading</h1>');
+    expect(loading).not.toContain("Loading this gateway's bots.");
+    const none = text(draw(true, READS, noBots("ready")));
+    expect(none).toContain('<h1 tabindex="-1">No bots to show</h1>');
+    expect(none).not.toContain("This gateway has no bots yet.");
+  });
+
+  it("keeps a gateway's lines", () => {
+    const loading = text(draw(false, READS, noBots("loading")));
+    expect(loading.split("Loading this gateway's bots.")).toHaveLength(3);
+    expect(text(draw(false, READS, noBots("ready")))).toContain("This gateway has no bots yet.");
+  });
+});
+
 describe("the same on a gateway", () => {
   it("keeps the Computer tab, open as it was kept", () => {
     const html = draw(false);
@@ -154,5 +205,107 @@ describe("the same on a gateway", () => {
     expect(draw(false)).toContain("Open the gateway menu.");
     expect(draw(false)).toContain("full control");
     expect(draw(false, { write: false })).toContain("Request access");
+  });
+});
+
+describe("a task's turn errors and file changes on the engine", () => {
+  const reason = "Codex Computer Use readiness failed: plugin/list timed out";
+  /** The same Computer Use not-run twice in a row: the card offers its repair on a gateway. */
+  function notRunCard(engine: boolean, canAdmin: boolean): string {
+    const failed = (id: string, at: number): Run => ({
+      ...newRun(id, { state: "running", origin: "local", bound: true }, at),
+      state: "failed",
+      outcomeKnown: true,
+      endedAt: at + 300,
+      error: { message: reason, kind: null },
+    });
+    const runs = [failed("run-1", 1_000), failed("run-2", 2_000)];
+    const transcript = {
+      ...emptyActivity,
+      sessionKey: TASK,
+      status: "ready",
+      items: [],
+      runs,
+      error: null,
+      hasMore: false,
+    } as unknown as Transcript;
+    const state = {
+      ...initialState,
+      connection: {
+        ...initialState.connection,
+        status: "connected",
+        canAdmin,
+        ...(engine ? { engine: true as const } : {}),
+      },
+    };
+    return renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: { getState: () => state, info: { readOnly: false } } as unknown as ClawtrateBridge,
+        children: createElement(RunEnding, {
+          run: runs[1]!,
+          bot: { id: "ada", name: "Ada" } as Bot,
+          transcript,
+          taskKey: TASK,
+        }),
+      }),
+    );
+  }
+
+  it("offers no Computer Use repair or admin request on a not-run card", () => {
+    for (const canAdmin of [true, false]) {
+      const html = notRunCard(true, canAdmin);
+      expect(html).not.toContain("Turn off Computer Use");
+      expect(html).not.toContain("Request admin access");
+    }
+    expect(notRunCard(false, true)).toContain("Turn off Computer Use on this gateway");
+    expect(notRunCard(false, false)).toContain("Request admin access");
+  });
+
+  it("doesn't compare a file in the task's checkout", () => {
+    const list = { gitCheckout: true };
+    expect(checkoutCompared({ kind: "task" }, list, { engine: true })).toBe(false);
+    expect(checkoutCompared({ kind: "task" }, list, {})).toBe(true);
+  });
+});
+
+describe("Settings' parts on the engine", () => {
+  const bar = (engine: boolean) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: { getState: () => initialState } as unknown as ClawtrateBridge,
+        children: createElement(AdminBar, {
+          connection: {
+            ...initialState.connection,
+            status: "connected",
+            canWrite: true,
+            ...(engine ? { engine: true as const } : {}),
+          },
+          info: { readOnly: false } as HostInfo,
+          need: "Changing this needs admin access.",
+        }),
+      }),
+    );
+
+  it("draws no admin bar, which only asks for access", () => {
+    expect(bar(true)).toBe("");
+    expect(bar(false)).toContain("Changing this needs admin access.");
+  });
+
+  it("offers search no Computer section, and no words for what is hidden", () => {
+    const engine = settingEntries(true);
+    expect(engine.map(([section]) => section)).not.toContain("computer");
+    const words = engine.flatMap(([, name, line]) => [name, line ?? ""]).join(" ");
+    for (const hidden of ["T3 Code", "OpenClaw", "budgets", "skills", "paired devices"])
+      expect(words).not.toContain(hidden);
+    // Each entry left keeps its name and, where it has one, its own line.
+    expect(engine.map(([, name]) => name)).toEqual([
+      "Accounts",
+      "General",
+      "Usage",
+      "Gateway",
+      "Updates",
+    ]);
+    expect(engine[0]![2]).toBe(SETTINGS_SECTIONS[0]![2]);
+    expect(settingEntries(false)).toEqual(SETTINGS_SECTIONS);
   });
 });

@@ -2495,7 +2495,8 @@ export function Rail({
           {bots.length === 0 &&
             (discovery.status === "loading" ? (
               <li className="rail-empty">
-                <strong>Loading bots</strong>Loading this gateway's bots.
+                <strong>Loading bots</strong>
+                {!connection.engine && "Loading this gateway's bots."}
               </li>
             ) : (
               <li className="rail-empty">

@@ -54,7 +54,7 @@ import {
 import { sentRowKey, type SentList, type SentRow } from "./sent-in-chat.ts";
 import { SentInChat } from "./SentInChat.tsx";
 import { useSentInChat } from "./useSentInChat.ts";
-import { useTaskFiles, useWorkspaceFolder } from "./useFiles.ts";
+import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
 
 export type Level =
   | { kind: "task" }
@@ -124,6 +124,19 @@ const NO_MARKS = new Map<string, FileMark>();
 
 /** The filter appears past this many files (section 3). */
 const FILTER_FROM = 12;
+
+/**
+ * Which form the task's list takes. A refusal as not available yet holds until a read succeeds:
+ * reading again (the tab shown, a reconnect, a file change) doesn't swap its line for a skeleton.
+ */
+export function taskListForm(
+  files: Pick<ListState, "list" | "loading" | "error" | "failure">,
+): "list" | "unavailable" | "loading" | "failed" {
+  if (files.list) return "list";
+  if (isNotAvailable(files.failure)) return "unavailable";
+  if (files.loading) return "loading";
+  return files.error ? "failed" : "list";
+}
 
 export function FilesTab({
   bridge,
@@ -389,6 +402,8 @@ export function FilesTab({
       {level.kind === "task" && (
         <TaskLevel
           files={files}
+          // The engine doesn't answer the workspace's read yet; its row would only lead to that.
+          workspace={!connection.engine}
           marks={marks}
           bot={bot}
           online={online}
@@ -561,6 +576,7 @@ function Skeleton() {
 
 function TaskLevel({
   files,
+  workspace,
   marks,
   bot,
   online,
@@ -572,6 +588,8 @@ function TaskLevel({
   onWorkspace,
 }: {
   files: ReturnType<typeof useTaskFiles>;
+  /** Whether the bot's workspace row is offered. */
+  workspace: boolean;
   marks: Map<string, FileMark>;
   bot: string;
   online: boolean;
@@ -617,7 +635,7 @@ function TaskLevel({
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
       : null;
 
-  const workspaceRow = (
+  const workspaceRow = workspace && (
     <>
       <h3>Workspace</h3>
       <ul className="file-list files-workspace" onKeyDown={onRowKeys}>
@@ -642,7 +660,17 @@ function TaskLevel({
     </>
   );
 
-  if (!list && loading) {
+  const form = taskListForm(files);
+  if (form === "unavailable") {
+    return (
+      <>
+        {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
+        {notAvailable("The file list", files.failure)}
+        {workspaceRow}
+      </>
+    );
+  }
+  if (form === "loading") {
     return (
       <>
         <Freshness checkedAt={null} checking online={online} onRefresh={files.refresh} />
@@ -652,29 +680,22 @@ function TaskLevel({
       </>
     );
   }
-  if (!list && error) {
+  if (form === "failed") {
     return (
       <>
         {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
-        {notAvailable("The file list", files.failure) ?? (
-          <div className="work-empty" data-tone="danger" data-testid="files-failed">
-            <span className="empty-mark" data-tone="danger">
-              <WarnIcon />
-            </span>
-            <h3>Couldn't load this task's files</h3>
-            <p>{error}</p>
-            {online && (
-              <button
-                type="button"
-                className="button"
-                data-variant="default"
-                onClick={files.refresh}
-              >
-                Try again
-              </button>
-            )}
-          </div>
-        )}
+        <div className="work-empty" data-tone="danger" data-testid="files-failed">
+          <span className="empty-mark" data-tone="danger">
+            <WarnIcon />
+          </span>
+          <h3>Couldn't load this task's files</h3>
+          <p>{error}</p>
+          {online && (
+            <button type="button" className="button" data-variant="default" onClick={files.refresh}>
+              Try again
+            </button>
+          )}
+        </div>
         {workspaceRow}
       </>
     );

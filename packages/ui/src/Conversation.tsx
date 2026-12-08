@@ -1489,9 +1489,16 @@ export function Conversation({
   } else if (!bot) {
     body =
       discovery.status === "loading" ? (
-        <EmptyState title="Loading" body="Loading this gateway's bots." busy />
+        <EmptyState
+          title="Loading"
+          body={connection.engine ? null : "Loading this gateway's bots."}
+          busy
+        />
       ) : (
-        <EmptyState title="No bots to show" body="This gateway has no bots yet." />
+        <EmptyState
+          title="No bots to show"
+          body={connection.engine ? null : "This gateway has no bots yet."}
+        />
       );
   } else if (taskCount === 0 && !task) {
     // A task opened from elsewhere (a routine's run, a search) shows though the list holds none.

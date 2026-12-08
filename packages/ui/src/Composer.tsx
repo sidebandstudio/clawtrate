@@ -64,7 +64,7 @@ import {
 } from "./menu-rows.ts";
 import { drawable, previewOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
-import { notAvailable } from "./NotAvailable.tsx";
+import { isNotAvailable, notAvailableWords } from "./NotAvailable.tsx";
 import {
   bindQuotes,
   bringBack,
@@ -210,6 +210,15 @@ type MenuState = {
   failure?: unknown;
   loading: boolean;
 };
+
+/** The menu's line when its read failed: the engine's "not available yet", else the reason. */
+export function MenuFailed({ error, failure }: { error: string; failure?: unknown }) {
+  return (
+    <p className="composer-menu-note" role="alert">
+      {isNotAvailable(failure) ? notAvailableWords("This menu") : MENU_WORDS.failed(error)}
+    </p>
+  );
+}
 
 /** Whether `state` already holds every row that could match `query` for `trigger`. */
 function menuCovered(state: MenuState | null, trigger: "/" | "@", query: string): boolean {
@@ -1405,11 +1414,7 @@ export function Composer({
                   {MENU_WORDS.loading[picker!.trigger]}
                 </p>
               ) : menuRows.error ? (
-                (notAvailable("This menu", menuRows.failure) ?? (
-                  <p className="composer-menu-note" role="alert">
-                    {MENU_WORDS.failed(menuRows.error)}
-                  </p>
-                ))
+                <MenuFailed error={menuRows.error} failure={menuRows.failure} />
               ) : (
                 <ul
                   id="composer-menu"
