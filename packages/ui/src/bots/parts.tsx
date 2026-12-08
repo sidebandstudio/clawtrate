@@ -449,6 +449,8 @@ export function AdminBar({
   need: string;
 }) {
   const send = useCommand();
+  // The engine gives a device its access when it is let in: nothing to ask for, nothing to say.
+  if (connection.engine) return null;
   const ask = () => void send({ type: "requestAccess", tier: "admin" }).catch(() => {});
   const upgrade = connection.upgrade;
   const mine = askingAdmin(connection);

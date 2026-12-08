@@ -5,6 +5,7 @@ import { chmodSync, lstatSync, unlinkSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { ServerOwner } from "./server.ts";
+import { TUNNEL_REQUEST_MS } from "./tunnel/tunnel.ts";
 
 /** The socket's file in the home. */
 export const CONTROL_SOCKET = "control.sock";
@@ -12,7 +13,10 @@ export const CONTROL_SOCKET = "control.sock";
 export const MAX_CONTROL_REQUEST_BYTES = 1024;
 /** A connection that has not sent its request by then is cut. */
 export const CONTROL_DEADLINE_MS = 5000;
-/** At most this many connections at once; another is told the engine is busy. */
+/**
+ * At most this many connections at once, each holding its place until its request's work has ended
+ * whether or not its client is still there; another is told the engine is busy.
+ */
 export const MAX_CONTROL_CONNECTIONS = 4;
 /** After its answer, what a connection still sends is read and dropped this long at most. */
 export const CONTROL_DRAIN_MS = 1000;
@@ -42,6 +46,19 @@ export type ControlRequest =
   | { request: "tunnel-on" }
   | { request: "tunnel-off" };
 
+/**
+ * How long a client waits for the answer to each kind: past the longest the engine takes to answer
+ * it. A code waits on the tunnel's host and a turn on or off on Tailscale, each `TUNNEL_REQUEST_MS`
+ * at most; the others answer at once.
+ */
+export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>> = {
+  code: TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
+  "tunnel-on": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
+  "tunnel-off": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
+  status: CONTROL_DEADLINE_MS * 2,
+  "sharing-off": CONTROL_DEADLINE_MS * 2,
+};
+
 export type ControlAnswer =
   ({ ok: true } & Record<string, unknown>) | { ok: false; reason: string };
 
@@ -52,11 +69,15 @@ export interface ControlEngine {
   owner: ServerOwner;
 }
 
-/** The answer to one request line, as the owner; `signal` aborts when the connection has gone. */
+/**
+ * The answer to one request line, as the owner; `signal` aborts when the connection has gone. A
+ * code whose host is not known within `TUNNEL_REQUEST_MS` is answered `slow`, and none is made.
+ */
 export async function answerControl(
   engine: ControlEngine,
   line: string,
   signal: AbortSignal,
+  clock: ControlOptions["clock"],
 ): Promise<ControlAnswer> {
   let request: unknown;
   try {
@@ -74,10 +95,18 @@ export async function answerControl(
     let payload = rest;
     if (rest.host === undefined) {
       // The address the engine's own tunnel serves it at: a code no device could reach is never made.
-      const host = await owner.tunnelHost();
-      if (host === undefined) return { ok: false, reason: "no-address" };
-      payload = { host };
+      let cancel = (): void => {};
+      const late = new Promise<"slow">((resolve) => {
+        cancel = clock.after(TUNNEL_REQUEST_MS, () => resolve("slow"));
+      });
+      const found = await Promise.race([owner.tunnelHost().then((host) => ({ host })), late]);
+      cancel();
+      if (found === "slow") return { ok: false, reason: "slow" };
+      if (found.host === undefined) return { ok: false, reason: "no-address" };
+      payload = { host: found.host };
     }
+    // A caller gone while the host was looked for is made no code.
+    if (signal.aborted) return { ok: false, reason: "gone" };
     const answered = await owner.call("device.code.create", payload, signal);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     const { code, expiresAt, host } = answered.value as Record<string, unknown>;
@@ -177,15 +206,15 @@ export async function startControlSocket(
 
   /** Every connection, to be cut when the socket closes. */
   const open = new Set<Socket>();
-  /** The connections that hold a place: from their start until their answer is written. */
+  /**
+   * The connections that hold a place: from their start until their answer is written, or, for one
+   * that closed first, until its request's work has ended.
+   */
   const placed = new Set<Socket>();
   const serve = (socket: Socket): void => {
     open.add(socket);
     socket.on("error", () => socket.destroy());
-    socket.once("close", () => {
-      open.delete(socket);
-      placed.delete(socket);
-    });
+    socket.once("close", () => open.delete(socket));
     const release = (): void => void placed.delete(socket);
     if (placed.size >= MAX_CONTROL_CONNECTIONS) {
       return finishConnection(socket, { ok: false, reason: "busy" }, clock, release);
@@ -201,18 +230,24 @@ export async function startControlSocket(
     socket.once("close", () => {
       cancelDeadline();
       gone.abort();
+      // One closed before its request gives its place back; one whose work is under way keeps it.
+      if (!asked) release();
     });
-    // One that has keeps its place while its answer is made, and is let go by its drain. One that
-    // closed meanwhile is written nothing; its place went back as it closed.
+    // One that has asked keeps its place while its answer is made, and is let go by its drain. One
+    // that closed meanwhile is written nothing, and its place comes back once the work has ended.
     const answer = (given: ControlAnswer | Promise<ControlAnswer>): void => {
       asked = true;
       cancelDeadline();
       void Promise.resolve(given)
         .catch((): ControlAnswer => ({ ok: false, reason: "failed" }))
         .then((made) => {
-          if (!gone.signal.aborted) finishConnection(socket, made, clock, release);
+          if (gone.signal.aborted) release();
+          else finishConnection(socket, made, clock, release);
         });
     };
+    const take = (): void =>
+      // A record that could not answer (it was closed) is answered as failed.
+      answer(answerControl(engine, Buffer.concat(chunks).toString("utf8"), gone.signal, clock));
     socket.on("data", (chunk: Buffer) => {
       if (asked) return;
       const end = chunk.indexOf(0x0a);
@@ -220,13 +255,15 @@ export async function startControlSocket(
       chunks.push(part);
       size += part.length;
       if (size > MAX_CONTROL_REQUEST_BYTES) return answer({ ok: false, reason: "too large" });
-      if (end === -1) return;
-      // A record that could not answer (it was closed) is answered as failed.
-      answer(answerControl(engine, Buffer.concat(chunks).toString("utf8"), gone.signal));
+      if (end !== -1) take();
+    });
+    // A client that ends its writing side still reads: what it sent is its request.
+    socket.once("end", () => {
+      if (!asked) take();
     });
   };
 
-  const server: Server = createServer(serve);
+  const server: Server = createServer({ allowHalfOpen: true }, serve);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(path, () => {
@@ -296,7 +333,11 @@ export function askControl(
   return new Promise((resolve, reject) => {
     const socket = connect(path);
     const chunks: Buffer[] = [];
-    socket.setTimeout(CONTROL_DEADLINE_MS * 2, () => socket.destroy(new Error("No answer came.")));
+    const wait = setTimeout(
+      () => socket.destroy(new Error("No answer came.")),
+      CONTROL_WAIT_MS[request.request],
+    );
+    socket.once("close", () => clearTimeout(wait));
     socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
     socket.on("data", (chunk: Buffer) => chunks.push(chunk));
     socket.on("error", (error: NodeJS.ErrnoException) => {

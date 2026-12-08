@@ -12,7 +12,7 @@ import type {
   BridgeSession,
   ClawtrateState,
 } from "@clawtrate/core";
-import { startEngine } from "@clawtrate/engine";
+import { startEngine, type Computer } from "@clawtrate/engine";
 import { onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -51,7 +51,8 @@ export function manualClock(): EngineClock & { advance(ms: number): void } {
 /**
  * An engine whose bots' `codex` plays `turns`, one script a turn of each task. `home` and `port`
  * start one again where another was: the same engine with the same home, another with a new one.
- * `agent` gives the scripted agent more of its options, and `look` how its program is found.
+ * `agent` gives the scripted agent more of its options, `look` how its program is found, and
+ * `computer` the computer the engine says it runs on.
  */
 export async function engine(
   turns: (readonly ScriptStep[])[],
@@ -60,6 +61,7 @@ export async function engine(
     port?: number;
     agent?: Omit<ScriptedAgentOptions, "turns">;
     look?: AgentAdapter["look"];
+    computer?: Computer;
   } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-client-"), "home");
@@ -73,6 +75,7 @@ export async function engine(
     env: {},
     clock,
     ...(options.port === undefined ? {} : { port: options.port }),
+    ...(options.computer === undefined ? {} : { computer: options.computer }),
   });
   onTestFinished(() => started.close());
   return { ...started, home, agent, clock, address: `ws://127.0.0.1:${started.port}/ws` };

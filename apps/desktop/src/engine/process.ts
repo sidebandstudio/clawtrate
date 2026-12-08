@@ -5,7 +5,7 @@ import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engin
 import { randomBytes } from "node:crypto";
 import { startHostRuntime, type EngineHostRuntime } from "../host/runtime.ts";
 import type { EngineAgents } from "./mode.ts";
-import type { EngineReady, EngineStart, EngineStop } from "./utility.ts";
+import type { EnginePortTaken, EngineReady, EngineStart, EngineStop } from "./utility.ts";
 
 /** What is used of Electron's utility process, `Port` being the port it is handed. */
 export interface EngineChild<Port> {
@@ -37,6 +37,11 @@ export interface EngineProcessOptions<Port> {
   listening(engine: ListeningEngine): void;
   /** Each time its process ends unasked: until it listens again, nothing reaches for it. */
   down(): void;
+  /**
+   * A restart found the port it keeps held by another program: true starts it again at once, false
+   * leaves it down for the app to leave. Without it, it stays down.
+   */
+  portTaken?(port: number): boolean;
   clock?: EngineClock;
 }
 
@@ -72,6 +77,22 @@ const SYSTEM_CLOCK: EngineClock = {
   },
 };
 
+/** The engine didn't start: another program holds the port it keeps for its devices. */
+export class EnginePortTakenError extends Error {
+  readonly code = "PORT_TAKEN";
+  readonly port: number;
+  constructor(port: number) {
+    super(`Port ${port} is in use by another program.`);
+    this.name = "EnginePortTakenError";
+    this.port = port;
+  }
+}
+
+const isPortTaken = (data: unknown): data is EnginePortTaken => {
+  const failed = data as Partial<EnginePortTaken> | null;
+  return failed?.type === "failed" && failed.code === "PORT_TAKEN" && Number.isInteger(failed.port);
+};
+
 const isReady = (data: unknown): data is EngineReady => {
   const ready = data as Partial<EngineReady> | null;
   return (
@@ -104,6 +125,8 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     const forked = options.fork();
     const exited = new Promise<void>((resolve) => forked.once("exit", resolve));
     child = { process: forked, port: port1, exited };
+    /** The port the engine kept, when this start found it taken. */
+    let taken: number | undefined;
     void exited.then(() => {
       if (child?.process === forked) child = null;
       up = null;
@@ -111,6 +134,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       if (stopping !== null) return;
       if (!listened) return first.reject(new Error("The engine stopped before it listened."));
       options.down();
+      // A restart that found its port taken waits for no timer: the person is asked.
+      if (taken !== undefined) {
+        if (options.portTaken?.(taken) === true) start();
+        return;
+      }
       // Unasked: again, with the same home and secret, after a wait that grows to a cap. Only an
       // engine that stayed up a while starts the wait over; one that ends soon after it listens
       // waits longer each time.
@@ -124,6 +152,12 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       });
     });
     port1.on("message", ({ data }) => {
+      if (isPortTaken(data) && child?.process === forked) {
+        taken = data.port;
+        if (!listened) first.reject(new EnginePortTakenError(data.port));
+        // Its process waits for this to end; on a restart, its exit asks the person (`portTaken`).
+        return port1.postMessage({ type: "stop" });
+      }
       if (!isReady(data) || stopping !== null || child?.process !== forked) return;
       listened = true;
       upAt = clock.now();
@@ -235,4 +269,71 @@ export function startDesktopEngine<Port>(
         await engine.stop();
       })()),
   };
+}
+
+/** What is used of Electron's `dialog` to say the engine couldn't start. */
+export interface StartFailureDialog {
+  showErrorBox(title: string, content: string): void;
+  showMessageBoxSync(options: {
+    type: "error";
+    title: string;
+    message: string;
+    detail: string;
+    buttons: string[];
+    defaultId: number;
+    cancelId: number;
+  }): number;
+}
+
+const START_FAILED = "Clawtrate couldn't start";
+
+/** The button that leaves the app: the word Electron's menu gives its `quit` role there. */
+export const quitWord = (platform: NodeJS.Platform): string =>
+  platform === "win32" ? "Exit" : "Quit";
+
+/**
+ * Says another program holds the engine's `port`. True for "Try again", the default; the other
+ * button, which Esc and a close box press too, is false.
+ */
+export function tryAgainOnTakenPort(
+  dialog: StartFailureDialog,
+  port: number,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const choice = dialog.showMessageBoxSync({
+    type: "error",
+    title: START_FAILED,
+    message: START_FAILED,
+    detail: `Another program is using port ${port}, which your phone and other apps connect through. Close it, then try again.`,
+    buttons: ["Try again", quitWord(platform)],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  return choice === 0;
+}
+
+/**
+ * Starts the engine with `start`, and says so when it can't. When another program holds its port,
+ * "Try again" starts it again (each start with a secret of its own); the other button, or any
+ * other failure after its message, resolves null for the app to leave. Nothing is said once the
+ * app is `leaving`.
+ */
+export async function startSayingWhy<T>(
+  start: () => Promise<T>,
+  dialog: StartFailureDialog,
+  leaving: () => boolean,
+): Promise<T | null> {
+  for (;;) {
+    try {
+      return await start();
+    } catch (error) {
+      if (leaving()) return null;
+      console.error(`[engine] ${error instanceof Error ? error.message : String(error)}`);
+      if (!(error instanceof EnginePortTakenError)) {
+        dialog.showErrorBox(START_FAILED, "Open Clawtrate again.");
+        return null;
+      }
+      if (!tryAgainOnTakenPort(dialog, error.port) || leaving()) return null;
+    }
+  }
 }

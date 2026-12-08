@@ -431,7 +431,7 @@ function PendingQuestion({
       {readOnly && (
         <>
           <p className="request-ended">{QUESTION_WORDS.readOnly}</p>
-          {!env.connection.fullPairing && (
+          {!env.connection.fullPairing && !env.connection.engine && (
             <div className="request-actions">
               <button
                 type="button"

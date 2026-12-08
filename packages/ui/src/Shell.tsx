@@ -1281,7 +1281,7 @@ export function Shell({
   const connectionStrip = stripFor(state, phase, taskKey);
   // OpenClaw updating on this gateway, as the update engine knows it: the strip, the footer and
   // the conversation's announcement say so (#590).
-  const updating = updatingHere(state);
+  const updating = state.connection.engine ? null : updatingHere(state);
   const strip =
     granted && connectionStrip?.tone !== "danger"
       ? {
@@ -1445,7 +1445,10 @@ export function Shell({
           bubbles={bubbles}
           onBubbles={onBubbles}
           top={railTop}
-          notice={<DevicesAsking onReview={() => onOpenSettings("gateway")} />}
+          // The engine lets a device in by its one-time code: no device waits for approval.
+          notice={
+            !state.connection.engine && <DevicesAsking onReview={() => onOpenSettings("gateway")} />
+          }
           onOpenSettings={onOpenSettings}
           updating={updating}
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
@@ -1541,7 +1544,7 @@ export function Shell({
                       current={current}
                       toggleRef={toggleRef}
                       inert={drawerOpen || inert || wideShown}
-                      onShowComputer={showComputer}
+                      {...(state.connection.engine ? {} : { onShowComputer: showComputer })}
                       updatingWords={updating ? updatingStripWords(updating).text : null}
                       onFirstBot={firstBotSetup ? openNewBot : null}
                       firstConversation={
@@ -1580,7 +1583,8 @@ export function Shell({
                   bot={bot}
                   task={task}
                   transcript={transcript}
-                  tab={workTab}
+                  // The engine has no Computer tab: a pane kept on it opens on Details.
+                  tab={state.connection.engine && workTab === "computer" ? "details" : workTab}
                   onTab={setWorkTab}
                   online={state.connection.status === "connected"}
                   connectedAt={state.connection.connectedAt}
@@ -1635,7 +1639,7 @@ export function Shell({
             </PanelBoundary>
           )}
         </div>
-        {offerOpen && (
+        {offerOpen && !state.connection.engine && (
           <FullControlOffer
             // Each gateway's offer is its own: a switch shows that gateway's choices afresh.
             key={offerFor ?? ""}
@@ -1644,10 +1648,12 @@ export function Shell({
           />
         )}
         {/* A device waiting for approval, opened by itself when it is the only one (§5). */}
-        <DeviceRequestPrompt
-          busy={inert === true || shellDialogOpen}
-          onOpenChange={setDeviceSheetOpen}
-        />
+        {!state.connection.engine && (
+          <DeviceRequestPrompt
+            busy={inert === true || shellDialogOpen}
+            onOpenChange={setDeviceSheetOpen}
+          />
+        )}
         {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
         {searchOpen && (
           <SearchPalette
