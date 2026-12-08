@@ -1573,7 +1573,10 @@ export function Rail({
       title: gateway,
       lines: [
         `${words} · ${connection.gatewayUrl ?? "no address"}`,
-        ...(connection.serverVersion ? [`OpenClaw ${connection.serverVersion}`] : []),
+        // The engine's version is not OpenClaw's.
+        ...(connection.serverVersion && !connection.engine
+          ? [`OpenClaw ${connection.serverVersion}`]
+          : []),
       ],
     },
     ...(forgetUrl
@@ -2190,7 +2193,7 @@ export function Rail({
     },
   ];
 
-  const gatewayName = `${gateway}, ${words.replace("…", "").toLowerCase()}. Open the gateway menu.`;
+  const gatewayName = `${gateway}, ${words.replace("…", "").toLowerCase()}.${connection.engine ? "" : " Open the gateway menu."}`;
 
   const onContextMenu = (bot: Bot) => (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();

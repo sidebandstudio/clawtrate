@@ -23,6 +23,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
+import { notAvailable } from "./NotAvailable.tsx";
 import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
 import { levelWord, modelsOf } from "./bots/words.ts";
@@ -117,7 +118,7 @@ export function TaskModel({
   // under another key is not this one's, and reads as loading.
   const [held, setHeld] = useState<{
     key: string;
-    answer: TaskModels | { status: "error" };
+    answer: TaskModels | { status: "error"; failure: unknown };
   } | null>(null);
   const target: TaskModelTarget = {
     key: task.key,
@@ -147,7 +148,8 @@ export function TaskModel({
     const stamp = { gatewayId: read.gatewayId, target: read.target };
     bridge.invoke({ type: "listTaskModels", task: target, stamp }).then(
       (answer) => n === reads.current && setHeld({ key, answer }),
-      () => n === reads.current && setHeld({ key, answer: { status: "error" } }),
+      (failure: unknown) =>
+        n === reads.current && setHeld({ key, answer: { status: "error", failure } }),
     );
     return () => {
       reads.current += 1;
@@ -286,6 +288,17 @@ export function TaskModel({
           modelsOf(accounts, ref.provider).find((m) => m.id === ref.model),
           false,
         )}
+      </>
+    );
+
+  // The engine doesn't list a task's models yet: its line, and none of the choices it would fill.
+  const unanswered = models.status === "error" && notAvailable("Choosing a model", models.failure);
+  if (unanswered)
+    return (
+      <>
+        {head}
+        {info}
+        {unanswered}
       </>
     );
 

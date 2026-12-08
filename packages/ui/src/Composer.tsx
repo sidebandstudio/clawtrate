@@ -64,6 +64,7 @@ import {
 } from "./menu-rows.ts";
 import { drawable, previewOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
+import { notAvailable } from "./NotAvailable.tsx";
 import {
   bindQuotes,
   bringBack,
@@ -205,6 +206,8 @@ type MenuState = {
   /** Whether the gateway's answer held every matching row (fewer than `MAX_MENU_ROWS`). */
   complete: boolean;
   error: string | null;
+  /** The failed read's error itself, for the engine's "not available yet" (NotAvailable.tsx). */
+  failure?: unknown;
   loading: boolean;
 };
 
@@ -773,6 +776,7 @@ export function Composer({
             rows: [],
             complete: false,
             error: error instanceof Error ? error.message : String(error),
+            failure: error,
             loading: false,
           });
           // What was typed while this read was out is asked for; the failed query isn't again.
@@ -1401,9 +1405,11 @@ export function Composer({
                   {MENU_WORDS.loading[picker!.trigger]}
                 </p>
               ) : menuRows.error ? (
-                <p className="composer-menu-note" role="alert">
-                  {MENU_WORDS.failed(menuRows.error)}
-                </p>
+                (notAvailable("This menu", menuRows.failure) ?? (
+                  <p className="composer-menu-note" role="alert">
+                    {MENU_WORDS.failed(menuRows.error)}
+                  </p>
+                ))
               ) : (
                 <ul
                   id="composer-menu"

@@ -21,6 +21,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { clockTime } from "../format.ts";
+import { isNotAvailable, notAvailable } from "../NotAvailable.tsx";
 import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from "../icons.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
@@ -655,18 +656,25 @@ function TaskLevel({
     return (
       <>
         {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
-        <div className="work-empty" data-tone="danger" data-testid="files-failed">
-          <span className="empty-mark" data-tone="danger">
-            <WarnIcon />
-          </span>
-          <h3>Couldn't load this task's files</h3>
-          <p>{error}</p>
-          {online && (
-            <button type="button" className="button" data-variant="default" onClick={files.refresh}>
-              Try again
-            </button>
-          )}
-        </div>
+        {notAvailable("The file list", files.failure) ?? (
+          <div className="work-empty" data-tone="danger" data-testid="files-failed">
+            <span className="empty-mark" data-tone="danger">
+              <WarnIcon />
+            </span>
+            <h3>Couldn't load this task's files</h3>
+            <p>{error}</p>
+            {online && (
+              <button
+                type="button"
+                className="button"
+                data-variant="default"
+                onClick={files.refresh}
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        )}
         {workspaceRow}
       </>
     );
@@ -930,12 +938,15 @@ function FolderLevel({
         {partial &&
           ` · Sorted by ${sort === "name" ? "name" : "modified time"} among the ${folder.entries.length.toLocaleString("en-US")} loaded.`}
       </p>
-      <Freshness
-        checkedAt={folder.checkedAt}
-        checking={folder.loading}
-        online={online}
-        onRefresh={folder.refresh}
-      />
+      {/* Its Refresh only reads again what the engine doesn't answer yet. */}
+      {!(folder.checkedAt === null && isNotAvailable(folder.failure)) && (
+        <Freshness
+          checkedAt={folder.checkedAt}
+          checking={folder.loading}
+          online={online}
+          onRefresh={folder.refresh}
+        />
+      )}
       {folder.missing ? (
         <div className="files-note" data-testid="folder-gone">
           <p>This folder no longer exists.</p>
@@ -944,16 +955,23 @@ function FolderLevel({
           </button>
         </div>
       ) : folder.error && folder.checkedAt === null ? (
-        <div className="work-empty" data-testid="folder-failed">
-          <span className="empty-mark" data-tone="danger">
-            <WarnIcon />
-          </span>
-          <h3>Couldn't open this folder.</h3>
-          <p>{folder.error}</p>
-          <button type="button" className="button" data-variant="default" onClick={folder.refresh}>
-            Try again
-          </button>
-        </div>
+        (notAvailable("The workspace", folder.failure) ?? (
+          <div className="work-empty" data-testid="folder-failed">
+            <span className="empty-mark" data-tone="danger">
+              <WarnIcon />
+            </span>
+            <h3>Couldn't open this folder.</h3>
+            <p>{folder.error}</p>
+            <button
+              type="button"
+              className="button"
+              data-variant="default"
+              onClick={folder.refresh}
+            >
+              Try again
+            </button>
+          </div>
+        ))
       ) : folder.checkedAt === null ? (
         <Skeleton />
       ) : (

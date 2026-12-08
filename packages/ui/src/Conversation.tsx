@@ -1602,7 +1602,7 @@ export function Conversation({
           interactive,
           may: { canApprove, canAnswer },
           onRequestAccess:
-            info.readOnly || connection.fullPairing
+            info.readOnly || connection.fullPairing || connection.engine
               ? null
               : () => void send({ type: "requestAccess" }).catch(() => {}),
           onShowAction,

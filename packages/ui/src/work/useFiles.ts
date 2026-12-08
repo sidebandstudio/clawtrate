@@ -27,6 +27,8 @@ export type ListState = {
   loading: boolean;
   /** Why the last fetch failed; with a list loaded, the list stays. */
   error: string | null;
+  /** The last fetch's error itself, for the engine's "not available yet" (NotAvailable.tsx). */
+  failure?: unknown;
 };
 
 export function useTaskFiles({
@@ -72,6 +74,7 @@ export function useTaskFiles({
             list: previous.key === taskKey ? previous.list : null,
             loading: false,
             error: message(error),
+            failure: error,
           }));
       },
     );
@@ -93,7 +96,8 @@ export function useTaskFiles({
     return () => clearTimeout(timer);
   }, [changes, visible, online, fetchList]);
 
-  const current = state.key === taskKey ? state : { list: null, loading: false, error: null };
+  const current: ListState =
+    state.key === taskKey ? state : { list: null, loading: false, error: null };
 
   // The gateway lists a file from its stored transcript, so a list read before it stored the
   // tool's result, or one that failed, does not show the change. While a finished change is
@@ -113,7 +117,13 @@ export function useTaskFiles({
     return () => clearTimeout(timer);
   }, [loadedAt, unlisted, visible, online, fetchList]);
 
-  return { list: current.list, loading: current.loading, error: current.error, refresh: fetchList };
+  return {
+    list: current.list,
+    loading: current.loading,
+    error: current.error,
+    failure: current.failure,
+    refresh: fetchList,
+  };
 }
 
 export type FolderState = {
@@ -124,6 +134,8 @@ export type FolderState = {
   loading: boolean;
   missing: boolean;
   error: string | null;
+  /** The last read's error itself, for the engine's "not available yet" (NotAvailable.tsx). */
+  failure?: unknown;
 };
 
 const emptyFolder: FolderState = {
@@ -165,7 +177,12 @@ export function useWorkspaceFolder(
         },
         (error: unknown) => {
           if (mine === generation.current)
-            setState((previous) => ({ ...previous, loading: false, error: message(error) }));
+            setState((previous) => ({
+              ...previous,
+              loading: false,
+              error: message(error),
+              failure: error,
+            }));
         },
       );
     },
