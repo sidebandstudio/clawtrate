@@ -40,10 +40,10 @@ function readKept(home: string): Kept {
   try {
     if (!lstatSync(path).isFile()) return {};
     const kept = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    const host = hostName(kept.host);
     return {
       ...(validPort(kept.port) && { port: kept.port }),
-      ...(typeof kept.host === "string" &&
-        hostName(kept.host) !== undefined && { host: kept.host }),
+      ...(host !== undefined && { host }),
     };
   } catch {
     return {};
@@ -231,12 +231,10 @@ export function tunnelHost(status: string, port: number): string | undefined {
       const root = isRecord(web) && isRecord(web.Handlers) ? web.Handlers["/"] : undefined;
       if (!isRecord(root) || typeof root.Proxy !== "string") continue;
       if (!local.has(root.Proxy.replace(/\/$/, ""))) continue;
-      const match = /^(.+):(\d+)$/.exec(site);
-      if (match === null) continue;
-      const [, name = "", sitePort = ""] = match;
-      const served = tcp[sitePort];
+      const sitePort = /:(\d+)$/.exec(site)?.[1];
+      const served = sitePort === undefined ? undefined : tcp[sitePort];
       if (!isRecord(served) || served.HTTPS !== true) continue;
-      const host = hostName(sitePort === "443" ? name : site);
+      const host = hostName(site);
       if (host !== undefined) return host;
     }
   }

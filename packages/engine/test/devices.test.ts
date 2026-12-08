@@ -400,9 +400,14 @@ describe("a code's host", () => {
 
   it("is a host name or an address, with an optional port, and nothing else", async () => {
     const { me } = await setUp();
-    for (const host of ["studio", "127.0.0.1:4100", "[2001:db8::1]:443", "a-b.c.example"]) {
+    for (const host of ["studio", "127.0.0.1:4100", "[2001:db8::1]:8443", "a-b.c.example"]) {
       expect(await makeCode(me, { host })).toMatchObject({ host });
     }
+    // As a client sends it: lower case, and without the secure default port.
+    expect(await makeCode(me, { host: "Box.Example:443" })).toMatchObject({ host: "box.example" });
+    expect(await makeCode(me, { host: "[2001:db8::1]:443" })).toMatchObject({
+      host: "[2001:db8::1]",
+    });
     const bad = ["", "a b", "x:0", "x:65536", "http://x", "[::1", "x:1:2", "x/y", "-x", "1.2.3", 5];
     for (const host of bad) {
       expect(await ask(me, "call", "device.code.create", { host })).toEqual({

@@ -402,6 +402,36 @@ describe("pair", () => {
     expect(asked).toBe(0);
   });
 
+  it("keeps a host given with :443 as a device sends it, and pairs through it", async () => {
+    const { personHome, home } = homes();
+    const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const pairThrough = async (code: string) => {
+      const peer = await connect(serving.engine.port, { host: HOST });
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
+      expect(await peer.next()).toMatchObject({ t: "welcome" });
+    };
+    const first = await pairIn(personHome, ["--home", home, "--host", `${HOST.toUpperCase()}:443`]);
+    expect(first).toContain(`Address: ${HOST}\n`);
+    expect(first).toContain(`Link: ${pairLink(HOST, codeOf(first))}\n`);
+    await pairThrough(codeOf(first));
+    // The remembered host, with no flag.
+    const second = await pairIn(personHome, ["--home", home]);
+    expect(second).toContain(`Address: ${HOST}\n`);
+    await pairThrough(codeOf(second));
+    // One remembered with :443 by an earlier version is read the same way.
+    writeFileSync(
+      join(home, SERVE_FILE),
+      JSON.stringify({ port: serving.engine.port, host: `${HOST}:443` }),
+    );
+    const third = await pairIn(personHome, ["--home", home]);
+    expect(third).toContain(`Address: ${HOST}\n`);
+    await pairThrough(codeOf(third));
+    // The socket's own request takes the same rule.
+    expect(await askControl(home, { request: "code", host: `${HOST}:443` })).toMatchObject({
+      host: HOST,
+    });
+  });
+
   it("takes the address the tunnel serves this engine's port at", async () => {
     const { personHome, home } = homes();
     const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
