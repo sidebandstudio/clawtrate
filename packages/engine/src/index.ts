@@ -151,6 +151,19 @@ export {
 export { installLine, signInCommand, withInstallerFolders } from "./agents/installers.ts";
 export { INSTALLER_FETCH_MS, INSTALLER_MAX_BYTES, type InstallerGet } from "./agents/install.ts";
 export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
+export {
+  tailscaleStarter,
+  TUNNEL_COMMAND_MS,
+  TUNNEL_FOLLOW_LOOK_MS,
+  TUNNEL_PORTS,
+  TUNNEL_RECORD,
+  type TunnelOffAnswer,
+  type TunnelOnAnswer,
+  type TunnelRun,
+  type TunnelStarter,
+} from "./tunnel/tunnel.ts";
+export { TAILSCALE_FORMS } from "./tunnel/tailscale.ts";
+export type { ShellTunnel, TunnelReason } from "./wire/frames.ts";
 export { HomeInUseError } from "./home.ts";
 export { ENGINE_RULES } from "./rules.ts";
 export {

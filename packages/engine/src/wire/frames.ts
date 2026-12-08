@@ -302,6 +302,35 @@ export interface Shell {
   agents?: ShellAgent[];
   /** Whether other devices may connect, and how many hold a session; the server adds it. */
   sharing?: Sharing;
+  /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
+  tunnel?: ShellTunnel;
+}
+
+/**
+ * Why the engine cannot add its entry: Tailscale is not there, not signed in, not running, has no
+ * HTTPS name, is of a version whose commands the engine does not know, is on a system the engine
+ * does not look on, or answered what the engine did not understand or in time.
+ */
+export type TunnelReason =
+  | "not-found"
+  | "not-signed-in"
+  | "not-running"
+  | "no-https"
+  | "version"
+  | "not-supported"
+  | "failed";
+
+/**
+ * Tailscale on the engine's computer. Before the first look, `available` is false with no reason.
+ * `on` while an entry serves this engine, with the host a device dials (the name, with the port
+ * unless it is 443). `command`: what a person runs by hand to add the entry, as text to show.
+ */
+export interface ShellTunnel {
+  available: boolean;
+  reason?: TunnelReason;
+  on: boolean;
+  host?: string;
+  command: string;
 }
 
 export interface Sharing {

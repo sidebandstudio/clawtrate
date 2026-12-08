@@ -79,6 +79,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "device.rename": "manage",
   // It turns every device out, and only the owner's own app can let one in again.
   "sharing.off": "owner",
+  // They add or remove an entry in the tunnel program on the engine's computer.
+  "tunnel.on": "owner",
+  "tunnel.off": "owner",
 };
 
 /** What following a stream needs. */

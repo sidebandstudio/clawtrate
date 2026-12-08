@@ -335,10 +335,14 @@ export type DeviceCall = (payload: Payload, caller: Caller) => Answered;
 
 const NO_SUCH_DEVICE = "No such device.";
 
-/** The calls on devices. `closeAll` closes every socket of a device, whether or not its session is held. */
+/**
+ * The calls on devices. `closeAll` closes every socket of a device, whether or not its session is
+ * held; `ownHost` is the host a code the owner makes without one carries, when there is one.
+ */
 export function deviceCalls(
   devices: Devices,
   closeAll: () => void,
+  ownHost: () => string | undefined = () => undefined,
 ): Readonly<Record<string, DeviceCall>> {
   const deviceId = (payload: Payload): string | undefined =>
     typeof payload.deviceId === "string" ? payload.deviceId : undefined;
@@ -346,7 +350,7 @@ export function deviceCalls(
     "device.code.create"(payload, caller) {
       const keys = Object.keys(payload);
       if (keys.some((key) => key !== "host")) return { refused: "Only a host may be given." };
-      let host: string | null = null;
+      let host: string | null = caller.deviceId === undefined ? (ownHost() ?? null) : null;
       if (payload.host !== undefined) {
         host = hostName(payload.host) ?? null;
         if (host === null) return { refused: "The host is not a name or address with a port." };

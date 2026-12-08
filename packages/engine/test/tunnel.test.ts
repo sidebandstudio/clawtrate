@@ -1,0 +1,545 @@
+// The tunnel: a look at Tailscale, an entry added for the engine's port and removed again, and the
+// port kept between starts. Tailscale is always a stand-in here, written from its documentation.
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  CALL_SCOPES,
+  ENGINE_PROTOCOL,
+  realEngineOptions,
+  startEngine,
+  TUNNEL_COMMAND_MS,
+  TUNNEL_RECORD,
+  type ShellTunnel,
+  type TunnelRun,
+  type TunnelStarter,
+} from "../src/index.ts";
+import { createTunnel } from "../src/tunnel/tunnel.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+/** Printed by every answer of the stand-in: none of it may be found anywhere after. */
+const MARKER = "TS_PRINTED_9c41";
+const NAME = "box.tailnet.example";
+
+interface Site {
+  Handlers: Record<string, Record<string, unknown>>;
+}
+
+interface Stand {
+  version: string;
+  backend: string;
+  /** `status --json` exits with this. */
+  statusCode: number;
+  https: boolean;
+  dnsName: string;
+  tcp: Record<string, Record<string, unknown>>;
+  web: Record<string, Site>;
+  found: boolean;
+  /** Set to answer a command its own way. */
+  answer?: (args: readonly string[]) => TunnelRun | Promise<TunnelRun> | undefined;
+  /** Every command given, in order. */
+  calls: string[][];
+  /** The commands that change what is served. */
+  changes(): string[][];
+  /** Ports served by another program at the start: never named in a change. */
+  foreign: Set<number>;
+  starter: TunnelStarter;
+}
+
+const isChange = (args: readonly string[]) =>
+  args[0] === "serve" && args[1] !== "status" && args.length > 1;
+
+function stand(initial: Partial<Omit<Stand, "calls" | "starter" | "changes">> = {}): Stand {
+  const state: Stand = {
+    version: "1.80.3",
+    backend: "Running",
+    statusCode: 0,
+    https: true,
+    dnsName: `${NAME}.`,
+    tcp: {},
+    web: {},
+    found: true,
+    foreign: new Set(),
+    ...initial,
+    calls: [],
+    changes: () => state.calls.filter(isChange),
+    starter: {
+      platform: "darwin",
+      async run(args) {
+        state.calls.push([...args]);
+        if (!state.found) return { found: false };
+        const own = state.answer?.(args);
+        if (own !== undefined) return own;
+        const printed = (stdout: string, code = 0): TunnelRun => ({ found: true, code, stdout });
+        const key = args.join(" ");
+        if (key === "version")
+          return printed(`${state.version}\n  tailscale commit: ${MARKER}\n  go version: go1.x\n`);
+        if (key === "status --json")
+          return printed(
+            JSON.stringify({
+              BackendState: state.backend,
+              Note: MARKER,
+              Self: {
+                DNSName: state.dnsName,
+                HostName: MARKER,
+                CapMap: state.https ? { https: null, [MARKER]: null } : { funnel: null },
+              },
+            }),
+            state.statusCode,
+          );
+        if (key === "serve status --json")
+          return printed(JSON.stringify({ TCP: state.tcp, Web: state.web, ETag: MARKER }));
+        const port = args.find((arg) => arg.startsWith("--https="))?.slice(8) ?? "";
+        if (state.foreign.has(Number(port))) throw new Error(`a change named port ${port}`);
+        if (args[1] === "--bg") {
+          state.tcp[port] = { HTTPS: true };
+          state.web[`${NAME}:${port}`] = { Handlers: { "/": { Proxy: args.at(-1)! } } };
+          return printed(`Available within your tailnet: ${MARKER}\n`);
+        }
+        if (args.at(-1) === "off" && args.includes("--set-path=/")) {
+          const site = state.web[`${NAME}:${port}`];
+          delete site?.Handlers["/"];
+          if (site !== undefined && Object.keys(site.Handlers).length === 0) {
+            delete state.web[`${NAME}:${port}`];
+            delete state.tcp[port];
+          }
+          return printed("");
+        }
+        return printed(MARKER, 1);
+      },
+    },
+  };
+  for (const port of Object.keys(state.tcp)) state.foreign.add(Number(port));
+  return state;
+}
+
+/** Another program's entry at `port`. */
+const other = (port: number, to = "http://127.0.0.1:8080") => ({
+  tcp: { [port]: { HTTPS: true } },
+  web: { [`${NAME}:${port}`]: { Handlers: { "/": { Proxy: to } } } },
+});
+
+const ENGINE_PORT = 47_123;
+const TARGET = `http://127.0.0.1:${ENGINE_PORT}`;
+
+function tunnelWith(state: Stand, home = tempDir("tunnel-")) {
+  const clock = manualClock();
+  const added = vi.fn();
+  const tunnel = createTunnel({ starter: state.starter, home, clock, added });
+  tunnel.listening(ENGINE_PORT);
+  onTestFinished(() => tunnel.close());
+  const call = async (kind: "tunnel.on" | "tunnel.off") => {
+    const answered = await tunnel.callers[kind]!({}, new AbortController().signal);
+    if (!("value" in answered)) throw new Error(answered.refused);
+    return answered.value as Record<string, unknown>;
+  };
+  /** A look, as a client's first follow starts one. */
+  const look = async () => {
+    const before = state.calls.length;
+    tunnel.followed();
+    await vi.waitFor(() => expect(state.calls.length).toBeGreaterThan(before));
+    await settle();
+    return tunnel.shell();
+  };
+  const recorded = () => {
+    try {
+      return JSON.parse(readFileSync(join(home, TUNNEL_RECORD), "utf8")) as Record<string, unknown>;
+    } catch {
+      return undefined;
+    }
+  };
+  return { tunnel, clock, added, call, look, home, recorded };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+describe("the look", () => {
+  it.each([
+    [{ found: false }, "not-found"],
+    [{ backend: "NeedsLogin" }, "not-signed-in"],
+    [{ backend: "NeedsMachineAuth" }, "not-signed-in"],
+    [{ backend: "Stopped" }, "not-running"],
+    [{ statusCode: 1 }, "not-running"],
+    [{ https: false }, "no-https"],
+    [{ dnsName: "" }, "no-https"],
+    [{ backend: "Unheard-of" }, "failed"],
+  ] as const)("says why it is not available: %o", async (given, reason) => {
+    const state = stand(given);
+    const { look } = tunnelWith(state);
+    expect(await look()).toEqual({
+      available: false,
+      reason,
+      on: false,
+      command: `tailscale serve --bg --https=443 ${TARGET}`,
+    });
+    expect(state.changes()).toEqual([]);
+  });
+
+  it("is not supported on a system it does not look on, and runs nothing there", async () => {
+    const state = stand();
+    state.starter.platform = "win32";
+    const { tunnel } = tunnelWith(state);
+    tunnel.followed();
+    await settle();
+    expect(tunnel.shell()).toMatchObject({ available: false, reason: "not-supported" });
+    expect(state.calls).toEqual([]);
+  });
+
+  it.each(["1.52.0", "1.80.3", "1.94.1", "1.77.0-dev20240920"])(
+    "reads version %s's forms",
+    async (version) => {
+      const state = stand({ version, ...other(443) });
+      const { look } = tunnelWith(state);
+      expect(await look()).toEqual({
+        available: true,
+        on: false,
+        command: `tailscale serve --bg --https=8443 ${TARGET}`,
+      });
+      expect(state.calls).toEqual([
+        ["version"],
+        ["status", "--json"],
+        ["serve", "status", "--json"],
+      ]);
+    },
+  );
+
+  it.each(["1.50.1", "1.38.0", "2.0.0", "", MARKER])(
+    "asks nothing more of version %o",
+    async (version) => {
+      const state = stand({ version });
+      const { look } = tunnelWith(state);
+      expect(await look()).toMatchObject({ available: false, reason: "version" });
+      expect(state.calls).toEqual([["version"]]);
+    },
+  );
+
+  it("takes a slow answer as failed once its time is up", async () => {
+    const state = stand();
+    state.answer = (args) => (args[0] === "status" ? new Promise<TunnelRun>(() => {}) : undefined);
+    const { tunnel, clock } = tunnelWith(state);
+    tunnel.followed();
+    await vi.waitFor(() => expect(state.calls).toHaveLength(2));
+    clock.advance(TUNNEL_COMMAND_MS);
+    await settle();
+    expect(tunnel.shell()).toMatchObject({ available: false, reason: "failed" });
+  });
+
+  it.each([
+    ["status", `{"BackendState":"Running","Self":${MARKER}`],
+    ["status", `{"BackendState":"Running","Self":"${MARKER}"}`],
+    ["serve", `{"TCP":{"${MARKER}":{}}}`],
+    ["serve", `{"TCP":[]} ${MARKER}`],
+    ["serve", ""],
+  ])("takes a garbled answer to %s as failed", async (command, printed) => {
+    const state = stand();
+    state.answer = (args) =>
+      args[0] === command && args.includes("--json")
+        ? { found: true, code: 0, stdout: printed }
+        : undefined;
+    const { look } = tunnelWith(state);
+    expect(await look()).toMatchObject({ available: false, reason: "failed" });
+  });
+
+  it("counts every port served as taken, in the foreground too, whatever it points at", async () => {
+    const state = stand({ tcp: { 443: { HTTPS: true } }, web: {} });
+    state.answer = (args) =>
+      args.join(" ") === "serve status --json"
+        ? {
+            found: true,
+            code: 0,
+            stdout: JSON.stringify({
+              TCP: { 443: { HTTPS: true } },
+              Web: {
+                [`${NAME}:443`]: { Handlers: { "/": { Proxy: TARGET }, "/x": { Proxy: MARKER } } },
+              },
+              Foreground: { session: { TCP: { 8443: { HTTPS: true } } } },
+            }),
+          }
+        : undefined;
+    const { look, call } = tunnelWith(state);
+    // An entry with more than the root proxied is not one this engine could have added.
+    expect(await look()).toMatchObject({ available: true, on: false });
+    state.foreign.add(443).add(8443);
+    expect(await call("tunnel.on")).toMatchObject({ result: "failed" });
+    expect(state.changes()).toEqual([["serve", "--bg", "--https=10000", TARGET]]);
+  });
+});
+
+describe("turning it on", () => {
+  it("adds one entry at 443, the record written before and confirmed after", async () => {
+    const state = stand();
+    const { call, recorded, added, tunnel } = tunnelWith(state);
+    const before = state.answer;
+    const seenAtAdd: unknown[] = [];
+    state.answer = (args) => {
+      if (isChange(args)) seenAtAdd.push(recorded());
+      return before?.(args);
+    };
+    expect(await call("tunnel.on")).toEqual({ result: "on", host: NAME });
+    expect(state.changes()).toEqual([["serve", "--bg", "--https=443", TARGET]]);
+    expect(seenAtAdd).toEqual([{ httpsPort: 443, target: TARGET, confirmed: false }]);
+    expect(recorded()).toEqual({ httpsPort: 443, target: TARGET, confirmed: true });
+    expect(added).toHaveBeenCalledOnce();
+    expect(tunnel.shell()).toEqual({
+      available: true,
+      on: true,
+      host: NAME,
+      command: `tailscale serve --bg --https=443 ${TARGET}`,
+    });
+    expect(tunnel.host()).toBe(NAME);
+  });
+
+  it("takes the next port of the list when 443 serves something", async () => {
+    const state = stand(other(443));
+    const { call, recorded } = tunnelWith(state);
+    expect(await call("tunnel.on")).toEqual({ result: "on", host: `${NAME}:8443` });
+    expect(state.changes()).toEqual([["serve", "--bg", "--https=8443", TARGET]]);
+    expect(recorded()).toMatchObject({ httpsPort: 8443, confirmed: true });
+  });
+
+  it("adds nothing when every port of the list serves something", async () => {
+    const tcp = {
+      443: { HTTPS: true },
+      8443: { TCPForward: "127.0.0.1:22" },
+      10000: { HTTPS: true },
+    };
+    const state = stand({ tcp });
+    const { call, recorded } = tunnelWith(state);
+    expect(await call("tunnel.on")).toEqual({ result: "failed", reason: "no-port" });
+    expect(state.changes()).toEqual([]);
+    expect(recorded()).toBeUndefined();
+  });
+
+  it("answers the same host and changes nothing when already on", async () => {
+    const state = stand();
+    const { call } = tunnelWith(state);
+    await call("tunnel.on");
+    expect(await call("tunnel.on")).toEqual({ result: "on", host: NAME });
+    expect(state.changes()).toHaveLength(1);
+  });
+
+  it("is failed, and forgets its record, when the entry is not there after", async () => {
+    const state = stand();
+    state.answer = (args) =>
+      isChange(args) ? { found: true, code: 1, stdout: MARKER } : undefined;
+    const { call, recorded } = tunnelWith(state);
+    expect(await call("tunnel.on")).toEqual({ result: "failed", reason: "failed" });
+    expect(recorded()).toBeUndefined();
+  });
+
+  it("is failed with the look's reason when Tailscale is not ready", async () => {
+    const state = stand({ backend: "NeedsLogin" });
+    const { call } = tunnelWith(state);
+    expect(await call("tunnel.on")).toEqual({ result: "failed", reason: "not-signed-in" });
+    expect(state.changes()).toEqual([]);
+  });
+});
+
+describe("a crash between the record and the entry", () => {
+  const write = (home: string, value: unknown) =>
+    writeFileSync(join(home, TUNNEL_RECORD), JSON.stringify(value));
+
+  it("forgets a record whose entry was never made, touching nothing", async () => {
+    const state = stand(other(8443));
+    const home = tempDir("tunnel-");
+    write(home, { httpsPort: 443, target: TARGET, confirmed: false });
+    const { look, recorded } = tunnelWith(state, home);
+    expect(await look()).toMatchObject({ available: true, on: false });
+    expect(recorded()).toBeUndefined();
+    expect(state.changes()).toEqual([]);
+  });
+
+  it("confirms a record whose entry was made", async () => {
+    const state = stand(other(443, TARGET));
+    state.foreign.clear();
+    const home = tempDir("tunnel-");
+    write(home, { httpsPort: 443, target: TARGET, confirmed: false });
+    const { look, recorded } = tunnelWith(state, home);
+    expect(await look()).toMatchObject({ on: true, host: NAME });
+    expect(recorded()).toEqual({ httpsPort: 443, target: TARGET, confirmed: true });
+    expect(state.changes()).toEqual([]);
+  });
+
+  it("shows an entry with no record as on, and never removes it", async () => {
+    const state = stand(other(443, TARGET));
+    const { look, call, recorded } = tunnelWith(state);
+    expect(await look()).toMatchObject({ on: true, host: NAME });
+    expect(await call("tunnel.off")).toEqual({ result: "off", removed: false, entry: "none" });
+    expect(recorded()).toBeUndefined();
+    expect(state.changes()).toEqual([]);
+  });
+});
+
+describe("turning it off", () => {
+  it("removes exactly its own entry and forgets it", async () => {
+    const state = stand(other(443));
+    const { call, recorded, tunnel } = tunnelWith(state);
+    await call("tunnel.on");
+    expect(await call("tunnel.off")).toEqual({ result: "off", removed: true });
+    expect(state.changes()).toEqual([
+      ["serve", "--bg", "--https=8443", TARGET],
+      ["serve", "--https=8443", "--set-path=/", "off"],
+    ]);
+    expect(recorded()).toBeUndefined();
+    expect(state.web).toEqual(other(443).web);
+    expect(tunnel.shell()).toMatchObject({ available: true, on: false });
+    expect(tunnel.host()).toBeUndefined();
+  });
+
+  it.each([
+    [
+      "changed",
+      (state: Stand) => (state.web[`${NAME}:443`]!.Handlers["/"] = { Proxy: "http://127.0.0.1:9" }),
+    ],
+    ["changed", (state: Stand) => (state.web[`${NAME}:443`]!.Handlers["/api"] = { Proxy: TARGET })],
+    [
+      "gone",
+      (state: Stand) => {
+        state.web = {};
+        state.tcp = {};
+      },
+    ],
+  ] as const)("leaves an entry %s since alone and says so", async (entry, change) => {
+    const state = stand();
+    const { call, recorded } = tunnelWith(state);
+    await call("tunnel.on");
+    change(state);
+    state.foreign.add(443);
+    expect(await call("tunnel.off")).toEqual({ result: "off", removed: false, entry });
+    expect(state.changes()).toHaveLength(1);
+    expect(recorded()).toBeUndefined();
+  });
+});
+
+describe("nothing Tailscale prints", () => {
+  it("is in a frame, an event, the home or a log", async () => {
+    const logged: unknown[] = [];
+    for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, method).mockImplementation((...args) => void logged.push(args));
+    }
+    onTestFinished(() => void vi.restoreAllMocks());
+    const state = stand(other(443));
+    const home = join(tempDir("engine-"), "home");
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+      tunnel: state.starter,
+    });
+    onTestFinished(() => engine.close());
+    const peer = await owner(engine.port);
+    peer.send({ t: "follow", stream: "shell" });
+    await shellUntil(peer, (tunnel) => tunnel.available);
+    await ask(peer, "tunnel.on");
+    // Garbled, then failing, answers.
+    state.answer = (args) =>
+      args[0] === "status" ? { found: true, code: 0, stdout: `{${MARKER}` } : undefined;
+    await ask(peer, "tunnel.off");
+    state.answer = (args) =>
+      args[0] === "serve" ? { found: true, code: 1, stdout: MARKER } : undefined;
+    await ask(peer, "tunnel.on");
+    peer.send({ t: "command", id: "c1", kind: "task.create", payload: { title: "after" } });
+    await settle();
+    await engine.close();
+    const files = (folder: string): string[] =>
+      readdirSync(folder).flatMap((name) => {
+        const path = join(folder, name);
+        return statSync(path).isDirectory() ? files(path) : [path];
+      });
+    expect(state.calls.length).toBeGreaterThan(6);
+    expect(peer.texts.join("\n")).not.toContain(MARKER);
+    expect(files(home).filter((path) => readFileSync(path).includes(MARKER))).toEqual([]);
+    expect(JSON.stringify(logged)).not.toContain(MARKER);
+  });
+});
+
+let ids = 0;
+async function ask(peer: Peer, kind: string, payload: Frame = {}) {
+  const id = `ask-${++ids}`;
+  peer.send({ t: "call", id, kind, payload });
+  for (;;) {
+    const frame = await peer.next();
+    if (frame.t === "answer" && frame.id === id)
+      return frame.ok === true ? { value: frame.value } : { refused: frame.reason };
+  }
+}
+
+async function shellUntil(peer: Peer, match: (tunnel: ShellTunnel) => boolean) {
+  for (;;) {
+    const frame = await peer.next();
+    if (frame.t === "shell" && match(frame.tunnel as ShellTunnel)) return frame.tunnel;
+  }
+}
+
+async function engineWith(state?: Stand, home = join(tempDir("engine-"), "home")) {
+  const engine = await startEngine({
+    home,
+    ownerSecret: SECRET,
+    agents: new Map(),
+    env: {},
+    clock: manualClock(),
+    ...(state && { tunnel: state.starter }),
+  });
+  onTestFinished(() => engine.close());
+  return { engine, home, me: await owner(engine.port) };
+}
+
+async function pairThrough(port: number, code: string, host?: string) {
+  const peer = await connect(port, host === undefined ? {} : { host });
+  peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
+  return { peer, frame: await peer.next() };
+}
+
+describe("the tunnel's host", () => {
+  it("lets a device in after on, and a code made after carries it", async () => {
+    const state = stand();
+    const { engine, me } = await engineWith(state);
+    const before = await ask(me, "device.code.create");
+    expect(before).toMatchObject({ value: { host: null } });
+    // Not answered before the entry is there.
+    await expect(connect(engine.port, { host: NAME })).rejects.toThrow("403");
+    const target = `http://127.0.0.1:${engine.port}`;
+    expect(await ask(me, "tunnel.on")).toEqual({ value: { result: "on", host: NAME } });
+    expect(state.changes()).toEqual([["serve", "--bg", "--https=443", target]]);
+    const made = await ask(me, "device.code.create");
+    expect(made).toMatchObject({ value: { host: NAME } });
+    const { frame } = await pairThrough(engine.port, (made.value as { code: string }).code, NAME);
+    expect(frame).toMatchObject({ t: "welcome", scopes: ["read", "operate", "manage"] });
+    // The owner never comes in by it.
+    const ownerThere = await connect(engine.port, { host: NAME });
+    ownerThere.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await ownerThere.next()).toEqual({ t: "refused", reason: "credential" });
+  });
+});
+
+describe("the switch", () => {
+  it("without the starter: no tunnel in the shell, and both calls refused", async () => {
+    const { me } = await engineWith();
+    me.send({ t: "follow", stream: "shell" });
+    const shell = await me.next();
+    expect(shell.t).toBe("shell");
+    expect(shell).not.toHaveProperty("tunnel");
+    for (const kind of ["tunnel.on", "tunnel.off"]) {
+      expect(await ask(me, kind)).toEqual({ refused: "This engine does not set up a tunnel." });
+    }
+  });
+
+  it("is never in the real engine's options", () => {
+    expect(realEngineOptions({ PATH: "/bin" })).not.toHaveProperty("tunnel");
+  });
+
+  it("lets only the owner turn it on or off: a device with manage is refused both", async () => {
+    expect(CALL_SCOPES["tunnel.on"]).toBe("owner");
+    expect(CALL_SCOPES["tunnel.off"]).toBe("owner");
+    const state = stand();
+    const { engine, me } = await engineWith(state);
+    const made = await ask(me, "device.code.create");
+    const { peer } = await pairThrough(engine.port, (made.value as { code: string }).code);
+    for (const kind of ["tunnel.on", "tunnel.off"]) {
+      expect(await ask(peer, kind)).toEqual({ refused: "not allowed" });
+    }
+    expect(state.calls).toEqual([]);
+  });
+});

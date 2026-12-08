@@ -28,6 +28,12 @@ import { TOOLS_RULES } from "./tools/index.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { Live } from "./turns/live.ts";
 import {
+  createTunnel,
+  TUNNEL_UNAVAILABLE_CALLERS,
+  type Tunnel,
+  type TunnelStarter,
+} from "./tunnel/tunnel.ts";
+import {
   createTurnRunner,
   SESSION_OPEN_WAIT_MS,
   type TurnClock,
@@ -59,6 +65,12 @@ export interface StartEngineOptions {
    * the person at this computer. Without it, both are refused; nothing a client sends turns them on.
    */
   setUp?: AgentSetUp;
+  /**
+   * Lets the engine look at Tailscale on this computer and add or remove its own entry there
+   * (`tunnel.on`, `tunnel.off`), for an engine started for the person at this computer. Without it,
+   * the shell has no `tunnel` and both calls are refused; nothing a client sends turns it on.
+   */
+  tunnel?: TunnelStarter;
 }
 
 export interface Engine {
@@ -110,6 +122,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let tools: ToolEndpoint | undefined;
   let scheduler: CheckInScheduler | undefined;
   let programs: AgentWork | undefined;
+  let tunnel: Tunnel | undefined;
 
   const shutDown = async (): Promise<void> => {
     try {
@@ -123,6 +136,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const serverClosed = server?.close();
       // Every token ends with the engine.
       tools?.close();
+      tunnel?.close();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
       // The work in hand ends with its agent's session; work that would not end is given up on.
@@ -164,6 +178,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
       ...(setUp === undefined ? {} : { setUp }),
     });
+    if (options.tunnel !== undefined) {
+      tunnel = createTunnel({ starter: options.tunnel, home: folder, clock, added: () => {} });
+    }
     server = await startEngineServer({
       record,
       ownerSecret,
@@ -178,12 +195,19 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ? IMPORT_UNAVAILABLE.readers
           : importReaders({ record, importFrom })),
       },
-      callers: { ...botCallers({ record, botsRoot }), ...namer.callers, ...programs.callers },
+      callers: {
+        ...botCallers({ record, botsRoot }),
+        ...namer.callers,
+        ...programs.callers,
+        ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
+      },
       clock,
       live,
       tools,
       programs,
+      ...(tunnel === undefined ? {} : { tunnel }),
     });
+    tunnel?.listening(server.port);
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
     checkMainTasks(record, clock.now());
