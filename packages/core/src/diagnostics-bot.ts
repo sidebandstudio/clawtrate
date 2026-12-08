@@ -216,50 +216,51 @@ export function accountCheck(facts: BotFacts): HelpCheck {
       );
 }
 
+const isUsableBy = (account: GatewayAccount, botId: string): boolean =>
+  account.keptBy === null ||
+  account.keptBy === botId ||
+  (account.keptStatuses !== undefined && Object.hasOwn(account.keptStatuses, botId));
+
+const statusForBot = (account: GatewayAccount, botId: string): string | null =>
+  account.keptStatuses !== undefined && Object.hasOwn(account.keptStatuses, botId)
+    ? (account.keptStatuses[botId] ?? null)
+    : account.status;
+
 /**
  * The account(s) whose sign-in governs `binding`, from what the gateway reported: the bot's own
  * bound account, the default model's `@account` when it runs on the default, or the model
- * provider's accounts usable by this bot narrowed by the gateway's explicit `profileOrder`.
- * `orderIncomplete` is true when `profileOrder` names an account Clawtrate doesn't hold, so
- * nothing is guessed from the rest.
+ * provider's accounts usable by this bot narrowed by an explicit `profileOrder` (unless a
+ * provider-config binding outranks it). As OpenClaw resolves an explicit order, ids missing from
+ * the bot's usable accounts are dropped, and an order whose ids are all missing falls back to the
+ * stored usable accounts.
  */
-function signInCandidates(
-  facts: BotFacts,
-  binding: BotBinding,
-): { accounts: GatewayAccount[]; orderIncomplete: boolean } {
-  const usable = (each: GatewayAccount) => each.keptBy === null || each.keptBy === facts.botId;
+function signInCandidates(facts: BotFacts, binding: BotBinding): GatewayAccount[] {
+  const usable = (each: GatewayAccount) => isUsableBy(each, facts.botId);
   if (binding.mode === "account" && binding.account !== null) {
-    return {
-      accounts: facts.accounts.accounts.filter(
-        (each) => each.id === binding.account && usable(each),
-      ),
-      orderIncomplete: false,
-    };
+    return facts.accounts.accounts.filter((each) => each.id === binding.account && usable(each));
   }
   const defaultRef =
     binding.mode === "default-model" ? parseModelRef(facts.accounts.defaultModel) : null;
   if (defaultRef?.account) {
-    return {
-      accounts: facts.accounts.accounts.filter(
-        (each) => each.id === defaultRef.account && usable(each),
-      ),
-      orderIncomplete: false,
-    };
+    return facts.accounts.accounts.filter((each) => each.id === defaultRef.account && usable(each));
   }
   const model = modelOf(facts, binding);
-  if (!model) return { accounts: [], orderIncomplete: false };
+  if (!model) return [];
   const ofProvider = facts.accounts.accounts.filter(
     (each) => each.provider === model.provider && usable(each),
   );
-  const orderIds = binding.order ? [...new Set(binding.order.ids)] : [];
+  // A provider-config binding (`models.providers.<p>.apiKey`) outranks the automatic order.
+  const orderIds =
+    binding.order && binding.order.configured !== "provider-config"
+      ? [...new Set(binding.order.ids)]
+      : [];
   if (orderIds.length > 0) {
     const ordered = orderIds
       .map((id) => ofProvider.find((each) => each.id === id))
       .filter((each): each is GatewayAccount => each !== undefined);
-    if (ordered.length !== orderIds.length) return { accounts: ofProvider, orderIncomplete: true };
-    return { accounts: ordered, orderIncomplete: false };
+    return ordered.length > 0 ? ordered : ofProvider;
   }
-  return { accounts: ofProvider, orderIncomplete: false };
+  return ofProvider;
 }
 
 /** Check 8: whether the gateway confirmed the sign-in, or it needs signing in again. */
@@ -290,7 +291,7 @@ export function signInCheck(facts: BotFacts): HelpCheck {
   const binding = bindingOf(facts);
   if (!binding) return unread("sign-in");
   if (binding.mode === "waiting") return waitingBinding("sign-in");
-  const { accounts, orderIncomplete } = signInCandidates(facts, binding);
+  const accounts = signInCandidates(facts, binding);
   if (accounts.length === 0)
     return check(
       "sign-in",
@@ -299,15 +300,7 @@ export function signInCheck(facts: BotFacts): HelpCheck {
       "No account of your gateway's is the bot's, or one it can use.",
       ACCOUNTS_SOURCE,
     );
-  if (orderIncomplete)
-    return check(
-      "sign-in",
-      "unknown",
-      "Clawtrate couldn't tell which account the gateway uses for this bot.",
-      "The gateway's account order for this bot names an account Clawtrate couldn't find.",
-      ACCOUNTS_SOURCE,
-    );
-  const statuses = accounts.map((each) => each.status);
+  const statuses = accounts.map((each) => statusForBot(each, facts.botId));
   if (statuses.every((status) => status === "expired" || status === "missing"))
     return check(
       "sign-in",
@@ -326,6 +319,19 @@ export function signInCheck(facts: BotFacts): HelpCheck {
       ACCOUNTS_SOURCE,
       "connect",
     );
+  if (
+    statuses.every(
+      (status) => status === "expired" || status === "missing" || status === "expiring",
+    )
+  )
+    return check(
+      "sign-in",
+      "problem",
+      "This account needs you to sign in again.",
+      "Every account the gateway can pick for this bot has a sign-in that is expired, missing, or expiring.",
+      ACCOUNTS_SOURCE,
+      "connect",
+    );
   if (statuses.every((status) => status === "ok" || status === "static"))
     return check(
       "sign-in",
@@ -335,7 +341,7 @@ export function signInCheck(facts: BotFacts): HelpCheck {
       ACCOUNTS_SOURCE,
     );
   const known = ["ok", "static", "expiring", "expired", "missing"];
-  if (accounts.length > 1 && statuses.some((status) => known.includes(status ?? "")))
+  if (accounts.length > 1 && statuses.every((status) => status !== null && known.includes(status)))
     return check(
       "sign-in",
       "unknown",

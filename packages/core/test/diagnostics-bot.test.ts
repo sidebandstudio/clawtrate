@@ -6,6 +6,8 @@
 import { describe, expect, it } from "vitest";
 import {
   initialAccountsState,
+  mergeAccounts,
+  readBotView,
   type AccountsState,
   type BotBinding,
   type GatewayAccount,
@@ -205,17 +207,22 @@ describe("F-654: the bot's checks", () => {
     const expiring = account({ id: "acme:soon", status: "expiring" });
     const unknownLine = "Clawtrate couldn't tell which account the gateway uses for this bot.";
 
-    // Mixed candidates with no known selection: never claim the bot needs to sign in again.
+    // Mixed healthy and unhealthy candidates with no known selection: never claim the bot needs to
+    // sign in again.
     for (const pair of [
       [current, expired],
       [home, missing],
       [current, expiring],
-      [expiring, expired],
     ]) {
       const result = signInCheck(
         facts({ accounts: accounts({ bindings: [gateway], accounts: pair }) }),
       );
-      expect(result).toMatchObject({ outcome: "unknown", line: unknownLine });
+      expect(result).toMatchObject({
+        outcome: "unknown",
+        line: unknownLine,
+        reason:
+          "The gateway chooses among more than one account for this model's provider, and their sign-ins aren't in the same state.",
+      });
       expect(result.fix).toBeUndefined();
     }
 
@@ -325,18 +332,6 @@ describe("F-654: the bot's checks", () => {
         }),
       ),
     ).toMatchObject({ outcome: "ok", line: "The gateway confirmed the sign-in." });
-    expect(
-      signInCheck(
-        facts({
-          accounts: accounts({
-            bindings: [
-              { ...gateway, order: { ids: ["acme:unlisted"], stored: true, configured: null } },
-            ],
-            accounts: [current],
-          }),
-        }),
-      ),
-    ).toMatchObject({ outcome: "unknown", line: unknownLine });
 
     // Default model naming an account selects it; without one, mixed candidates are unknown.
     const onDefault = binding({
@@ -384,17 +379,392 @@ describe("F-654: the bot's checks", () => {
       ),
     ).toMatchObject({ outcome: "unknown", line: unknownLine });
 
-    // Another bot's private expired account isn't a candidate for this bot.
+    // Another bot's private account is excluded on gateway, bound, and default-model paths.
+    const pips = account({ id: "acme:pip", status: "expired", keptBy: "pip" });
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({ bindings: [gateway], accounts: [current, pips] }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "ok", line: "The gateway confirmed the sign-in." });
     expect(
       signInCheck(
         facts({
           accounts: accounts({
-            bindings: [gateway],
-            accounts: [current, account({ id: "acme:pip", status: "expired", keptBy: "pip" })],
+            bindings: [binding({ primary: "acme/dev-1@acme:pip", account: "acme:pip" })],
+            accounts: [current, pips],
+          }),
+        }),
+      ),
+    ).toMatchObject({
+      outcome: "unknown",
+      line: "Clawtrate couldn't tell which account this bot uses.",
+    });
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            defaultModel: "acme/dev-1@acme:pip",
+            bindings: [onDefault],
+            accounts: [current, pips],
+          }),
+        }),
+      ),
+    ).toMatchObject({
+      outcome: "unknown",
+      line: "Clawtrate couldn't tell which account this bot uses.",
+    });
+  });
+
+  it("F-654: a mix of expired, missing and expiring accounts keeps the sign-in problem and Connect", () => {
+    const gateway = binding({ mode: "gateway", account: null, primary: "acme/dev-1" });
+    const expired = account({ id: "acme:old", status: "expired" });
+    const missing = account({ id: "acme:gone", status: "missing" });
+    const expiring = account({ id: "acme:soon", status: "expiring" });
+
+    for (const group of [
+      [expiring, expired],
+      [expiring, missing],
+      [expiring, expired, missing],
+    ]) {
+      expect(
+        signInCheck(facts({ accounts: accounts({ bindings: [gateway], accounts: group }) })),
+      ).toMatchObject({
+        outcome: "problem",
+        line: "This account needs you to sign in again.",
+        fix: "connect",
+      });
+    }
+  });
+
+  it("F-654: an explicit order naming unknown accounts falls to the usable accounts the gateway runs on", () => {
+    const gateway = binding({ mode: "gateway", account: null, primary: "acme/dev-1" });
+    const current = account({ id: "acme:work", status: "ok" });
+    const home = account({ id: "acme:home", status: "static" });
+    const expired = account({ id: "acme:old", status: "expired" });
+    const unknownLine = "Clawtrate couldn't tell which account the gateway uses for this bot.";
+
+    // Unknown id dropped: [acme:gone, acme:old] runs on acme:old and keeps Connect.
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            bindings: [
+              {
+                ...gateway,
+                order: { ids: ["acme:gone", "acme:old"], stored: true, configured: null },
+              },
+            ],
+            accounts: [current, expired],
+          }),
+        }),
+      ),
+    ).toMatchObject({
+      outcome: "problem",
+      line: "This account needs you to sign in again.",
+      fix: "connect",
+    });
+    // Every id missing: repairs back to stored accounts and runs status checks on those.
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            bindings: [
+              { ...gateway, order: { ids: ["acme:gone"], stored: true, configured: null } },
+            ],
+            accounts: [expired],
+          }),
+        }),
+      ),
+    ).toMatchObject({
+      outcome: "problem",
+      line: "This account needs you to sign in again.",
+      fix: "connect",
+    });
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            bindings: [
+              { ...gateway, order: { ids: ["acme:gone"], stored: true, configured: null } },
+            ],
+            accounts: [current, expired],
+          }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "unknown", line: unknownLine });
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            bindings: [
+              { ...gateway, order: { ids: ["acme:gone"], stored: true, configured: null } },
+            ],
+            accounts: [current],
           }),
         }),
       ),
     ).toMatchObject({ outcome: "ok", line: "The gateway confirmed the sign-in." });
+
+    // A provider-config binding outranks the automatic order, so order.ids does not narrow to ok.
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            bindings: [
+              {
+                ...gateway,
+                order: { ids: ["acme:work"], stored: false, configured: "provider-config" },
+              },
+            ],
+            accounts: [current, expired],
+          }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "unknown", line: unknownLine });
+    expect(
+      signInCheck(
+        facts({
+          accounts: accounts({
+            bindings: [
+              {
+                ...gateway,
+                order: { ids: ["acme:work"], stored: false, configured: "provider-config" },
+              },
+            ],
+            accounts: [current, home],
+          }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "ok", line: "The gateway confirmed the sign-in." });
+  });
+
+  it("F-654: a bot keeps its own saved copy of a profile id other bots also saved", () => {
+    const unknownLine = "Clawtrate couldn't tell which account the gateway uses for this bot.";
+    const merged = mergeAccounts(
+      new Map([
+        [
+          "alpha",
+          readBotView({
+            providers: [
+              {
+                provider: "acme",
+                profiles: [
+                  { profileId: "acme:work", source: "inherited", type: "api_key", status: "ok" },
+                  { profileId: "acme:default", source: "saved", type: "oauth", status: "ok" },
+                ],
+              },
+            ],
+          }),
+        ],
+        [
+          "beta",
+          readBotView({
+            providers: [
+              {
+                provider: "acme",
+                profiles: [
+                  { profileId: "acme:work", source: "inherited", type: "api_key", status: "ok" },
+                  { profileId: "acme:default", source: "saved", type: "oauth", status: "expired" },
+                ],
+              },
+            ],
+          }),
+        ],
+      ]),
+      new Map(),
+    );
+    const betaGateway = binding({
+      botId: "beta",
+      mode: "gateway",
+      account: null,
+      primary: "acme/dev-1",
+    });
+    const betaDefault = binding({
+      botId: "beta",
+      mode: "default-model",
+      primary: null,
+      provider: null,
+      model: null,
+      account: null,
+    });
+
+    // With a shared ok account, beta's expired copy makes the choice mixed instead of ok.
+    expect(
+      signInCheck(
+        facts({
+          botId: "beta",
+          accounts: accounts({ bindings: [betaGateway], accounts: merged }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "unknown", line: unknownLine });
+    // A third bot that didn't save acme:default still sees only the shared ok account.
+    expect(
+      signInCheck(
+        facts({
+          botId: "gamma",
+          accounts: accounts({
+            bindings: [{ ...betaGateway, botId: "gamma" }],
+            accounts: merged,
+          }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "ok", line: "The gateway confirmed the sign-in." });
+
+    // Bound to its own copy, beta reports its expired sign-in with Connect while alpha stays ok.
+    expect(
+      signInCheck(
+        facts({
+          botId: "beta",
+          accounts: accounts({
+            bindings: [
+              binding({
+                botId: "beta",
+                primary: "acme/dev-1@acme:default",
+                account: "acme:default",
+              }),
+            ],
+            accounts: merged,
+          }),
+        }),
+      ),
+    ).toMatchObject({
+      outcome: "problem",
+      line: "This account needs you to sign in again.",
+      fix: "connect",
+    });
+    expect(
+      signInCheck(
+        facts({
+          botId: "alpha",
+          accounts: accounts({
+            bindings: [
+              binding({
+                botId: "alpha",
+                primary: "acme/dev-1@acme:default",
+                account: "acme:default",
+              }),
+            ],
+            accounts: merged,
+          }),
+        }),
+      ),
+    ).toMatchObject({ outcome: "ok", line: "The gateway confirmed the sign-in." });
+    expect(
+      signInCheck(
+        facts({
+          botId: "beta",
+          accounts: accounts({
+            defaultModel: "acme/dev-1@acme:default",
+            bindings: [betaDefault],
+            accounts: merged,
+          }),
+        }),
+      ),
+    ).toMatchObject({
+      outcome: "problem",
+      line: "This account needs you to sign in again.",
+      fix: "connect",
+    });
+
+    // Named in its order, beta's own copy is kept and reports its expired sign-in with Connect.
+    expect(
+      signInCheck(
+        facts({
+          botId: "beta",
+          accounts: accounts({
+            bindings: [
+              {
+                ...betaGateway,
+                order: { ids: ["acme:default"], stored: true, configured: null },
+              },
+            ],
+            accounts: merged,
+          }),
+        }),
+      ),
+    ).toMatchObject({
+      outcome: "problem",
+      line: "This account needs you to sign in again.",
+      fix: "connect",
+    });
+
+    // Same-status multi-owner copy is also kept for beta when both copies expired.
+    const bothExpired = mergeAccounts(
+      new Map([
+        [
+          "alpha",
+          readBotView({
+            providers: [
+              {
+                provider: "acme",
+                profiles: [
+                  { profileId: "acme:default", source: "saved", type: "oauth", status: "expired" },
+                ],
+              },
+            ],
+          }),
+        ],
+        [
+          "beta",
+          readBotView({
+            providers: [
+              {
+                provider: "acme",
+                profiles: [
+                  { profileId: "acme:default", source: "saved", type: "oauth", status: "expired" },
+                ],
+              },
+            ],
+          }),
+        ],
+      ]),
+      new Map(),
+    );
+    expect(
+      signInCheck(
+        facts({
+          botId: "beta",
+          accounts: accounts({
+            bindings: [
+              binding({
+                botId: "beta",
+                primary: "acme/dev-1@acme:default",
+                account: "acme:default",
+              }),
+            ],
+            accounts: bothExpired,
+          }),
+        }),
+      ),
+    ).toMatchObject({
+      outcome: "problem",
+      line: "This account needs you to sign in again.",
+      fix: "connect",
+    });
+  });
+
+  it("F-654: an unreported status among candidates uses the unconfirmed wording, never 'aren't in the same state'", () => {
+    const gateway = binding({ mode: "gateway", account: null, primary: "acme/dev-1" });
+    const current = account({ id: "acme:work", status: "ok" });
+    const expired = account({ id: "acme:old", status: "expired" });
+
+    for (const pair of [
+      [current, account({ id: "acme:unreported", status: null })],
+      [expired, account({ id: "acme:unreported", status: null })],
+      [current, account({ id: "acme:weird", status: "weird" })],
+    ]) {
+      const result = signInCheck(
+        facts({ accounts: accounts({ bindings: [gateway], accounts: pair }) }),
+      );
+      expect(result).toMatchObject({
+        outcome: "unknown",
+        line: "The gateway hasn't confirmed the sign-in yet.",
+        reason: "The gateway didn't report the account's sign-in in a form Clawtrate reads.",
+      });
+      expect(result.fix).toBeUndefined();
+    }
   });
 
   it("F-654: the model: listed, not listed for the account, not allowed for the bot's tasks, unknown to the gateway, not found", () => {
