@@ -111,7 +111,9 @@ export class CodexAdapter implements AgentAdapter {
     );
     try {
       const account = await Promise.race([
-        readCodexAccount(process.transport, this.#options.version).catch(() => null),
+        readCodexAccount(process.transport, this.#options.version, this.#options.clock).catch(
+          () => null,
+        ),
         stopped,
       ]);
       if (account === null) return { found: true, signedIn: false };

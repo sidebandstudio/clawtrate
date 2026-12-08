@@ -4,7 +4,9 @@ import type { ModelInfo, Options, SDKMessage } from "@anthropic-ai/claude-agent-
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   ClaudeAdapter,
+  MODELS_READ_MS,
   type AgentEvent,
+  type Clock,
   type AgentSession,
   type ProgramCall,
   type TurnChoice,
@@ -31,7 +33,7 @@ const PATH_SAID = "/srv/person/.claude/settings.json";
  */
 function standIn(
   options: {
-    models?: ModelInfo[];
+    models?: ModelInfo[] | "never";
     refuseModel?: boolean;
     rejects?: readonly ("setModel" | "applyFlagSettings")[];
   } = {},
@@ -76,6 +78,7 @@ function standIn(
       setModel: async (model) => live("setModel", model ?? null),
       applyFlagSettings: async (settings) => live("applyFlagSettings", settings),
       supportedModels: async () => {
+        if (options.models === "never") return new Promise<never>(() => {});
         if (options.models === undefined) throw new Error("not available");
         return options.models;
       },
@@ -227,6 +230,23 @@ describe("Claude Code's models, as a look reports them", () => {
       mcpServers: {},
       settings: { disableAllHooks: true },
     });
+  });
+
+  it("stops a slow report at its own limit, closing its query, and still says signed in", async () => {
+    const slow = standIn({ models: "never" });
+    const waits: { ms: number; wake: () => void }[] = [];
+    const clock: Clock = { sleep: (ms) => new Promise((wake) => waits.push({ ms, wake })) };
+    const adapter = new ClaudeAdapter({ run: slow.run, startProgram: checks(true), clock });
+    const looking = adapter.look({
+      env: { PATH: claude.dir },
+      cwd: "/tmp",
+      signal: new AbortController().signal,
+    });
+    await vi.waitFor(() => expect(waits.some((each) => each.ms === MODELS_READ_MS)).toBe(true));
+    expect(slow.closed).toEqual([]);
+    for (const each of waits) each.wake();
+    expect(await looking).toEqual({ found: true, signedIn: true, plan: "max" });
+    expect(slow.closed).toEqual([1]);
   });
 
   it("gives no list when the query reports none, and asks none when not signed in", async () => {

@@ -12,6 +12,9 @@ import type {
   OpenSessionInput,
   ProgramLaunch,
 } from "../adapter.ts";
+import type { Clock } from "../clock.ts";
+import { SYSTEM_CLOCK } from "../codex/rpc.ts";
+import { MODELS_READ_MS } from "../models.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
 import { readClaudeStatus } from "./status.ts";
 import {
@@ -43,6 +46,8 @@ export interface ClaudeAdapterOptions {
   readonly startProgram?: StartProgram;
   /** Where an administrator's tool-server file would be; tests give their own. */
   readonly managedToolServersPath?: string;
+  /** Times the look's wait for the models; tests give their own. */
+  readonly clock?: Clock;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -97,15 +102,25 @@ export class ClaudeAdapter implements AgentAdapter {
     };
   }
 
-  /** The models a query of `executable` reports; none when it gives none. */
+  /**
+   * The models a query of `executable` reports; none when it gives none, or none within
+   * `MODELS_READ_MS`, when its query is closed.
+   */
   async #models(input: LookInput, executable: string): Promise<AgentModel[] | undefined> {
+    const limit = new AbortController();
+    const stop = () => limit.abort();
+    input.signal.addEventListener("abort", stop, { once: true });
+    void (this.#options.clock ?? SYSTEM_CLOCK).sleep(MODELS_READ_MS).then(stop);
     try {
       const run = this.#options.run ?? (await loadQuery());
       const managed = await hasManagedToolServers(this.#options.managedToolServersPath);
       const options = modelsQueryOptions(input, executable, managed);
-      return await readClaudeModels(run, options, input.signal);
+      return await readClaudeModels(run, options, limit.signal);
     } catch {
       return undefined;
+    } finally {
+      input.signal.removeEventListener("abort", stop);
+      stop();
     }
   }
 

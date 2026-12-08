@@ -87,9 +87,12 @@ function claudeChecks() {
     calls: [] as ProgramCall[],
     /** When set, `auth status` answers once it settles. */
     gate: undefined as Promise<void> | undefined,
-    models: undefined as unknown[] | undefined,
+    models: undefined as unknown[] | "never" | undefined,
     queries: 0,
+    /** The look's waits for the models, each released by the test. */
+    waits: [] as (() => void)[],
   };
+  const clock = { sleep: () => new Promise<void>((wake) => state.waits.push(wake)) };
   const run: NonNullable<ClaudeAdapterOptions["run"]> = () => {
     state.queries += 1;
     return {
@@ -98,6 +101,7 @@ function claudeChecks() {
       setModel: async () => {},
       applyFlagSettings: async () => {},
       supportedModels: async () => {
+        if (state.models === "never") return new Promise<never>(() => {});
         if (state.models === undefined) throw new Error("none");
         // The program's report as it gave it: its shape is what the test says.
         return state.models as never;
@@ -121,7 +125,7 @@ function claudeChecks() {
     });
     return { ended: gate.then(() => ({ code: loggedIn ? 0 : 1, stdout })), stop() {} };
   };
-  return { state, start, run };
+  return { state, start, run, clock };
 }
 
 /** A promise the test settles. */
@@ -300,7 +304,7 @@ function setUpWork(
   const work = createAgentWork({
     record,
     agents: new Map<string, AgentAdapter>([
-      ["claude", new ClaudeAdapter({ startProgram: claude.start, run: claude.run })],
+      ["claude", new ClaudeAdapter({ ...claude, startProgram: claude.start })],
       ["codex", new CodexAdapter({ version: "0.0.0", start: codex.start })],
     ]),
     env,
@@ -417,6 +421,15 @@ describe("the models a look finds", () => {
     const [row] = later.list();
     expect(row).toMatchObject({ agent: "claude", state: "looking", modelsListed: true });
     expect(row?.models.map((each) => each.id)).toEqual(["opus"]);
+
+    // A list that does not come in time is none: the row keeps what the look found.
+    claude.state.models = "never";
+    claude.state.waits.length = 0;
+    const looking = work.lookAll();
+    await until(() => expect(claude.state.waits).toHaveLength(1));
+    for (const wake of claude.state.waits.splice(0)) wake();
+    await looking;
+    expect(entry("claude")).toMatchObject({ state: "ready", models: [], modelsListed: false });
 
     // A look whose program gives no list, and one not signed in, each replace it with none.
     claude.state.models = undefined;

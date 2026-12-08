@@ -4,9 +4,11 @@ import { EventEmitter } from "node:events";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   CodexAdapter,
+  MODELS_READ_MS,
+  type Clock,
   type AgentEvent,
   type AgentSession,
   type AgentTransport,
@@ -60,6 +62,9 @@ function standIn(
     pages?: Model[][];
     refuse?: { code: number; message: string };
     failWith?: unknown;
+    /** `model/list` is never answered. */
+    slowModels?: boolean;
+    clock?: Clock;
   } = {},
 ) {
   const sent: Frame[] = [];
@@ -80,6 +85,7 @@ function standIn(
         }
         if (method === "account/rateLimits/read") return emit({ id, result: { rateLimits: null } });
         if (method === "model/list") {
+          if (options.slowModels) return;
           const pages = options.pages ?? [];
           if (pages.length === 0) return emit({ id, error: { code: -32601, message: "unknown" } });
           const at = typeof params.cursor === "string" ? Number(params.cursor) : 0;
@@ -112,7 +118,12 @@ function standIn(
     };
     return { transport, stop() {} };
   };
-  const adapter = new CodexAdapter({ version: "0.0.0", start, codexPath: CODEX });
+  const adapter = new CodexAdapter({
+    version: "0.0.0",
+    start,
+    codexPath: CODEX,
+    ...(options.clock ? { clock: options.clock } : {}),
+  });
   const turnStarts = () =>
     sent.filter((frame) => frame.method === "turn/start").map(({ params }) => params ?? {});
   const open = (more = {}) => adapter.openSession({ cwd: "/", instructions: "", env: {}, ...more });
@@ -228,6 +239,15 @@ describe("Codex's models, as a look reports them", () => {
     });
     const listed = sent.filter((frame) => frame.method === "model/list");
     expect(listed.map((frame) => frame.params)).toEqual([{}, { cursor: "1" }]);
+  });
+
+  it("stops waiting for a slow list at its own limit, and still says signed in", async () => {
+    const waits: { ms: number; wake: () => void }[] = [];
+    const clock: Clock = { sleep: (ms) => new Promise((wake) => waits.push({ ms, wake })) };
+    const looking = look(standIn({ slowModels: true, clock }).adapter);
+    await vi.waitFor(() => expect(waits.some((each) => each.ms === MODELS_READ_MS)).toBe(true));
+    for (const each of waits.filter((wait) => wait.ms === MODELS_READ_MS)) each.wake();
+    expect(await looking).toEqual({ found: true, signedIn: true, plan: "plus" });
   });
 
   it("gives no list when Codex answers none", async () => {
