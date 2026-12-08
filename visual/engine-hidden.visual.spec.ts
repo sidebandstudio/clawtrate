@@ -1,0 +1,54 @@
+// The main window and a task on the engine against approved baselines, dark, at 1440 and at phone
+// width: the Work pane with no Computer tab (a pane kept on Computer opens on Details), and the
+// rail's connection menu with nothing of OpenClaw. The fixture's connection is made the engine's
+// as its client folds it (packages/engine-client/src/fold/connection.ts).
+import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+
+async function onEngine(page: Page) {
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, engine: true, computer: "this Mac" },
+    }));
+  });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`The engine's main window at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("a task's Work pane has no Computer tab", async ({ page }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=computer`);
+      await onEngine(page);
+      const pane = page.getByTestId("work-panel");
+      await expect(pane.getByRole("tab")).toHaveText(["Details", "Files", "Settings"]);
+      await expect(pane.getByRole("tab", { name: "Details" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-work-pane-dark-${size.name}.png`);
+    });
+
+    test("the rail's connection menu says nothing of OpenClaw", async ({ page }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
+      await onEngine(page);
+      // On a phone the rail is the list of bots, one step back from the task.
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      const connection = page.locator(".rail-footer .gateway-pill").last();
+      await expect(connection).not.toHaveAccessibleName(/gateway menu/);
+      await connection.click();
+      const menu = page.getByRole("menu");
+      await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
+      await expect(menu).not.toContainText("OpenClaw");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-connection-menu-dark-${size.name}.png`);
+    });
+  });
+}
