@@ -206,18 +206,47 @@ export function clearUnfinishedCreate(root: string, id: string): void {
   });
 }
 
+/** Renames a folder; a test can give one that behaves as another system's does. */
+export type Rename = (from: string, to: string) => void;
+
+/** What Windows answers when a folder is renamed onto a folder that is there. */
+const ONTO_FOLDER = new Set<unknown>(["EPERM", "EEXIST", "ENOTEMPTY"]);
+
+/**
+ * Renames the folder `from` onto `claim`, the empty folder that holds its name, and on failure
+ * removes the claim while it is still the empty one made. POSIX replaces the claim. Where a folder
+ * cannot be renamed onto another (Windows), the claim is removed and the rename made at once; a
+ * name taken in between fails as unavailable, and what took it stays.
+ */
+function renameOntoClaim(from: string, claim: string, rename: Rename): void {
+  try {
+    rename(from, claim);
+    return;
+  } catch (error) {
+    if (!ONTO_FOLDER.has(codeOf(error))) {
+      try {
+        rmdirSync(claim);
+      } catch {
+        // Not our empty claim any more.
+      }
+      throw error;
+    }
+  }
+  rmdirSync(claim);
+  try {
+    rename(from, claim);
+  } catch (error) {
+    if (ONTO_FOLDER.has(codeOf(error))) throw new BotError("unavailable", "the name was taken");
+    throw error;
+  }
+}
+
 /** Moves a bot to the folder `to`, which must be free, and gives it that id. */
-export function moveBot(root: string, from: string, to: string): Bot {
+export function moveBot(root: string, from: string, to: string, rename: Rename = renameSync): Bot {
   return guard(label(from), () => {
     const { folder, bot } = openBot(root, from);
     claimExact(root, to);
-    try {
-      // Replaces the empty folder the claim made.
-      renameSync(folder, join(root, to));
-    } catch (error) {
-      rmdirSync(join(root, to));
-      throw error;
-    }
+    renameOntoClaim(folder, join(root, to), rename);
     const moved = { ...bot, id: to };
     writeFile(walk(join(root, to), [], false) as Folder[], "bot.json", botJson(moved));
     flushFolder(root);
@@ -238,7 +267,7 @@ function removeStaleCreates(root: string): void {
 }
 
 /** Makes a bot, all at once: it is built under a temporary name and renamed into place. */
-export function createBot(root: string, input: NewBot): Bot {
+export function createBot(root: string, input: NewBot, rename: Rename = renameSync): Bot {
   return guard("creating a bot", () => {
     checkRoot(root);
     const name = checkName(input.name);
@@ -259,7 +288,7 @@ export function createBot(root: string, input: NewBot): Bot {
     removeStaleCreates(root);
     const temp = join(root, `${CREATING}${randomUUID()}`);
     mkdirSync(temp);
-    let id: string | undefined;
+    let claim: string | undefined;
     try {
       writeNewFile(temp, "AGENTS.md", "");
       writeNewFile(temp, "SOUL.md", job === "" ? "" : `${job}\n`);
@@ -268,19 +297,22 @@ export function createBot(root: string, input: NewBot): Bot {
         writeNewFile(temp, picture.picture as string, picture.bytes);
       }
       writeNewFile(temp, "CLAUDE.md", CLAUDE_MD);
-      id = input.id === undefined ? claimFolder(root, folderFor(name)) : claimExact(root, input.id);
+      const id =
+        input.id === undefined ? claimFolder(root, folderFor(name)) : claimExact(root, input.id);
+      claim = join(root, id);
       const bot: Bot = { id, ...fields };
       writeNewFile(temp, "bot.json", botJson(bot));
       flushFolder(temp);
-      // Replaces the empty folder the claim made.
-      renameSync(temp, join(root, id));
+      const into = claim;
+      claim = undefined; // The rename clears the claim when it fails.
+      renameOntoClaim(temp, into, rename);
       flushFolder(root);
       return bot;
     } catch (error) {
       rmSync(temp, { recursive: true, force: true });
-      if (id !== undefined) {
+      if (claim !== undefined) {
         try {
-          rmdirSync(join(root, id));
+          rmdirSync(claim);
         } catch {
           // Not our empty claim any more.
         }
