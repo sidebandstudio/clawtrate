@@ -65,7 +65,7 @@ vi.mock("../src/host/index.ts", () => {
         host.session = null;
       },
     },
-    deviceName: async () => "Ali's iPhone",
+    deviceName: async () => "Robin's iPhone",
     simulator: true,
     secrets: { redact: (text) => text, excerpt: (text) => text } as IosHost["secrets"],
     installedBefore: false,
@@ -124,7 +124,7 @@ function codes(overrides: Partial<EngineJoin> = {}, gateway?: SetupCodes) {
   const setup = engineCodes(
     {
       open,
-      deviceName: async () => "Ali's iPhone",
+      deviceName: async () => "Robin's iPhone",
       loopback: true,
       joined: async (host, device) => void joined.push({ host, ...device }),
       ...overrides,
@@ -184,11 +184,11 @@ describe("an engine's link", () => {
       loopback: true,
     });
     expect(
-      parseEngineLink(`clawtrate://pair?host=Devbox.example.ts.net:443#code=${code.toLowerCase()}`),
+      parseEngineLink(`clawtrate://pair?host=Studio.example.ts.net:443#code=${code.toLowerCase()}`),
     ).toEqual({
-      host: "devbox.example.ts.net:443",
+      host: "studio.example.ts.net:443",
       code,
-      url: "wss://devbox.example.ts.net:443/ws",
+      url: "wss://studio.example.ts.net:443/ws",
       loopback: false,
     });
     for (const bad of [
@@ -226,8 +226,8 @@ describe("an engine's link", () => {
   });
 
   it("gives the engine the device's own name on one line, or iPhone", () => {
-    expect(deviceNameFor("Ali's iPhone")).toBe("Ali's iPhone");
-    expect(deviceNameFor("Ali's\niPhone")).toBe("Ali's iPhone");
+    expect(deviceNameFor("Robin's iPhone")).toBe("Robin's iPhone");
+    expect(deviceNameFor("Robin's\niPhone")).toBe("Robin's iPhone");
     expect(deviceNameFor("x".repeat(70))).toBe("x".repeat(60));
     expect(deviceNameFor("")).toBe("iPhone");
     expect(deviceNameFor(" ​ ")).toBe("iPhone");
@@ -252,7 +252,7 @@ describe("joining an engine by its link", () => {
       expect(host.opened).toEqual([`ws://${at}/ws`]);
       const devices = await asOwner((owner) => owner.read("devices.list", {}));
       expect(devices).toEqual([
-        expect.objectContaining({ id: joined[0]!.id, name: "Ali's iPhone" }),
+        expect.objectContaining({ id: joined[0]!.id, name: "Robin's iPhone" }),
       ]);
 
       // The owner removes it: the phone says so once and dials no more.

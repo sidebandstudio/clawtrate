@@ -195,13 +195,13 @@ describe("joining an engine, on screen", () => {
   it("shows an ended session with Scan and Forget, and forgets after one confirm", async () => {
     const forget = vi.fn(async () => {});
     const onScan = vi.fn();
-    const renderer = await draw(createElement(SessionEnded, { computer: "devbox1", onScan }), {
+    const renderer = await draw(createElement(SessionEnded, { computer: "Garden Mac", onScan }), {
       engine: true,
-      engineSession: { computer: "devbox1", forget },
+      engineSession: { computer: "Garden Mac", forget },
     });
     expect(texts(renderer)).toEqual(
       expect.arrayContaining([
-        "This iPhone is no longer connected to devbox1.",
+        "This iPhone is no longer connected to Garden Mac.",
         "It was removed there, or went unused for 30 days. To use it again, scan a new setup code.",
       ]),
     );
@@ -216,7 +216,7 @@ describe("joining an engine, on screen", () => {
     await press(renderer, "forget-computer");
     expect(sheets.shown.map((sheet) => sheet.options)).toEqual([
       expect.objectContaining({
-        title: "Forget devbox1?",
+        title: "Forget Garden Mac?",
         message: "This iPhone will need a new setup code to connect again.",
         options: ["Forget", "Cancel"],
         destructiveButtonIndex: 0,
