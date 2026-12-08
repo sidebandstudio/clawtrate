@@ -1,0 +1,56 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Make your first bot":
+  - banner:
+    - heading "Make your first bot" [level=2]
+    - button "Close"
+  - text: Name
+  - textbox "Name":
+    - /placeholder: Juniper
+    - text: Juniper
+  - radiogroup "Account":
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - radio "Your ChatGPT plan, Through Codex on this Mac." [checked]: Your ChatGPT plan Through Codex on this Mac.
+      - listitem:
+        - radio "Your Claude Max plan, Through Claude Code on this Mac., Not on this Mac" [disabled]: Your Claude Max plan Through Claude Code on this Mac. Not on this Mac
+      - listitem:
+        - radio "Work, Through Codex on this Mac., Not signed in" [disabled]: Work Through Codex on this Mac. Not signed in
+  - group "Add starter bots too":
+    - heading "Add starter bots too" [level=3]
+    - list:
+      - listitem:
+        - checkbox "Scout Ask it to research a question and cite its sources"
+        - text: Scout Ask it to research a question and cite its sources
+      - listitem:
+        - checkbox "Sol Ask it for a morning brief and regular check-ins"
+        - text: Sol Ask it for a morning brief and regular check-ins
+      - listitem:
+        - checkbox "Patch Ask it to explain code and write or review changes"
+        - text: Patch Ask it to explain code and write or review changes
+      - listitem:
+        - checkbox "Keeper Ask it about its machine’s disks, logs and backups"
+        - text: Keeper Ask it about its machine’s disks, logs and backups
+  - contentinfo:
+    - button "Create bot"
+  - status
+- status

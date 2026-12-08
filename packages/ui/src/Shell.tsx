@@ -499,8 +499,10 @@ export function Shell({
       void send({ type: "refreshAccounts" }).catch(() => {});
   }, [firstBotSetup, firstTarget, firstHello, firstGateway, send]);
   const accountRead = state.accounts.readOn;
+  // On the engine, first setup opens only from the welcome's Get started.
   if (
     firstBotSetup &&
+    !state.connection.engine &&
     firstGateway !== null &&
     firstPromptedTarget !== firstTarget &&
     !shellDialogOpen &&
