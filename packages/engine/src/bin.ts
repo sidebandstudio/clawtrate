@@ -5,7 +5,6 @@
 // `clawtrate-engine serve`, `pair`, `status`, `sharing off` and `tunnel off`: the engine with no app
 // (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept running
 // (`service.ts`).
-import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -25,7 +24,7 @@ import {
   runStatus,
   runTunnelOff,
 } from "./serve.ts";
-import { runService, type ServiceRun } from "./service.ts";
+import { runBounded, runService } from "./service.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { PortTakenError, startEngine, type Engine } from "./start.ts";
@@ -188,29 +187,6 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
   process.exit(0);
 }
 
-/** Runs a service program for `service`, never through a shell: here alone, never in a test. */
-const runServiceProgram = (command: readonly string[]): Promise<ServiceRun> =>
-  new Promise((resolve) => {
-    const child = spawn(command[0]!, command.slice(1), {
-      stdio: ["ignore", "pipe", "pipe"],
-      shell: false,
-    });
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
-    child.once("error", () =>
-      resolve({ code: null, stdout: "", stderr: `${command[0]} could not be started.` }),
-    );
-    child.once("close", (code) =>
-      resolve({
-        code,
-        stdout: Buffer.concat(out).toString("utf8"),
-        stderr: Buffer.concat(err).toString("utf8"),
-      }),
-    );
-  });
-
 /** `service install`, `uninstall` or `status`, with this computer's own folders and programs. */
 async function serviceCommand(argv: readonly string[]): Promise<void> {
   const { platform, env } = process;
@@ -231,7 +207,8 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
         : join(config, "systemd", "user"),
     uid: process.getuid?.() ?? -1,
     user: userInfo().username,
-    starter: runServiceProgram,
+    // The system's own service programs: run here alone, never in a test.
+    starter: (command) => runBounded(command),
     ask: (home) => askControl(home, { request: "status" }, platform),
     stdout: process.stdout,
   }).catch(fail);

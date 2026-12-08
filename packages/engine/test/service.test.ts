@@ -20,6 +20,7 @@ import type { ControlAnswer } from "../src/control.ts";
 import { NoEngineError } from "../src/control.ts";
 import {
   rotateServiceLog,
+  runBounded,
   runService,
   SERVICE_LABEL,
   SERVICE_LOG,
@@ -622,6 +623,68 @@ describe("service status", () => {
     await runService(s.options(["status", "--home", s.home], { entry }));
     expect(s.printed().split("\n").at(-3)).toBe(
       `The service is installed to run ${shown([NODE, entry, "serve", "--home", s.home])}, but ${NODE} is no longer there; install again to repair it: clawtrate-engine service install --home ${s.home} Lingering is on, so it keeps running after a logout.`,
+    );
+  });
+});
+
+describe("a service program's run", () => {
+  const node = (script: string) => [process.execPath, "-e", script];
+
+  it("gives the code and both outputs of a program that finishes", async () => {
+    expect(
+      await runBounded(
+        node("process.stdout.write('out'); process.stderr.write('err'); process.exit(4)"),
+      ),
+    ).toEqual({ code: 4, stdout: "out", stderr: "err" });
+  });
+
+  it("ends a program that runs past its deadline", async () => {
+    const started = Date.now();
+    const run = await runBounded(node("setTimeout(() => {}, 60000)"), { deadline: 300 });
+    expect(run).toEqual({
+      code: null,
+      stdout: "",
+      stderr: `${process.execPath} did not finish within 1 seconds`,
+    });
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it("ends a program that prints past its limit", async () => {
+    const run = await runBounded(
+      node("process.stdout.write('x'.repeat(1000000)); setTimeout(() => {}, 60000)"),
+      { limit: 1000 },
+    );
+    expect(run).toEqual({
+      code: null,
+      stdout: "",
+      stderr: `${process.execPath} printed more than 1000 bytes`,
+    });
+  });
+
+  it("says a program that is not there could not be started", async () => {
+    const missing = join(tempDir("service-"), "nothing");
+    expect(await runBounded([missing])).toEqual({
+      code: null,
+      stdout: "",
+      stderr: `${missing} could not be started`,
+    });
+  });
+
+  it("prints one cleaned line of what a failed program said", async () => {
+    const s = stand("darwin");
+    const said = "\u001b[31mBootstrap failed:\t5: Input/output error\u001b[0m\r\nTry again later\n";
+    const failing = runService(
+      s.options(["install", "--home", s.home], {
+        starter: (command) =>
+          Promise.resolve(
+            command[1] === "bootstrap"
+              ? { code: 5, stdout: "", stderr: said }
+              : { code: 0, stdout: "", stderr: "" },
+          ),
+      }),
+    );
+    await expect(failing).rejects.toThrow(
+      `The service is in ${s.file}, but launchctl bootstrap gui/501 ${s.file} failed: [31mBootstrap failed: 5: Input/output error [0m.`,
     );
   });
 });

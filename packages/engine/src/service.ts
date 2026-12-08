@@ -2,6 +2,7 @@
 // own, started at login and started again when it stops. A launch agent on macOS, a systemd user
 // unit on Linux; nothing here needs or asks for administrator rights. Every program that starts,
 // stops or looks at a service is run through the starter given, and every folder is given.
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   closeSync,
@@ -50,6 +51,75 @@ export interface ServiceRun {
 
 /** Runs a command, its program first, never through a shell; tests give a stand-in. */
 export type ServiceStarter = (command: readonly string[]) => Promise<ServiceRun>;
+
+/** A service program that has not finished by then is ended. */
+export const SERVICE_COMMAND_MS = 30_000;
+/** A service program that prints more than this, both outputs together, is ended. */
+export const MAX_SERVICE_OUTPUT = 64 * 1024;
+
+/**
+ * Runs `command`, never through a shell, and gives how it ended. One that runs past `deadline` or
+ * prints past `limit` is ended through its own handle, and gives a null code and why.
+ */
+export function runBounded(
+  command: readonly string[],
+  { deadline = SERVICE_COMMAND_MS, limit = MAX_SERVICE_OUTPUT } = {},
+): Promise<ServiceRun> {
+  const program = command[0]!;
+  return new Promise((resolve) => {
+    const child = spawn(program, command.slice(1), {
+      stdio: ["ignore", "pipe", "pipe"],
+      shell: false,
+    });
+    const kept = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
+    let size = 0;
+    let ended: string | undefined;
+    const end = (why: string): void => {
+      ended ??= why;
+      child.kill("SIGKILL");
+    };
+    const timer = setTimeout(
+      () => end(`${program} did not finish within ${Math.ceil(deadline / 1000)} seconds`),
+      deadline,
+    );
+    for (const name of ["stdout", "stderr"] as const) {
+      child[name].on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > limit) end(`${program} printed more than ${limit} bytes`);
+        else kept[name].push(chunk);
+      });
+    }
+    child.once("error", () => {
+      clearTimeout(timer);
+      resolve({ code: null, stdout: "", stderr: `${program} could not be started` });
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      const text = (name: "stdout" | "stderr") => Buffer.concat(kept[name]).toString("utf8");
+      resolve(
+        ended === undefined
+          ? { code, stdout: text("stdout"), stderr: text("stderr") }
+          : { code: null, stdout: "", stderr: ended },
+      );
+    });
+  });
+}
+
+/** The longest line of a program's output that is ever printed. */
+const MAX_SAID = 300;
+
+/** The first line of a program's output with something in it, without control characters. */
+const oneLine = (text: string): string | undefined => {
+  for (const line of text.split("\n")) {
+    const clean = [...line]
+      .map((char) => (char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f ? " " : char))
+      .join("")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (clean !== "") return clean.length > MAX_SAID ? `${clean.slice(0, MAX_SAID)}…` : clean;
+  }
+  return undefined;
+};
 
 export interface ServiceOptions {
   /** The arguments after `service`. */
@@ -397,8 +467,8 @@ const leftAlone = (system: System, what: string): Error =>
   new Error(`${system.file} ${what}; it is left as it is.`);
 
 const failed = (command: readonly string[], run: ServiceRun): string => {
-  const said = `${run.stderr}\n${run.stdout}`.split("\n").find((line) => line.trim() !== "");
-  return `${command.join(" ")} failed${said === undefined ? "" : `: ${said.trim()}`}`;
+  const said = oneLine(`${run.stderr}\n${run.stdout}`);
+  return `${command.join(" ")} failed${said === undefined ? "" : `: ${said}`}`;
 };
 
 async function runAll(
