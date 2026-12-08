@@ -43,8 +43,8 @@ interface Stand {
   commands: string[][];
   printed: () => string;
   options: (argv: readonly string[], change?: Partial<ServiceOptions>) => ServiceOptions;
-  /** What the system says: whether the service runs and whether lingering is on. */
-  running: boolean;
+  /** What the system says: whether the service is loaded and runs, and whether lingering is on. */
+  state: "running" | "stopped" | "unloaded" | "unknown";
   lingering: boolean;
   /** What the engine on the home answers; undefined when none does. */
   answer: ControlAnswer | undefined;
@@ -62,7 +62,7 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
     file: join(unitFolder, platform === "darwin" ? `${SERVICE_LABEL}.plist` : SYSTEMD_UNIT),
     commands: [],
     printed: () => chunks.join(""),
-    running: false,
+    state: "unloaded",
     lingering: false,
     answer: undefined,
     stopFails: false,
@@ -80,9 +80,22 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
         s.commands.push([...command]);
         const run = (code: number, stdout = ""): Promise<ServiceRun> =>
           Promise.resolve({ code, stdout, stderr: code === 0 ? "" : "it failed\n" });
-        if (command[1] === "print") return s.running ? run(0, "\tstate = running\n") : run(113);
-        if (command[2] === "is-active")
-          return s.running ? run(0, "active\n") : run(3, "inactive\n");
+        if (command[1] === "print") {
+          if (s.state === "unloaded") return run(113, "");
+          if (s.state === "unknown") return run(1);
+          return run(0, `\tstate = ${s.state === "running" ? "running" : "not running"}\n`);
+        }
+        if (command[2] === "show") {
+          if (s.state === "unknown") return run(1);
+          return run(
+            0,
+            {
+              running: "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n",
+              stopped: "LoadState=loaded\nActiveState=failed\nUnitFileState=enabled\n",
+              unloaded: "LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n",
+            }[s.state],
+          );
+        }
         if (command[0] === "loginctl") return run(0, s.lingering ? "yes\n" : "no\n");
         if (s.stopFails && (command[1] === "bootout" || command[3] === "--now")) return run(1);
         return run(0);
@@ -168,6 +181,16 @@ const LINUX_START = [
   ["systemctl", "--user", "reset-failed", "clawtrate-engine.service"],
   ["systemctl", "--user", "restart", "clawtrate-engine.service"],
 ];
+const LINUX_STATE = [
+  "systemctl",
+  "--user",
+  "show",
+  SYSTEMD_UNIT,
+  "--property=LoadState",
+  "--property=ActiveState",
+  "--property=UnitFileState",
+];
+const MAC_STATE = ["launchctl", "print", `gui/501/${SERVICE_LABEL}`];
 const LINGER = ["loginctl", "show-user", "person", "--property=Linger", "--value"];
 
 /** A program as `status` prints it. */
@@ -243,7 +266,7 @@ describe("service install", () => {
     // The program reads back as it was given: nothing in it is taken as another key or word.
     await runService(mac.options(["status"]));
     expect(mac.printed()).toContain(
-      `The service runs ${shown([node, ENTRY, "serve", "--home", mac.home])};`,
+      `The service is installed to run ${shown([node, ENTRY, "serve", "--home", mac.home])}, but`,
     );
 
     // On Linux the program's path is systemd's first word: no variables there, so `$` is kept as is.
@@ -265,7 +288,7 @@ describe("service install", () => {
     );
     await runService(linux.options(["status"]));
     expect(linux.printed()).toContain(
-      `The service runs ${shown([linuxNode, ENTRY, "serve", "--home", linux.home])};`,
+      `The service is installed to run ${shown([linuxNode, ENTRY, "serve", "--home", linux.home])}, but`,
     );
   });
 
@@ -321,20 +344,76 @@ describe("service install", () => {
     expect(s.commands).toEqual([]);
   });
 
-  it("changes nothing and runs nothing when the same unit is installed", async () => {
+  it("changes nothing when the same unit is installed and running", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const s = stand(platform);
+      await runService(s.options(["install", "--home", s.home]));
+      const before = lstatSync(s.file);
+      s.commands.length = 0;
+      s.state = "running";
+      s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
+      await runService(s.options(["install", "--home", s.home]));
+      expect(s.commands).toEqual([platform === "darwin" ? MAC_STATE : LINUX_STATE]);
+      expect(lstatSync(s.file).ino).toBe(before.ino);
+      expect(lstatSync(s.file).mtimeMs).toBe(before.mtimeMs);
+      expect(s.printed().split("\n").at(-2)).toBe(
+        `The engine is already installed as a service, in ${s.file}, and the system says it is running.`,
+      );
+    }
+  });
+
+  it("starts the same unit again when the system has not loaded it or it is not running", async () => {
+    const cases = [
+      [
+        "darwin",
+        "unloaded",
+        [["launchctl", "bootstrap", "gui/501"]],
+        "was not loaded; it is loaded now.",
+      ],
+      [
+        "darwin",
+        "stopped",
+        [
+          ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
+          ["launchctl", "bootstrap", "gui/501"],
+        ],
+        "was loaded but not running; it is started again.",
+      ],
+      ["linux", "unloaded", LINUX_START, "was not loaded; it is loaded now."],
+      ["linux", "stopped", LINUX_START, "was loaded but not running; it is started again."],
+    ] as const;
+    for (const [platform, state, steps, said] of cases) {
+      const s = stand(platform);
+      // Written, but its load failed: the next install finds the same text.
+      mkdirSync(s.unitFolder, { recursive: true });
+      mkdirSync(s.home);
+      writeFileSync(s.file, platform === "darwin" ? plist(s.home) : unit(s.home));
+      const before = lstatSync(s.file);
+      s.state = state;
+      await runService(s.options(["install", "--home", s.home]));
+      const first = platform === "darwin" ? MAC_STATE : LINUX_STATE;
+      const bootstrap = (step: readonly string[]) =>
+        step[1] === "bootstrap" ? [...step, s.file] : [...step];
+      expect(s.commands).toEqual([
+        first,
+        ...steps.map(bootstrap),
+        ...(platform === "linux" ? [LINGER] : []),
+      ]);
+      expect(lstatSync(s.file).ino).toBe(before.ino);
+      expect(s.printed().split("\n")[0]).toBe(`The service in ${s.file} ${said}`);
+    }
+  });
+
+  it("does not start the same unit while an engine it does not run holds the home", async () => {
     const s = stand("linux");
-    await runService(s.options(["install", "--home", s.home]));
-    const before = lstatSync(s.file);
-    s.commands.length = 0;
-    s.running = true;
+    mkdirSync(s.unitFolder, { recursive: true });
+    writeFileSync(s.file, unit(s.home));
+    s.state = "stopped";
     s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
-    await runService(s.options(["install", "--home", s.home]));
-    expect(s.commands).toEqual([]);
-    expect(lstatSync(s.file).ino).toBe(before.ino);
-    expect(lstatSync(s.file).mtimeMs).toBe(before.mtimeMs);
-    expect(s.printed().split("\n").at(-2)).toBe(
-      `The engine is already installed as a service, in ${s.file}.`,
+    await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(
+      "An engine is already running",
     );
+    expect(s.commands).toEqual([LINUX_STATE]);
   });
 
   it("rewrites a different unit of ours and restarts the service", async () => {
@@ -342,7 +421,7 @@ describe("service install", () => {
     await runService(mac.options(["install", "--home", mac.home]));
     mac.commands.length = 0;
     // The service's own engine answers on its home: a moved program is rewritten all the same.
-    mac.running = true;
+    mac.state = "running";
     mac.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
     await runService(mac.options(["install", "--home", mac.home], { node: "/made/up/moved/node" }));
     expect(readFileSync(mac.file, "utf8")).toBe(plist(mac.home, "/made/up/moved/node"));
@@ -454,7 +533,7 @@ describe("service uninstall", () => {
   it("keeps the unit when the service could not be stopped", async () => {
     const s = stand("linux");
     await runService(s.options(["install", "--home", s.home]));
-    s.running = true;
+    s.state = "running";
     s.stopFails = true;
     await expect(runService(s.options(["uninstall"]))).rejects.toThrow(
       "The service could not be stopped",
@@ -466,11 +545,12 @@ describe("service uninstall", () => {
 describe("service status", () => {
   const status = { ok: true as const, port: 4790, engineId: "e-1", sharing: true, devices: 2 };
 
+  const states = ["running", "stopped", "unloaded", "unknown"] as const;
   for (const platform of ["darwin", "linux"] as const) {
     for (const installed of [false, true]) {
-      for (const running of [false, true]) {
+      for (const state of installed ? states : (["unloaded"] as const)) {
         for (const answering of [false, true]) {
-          it(`${platform}: installed ${installed}, running ${running}, answering ${answering}`, async () => {
+          it(`${platform}: installed ${installed}, ${state}, answering ${answering}`, async () => {
             const s = stand(platform);
             const node = join(s.root, "node");
             const entry = join(s.root, "entry.ts");
@@ -480,25 +560,29 @@ describe("service status", () => {
               await runService(s.options(["install", "--home", s.home], { node, entry }));
             }
             s.commands.length = 0;
-            s.running = running;
+            s.state = state;
             s.answer = answering ? status : undefined;
             await runService(s.options(["status"], { node, entry }));
             // With no --home, the unit's own home, else the default one.
             const home = installed ? s.home : join(PERSON, ".clawtrate-engine");
+            const program = shown([node, entry, "serve", "--home", home]);
+            const repair = "clawtrate-engine service install";
             const unitLine = !installed
               ? "The engine is not installed as a service."
-              : `The service runs ${shown([node, entry, "serve", "--home", home])}; the system says it is ${running ? "running" : "not running"}.${platform === "linux" ? " Lingering is off, so it stops at logout." : ""}`;
+              : {
+                  running: `The service runs ${program}; the system says it is running.`,
+                  stopped: `The service runs ${program}; the system has it loaded but says it is not running. To start it again: ${repair}`,
+                  unloaded: `The service is installed to run ${program}, but the system has not loaded it. To load it: ${repair}`,
+                  unknown: `The service is installed to run ${program}; the system did not say whether it is loaded or running.`,
+                }[state] +
+                (platform === "linux" ? " Lingering is off, so it stops at logout." : "");
             const engineLine = answering
               ? "The engine e-1 listens on 127.0.0.1:4790. Sharing is on, with 2 devices."
               : `No engine answers in ${home}.`;
             expect(s.printed().split("\n").slice(-3)).toEqual([unitLine, engineLine, ""]);
             // Only looked at: nothing is started, stopped or changed.
-            const looked = platform === "darwin" ? ["launchctl", "print"] : ["systemctl", "--user"];
-            for (const command of s.commands) {
-              if (command[0] !== "loginctl") expect(command.slice(0, 2)).toEqual(looked);
-              expect(command).not.toContain("bootout");
-              expect(command).not.toContain("restart");
-            }
+            const looked = platform === "darwin" ? [MAC_STATE] : [LINUX_STATE, LINGER];
+            expect(s.commands).toEqual(installed ? looked : []);
           });
         }
       }
@@ -513,7 +597,7 @@ describe("service status", () => {
     await runService(s.options(["install", "--home", s.home], { entry }));
     await runService(s.options(["status", "--home", s.home], { entry }));
     expect(s.printed().split("\n").at(-3)).toBe(
-      `The service runs ${shown([NODE, entry, "serve", "--home", s.home])}; the system says it is not running. ${NODE} is no longer there; install again to repair it: clawtrate-engine service install --home ${s.home} Lingering is on, so it keeps running after a logout.`,
+      `The service is installed to run ${shown([NODE, entry, "serve", "--home", s.home])}, but ${NODE} is no longer there; install again to repair it: clawtrate-engine service install --home ${s.home} Lingering is on, so it keeps running after a logout.`,
     );
   });
 });

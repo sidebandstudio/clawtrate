@@ -90,9 +90,16 @@ interface System {
   start: string[][];
   restart: string[][];
   stop: string[];
-  running: string[];
-  isRunning(run: ServiceRun): boolean;
+  /** Asks the system, read only, whether the service is loaded and running. */
+  state: string[];
+  stateOf(run: ServiceRun): ServiceState;
 }
+
+/** Loaded and running; loaded and not running; not loaded; or the system did not say. */
+type ServiceState = "running" | "stopped" | "unloaded" | "unknown";
+
+/** The exit status `launchctl print` gives for a service that is not loaded: "Could not find service". */
+const LAUNCHCTL_NOT_FOUND = 113;
 
 const hasControlCharacter = (value: string): boolean =>
   [...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
@@ -209,8 +216,15 @@ function macSystem(folder: string, uid: number): System {
     // Taking out a job that is not loaded fails, and is no failure here.
     restart: [["launchctl", "bootout", target], bootstrap],
     stop: ["launchctl", "bootout", target],
-    running: ["launchctl", "print", target],
-    isRunning: (run) => run.code === 0 && /^\s*state = running\s*$/m.test(run.stdout),
+    state: ["launchctl", "print", target],
+    stateOf: (run) =>
+      run.code === 0
+        ? /^\s*state = running\s*$/m.test(run.stdout)
+          ? "running"
+          : "stopped"
+        : run.code === LAUNCHCTL_NOT_FOUND
+          ? "unloaded"
+          : "unknown",
   };
 }
 
@@ -259,8 +273,27 @@ function linuxSystem(folder: string): System {
     start,
     restart: start,
     stop: user("disable", "--now", SYSTEMD_UNIT),
-    running: user("is-active", SYSTEMD_UNIT),
-    isRunning: (run) => run.code === 0 && run.stdout.trim() === "active",
+    state: user(
+      "show",
+      SYSTEMD_UNIT,
+      "--property=LoadState",
+      "--property=ActiveState",
+      "--property=UnitFileState",
+    ),
+    stateOf(run) {
+      const said = new Map(
+        run.stdout.split("\n").map((line) => {
+          const at = line.indexOf("=");
+          return [line.slice(0, at), line.slice(at + 1).trim()] as const;
+        }),
+      );
+      if (run.code !== 0 || !said.has("LoadState")) return "unknown";
+      // Not known to the user manager, or not set to start with it.
+      if (said.get("LoadState") !== "loaded" || said.get("UnitFileState") !== "enabled") {
+        return "unloaded";
+      }
+      return said.get("ActiveState") === "active" ? "running" : "stopped";
+    },
   };
 }
 
@@ -444,30 +477,58 @@ async function install(
   if (refused !== undefined) throw new Error(refused);
   const text = system.render({ program, personHome, path, log });
   if (found.kind === "other") throw leftAlone(system, found.what);
+  const ask = () => answering(options, home);
+  const stateNow = async () => system.stateOf(await starter(system.state));
+  const finish = (first: string): Promise<void> => finishInstall(options, home, homeFlag, first);
   if (found.kind === "ours" && found.text === text) {
-    options.stdout.write(`The engine is already installed as a service, in ${system.file}.\n`);
-    return;
+    // The same unit: started when the system has not loaded it or it is not running.
+    const state = await stateNow();
+    if (state === "running") {
+      options.stdout.write(
+        `The engine is already installed as a service, in ${system.file}, and the system says it is running.\n`,
+      );
+      return;
+    }
+    if ((await ask()) !== undefined) throw runningAlready(home);
+    await runAll(starter, state === "stopped" ? system.restart : system.start, system.file);
+    return finish(
+      state === "stopped"
+        ? `The service in ${system.file} was loaded but not running; it is started again.`
+        : state === "unloaded"
+          ? `The service in ${system.file} was not loaded; it is loaded now.`
+          : `The service in ${system.file} is started; the system had not said whether it was loaded.`,
+    );
   }
   // The answering engine is the service's own only when the service runs on this home.
-  if ((await answering(options, home)) !== undefined) {
+  if ((await ask()) !== undefined) {
     const servicesOwn =
-      found.kind === "ours" &&
-      found.program?.at(-1) === home &&
-      system.isRunning(await starter(system.running));
-    if (!servicesOwn) {
-      throw new Error(
-        `An engine is already running in ${home}; stop it first, as a running engine and the service can't both hold its home.`,
-      );
-    }
+      found.kind === "ours" && found.program?.at(-1) === home && (await stateNow()) === "running";
+    if (!servicesOwn) throw runningAlready(home);
   }
   prepareHome(home);
   writeUnit(system.file, text);
   await runAll(starter, found.kind === "ours" ? system.restart : system.start, system.file);
-  const lines = [
+  return finish(
     found.kind === "ours"
       ? `The service in ${system.file} is rewritten.`
       : `The service is in ${system.file}.`,
-    `The engine is starting in ${home}; its log is ${log}.`,
+  );
+}
+
+const runningAlready = (home: string): Error =>
+  new Error(
+    `An engine is already running in ${home}; stop it first, as a running engine and the service can't both hold its home.`,
+  );
+
+async function finishInstall(
+  options: ServiceOptions,
+  home: string,
+  homeFlag: string,
+  first: string,
+): Promise<void> {
+  const lines = [
+    first,
+    `The engine is starting in ${home}; its log is ${join(home, SERVICE_LOG)}.`,
     `To let a device in, run: clawtrate-engine pair${homeFlag}`,
   ];
   if (options.platform === "darwin") lines.push("It runs while you are logged in on this Mac.");
@@ -489,7 +550,7 @@ async function uninstall(
   const { starter } = options;
   const stopped = await starter(system.stop);
   // A stop that fails for a service that is not loaded is no failure; one still running is.
-  if (stopped.code !== 0 && system.isRunning(await starter(system.running))) {
+  if (stopped.code !== 0 && system.stateOf(await starter(system.state)) === "running") {
     throw new Error(
       `The service could not be stopped, and ${system.file} is left: ${failed(system.stop, stopped)}.`,
     );
@@ -515,11 +576,19 @@ async function status(
   } else if (found.program === undefined || found.program.length < 2) {
     unit = `The service in ${system.file} can't be read; install again to repair it: clawtrate-engine service install${homeFlag}`;
   } else {
-    const running = system.isRunning(await options.starter(system.running));
-    unit = `The service runs ${shown(found.program)}; the system says it is ${running ? "running" : "not running"}.`;
-    const missing = found.program.slice(0, 2).find((program) => !existsSync(program));
+    const program = shown(found.program);
+    const repair = `clawtrate-engine service install${homeFlag}`;
+    const missing = found.program.slice(0, 2).find((each) => !existsSync(each));
     if (missing !== undefined) {
-      unit += ` ${missing} is no longer there; install again to repair it: clawtrate-engine service install${homeFlag}`;
+      unit = `The service is installed to run ${program}, but ${missing} is no longer there; install again to repair it: ${repair}`;
+    } else {
+      const state = system.stateOf(await options.starter(system.state));
+      unit = {
+        running: `The service runs ${program}; the system says it is running.`,
+        stopped: `The service runs ${program}; the system has it loaded but says it is not running. To start it again: ${repair}`,
+        unloaded: `The service is installed to run ${program}, but the system has not loaded it. To load it: ${repair}`,
+        unknown: `The service is installed to run ${program}; the system did not say whether it is loaded or running.`,
+      }[state];
     }
   }
   if (found.kind === "ours" && options.platform === "linux") {
