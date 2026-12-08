@@ -1,7 +1,8 @@
 // The subscriptions' limits through the session, against a real engine in this process.
 import { GATEWAY_CHANGED_MESSAGE } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { OutcomeUnknownError } from "../src/index.ts";
+import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const shellRead = (me: Peer) => until(me.client, (state) => state.discovery.status === "ready");
 
@@ -9,7 +10,9 @@ describe("usage limits on the engine", () => {
   it("lists the two default subscriptions with no windows before any agent reports", async () => {
     const { address } = await engine([]);
     const me = await peer(address);
-    await shellRead(me);
+    await connected(me.client);
+    // Asked before the first shell comes: the answer waits for it.
+    expect(me.client.subscriptions()).toBeNull();
     const limits = await me.apply({ type: "readUsageLimits", stamp: stamp(me.client) });
     expect(limits).toEqual({
       status: "ok",
@@ -80,6 +83,16 @@ describe("usage limits on the engine", () => {
       out: null,
     });
     expect(limits.providers[1]).toMatchObject({ provider: "claude", windows: [], seenAt: null });
+  });
+
+  it("fails as unknown when the connection ends before the first shell", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await connected(me.client);
+    const read = me.apply({ type: "readUsageLimits", stamp: stamp(me.client) });
+    me.client.suspend();
+    await expect(read).rejects.toBeInstanceOf(OutcomeUnknownError);
+    expect(me.client.subscriptions()).toBeNull();
   });
 
   it("refuses a stamp from another connection", async () => {

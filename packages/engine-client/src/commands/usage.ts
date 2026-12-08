@@ -7,15 +7,10 @@ import {
   type ProviderLimit,
   type ProviderLimits,
 } from "@clawtrate/core";
-import type { BotAgent, ShellSubscription } from "@clawtrate/engine/wire";
+import type { ShellSubscription } from "@clawtrate/engine/wire";
+import { AGENT_NAMES } from "../fold/accounts.ts";
 import type { Handlers } from "../session.ts";
-import { heldTo } from "./bots.ts";
-
-/** Before the engine's first shell there is nothing to say of its subscriptions. */
-export const NO_SUBSCRIPTIONS_YET = "The engine hasn't sent its subscriptions yet.";
-
-/** A default subscription is called by its agent's name. */
-const AGENT_NAMES: Readonly<Record<BotAgent, string>> = { codex: "Codex", claude: "Claude Code" };
+import { heldTo, untilShell } from "./bots.ts";
 
 /** A window, with how long it is: what the engine has beyond what the screens read. */
 export type SubscriptionWindow = LimitWindow & { windowMinutes: number | null };
@@ -69,9 +64,9 @@ function limitOf(subscription: ShellSubscription): SubscriptionLimit {
 export const USAGE_COMMANDS = {
   async readUsageLimits(command, { client }): Promise<ProviderLimits> {
     heldTo(client, command.stamp);
-    const subscriptions = client.subscriptions();
-    if (subscriptions === null) throw new Error(NO_SUBSCRIPTIONS_YET);
-    const providers = subscriptions.slice(0, MAX_LIMIT_PROVIDERS).map(limitOf);
+    // Before the engine's first shell there is nothing to say of its subscriptions: wait for it.
+    await untilShell(client, () => client.subscriptions() !== null);
+    const providers = client.subscriptions()!.slice(0, MAX_LIMIT_PROVIDERS).map(limitOf);
     // The figures are as of the oldest time any of them was seen.
     const seen = providers.flatMap((each) => (each.seenAt === null ? [] : [each.seenAt]));
     return {
