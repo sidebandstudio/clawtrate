@@ -19,8 +19,10 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type { ProgramLaunch } from "@clawtrate/agents";
 import type { AgentSetUp } from "../src/agents/setup.ts";
 import {
+  answerControl,
   askControl,
   checkControlPath,
+  CONTROL_WAIT_MS,
   CONTROL_DRAIN_MS,
   controlFailure,
   finishConnection,
@@ -42,7 +44,13 @@ import {
 } from "../src/serve.ts";
 import { exitCodeOf, PORT_TAKEN_EXIT } from "../src/bin.ts";
 import { PortTakenError, startEngine } from "../src/start.ts";
-import type { TunnelRun, TunnelStarter } from "../src/tunnel/tunnel.ts";
+import {
+  TUNNEL_COMMAND_MS,
+  TUNNEL_REQUEST_MS,
+  type TunnelRun,
+  type TunnelStarter,
+} from "../src/tunnel/tunnel.ts";
+import type { ServerOwner } from "../src/server.ts";
 import { connect, manualClock, SECRET } from "./socket.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 
@@ -646,8 +654,8 @@ describe("the control socket", () => {
     );
     clock.advance(CONTROL_DEADLINE_MS);
 
-    // The other places, taken by clients that close while their answers are made: each place
-    // comes back, and nothing is written to them.
+    // The other places, taken by clients that close while their answers are made: each place is
+    // held until its work has ended, and nothing reaches them.
     const closing = Array.from({ length: MAX_CONTROL_CONNECTIONS - 1 }, () => {
       const socket = connectSocket(path, () => socket.write('{"request":"code"}\n'));
       let got = "";
@@ -657,13 +665,94 @@ describe("the control socket", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     for (const { socket } of closing) socket.destroy();
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
-      ok: true,
+    expect(await askControl(home, { request: "status" }, process.platform)).toEqual({
+      ok: false,
+      reason: "busy",
     });
 
     look.open();
     expect(await waiting).toMatchObject({ ok: true, host: HOST, code: expect.any(String) });
     for (const { got } of closing) expect(got()).toBe("");
+    await vi.waitFor(async () =>
+      expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+        ok: true,
+      }),
+    );
+  });
+
+  it("holds a place until its work ends, so requests whose clients left do not pile up", async () => {
+    const { home } = homes();
+    const look = gate();
+    const stand = tunnelStand({ hold: look.opened });
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: agents(),
+      env: {},
+      tunnel: stand.starter,
+      control: { platform: process.platform },
+    });
+    onTestFinished(() => engine.close());
+    const path = join(home, CONTROL_SOCKET);
+    // One after another, each sends its request and leaves.
+    for (let each = 0; each < 30; each++) {
+      const socket = connectSocket(path, () => socket.write('{"request":"tunnel-on"}\n'));
+      socket.on("error", () => {});
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      socket.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    look.open();
+    await vi.waitFor(async () =>
+      expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+        ok: true,
+      }),
+    );
+    // A turn on is a look, then for the first an add and a look after it: four turns at most.
+    const looks = stand.calls.filter((call) => call.join(" ") === "version");
+    expect(looks.length).toBeLessThanOrEqual(MAX_CONTROL_CONNECTIONS + 1);
+    const adds = stand.calls.filter((call) => call[1] === "--bg");
+    expect(adds).toHaveLength(1);
+  });
+
+  it("answers a client that ends its writing side after its line, a waiting request too", async () => {
+    const { home } = homes();
+    const look = gate();
+    const stand = tunnelStand({ hold: look.opened });
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: agents(),
+      env: {},
+      tunnel: stand.starter,
+      control: { platform: process.platform },
+    });
+    onTestFinished(() => engine.close());
+    stand.byHand(443, `http://127.0.0.1:${engine.port}`);
+    const path = join(home, CONTROL_SOCKET);
+    /** As a pipe into a socket tool sends: the text, then the end of what it writes. */
+    const piped = (text: string) =>
+      new Promise<string>((resolve, reject) => {
+        const socket = connectSocket({ path, allowHalfOpen: true }, () => socket.end(text));
+        onTestFinished(() => void socket.destroy());
+        let got = "";
+        socket.on("data", (data) => (got += String(data)));
+        socket.once("end", () => resolve(got));
+        socket.once("error", reject);
+      });
+    const code = piped('{"request":"code"}\n');
+    await vi.waitFor(() =>
+      expect(stand.calls.map((call) => call.join(" "))).toContain("serve status --json"),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    look.open();
+    expect(JSON.parse(await code)).toMatchObject({
+      ok: true,
+      host: HOST,
+      code: expect.any(String),
+    });
+    // With no line's end, the end of what it writes ends the line.
+    expect(JSON.parse(await piped('{"request":"status"}'))).toMatchObject({ ok: true });
   });
 
   it("closes while a code waits on the tunnel, answering nothing more", async () => {
@@ -776,6 +865,124 @@ describe("the tunnel through the control socket", () => {
   });
 });
 
+describe("how long a request waits", () => {
+  /** An owner whose tunnel's host comes when `host` settles; `made` counts the codes made. */
+  function ownerStand(host: Promise<string | undefined>) {
+    const made: unknown[] = [];
+    const owner: ServerOwner = {
+      call: async (_kind, payload) => {
+        made.push(payload);
+        return { value: { code: "CODE", expiresAt: 0, host: (payload as { host: string }).host } };
+      },
+      sharing: () => ({ on: false, devices: 0 }),
+      tunnel: () => undefined,
+      tunnelHost: () => host,
+    };
+    return { engine: { port: 1, engineId: "engine", owner }, made };
+  }
+
+  it("makes no code once the host has taken too long, or once its caller has gone", async () => {
+    const clock = manualClock();
+    const never = ownerStand(new Promise(() => {}));
+    const slow = answerControl(
+      never.engine,
+      '{"request":"code"}',
+      new AbortController().signal,
+      clock,
+    );
+    clock.advance(TUNNEL_REQUEST_MS);
+    expect(await slow).toEqual({ ok: false, reason: "slow" });
+    expect(never.made).toEqual([]);
+
+    const host = gate();
+    const late = ownerStand(host.opened.then(() => HOST));
+    const caller = new AbortController();
+    const left = answerControl(late.engine, '{"request":"code"}', caller.signal, clock);
+    caller.abort();
+    host.open();
+    expect(await left).toEqual({ ok: false, reason: "gone" });
+    expect(late.made).toEqual([]);
+  });
+
+  it("is longer for the client than for the engine, for each kind", async () => {
+    expect(CONTROL_WAIT_MS["tunnel-on"]).toBeGreaterThan(TUNNEL_REQUEST_MS);
+    expect(CONTROL_WAIT_MS["tunnel-off"]).toBeGreaterThan(TUNNEL_REQUEST_MS);
+    expect(CONTROL_WAIT_MS.code).toBeGreaterThan(TUNNEL_REQUEST_MS);
+    // A stand-in engine that reads the request and never answers.
+    const home = tempDir("wait-");
+    const server = createServer((socket) => socket.on("data", () => heard.open()));
+    await new Promise<void>((resolve) => server.listen(join(home, CONTROL_SOCKET), resolve));
+    onTestFinished(() => void server.close());
+    let heard = gate();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const asked = (request: "status" | "tunnel-on") => {
+      heard = gate();
+      const answer = askControl(home, { request }, process.platform).then(
+        () => "answered",
+        (error: Error) => error.message,
+      );
+      return { answer, heard: heard.opened };
+    };
+    const on = asked("tunnel-on");
+    await on.heard;
+    vi.advanceTimersByTime(TUNNEL_REQUEST_MS);
+    const still = await Promise.race([on.answer, Promise.resolve("waiting")]);
+    expect(still).toBe("waiting");
+    vi.advanceTimersByTime(CONTROL_WAIT_MS["tunnel-on"] - TUNNEL_REQUEST_MS);
+    expect(await on.answer).toBe("No answer came.");
+    const status = asked("status");
+    await status.heard;
+    vi.advanceTimersByTime(CONTROL_WAIT_MS.status);
+    expect(await status.answer).toBe("No answer came.");
+  });
+
+  it("tells pair --tailscale the engine's own answer when Tailscale is slow; the next pair finds the entry", async () => {
+    const { personHome, home } = homes();
+    const clock = manualClock();
+    const stand = tunnelStand();
+    let each = TUNNEL_COMMAND_MS - 1000;
+    let begun = 0;
+    const starter: TunnelStarter = {
+      platform: "darwin",
+      run: (args, signal) => {
+        begun += 1;
+        if (each === 0) return stand.starter.run(args, signal);
+        return new Promise((resolve) =>
+          clock.after(each, () => resolve(stand.starter.run(args, signal))),
+        );
+      },
+    };
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: agents(),
+      env: {},
+      clock,
+      tunnel: starter,
+      control: { platform: process.platform },
+    });
+    onTestFinished(() => engine.close());
+    const pairing = pairIn(personHome, ["--home", home, "--tailscale"]).then(
+      (text) => text,
+      (error: Error) => error.message,
+    );
+    // Once the turn on has begun: the request's line is in, and only the tunnel's clock runs.
+    await vi.waitFor(() => expect(begun).toBe(1));
+    for (let at = 0; at < TUNNEL_REQUEST_MS; at += each) {
+      clock.advance(each);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(await pairing).toMatch(
+      /^The entry the engine added does not show yet; try again in a moment\. /,
+    );
+    each = 0;
+    expect(await pairIn(personHome, ["--home", home, "--tailscale"])).toContain(
+      `Address: ${HOST}\n`,
+    );
+  });
+});
+
 describe("pair --tailscale and tunnel off", () => {
   const tunnelOff = async (personHome: string, home: string) => {
     const out = output();
@@ -796,7 +1003,12 @@ describe("pair --tailscale and tunnel off", () => {
       ["--home", home, "--port", String(await freePort())],
       stand.starter,
     );
+    const started = serving.out.text;
     const text = await pairIn(personHome, ["--home", home, "--tailscale"]);
+    // Whoever asked for it, serve's own output says the entry is there.
+    expect(serving.out.text).toBe(
+      `${started}Tailscale now serves this engine, on HTTPS port 443.\n`,
+    );
     expect(text).toContain(`Address: ${HOST}\n`);
     expect(text).toContain(`Link: ${pairLink(HOST, codeOf(text))}\n`);
     const peer = await connect(serving.engine.port, { host: HOST });
@@ -808,6 +1020,9 @@ describe("pair --tailscale and tunnel off", () => {
     expect(await peer.next()).toMatchObject({ t: "welcome" });
 
     expect(await tunnelOff(personHome, home)).toBe("The engine's entry on Tailscale is removed.\n");
+    expect(serving.out.text.slice(started.length)).toBe(
+      "Tailscale now serves this engine, on HTTPS port 443.\nTailscale no longer serves this engine on HTTPS port 443.\n",
+    );
     expect(await tunnelOff(personHome, home)).toBe("No entry on Tailscale serves this engine.\n");
   });
 
