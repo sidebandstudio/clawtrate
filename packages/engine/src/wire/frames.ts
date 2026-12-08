@@ -389,6 +389,12 @@ export type ServerFrame =
       scopes: Scope[];
       /** Only in the answer to a `pair` hello: the session's token, which the engine keeps only hashed. */
       device?: { id: string; token: string };
+      /**
+       * The computer the engine runs on: its name, its operating system with the version, and its
+       * processor architecture. For an app to say which computer it is connected to; absent when
+       * the engine was not told.
+       */
+      computer?: { host: string; os: string; arch: string };
     }
   | { t: "refused"; reason: RefusedReason }
   | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
