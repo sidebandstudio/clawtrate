@@ -15,6 +15,7 @@ import {
   type EngineSocket,
 } from "../../../packages/engine-client/src/index.ts";
 import { startEngine } from "../../../packages/engine/src/index.ts";
+import { pairLink } from "../../../packages/engine/src/serve.ts";
 
 /** What a bot says to the first message of a chat. */
 export const ENGINE_REPLY = "The beds are watered.";
@@ -128,7 +129,7 @@ export function engineLink(url: string, credential: string): Promise<string> {
   const host = new URL(url).host;
   return asOwner(url, credential, async (client) => {
     const { code } = (await client.call("device.code.create", { host })) as { code: string };
-    return `clawtrate://pair?host=${host}#code=${code}`;
+    return pairLink(host, code);
   });
 }
 

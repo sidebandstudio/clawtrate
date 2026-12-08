@@ -11084,7 +11084,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: joins by a setup code: a pasted link joins with no owner secret, stays joined after a relaunch, shows the ended session once removed there, refuses the used code, and Forget this computer leaves it",
+    "on the engine: joins by a setup code: a pasted link joins with no owner secret, stays joined after a relaunch, names its computer in Settings, shows the ended session once removed there and never dials with the old token again, refuses the used code, and Forget this computer leaves it",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -11126,7 +11126,7 @@ describe("the iOS app", () => {
               see(lit(SETUP_CODE_WORDS.connectTo(host))),
               // At the largest text size the lines are under the fold.
               scrollTo(
-                { id: "setup-code-address", text: lit(SETUP_CODE_WORDS.address(host)) },
+                { id: "setup-code-address", text: lit(SETUP_CODE_WORDS.addressHere(host)) },
                 "DOWN",
               ),
               notSee({ id: "setup-code-expiry" }),
@@ -11144,22 +11144,32 @@ describe("the iOS app", () => {
             waitFor({ id: "home" }, 120_000),
             waitFor({ id: `bot-${ada}` }, 60_000),
           ]);
-          if (tag === "default") {
-            await steps("engine-join-settings", [
-              ...openSettings,
-              see({ text: SETTINGS_WORDS.computer }),
-              see({ id: "gateway-details-open", text: `.*${lit(computer)}.*` }),
-              see({ id: "disconnect" }),
-              see({ id: "forget-computer", text: lit(ENGINE_CODE_WORDS.forget) }),
-              notSee({ id: "forget" }),
-            ]);
-            await shoot("engine-settings-computer", "dark");
-            await steps("engine-join-settings-page", [
-              tap({ id: "gateway-details-open" }),
-              waitFor({ id: "gateway-details" }, 20_000),
-            ]);
-            await shoot("engine-settings-computer-page", "dark");
-          }
+          await steps(`engine-join-settings-${tag}`, [
+            ...openSettings,
+            see({ text: SETTINGS_WORDS.computer }),
+            see({ id: "gateway-details-open", text: `.*${lit(computer)}.*` }),
+            scrollTo({ id: "forget-computer", text: lit(ENGINE_CODE_WORDS.forget) }, "DOWN"),
+            see({ id: "disconnect" }),
+            notSee({ id: "forget" }),
+          ]);
+          if (tag === "default") await shoot("engine-settings-computer", "dark");
+          // The page behind the row, in the computer's own words.
+          await steps(`engine-join-settings-page-${tag}`, [
+            scrollTo({ id: "gateway-details-open" }, "UP"),
+            tap({ id: "gateway-details-open" }),
+            waitFor({ id: "gateway-details" }, 20_000),
+            see({ id: "gateway-details-heading", text: lit(SETTINGS_WORDS.computer) }),
+            see({ id: "gateways-open", text: `.*${lit(SETTINGS_WORDS.computers)}.*` }),
+          ]);
+          await shoot(`engine-settings-computer-page-${tag}`, "dark");
+          await steps(`engine-join-settings-facts-${tag}`, [
+            scrollTo({ id: "gateway-address", text: lit(host) }, "DOWN"),
+            scrollTo({ id: "gateway-version-label", text: lit(SETTINGS_WORDS.version) }, "DOWN"),
+            scrollTo({ id: "gateway-device", text: "iPhone 17" }, "DOWN"),
+            scrollTo({ id: "engine-access", text: "Everything" }, "DOWN"),
+            scrollTo({ id: "forget-computer", text: lit(ENGINE_CODE_WORDS.forget) }, "DOWN"),
+            notSee({ id: "granted-scopes" }),
+          ]);
           // Removed on the computer: the phone says so and dials no more.
           expect(await revokeDevices(engine.url, engine.credential)).toBe(1);
           await steps(`engine-join-ended-${tag}`, [
@@ -11218,13 +11228,24 @@ describe("the iOS app", () => {
             see(lit(ENGINE_CODE_WORDS.forgetTitle(computer))),
           ]);
           await shoot(`engine-join-forget-${tag}`, "dark");
-          await steps(`engine-join-forgotten-${tag}`, [
-            tap(lit(ENGINE_CODE_WORDS.forgetChoice)),
-            waitFor({ id: "welcome" }, 30_000),
-          ]);
+          if (tag === "default") {
+            await steps("engine-join-forgotten", [
+              tap(lit(ENGINE_CODE_WORDS.forgetChoice)),
+              waitFor({ id: "welcome" }, 30_000),
+            ]);
+          } else {
+            // Not forgotten here: the session went when the engine ended it. A relaunch that
+            // dialled with the old token would be refused and show the ended session again.
+            await steps("engine-join-ended-relaunch", [
+              tap("Cancel"),
+              see({ id: "forget-computer" }),
+            ]);
+          }
           launch({ engine: "joined" });
-          await steps(`engine-join-forgotten-relaunch-${tag}`, [
+          await steps(`engine-join-relaunch-after-${tag}`, [
             waitFor({ id: "welcome" }, 120_000),
+            notSee({ id: "engine-session-ended" }),
+            notSee({ id: "home" }),
           ]);
         }
       } finally {
