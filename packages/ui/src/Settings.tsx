@@ -183,6 +183,13 @@ export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
   ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
 ];
 
+/**
+ * A section's name as Settings shows it: on the engine, the section that stands in the Gateway's
+ * place is the computer the bots run on, named Computer.
+ */
+export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string) =>
+  engine && id === "gateway" ? "Computer" : name;
+
 /** A page one level down: the section whose row opens it, and its heading. */
 export type SettingsPage =
   | "models"
@@ -1111,8 +1118,7 @@ export function Settings({
   // Computer is the gateway's machines and devices: on the engine, the computer is the section
   // that stands in the Gateway's place, named Computer.
   const section = engine && chosenSection === "computer" ? "gateway" : chosenSection;
-  const sectionName = (id: Section, name: string) =>
-    engine && id === "gateway" ? "Computer" : name;
+  const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
   const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
