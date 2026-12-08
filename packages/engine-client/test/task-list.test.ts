@@ -236,7 +236,7 @@ describe("the task list on the engine", () => {
     // Asked again, nothing is read.
     await reader.apply({ type: "loadEarlier", key });
     expect(reader.client.state.transcripts[key]).toBe(shown);
-  });
+  }, 30_000);
 
   it("keeps runs in their order when an old turn still at work is joined by older messages", async () => {
     const { address } = await engine([

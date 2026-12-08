@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createTask, taskIdOf, testRecord } from "../../engine/test/helpers.ts";
 import { applyEvents, fromSnapshot } from "../src/fold/record.ts";
+import { transcriptOf } from "../src/fold/transcript.ts";
 
 describe("a followed task an import writes into", () => {
   it("folds the imported messages, turns and work items as a fresh snapshot has them", () => {
@@ -55,5 +56,21 @@ describe("a followed task an import writes into", () => {
     expect(folded.turns).toEqual(fresh.turns);
     expect(folded.items).toEqual(fresh.items);
     expect(folded.sequence).toBe(fresh.sequence);
+
+    // The fresh-start line is drawn from its fields, which a transcript item has no place for:
+    // the transcript leaves it out rather than show its fallback text.
+    const line = folded.messages.find((each) => each.line !== null);
+    expect(line?.line).toEqual({
+      kind: "fresh-start",
+      product: "openclaw",
+      at: expect.any(Number),
+    });
+    const items = transcriptOf(taskId, folded, null).items;
+    expect(items.map((item) => item.id)).not.toContain(line?.id);
+    expect(items.map((item) => item.blocks[0])).toContainEqual({
+      kind: "text",
+      text: "Standup at ten.",
+      messageId: expect.any(String),
+    });
   });
 });
