@@ -1,6 +1,8 @@
-// Each agent's own installer, as its maker publishes it: the one line an install runs on each
-// system, and the folder that line puts the program in. Only this table names them; the engine
-// runs a line and shows it, and adds the folders to the agents' PATH. No folder is ever read here.
+// Each agent's own installer, as its maker publishes it: the one line a person would run by hand
+// on each system, shown as text, and the folder that line puts the program in, added to the
+// agents' PATH. The engine never runs these lines: on macOS it does the same steps itself, with
+// the limits in `install.ts` (the fetch's hosts, size and deadline, a fixed environment and a
+// lock every copy shares). No folder is ever read here.
 import { posix, win32 } from "node:path";
 import type { BotAgent } from "../wire/frames.ts";
 
@@ -35,19 +37,6 @@ export function installLine(agent: BotAgent, platform: NodeJS.Platform): string 
 /** The command a person runs to sign in to `agent`'s program on its own computer, as text. */
 export const signInCommand = (agent: BotAgent): string =>
   agent === "claude" ? "claude auth login" : "codex login";
-
-/** The program and arguments that run `line`: no profile and no questions on Windows. */
-export function installCall(
-  line: string,
-  platform: NodeJS.Platform,
-): { command: string; args: string[] } {
-  return platform === "win32"
-    ? {
-        command: "powershell.exe",
-        args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", line],
-      }
-    : { command: "/bin/sh", args: ["-c", line] };
-}
 
 /** A variable's value, read the way the system reads its names; blank is none. */
 function variable(
