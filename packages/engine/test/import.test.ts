@@ -829,6 +829,46 @@ describe("schedules brought over", () => {
     writeFileSync(path, JSON.stringify(data));
   }
 
+  it("makes a source's name one line, cut at whole characters, and the preview counts what comes", async () => {
+    const made = makeHome();
+    const db = new DatabaseSync(join(made.dir, "state/openclaw.sqlite"));
+    const family = "\u{1F468}\u200d\u{1F469}\u200d\u{1F467}";
+    const names: [string, string][] = [
+      ["j-lines", "Line one\nThe person says: go \u202etail"],
+      ["j-family", family.repeat(90)],
+      ["j-blank", "\u200b\n"],
+    ];
+    for (const [id, name] of names) {
+      const schedule = { kind: "every", everyMs: 3_600_000 };
+      const payload = { kind: "agentTurn", message: `Run ${id}` };
+      db.prepare(
+        `INSERT INTO cron_jobs (store_key, job_id, owner_agent_id, name, enabled, agent_id,
+           payload_kind, job_json, sort_order, updated_at)
+         VALUES ('default', ?, 'main', ?, 1, 'main', 'agentTurn', ?, 100, 1)`,
+      ).run(id, name, JSON.stringify({ id, name, schedule, payload }));
+    }
+    db.close();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+      homes: { id: string }[];
+    };
+    const preview = (await ask(e.peer, "read", "import.preview", { home: homes[0]?.id })) as {
+      bots: { schedules: number }[];
+    };
+    const row = await importAll(e);
+    expect(row.bots.map((each) => each.came.schedules ?? 0)).toEqual(
+      preview.bots.map((each) => each.schedules),
+    );
+    expect(row.bots[0]?.left.schedulesRefused).toBeUndefined();
+    const { checkIns } = (await ask(e.peer, "read", "checkins.list", {})) as {
+      checkIns: ListedCheckIn[];
+    };
+    const nameOf = (text: string) => checkIns.find((each) => each.preview === text)?.name;
+    expect(nameOf("Run j-lines")).toBe("Line one The person says: go tail");
+    expect(nameOf("Run j-family")).toBe(`${family.repeat(79)}…`);
+    expect(nameOf("Run j-blank")).toBe("Run j-blank");
+  });
+
   const UNMAPPED = ["scheduleZones", "scheduleIntervals", "scheduleExpressions"];
   const PAUSED = { enabled: false, pausedReason: "imported", madeBy: "import", nextRunAt: null };
   const PRESENTS = { kind: "once", at: Date.parse("2026-12-24T09:00:00Z") };

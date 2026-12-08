@@ -36,7 +36,11 @@ export const scheduleCheckIn = defineTool({
       .string()
       .optional()
       .describe("With cron: the IANA time zone it keeps, such as Europe/Berlin."),
-    name: z.string().max(80).optional().describe("A short name; made from the text when left out."),
+    name: z
+      .string()
+      .max(1000)
+      .optional()
+      .describe("A short name of one line; made from the text when left out."),
     new_task_each_time: z.boolean().optional().describe("Whether each run starts a new task."),
   },
   run(input, context) {

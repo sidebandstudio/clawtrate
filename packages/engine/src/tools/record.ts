@@ -1,7 +1,7 @@
 // What only the engine's tools commit and read. None of these kinds is in the scope table, so no
 // client can send one; the tool endpoint commits them for the bot its token stands for.
 import type { DatabaseSync } from "node:sqlite";
-import { CHECKIN_DECIDERS, clockTime, lineZone } from "../checkins/commands.ts";
+import { CHECKIN_DECIDERS, clockTime, lineZone, nameFrom } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import type { CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
@@ -215,7 +215,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       };
     }
     const body = words(text) ?? "";
-    const name = words(command.payload.name) ?? titleFrom(body);
+    // A name given is checked as every check-in's is; without one, it is made from the text.
+    const named = command.payload.name;
+    const name = typeof named === "string" ? named : nameFrom(titleFrom(body)) || "Check-in";
     const create = CHECKIN_DECIDERS["checkin.create"] as Decider;
     const payload = { botId: bot.id, name, text: body, schedule, target, madeBy: "bot" };
     const created = create(state, { ...command, payload }, newId);
@@ -231,7 +233,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const events: NewEvent[] = [{ kind: "checkin.created", payload: { checkIn } }];
     const first = clockTime(Number(checkIn.nextRunAt), lineZone(schedule));
     const line =
-      `${bot.name} scheduled the check-in "${name}", ${howOften(schedule)}` +
+      `${bot.name} scheduled the check-in "${checkIn.name}", ${howOften(schedule)}` +
       `${checkIn.target === "new-task" ? ", each run in a new task" : ""}: ` +
       `"${cutAtWord(oneLine(body), LINE_TEXT_CHARS)}" Its first run is ${first}.`;
     const ordinal = (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1;

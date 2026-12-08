@@ -1,3 +1,5 @@
+import { NOT_ONE_LINE } from "../bots/bot.ts";
+import { cutAtWord, graphemes } from "../tasks/commands.ts";
 import { sendToTask } from "../turns/commands.ts";
 import type {
   Command,
@@ -11,8 +13,25 @@ import type {
 import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, slotToFire, type Schedule } from "./schedule.ts";
 import type { CheckIn, CheckInRun, CheckInTarget, RunStatus } from "./state.ts";
 
-/** A check-in's name is at most this many characters. */
+/** A check-in's name is at most this many characters, as a person sees them. */
 export const CHECKIN_NAME_MAX_CHARS = 80;
+const NAME_REFUSED =
+  `A check-in's name is one line of at most ${CHECKIN_NAME_MAX_CHARS} characters, ` +
+  "with no control or hidden characters.";
+
+/** `value` as a check-in's name, or undefined when it is not one. Every maker's is held to this. */
+export function checkInName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const name = value.trim();
+  const fits = name !== "" && graphemes(name).length <= CHECKIN_NAME_MAX_CHARS;
+  return fits && !NOT_ONE_LINE.test(name) ? name : undefined;
+}
+
+/** A check-in's name made from any text: one line, what breaks or hides taken out, cut to fit. */
+export function nameFrom(text: string): string {
+  const line = text.replace(/\s+/gu, " ").replace(new RegExp(NOT_ONE_LINE.source, "gu"), "").trim();
+  return line === "" ? "" : cutAtWord(line, CHECKIN_NAME_MAX_CHARS);
+}
 /** A check-in's text is at most this many bytes. */
 export const CHECKIN_TEXT_MAX_BYTES = 64 * 1024;
 
@@ -158,18 +177,18 @@ function fieldsOf(
   partial: boolean,
 ): { name?: string; text?: string; schedule?: Schedule; target?: CheckInTarget } | string {
   const out: { name?: string; text?: string; schedule?: Schedule; target?: CheckInTarget } = {};
-  for (const key of ["name", "text"] as const) {
-    if (!(key in payload) && partial) continue;
-    const value = text(payload, key);
-    if (value === undefined)
-      return key === "name" ? "A check-in needs a name." : "A check-in needs text.";
-    if (key === "name" && [...value].length > CHECKIN_NAME_MAX_CHARS) {
-      return "That name is too long.";
-    }
-    if (key === "text" && Buffer.byteLength(value) > CHECKIN_TEXT_MAX_BYTES) {
-      return "That text is too long.";
-    }
-    out[key] = value;
+  if ("name" in payload || !partial) {
+    if (text(payload, "name") === undefined) return "A check-in needs a name.";
+    const name = checkInName(payload.name);
+    if (name === undefined) return NAME_REFUSED;
+    out.name = name;
+  }
+  if ("text" in payload || !partial) {
+    const value = text(payload, "text");
+    if (value === undefined) return "A check-in needs text.";
+    if (Buffer.byteLength(value) > CHECKIN_TEXT_MAX_BYTES) return "That text is too long.";
+    if (value.includes("\u0000")) return "A check-in's text cannot hold a NUL character.";
+    out.text = value;
   }
   if ("schedule" in payload || !partial) {
     const schedule = parseSchedule(payload.schedule);

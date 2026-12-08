@@ -21,7 +21,7 @@ import { checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
 import { BotError, codeOf, hashText } from "../bots/files.ts";
 import { addSkillFile, BOT_FILE_MAX_BYTES, readBotFileBytes, writeBotFile } from "../bots/index.ts";
 import type { BotRow } from "../bots/record.ts";
-import { CHECKIN_NAME_MAX_CHARS, CHECKIN_TEXT_MAX_BYTES } from "../checkins/commands.ts";
+import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
@@ -140,7 +140,8 @@ function checkInFrom(
   now: number,
 ): { name: string; text: string; schedule: Schedule } | string {
   const { when, message } = schedule;
-  if (message.trim() === "" || Buffer.byteLength(message) > CHECKIN_TEXT_MAX_BYTES) {
+  const tooLong = Buffer.byteLength(message) > CHECKIN_TEXT_MAX_BYTES;
+  if (message.trim() === "" || tooLong || message.includes("\u0000")) {
     return "scheduleTexts";
   }
   let given: Payload;
@@ -169,7 +170,8 @@ function checkInFrom(
   }
   const parsed = parseSchedule(given);
   if ("refused" in parsed) return when.kind === "cron" ? "scheduleExpressions" : "scheduleTimes";
-  const name = cut(schedule.name.trim(), CHECKIN_NAME_MAX_CHARS) || titleFrom(message);
+  // The source's name made one line, else one made from its text.
+  const name = nameFrom(schedule.name) || nameFrom(titleFrom(message)) || "Check-in";
   return { name, text: message, schedule: parsed };
 }
 

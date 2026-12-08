@@ -60,6 +60,13 @@ const isPicture = (value: unknown): value is BotPicture =>
     isText(value.creature, TEXT_MAX_CHARS) &&
     isText(value.colour, TEXT_MAX_CHARS));
 
+/**
+ * What breaks a line or hides itself: control and format characters (the joiner inside an emoji
+ * aside) and line and paragraph separators. A name a bot or a source gives that goes into a line
+ * holds none.
+ */
+export const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;
+
 export function checkName(name: unknown): string {
   const trimmed = typeof name === "string" ? name.trim() : name;
   if (!isText(trimmed, NAME_MAX_CHARS))
