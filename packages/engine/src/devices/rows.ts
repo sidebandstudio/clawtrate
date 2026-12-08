@@ -1,0 +1,69 @@
+// The device sessions' table and the sharing switch. No command or event touches them.
+import type { DatabaseSync } from "node:sqlite";
+import { readMeta, transaction, writeMeta } from "../schema.ts";
+import type { Scope } from "../wire/frames.ts";
+
+export interface DeviceRow {
+  id: string;
+  name: string;
+  scopes: Scope[];
+  /** The SHA-256 of the session's token, in hex. */
+  tokenHash: string;
+  host: string | null;
+  createdAt: number;
+  lastSeenAt: number;
+}
+
+export interface DeviceRows {
+  all(): DeviceRow[];
+  insert(row: DeviceRow): void;
+  remove(id: string): void;
+  rename(id: string, name: string): void;
+  seen(id: string, at: number): void;
+  sharing(): boolean;
+  /** Off removes every row with it. */
+  setSharing(on: boolean): void;
+}
+
+const SHARING = "sharing";
+
+const toRow = (row: Record<string, unknown>): DeviceRow => ({
+  id: String(row.id),
+  name: String(row.name),
+  scopes: JSON.parse(String(row.scopes_json)) as Scope[],
+  tokenHash: String(row.token_hash),
+  host: row.host === null ? null : String(row.host),
+  createdAt: Number(row.created_at),
+  lastSeenAt: Number(row.last_seen_at),
+});
+
+export function deviceRows(db: DatabaseSync): DeviceRows {
+  return {
+    all: () => db.prepare("SELECT * FROM devices ORDER BY created_at, id").all().map(toRow),
+    insert(row) {
+      db.prepare(
+        `INSERT INTO devices (id, name, scopes_json, token_hash, host, created_at, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        row.id,
+        row.name,
+        JSON.stringify(row.scopes),
+        row.tokenHash,
+        row.host,
+        row.createdAt,
+        row.lastSeenAt,
+      );
+    },
+    remove: (id) => void db.prepare("DELETE FROM devices WHERE id = ?").run(id),
+    rename: (id, name) => void db.prepare("UPDATE devices SET name = ? WHERE id = ?").run(name, id),
+    seen: (id, at) =>
+      void db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(at, id),
+    sharing: () => readMeta(db, SHARING) === "on",
+    setSharing(on) {
+      transaction(db, () => {
+        if (!on) db.exec("DELETE FROM devices");
+        writeMeta(db, SHARING, on ? "on" : "off");
+      });
+    },
+  };
+}

@@ -1,0 +1,356 @@
+// Devices: one-time codes, device sessions, revoking them and turning sharing off.
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  DEVICE_SESSION_TTL_MS,
+  ENGINE_PROTOCOL,
+  LAST_SEEN_WRITE_MS,
+  MAX_FAILED_PAIRINGS,
+  PAIR_CODE_TTL_MS,
+  SCHEMA_VERSION,
+  type EngineRecord,
+} from "../src/index.ts";
+import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
+import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+
+const DEVICE_SCOPES = ["read", "operate", "manage"];
+let ids = 0;
+
+async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame = {}) {
+  const id = `ask-${++ids}`;
+  peer.send({ t, id, kind, payload });
+  for (;;) {
+    const frame = await peer.next();
+    if (frame.t === "answer" && frame.id === id) {
+      return frame.ok === true ? { value: frame.value } : { refused: frame.reason };
+    }
+  }
+}
+
+async function makeCode(peer: Peer, payload: Frame = {}) {
+  const answer = await ask(peer, "call", "device.code.create", payload);
+  if (!("value" in answer)) throw new Error(`no code: ${String(answer.refused)}`);
+  return answer.value as { code: string; expiresAt: number; host: string | null };
+}
+
+/** Says a pairing hello and returns the socket and what it was answered. */
+async function pair(port: number, code: string, options: { name?: string; host?: string } = {}) {
+  const { name = "Ada's phone", host } = options;
+  const peer = await connect(port, host === undefined ? {} : { host });
+  peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
+  return { peer, frame: await peer.next() };
+}
+
+async function paired(port: number, code: string, options: { name?: string; host?: string } = {}) {
+  const { frame } = await pair(port, code, options);
+  expect(frame).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES });
+  return (frame as { device: { id: string; token: string } }).device;
+}
+
+async function hello(port: number, credential: string, host?: string) {
+  const peer = await connect(port, host === undefined ? {} : { host });
+  peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+  return { peer, frame: await peer.next() };
+}
+
+const REFUSED = { t: "refused", reason: "credential" };
+
+async function setUp(record: EngineRecord = testRecord()) {
+  const clock = manualClock();
+  const server = await serve(record, { clock });
+  return { record, clock, port: server.port, me: await owner(server.port) };
+}
+
+const lastSeen = (path: string, id: string) => {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return db.prepare("SELECT last_seen_at FROM devices WHERE id = ?").get(id)?.last_seen_at;
+  } finally {
+    db.close();
+  }
+};
+
+describe("one-time codes", () => {
+  it("is used once, and a used or wrong code is refused as a wrong credential is", async () => {
+    const { port, me, clock } = await setUp();
+    const made = await makeCode(me);
+    expect(made.code).toMatch(/^[A-Z2-7]{20}$/);
+    expect(made).toEqual({
+      code: made.code,
+      expiresAt: clock.now() + PAIR_CODE_TTL_MS,
+      host: null,
+    });
+    const device = await paired(port, made.code);
+    expect(device.token.length).toBeGreaterThanOrEqual(43);
+    expect((await pair(port, made.code)).frame).toEqual(REFUSED);
+    expect((await pair(port, "WRONGWRONGWRONGWRONG")).frame).toEqual(REFUSED);
+    expect((await hello(port, "not-a-credential")).frame).toEqual(REFUSED);
+  });
+
+  it("expires five minutes after it is made", async () => {
+    const { port, me, clock } = await setUp();
+    const early = await makeCode(me);
+    const late = await makeCode(me);
+    clock.advance(PAIR_CODE_TTL_MS - 1);
+    await paired(port, early.code);
+    clock.advance(1);
+    expect((await pair(port, late.code)).frame).toEqual(REFUSED);
+  });
+
+  it("refuses a device name that is empty, too long, or holds a line break or a control character", async () => {
+    const { port, me } = await setUp();
+    const { code } = await makeCode(me);
+    for (const name of ["", "   ", "x".repeat(61), "two\nlines", "bell\u0007", "hidden​"]) {
+      expect((await pair(port, code, { name })).frame).toEqual({
+        t: "refused",
+        reason: "malformed",
+      });
+    }
+    await paired(port, code, { name: "é".repeat(60) });
+  });
+
+  it("drops every live code after a few failed pairings; the owner and the devices keep working", async () => {
+    const { port, me } = await setUp();
+    const device = await paired(port, (await makeCode(me)).code);
+    const live = await makeCode(me);
+    for (let failure = 0; failure < MAX_FAILED_PAIRINGS; failure += 1) {
+      expect((await pair(port, `GUESS${failure}`)).frame).toEqual(REFUSED);
+    }
+    expect((await pair(port, live.code)).frame).toEqual(REFUSED);
+    await owner(port);
+    expect(await ask(me, "read", "devices.list")).toMatchObject({ value: [{ id: device.id }] });
+    expect((await hello(port, device.token)).frame).toMatchObject({ t: "welcome" });
+    await paired(port, (await makeCode(me)).code);
+  });
+
+  it("appears, as does the token, in no table, event, receipt, log line or frame but the one answer that carries each", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const logged: string[] = [];
+    onTestFinished(() => void vi.restoreAllMocks());
+    for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, method).mockImplementation((...args) => void logged.push(args.join(" ")));
+    }
+    const { port, me } = await setUp(record);
+    me.send({ t: "follow", stream: "shell" });
+    const { code } = await makeCode(me);
+    const { peer: phone, frame } = await pair(port, code);
+    const { id, token } = (frame as { device: { id: string; token: string } }).device;
+    phone.send({ t: "follow", stream: "shell" });
+    phone.send({ t: "command", id: "phone-1", kind: "task.create", payload: { botId: "bot-1" } });
+    await ask(phone, "call", "device.rename", { deviceId: id, name: "Kitchen" });
+    const listed = await ask(phone, "read", "devices.list");
+    expect(listed).toEqual({
+      value: [{ id, name: "Kitchen", createdAt: 0, lastSeenAt: 0, connected: true }],
+    });
+    const again = await hello(port, token);
+    await ask(again.peer, "call", "device.revoke", { deviceId: id });
+
+    const peers = [me, phone, again.peer];
+    const texts = peers.flatMap((peer) => peer.texts);
+    expect(texts.filter((text) => text.includes(code))).toHaveLength(1);
+    expect(texts.filter((text) => text.includes(token))).toHaveLength(1);
+    expect(logged.join("\n")).not.toContain(code);
+    expect(logged.join("\n")).not.toContain(token);
+    const db = new DatabaseSync(path, { readOnly: true });
+    onTestFinished(() => db.close());
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => String(row.name));
+    expect(tables).toEqual(expect.arrayContaining(["events", "receipts", "devices", "meta"]));
+    for (const table of tables) {
+      const rows = JSON.stringify(db.prepare(`SELECT * FROM "${table}"`).all());
+      expect(rows, table).not.toContain(code);
+      expect(rows, table).not.toContain(token);
+    }
+  });
+});
+
+describe("device sessions", () => {
+  it("say hello with their token, hold read, operate and manage but never owner, and may let another device in by their own host", async () => {
+    const { port, me } = await setUp();
+    const { token } = await paired(port, (await makeCode(me)).code);
+    const { peer: phone, frame } = await hello(port, token);
+    expect(frame).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES });
+    expect(frame).not.toHaveProperty("device");
+    expect(await ask(phone, "call", "sharing.off")).toEqual({ refused: "not allowed" });
+    const own = `127.0.0.1:${port}`;
+    expect(await makeCode(phone)).toMatchObject({ host: own });
+    expect(await ask(phone, "call", "device.code.create", { host: "elsewhere.example" })).toEqual({
+      refused: "A device can only name the host it came in by.",
+    });
+    expect(await makeCode(phone, { host: own })).toMatchObject({ host: own });
+  });
+
+  it("expire 30 days after their last use and not before, and write when they were seen only once in a while", async () => {
+    const path = recordPath();
+    const { port, me, clock } = await setUp(testRecord(path));
+    const { id, token } = await paired(port, (await makeCode(me)).code);
+    clock.advance(DEVICE_SESSION_TTL_MS - 1);
+    const { peer: phone } = await hello(port, token);
+    const used = clock.now();
+    expect(lastSeen(path, id)).toBe(used);
+    for (let ping = 0; ping < 5; ping += 1) {
+      clock.advance(1000);
+      phone.send({ t: "ping" });
+      expect(await phone.next()).toEqual({ t: "pong" });
+    }
+    expect(lastSeen(path, id)).toBe(used);
+    clock.advance(LAST_SEEN_WRITE_MS);
+    phone.send({ t: "ping" });
+    await phone.next();
+    const written = clock.now();
+    expect(lastSeen(path, id)).toBe(written);
+    clock.advance(1000);
+    phone.send({ t: "ping" });
+    await phone.next();
+    phone.socket.close();
+    // Measured from its last use, not from the last time that was written.
+    clock.advance(DEVICE_SESSION_TTL_MS - 1);
+    expect(clock.now() - written).toBeGreaterThan(DEVICE_SESSION_TTL_MS);
+    const { peer: last } = await hello(port, token);
+    last.socket.close();
+    clock.advance(DEVICE_SESSION_TTL_MS);
+    expect((await hello(port, token)).frame).toEqual(REFUSED);
+  });
+
+  it("a revoke closes the device's open sockets at once, and its token is refused after", async () => {
+    const { port, me } = await setUp();
+    const phone = await paired(port, (await makeCode(me)).code);
+    const other = await paired(port, (await makeCode(me)).code);
+    const first = (await hello(port, phone.token)).peer;
+    const second = (await hello(port, phone.token)).peer;
+    const others = (await hello(port, other.token)).peer;
+    expect(await ask(me, "call", "device.revoke", { deviceId: phone.id })).toEqual({ value: null });
+    for (const peer of [first, second]) {
+      expect(await peer.next()).toEqual({ t: "refused", reason: "revoked" });
+      expect(await peer.closed).toBe(1008);
+    }
+    expect((await hello(port, phone.token)).frame).toEqual(REFUSED);
+    expect(await ask(me, "call", "device.revoke", { deviceId: phone.id })).toEqual({
+      refused: "No such device.",
+    });
+    // A device may revoke itself: it is answered, then closed.
+    expect(await ask(others, "call", "device.revoke", { deviceId: other.id })).toEqual({
+      value: null,
+    });
+    expect(await others.next()).toEqual({ t: "refused", reason: "revoked" });
+  });
+
+  it("sharing off ends every device and code; with it off an unexpired token is refused, and a new code turns it on", async () => {
+    const record = testRecord();
+    const { port, me } = await setUp(record);
+    const sharing = async () => {
+      const peer = await owner(port);
+      peer.send({ t: "follow", stream: "shell" });
+      const frame = await peer.next();
+      peer.socket.close();
+      return frame.sharing;
+    };
+    expect(await sharing()).toEqual({ on: false, devices: 0 });
+    const phone = await paired(port, (await makeCode(me)).code);
+    const open = (await hello(port, phone.token)).peer;
+    const waiting = await makeCode(me);
+    expect(await sharing()).toEqual({ on: true, devices: 1 });
+    expect(await ask(me, "call", "sharing.off")).toEqual({ value: null });
+    expect(await open.next()).toEqual({ t: "refused", reason: "revoked" });
+    expect((await pair(port, waiting.code)).frame).toEqual(REFUSED);
+    expect((await hello(port, phone.token)).frame).toEqual(REFUSED);
+    expect(await sharing()).toEqual({ on: false, devices: 0 });
+
+    // A session left in the record while sharing is off is refused until sharing is on again.
+    const kept = await paired(port, (await makeCode(me)).code);
+    const rows = record.deviceRows();
+    const row = rows.all()[0]!;
+    rows.setSharing(false);
+    rows.insert(row);
+    const restarted = await serve(record, { clock: manualClock() });
+    expect((await hello(restarted.port, kept.token)).frame).toEqual(REFUSED);
+    await makeCode(await owner(restarted.port));
+    expect((await hello(restarted.port, kept.token)).frame).toMatchObject({ t: "welcome" });
+  });
+
+  it("are listed with no token or hash, and renamed by a caller with manage", async () => {
+    const { port, me } = await setUp();
+    // Its pairing socket is still open.
+    const phone = await paired(port, (await makeCode(me)).code, { name: "Phone" });
+    expect(await ask(me, "call", "device.rename", { deviceId: phone.id, name: "a\nb" })).toEqual({
+      refused: "That name can't be used.",
+    });
+    expect(await ask(me, "call", "device.rename", { deviceId: "nobody", name: "Tablet" })).toEqual({
+      refused: "No such device.",
+    });
+    await ask(me, "call", "device.rename", { deviceId: phone.id, name: "Tablet" });
+    const { value } = (await ask(me, "read", "devices.list")) as { value: Frame[] };
+    expect(value).toEqual([
+      { id: phone.id, name: "Tablet", createdAt: 0, lastSeenAt: 0, connected: true },
+    ]);
+  });
+});
+
+describe("a code's host", () => {
+  const HOST = "engine.tailnet.example:8443";
+
+  it("lets device sessions in by it, nothing else, and is forgotten when nothing uses it", async () => {
+    const { port, me, clock } = await setUp();
+    // Not answered before a code names it.
+    await expect(connect(port, { host: HOST })).rejects.toThrow("403");
+    const made = await makeCode(me, { host: "Engine.Tailnet.example:8443" });
+    expect(made.host).toBe(HOST);
+    const phone = await paired(port, made.code, { host: HOST });
+    await expect(connect(port, { host: "other.example:8443" })).rejects.toThrow("403");
+    expect((await hello(port, phone.token, HOST)).frame).toMatchObject({ t: "welcome" });
+    // The owner is checked as before: its secret is not taken by a device's host.
+    expect((await hello(port, SECRET, HOST)).frame).toEqual(REFUSED);
+    // A code alone holds the host until it expires.
+    const lone = await makeCode(me, { host: "lone.example" });
+    expect(lone.host).toBe("lone.example");
+    await connect(port, { host: "lone.example" });
+    clock.advance(PAIR_CODE_TTL_MS);
+    await expect(connect(port, { host: "lone.example" })).rejects.toThrow("403");
+    await ask(me, "call", "device.revoke", { deviceId: phone.id });
+    await expect(connect(port, { host: HOST })).rejects.toThrow("403");
+  });
+
+  it("is a host name or an address, with an optional port, and nothing else", async () => {
+    const { me } = await setUp();
+    for (const host of ["studio", "127.0.0.1:4100", "[fd7a:115c::1]:443", "a-b.c.example"]) {
+      expect(await makeCode(me, { host })).toMatchObject({ host });
+    }
+    const bad = ["", "a b", "x:0", "x:65536", "http://x", "[::1", "x:1:2", "x/y", "-x", "1.2.3", 5];
+    for (const host of bad) {
+      expect(await ask(me, "call", "device.code.create", { host })).toEqual({
+        refused: "The host is not a name or address with a port.",
+      });
+    }
+  });
+});
+
+describe("migration 13", () => {
+  it("adds the device sessions to a record that holds bots, tasks and turns, and changes nothing else", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "send-1");
+    record.close();
+    const tables = ["bots", "tasks", "messages", "turns", "events", "receipts"];
+    const db = new DatabaseSync(path);
+    db.exec("DROP TABLE devices; UPDATE meta SET value = '11' WHERE key = 'schema_version'");
+    const read = (from: DatabaseSync) =>
+      Object.fromEntries(
+        tables.map((table) => [table, from.prepare(`SELECT * FROM ${table}`).all()]),
+      );
+    const before = read(db);
+    db.close();
+    expect(before.turns).toHaveLength(1);
+
+    testRecord(path).close();
+    const after = new DatabaseSync(path, { readOnly: true });
+    onTestFinished(() => after.close());
+    expect(read(after)).toEqual(before);
+    expect(after.prepare("SELECT * FROM devices").all()).toEqual([]);
+    const version = after.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
+    expect(Number(version?.value)).toBe(SCHEMA_VERSION);
+  });
+});

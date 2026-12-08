@@ -322,6 +322,22 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         WHERE agent_session_id IS NOT NULL;
     `,
   },
+  {
+    version: 13,
+    // The device sessions: a token's hash, never the token. `host` is the name the device was let
+    // in by, answered for device sessions while a device holds it.
+    sql: `
+      CREATE TABLE IF NOT EXISTS devices (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        scopes_json TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        host TEXT,
+        created_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -30,8 +30,21 @@ export function welcomed(
   };
 }
 
-/** A refusal is not retried: the person has to act. */
-export function refusal(reason: RefusedReason): ConnectionError {
+/** The code of the error for a device whose session was revoked or expired, or whose code was not taken. */
+export const DEVICE_SESSION_ENDED = "DEVICE_SESSION_ENDED";
+
+/**
+ * A refusal is not retried: the person has to act. `device` says the client spoke for a device
+ * session, whose credential is refused only once it has ended: it is paired again.
+ */
+export function refusal(reason: RefusedReason, device = false): ConnectionError {
+  if (reason === "revoked" || (device && reason === "credential")) {
+    return {
+      code: DEVICE_SESSION_ENDED,
+      message: "This device is no longer let in to the engine. Pair it again.",
+      hint: null,
+    };
+  }
   switch (reason) {
     case "protocol":
       return {

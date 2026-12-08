@@ -22,13 +22,16 @@ export async function serve(
   return server;
 }
 
-/** A client that keeps every frame it is sent, in order. */
-export async function connect(port: number, options: { path?: string; origin?: string } = {}) {
-  const { path = "/ws", origin } = options;
-  const socket = new WebSocket(
-    `ws://127.0.0.1:${port}${path}`,
-    origin === undefined ? {} : { origin },
-  );
+/** A client that keeps every frame it is sent, in order. `host` is the `Host` header it sends. */
+export async function connect(
+  port: number,
+  options: { path?: string; origin?: string; host?: string } = {},
+) {
+  const { path = "/ws", origin, host } = options;
+  const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`, {
+    ...(origin === undefined ? {} : { origin }),
+    ...(host === undefined ? {} : { headers: { host } }),
+  });
   onTestFinished(() => socket.terminate());
   const texts: string[] = [];
   const queue: Frame[] = [];
@@ -65,7 +68,10 @@ export type Peer = Awaited<ReturnType<typeof connect>>;
 export async function owner(port: number) {
   const peer = await connect(port);
   peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
-  expect(await peer.next()).toMatchObject({ t: "welcome", scopes: ["read", "operate", "manage"] });
+  expect(await peer.next()).toMatchObject({
+    t: "welcome",
+    scopes: ["read", "operate", "manage", "owner"],
+  });
   return peer;
 }
 
