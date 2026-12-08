@@ -10,7 +10,7 @@ What it never does:
 
 - It holds no sign-in and reads none. An agent program runs on the person's own settings and sign-in. The engine only starts it, and never opens anything inside an agent program's home.
 - It calls no model itself. Even a task's name is asked of the bot's own agent program.
-- It never takes the owner's secret from an argument, an environment variable or a file, only from a pipe (see [Run the engine](#run-the-engine)).
+- The `clawtrate-engine` program takes the owner's secret only from a pipe, never from an argument, an environment variable or a file (see [Run the engine](#run-the-engine)).
 - It listens on `127.0.0.1` unless told otherwise.
 - It never writes into another product's home when it imports from one.
 
