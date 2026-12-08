@@ -16,7 +16,9 @@ export function isNotAvailable(error: unknown): boolean {
   );
 }
 
-export const notAvailableWords = (thing: string) => `${thing} isn't available yet.`;
+/** "<thing> isn't available yet.", or "aren't" for a plural thing: "Check-ins aren't…". */
+export const notAvailableWords = (thing: string, plural = false) =>
+  `${thing} ${plural ? "aren't" : "isn't"} available yet.`;
 
 /**
  * The line for `error` when it is the engine's refusal, else null, so a screen keeps its own:
