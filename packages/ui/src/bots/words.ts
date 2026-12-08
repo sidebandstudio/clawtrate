@@ -39,15 +39,16 @@ export function accountName(
 }
 
 /**
- * An account's name inside a sentence. The engine's own title is a plan's, so there it starts
- * lower-case: "finishes on your ChatGPT plan".
+ * An account's name inside a sentence. The engine's own title for a plan starts lower-case there,
+ * "finishes on your ChatGPT plan"; a name the person gave keeps its own.
  */
 export function accountInSentence(
   account: GatewayAccount,
   accounts: Pick<AccountsState, "labels" | "accounts">,
 ): string {
   const name = accountName(account, accounts);
-  return account.title === undefined ? name : name.charAt(0).toLowerCase() + name.slice(1);
+  const plan = account.title !== undefined && account.title !== account.label;
+  return plan ? name.charAt(0).toLowerCase() + name.slice(1) : name;
 }
 
 /**
