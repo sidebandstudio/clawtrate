@@ -170,7 +170,7 @@ describe("a turn's model, effort and speed, as Codex is sent them", () => {
   });
 
   it("says the model was refused, and nothing of Codex's words, when Codex refuses it", async () => {
-    const said = "model 'gpt-z' is not supported; see /Users/someone/.codex/config.toml";
+    const said = "model 'gpt-z' is not supported; see /srv/person/codex/config.toml";
     const refusing = standIn({ refuse: { code: -32600, message: said } });
     const session = await refusing.open();
     expect(await turn(session, "t1", { model: "gpt-z", fast: false })).toEqual({

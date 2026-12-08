@@ -22,7 +22,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 }));
 afterAll(() => claude.remove());
 
-const PATH_SAID = "/Users/someone/.claude/settings.json";
+const PATH_SAID = "/srv/person/.claude/settings.json";
 
 /**
  * A stand-in for the SDK's query: it notes the options it was opened with and each call, answers
