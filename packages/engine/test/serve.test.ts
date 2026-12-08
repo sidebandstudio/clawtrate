@@ -218,12 +218,29 @@ describe("serve", () => {
     expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
   });
 
+  it("counts a port as taken when another program listens on every address", async () => {
+    const { personHome, home } = homes();
+    for (const address of ["::", "0.0.0.0"]) {
+      const other = createServer((socket) => socket.destroy());
+      await new Promise<void>((resolve) => other.listen(0, address, resolve));
+      const { port } = other.address() as { port: number };
+      await expect(serveIn(personHome, ["--home", home, "--port", String(port)])).rejects.toThrow(
+        new Error(`Port ${port} is in use; stop what uses it or give another with --port.`),
+      );
+      await new Promise((resolve) => other.close(resolve));
+    }
+  });
+
   it("refuses a second engine in the same home with the engine's own line", async () => {
     const { personHome, home } = homes();
     await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
     await expect(
       serveIn(personHome, ["--home", home, "--port", String(await freePort())]),
     ).rejects.toThrow(`Another engine is running in ${home}.`);
+    // On the same port too.
+    await expect(serveIn(personHome, ["--home", home])).rejects.toThrow(
+      `Another engine is running in ${home}.`,
+    );
     // The first one's socket still answers.
     expect(await askControl(home, { request: "status" })).toMatchObject({ ok: true });
   });

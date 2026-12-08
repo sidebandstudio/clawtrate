@@ -2,6 +2,7 @@
 // sits at. `serve` runs it in the foreground; the others reach it through its control socket.
 import { randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { parseArgs } from "node:util";
@@ -9,6 +10,7 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import type { AgentSetUp } from "./agents/setup.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
 import { hostName } from "./devices/devices.ts";
+import { HomeInUseError } from "./home.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
@@ -86,6 +88,22 @@ const homeOf = (given: string | undefined, personHome: string): string => {
   return given ?? defaultServeHome(personHome);
 };
 
+/** How long a look at whether a port answers waits. */
+export const PORT_LOOK_MS = 500;
+
+/** Whether anything accepts a connection at `host`'s `port` within `PORT_LOOK_MS`. */
+const answers = (host: string, port: number): Promise<boolean> =>
+  new Promise((resolve) => {
+    const socket = createConnection({ host, port });
+    const done = (yes: boolean): void => {
+      socket.destroy();
+      resolve(yes);
+    };
+    socket.setTimeout(PORT_LOOK_MS, () => done(false));
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
+
 /** A secret for this run alone, in memory only: nothing ever needs it. */
 const runSecret = (): string => randomBytes(48).toString("base64url");
 
@@ -124,6 +142,16 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   const home = homeOf(values.home, options.personHome);
   const port = parsePort(values.port) ?? readKept(home).port ?? DEFAULT_SERVE_PORT;
   const { agents, env, setUp, importFrom, computer, makeSecret = runSecret } = options;
+  const portInUse = (cause?: unknown) =>
+    new Error(`Port ${port} is in use; stop what uses it or give another with --port.`, { cause });
+  // A program listening on every address does not stop a bind to loopback alone, and a tunnel
+  // pointed at `localhost` could reach it: anything that answers on loopback holds the port.
+  const taken = await Promise.all([answers("127.0.0.1", port), answers("::1", port)]);
+  if (taken.includes(true)) {
+    // The engine of this home itself: its own line.
+    const running = await askControl(home, { request: "status" }).catch(() => undefined);
+    throw running?.ok === true ? new HomeInUseError(home) : portInUse();
+  }
   let engine: Engine;
   try {
     engine = await startEngine({
@@ -140,9 +168,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   } catch (error) {
     // A person's tunnel points at one port: another is never picked in its place.
     if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") {
-      throw new Error(`Port ${port} is in use; stop what uses it or give another with --port.`, {
-        cause: error,
-      });
+      throw portInUse(error);
     }
     throw error;
   }
