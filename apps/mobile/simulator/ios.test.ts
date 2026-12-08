@@ -11164,6 +11164,19 @@ describe("the iOS app", () => {
           await withSetupCode(`engine-join-used-${tag}`, link, () =>
             steps(`engine-join-used-${tag}`, [
               tap({ id: "engine-ended-scan" }),
+              // A Simulator with a camera asks for it first; either way the code is pasted.
+              {
+                runFlow: {
+                  when: { visible: { text: "Don.t Allow" } },
+                  commands: [tap({ text: "Don.t Allow" })],
+                },
+              },
+              {
+                runFlow: {
+                  when: { visible: { id: "scan-setup-code-paste" } },
+                  commands: [tap({ id: "scan-setup-code-paste" })],
+                },
+              },
               waitFor({ id: "setup-code-field" }, 20_000),
               ...paste,
               scrollTo({ id: "connect-setup-code" }, "DOWN"),
