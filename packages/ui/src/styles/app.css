@@ -1888,6 +1888,14 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
+/* Something the engine doesn't answer yet (NotAvailable.tsx): one grey line. */
+.not-available {
+  margin: 0;
+  padding: 0 2px;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
 /* Connection and pairing screens ------------------------------------------ */
 
 /* One column on the bare stage, with the bots along the foot. The bots are in

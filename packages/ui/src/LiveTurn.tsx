@@ -347,7 +347,9 @@ export function RunEnding({
     !run.retryGatewayChanged &&
     (undoExpiresAt !== null ||
       (known ?? (run.computerUseReadback === "already-off" ? "off" : null)) === "off");
-  const repair = computerUse && repeated && !computerUseOff && !run.retryGatewayChanged;
+  // Turning Computer Use off is the gateway's setting: the engine has none to change.
+  const repair =
+    computerUse && repeated && !computerUseOff && !run.retryGatewayChanged && !connection?.engine;
   // Off with no Put back left (its receipt was lost, another writer turned it off, or its week
   // ended): a new change can turn it on again.
   const turnBackOn = computerUse && computerUseOff && !undo;
