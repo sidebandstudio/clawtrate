@@ -11193,11 +11193,9 @@ describe("the iOS app", () => {
               ...enter(tag, link),
               scrollTo({ id: "connect-setup-code" }, "DOWN"),
               tap({ id: "connect-setup-code" }),
-              waitFor({ id: "setup-code-paste" }, 60_000),
-              scrollTo(
-                { id: "setup-code-problem", text: lit(ENGINE_CODE_WORDS["code-refused"]) },
-                "DOWN",
-              ),
+              // At the largest size the line is taller than the screen: seen, not whole.
+              waitFor({ id: "review-setup-code" }, 60_000),
+              waitFor({ id: "setup-code-problem", text: lit(ENGINE_CODE_WORDS["code-refused"]) }),
             ]),
           );
           await shoot(`engine-join-refused-${tag}`, "dark");
