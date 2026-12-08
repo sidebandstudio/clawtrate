@@ -331,14 +331,19 @@ export interface Caller {
 }
 
 type Answered = ReturnType<DirectRequest>;
-export type DeviceCall = (payload: Payload, caller: Caller) => Answered;
+export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promise<Answered>;
 
 const NO_SUCH_DEVICE = "No such device.";
 
-/** The calls on devices. `closeAll` closes every socket of a device, whether or not its session is held. */
+/**
+ * The calls on devices. `closeAll` closes every socket of a device, whether or not its session is
+ * held; `ownHost` is the host a code the owner makes without naming one carries, when there is
+ * one: a `host` of null names none.
+ */
 export function deviceCalls(
   devices: Devices,
   closeAll: () => void,
+  ownHost?: () => Promise<string | undefined>,
 ): Readonly<Record<string, DeviceCall>> {
   const deviceId = (payload: Payload): string | undefined =>
     typeof payload.deviceId === "string" ? payload.deviceId : undefined;
@@ -346,6 +351,11 @@ export function deviceCalls(
     "device.code.create"(payload, caller) {
       const keys = Object.keys(payload);
       if (keys.some((key) => key !== "host")) return { refused: "Only a host may be given." };
+      const make = (host: string | null): Answered => ({
+        value: { ...devices.makeCode(host), host },
+      });
+      // The owner's code for this computer itself.
+      if (payload.host === null && caller.deviceId === undefined) return make(null);
       let host: string | null = null;
       if (payload.host !== undefined) {
         host = hostName(payload.host) ?? null;
@@ -356,9 +366,12 @@ export function deviceCalls(
         if (host !== null && host !== caller.host) {
           return { refused: "A device can only name the host it came in by." };
         }
-        host = caller.host;
+        return make(caller.host);
       }
-      return { value: { ...devices.makeCode(host), host } };
+      if (payload.host === undefined && ownHost !== undefined) {
+        return ownHost().then((own) => make(own ?? null));
+      }
+      return make(host);
     },
     "device.revoke"(payload) {
       const id = deviceId(payload);

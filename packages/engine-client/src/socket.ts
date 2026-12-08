@@ -37,7 +37,9 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
     numbers(f, ["protocol"]) &&
     Array.isArray(f.scopes) &&
     f.scopes.every((scope) => typeof scope === "string") &&
-    (f.device === undefined || (isObject(f.device) && strings(f.device, ["id", "token"]))),
+    (f.device === undefined || (isObject(f.device) && strings(f.device, ["id", "token"]))) &&
+    (f.computer === undefined ||
+      (isObject(f.computer) && strings(f.computer, ["host", "os", "arch"]))),
   refused: (f) =>
     f.reason === "protocol" ||
     f.reason === "credential" ||

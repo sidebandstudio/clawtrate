@@ -18,6 +18,7 @@ import {
   type ClientFrame,
   type Payload,
   type ShellBot,
+  type ShellSubscription,
 } from "@clawtrate/engine/wire";
 import { retryWait, SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
 import { DEVICE_NAME_ERROR, refusal, welcomed } from "./fold/connection.ts";
@@ -29,7 +30,9 @@ import {
   type EarlierPage,
   type TaskRecord,
 } from "./fold/record.ts";
+import { foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
+import { foldUsage } from "./fold/usage.ts";
 import { loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { OutcomeUnknownError } from "./errors.ts";
@@ -83,6 +86,8 @@ export interface EngineClient extends HostClient {
   record(taskId: string): TaskRecord | undefined;
   /** A bot as the engine's latest shell has it, whatever its status. */
   bot(botId: string): ShellBot | undefined;
+  /** The subscriptions as the engine's latest shell has them; null before its first. */
+  subscriptions(): readonly ShellSubscription[] | null;
   /** Called after each shell is folded in; what it returns stops that. */
   onShell(listener: () => void): () => void;
 }
@@ -103,6 +108,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const follows = new Map<string, number>();
   const records = new Map<string, TaskRecord>();
   let bots: readonly ShellBot[] = [];
+  let subscriptions: readonly ShellSubscription[] | null = null;
   /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
   let shellSequence = 0;
   const shellListeners = new Set<() => void>();
@@ -173,6 +179,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         return requests.settle(frame);
       case "shell": {
         bots = frame.bots;
+        subscriptions = frame.subscriptions;
         shellSequence = frame.sequence;
         for (const wait of reaching) {
           if (wait.sequence > frame.sequence) continue;
@@ -180,7 +187,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           wait.done();
         }
         const { gatewayId, target, connectedAt } = store.get().connection;
-        update((state) => foldShell(state, frame, { gatewayId, target, connectedAt }));
+        const read = { gatewayId, target, connectedAt };
+        update((state) =>
+          foldUsage(
+            foldAccounts(foldShell(state, frame, read), frame, read, clock.now()),
+            frame.subscriptions,
+          ),
+        );
         for (const listener of [...shellListeners]) listener();
         return;
       }
@@ -273,6 +286,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     reaching.clear();
     records.clear();
     bots = [];
+    subscriptions = null;
     shellSequence = 0;
     update((state) => ({
       ...initialState,
@@ -318,6 +332,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (fresh) {
         records.clear();
         bots = [];
+        subscriptions = null;
         shellSequence = 0;
         // What waits is sent only to the engine it was meant for: another one forgets it.
         if (reconnect) engineId = null;
@@ -358,6 +373,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       address = null;
       records.clear();
       bots = [];
+      subscriptions = null;
       shellSequence = 0;
       engineId = null;
       const { target } = store.get().connection;
@@ -415,6 +431,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     record: (taskId) => records.get(taskId),
     bot: (botId) => bots.find((bot) => bot.id === botId),
+    subscriptions: () => subscriptions,
     onShell(listener) {
       shellListeners.add(listener);
       return () => shellListeners.delete(listener);

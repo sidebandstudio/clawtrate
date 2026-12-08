@@ -150,7 +150,23 @@ export {
 } from "./agents/setup.ts";
 export { installLine, signInCommand, withInstallerFolders } from "./agents/installers.ts";
 export { INSTALLER_FETCH_MS, INSTALLER_MAX_BYTES, type InstallerGet } from "./agents/install.ts";
-export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
+export { PortTakenError, startEngine, type Engine, type StartEngineOptions } from "./start.ts";
+export {
+  tailscaleStarter,
+  TUNNEL_ADD_WAIT_MS,
+  TUNNEL_COMMAND_MS,
+  TUNNEL_FOLLOW_LOOK_MS,
+  TUNNEL_HOST_FRESH_MS,
+  TUNNEL_LOOK_AGAIN_MS,
+  TUNNEL_PORTS,
+  TUNNEL_RECORD,
+  type TunnelOffAnswer,
+  type TunnelOnAnswer,
+  type TunnelRun,
+  type TunnelStarter,
+} from "./tunnel/tunnel.ts";
+export { TAILSCALE_FORMS } from "./tunnel/tailscale.ts";
+export type { ShellTunnel, TunnelReason } from "./wire/frames.ts";
 export { HomeInUseError } from "./home.ts";
 export { ENGINE_RULES } from "./rules.ts";
 export {
