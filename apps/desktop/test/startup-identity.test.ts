@@ -267,9 +267,10 @@ vi.mock("../src/engine/mode.ts", async (importOriginal) => ({
 }));
 // The engine's process is not what this test is about either: its start is the runtime above, and
 // its stop is recorded.
-vi.mock("../src/engine/process.ts", async () => {
+vi.mock("../src/engine/process.ts", async (importOriginal) => {
   const { startHostRuntime } = await import("../src/host/runtime.ts");
   return {
+    ...(await importOriginal<object>()),
     startDesktopEngine: () => ({
       started: (startHostRuntime as unknown as () => Promise<unknown>)(),
       stop: async () => void recorded.runtimeUse.push("engine.stop"),

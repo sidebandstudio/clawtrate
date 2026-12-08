@@ -32,6 +32,12 @@ import {
 
 /** How long each of Tailscale's commands has; one that runs longer is taken as failed. */
 export const TUNNEL_COMMAND_MS = 10_000;
+/**
+ * How long a turn on or off has as a whole, from the call, its wait for its turn included. Past it,
+ * the command running is cut, no other starts, and it is answered `slow` (`pending` once its add
+ * has run).
+ */
+export const TUNNEL_REQUEST_MS = 60_000;
 /** How recent a look must be for a client that follows the shell to get it without another. */
 export const TUNNEL_FOLLOW_LOOK_MS = 60_000;
 /** How recent a look must be for `tunnel.look` to answer it again without another. */
@@ -131,16 +137,18 @@ export type TunnelOnAnswer =
   | { result: "on"; host: string }
   /**
    * A look's reason; `no-port`: every port of the list serves something; `pending`: an add the
-   * engine made is not seen yet; `failed`: the entry was not there exactly after the add.
+   * engine made is not seen yet; `failed`: the entry was not there exactly after the add; `slow`:
+   * `TUNNEL_REQUEST_MS` passed before the add.
    */
-  | { result: "failed"; reason: TunnelReason | "no-port" | "pending" };
+  | { result: "failed"; reason: TunnelReason | "no-port" | "pending" | "slow" };
 export type TunnelOffAnswer =
   | { result: "off"; removed: true }
   /** `none`: nothing serves the engine; `gone`, `changed`: what it added is not there as it was. */
   | { result: "off"; removed: false; entry: "none" | "gone" | "changed" }
   /** An entry serves the engine that it did not add: it is removed only by hand, with `command`. */
   | { result: "off"; removed: false; entry: "not-ours"; command: string }
-  | { result: "failed"; reason: TunnelReason };
+  /** `slow`: `TUNNEL_REQUEST_MS` passed; a remove under way then may still be done. */
+  | { result: "failed"; reason: TunnelReason | "slow" };
 
 export interface TunnelOptions {
   starter: TunnelStarter;
@@ -171,6 +179,7 @@ export interface Tunnel {
 }
 
 const CLOSING = { refused: "The engine is closing." };
+const GONE = { refused: "The caller has gone." };
 export const TUNNEL_NOT_AVAILABLE = { refused: "This engine does not set up a tunnel." };
 
 /** The host a device dials: the name, with the port unless it is HTTPS's own. */
@@ -224,6 +233,10 @@ export function createTunnel(options: TunnelOptions): Tunnel {
   /** A look a client asked for, under way: the shell shows `looking`. */
   let asked: Promise<Looked | typeof CLOSING> | undefined;
   let working = false;
+  /** The limit of the turn on or off under way: once it passes, its commands are cut. */
+  let limit: AbortSignal | undefined;
+  /** The close has begun, or the limit of the turn under way has passed. */
+  const stopped = (): boolean => closed() || limit?.aborted === true;
   /** One look, add or remove at a time. */
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -320,12 +333,13 @@ export function createTunnel(options: TunnelOptions): Tunnel {
   };
 
   const cutShort: TunnelRun = { found: true, code: null, stdout: "" };
-  /** One command, with its deadline; none starts once the close has begun. */
+  /** One command, with its deadline; none starts once the close has begun or the limit passed. */
   const run = async (args: readonly string[]): Promise<TunnelRun> => {
-    if (closed()) return cutShort;
+    if (stopped()) return cutShort;
     const cut = new AbortController();
     const stop = (): void => cut.abort();
-    closing.signal.addEventListener("abort", stop, { once: true });
+    const ends = limit === undefined ? closing.signal : AbortSignal.any([closing.signal, limit]);
+    ends.addEventListener("abort", stop, { once: true });
     const cancel = clock.after(TUNNEL_COMMAND_MS, stop);
     const ended = new Promise<TunnelRun>((resolve) =>
       cut.signal.addEventListener("abort", () => resolve(cutShort), { once: true }),
@@ -336,7 +350,7 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     } finally {
       cancel();
       cut.abort();
-      closing.signal.removeEventListener("abort", stop);
+      ends.removeEventListener("abort", stop);
     }
   };
 
@@ -390,7 +404,8 @@ export function createTunnel(options: TunnelOptions): Tunnel {
   /** A look, then the record put right and the shell told. */
   const look = async (): Promise<Looked> => {
     const looked = await query();
-    if (closed()) return looked;
+    // A look cut short is not taken for what is there.
+    if (stopped()) return looked;
     try {
       settle(looked);
     } catch {
@@ -430,7 +445,7 @@ export function createTunnel(options: TunnelOptions): Tunnel {
       return { result: "on", host: hostOf(before.name, already.httpsPort) };
     const own = ownRecord();
     if (own !== undefined && !own.confirmed) return { result: "failed", reason: "pending" };
-    if (closed()) return { result: "failed", reason: "failed" };
+    if (stopped()) return { result: "failed", reason: "failed" };
     // The port is kept before anything is written or added, so a close from here on starts the
     // engine on it again and the entry still serves it.
     keepPort();
@@ -445,13 +460,15 @@ export function createTunnel(options: TunnelOptions): Tunnel {
       released();
       return { result: "failed", reason: "no-port" };
     }
-    if (closed()) return { result: "failed", reason: "failed" };
+    if (stopped()) return { result: "failed", reason: "failed" };
     const to = target();
     const added: Added = { httpsPort, target: to, confirmed: false, writtenAt: clock.now() };
     write([...read().filter((each) => !ours(each)), added]);
     await run(addArgs(httpsPort, to));
     if (closed()) return { result: "failed", reason: "failed" };
     const after = await look();
+    // Past the limit the add may still show: it stays on record, and a later look settles it.
+    if (limit?.aborted === true) return { result: "failed", reason: "pending" };
     if (!after.available) return { result: "failed", reason: after.reason };
     // On the port, exactly the engine's one entry and nothing else.
     if (!exactAt(after, added)) return { result: "failed", reason: "failed" };
@@ -461,7 +478,7 @@ export function createTunnel(options: TunnelOptions): Tunnel {
   const turnOff = async (): Promise<TunnelOffAnswer> => {
     // What is there is compared with the record before the record is put right.
     const before = await query();
-    if (closed()) return { result: "failed", reason: "failed" };
+    if (stopped()) return { result: "failed", reason: "failed" };
     if (!before.available) {
       last = { looked: before, at: clock.now() };
       changed();
@@ -474,6 +491,7 @@ export function createTunnel(options: TunnelOptions): Tunnel {
       // An add not seen yet stays on record for the look to settle; any other is forgotten.
       if (own !== undefined && !waiting) write(read().filter((each) => !ours(each)));
       const looked = await look();
+      if (stopped()) return { result: "failed", reason: "failed" };
       const entry = serving(looked);
       if (entry !== undefined && !entry.ours) {
         return {
@@ -487,7 +505,7 @@ export function createTunnel(options: TunnelOptions): Tunnel {
       return { result: "off", removed: false, entry: now === undefined ? "gone" : "changed" };
     }
     await run(removeArgs(own.httpsPort));
-    if (closed()) return { result: "failed", reason: "failed" };
+    if (stopped()) return { result: "failed", reason: "failed" };
     const after = await look();
     if (!after.available) return { result: "failed", reason: after.reason };
     if (after.served.has(own.httpsPort)) return { result: "failed", reason: "failed" };
@@ -496,23 +514,42 @@ export function createTunnel(options: TunnelOptions): Tunnel {
 
   const call =
     (work: () => Promise<TunnelOnAnswer | TunnelOffAnswer>): DirectCall =>
-    async () => {
+    async (_payload, signal) => {
       if (closed() || port === undefined) return CLOSING;
+      const slow = { result: "failed", reason: "slow" } as const;
+      const given = new AbortController();
+      const cancel = clock.after(TUNNEL_REQUEST_MS, () => given.abort());
+      let started = false;
+      // Still waiting for its turn when its time is up: answered now, and the turn starts nothing.
+      const late = new Promise<typeof slow>((resolve) =>
+        given.signal.addEventListener("abort", () => !started && resolve(slow), { once: true }),
+      );
       const pressed = async () => {
+        // Work whose caller has gone before its turn came is not done.
+        if (signal.aborted) return GONE;
+        if (given.signal.aborted) return slow;
+        started = true;
+        limit = given.signal;
         working = true;
         changed();
         try {
-          return await work();
+          const answer = await work();
+          const cut = given.signal.aborted && answer.result === "failed";
+          return cut && answer.reason !== "pending" ? slow : answer;
         } finally {
+          limit = undefined;
           working = false;
           changed();
         }
       };
       try {
-        const answer = await inTurn(pressed);
-        return closed() || "refused" in answer ? CLOSING : { value: answer };
+        const answer = await Promise.race([inTurn(pressed), late]);
+        if (closed()) return CLOSING;
+        return "refused" in answer ? answer : { value: answer };
       } catch {
         return closed() ? CLOSING : { value: { result: "failed", reason: "failed" } };
+      } finally {
+        cancel();
       }
     };
 

@@ -14,6 +14,7 @@ import { rotateServiceLog } from "./service.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
+import { addArgs, removeArgs } from "./tunnel/tailscale.ts";
 import type { TunnelStarter } from "./tunnel/tunnel.ts";
 
 /** The port `serve` listens on when none was given and none was kept. */
@@ -110,6 +111,22 @@ const answers = (host: string, port: number): Promise<boolean> =>
 const portFree = async (port: number): Promise<boolean> =>
   !(await Promise.all([answers("127.0.0.1", port), answers("::1", port)])).includes(true);
 
+/** `starter`, with a line on `stdout` each time an add or remove of an entry has been done. */
+const announced = (starter: TunnelStarter, stdout: Writable): TunnelStarter => ({
+  ...starter,
+  async run(args, signal) {
+    const ran = await starter.run(args, signal);
+    const httpsPort = Number(args.find((arg) => arg.startsWith("--https="))?.slice(8));
+    const is = (form: readonly string[]): boolean => JSON.stringify(form) === JSON.stringify(args);
+    if (ran.found && ran.code === 0 && is(addArgs(httpsPort, args.at(-1) ?? ""))) {
+      stdout.write(`Tailscale now serves this engine, on HTTPS port ${httpsPort}.\n`);
+    } else if (ran.found && ran.code === 0 && is(removeArgs(httpsPort))) {
+      stdout.write(`Tailscale no longer serves this engine on HTTPS port ${httpsPort}.\n`);
+    }
+    return ran;
+  },
+});
+
 /** A secret for this run alone, in memory only: nothing ever needs it. */
 const runSecret = (): string => randomBytes(48).toString("base64url");
 
@@ -166,7 +183,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     env,
     setUp,
     control: { platform: options.platform },
-    ...(options.tunnel === undefined ? {} : { tunnel: options.tunnel }),
+    ...(options.tunnel === undefined ? {} : { tunnel: announced(options.tunnel, options.stdout) }),
     ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
   });
@@ -224,6 +241,7 @@ const TUNNEL_REASONS: Readonly<Record<string, string>> = {
   failed: "Tailscale did not answer as the engine expected.",
   "no-port": "Every port the engine may use on Tailscale already serves something.",
   pending: "The entry the engine added does not show yet; try again in a moment.",
+  slow: "Tailscale took too long to answer.",
 };
 const tunnelReason = (reason: unknown): string =>
   TUNNEL_REASONS[String(reason)] ?? TUNNEL_REASONS.failed!;
@@ -297,7 +315,9 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
       ? new Error(
           `This engine can only be reached from this computer. Give the address a tunnel serves port ${port} at, with: clawtrate-engine pair${homeFlag(values.home)} --host <name>; or let the engine add one on Tailscale, with: clawtrate-engine pair${homeFlag(values.home)} --tailscale`,
         )
-      : undefined;
+      : reason === "slow"
+        ? new Error(`${tunnelReason(reason)} No code was made.`)
+        : undefined;
   const answer = await ask(
     { home, given: values.home, platform },
     host === undefined ? { request: "code" } : { request: "code", host },
@@ -346,7 +366,7 @@ export async function runTunnelOff(options: ControlCommandOptions): Promise<void
   const off = await ask(where, { request: "tunnel-off" });
   const lines =
     off.result === "failed"
-      ? [`${tunnelReason(off.reason)} Nothing was removed.`]
+      ? [`${tunnelReason(off.reason)}${off.reason === "slow" ? "" : " Nothing was removed."}`]
       : off.removed === true
         ? ["The engine's entry on Tailscale is removed."]
         : off.entry === "not-ours"
