@@ -136,9 +136,13 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
   return { engine, closed };
 }
 
+/** The exit code for a failure: `PORT_TAKEN_EXIT` for a taken port, 1 for anything else. */
+export const exitCodeOf = (error: unknown): number =>
+  error instanceof PortTakenError ? PORT_TAKEN_EXIT : 1;
+
 const fail = (error: unknown): never => {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exit(error instanceof PortTakenError ? PORT_TAKEN_EXIT : 1);
+  process.exit(exitCodeOf(error));
 };
 
 /** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */

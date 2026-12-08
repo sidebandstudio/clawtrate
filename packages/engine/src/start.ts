@@ -83,6 +83,12 @@ export interface StartEngineOptions {
    * sends turns it on.
    */
   tunnel?: TunnelStarter;
+  /**
+   * The port stays the one from the last start, kept in the record whatever points at it, or
+   * `fallback` when none is kept; `free` is asked before listening, and a port it says is held
+   * fails the start as a taken port does. For `serve`, whose person's own tunnel may point at it.
+   */
+  fixedPort?: { fallback: number; free(port: number): Promise<boolean> };
 }
 
 /** The port the engine kept is taken: it does not move, since a device or a tunnel points at it. */
@@ -205,7 +211,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(setUp === undefined ? {} : { setUp }),
     });
     const kept = options.port === undefined ? record.rememberedPort() : undefined;
-    const port = options.port ?? kept;
+    const { fixedPort } = options;
+    const port = options.port ?? kept ?? fixedPort?.fallback;
+    if (fixedPort !== undefined && port !== undefined && !(await fixedPort.free(port))) {
+      throw new PortTakenError(port);
+    }
     /**
      * The port is kept while something points at it (a device session, an entry or a leftover of
      * the tunnel on record) and forgotten once nothing does.
@@ -213,7 +223,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const settlePort = (): void => {
       try {
         if (server === undefined || record === undefined) return;
-        const needed = record.deviceRows().all().length > 0 || tunnelHolds(folder);
+        const needed =
+          fixedPort !== undefined || record.deviceRows().all().length > 0 || tunnelHolds(folder);
         if (needed) record.rememberPort(server.port);
         else record.forgetPort();
       } catch {
@@ -258,7 +269,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       sessionsChanged: settlePort,
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
-      throw kept !== undefined && taken ? new PortTakenError(kept) : error;
+      const fixed = kept ?? (fixedPort === undefined ? undefined : port);
+      throw fixed !== undefined && taken ? new PortTakenError(fixed) : error;
     });
     tunnel?.listening(server.port);
     settlePort();

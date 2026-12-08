@@ -10,7 +10,6 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import type { AgentSetUp } from "./agents/setup.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
 import { hostName } from "./devices/devices.ts";
-import { HomeInUseError } from "./home.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
@@ -18,7 +17,7 @@ import type { TunnelStarter } from "./tunnel/tunnel.ts";
 
 /** The port `serve` listens on when none was given and none was kept. */
 export const DEFAULT_SERVE_PORT = 4790;
-/** What `serve` and `pair` keep in the home: the port in use and the address a device is given. */
+/** What `pair` keeps in the home: the address a device is given. The port is in the record. */
 export const SERVE_FILE = "serve.json";
 
 /** `serve`'s home when none is given: a folder of its own, apart from the app's engine. */
@@ -30,7 +29,6 @@ export const pairLink = (host: string, code: string): string =>
   `clawtrate://pair?${new URLSearchParams({ host, code }).toString()}`;
 
 interface Kept {
-  port?: number;
   host?: string;
 }
 
@@ -48,7 +46,7 @@ function readKept(home: string): Kept {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw new Error(`The engine's settings file ${path} cannot be read.`, { cause: error });
   }
-  // A port the person's tunnel may point at is never dropped for a file that cannot be read.
+  // A host a person gave is never dropped for a file that cannot be read.
   const garbled = new Error(
     `The engine's settings file ${path} cannot be understood; it is left as it is.`,
   );
@@ -59,11 +57,10 @@ function readKept(home: string): Kept {
     throw new Error(garbled.message, { cause: error });
   }
   if (typeof kept !== "object" || kept === null || Array.isArray(kept)) throw garbled;
-  const { port, host } = kept as Record<string, unknown>;
-  if (port !== undefined && !validPort(port)) throw garbled;
+  const { host } = kept as Record<string, unknown>;
   const named = host === undefined ? undefined : hostName(host);
   if (host !== undefined && named === undefined) throw garbled;
-  return { ...(port !== undefined && { port }), ...(named !== undefined && { host: named }) };
+  return named === undefined ? {} : { host: named };
 }
 
 function keep(home: string, change: Kept): void {
@@ -105,6 +102,13 @@ const answers = (host: string, port: number): Promise<boolean> =>
     socket.once("error", () => done(false));
   });
 
+/**
+ * Whether nothing answers on `port` at loopback: a program listening on every address does not
+ * stop a bind to loopback alone, and a tunnel pointed at `localhost` could reach it.
+ */
+const portFree = async (port: number): Promise<boolean> =>
+  !(await Promise.all([answers("127.0.0.1", port), answers("::1", port)])).includes(true);
+
 /** A secret for this run alone, in memory only: nothing ever needs it. */
 const runSecret = (): string => randomBytes(48).toString("base64url");
 
@@ -145,52 +149,30 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     allowPositionals: false,
   });
   const home = homeOf(values.home, options.personHome);
-  const port = parsePort(values.port) ?? readKept(home).port ?? DEFAULT_SERVE_PORT;
+  const port = parsePort(values.port);
+  // A settings file that can't be read or understood fails the start before anything else.
+  readKept(home);
   const { agents, env, setUp, importFrom, computer, makeSecret = runSecret } = options;
-  const portInUse = (cause?: unknown) =>
-    new Error(`Port ${port} is in use; stop what uses it or give another with --port.`, { cause });
-  // A program listening on every address does not stop a bind to loopback alone, and a tunnel
-  // pointed at `localhost` could reach it: anything that answers on loopback holds the port.
-  const taken = await Promise.all([answers("127.0.0.1", port), answers("::1", port)]);
-  if (taken.includes(true)) {
-    // The engine of this home itself: its own line.
-    const running = await askControl(home, { request: "status" }, options.platform).catch(
-      () => undefined,
-    );
-    throw running?.ok === true ? new HomeInUseError(home) : portInUse();
-  }
-  let engine: Engine;
-  try {
-    engine = await startEngine({
-      home,
-      ownerSecret: makeSecret(),
-      port,
-      agents,
-      env,
-      setUp,
-      control: { platform: options.platform },
-      ...(options.tunnel === undefined ? {} : { tunnel: options.tunnel }),
-      ...(importFrom === undefined ? {} : { importFrom }),
-      ...(computer && { computer }),
-    });
-  } catch (error) {
-    // A person's tunnel points at one port: another is never picked in its place.
-    if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") {
-      throw portInUse(error);
-    }
-    throw error;
-  }
+  // The port is the engine's to keep, in its record: the one given, else the last one, else the
+  // default. A taken one fails the start with the engine's own line, never moving to another.
+  const engine = await startEngine({
+    home,
+    ownerSecret: makeSecret(),
+    ...(port === undefined ? {} : { port }),
+    fixedPort: { fallback: DEFAULT_SERVE_PORT, free: portFree },
+    agents,
+    env,
+    setUp,
+    control: { platform: options.platform },
+    ...(options.tunnel === undefined ? {} : { tunnel: options.tunnel }),
+    ...(importFrom === undefined ? {} : { importFrom }),
+    ...(computer && { computer }),
+  });
   const closed = new Promise<void>((resolve, reject) => {
     const close = (): void => void engine.close().then(resolve, reject);
     if (options.stop.aborted) return close();
     options.stop.addEventListener("abort", close, { once: true });
   });
-  try {
-    keep(home, { port: engine.port });
-  } catch (error) {
-    await engine.close();
-    throw error;
-  }
   options.stdout.write(
     [
       `The engine is running in ${home}.`,

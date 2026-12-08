@@ -40,7 +40,8 @@ import {
   runTunnelOff,
   SERVE_FILE,
 } from "../src/serve.ts";
-import { startEngine } from "../src/start.ts";
+import { exitCodeOf, PORT_TAKEN_EXIT } from "../src/bin.ts";
+import { PortTakenError, startEngine } from "../src/start.ts";
 import type { TunnelRun, TunnelStarter } from "../src/tunnel/tunnel.ts";
 import { connect, manualClock, SECRET } from "./socket.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
@@ -215,6 +216,9 @@ async function pairIn(personHome: string, argv: string[]) {
   return out.text;
 }
 
+const portTaken = (port: number) =>
+  `Port ${port} is in use by another program; the engine keeps its port for its devices.`;
+
 const codeOf = (text: string): string => /^Code: (\S+)$/m.exec(text)?.[1] ?? "";
 
 describe("serve", () => {
@@ -236,14 +240,24 @@ describe("serve", () => {
       ].join("\n"),
     );
     expect(statSync(home).mode & 0o777).toBe(0o700);
-    expect(statSync(join(home, SERVE_FILE)).mode & 0o777).toBe(0o600);
     await first.stop();
     expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
 
-    // The next run takes the port kept in the home.
+    // The next run takes the port the engine kept in its record, with no device paired: the
+    // settings file holds no port.
+    expect(existsSync(join(home, SERVE_FILE))).toBe(false);
     const second = await serveIn(personHome, ["--home", home]);
     expect(second.engine.port).toBe(port);
     await second.stop();
+
+    // The kept port taken by another program: the same line, and the exit code for it.
+    const blocker = createServer();
+    await new Promise<void>((resolve) => blocker.listen(port, "127.0.0.1", resolve));
+    onTestFinished(() => void blocker.close());
+    const taken = serveIn(personHome, ["--home", home]);
+    await expect(taken).rejects.toBeInstanceOf(PortTakenError);
+    await expect(taken).rejects.toThrow(portTaken(port));
+    expect(exitCodeOf(await taken.catch((error: unknown) => error))).toBe(PORT_TAKEN_EXIT);
   });
 
   it("uses its default home when none is given", async () => {
@@ -261,9 +275,9 @@ describe("serve", () => {
     await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
     onTestFinished(() => void blocker.close());
     const { port } = blocker.address() as { port: number };
-    await expect(serveIn(personHome, ["--home", home, "--port", String(port)])).rejects.toThrow(
-      `Port ${port} is in use; stop what uses it or give another with --port.`,
-    );
+    const given = serveIn(personHome, ["--home", home, "--port", String(port)]);
+    await expect(given).rejects.toBeInstanceOf(PortTakenError);
+    await expect(given).rejects.toThrow(portTaken(port));
     expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
   });
 
@@ -273,9 +287,9 @@ describe("serve", () => {
       const other = createServer((socket) => socket.destroy());
       await new Promise<void>((resolve) => other.listen(0, address, resolve));
       const { port } = other.address() as { port: number };
-      await expect(serveIn(personHome, ["--home", home, "--port", String(port)])).rejects.toThrow(
-        new Error(`Port ${port} is in use; stop what uses it or give another with --port.`),
-      );
+      const given = serveIn(personHome, ["--home", home, "--port", String(port)]);
+      await expect(given).rejects.toBeInstanceOf(PortTakenError);
+      await expect(given).rejects.toThrow(portTaken(port));
       await new Promise((resolve) => other.close(resolve));
     }
   });
@@ -1041,7 +1055,7 @@ describe("pair", () => {
     mkdirSync(home, { mode: 0o700 });
     const file = join(home, SERVE_FILE);
     const line = `The engine's settings file ${file} cannot be understood; it is left as it is.`;
-    for (const text of ["{port", "[]", '{"port":"4790"}', '{"port":70000}', '{"host":"a b"}']) {
+    for (const text of ["{host", "[]", '"text"', '{"host":5}', '{"host":"a b"}']) {
       writeFileSync(file, text);
       await expect(serveIn(personHome, ["--home", home])).rejects.toThrow(new Error(line));
       expect(readFileSync(file, "utf8")).toBe(text);
