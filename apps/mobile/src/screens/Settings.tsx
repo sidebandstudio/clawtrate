@@ -351,7 +351,7 @@ export function Settings({
 }) {
   const { connection } = state;
   const { busy } = useGatewayStatus();
-  const { send, redact, sample } = useRuntime();
+  const { send, redact, sample, engine } = useRuntime();
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
   const [page, setPage] = useState<Page | null>(null);
@@ -536,7 +536,7 @@ export function Settings({
           )}
         </SettingsGroup>
         <SettingsGroup title="Tools">
-          {!sample && visible && connection.status === "connected" && (
+          {!sample && !engine && visible && connection.status === "connected" && (
             <>
               <T3CodeConnect
                 key={connection.target}
@@ -562,7 +562,7 @@ export function Settings({
             onPress={sample ? undefined : () => openPage("messages")}
           />
         </SettingsGroup>
-        {!sample && (
+        {!sample && !engine && (
           <SettingsGroup title="Chats">
             <SettingsRow
               label={W.conversation}

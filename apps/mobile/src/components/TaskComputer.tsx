@@ -308,21 +308,29 @@ function drawBetween(from: LayoutRectangle, to: LayoutRectangle) {
   };
 }
 
-export function TaskComputer({
-  state,
-  opened,
-  taskKey,
-  onExpanded,
-  pane: screenPane,
-  children,
-}: {
+type TaskComputerProps = {
   state: ClawtrateState;
   opened: GatewayStamp;
   taskKey: string;
   onExpanded: (full: boolean) => void;
   pane?: ScreenPane | undefined;
   children: (row: ReactNode, signIn: ReactNode, scrollRow: boolean) => ReactNode;
-}) {
+};
+
+/** On an engine the task has no computer: its page draws without the row. */
+export function TaskComputer(props: TaskComputerProps) {
+  const { engine } = useRuntime();
+  return engine ? props.children(null, null, false) : <Computer {...props} />;
+}
+
+function Computer({
+  state,
+  opened,
+  taskKey,
+  onExpanded,
+  pane: screenPane,
+  children,
+}: TaskComputerProps) {
   const { c, scheme } = useTheme();
   const { send, session, client, redact } = useRuntime();
   const stack = stacked(useWindowDimensions().fontScale);

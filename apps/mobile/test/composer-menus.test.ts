@@ -207,6 +207,8 @@ type Screen = {
   refuse?: (command: BridgeCommand) => Error | null;
   /** The host's redactor (`Secrets.redact`): none by default. */
   redact?: (text: string) => string;
+  /** The app runs on an engine (`Runtime.engine`). */
+  engine?: boolean;
 };
 type Drawn = {
   renderer: ReactTestRenderer;
@@ -227,6 +229,7 @@ async function draw(
   const commands: BridgeCommand[] = [];
   let refuse = screen.refuse;
   const runtime = {
+    ...(screen.engine && { engine: true }),
     client,
     send: (command: BridgeCommand) => {
       commands.push(command);
@@ -643,6 +646,23 @@ describe('the "/" menu on iPhone (F-071)', () => {
     expect(gateway.calls("skills.library.activate")).toEqual([]);
     expect(gateway.calls("device.scopes.requestUpgrade")).toEqual([]);
     client.stop();
+  });
+
+  it("on the engine offers no library skill to attach, and a gateway still does", async () => {
+    for (const engine of [false, true]) {
+      const { client, gateway } = await openTask({ client: PHONE_CLIENT });
+      lists(gateway);
+      gateway.handlers["skills.library.list"] = () => library([tide], [moon]);
+      const drawn = await draw(client, { engine });
+      await focus(drawn);
+      await typeAt(drawn, "/");
+      await flush();
+      expect(rows(drawn).includes("moon-phase, Your skill")).toBe(!engine);
+      expect(rows(drawn)).toContain(SLASH_ROWS[0]);
+      if (engine)
+        expect(drawn.commands.map(({ type }) => type)).not.toContain("attachLibrarySkill");
+      client.stop();
+    }
   });
 
   async function pendingSelection(redact = (value: string) => value) {
