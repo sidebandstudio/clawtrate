@@ -5,17 +5,20 @@
 import {
   initialAccountsState,
   initialState,
+  type AccountsState,
   type Bot,
   type BotBinding,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
+  type GatewayAccount,
   type HostInfo,
 } from "@clawtrate/core";
 import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
 
@@ -42,10 +45,35 @@ const BOT: Bot = {
   isDefault: false,
 };
 
-/** A binding as the engine's client fills it: the bot's kind's account, and its default model. */
-const BINDING = {
+/** The engine's shell as its client folds it (#2089): Ada on Codex's default subscription. */
+const SHELL = {
+  sequence: 1,
+  tasks: [],
+  bots: [
+    {
+      id: "ada",
+      name: "Ada",
+      picture: null,
+      agent: "codex",
+      model: null,
+      effort: null,
+      subscription: "codex",
+      createdAt: 1,
+      status: "ready",
+      failure: null,
+      nameBy: null,
+    },
+  ],
+  subscriptions: [
+    { id: "codex", agent: "codex", name: "Codex", isDefault: true, limits: null, out: null },
+  ],
+  agents: [{ agent: "codex", state: "ready" }],
+} as unknown as Parameters<typeof foldAccounts>[1];
+
+/** A gateway's binding for the same bot, on a gateway's account. */
+const GATEWAY_BINDING = {
   botId: "ada",
-  primary: "codex/default",
+  primary: "codex/default@codex:codex",
   provider: "codex",
   model: "default",
   account: "codex:codex",
@@ -59,7 +87,7 @@ const BINDING = {
   fallbacksUnwritten: false,
 } as unknown as BotBinding;
 
-const CODEX = {
+const GATEWAY_CODEX: GatewayAccount = {
   id: "codex:codex",
   provider: "codex",
   label: "Default",
@@ -70,44 +98,29 @@ const CODEX = {
   made: null,
   keptBy: null,
   logoutSupported: false,
-  title: "Your ChatGPT plan",
-  detail: "Through Codex on this Mac.",
-} as const;
+};
 
 const info = { kind: "desktop", version: "1.0.0", readOnly: false } as HostInfo;
+
+const connectionOf = (engine: boolean): ConnectionState => ({
+  ...initialState.connection,
+  status: "connected",
+  gatewayUrl: "ws://127.0.0.1:1/ws",
+  gatewayId: "gw",
+  target: 1,
+  connectedAt: 9,
+  canWrite: true,
+  canAdmin: true,
+  ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
+});
 
 function draw(
   engine: boolean,
   accountsStatus: "ready" | "error" = "ready",
-  bindings: BotBinding[] = [],
+  more: Partial<AccountsState> = {},
 ): string {
-  const connection: ConnectionState = {
-    ...initialState.connection,
-    status: "connected",
-    gatewayUrl: "ws://127.0.0.1:1/ws",
-    gatewayId: "gw",
-    target: 1,
-    connectedAt: 9,
-    canWrite: true,
-    canAdmin: true,
-    ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
-  };
-  const accounts = {
-    ...initialAccountsState,
-    status: accountsStatus,
-    bindings,
-    accounts: bindings.length > 0 ? [CODEX] : [],
-    models: [
-      {
-        provider: "codex",
-        id: "default",
-        name: "Codex's default",
-        available: true,
-        levels: [],
-        defaultLevel: null,
-      },
-    ],
-  };
+  const connection = connectionOf(engine);
+  const accounts = { ...initialAccountsState, status: accountsStatus, ...more };
   const state: ClawtrateState = { ...initialState, connection, accounts, bots: [BOT] };
   const bridge = {
     info,
@@ -164,7 +177,15 @@ describe("a bot's Settings on the engine", () => {
   });
 
   it("shows the Account, model and What it's for rows once the engine fills the bot's binding", () => {
-    const html = draw(true, "ready", [BINDING]);
+    // The binding as the engine's client folds it from its shell.
+    const folded = foldAccounts(
+      { ...initialState, connection: connectionOf(true) },
+      SHELL,
+      { gatewayId: "gw", target: 1, connectedAt: 9 },
+      9,
+    ).accounts;
+    expect(folded.bindings).toHaveLength(1);
+    const html = draw(true, "ready", folded);
     expect(html).toContain('data-bs="account"');
     expect(html).toContain('aria-label="Account: Your ChatGPT plan. Open."');
     expect(html).not.toContain("codex:codex");
@@ -179,7 +200,11 @@ describe("a bot's Settings on the engine", () => {
     expect(html).not.toContain('data-testid="usage-row"');
     expect(html).not.toContain('data-bs="runs-on"');
     // On a gateway, the same binding keeps its line about the gateway's list.
-    const gateway = draw(false, "ready", [BINDING]);
+    const gateway = draw(false, "ready", {
+      bindings: [GATEWAY_BINDING],
+      accounts: [GATEWAY_CODEX],
+      models: folded.models,
+    });
     expect(gateway).toContain("as the gateway lists them");
     expect(gateway).toContain("Fast mode");
   });
