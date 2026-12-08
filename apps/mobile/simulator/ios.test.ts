@@ -232,6 +232,7 @@ import {
   until,
   viewerFailure,
   waitFor,
+  waitForLayout,
   waitGone,
   whereAre,
   withSetupCode,
@@ -3408,18 +3409,16 @@ describe("the iOS app", () => {
     const positions = async (stage: string, prefix: string, first: string, second: string) => {
       const firstId = `${prefix}-${first}`;
       const secondId = `${prefix}-${second}`;
-      let seen = "";
       // Each read runs to its end: a loaded hosted runner took 100 s for a short Maestro flow,
       // its start included, and a read stopped at 60 s failed every run (#1479).
-      const [firstBox, secondBox] = await until(
-        () => `${stage}: ${seen}`,
-        async () => {
-          const at = await layout();
-          seen = whereAre(at, firstId, secondId);
+      const [firstBox, secondBox] = await waitForLayout(
+        stage,
+        (at) => {
           const a = at.get(firstId)?.[0];
           const b = at.get(secondId)?.[0];
           return a && b ? ([a, b] as const) : undefined;
         },
+        { describe: (at) => whereAre(at, firstId, secondId) },
       );
       const center = ({ x1, x2, y1, y2 }: typeof firstBox) => ({
         x: Math.round((x1 + x2) / 2),
@@ -3434,8 +3433,14 @@ describe("the iOS app", () => {
       return { first: `${top.x},${top.y}`, second: `${bottom.x},${bottom.y}` };
     };
     const editorShot = async (name: string) => {
-      const box = (await layout()).get("order-editor")?.[0];
-      expect(box, "editor bounds").toBeDefined();
+      const box = await waitForLayout(
+        `editor bounds (${name})`,
+        (at) => at.get("order-editor")?.[0],
+        {
+          describe: (at) =>
+            at.size === 0 ? "empty screen hierarchy" : `no order-editor (saw ${at.size} ids)`,
+        },
+      );
       try {
         for (const [scheme, palette] of [
           ["light", LIGHT],
@@ -3444,8 +3449,7 @@ describe("the iOS app", () => {
           simctlOnce(["ui", env.device, "appearance", scheme]);
           await until(
             `the editor's ${scheme} background`,
-            async () =>
-              near(screen(box!.x2)(box!.x2 / 2, box!.y2 - 55), rgb(palette.bg)) || undefined,
+            async () => near(screen(box.x2)(box.x2 / 2, box.y2 - 55), rgb(palette.bg)) || undefined,
           );
           await shoot(name, scheme);
         }
