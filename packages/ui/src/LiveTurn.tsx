@@ -326,8 +326,18 @@ export function RunEnding({
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  const { notRun, repeated, cause, title, retry, resend, reason, details, resentAway } =
-    turnErrorOf(run, ending, transcript, taskKey, bot.name);
+  const {
+    notRun,
+    repeated,
+    cause,
+    signInRefused,
+    title,
+    retry,
+    resend,
+    reason,
+    details,
+    resentAway,
+  } = turnErrorOf(run, ending, transcript, taskKey, bot.name);
   if (resentAway) return null;
   const computerUse = cause?.kind === "computer-use-timeout";
   const canAdmin =
@@ -389,8 +399,9 @@ export function RunEnding({
     !run.retryGatewayChanged &&
     connection?.canAdmin &&
     connection.status === "connected" &&
-    ending.kind === "not-run" &&
-    (ending.cause?.kind === "no-account" || ending.cause?.kind === "account-missing");
+    (signInRefused ||
+      (ending.kind === "not-run" &&
+        (ending.cause?.kind === "no-account" || ending.cause?.kind === "account-missing")));
   if (dismissed) {
     return (
       <button
@@ -407,7 +418,7 @@ export function RunEnding({
   // A stop at the turn limit stops the other bots' runs it started too, as Stop does (F-296).
   const also =
     ending.kind === "turn-limit" ? stoppedWithLines(run, (key) => botOfSession(bots, key)) : [];
-  const ways = run.retryGatewayChanged ? [] : (notRun?.ways ?? []);
+  const ways = run.retryGatewayChanged || signInRefused ? [] : (notRun?.ways ?? []);
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
   // like, and how the gateway ended this run, with the same repairs.
   const helpable =

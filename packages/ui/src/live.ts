@@ -843,6 +843,12 @@ export function turnErrorOf(
     ending.cause?.kind !== "passing-fault" &&
     repeatedNotRun(run, transcript.runs, transcript.items);
   const cause = ending.kind === "not-run" ? ending.cause : null;
+  // The gateway's typed result says the provider refused the account's sign-in (#1761): the card
+  // says so, as Get help does, and its way is the account, never the model. A cause the gateway's
+  // words name keeps its own; words alone never say it.
+  const signInRefused =
+    run.error?.reason === "auth" &&
+    (ending.kind === "failed" || (ending.kind === "not-run" && (!cause || cause.kind === "other")));
   // The app's own limit and the gateway's are worded apart: each says who ended the turn.
   const title = notRun
     ? notRun.title
@@ -859,14 +865,16 @@ export function turnErrorOf(
       ? retry
       : null;
   const reason = notRun
-    ? cause?.kind === "other" &&
-      namesModel(cause) &&
-      (repeated || !resend) &&
-      !run.retryGatewayChanged
-      ? "Choose another model for this bot."
-      : (cause?.kind === "still-setting-up" || cause?.kind === "passing-fault") && resend
-        ? `${notRun.reason} Try again.`
-        : notRun.reason
+    ? signInRefused
+      ? ATTEMPT_FAILURE_WORDS.auth
+      : cause?.kind === "other" &&
+          namesModel(cause) &&
+          (repeated || !resend) &&
+          !run.retryGatewayChanged
+        ? "Choose another model for this bot."
+        : (cause?.kind === "still-setting-up" || cause?.kind === "passing-fault") && resend
+          ? `${notRun.reason} Try again.`
+          : notRun.reason
     : ending.kind === "turn-limit"
       ? "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off."
       : ending.kind === "gateway-timeout"
@@ -886,6 +894,7 @@ export function turnErrorOf(
     notRun,
     repeated,
     cause,
+    signInRefused,
     title,
     retry,
     resend,

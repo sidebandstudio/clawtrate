@@ -169,6 +169,15 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("turn-error")).toContainText("Change account"),
   },
   {
+    scene: "not-run-sign-in-refused",
+    rows: "F-480",
+    query: "&access=admin",
+    ready: (page) =>
+      expect(
+        page.getByTestId("turn-error").getByRole("button", { name: "Connect an account" }),
+      ).toBeVisible(),
+  },
+  {
     scene: "not-run-other",
     rows: "F-480",
     ready: (page) =>

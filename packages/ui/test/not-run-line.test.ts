@@ -1129,3 +1129,67 @@ describe("a passing fault of the gateway's own is never blamed on the model", ()
     expect(html).not.toContain("odel");
   });
 });
+
+describe("#1761: a sign-in the gateway's typed result says the provider refused", () => {
+  const card = (run: Run) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: {
+          getState: () => ({
+            ...initialState,
+            connection: { ...initialState.connection, status: "connected", canAdmin: true },
+          }),
+        } as unknown as ClawtrateBridge,
+        children: createElement(RunEndingCard, {
+          run,
+          bot: { id: "otto", name: "Otto" } as Bot,
+          transcript: {
+            ...emptyActivity,
+            sessionKey: KEY,
+            status: "ready",
+            items: mapHistory([]),
+            runs: [run],
+            error: null,
+            hasMore: false,
+          } as Transcript,
+          taskKey: KEY,
+        }),
+      }),
+    );
+  const typed = (run: Run): Run => ({ ...run, error: { ...run.error!, reason: "auth" } });
+  const REFUSED = "The provider refused the last attempt&#x27;s sign-in.";
+
+  it("a message the gateway couldn't run says so and offers Connect an account, not another model", () => {
+    const words = failed("Error: model unavailable");
+    expect(endingOf(words)?.kind).toBe("not-run");
+    expect(card(words)).toContain("Choose another model for this bot.");
+    const html = card(typed(words));
+    expect(html).toContain(REFUSED);
+    expect(html).toContain("Connect an account");
+    expect(html).not.toContain("hoose another model");
+    expect(html).not.toContain("Change model");
+  });
+
+  it("a failed turn says so and offers Connect an account", () => {
+    const html = card(typed(failed("The request failed.", { reportedStartAt: NOW + 1 })));
+    expect(html).toContain(REFUSED);
+    expect(html).toContain("Connect an account");
+  });
+
+  it("the same words without a typed reason keep today's card", () => {
+    const signIn = "Couldn't sign in to the AI service: the model's provider said no.";
+    const notRun = failed(signIn);
+    expect(endingOf(notRun)?.kind).toBe("not-run");
+    expect(card(notRun)).toContain("Choose another model for this bot.");
+    expect(card(notRun)).not.toContain("Connect an account");
+    const turn = failed(signIn, { reportedStartAt: NOW + 1 });
+    expect(endingOf(turn)?.kind).toBe("failed");
+    expect(card(turn)).not.toContain("Connect an account");
+  });
+
+  it("a not-run cause the gateway's words name keeps its own words and way", () => {
+    const html = card(typed(failed('No API key found for provider "acme".')));
+    expect(html).toContain("Add an account, or choose another model.");
+    expect(html).not.toContain(REFUSED);
+  });
+});

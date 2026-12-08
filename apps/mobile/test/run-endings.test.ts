@@ -297,6 +297,21 @@ const noteOf = (run: Run, bots: ClawtrateState["bots"] = []) =>
   endingRows(run, blank({ runs: [run] }), "Otto", true, bots).find((row) => row.kind === "ending")
     ?.text ?? null;
 
+describe("#1761: a sign-in the gateway's typed result says the provider refused", () => {
+  const notRun = (reason?: "auth"): Run =>
+    ended("failed", {
+      error: { message: "Error: model unavailable", kind: null, ...(reason ? { reason } : {}) },
+    });
+  const reasonOf = (run: Run) =>
+    endingRows(run, blank({ runs: [run] }), "Otto", true).find((row) => row.kind === "turn-error")
+      ?.reason;
+
+  it("the card says the sign-in was refused, as the desktop's does, not to choose another model", () => {
+    expect(reasonOf(notRun())).toBe("Choose another model for this bot.");
+    expect(reasonOf(notRun("auth"))).toBe("The provider refused the last attempt's sign-in.");
+  });
+});
+
 describe("F-647: a message sent again in the chat", () => {
   const original = "run-1";
   const retry = notRunRetryKey(KEY, original);

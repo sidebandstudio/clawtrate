@@ -58,6 +58,7 @@ export const LIVE_SCENES = [
   "not-run-no-account",
   "not-run-other",
   "not-run-sign-in",
+  "not-run-sign-in-refused",
   "not-run-billing",
   "not-run-setting-up",
   "not-run-files-gone",
@@ -1063,6 +1064,22 @@ export function liveScene(
             message:
               "⚠️ Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`.",
             kind: null,
+          },
+        }),
+        steps: [],
+      };
+    // The provider refused the account's sign-in, typed on the run's end, and the gateway's summary
+    // names the model (#1761): the card says the sign-in, as Get help does, and offers Connect.
+    case "not-run-sign-in-refused":
+      return {
+        initial: withRun(base, now, {
+          state: "failed",
+          reportedStartAt: null,
+          endedAt: now - 2 * SECOND,
+          error: {
+            message: "All models failed (1): acme/acme-1: 401 Unauthorized (auth)",
+            kind: null,
+            reason: "auth",
           },
         }),
         steps: [],
