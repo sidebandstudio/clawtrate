@@ -6,6 +6,7 @@ import type {
   AgentCapabilities,
   AgentEvent,
   AgentSession,
+  NameTaskInput,
   OpenSessionInput,
   RequestEvent,
   RequestOption,
@@ -52,6 +53,8 @@ export interface ScriptedAgentOptions {
   readonly capabilities?: Partial<AgentCapabilities>;
   /** The agent's session id it reports, unless it is asked to resume another. */
   readonly sessionId?: string;
+  /** How it names a task; without one it has no `nameTask`. */
+  readonly nameTask?: (input: NameTaskInput) => Promise<string>;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -69,10 +72,12 @@ export class ScriptedAgent implements AgentAdapter {
   readonly steered: string[] = [];
   /** Each turn started, as it was given, in order. */
   readonly started: TurnInput[] = [];
+  readonly nameTask?: (input: NameTaskInput) => Promise<string>;
   readonly #options: ScriptedAgentOptions;
 
   constructor(options: ScriptedAgentOptions) {
     this.#options = options;
+    if (options.nameTask !== undefined) this.nameTask = options.nameTask;
   }
 
   capabilities(): AgentCapabilities {

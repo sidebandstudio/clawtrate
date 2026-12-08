@@ -20,6 +20,7 @@ import { ENGINE_RULES } from "./rules.ts";
 import { createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
 import { checkMainTasks } from "./tasks/main.ts";
+import { createNamer, type Namer } from "./tasks/naming.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { Live } from "./turns/live.ts";
@@ -95,12 +96,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   let record: EngineHomeRecord | undefined;
   let runner: TurnRunner | undefined;
+  let namer: Namer | undefined;
   let worker: Worker | undefined;
   let server: EngineServer | undefined;
   let tools: ToolEndpoint | undefined;
 
   const shutDown = async (): Promise<void> => {
     try {
+      // Name calls end first and at once: none is waited on, and none touches the record after.
+      namer?.close();
       // All begin at once, so nothing new starts once the close has begun.
       const serverClosed = server?.close();
       // Every token ends with the engine.
@@ -129,6 +133,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       importFrom === undefined ? { deciders: IMPORT_UNAVAILABLE.deciders } : {},
     );
     const live = new Live();
+    const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
+    const resolveBot = createBotResolver({ record, botsRoot, rules });
+    namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
     // The agents' tools, on the socket's listener; handed-over files are kept in the home.
     tools = createToolEndpoint({ record, botsRoot, home: folder, clock });
     server = await startEngineServer({
@@ -145,7 +152,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ? IMPORT_UNAVAILABLE.readers
           : importReaders({ record, importFrom })),
       },
-      callers: botCallers({ record, botsRoot }),
+      callers: { ...botCallers({ record, botsRoot }), ...namer.callers },
       clock,
       live,
       tools,
@@ -155,8 +162,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     checkMainTasks(record, clock.now());
     // An import left running by a process that ended has stopped, whether or not this one imports.
     checkImports({ record, at: clock.now() });
-    const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
-    const resolveBot = createBotResolver({ record, botsRoot, rules });
     const { computer } = options;
     const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
     runner = createTurnRunner({
@@ -172,6 +177,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     worker = record.startWorker({
       handlers: {
         ...runner.handlers,
+        ...namer.handlers,
         ...botEffectHandlers(botsRoot),
         ...(importFrom === undefined
           ? {}
@@ -179,6 +185,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       now: clock.now,
       wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
+      pools: namer.pools,
     });
   } catch (error) {
     await shutDown();

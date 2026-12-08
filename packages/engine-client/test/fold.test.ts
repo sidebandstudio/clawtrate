@@ -83,6 +83,39 @@ describe("the task record", () => {
     expect(record.messages.map((message) => message.id)).toEqual(["m1"]);
   });
 
+  it("folds a queued message sent now: steered into the running turn, or its turn first", () => {
+    const sent = (id: string, turnId: string, ordinal: number) =>
+      event("message.sent", {
+        messageId: id,
+        role: "person",
+        text: id,
+        ordinal,
+        startsTurn: turnId,
+      });
+    let record = applyEvents(empty, [
+      sent("m1", "u1", 1),
+      event("turn.began", { turnId: "u1", canSteer: true }),
+      sent("m2", "u2", 2),
+      sent("m3", "u3", 3),
+      sent("m4", "u4", 4),
+    ]);
+    record = applyEvents(record, [
+      event("message.steered", { messageId: "m2", queuedTurnId: "u2", turnId: "u1" }),
+    ]);
+    expect(record.turns.map((turn) => turn.id)).toEqual(["u1", "u3", "u4"]);
+    expect(record.messages[1]).toMatchObject({ id: "m2", status: "steered", turnId: "u1" });
+    record = applyEvents(record, [
+      event("turn.ended", { turnId: "u1", status: "finished" }),
+      event("turn.moved-first", { turnId: "u4", behind: ["u3"] }),
+    ]);
+    expect(record.turns.map((turn) => [turn.id, turn.messageId, turn.status])).toEqual([
+      ["u1", "m1", "finished"],
+      ["u4", "m4", "queued"],
+      ["u3", "m3", "queued"],
+    ]);
+    expect(record.messages.map((message) => message.id)).toEqual(["m1", "m2", "m3", "m4"]);
+  });
+
   it("holds a reply's streamed text until the stored message is whole", () => {
     const piece = { taskId: "t1", turnId: "u1", messageId: "b1", text: "Hel" };
     let record: TaskRecord = applyLive(empty, piece);
