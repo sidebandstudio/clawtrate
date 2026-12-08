@@ -98,6 +98,8 @@ export interface Devices {
    * here, before its last use moves.
    */
   use(id: string): boolean;
+  /** Writes the session's last use, when it is later than the one written: its last socket closed. */
+  flush(id: string): void;
   revoke(id: string): boolean;
   rename(id: string, name: string): boolean;
   list(connected: (id: string) => boolean): DeviceSummary[];
@@ -106,7 +108,7 @@ export interface Devices {
   /** The hosts answered for device sessions: those of live sessions and live codes. */
   hosts(): Set<string>;
   sharing(): Sharing;
-  /** Stops the expiry timer. */
+  /** Writes every session's last use and stops the expiry timer. */
   close(): void;
 }
 
@@ -188,6 +190,12 @@ export function createDevices(options: DevicesOptions): Devices {
   };
   schedule();
 
+  const flush = (session: Session): void => {
+    if (session.lastUse <= session.lastSeenAt) return;
+    session.lastSeenAt = session.lastUse;
+    rows.seen(session.id, session.lastSeenAt);
+  };
+
   /**
    * A code or a session is for the host it names, or with none for the owner's own hosts: a
    * device paired through one host is never let in through another.
@@ -260,6 +268,10 @@ export function createDevices(options: DevicesOptions): Devices {
       touch(session);
       return true;
     },
+    flush(id) {
+      const session = sessions.get(id);
+      if (session !== undefined) flush(session);
+    },
     revoke(id) {
       if (!sessions.has(id)) return false;
       end([id]);
@@ -292,6 +304,7 @@ export function createDevices(options: DevicesOptions): Devices {
     },
     sharing: state,
     close() {
+      for (const session of sessions.values()) flush(session);
       timer?.cancel();
       timer = undefined;
     },

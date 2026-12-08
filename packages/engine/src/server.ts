@@ -467,6 +467,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.gone.abort();
       for (const taskId of [...connection.live.keys()]) unfollowTask(connection, taskId);
       connections.delete(connection);
+      const { deviceId } = connection;
+      if (deviceId === undefined || deviceConnected(deviceId)) return;
+      try {
+        devices.flush(deviceId);
+      } catch {
+        // The record was closed first: what it last wrote stands.
+      }
     });
     // `ws` closes the socket after an error of its own (a frame past its limit, bad UTF-8).
     socket.on("error", () => {});

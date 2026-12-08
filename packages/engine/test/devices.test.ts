@@ -209,6 +209,41 @@ describe("device sessions", () => {
     expect((await hello(port, token)).frame).toEqual(REFUSED);
   });
 
+  it("write their last use when their last socket closes and when the engine closes, so a restart keeps it", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const clock = manualClock();
+    const server = await serve(record, { clock });
+    const me = await owner(server.port);
+    const pairing = await pair(server.port, (await makeCode(me)).code);
+    const { id, token } = (pairing.frame as { device: { id: string; token: string } }).device;
+    pairing.peer.socket.close();
+    await pairing.peer.closed;
+    const pairedAt = clock.now();
+    const first = (await hello(server.port, token)).peer;
+    const second = (await hello(server.port, token)).peer;
+    clock.advance(10 * 60_000);
+    expect(await untilPong(first)).toEqual([]);
+    first.socket.close();
+    await first.closed;
+    // Another socket is still open: nothing is written yet.
+    expect(await untilPong(me)).toEqual([]);
+    expect(lastSeen(path, id)).toBe(pairedAt);
+    second.socket.close();
+    await vi.waitFor(() => expect(lastSeen(path, id)).toBe(clock.now()));
+
+    const third = (await hello(server.port, token)).peer;
+    clock.advance(10 * 60_000);
+    expect(await untilPong(third)).toEqual([]);
+    const used = clock.now();
+    await server.close();
+    expect(lastSeen(path, id)).toBe(used);
+
+    const again = await serve(record, { clock });
+    const listed = await ask(await owner(again.port), "read", "devices.list");
+    expect(listed).toMatchObject({ value: [{ id, lastSeenAt: used }] });
+  });
+
   it("a revoke closes the device's open sockets at once, and its token is refused after", async () => {
     const { port, me } = await setUp();
     const phone = await paired(port, (await makeCode(me)).code);
