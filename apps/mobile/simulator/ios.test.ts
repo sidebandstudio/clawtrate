@@ -11018,6 +11018,63 @@ describe("the iOS app", () => {
       await shoot("engine-stopped");
     },
   );
+
+  it(
+    "on the engine: hidden controls: a task has no Computer row, Settings no T3 Code row or Home and chats, Usage only the limits, and the composer no skill to attach",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          launch({ fresh: true, engine: true });
+          await steps(`engine-hidden-composer-${tag}`, [
+            waitFor({ id: "home" }, 120_000),
+            waitFor({ id: `bot-${ada}` }, 60_000),
+            tap({ id: `bot-${ada}` }),
+            waitFor({ id: "composer-field" }, 60_000),
+            typeInto("composer-field", "/"),
+            notSee({ text: ".*Your skill.*" }),
+            notSee({ id: "skill-line" }),
+            typeInto("composer-field", "Water the beds"),
+            notSee({ id: "token-chip" }),
+          ]);
+          await shoot(`engine-hidden-composer-${tag}`, "dark");
+          await steps(`engine-hidden-task-${tag}`, [
+            ...chatAction("Task details"),
+            waitFor({ id: "task-info" }, 20_000),
+            notSee({ id: "phone-computer-row" }),
+          ]);
+          await shoot(`engine-hidden-task-${tag}`, "dark");
+          launch({ engine: true });
+          await steps(`engine-hidden-settings-${tag}`, [
+            waitFor({ id: "home" }, 120_000),
+            ...openSettings,
+            waitFor({ id: "usage-open" }),
+            notSee({ id: "t3-code-row" }),
+            notSee({ id: "conversation-open" }),
+            notSee({ text: "Chats" }),
+          ]);
+          await shoot(`engine-hidden-settings-${tag}`, "dark");
+          await steps(`engine-hidden-usage-${tag}`, [
+            tap({ id: "usage-open" }),
+            waitFor({ id: "usage-screen" }, 20_000),
+            waitFor({ text: "Provider limits" }, 20_000),
+            notSee({ id: "usage-period-week" }),
+            notSee({ id: "usage-all-total" }),
+          ]);
+          await shoot(`engine-hidden-usage-${tag}`, "dark");
+        }
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
 });
 
 /** A gateway frame, as far as the echoing relay reads and changes it. */
