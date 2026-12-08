@@ -24,6 +24,23 @@ public final class ClawtrateFetchModule: Module {
     Name("ClawtrateFetch")
     Events("setupSocket")
 
+    // Whether the app runs in the iOS Simulator, and its environment there, where the Simulator
+    // checks name a test engine (src/host/dev-engine.ts). A device reads nothing.
+    Function("isSimulator") { () -> Bool in
+      #if targetEnvironment(simulator)
+        return true
+      #else
+        return false
+      #endif
+    }
+    Function("simulatorEnvironment") { (name: String) -> String? in
+      #if targetEnvironment(simulator)
+        return ProcessInfo.processInfo.environment[name]
+      #else
+        return nil
+      #endif
+    }
+
     AsyncFunction("openSetupSocket") { (id: String, url: String) in
       self.setupSockets.open(id: id, url: url) { [weak self] id, kind, data in
         var event = ["id": id, "kind": kind]

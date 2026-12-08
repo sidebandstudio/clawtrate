@@ -160,7 +160,10 @@ export function startRuntime(): Runtime {
       });
   const { client, session } = gateway
     ? { client: gateway, session: createBridgeSession(gateway, { attachments }) }
-    : engineClient(host.createWebSocket, devEngine!.credential);
+    : engineClient(host.createWebSocket, devEngine!);
+  // On an engine, nothing is kept in the Keychain or marks the install.
+  const kept = gateway ? host.storage : NOTHING_KEPT;
+  const installed = gateway ? markInstalled : () => {};
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
   // A chat and Search can hold one task at once (`holds.ts`).
@@ -187,10 +190,10 @@ export function startRuntime(): Runtime {
     )
       throw new Error("Wait for the current gateway change, then try again.");
     const result = await holds.apply(command);
-    if (command.type === "connect" || command.type === "retry") markInstalled();
+    if (command.type === "connect" || command.type === "retry") installed();
     return result;
   };
-  const drafts = createDrafts(host.storage, client.store);
+  const drafts = createDrafts(kept, client.store);
   const attached = createAttached(attachments, pickers);
   const questions = createQuestionDrafts(client.store);
   const arrangements = createArrangements(READS_STORE);
@@ -201,7 +204,7 @@ export function startRuntime(): Runtime {
     gateway ? gatewayStore : createGatewayStore(NOTHING_KEPT),
     client,
     installedBefore,
-    markInstalled,
+    installed,
     (id) =>
       eraseLocalGateway(id, {
         drafts,

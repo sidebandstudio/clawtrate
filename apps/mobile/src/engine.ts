@@ -2,7 +2,7 @@
 // start (`runtime.ts`). What the screens call on core's client directly is sent here as its bridge
 // command, which the session answers or refuses, or is refused at once when it has none.
 
-import type { BridgeSession, ClawtrateClient } from "@clawtrate/core";
+import type { BridgeCommand, BridgeSession, ClawtrateClient } from "@clawtrate/core";
 import {
   createEngineClient,
   createEngineSession,
@@ -37,12 +37,22 @@ const refuse = (): never => {
 };
 const refuseRead = async (): Promise<never> => refuse();
 
+/**
+ * The engine at `url` alone hears the credential: a connect to any other address, typed or saved,
+ * is refused before the engine's client sees it.
+ */
 export function engineClient(
   open: (url: string) => EngineSocket,
-  credential: string,
+  { url, credential }: { url: string; credential: string },
 ): { client: PhoneClient; session: BridgeSession } {
   const engine = createEngineClient({ open, credential });
-  const session = createEngineSession(engine);
+  const engineSession = createEngineSession(engine);
+  const elsewhere = (command: BridgeCommand) => command.type === "connect" && command.url !== url;
+  const session: BridgeSession = {
+    ...engineSession,
+    apply: (command) =>
+      elsewhere(command) ? Promise.reject(new NotAvailable()) : engineSession.apply(command),
+  };
   const client: PhoneClient = {
     store: engine.store,
     get state() {
@@ -50,7 +60,10 @@ export function engineClient(
     },
     start: (options) => engine.start(options),
     stop: () => engine.stop(),
-    connect: (options) => engine.connect(options),
+    connect: async (options) => {
+      if (options.url !== url) refuse();
+      return engine.connect(options);
+    },
     savedSettings: () => engine.savedSettings(),
     disconnect: async () => engine.disconnect(),
     readComposerMenu: (key, trigger, query) =>

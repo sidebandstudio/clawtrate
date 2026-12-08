@@ -10976,7 +10976,7 @@ describe("the iOS app", () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const [ada, otto] = await engineBots(engine.url, engine.credential, ["Ada", "Otto"]);
-      launch({ fresh: true, engine });
+      launch({ fresh: true, engine: true });
       await steps("engine-home", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-${ada}`, text: ".*Ada.*" }, 60_000),

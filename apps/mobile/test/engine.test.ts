@@ -15,33 +15,42 @@ import type { IosHost } from "../src/host/index.ts";
 import type { Runtime } from "../src/runtime.ts";
 
 const hint = vi.hoisted(() => ({ url: "", credential: "" }));
+/** What the app did through its host: each socket it opened, each key it kept, the install mark. */
+const host = vi.hoisted(() => ({ opened: [] as string[], kept: [] as string[], installed: 0 }));
 
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
 vi.mock("../src/host/index.ts", () => {
   const storage: KeyValueStore = {
     get: async () => null,
-    set: async () => {},
+    set: async (key) => {
+      host.kept.push(key);
+    },
     delete: async () => {},
   };
   const unused = () => {
     throw new Error("not on an engine");
   };
-  const host: Partial<IosHost> = {
+  const iosHost: Partial<IosHost> = {
     host: {
       client: { displayName: "Clawtrate iPhone", version: "0.1.0", platform: "ios" },
       storage,
-      createWebSocket: (url) => new WebSocket(url) as unknown as WebSocketLike,
+      createWebSocket: (url) => {
+        host.opened.push(url);
+        return new WebSocket(url) as unknown as WebSocketLike;
+      },
       signer: { loadIdentity: unused, sign: unused },
       randomId: randomUUID,
     },
-    gateways: createGatewayStore(storage),
+    gateways: createGatewayStore({ ...storage, set: async () => {} }),
     devGateway: null,
     devEngine: hint,
     secrets: { redact: (text) => text, excerpt: (text) => text } as IosHost["secrets"],
     installedBefore: false,
-    markInstalled: () => {},
+    markInstalled: () => {
+      host.installed += 1;
+    },
   };
-  return { createIosHost: () => host };
+  return { createIosHost: () => iosHost };
 });
 
 const REPLY = "The beds are watered.";
@@ -164,5 +173,30 @@ describe("the app on an engine", () => {
     expect(() => runtime.client.requireNoPendingGatewayMessages()).toThrow(NOT_AVAILABLE);
     // The engine stays connected: a refusal is the command's alone.
     expect(runtime.client.state.connection.status).toBe("connected");
+  });
+
+  it("sends the credential to the engine it was started on and no other address", async () => {
+    const elsewhere = "wss://elsewhere.example/ws";
+    await expect(runtime.send({ type: "connect", url: elsewhere, token: null })).rejects.toThrow(
+      NOT_AVAILABLE,
+    );
+    await expect(runtime.client.connect({ url: elsewhere })).rejects.toThrow(NOT_AVAILABLE);
+    await expect(
+      runtime.send({ type: "connect", url: "ws://127.0.0.1:1/ws", token: null }),
+    ).rejects.toThrow(NOT_AVAILABLE);
+    expect(host.opened.every((url) => url === hint.url)).toBe(true);
+    expect(runtime.client.state.connection).toMatchObject({
+      status: "connected",
+      gatewayUrl: hint.url,
+    });
+  });
+
+  it("keeps drafts in memory and leaves the install unmarked", async () => {
+    const at = runtime.drafts.place(runtime.client.state.connection, "agent:ada:roses").key;
+    runtime.drafts.set(at, "Water the roses");
+    expect(runtime.drafts.get(at)).toBe("Water the roses");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(host.kept).toEqual([]);
+    expect(host.installed).toBe(0);
   });
 });

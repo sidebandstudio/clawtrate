@@ -20,6 +20,8 @@ export const ENGINE_REPLY = "The beds are watered.";
 export const ENGINE_WORKING = "Checking the next bed";
 
 const WAIT_MS = 15 * 60_000;
+/** How long the owner's client may take to be let in. */
+const WELCOME_MS = 30_000;
 const clock = {
   sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref()),
 };
@@ -72,12 +74,21 @@ export async function engineBots(
   try {
     await client.connect({ url });
     await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        stop();
+        reject(
+          new Error(`The engine at ${url} didn't let its owner in within ${WELCOME_MS / 1000} s.`),
+        );
+      }, WELCOME_MS);
       const check = () => {
         const { status, error } = client.state.connection;
+        if (status !== "connected" && status !== "error") return;
+        clearTimeout(timer);
+        stop();
         if (status === "connected") resolve();
-        if (status === "error") reject(new Error(error?.message ?? "The engine refused."));
+        else reject(new Error(`The engine refused its owner: ${error?.message ?? "no reason"}`));
       };
-      client.store.subscribe(check);
+      const stop = client.store.subscribe(check);
       check();
     });
     const ids: string[] = [];

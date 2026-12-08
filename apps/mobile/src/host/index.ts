@@ -8,7 +8,7 @@ import { Directory, Paths } from "expo-file-system";
 import { requestCameraPermissionsAsync } from "expo-image-picker";
 import * as SecureStore from "expo-secure-store";
 import { Settings, type ViewProps } from "react-native";
-import { devEngineHint, type DevEngineHint } from "./dev-engine.ts";
+import { devEngineHint, type DevEngineHint, type SimulatorCheck } from "./dev-engine.ts";
 import { approvalInstructionsFor, devGatewayHint, type DevGatewayHint } from "./dev-gateway.ts";
 import { createHostFetch, type NativeFetch } from "./fetch.ts";
 import { createSetupSocketFactory, type NativeSetupSocket } from "./setup-socket.ts";
@@ -129,11 +129,13 @@ export function createIosHost(): IosHost {
   const camera = requireNativeModule<CameraCheck>("ClawtrateCamera");
   const pickers = createPickers(camera);
   pickers.sweep();
-  const fetch = requireNativeModule<NativeFetch & NativeSetupSocket>("ClawtrateFetch");
+  const fetch = requireNativeModule<NativeFetch & NativeSetupSocket & SimulatorCheck>(
+    "ClawtrateFetch",
+  );
   return {
     createSetupSocket: createSetupSocketFactory(fetch),
     devGateway,
-    devEngine: devEngineHint((key) => Settings.get(key)),
+    devEngine: devEngineHint(fetch),
     gateways,
     secrets,
     installedBefore: Settings.get(INSTALL_MARK) === "1",

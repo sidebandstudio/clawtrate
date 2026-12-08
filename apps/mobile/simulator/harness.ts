@@ -774,6 +774,7 @@ export function runWithin(
   args: string[],
   limitMs: number,
   input?: string,
+  environment?: NodeJS.ProcessEnv,
 ): SimctlResult {
   // The device's unified log (`appLog`) can run past spawnSync's 1 MB default. A run that prints
   // past this ends with ENOBUFS, and `simctlOutput` fails it rather than return part of its output.
@@ -783,6 +784,7 @@ export function runWithin(
     timeout: limitMs,
     killSignal: "SIGKILL",
     input,
+    env: environment,
   });
   // A run that couldn't start has no output at all, where an error's message expects text.
   return { ...result, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
@@ -829,21 +831,27 @@ function exited(result: SimctlResult): boolean {
 }
 
 /** A run's output, or an error that names the command and holds what simctl said. */
+/** A message with the test engine's credential taken out, as the gateway's token is from its logs. */
+function scrubbed(message: string): Error {
+  const credential = process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL;
+  return new Error(credential ? message.replaceAll(credential, "[redacted]") : message);
+}
+
 function simctlOutput(args: string[], result: SimctlResult, limitMs: number): string {
   if (stoppedAtLimit(result))
-    throw new Error(
+    throw scrubbed(
       `simctl ${args.join(" ")}: stopped after ${limitMs / 1000} s with no answer\n${result.stderr}`,
     );
   // Any other error of the run's own, even at exit 0, leaves its output untrusted: with ENOBUFS,
   // all it printed past the buffer was dropped, and a token there would go unseen.
   if (result.error) {
     const code = (result.error as NodeJS.ErrnoException).code ?? result.error.message;
-    throw new Error(`simctl ${args.join(" ")}: the run failed with ${code}\n${result.stderr}`);
+    throw scrubbed(`simctl ${args.join(" ")}: the run failed with ${code}\n${result.stderr}`);
   }
   // A run a signal ended said what it had up to then, which is no answer.
   if (result.signal)
-    throw new Error(`simctl ${args.join(" ")}: ended by ${result.signal}\n${result.stderr}`);
-  if (result.status !== 0) throw new Error(`simctl ${args.join(" ")}: ${result.stderr}`);
+    throw scrubbed(`simctl ${args.join(" ")}: ended by ${result.signal}\n${result.stderr}`);
+  if (result.status !== 0) throw scrubbed(`simctl ${args.join(" ")}: ${result.stderr}`);
   return result.stdout;
 }
 
@@ -906,7 +914,7 @@ export function simctlRead(
   const limit = simctlLimit(args);
   const clock = total?.now ?? (() => 0);
   const end = total ? clock() + total.ms : Infinity;
-  const ranOut = () => new Error(`simctl ${args.join(" ")}: ran out of its ${total?.ms} ms`);
+  const ranOut = () => scrubbed(`simctl ${args.join(" ")}: ran out of its ${total?.ms} ms`);
   for (let attempt = 1; ; attempt += 1) {
     const left = end - clock();
     if (left <= 0) throw ranOut();
@@ -940,47 +948,58 @@ function screenshot(file: string): Display | null {
   return active;
 }
 
-/** What `launch` last started the app with. */
+/** What `launch` last started the app with: its arguments, and its environment on an engine. */
 let launchArgs: string[] = [];
+let launchEnv: NodeJS.ProcessEnv | undefined;
+
+/** simctl with the environment `launch` gives the app, which `simctl launch` passes on to it. */
+const appSimctl: SimctlRunner = (args, limitMs, input) =>
+  runWithin("xcrun", ["simctl", ...args], limitMs, input, launchEnv);
 /** When `launch` or `activate` last started the app: a crash report since then is its own (#1957). */
 let launchedAt = Date.now();
 
 /**
  * Start the app, naming the gateway the check runs as the development gateway
- * (so the pairing screen shows the dev tool's approve command), or the engine it
- * runs on instead. `fresh` first resets the device's Keychain: the app starts
- * with no gateway and a new key.
+ * (so the pairing screen shows the dev tool's approve command), or on the engine
+ * `pnpm mobile:check` started instead: its address and credential go in the app's
+ * environment (`SIMCTL_CHILD_`), never in its arguments, which any process can
+ * read. `fresh` first resets the device's Keychain: the app starts with no
+ * gateway and a new key.
  */
 export function launch(
   options: {
     fresh?: boolean;
     switcherProbePort?: number;
     args?: string[];
-  } & ({ devGateway: string } | { engine: { url: string; credential: string } }),
+  } & ({ devGateway: string } | { engine: true }),
 ) {
   quit();
   if (options.fresh) simctl("keychain", env.device, "reset");
   launchedAt = Date.now();
+  const engine = "engine" in options ? env.engine : null;
+  if ("engine" in options && !engine) throw new Error("No engine was started for this check.");
+  launchEnv = engine
+    ? {
+        ...process.env,
+        SIMCTL_CHILD_CLAWTRATE_ENGINE_URL: engine.url,
+        SIMCTL_CHILD_CLAWTRATE_ENGINE_CREDENTIAL: engine.credential,
+      }
+    : undefined;
   launchArgs = [
-    ...("engine" in options
+    ...("devGateway" in options
       ? [
-          "-ClawtrateDevEngineURL",
-          options.engine.url,
-          "-ClawtrateDevEngineCredential",
-          options.engine.credential,
-        ]
-      : [
           "-ClawtrateDevGatewayURL",
           options.devGateway,
           "-ClawtrateDevGatewayInstance",
           env.instance,
-        ]),
+        ]
+      : []),
     ...(options.switcherProbePort === undefined
       ? []
       : ["-ClawtrateSwitcherProbePort", String(options.switcherProbePort)]),
     ...(options.args ?? []),
   ];
-  simctl("launch", env.device, env.bundle, ...launchArgs);
+  simctlOnce(["launch", env.device, env.bundle, ...launchArgs], appSimctl);
 }
 
 /**
@@ -1005,7 +1024,7 @@ function foundNoProcess(result: SimctlResult): boolean {
  */
 export function activate({
   checked = false,
-  run = xcrunSimctl,
+  run = appSimctl,
 }: { checked?: boolean; run?: SimctlRunner } = {}): boolean {
   const args = ["launch", env.device, env.bundle, ...launchArgs];
   const limit = simctlLimit(args);
