@@ -109,10 +109,17 @@ function apart(socket: WebSocket): EngineSocket {
   return shown as unknown as EngineSocket;
 }
 
-/** A client connected to `address` with a session of its own; `rewrite` changes what it sends. */
+/**
+ * A client connected to `address` with a session of its own; `rewrite` changes what it sends, and
+ * `reconnect` is the client's own option.
+ */
 export async function peer(
   address: string,
-  options: { credential?: string; rewrite?: (frame: Record<string, unknown>) => void } = {},
+  options: {
+    credential?: string;
+    rewrite?: (frame: Record<string, unknown>) => void;
+    reconnect?: boolean;
+  } = {},
 ): Promise<Peer> {
   const clock = manualClock();
   const sockets: Peer["sockets"] = [];
@@ -120,6 +127,7 @@ export async function peer(
   const client = createEngineClient({
     credential: options.credential ?? SECRET,
     clock,
+    ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
     open(url) {
       const socket = new WebSocket(url);
       const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
