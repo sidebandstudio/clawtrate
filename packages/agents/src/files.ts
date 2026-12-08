@@ -24,7 +24,7 @@ export function withFiles(text: string, files: readonly TurnFile[]): string {
   if (files.length === 0) return text;
   const named = files
     .map((file) => {
-      const name = JSON.stringify(guardMarks(basename(file.path)));
+      const name = JSON.stringify(guardMarks(file.name ?? basename(file.path)));
       return `${name} at ${JSON.stringify(file.path)}`;
     })
     .join("; ");

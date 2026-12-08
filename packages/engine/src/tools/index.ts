@@ -17,7 +17,7 @@ export { MAX_SENT_FILE_BYTES } from "./send-file.ts";
 export { MAX_REPLY_CHARS, MAX_WAITING_CALLS } from "./message-bot.ts";
 export { TASK_FILE_CHUNK_BYTES } from "./files.ts";
 export {
-  MAX_FILE_NAME_CHARS,
+  MAX_FILE_NAME_BYTES,
   MAX_MESSAGE_FILES,
   PUT_FILE_KEEP_MINUTES,
   type StoredFile,

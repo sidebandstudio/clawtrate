@@ -104,10 +104,12 @@ export interface ProgramLaunch {
   readonly windowsVerbatimArguments?: true;
 }
 
-/** A file the person sent with the turn: an absolute path whose last part is the file's name. */
+/** A file the person sent with the turn, at an absolute path. */
 export interface TurnFile {
   readonly path: string;
   readonly mimeType?: string;
+  /** The person's name for it; the path's last part when not given. */
+  readonly name?: string;
 }
 
 /** What a person sends into a running turn. */

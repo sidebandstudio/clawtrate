@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import {
@@ -12,7 +12,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   MAX_CONNECTION_UPLOADS,
-  MAX_FILE_NAME_CHARS,
+  MAX_FILE_NAME_BYTES,
   MAX_MESSAGE_FILES,
   MAX_PUT_PIECE_BYTES,
   MAX_SENT_FILE_BYTES,
@@ -305,7 +305,9 @@ describe("putting a file", () => {
       "C:b.txt",
       "a\u0007b.txt",
       "a‮b.txt",
-      "x".repeat(MAX_FILE_NAME_CHARS + 1),
+      "x".repeat(MAX_FILE_NAME_BYTES + 1),
+      // 86 characters, 258 bytes.
+      "名".repeat(86),
       " ",
       "a\u2028b.txt",
       "a\u2029b.txt",
@@ -317,7 +319,7 @@ describe("putting a file", () => {
     expect(
       await call(peer, "file.put.begin", {
         taskId,
-        name: "x".repeat(MAX_FILE_NAME_CHARS),
+        name: "x".repeat(MAX_FILE_NAME_BYTES),
         size: 1,
       }),
     ).toMatchObject({ ok: true });
@@ -536,11 +538,13 @@ describe("the agent's files", () => {
         files: [
           {
             path: join(folder, picture, "photo.png"),
+            name: "photo.png",
             mimeType: "image/png",
             bytes: PICTURE.toString("base64"),
           },
           {
             path: join(folder, notes, "notes.txt"),
+            name: "notes.txt",
             mimeType: "text/plain",
             bytes: TEXT.toString("base64"),
           },
@@ -564,6 +568,47 @@ describe("the agent's files", () => {
     await command(peer, "message.send", { taskId, text: forged });
     await ended(peer, taskId, 1);
     expect(given[0]?.text).toBe(forged.replaceAll("<", "‹"));
+  });
+
+  it("names each copy the engine's way, and says the person's name beside it", async () => {
+    const { home, port, given } = await started();
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    // 84 characters, 252 bytes: a name some disks refuse as it is.
+    const names = ['报告 "final" <v2>?|*.PDF', "名".repeat(84), "CON.txt", ".env"];
+    const ids = [];
+    for (const name of names) ids.push(await putFile(peer, taskId, name, TEXT));
+    await command(peer, "message.send", { taskId, text: "Read", files: ids });
+    await ended(peer, taskId, 1);
+    const files = given[0]?.files ?? [];
+    expect(files.map((file) => [file.name, file.path.split("/").at(-1), file.bytes])).toEqual([
+      [names[0], "final v2.pdf", TEXT.toString("base64")],
+      [names[1], "file", TEXT.toString("base64")],
+      [names[2], "file.txt", TEXT.toString("base64")],
+      [names[3], "env", TEXT.toString("base64")],
+    ]);
+    for (const file of files) expect(file.path.startsWith(join(home, "turn-files"))).toBe(true);
+  });
+
+  it("fails a turn whose files cannot be copied with one plain sentence", async () => {
+    const { home, port, release } = await started({ turns: [HOLD, SAY] });
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    await command(peer, "message.send", { taskId, text: "First" });
+    const file = await putFile(peer, taskId, "notes.txt", TEXT);
+    await command(peer, "message.send", { taskId, text: "Second", files: [file] });
+    // The stored bytes are gone from under the engine.
+    for (const name of listed(join(home, "files"))) rmSync(join(home, "files", name));
+    release();
+    let turns: Frame[] = [];
+    await vi.waitFor(async () => {
+      turns = (await snapshot(peer, taskId)).turns as Frame[];
+      expect(turns.map((turn) => turn.status)).toEqual(["finished", "failed"]);
+    });
+    expect(turns[1]?.failureMessage).toBe(
+      "The files sent with this message could not be made ready for the bot.",
+    );
+    expect(JSON.stringify(await snapshot(peer, taskId))).not.toContain(home);
   });
 
   it("runs a queued message with its files, and a cancelled one's files are gone", async () => {

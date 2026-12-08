@@ -7,8 +7,8 @@ import { MAX_SENT_FILE_BYTES } from "./send-file.ts";
 
 /** A message carries at most this many files. */
 export const MAX_MESSAGE_FILES = 10;
-/** A file's name is at most this many characters. */
-export const MAX_FILE_NAME_CHARS = 255;
+/** A file's name is at most this many bytes in UTF-8. */
+export const MAX_FILE_NAME_BYTES = 255;
 /** A file put and not sent with a message is removed after this long. */
 export const PUT_FILE_KEEP_MINUTES = 60;
 
@@ -29,9 +29,7 @@ const HASH = /^[0-9a-f]{64}$/;
  */
 export function nameRefusal(name: unknown): string | undefined {
   if (typeof name !== "string" || name.trim() === "") return "A file needs a name.";
-  if (name.length > MAX_FILE_NAME_CHARS) {
-    return `A file's name is at most ${MAX_FILE_NAME_CHARS} characters.`;
-  }
+  if (Buffer.byteLength(name) > MAX_FILE_NAME_BYTES) return "That file's name is too long.";
   if (/[/\\:\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name) || name === "." || name === "..") {
     return "That file's name has a character a name can't have.";
   }
