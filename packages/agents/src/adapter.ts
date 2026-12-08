@@ -180,7 +180,11 @@ export interface LimitsEvent {
 export type TurnFailure =
   /** `resetsAt` is an ISO 8601 time, when the agent gives one. */
   | { readonly kind: "usage_limit"; readonly resetsAt?: string; readonly message?: string }
-  | { readonly kind: "not_signed_in" | "process_ended" | "other"; readonly message?: string }
+  /** `not_found`: the agent's program is not on this computer. */
+  | {
+      readonly kind: "not_found" | "not_signed_in" | "process_ended" | "other";
+      readonly message?: string;
+    }
   /** The agent did not answer this step of the protocol in time. */
   | { readonly kind: "no_answer"; readonly step: string; readonly message?: string };
 

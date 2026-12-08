@@ -8,6 +8,7 @@ import type {
   OpenSessionInput,
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
+import { ProgramNotFoundError } from "../find.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
 import {
   codexLaunch,
@@ -15,6 +16,7 @@ import {
   codexToolServerList,
   CODEX_TOOL_SERVER_LIST_MS,
   enabledToolServers,
+  findCodex,
   refuseNul,
   type CodexLaunch,
 } from "./launch.ts";
@@ -55,11 +57,17 @@ export class CodexAdapter implements AgentAdapter {
     return CAPABILITIES;
   }
 
-  /** One process a session. Resolves once the conversation is started or resumed. */
+  /**
+   * One process a session. Resolves once the conversation is started or resumed. Fails with
+   * `ProgramNotFoundError` when there is no `codex` to start.
+   */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     permissionPolicy(input.permissionMode);
     const launch = codexLaunch(input, this.#options.codexPath);
     refuseNul(launch);
+    // A recording's transport stands in for the program, which is then not looked for.
+    if (this.#options.start === undefined && !(await findCodex(input.env, this.#options.codexPath)))
+      throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
     const start = this.#options.start ?? spawnCodex;
     let process: CodexProcess;
     try {

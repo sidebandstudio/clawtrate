@@ -2,6 +2,7 @@ export type * from "./adapter.ts";
 export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
+export { ProgramNotFoundError } from "./find.ts";
 export {
   cleanName,
   NAME_DEADLINE_MS,

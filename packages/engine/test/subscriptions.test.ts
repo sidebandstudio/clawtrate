@@ -30,7 +30,6 @@ import {
   createTurnRunner,
   FRESH_CONVERSATION_LINE,
   Live,
-  SCHEMA_VERSION,
   SESSION_IDLE_MS,
   SUBSCRIPTION_HOME_CHANGED,
   subscriptionDeciders,
@@ -701,7 +700,7 @@ describe("migration 11", () => {
           agent_session_id)
         VALUES ('t1', 'ada', 'Plan', 'idle', 1, 1, 0, 'conversation-1');
       ${BEFORE_SUBSCRIPTIONS}
-      UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';
+      UPDATE meta SET value = '10' WHERE key = 'schema_version';
     `);
     const before = db.prepare("SELECT * FROM bots ORDER BY id").all();
     db.close();

@@ -76,8 +76,9 @@ export interface Message {
 }
 
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
+/** `not-found`: the bot's agent program is not on the engine's computer. */
 export type FailureKind =
-  "usage-limit" | "not-signed-in" | "process-ended" | "engine-restarted" | "other";
+  "usage-limit" | "not-found" | "not-signed-in" | "process-ended" | "engine-restarted" | "other";
 
 export interface Turn {
   id: string;

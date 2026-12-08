@@ -34,9 +34,8 @@
 // Claude Code refuse it), nothing saved (`--no-session-persistence`, left out on a version that
 // refuses it), JSON output, the prompt on stdin.
 
-import { constants } from "node:fs";
-import { access, stat } from "node:fs/promises";
-import { delimiter, isAbsolute, join } from "node:path";
+import { access } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import type {
   CanUseTool,
   EffortLevel,
@@ -47,6 +46,7 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { NameTaskInput, OpenSessionInput, PermissionMode } from "../adapter.ts";
+import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 
 /** What the adapter uses of the SDK's `Query`. */
@@ -105,33 +105,18 @@ export async function findClaude(
     throw new Error(`Claude Code's path must be absolute, not ${explicitPath}`);
   }
   const name = process.platform === "win32" ? "claude.exe" : "claude";
-  const path = Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1] ?? "";
-  const candidates =
+  const found =
     explicitPath === undefined
-      ? path
-          .split(delimiter)
-          .filter((dir) => isAbsolute(dir))
-          .map((dir) => join(dir, name))
-      : [explicitPath];
-  for (const candidate of candidates) {
-    if (await isProgram(candidate)) return candidate;
-  }
-  throw new Error(
+      ? await programOnPath(name, env)
+      : (await isProgram(explicitPath))
+        ? explicitPath
+        : undefined;
+  if (found !== undefined) return found;
+  throw new ProgramNotFoundError(
     explicitPath === undefined
       ? "Claude Code is not installed: there is no `claude` on the PATH"
       : `Claude Code was not found at ${explicitPath}`,
   );
-}
-
-/** A regular file that may be executed: a folder passes `X_OK` too. */
-async function isProgram(path: string): Promise<boolean> {
-  try {
-    if (!(await stat(path)).isFile()) return false;
-    await access(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** The variable Claude Code reads its configuration folder from: its settings and sign-in. */

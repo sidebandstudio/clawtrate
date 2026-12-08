@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import { win32 } from "node:path";
 import type { NameTaskInput, OpenSessionInput } from "../adapter.ts";
+import { isProgram, programOnPath } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 
 /** The variable that carries the tool server's token to Codex, so it never sits on a command line. */
@@ -33,6 +34,39 @@ export function codexEnv(
   home: string | undefined,
 ): Record<string, string> {
   return home === undefined ? { ...env } : { ...env, [CODEX_HOME_VARIABLE]: home };
+}
+
+/**
+ * The `codex` a session would start, as the system would find it: `codexPath`, or the first on the
+ * session's PATH; undefined when there is none.
+ */
+export async function findCodex(
+  env: Readonly<Record<string, string>>,
+  codexPath?: string,
+  host: LaunchHost = THIS_HOST,
+): Promise<string | undefined> {
+  if (host.platform === "win32") {
+    const resolved = resolveOnWindows(codexPath ?? "codex", env, host);
+    return host.exists(resolved) ? resolved : undefined;
+  }
+  if (codexPath !== undefined) return (await isProgram(codexPath)) ? codexPath : undefined;
+  return programOnPath("codex", env);
+}
+
+/** Codex's own sign-in, `codex login` with no flags, of the `codex` found, on `home` when named. */
+export function codexSignInLaunch(
+  codex: string,
+  input: {
+    readonly env: Readonly<Record<string, string>>;
+    readonly home?: string;
+    readonly cwd: string;
+  },
+  host: LaunchHost = THIS_HOST,
+): CodexLaunch {
+  const env = codexEnv(input.env, input.home);
+  const args = ["login"];
+  if (host.platform !== "win32") return { command: codex, args, cwd: input.cwd, env };
+  return { ...windowsCommand(codex, args, env), cwd: input.cwd, env };
 }
 
 /**
