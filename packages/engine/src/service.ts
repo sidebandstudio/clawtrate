@@ -577,6 +577,13 @@ async function install(
       );
     }
   }
+  // An empty or relative entry would have the service look for programs in its working folder.
+  const loose = path.split(":").find((entry) => !entry.startsWith("/"));
+  if (loose !== undefined) {
+    throw new Error(
+      `This terminal's PATH holds ${loose === "" ? "an empty entry" : `a relative entry, ${JSON.stringify(loose)}`}, which the service would look for programs in; take it out of PATH and install again.`,
+    );
+  }
   const refused = options.platform === "linux" ? systemdProgramRefused(options.node) : undefined;
   if (refused !== undefined) throw new Error(refused);
   const text = system.render({ program, personHome, path, log });

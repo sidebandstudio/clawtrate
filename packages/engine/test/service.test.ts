@@ -350,6 +350,25 @@ describe("service install", () => {
     }
   });
 
+  it("refuses a PATH with an empty or relative entry: nothing is written and nothing runs", async () => {
+    for (const [path, held] of [
+      ["", "an empty entry"],
+      ["/usr/bin::/bin", "an empty entry"],
+      [":/usr/bin", "an empty entry"],
+      ["/usr/bin:", "an empty entry"],
+      ["bin:/usr/bin", 'a relative entry, "bin"'],
+      ["/usr/bin:./tools", 'a relative entry, "./tools"'],
+    ] as const) {
+      const s = stand("darwin");
+      await expect(runService(s.options(["install", "--home", s.home], { path }))).rejects.toThrow(
+        `This terminal's PATH holds ${held}, which the service would look for programs in; take it out of PATH and install again.`,
+      );
+      expect(existsSync(s.unitFolder)).toBe(false);
+      expect(existsSync(s.home)).toBe(false);
+      expect(s.commands).toEqual([]);
+    }
+  });
+
   it("writes nothing while an engine already runs on the home", async () => {
     const s = stand("darwin");
     s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
