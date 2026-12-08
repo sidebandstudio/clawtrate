@@ -3,6 +3,7 @@
 // Help checks whether the gateway has something that can see and control a screen; and the
 // Computer tab says the same with the steps OpenClaw documents. Dark first, at 1440 and phone
 // width. Every name here is made up.
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
@@ -71,5 +72,33 @@ test.describe("behaviour", () => {
       ).clawtrateFixture.sent.map((command) => command.type),
     );
     expect(sent.filter((type) => type.startsWith("help"))).toEqual(["helpCheck"]);
+  });
+
+  test("#1761: opened from a screen refusal while disconnected, the screen-control row stays hidden", async ({
+    page,
+  }) => {
+    const card = await openCard(page, "dark");
+    await page.evaluate(() => {
+      (
+        window as unknown as {
+          clawtrateFixture: {
+            setState: (change: (s: ClawtrateState) => ClawtrateState) => void;
+          };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          status: "reconnecting",
+          error: { code: "UNAVAILABLE", message: "connect ECONNREFUSED", hint: null },
+        },
+      }));
+    });
+    await card.getByTestId("get-help").click();
+    const panel = page.getByTestId("get-help-panel");
+    await expect(panel.getByTestId("help-connection")).toContainText(
+      "This device can't reach your gateway.",
+    );
+    await expect(panel.getByTestId("help-desktop")).toHaveCount(0);
   });
 });

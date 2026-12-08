@@ -2,6 +2,7 @@
 // menu opens over a dead connection, over a restart the gateway announced, and with everything
 // answering. Each check is one line; its reason is behind its "i". Dark first, at 1440 and phone
 // width. Every name and address here is made up.
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, showList, SIZES, THEMES } from "./fixture.ts";
 
@@ -76,5 +77,30 @@ test.describe("behaviour", () => {
       ).clawtrateFixture.sent.map((command) => command.type),
     );
     expect(sent.filter((type) => type.startsWith("help"))).toEqual(["helpCheck", "helpRepair"]);
+  });
+
+  test("#1761: Reconnect and check again hides once the device points at another gateway", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=offline-down", "dark");
+    const panel = await openHelp(page);
+    await expect(panel.getByTestId("help-repair")).toBeVisible();
+    await page.evaluate(() => {
+      (
+        window as unknown as {
+          clawtrateFixture: {
+            setState: (change: (s: ClawtrateState) => ClawtrateState) => void;
+          };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, target: state.connection.target + 1 },
+      }));
+    });
+    await panel.getByTestId("help-check").click();
+    await expect(panel.getByTestId("help-gateway")).toContainText(
+      "A different gateway answered here.",
+    );
+    await expect(panel.getByTestId("help-repair")).toHaveCount(0);
   });
 });

@@ -71,6 +71,37 @@ test.describe("behaviour", () => {
     );
     expect(sent.filter((type) => type.startsWith("help"))).toEqual(["helpCheck", "helpClose"]);
   });
+
+  test("#1761: opened from a failed run while disconnected, bot settings rows stay hidden, the attempt row stays, and the lead matches", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=not-run-sign-in&${OTTO_DISK}&panel=closed&access=admin`, "dark");
+    await page.evaluate(() => {
+      (
+        window as unknown as {
+          clawtrateFixture: {
+            setState: (change: (s: ClawtrateState) => ClawtrateState) => void;
+          };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          status: "reconnecting",
+          error: { code: "UNAVAILABLE", message: "connect ECONNREFUSED", hint: null },
+        },
+      }));
+    });
+    await page.getByTestId("turn-error").getByRole("button", { name: "Get help" }).click();
+    const panel = page.getByTestId("get-help-panel");
+    await expect(panel.getByTestId("help-attempt")).toBeVisible();
+    await expect(panel.getByTestId("help-account")).toHaveCount(0);
+    await expect(panel.getByTestId("help-sign-in")).toHaveCount(0);
+    await expect(panel.getByTestId("help-model")).toHaveCount(0);
+    await expect(panel.locator(".help-lead")).toContainText(
+      "These checks look at this device, your gateway and the last attempt.",
+    );
+  });
 });
 
 // From a failed routine run (#1649): Routines is open, and the bot selected is another. Each
