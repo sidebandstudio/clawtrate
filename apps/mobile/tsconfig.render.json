@@ -37,6 +37,7 @@
     "test/swipe-back.test.ts",
     "test/names.test.ts",
     "test/creature.test.ts",
+    "test/sheet-motion.test.ts",
     "src/env.d.ts"
   ]
 }

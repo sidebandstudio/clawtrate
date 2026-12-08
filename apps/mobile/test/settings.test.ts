@@ -1057,7 +1057,7 @@ describe("Usage in iPhone Settings", () => {
       expect(byId("usage-open").props.style({ pressed: false }).minHeight).toBeGreaterThanOrEqual(
         TOUCH.taskRow,
       );
-      expect(renderer.root.findByType("Modal" as never).props.animationType).toBe("none");
+      expect(renderer.root.findByType("Modal" as never).props.animationType).toBe("fade");
       await button("usage-open");
       expect(send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits", "readUsage"]);
       expect(send.mock.calls[1]?.[0]).toMatchObject({ botId: null, period: "week", detail: false });

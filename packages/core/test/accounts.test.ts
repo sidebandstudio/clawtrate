@@ -39,6 +39,7 @@ import { ACCOUNTS_READ_CUT_OFF, AccountsEngine, identityFile } from "../src/acco
 import {
   FIRST_BOT_PROBE_MS,
   initialAccountsState,
+  mergeAccounts,
   modelIdProblem,
   type AccountsState,
 } from "../src/accounts.ts";
@@ -661,6 +662,55 @@ describe("the accounts as each bot sees them", () => {
       ],
     });
     expect(view.profiles[0]!.source).toBe("saved");
+  });
+
+  it("keeps every owner and its status when several bots save the same profile id", () => {
+    const merged = mergeAccounts(
+      new Map([
+        [
+          "beta",
+          readBotView({
+            providers: [
+              {
+                provider: "acme",
+                profiles: [
+                  { profileId: "acme:default", source: "saved", type: "oauth", status: "expired" },
+                  { profileId: "acme:work", source: "saved", type: "oauth", status: "expired" },
+                  { profileId: "acme:solo", source: "saved", type: "api_key", status: "static" },
+                ],
+              },
+            ],
+          }),
+        ],
+        [
+          "alpha",
+          readBotView({
+            providers: [
+              {
+                provider: "acme",
+                profiles: [
+                  { profileId: "acme:default", source: "saved", type: "oauth", status: "ok" },
+                  { profileId: "acme:work", source: "inherited", type: "oauth", status: "ok" },
+                ],
+              },
+            ],
+          }),
+        ],
+      ]),
+      new Map(),
+    );
+    const byId = Object.fromEntries(merged.map((each) => [each.id, each]));
+    expect(byId["acme:default"]).toMatchObject({
+      keptBy: "alpha",
+      keptStatuses: { alpha: "ok", beta: "expired" },
+    });
+    expect(byId["acme:work"]).toMatchObject({
+      keptBy: null,
+      status: "ok",
+      keptStatuses: { beta: "expired" },
+    });
+    expect(byId["acme:solo"]?.keptBy).toBe("beta");
+    expect(byId["acme:solo"]?.keptStatuses).toBeUndefined();
   });
 });
 

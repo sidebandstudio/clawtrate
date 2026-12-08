@@ -31,7 +31,7 @@ import {
 import { createServer as createHttpsServer } from "node:https";
 import { createServer, Socket, type Server } from "node:net";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
 import { DESKTOP_OBSERVE_PATH, INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
@@ -594,23 +594,37 @@ async function hierarchy(
     } catch (error) {
       // Stopped: no second try, whatever the first one said.
       if (signal?.aborted) throw error;
-      const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
-      if (attempt === 1 && DRIVER_DID_NOT_START.test(`${stdout}${stderr}`)) continue;
+      const {
+        stdout = "",
+        stderr = "",
+        signal: killedBy,
+      } = error as { stdout?: string; stderr?: string; signal?: string | null };
+      if (
+        attempt === 1 &&
+        (DRIVER_DID_NOT_START.test(`${stdout}${stderr}`) || killedBy === "SIGKILL")
+      )
+        continue;
       throw error;
     }
   }
 }
 
-/** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
-export async function layout(
+export type LayoutBox = { x1: number; y1: number; x2: number; y2: number; text: string };
+export type LayoutMap = Map<string, LayoutBox[]>;
+
+/** Parse Maestro's `hierarchy` output into element bounds plus its raw JSON text. */
+export function parseLayout(
+  stdout: string,
   accessibleText?: string,
-): Promise<Map<string, Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>>> {
-  const stdout = await hierarchy();
-  const tree = JSON.parse(stdout.slice(stdout.indexOf("{"))) as Node;
-  const found = new Map<
-    string,
-    Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>
-  >();
+): { boxes: LayoutMap; raw: string } {
+  const start = stdout.indexOf("{");
+  if (start === -1) {
+    const snippet = stdout.trim().slice(0, 200);
+    throw new Error(`Maestro hierarchy returned no JSON: ${snippet || "(empty)"}`);
+  }
+  const raw = stdout.slice(start);
+  const tree = JSON.parse(raw) as Node;
+  const found: LayoutMap = new Map();
   const walk = (node: Node) => {
     const a = node.attributes ?? {};
     const m = BOUNDS.exec(a.bounds ?? "");
@@ -630,7 +644,102 @@ export async function layout(
     for (const child of node.children ?? []) walk(child);
   };
   walk(tree);
-  return found;
+  return { boxes: found, raw };
+}
+
+/** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
+export async function layout(accessibleText?: string): Promise<LayoutMap> {
+  return parseLayout(await hierarchy(), accessibleText).boxes;
+}
+
+/**
+ * Save a screenshot and raw screen hierarchy where `.github/workflows/ios.yml` uploads failure
+ * artifacts (`build/maestro/screen-reads/screenshots/*.png` and `screen-hierarchy/*.json`).
+ */
+export function saveScreen(
+  name: string,
+  rawHierarchy: string | null,
+  options: { output?: string; takeScreenshot?: (file: string) => void } = {},
+): { png: string | null; json: string | null } {
+  const output = options.output ?? OUTPUT;
+  const takeScreenshot = options.takeScreenshot ?? screenshot;
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "screen";
+  const dir = join(output, "screen-reads");
+  let png: string | null = null;
+  let json: string | null = null;
+  try {
+    const shotsDir = join(dir, "screenshots");
+    mkdirSync(shotsDir, { recursive: true });
+    const file = join(shotsDir, `${slug}.png`);
+    takeScreenshot(file);
+    png = relative(output, file);
+  } catch {
+    // Keeping the original screen-read error matters more than a secondary screenshot failure.
+  }
+  if (rawHierarchy !== null) {
+    try {
+      const treeDir = join(dir, "screen-hierarchy");
+      mkdirSync(treeDir, { recursive: true });
+      const file = join(treeDir, `${slug}.json`);
+      writeFileSync(file, rawHierarchy);
+      json = relative(output, file);
+    } catch {
+      // Never mask the original screen-read failure.
+    }
+  }
+  return { png, json };
+}
+
+/**
+ * Wait for `pick` to find what it needs in Maestro's layout, retrying with `until`.
+ * If the wait times out or a read throws, save a screenshot and the last raw hierarchy so CI
+ * keeps what was on screen (#2015).
+ */
+export async function waitForLayout<T>(
+  name: string,
+  pick: (at: LayoutMap) => T | null | undefined,
+  options: {
+    describe?: (at: LayoutMap) => string;
+    accessibleText?: string;
+    ms?: number;
+    read?: () => Promise<{ boxes: LayoutMap; raw: string }>;
+    save?: (name: string, raw: string | null) => { png: string | null; json: string | null };
+  } = {},
+): Promise<T> {
+  const read = options.read ?? (async () => parseLayout(await hierarchy(), options.accessibleText));
+  const save = options.save ?? ((label, raw) => saveScreen(label, raw));
+  let lastBoxes: LayoutMap | null = null;
+  let lastRaw: string | null = null;
+  const seen = () => {
+    if (!lastBoxes) return "no layout read";
+    if (options.describe) return options.describe(lastBoxes);
+    return lastBoxes.size === 0 ? "empty screen hierarchy" : `saw ${lastBoxes.size} ids`;
+  };
+  try {
+    return await until(
+      () => `${name}: ${seen()}`,
+      async () => {
+        const result = await read();
+        lastBoxes = result.boxes;
+        lastRaw = result.raw;
+        return pick(result.boxes);
+      },
+      options.ms,
+    );
+  } catch (error) {
+    const saved = save(name, lastRaw);
+    const files = [
+      saved.png ? `screenshot ${saved.png}` : null,
+      saved.json ? `hierarchy ${saved.json}` : null,
+    ].filter(Boolean);
+    if (files.length === 0) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${message} (saved ${files.join(", ")})`, { cause: error });
+  }
 }
 
 /** Where `at` has two elements, for a failure's message (#1218, #1238). */
@@ -3468,8 +3577,12 @@ export type FrontAnswer = (url: URL) => { status: number; headers: Record<string
 export type Front = {
   port: number;
   requests: FrontRequest[];
-  /** Counts for the setup check. The payload of a credential is never recorded here. */
-  setupTraffic(): { upgrades: number; bootstrapFrames: number };
+  /** Counts and last socket's first closer for the setup check. The payload of a credential is never recorded here. */
+  setupTraffic(): {
+    upgrades: number;
+    bootstrapFrames: number;
+    firstCloser: { side: "phone" | "gateway"; code: number } | null;
+  };
   desktopObservers(): number;
   /** Drops the picture streams while the phone stays connected to the gateway. */
   closeDesktopObservers(): number;
@@ -3543,6 +3656,7 @@ export async function serveFront(
   const rpcSockets: {
     openedAt: number;
     closedAt: number | null;
+    firstCloser: { side: "phone" | "gateway"; code: number } | null;
     trace: ReturnType<typeof gatewayRpcTrace>;
   }[] = [];
   const phones = new WebSocketServer({ noServer: true });
@@ -3578,6 +3692,7 @@ export async function serveFront(
       const record: (typeof rpcSockets)[number] = {
         openedAt: Date.now(),
         closedAt: null,
+        firstCloser: null,
         trace: gatewayRpcTrace(),
       };
       rpcSockets.push(record);
@@ -3626,10 +3741,25 @@ export async function serveFront(
         }
         if (phone.readyState === WebSocket.OPEN) phone.send(text);
       });
-      gateway.on("close", () => phone.close());
-      gateway.on("error", () => phone.terminate());
-      phone.on("close", () => gateway.terminate());
-      phone.on("error", () => gateway.terminate());
+      const closedBy = (side: "phone" | "gateway", code: number) => {
+        record.firstCloser ??= { side, code };
+      };
+      gateway.on("close", (code) => {
+        closedBy("gateway", code);
+        phone.close();
+      });
+      gateway.on("error", () => {
+        closedBy("gateway", 1006);
+        phone.terminate();
+      });
+      phone.on("close", (code) => {
+        closedBy("phone", code);
+        gateway.terminate();
+      });
+      phone.on("error", () => {
+        closedBy("phone", 1006);
+        gateway.terminate();
+      });
     });
   });
   server.on("connection", (socket: Socket) => {
@@ -3650,7 +3780,11 @@ export async function serveFront(
   return {
     port,
     requests,
-    setupTraffic: () => ({ upgrades, bootstrapFrames }),
+    setupTraffic: () => ({
+      upgrades,
+      bootstrapFrames,
+      firstCloser: rpcSockets.at(-1)?.firstCloser ?? null,
+    }),
     desktopObservers: () => desktop.size,
     closeDesktopObservers: () => {
       const observers = [...desktop];

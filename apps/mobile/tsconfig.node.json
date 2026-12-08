@@ -41,6 +41,7 @@
     "test/swipe-back.test.ts",
     "test/names.test.ts",
     "test/creature.test.ts",
-    "test/swipe-back-native.ts"
+    "test/swipe-back-native.ts",
+    "test/sheet-motion.test.ts"
   ]
 }

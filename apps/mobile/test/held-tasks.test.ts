@@ -1660,13 +1660,15 @@ describe("at the largest text size, in dark, and with Reduce Motion", () => {
     client.stop();
   });
 
-  it("with Reduce Motion, the rename sheet appears without sliding; without it, it slides", async () => {
+  it("with Reduce Motion, the rename sheet fades in; without it, it slides", async () => {
     const { client } = await phone();
     native.reduceMotion = true;
     const still = await draw(client);
     await choose((await hold(still, DISK))!, "Rename");
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-    expect(still.renderer.root.findByType("Modal" as never).props.animationType).toBe("none");
+    expect(still.renderer.root.findByType("Modal" as never).props.animationType).toBe("fade");
+    // Closed, nothing listens for Reduce Motion: the next sheet asks iOS again.
+    act(() => still.renderer.unmount());
     native.reduceMotion = false;
     const moving = await draw(client);
     await choose((await hold(moving, DISK))!, "Rename");

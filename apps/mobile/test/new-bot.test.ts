@@ -54,8 +54,18 @@ vi.mock("react-native", () => ({
   AccessibilityInfo: {
     announceForAccessibilityWithOptions: vi.fn(),
     sendAccessibilityEvent: vi.fn(),
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => false,
   },
-  KeyboardAvoidingView: "KeyboardAvoidingView",
+  Keyboard: { addListener: () => ({ remove: () => {} }) },
+  Animated: {
+    View: "AnimatedView",
+    Value: class {
+      setValue() {}
+    },
+    timing: () => ({ start: () => {} }),
+  },
+  Easing: { linear: (value: number) => value, bezier: () => (value: number) => value },
   Modal: "Modal",
   Pressable: "Pressable",
   ScrollView: "ScrollView",

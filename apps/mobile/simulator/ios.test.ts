@@ -232,6 +232,7 @@ import {
   until,
   viewerFailure,
   waitFor,
+  waitForLayout,
   waitGone,
   whereAre,
   withSetupCode,
@@ -2671,8 +2672,13 @@ describe("the iOS app", () => {
       expect(front.setupTraffic()).toEqual({
         upgrades: label === "redirect" ? 1 : 0,
         bootstrapFrames: 0,
+        firstCloser: null,
       });
-      expect(target.setupTraffic()).toEqual({ upgrades: 0, bootstrapFrames: 0 });
+      expect(target.setupTraffic()).toEqual({
+        upgrades: 0,
+        bootstrapFrames: 0,
+        firstCloser: null,
+      });
       expect(target.requests).toHaveLength(0);
     }
   });
@@ -2718,7 +2724,14 @@ describe("the iOS app", () => {
       tap({ id: "connect-setup-code" }),
       waitFor({ id: "pairing-device-code" }, 90_000),
       see(lit(CONNECT_WORDS.waitingStep)),
-    ]);
+    ]).catch((error: unknown) => {
+      const { upgrades, bootstrapFrames, firstCloser } = front.setupTraffic();
+      const closed = firstCloser ? `${firstCloser.side} (${firstCloser.code})` : "none";
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}\nSetup traffic: upgrades=${upgrades}, bootstrapFrames=${bootstrapFrames}, firstCloser=${closed}`,
+        { cause: error },
+      );
+    });
     const request = await until("the phone's setup-code pairing request", async () =>
       (await devices()).pending.find((entry) => entry.requestId && !before.has(entry.requestId)),
     );
@@ -3396,18 +3409,16 @@ describe("the iOS app", () => {
     const positions = async (stage: string, prefix: string, first: string, second: string) => {
       const firstId = `${prefix}-${first}`;
       const secondId = `${prefix}-${second}`;
-      let seen = "";
       // Each read runs to its end: a loaded hosted runner took 100 s for a short Maestro flow,
       // its start included, and a read stopped at 60 s failed every run (#1479).
-      const [firstBox, secondBox] = await until(
-        () => `${stage}: ${seen}`,
-        async () => {
-          const at = await layout();
-          seen = whereAre(at, firstId, secondId);
+      const [firstBox, secondBox] = await waitForLayout(
+        stage,
+        (at) => {
           const a = at.get(firstId)?.[0];
           const b = at.get(secondId)?.[0];
           return a && b ? ([a, b] as const) : undefined;
         },
+        { describe: (at) => whereAre(at, firstId, secondId) },
       );
       const center = ({ x1, x2, y1, y2 }: typeof firstBox) => ({
         x: Math.round((x1 + x2) / 2),
@@ -3422,8 +3433,14 @@ describe("the iOS app", () => {
       return { first: `${top.x},${top.y}`, second: `${bottom.x},${bottom.y}` };
     };
     const editorShot = async (name: string) => {
-      const box = (await layout()).get("order-editor")?.[0];
-      expect(box, "editor bounds").toBeDefined();
+      const box = await waitForLayout(
+        `editor bounds (${name})`,
+        (at) => at.get("order-editor")?.[0],
+        {
+          describe: (at) =>
+            at.size === 0 ? "empty screen hierarchy" : `no order-editor (saw ${at.size} ids)`,
+        },
+      );
       try {
         for (const [scheme, palette] of [
           ["light", LIGHT],
@@ -3432,8 +3449,7 @@ describe("the iOS app", () => {
           simctlOnce(["ui", env.device, "appearance", scheme]);
           await until(
             `the editor's ${scheme} background`,
-            async () =>
-              near(screen(box!.x2)(box!.x2 / 2, box!.y2 - 55), rgb(palette.bg)) || undefined,
+            async () => near(screen(box.x2)(box.x2 / 2, box.y2 - 55), rgb(palette.bg)) || undefined,
           );
           await shoot(name, scheme);
         }
@@ -10375,6 +10391,7 @@ describe("the iOS app", () => {
     const entry = { id: "try-sample-bots", text: "Try sample bots" };
     const hint = lit("Made-up bots to look around with. No gateway needed.");
     const sent = "Could you check the fan?";
+    const errandSent = "Add the post office.";
     const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
     const pictures = await shoot();
     const take = async (name: string, both = false) => {
@@ -10444,9 +10461,47 @@ describe("the iOS app", () => {
       // The chat started with one bot bubble and a send should add just one.
       expect((await layout()).get("turn-bot")).toHaveLength(2);
       await take("chat");
-      await steps("sample-settings", [
+      await steps("sample-task-send", [
         tap({ id: "back", text: "Back to bots" }),
         waitFor({ id: "home" }),
+        ...openBotTasks("pip"),
+        waitFor({ id: "bot-tasks-pip" }),
+        tap({ id: "task-agent:pip:sample-\\d+-errands" }),
+        waitFor({ id: "composer-field" }),
+        typeInto("composer-field", errandSent),
+        dismissKeyboard,
+        still,
+        tap({ id: "send" }),
+        waitGone({ id: "send" }),
+        dismissKeyboard,
+        still,
+        waitFor(lit(SAMPLE_REPLY)),
+        see(lit(errandSent)),
+        tap({ id: "back", text: "Back to Pip's tasks" }),
+        waitFor({ id: "bot-tasks-pip" }),
+      ]);
+      const pipTasks = await layout();
+      const errandRow = [...pipTasks.entries()].find(([id]) =>
+        /^task-agent:pip:sample-\d+-errands$/.test(id),
+      )?.[1][0];
+      const picnicRow = [...pipTasks.entries()].find(([id]) =>
+        /^task-agent:pip:sample-\d+-picnic$/.test(id),
+      )?.[1][0];
+      expect(errandRow).toBeDefined();
+      expect(picnicRow).toBeDefined();
+      expect(errandRow!.y1).toBeLessThan(picnicRow!.y1);
+      await take("tasks-after-send");
+      await steps("sample-home-after-send", [
+        ...backToBots(),
+        waitFor({ id: "home" }),
+        see({ id: "bot-preview-pip", text: lit(SAMPLE_REPLY) }),
+        see({ id: "bot-preview-otto", text: lit(SAMPLE_REPLY) }),
+      ]);
+      const homeAfter = await layout();
+      expect(homeAfter.get("bot-pip")?.[0]?.y1).toBeLessThan(homeAfter.get("bot-otto")![0]!.y1);
+      expect(homeAfter.get("bot-otto")?.[0]?.y1).toBeLessThan(homeAfter.get("bot-marlow")![0]!.y1);
+      await take("home-after-send", true);
+      await steps("sample-settings", [
         ...openSettings,
         see({ id: "gateway-details-open", text: "Sample bots" }),
         notSee({ id: "disconnect" }),
@@ -10475,7 +10530,7 @@ describe("the iOS app", () => {
         notSee({ id: "connect-gateways" }),
       ]);
       expect(proxy.connections).toBe(connections);
-      expect(containerHits([sent])).toEqual([0]);
+      expect(containerHits([sent, errandSent])).toEqual([0, 0]);
     } finally {
       textSize("large");
       if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);

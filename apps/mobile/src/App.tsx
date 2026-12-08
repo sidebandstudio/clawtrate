@@ -41,7 +41,7 @@ import { GatewayFeedback, GatewaysPage, useGatewayStatus } from "./screens/Gatew
 import { createStatusAnnouncement, StatusAnnouncement, useTaskSync } from "./components/Strip.tsx";
 import { VerticalBarScope, useVerticalBar } from "./components/VerticalBar.tsx";
 import { Button } from "./components/ui.tsx";
-import { useReduceMotion } from "./components/motion.ts";
+import { keepSheetMotion, useReduceMotion } from "./components/motion.ts";
 import { ThreadLinksContext } from "./thread-links.ts";
 import { Settings } from "./screens/Settings.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "./components/SwipeBack.tsx";
@@ -1019,6 +1019,8 @@ function Screens({
 
 export function App({ switcherProbePort }: { switcherProbePort?: number }) {
   useSwitcherProbe(switcherProbePort);
+  // A sheet takes its motion as it appears: Reduce Motion is known by then.
+  useEffect(keepSheetMotion, []);
   const [runtime] = useState(startRuntime);
   const [sample, setSample] = useState<Runtime | null>(null);
   const openSample = () => {

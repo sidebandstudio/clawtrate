@@ -29,6 +29,10 @@ const { capture, runtime, dimensions } = vi.hoisted(() => ({
   dimensions: { width: 402, height: 874, scale: 3, fontScale: 1 },
 }));
 vi.mock("react-native", () => ({
+  AccessibilityInfo: {
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => false,
+  },
   View: "View",
   Text: "Text",
   Modal: "Modal",
