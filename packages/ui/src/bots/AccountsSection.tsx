@@ -443,6 +443,7 @@ export function useAccountsSection({
   }
 
   const groups = accountGroups(accounts.accounts, true);
+  const listed = groups.flatMap((group) => group.accounts);
   // Found on the gateway's computer, after the accounts it already holds.
   const found = admin ? foundChoices(accounts, connection) : [];
   const loading = accounts.status === "loading" || accounts.status === "idle";
@@ -558,6 +559,7 @@ export function useAccountsSection({
                       key={each.id}
                       account={each}
                       accounts={accounts}
+                      shown={listed}
                       bots={bots}
                       now={now}
                       onOpen={() => go({ page: "account", id: each.id })}

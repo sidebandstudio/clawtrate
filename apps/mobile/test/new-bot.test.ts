@@ -763,6 +763,48 @@ describe("New bot on iPhone", () => {
     expect(ui.text()).not.toContain(NO_ACCOUNTS_POINTER);
     expect(ui.radio("OpenAI · Work").props.accessibilityLabel).not.toContain("openai:work");
   });
+
+  it("F-476: account rows show a gateway id only when another row on this screen would read the same", async () => {
+    const unlabelled: GatewayAccount = { ...account, id: "openai:default", label: null };
+    const anthropic: GatewayAccount = {
+      ...account,
+      id: "anthropic:default",
+      provider: "anthropic",
+      label: null,
+    };
+
+    // An only account of its provider with no label shows no id, on admin or below admin.
+    for (const labels of [true, false]) {
+      const distinct = await sheet("openai/model", labels, {
+        accounts: [unlabelled, anthropic],
+        labels,
+      });
+      await distinct.job();
+      await distinct.press("new-bot-next");
+      expect(distinct.text()).not.toContain("openai:default");
+      expect(distinct.text()).not.toContain("anthropic:default");
+    }
+
+    // Two rows on this screen that would read the same both show their ids.
+    const twin = await sheet("openai/model", true, {
+      accounts: [unlabelled, { ...unlabelled, id: "openai:second" }],
+      labels: true,
+    });
+    await twin.job();
+    await twin.press("new-bot-next");
+    expect(twin.text()).toContain("openai:default");
+    expect(twin.text()).toContain("openai:second");
+
+    // An account another bot keeps, not shown on New bot, does not make a shown row show its id.
+    const keptCollision = await sheet("openai/model", true, {
+      accounts: [account, { ...account, id: "openai:private", keptBy: "another-bot" }],
+      labels: true,
+    });
+    await keptCollision.job();
+    await keptCollision.press("new-bot-next");
+    expect(keptCollision.text()).not.toContain("openai:work");
+    expect(keptCollision.text()).not.toContain("openai:private");
+  });
 });
 
 it("F-627: the phone reads the job, requests admin, and saves in place on the read's stamp", async () => {

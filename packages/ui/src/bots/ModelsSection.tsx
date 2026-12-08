@@ -210,7 +210,7 @@ export function useModelsSection({
       .filter((model) => model.provider === account.provider && model.available)
       .map((model) => ({
         ref: `${model.provider}/${model.id}@${account.id}`,
-        words: `${model.name ?? model.id} · ${accountName(account, accounts)}`,
+        words: `${model.name ?? model.id} · ${accountName(account, accounts, shared)}`,
       })),
   );
   const options = (current: string | null) => {

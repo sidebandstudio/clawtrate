@@ -22,42 +22,42 @@ import {
 export { providerName };
 
 /**
- * An account's name. Labels reach admin connections only; below admin an
- * account is its provider and its id on the gateway, which is what tells two
- * accounts of one provider apart there (section 6). On admin an account
- * without a label, or with one it shares, is named by its id as well.
+ * An account's name: its provider, its label when shown, and its id on the
+ * gateway only when another account in `shown` would otherwise read the same.
  */
 export function accountName(
   account: GatewayAccount,
   accounts: Pick<AccountsState, "labels" | "accounts">,
+  shown?: readonly GatewayAccount[],
 ): string {
   const provider = providerName(account.provider);
-  const { label, id } = accountParts(account, accounts);
+  const { label, id } = accountParts(account, accounts, shown);
   return `${provider}${label ? ` · ${label}` : ""}${id ? ` ${id}` : ""}`;
 }
 
 /**
- * What names an account after its provider: its label, and its id on the
- * gateway whenever the label alone does not tell it apart. No two accounts of
- * a provider ever read the same: below admin there are no labels; an account
- * with none shows its id; and one whose label another account of the provider
- * shares, as a person reads it (`labelKey`), shows its id too. The id is the
- * title's second line and never what gives way.
+ * What names an account after its provider: its label when admin labels are
+ * shown, and its id on the gateway only when another account on the same
+ * screen (`shown`) would otherwise read the same (same provider name and same
+ * label, or neither, compared by `labelKey`). Callers showing a subset pass
+ * `shown`. The id is the title's second line and never what gives way.
  */
 export function accountParts(
   account: GatewayAccount,
   accounts: Pick<AccountsState, "labels" | "accounts">,
+  shown: readonly GatewayAccount[] = accounts.accounts,
 ): { label: string | null; id: string | null } {
-  const label = accounts.labels && account.label ? normalizeLabel(account.label) : null;
-  if (!label) return { label: null, id: account.id };
-  // Compared as a person reads them: trimmed, white space as one, without case.
-  const shared = accounts.accounts.some(
-    (other) =>
-      other.id !== account.id &&
-      other.provider === account.provider &&
-      other.label !== null &&
-      labelKey(other.label) === labelKey(label),
-  );
+  const own = (each: GatewayAccount) =>
+    accounts.labels && each.label ? normalizeLabel(each.label) || null : null;
+  const label = own(account);
+  // Compared as a person reads them: same provider name and label (or neither), without case
+  // or extra spaces.
+  const key = (each: GatewayAccount) => {
+    const text = own(each);
+    return `${labelKey(providerName(each.provider))}\0${text ? labelKey(text) : ""}`;
+  };
+  const mine = key(account);
+  const shared = shown.some((other) => other.id !== account.id && key(other) === mine);
   return { label, id: shared ? account.id : null };
 }
 

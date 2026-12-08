@@ -3,7 +3,7 @@
 // One tab stop: the chosen row, or the first when none is; arrows move and
 // choose; Home and End go to the ends; Space or Enter chooses.
 
-import { labelKey, type AccountsState, type Bot, type GatewayAccount } from "@clawtrate/core";
+import { type AccountsState, type Bot, type GatewayAccount } from "@clawtrate/core";
 import { useRef, type KeyboardEvent } from "react";
 import { CheckIcon, ChevronIcon } from "../icons.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
@@ -24,11 +24,13 @@ export { GATEWAY_CHOICE } from "./words.ts";
 export function AccountTitle({
   account,
   accounts,
+  shown,
 }: {
   account: GatewayAccount;
   accounts: Pick<AccountsState, "labels" | "accounts">;
+  shown?: readonly GatewayAccount[];
 }) {
-  const { label, id } = accountParts(account, accounts);
+  const { label, id } = accountParts(account, accounts, shown);
   // The id, when it is needed, is a line of its own: the label gives way, never the id.
   return (
     <>
@@ -44,19 +46,21 @@ export function AccountTitle({
 function AccountText({
   account,
   accounts,
+  shown,
   bots,
   now,
 }: {
   account: GatewayAccount;
   accounts: AccountsState;
+  shown: readonly GatewayAccount[];
   bots: readonly Bot[];
   now: number;
 }) {
   const line = accountLine(account, accounts, bots, now);
   return (
     <span className="b-choice-text">
-      <span className="b-choice-title" title={accountName(account, accounts)}>
-        <AccountTitle account={account} accounts={accounts} />
+      <span className="b-choice-title" title={accountName(account, accounts, shown)}>
+        <AccountTitle account={account} accounts={accounts} shown={shown} />
       </span>
       <span className="b-choice-sub">
         {line.kind}
@@ -99,7 +103,8 @@ export function AccountChoices({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const groups = accountGroups(list, keptToo);
-  const values = [...groups.flatMap((group) => group.accounts.map((a) => a.id)), GATEWAY_CHOICE];
+  const shown = groups.flatMap((group) => group.accounts);
+  const values = [...shown.map((a) => a.id), GATEWAY_CHOICE];
   const stop = chosen && values.includes(chosen) ? chosen : values[0];
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -151,14 +156,25 @@ export function AccountChoices({
           <ul className="b-choices">
             {group.accounts.map((account) => {
               const line = accountLine(account, accounts, bots, now);
-              const name = [accountName(account, accounts), line.kind, line.state?.word, line.users]
+              const name = [
+                accountName(account, accounts, shown),
+                line.kind,
+                line.state?.word,
+                line.users,
+              ]
                 .filter(Boolean)
                 .join(", ");
               return (
                 <li key={account.id}>
                   {radio(
                     account.id,
-                    <AccountText account={account} accounts={accounts} bots={bots} now={now} />,
+                    <AccountText
+                      account={account}
+                      accounts={accounts}
+                      shown={shown}
+                      bots={bots}
+                      now={now}
+                    />,
                     name,
                   )}
                 </li>
@@ -167,12 +183,15 @@ export function AccountChoices({
           </ul>
         </div>
       ))}
-      {accounts.labels && list.some((account) => !account.label) && (
-        <p className="b-hint" data-testid="unlabelled-hint">
-          An account without a label is named by its id on the gateway. Settings → Accounts can
-          label it.
-        </p>
-      )}
+      {accounts.labels &&
+        shown.some(
+          (account) => !account.label && accountParts(account, accounts, shown).id !== null,
+        ) && (
+          <p className="b-hint" data-testid="unlabelled-hint">
+            An account without a label is named by its id on the gateway. Settings → Accounts can
+            label it.
+          </p>
+        )}
       <ul className="b-choices b-gw">
         <li>
           {radio(
@@ -193,28 +212,23 @@ export function AccountChoices({
 export function AccountRow({
   account,
   accounts,
+  shown,
   bots,
   now,
   onOpen,
 }: {
   account: GatewayAccount;
   accounts: AccountsState;
+  shown?: readonly GatewayAccount[];
   bots: readonly Bot[];
   now: number;
   onOpen: () => void;
 }) {
   const state = stateWord(account, now);
-  const { label } = accountParts(account, accounts);
+  const { label, id } = accountParts(account, accounts, shown);
   // Two rows that would read alike are told apart by the plain end of the id ("home" of
   // "openai:home"), in the name; the whole id stays on the account's page, seen or spoken.
-  const reads = (each: GatewayAccount) => {
-    const own = accountParts(each, accounts).label;
-    return `${each.provider} ${own ? labelKey(own) : ""}`;
-  };
-  const twin = accounts.accounts.some(
-    (other) => other.id !== account.id && reads(other) === reads(account),
-  );
-  const end = twin ? account.id.slice(account.id.indexOf(":") + 1) : null;
+  const end = id ? id.slice(id.indexOf(":") + 1) : null;
   const part = label && end ? `${label} · ${end}` : (label ?? end);
   const name = `${providerName(account.provider)}${part ? ` · ${part}` : ""}`;
   // Said in full to a screen reader: its kind, its state and who uses it; the row shows less.

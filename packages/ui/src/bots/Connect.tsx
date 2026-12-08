@@ -1361,39 +1361,49 @@ export function useConnect({
     </button>
   );
   // More than one new account and the gateway didn't name one: the person says which is theirs.
-  const chooser = (sign: SignInState) => (
-    <ul className="b-choices" data-testid="several" aria-label="New accounts">
-      {sign.result!.added.map((id) => {
-        const listed = accounts.accounts.find((each) => each.id === id);
-        const name = listed ? accountName(listed, accounts) : id;
-        return (
-          <li key={id}>
-            <button
-              type="button"
-              className="b-choice"
-              data-choose={id}
-              aria-label={`${name}: this is the account I signed in to`}
-              onClick={() =>
-                void bridge
-                  .invoke({ type: "chooseSignInAccount", profileId: id })
-                  .catch((error: unknown) =>
-                    announce(error instanceof Error ? error.message : String(error)),
-                  )
-              }
-            >
-              <span className="b-choice-text">
-                <span className="b-choice-title">
-                  {listed ? <AccountTitle account={listed} accounts={accounts} /> : id}
+  const chooser = (sign: SignInState) => {
+    const rows = sign.result!.added.flatMap((id) => {
+      const found = accounts.accounts.find((each) => each.id === id);
+      return found ? [found] : [];
+    });
+    return (
+      <ul className="b-choices" data-testid="several" aria-label="New accounts">
+        {sign.result!.added.map((id) => {
+          const listed = accounts.accounts.find((each) => each.id === id);
+          const name = listed ? accountName(listed, accounts, rows) : id;
+          return (
+            <li key={id}>
+              <button
+                type="button"
+                className="b-choice"
+                data-choose={id}
+                aria-label={`${name}: this is the account I signed in to`}
+                onClick={() =>
+                  void bridge
+                    .invoke({ type: "chooseSignInAccount", profileId: id })
+                    .catch((error: unknown) =>
+                      announce(error instanceof Error ? error.message : String(error)),
+                    )
+                }
+              >
+                <span className="b-choice-text">
+                  <span className="b-choice-title">
+                    {listed ? (
+                      <AccountTitle account={listed} accounts={accounts} shown={rows} />
+                    ) : (
+                      id
+                    )}
+                  </span>
+                  <span className="b-choice-sub">This is the account I signed in to</span>
                 </span>
-                <span className="b-choice-sub">This is the account I signed in to</span>
-              </span>
-              <ChevronIcon />
-            </button>
-          </li>
-        );
-      })}
-    </ul>
-  );
+                <ChevronIcon />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
   const another = (
     <button type="button" className="button" data-variant="quiet" onClick={() => void toMethods()}>
       Choose another way

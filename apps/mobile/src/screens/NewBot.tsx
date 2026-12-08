@@ -421,7 +421,7 @@ function NewBot({
                         {group.title}
                       </Txt>
                       {group.accounts.map((account) => {
-                        const { label, id } = accountParts(account, accounts);
+                        const { label, id } = accountParts(account, accounts, shared);
                         const line = accountLine(account, accounts, bots, Date.now());
                         return radio(
                           account.id,

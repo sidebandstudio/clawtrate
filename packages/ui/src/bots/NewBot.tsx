@@ -1344,7 +1344,7 @@ export function NewBot({
               </option>
               {candidates.map((account) => (
                 <option key={account.id} value={account.id}>
-                  {accountName(account, accounts)}
+                  {accountName(account, accounts, candidates)}
                 </option>
               ))}
             </select>
@@ -1437,7 +1437,7 @@ export function NewBot({
               )}
               {candidates.map((account) => (
                 <option key={account.id} value={account.id}>
-                  {accountName(account, accounts)}
+                  {accountName(account, accounts, candidates)}
                 </option>
               ))}
             </select>
