@@ -3,6 +3,7 @@
 // and Claude Code stamps the frames and results that answer it with that uuid, so output is bound
 // to the turn that sent the message, and never to a later one.
 
+import { readFileSync, statSync } from "node:fs";
 import type {
   SDKControlInterruptResponse,
   SDKMessage,
@@ -17,11 +18,14 @@ import type {
   OpenSessionInput,
   RequestAnswer,
   SessionEvent,
+  SteerInput,
   TurnEndedEvent,
+  TurnFile,
   TurnInput,
 } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { withContext } from "../context.ts";
+import { isPicture, withFiles } from "../files.ts";
 import { OpenWork } from "../settle.ts";
 import { Asks } from "./asks.ts";
 import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
@@ -32,6 +36,30 @@ import { AsyncQueue } from "./queue.ts";
 const NOT_FOUND = "No conversation found with session ID:";
 /** How much of standard error is kept, only to look for known texts in. */
 const STDERR_TAIL = 4096;
+/**
+ * A picture larger than this goes by its path like any other file: the model takes a picture of at
+ * most 5 MB in base64.
+ */
+export const MAX_PICTURE_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4);
+
+type Content = Exclude<SDKUserMessage["message"]["content"], string>;
+type PictureBlock = Extract<Content[number], { type: "image" }>;
+
+/** The file as a picture the message carries, or undefined for one named by its path instead. */
+function pictureOf(file: TurnFile): PictureBlock | undefined {
+  if (!isPicture(file)) return undefined;
+  try {
+    if (statSync(file.path).size > MAX_PICTURE_BYTES) return undefined;
+    const data = readFileSync(file.path).toString("base64");
+    const media_type = file.mimeType as Extract<
+      PictureBlock["source"],
+      { type: "base64" }
+    >["media_type"];
+    return { type: "image", source: { type: "base64", media_type, data } };
+  } catch {
+    return undefined;
+  }
+}
 
 type Ending =
   | { readonly outcome: "finished" | "stopped" }
@@ -121,13 +149,13 @@ export class ClaudeSession implements AgentSession {
     this.#limit = undefined;
     this.#translator.lastError = undefined;
     this.#emit({ type: "turn_started", turnId: turn.id });
-    this.#push(turn, this.#message(withContext(input)));
+    this.#push(turn, this.#message(input));
   }
 
-  async steerTurn(input: { readonly text: string }): Promise<void> {
+  async steerTurn(input: SteerInput): Promise<void> {
     const turn = this.#turn;
     if (!turn) throw new Error("no turn is running");
-    this.#push(turn, { ...this.#message(input.text), priority: "next" });
+    this.#push(turn, { ...this.#message(input), priority: "next" });
   }
 
   /**
@@ -316,11 +344,27 @@ export class ClaudeSession implements AgentSession {
     this.#emit({ type: "session", status: "closed" });
   }
 
-  #message(text: string): SDKUserMessage {
+  /**
+   * The note first, then any file that is not sent as a picture named in a marked line, then the
+   * person's words; each picture ahead of them all, as a picture.
+   */
+  #message(input: SteerInput & Pick<TurnInput, "context">): SDKUserMessage {
+    const pictures: PictureBlock[] = [];
+    const others: TurnFile[] = [];
+    for (const file of input.files ?? []) {
+      const picture = pictureOf(file);
+      if (picture === undefined) others.push(file);
+      else pictures.push(picture);
+    }
+    const text = withContext({ ...input, text: withFiles(input.text, others) });
+    const content: SDKUserMessage["message"]["content"] =
+      pictures.length === 0
+        ? text
+        : [...pictures, ...(text === "" ? [] : [{ type: "text" as const, text }])];
     const uuid = this.#deps.newUuid() as NonNullable<SDKUserMessage["uuid"]>;
     return {
       type: "user",
-      message: { role: "user", content: text },
+      message: { role: "user", content },
       parent_tool_use_id: null,
       uuid,
     };

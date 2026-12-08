@@ -44,11 +44,20 @@ export const toTask = (row: Row): Task => ({
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/**
+ * A message's words, then the names of the files it carries or hands over, as SQL on the messages
+ * row `row`: what a task's preview shows and a search reads, so a message of files alone has both.
+ */
+const shown = (row: string): string =>
+  `trim(${row}.text || ' ' || COALESCE((SELECT group_concat(json_extract(value, '$.name'), ', ')
+     FROM json_each(COALESCE(${row}.files_json, '[]'))), '') || ' ' ||
+     COALESCE(json_extract(${row}.file_json, '$.name'), ''))`;
+
 /** The tasks not archived, pinned first, then by their last message (or creation), newest first. */
 export function shellTasks(db: DatabaseSync): ShellTask[] {
   return db
     .prepare(
-      `SELECT tasks.*, last.created_at AS last_message_at, last.text AS last_text
+      `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
        WHERE tasks.archived_at IS NULL
@@ -230,7 +239,8 @@ export const TASK_READERS: Record<string, Reader> = {
     const scanned = withFold(db)
       .prepare(
         `SELECT messages.id, messages.task_id, messages.role, messages.created_at, tasks.bot_id,
-           tasks.title, CASE WHEN instr(fold(messages.text), ?) > 0 THEN messages.text END AS hit
+           tasks.title,
+           CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit
          FROM messages JOIN tasks ON tasks.id = messages.task_id
          WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
            AND (? IS NULL OR messages.created_at < ?

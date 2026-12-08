@@ -4,8 +4,12 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Takes the message files' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_MESSAGE_FILES = "ALTER TABLE messages DROP COLUMN files_json;";
+
 /** Takes the subscriptions' migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_SUBSCRIPTIONS = `
+  ${BEFORE_MESSAGE_FILES}
   DROP TABLE subscriptions;
   DROP TABLE subscription_state;
   ALTER TABLE bots DROP COLUMN subscription;

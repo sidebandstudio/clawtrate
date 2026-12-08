@@ -3,6 +3,7 @@ import type { BotView } from "./bots/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
+import type { StoredFile } from "./tools/put.ts";
 import type {
   AgentRequest,
   Message,
@@ -22,6 +23,7 @@ export type {
   ShellTask,
   StoredEvent,
   Task,
+  TaskFile,
   TaskLine,
   Turn,
   TurnStatus,
@@ -95,8 +97,14 @@ export interface StateView extends BotView, CheckInView, ImportView, Subscriptio
   openRequests(taskId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
-  /** The bytes of the files handed over in the task so far. */
+  /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
+  /** A file of a task by its id: handed over, put, or sent with a person's message. */
+  storedFile(id: string): StoredFile | undefined;
+  /** The files put before `before` and not sent with a message, oldest first. */
+  unsentFiles(before: number): StoredFile[];
+  /** The bytes of every file put and not sent with a message, across the engine. */
+  unsentFileBytes(): number;
 }
 
 export type Decision =

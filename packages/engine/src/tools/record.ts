@@ -1,6 +1,7 @@
 // What only the engine's tools commit and read. None of these kinds is in the scope table, so no
 // client can send one; the tool endpoint commits them for the bot its token stands for.
 import type { DatabaseSync } from "node:sqlite";
+import { mark } from "@clawtrate/agents";
 import { CHECKIN_DECIDERS, clockTime, lineZone, nameFrom } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import type { CheckIn } from "../checkins/state.ts";
@@ -93,8 +94,7 @@ export function toolView(db: DatabaseSync): Pick<StateView, "taskFileBytes"> {
 }
 
 /** Marks the block of another bot's message; the mark that ends it never occurs inside it. */
-const OPEN_MARK = "<bot-message>";
-const CLOSE_MARK = "</bot-message>";
+const { open: OPEN_MARK, close: CLOSE_MARK } = mark("bot-message");
 
 /**
  * A message another bot's agent sent, as its task's agent is given it: a label saying whose it is,
@@ -105,14 +105,13 @@ export function fromBotText(name: string | undefined, body: string): string {
   const label =
     name === undefined
       ? "A message from a bot that has since been removed, not from the person:"
-      : `A message from the bot ${name}, not from the person:`;
-  // The ending mark, in any case or spacing, loses its brackets: nothing inside can end the block.
+      : `A message from the bot ${guardMark(name)}, not from the person:`;
+  // No mark inside, in any case or spacing, reads as one: nothing inside can end the block.
   return `${label}\n${marked(body)}`;
 }
 
-/** `body` in the marked block; the ending mark, in any case or spacing, loses its brackets inside. */
-const marked = (body: string): string =>
-  `${OPEN_MARK}\n${body.replace(/<\s*\/\s*bot-message\s*>/gi, "(/bot-message)")}\n${CLOSE_MARK}`;
+/** `body` in the marked block; no mark inside it, the ending one included, reads as a mark. */
+const marked = (body: string): string => `${OPEN_MARK}\n${guardMark(body)}\n${CLOSE_MARK}`;
 
 /**
  * A run of a check-in the bot scheduled for itself, as its agent is given it: its own words from

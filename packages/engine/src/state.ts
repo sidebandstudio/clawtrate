@@ -4,9 +4,10 @@ import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
+import { linkFiles, PUT_PROJECTORS, putView } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import { queueTurn, refreshTask, TURN_PROJECTORS, turnView } from "./turns/state.ts";
-import type { Message, Projector, StateView, StoredEvent } from "./types.ts";
+import type { Message, Projector, StateView, StoredEvent, TaskFile } from "./types.ts";
 
 type Row = Record<string, unknown>;
 
@@ -19,6 +20,7 @@ export const toMessage = (row: Row): Message => ({
   turnId: row.turn_id === null ? null : String(row.turn_id),
   fromBot: row.from_bot == null ? null : String(row.from_bot),
   file: row.file_json == null ? null : (JSON.parse(String(row.file_json)) as Message["file"]),
+  files: row.files_json == null ? [] : (JSON.parse(String(row.files_json)) as TaskFile[]),
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
   line: lineOf(row),
   createdAt: Number(row.created_at),
@@ -50,6 +52,7 @@ export function stateView(db: DatabaseSync): StateView {
     ...botView(db),
     ...importView(db),
     ...toolView(db),
+    ...putView(db),
     ...checkInView(db),
     ...subscriptionView(db),
   };
@@ -97,10 +100,11 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
+    const files = Array.isArray(event.payload.files) ? (event.payload.files as TaskFile[]) : [];
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
-         ordinal, check_in_id, source)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ordinal, check_in_id, source, files_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -113,7 +117,9 @@ export const PROJECTORS: Record<string, Projector> = {
       Number(event.payload.ordinal),
       typeof event.payload.checkInId === "string" ? event.payload.checkInId : null,
       typeof event.payload.source === "string" ? event.payload.source : null,
+      files.length === 0 ? null : JSON.stringify(files),
     );
+    linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
     // A check-in's message is sent by itself, not by a person reading the task.
     const byPerson = event.payload.role === "person" && event.payload.checkInId === undefined;
@@ -137,6 +143,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...TOOL_PROJECTORS,
+  ...PUT_PROJECTORS,
   ...CHECKIN_PROJECTORS,
   ...SUBSCRIPTION_PROJECTORS,
 };

@@ -1,4 +1,5 @@
 import { titleEvents } from "../tasks/commands.ts";
+import { messageFiles } from "../tools/put.ts";
 import type {
   AgentRequest,
   Command,
@@ -6,6 +7,7 @@ import type {
   NewEffect,
   NewEvent,
   StateView,
+  TaskFile,
   Turn,
 } from "../types.ts";
 
@@ -46,20 +48,22 @@ function queueTurn(taskId: string, messageId: string, newId: () => string): Deci
 /**
  * A person's message to the task and the turn it starts, in one event; the task's name if it has
  * none. `from` marks a message a check-in sent: its task is named from the check-in, not the text.
+ * `files` are the files it carries; a message of files alone names its task from their names.
  */
 export function sendToTask(
   state: StateView,
   taskId: string,
   body: string,
   newId: () => string,
-  from: { checkInId?: string; fromBot?: string } = {},
+  from: { checkInId?: string; fromBot?: string; files?: TaskFile[] } = {},
 ): Decided {
   const messageId = newId();
   const ordinal = nextOrdinal(state, taskId);
   const { effects, events } = queueTurn(taskId, messageId, newId);
   const startsTurn = events[0]?.payload.turnId;
   const sent = { messageId, role: "person", text: body, ordinal, startsTurn, ...from };
-  const named = from.checkInId === undefined ? titleEvents(state.task(taskId), body) : [];
+  const said = body !== "" ? body : (from.files ?? []).map((file) => file.name).join(", ");
+  const named = from.checkInId === undefined ? titleEvents(state.task(taskId), said) : [];
   // Its bot's agent is asked for a better name, in a lane of its own so the turn never waits. A
   // call cut short by a restart is not asked again.
   const naming =
@@ -152,26 +156,25 @@ export function stopTurn(turn: Turn): Decided {
 const PERSON: Record<string, Decider> = {
   "message.send"(state, command, newId) {
     const taskId = text(command, "taskId");
-    const body = text(command, "text");
     const task = taskId === undefined ? undefined : state.task(taskId);
     if (taskId === undefined || task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return { refused: ARCHIVED };
-    if (body === undefined) return { refused: "A message needs text." };
+    const carried = messageFiles(state, taskId, command.payload.files);
+    if ("refused" in carried) return carried;
+    const { files } = carried;
+    const body = text(command, "text") ?? (files.length > 0 ? "" : undefined);
+    if (body === undefined) return { refused: "A message needs text or a file." };
+    const withFiles = files.length === 0 ? {} : { files };
     const running = state.runningTurn(taskId);
     if (running === undefined || !running.canSteer || running.stopRequested) {
-      return sendToTask(state, taskId, body, newId);
+      return sendToTask(state, taskId, body, newId, withFiles);
     }
     const messageId = newId();
     const ordinal = nextOrdinal(state, taskId);
     const turnId = running.id;
+    const sent = { messageId, role: "person", text: body, ordinal, status: "steered", turnId };
     return {
-      events: [
-        {
-          kind: "message.sent",
-          taskId,
-          payload: { messageId, role: "person", text: body, ordinal, status: "steered", turnId },
-        },
-      ],
+      events: [{ kind: "message.sent", taskId, payload: { ...sent, ...withFiles } }],
       effects: [{ kind: "turn.steer", payload: { taskId, turnId, messageId, text: body } }],
     };
   },

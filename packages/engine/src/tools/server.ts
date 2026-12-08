@@ -17,7 +17,8 @@ import { sentence } from "../bots/record.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import { askQuestion } from "./ask-question.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
-import { createFileStore, taskFileReader } from "./files.ts";
+import { guardMark } from "../situation.ts";
+import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
 import { MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
 import { sendFile } from "./send-file.ts";
 import { setBotPicture } from "./set-bot-picture.ts";
@@ -28,6 +29,8 @@ import { startTask } from "./start-task.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
 
 export const MCP_PATH = "/mcp";
+/** What may leave a stored file that nothing holds. */
+const SWEPT_AFTER = new Set(["task.deleted", "bot.purged", "turn.cancelled", "file.dropped"]);
 /** A request's body is read up to this many bytes; a longer one is answered 413. */
 export const MAX_TOOL_REQUEST_BYTES = 256 * 1024;
 /** One agent session has at most this many requests in flight; past it they are answered 429. */
@@ -49,6 +52,8 @@ export interface ToolEndpointOptions {
   botsRoot: string;
   /** The engine's own folder: handed-over files are stored under `files` in it. */
   home: string;
+  /** The store in `home`, when the engine shares it; else the endpoint opens it. */
+  files?: FileStore;
   clock?: { now(): number };
 }
 
@@ -86,12 +91,8 @@ const BEARER = /^Bearer ([A-Za-z0-9_-]{16,256})$/;
 
 export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const { record, botsRoot, clock = { now: Date.now } } = options;
-  const files = createFileStore(options.home);
-  const sweepFiles = (): void =>
-    files.sweep((hash) => {
-      const used = record.readers()["file.used"]?.({ hash });
-      return used === undefined || !("value" in used) || used.value === true;
-    });
+  const files = options.files ?? createFileStore(options.home);
+  const sweepFiles = (): void => sweepUnused(record, files);
   /** By the hex of the token's hash: the token itself is never kept. */
   const grants = new Map<string, Grant>();
   /** Tool calls waiting on a person's answer, by turn and request. */
@@ -116,10 +117,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     return grant !== undefined && timingSafeEqual(grant.hash, hash) ? grant : undefined;
   };
 
-  // A turn's end ends what waits on it; a question it asked stays open. A deleted task's or a
-  // purged bot's files go.
+  // A turn's end ends what waits on it; a question it asked stays open. The files of a deleted
+  // task, a purged bot, a cancelled message and a dropped file go.
   const unsubscribe = record.subscribe((event) => {
-    if (event.kind === "task.deleted" || event.kind === "bot.purged") sweepFiles();
+    if (SWEPT_AFTER.has(event.kind)) sweepFiles();
     if (event.kind !== "turn.ended" && event.kind !== "task.deleted") return;
     for (const waiter of [...waiters.values()]) {
       const ended =
@@ -215,6 +216,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             text = "The tool failed.";
           }
         }
+        // What a tool returns holds words of people and other bots: none reads as the engine's mark.
+        text = guardMark(text);
         if (text.length > MAX_TOOL_RESULT_CHARS) {
           text = `${text.slice(0, MAX_TOOL_RESULT_CHARS)}\n[The rest is left out.]`;
         }
