@@ -10,10 +10,12 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import type { ImportFrom } from "./import/work.ts";
 import { realEngineOptions } from "./real.ts";
 import type { Computer } from "./situation.ts";
-import { startEngine, type Engine } from "./start.ts";
+import { PortTakenError, startEngine, type Engine } from "./start.ts";
 
 /** The owner's secret is refused past this many bytes. */
 export const MAX_SECRET_BYTES = 1024;
+/** The exit code when the port the engine kept is held by another program; any other failure exits with 1. */
+export const PORT_TAKEN_EXIT = 3;
 
 export interface EngineArgs {
   home: string;
@@ -124,7 +126,7 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
 async function main(): Promise<void> {
   const fail = (error: unknown): never => {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    process.exit(1);
+    process.exit(error instanceof PortTakenError ? PORT_TAKEN_EXIT : 1);
   };
   const started: { running?: Promise<RunningEngine> } = {};
   // First, so a stop asked for while the engine starts still closes what it started.
