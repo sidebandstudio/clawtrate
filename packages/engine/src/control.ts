@@ -158,8 +158,6 @@ export async function startControlSocket(
       resolve();
     });
   });
-  chmodSync(path, 0o600);
-
   let closing: Promise<void> | undefined;
   const shutDown = async (): Promise<void> => {
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
@@ -168,7 +166,15 @@ export async function startControlSocket(
     // Gone already when the server removed it itself.
     if (socketAt(path)?.isSocket()) unlinkSync(path);
   };
-  return { close: () => (closing ??= shutDown()) };
+  const close = () => (closing ??= shutDown());
+  try {
+    chmodSync(path, 0o600);
+  } catch (error) {
+    // Nothing is left listening, or at that path, by a start that failed.
+    await close();
+    throw error;
+  }
+  return { close };
 }
 
 export class NoEngineError extends Error {
