@@ -10,6 +10,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { AccessBar } from "../src/AccessBar.tsx";
 import { AdminBar } from "../src/bots/parts.tsx";
 import { ConnectScreen } from "../src/ConnectScreen.tsx";
 import { CONSENT_LINE, notGranted, WHAT_IT_MEANS } from "../src/FullControl.tsx";
@@ -183,6 +184,55 @@ describe("the admin and device bars of a full pairing", () => {
     };
     for (const html of bars(reconnecting)) {
       expect(html).not.toContain(LESS);
+      expect(html).not.toContain("<button");
+    }
+  });
+
+  it("when the connection stops during an upgrade, every access bar stops waiting and says why", () => {
+    const stopped = (scopes: string[]): ConnectionState => ({
+      ...initialState.connection,
+      status: "error",
+      paired: false,
+      upgrade: {
+        status: "error",
+        scopes,
+        requestId: null,
+        approveCommand: null,
+        approveNote: null,
+        error: "Pair this device again.",
+        stopped: true,
+      },
+    });
+    const rendered = [
+      createElement(AccessBar, {
+        bot: "Otto",
+        connection: stopped(["operator.read", "operator.write"]),
+        info: base,
+      }),
+      createElement(AdminBar, {
+        connection: stopped(["operator.read", "operator.write", "operator.admin"]),
+        info: base,
+        need: "Changing a bot needs it.",
+      }),
+      createElement(DeviceBar, {
+        connection: stopped(["operator.read", "operator.pairing"]),
+        info: base,
+      }),
+    ].map((bar) =>
+      renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: { info: base } as ClawtrateBridge,
+          children: bar,
+        }),
+      ),
+    );
+    for (const html of rendered) {
+      expect(html).toContain("The connection stopped before an answer came.");
+      expect(html).toContain("Pair this device again.");
+      expect(html).not.toContain("Waiting for the gateway");
+      expect(html).not.toContain("Couldn&#x27;t send the request.");
+      expect(html).not.toContain("Try again");
+      expect(html).not.toContain("Request again");
       expect(html).not.toContain("<button");
     }
   });

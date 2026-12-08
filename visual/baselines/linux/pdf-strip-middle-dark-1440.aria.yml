@@ -51,34 +51,19 @@
     - button "Request access"
   - status
 - complementary "Work":
-  - button "Close work panel"
-  - heading "Otto" [level=2]
-  - button "About changing Otto's name"
-  - paragraph: home server operations
-  - tablist "Work":
-    - tab "Details"
-    - tab "Files" [selected]
-    - tab "Computer"
-    - tab "Settings"
   - tabpanel "Files":
-    - button "Back to this task's files"
-    - heading "lake-and-ridge-field-guide.pdf" [level=3]
-    - button "About lake-and-ridge-field-guide.pdf"
-    - textbox "Go to page": "20"
-    - text: of 40
+    - button "Otto, lake-and-ridge-field-guide.pdf": Otto ·lake-and-ridge-field-guide.pdf
+    - button "Page 20 of 40" [expanded]: 20 / 40
     - button "Find in this file"
-    - button "Download lake-and-ridge-field-guide.pdf"
     - group "Zoom":
       - button "Zoom out"
       - 'button "Zoom: fit width"': Fit
       - button "Zoom in"
-    - button "Show beside the conversation" [pressed]
-    - paragraph:
-      - button "Show in chat"
-    - button "Previous file"
-    - text: File 5 of 6
-    - button "Next file"
+    - button "Download lake-and-ridge-field-guide.pdf"
+    - button "Close"
     - navigation "Pages":
+      - text: Page
+      - textbox "Go to page": "20"
       - list:
         - listitem:
           - button "Page 1"

@@ -10,7 +10,14 @@ import {
   SCHEMA_VERSION,
   type EngineRecord,
 } from "../src/index.ts";
-import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  BEFORE_MESSAGE_FILES,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 const DEVICE_SCOPES = ["read", "operate", "manage"];
@@ -432,6 +439,7 @@ describe("migration 13", () => {
         tables.map((table) => [table, from.prepare(`SELECT * FROM ${table}`).all()]),
       );
     const before = read(db);
+    db.exec(BEFORE_MESSAGE_FILES);
     db.close();
     expect(before.turns).toHaveLength(1);
 

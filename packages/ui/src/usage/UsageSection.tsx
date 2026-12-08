@@ -149,10 +149,23 @@ function Limits() {
         info={note}
       />
       <div data-testid="limits">
+        {/* Nothing reported: one card row, the state and when it was read (rule 12). */}
         {reporting.length === 0 && (
-          <p className="b-hint" role="status" style={{ marginTop: 0 }} data-testid="limits-none">
-            {limitsNone(limits.updatedAt)}
-          </p>
+          <div className="facts settings-card c-limits">
+            <div
+              className="c-limit"
+              role="status"
+              aria-label={limitsNone(limits.updatedAt)}
+              data-testid="limits-none"
+            >
+              <span className="c-limit-which settings-card-title c-limit-none">
+                No limits reported
+              </span>
+              {limits.updatedAt !== null && (
+                <span className="c-limit-figures">{asOf(limits.updatedAt)}</span>
+              )}
+            </div>
+          </div>
         )}
         {reporting.length + silent.length > 0 && (
           <div className="facts settings-card c-limits">

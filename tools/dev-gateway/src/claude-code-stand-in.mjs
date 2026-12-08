@@ -19,12 +19,18 @@
 // (flags and the model, no other value), each message's kind, and a user message's first words.
 
 import { randomUUID } from "node:crypto";
-import { appendFileSync, realpathSync } from "node:fs";
+import { appendFileSync, existsSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const VERSION = "2.1.120 (Claude Code)";
 const SLOW_MS = 120_000;
-const LOG = join(dirname(realpathSync(process.argv[1])), "claude-stand-in.log");
+const HERE = dirname(realpathSync(process.argv[1]));
+// Inside a package folder, as `openclaw.setup.activate` needs it (#934), the log goes beside that
+// folder: the gateway hashes the package before and after a turn, and a log inside would change it.
+const LOG = join(
+  existsSync(join(HERE, "package.json")) ? dirname(HERE) : HERE,
+  "claude-stand-in.log",
+);
 const say = (line) => appendFileSync(LOG, `${new Date().toISOString()} ${process.pid} ${line}\n`);
 const out = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 

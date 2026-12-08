@@ -112,16 +112,16 @@ vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Pa
 vi.mock("../src/screens/Connect.tsx", () => ({
   Cleartext: () => null,
   UseAnotherGateway: ({
-    rowTone,
+    destructive,
     pill,
     ...props
   }: {
-    rowTone?: "text" | "danger";
+    destructive?: boolean;
     pill?: boolean;
     label: string;
     testID: string;
   }) =>
-    rowTone || pill
+    destructive || pill
       ? createElement("Pressable", {
           ...props,
           accessibilityRole: "button",
@@ -522,6 +522,7 @@ it("F-664: iPhone Settings keeps its first-level rows and connection details on 
   expect(textOf(visible("gateway-details")[0]!)).toContain("Read");
   expect(rows()).toContain("gateways-open");
   expect(rows()).toContain("gateway-forget");
+  expect(byRole(renderer, "button", "Copy device ID")).toHaveLength(1);
   expect(rows()).not.toContain("disconnect");
   expect(textOf(visible("gateway-details")[0]!)).not.toContain("phone-device-identifier");
   await act(async () => press(renderer, "gateway-device-copy"));
@@ -879,7 +880,7 @@ async function usageSettings(
             now,
             layout,
             visible,
-            fullScreen: layout.kind === "split",
+            fullScreen: shape?.hasHinge === true,
             onClose,
             onForget: () => {},
             onAddGateway: () => {},
@@ -951,7 +952,7 @@ it("F-664: a Gateway detail under full-screen Usage leaves VoiceOver until it is
 });
 
 it.each(["horizontal", "vertical"] as const)(
-  "F-622: split Usage and Gateways each keep their Back control with the %s bar",
+  "F-622: split Usage and Gateways each keep a Back control with the %s bar",
   async (bar) => {
     const close = vi.fn();
     const screen = await usageSettings(undefined, undefined, close);
@@ -991,8 +992,8 @@ it.each(["horizontal", "vertical"] as const)(
       await pressUsageControl("usage-back");
       expect(() => byId("usage-screen")).toThrow();
       expect(byId("gateways")).toBeDefined();
-      await (vertical ? pressBar : button)("gateways-back");
-      await (vertical ? pressBar : button)("gateway-details-back");
+      await button("gateways-back");
+      await button("gateway-details-back");
 
       await button("usage-open");
       await button("gateway-details-open");
@@ -1060,12 +1061,12 @@ describe("Usage in iPhone Settings", () => {
       expect(byId("usage-open").props.style({ pressed: false }).minHeight).toBeGreaterThanOrEqual(
         TOUCH.taskRow,
       );
-      expect(renderer.root.findByType("Modal" as never).props.animationType).toBe("none");
+      expect(renderer.root.findByType("Modal" as never).props.animationType).toBe("fade");
       await button("usage-open");
       expect(send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits", "readUsage"]);
       expect(send.mock.calls[1]?.[0]).toMatchObject({ botId: null, period: "week", detail: false });
       const limit = renderer.root.find((node) =>
-        node.props.accessibilityLabel?.startsWith("Example provider's Weekly limit"),
+        node.props.accessibilityLabel?.startsWith("Example provider's weekly limit"),
       );
       expect(limit.props.accessible).toBe(true);
       expect(limit.props.accessibilityLabel).toMatch(/80% used, as of .+, resets Nov 20\./);
@@ -1317,9 +1318,28 @@ describe("Usage in iPhone Settings", () => {
       return readUsage(command);
     });
     try {
+      const folded = {
+        width: 390,
+        height: 844,
+        hasHinge: true,
+        sizeClass: "compact",
+        verticalBarEdge: "right",
+        nativeBar: true,
+        safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+        regions: [],
+      } as const satisfies WindowShape;
+      await screen.render({ shape: { ...folded, regions: [] } });
       await screen.button("usage-open");
       await screen.button("usage-bot-pip");
       await screen.render({
+        shape: {
+          ...folded,
+          width: 775,
+          sizeClass: "regular",
+          verticalBarEdge: "none",
+          safeArea: { ...folded.safeArea, right: 0 },
+          regions: [],
+        },
         layout: {
           kind: "split",
           atFold: true,

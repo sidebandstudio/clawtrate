@@ -19,7 +19,7 @@ import { useTaskActions } from "../components/TaskActions.tsx";
 import { barAction, barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
-import { Button, Txt, UnreadDot } from "../components/ui.tsx";
+import { Button, Name, Txt, UnreadDot } from "../components/ui.tsx";
 import { COMPOSER_WORDS } from "../presentation/composer.ts";
 import { TASKS_FAILED, tasksForBotList, taskRows, unreadSeenOnPhone } from "../lists.ts";
 import { useRuntime } from "../runtime.ts";
@@ -141,10 +141,10 @@ export function BotTasks({
               backgroundColor: pressed ? c["bg-hover"] : "transparent",
             })}
           >
-            <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} />
-            <Txt size={TOUCH.bodyText} weight="medium" style={{ textAlign: "center" }}>
+            <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} centred />
+            <Name size={TOUCH.bodyText} weight="medium" style={{ textAlign: "center" }}>
               {redact(bot.name)}
-            </Txt>
+            </Name>
             {bot.theme && (
               <Txt size={S["text-sm"]} color="text-faint" style={{ textAlign: "center" }}>
                 {redact(bot.theme)}
@@ -191,7 +191,7 @@ export function BotTasks({
             numberOfLines: stack ? undefined : 1,
           } as const;
           const waiting = row.state === "waiting";
-          const name = <Txt {...nameProps}>{title}</Txt>;
+          const name = <Name {...nameProps}>{title}</Name>;
           const time = row.time ? (
             <Txt
               testID={`task-time-${key}`}

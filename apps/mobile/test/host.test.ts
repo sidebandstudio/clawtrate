@@ -8,6 +8,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
+import { grantingGateway, KEY, URL_A } from "../../../packages/core/test/client-harness.ts";
 import {
   deferred,
   FakeGateway,
@@ -571,6 +572,50 @@ describe("the iOS host's credential scrubbing", () => {
       const secrets = createSecrets();
       order.forEach((token, n) => secrets.learn(`deviceToken:${n}`, JSON.stringify({ token })));
       expect(secrets.excerpt("Qx7pZmAKIDn3… more")).toBe(`${REDACTED}… more`);
+    }
+  });
+
+  it("joins host secrets with core so a shorter active device token never leaves a longer saved token's tail showing", async () => {
+    const shorter = "device-token";
+    const longer = "device-token-7f3a9c2e";
+    const secrets = createSecrets();
+    const storage = learningStore(createKeychainStore(fakeKeychain(), ACCESSIBLE), secrets);
+    await storage.set("connection", JSON.stringify({ url: URL_A, token: null }));
+    await storage.set(
+      tokenKey(URL_A),
+      JSON.stringify({
+        token: shorter,
+        grantedScopes: ["operator.read"],
+        heldScopes: ["operator.read"],
+      }),
+    );
+    secrets.learn("deviceToken:other-gateway", JSON.stringify({ token: longer }));
+    const gateway = grantingGateway();
+    gateway.handlers["chat.history"] = () => ({
+      messages: [
+        {
+          role: "assistant",
+          content: [{ type: "text", text: `Saved token is ${longer}.` }],
+          __openclaw: { id: "a1", seq: 1, runId: "run-1" },
+        },
+      ],
+      hasMore: false,
+    });
+    const client = new ClawtrateClient(
+      { ...testHost(gateway), storage, heldSecrets: secrets.held },
+      { keepGuides: false, reconnect: { initialMs: 60_000, maxMs: 60_000 } },
+    );
+    try {
+      await client.start();
+      await until(() => client.state.discovery.status === "ready");
+      client.openSession(KEY);
+      await until(() => client.state.transcripts[KEY]?.status === "ready");
+      const block = client.state.transcripts[KEY]!.items[0]!.blocks[0]!;
+      expect(block).toMatchObject({ kind: "text", text: `Saved token is ${REDACTED}.` });
+      if (block.kind === "text")
+        expect(secrets.redact(block.text)).toBe(`Saved token is ${REDACTED}.`);
+    } finally {
+      client.stop();
     }
   });
 });

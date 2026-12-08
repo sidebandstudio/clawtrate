@@ -43,10 +43,8 @@
     - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
     - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
     - switch "Fast mode"
-    - heading "Memory" [level=3]
     - button "Memory"
-    - heading "Usage" [level=3]
-    - 'button "Usage: This week: 562,000 tokens · about $1.10, as of 5:39 PM. Open."': "Usage This week: 562,000 tokens · about $1.10, as of 5:39 PM"
+    - 'button "Usage: 562,000 tokens this week. Open."': Usage 562,000 tokens this week
     - heading "Runs on" [level=3]
     - 'button "Where Marlow runs: Command setting: not set. Open."': "Where Marlow runs Command setting: not set"
     - heading "Manage" [level=3]

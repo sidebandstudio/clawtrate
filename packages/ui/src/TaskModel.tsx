@@ -290,7 +290,8 @@ export function TaskModel({
         <dl className="facts" data-testid="task-model">
           <div>
             <dt>Model</dt>
-            <dd>{`${ref.provider}/${ref.model}`}</dd>
+            {/* Its short name, as the menu shows it where it can be changed (rule 18). */}
+            <dd>{ref.model}</dd>
           </div>
           <div>
             <dt>Effort</dt>

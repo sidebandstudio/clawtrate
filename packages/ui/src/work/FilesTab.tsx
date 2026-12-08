@@ -19,6 +19,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { clockTime } from "../format.ts";
 import { isNotAvailable, notAvailable } from "../NotAvailable.tsx";
@@ -157,7 +158,10 @@ export function FilesTab({
   onPathChange,
   wide = false,
   onWide = () => {},
+  creature = null,
 }: {
+  /** The bot's creature, for the reading view's title pill. */
+  creature?: ReactNode;
   bridge: ClawtrateBridge;
   botId: string;
   bot: string;
@@ -179,7 +183,7 @@ export function FilesTab({
   onPathChange: (path: string | null) => void;
   /** The pane has the whole window (a handed-over file's view asks for it). */
   wide?: boolean | undefined;
-  onWide?: ((wide: boolean) => void) | undefined;
+  onWide?: ((wide: boolean, asked?: boolean) => void) | undefined;
 }) {
   // What this task had open, kept only for this gateway once it is known (F-634).
   const connection = bridge.getState().connection;
@@ -496,6 +500,8 @@ export function FilesTab({
           wide={wide}
           onWide={onWide}
           others={others}
+          creature={creature}
+          stepper={place ? { place, onStep: (to) => step(place, to) } : null}
           steps={
             place && (
               <ReaderSteps place={place} onStep={(to) => step(place, to)} focusRef={stepFocus} />

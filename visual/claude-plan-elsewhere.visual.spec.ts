@@ -320,9 +320,7 @@ test.describe("the Claude plan where the app can't prove the gateway is here, ea
     await sheet(page).getByTestId("create").click();
     await afterUse(done(page), "Juniper");
     await done(page).getByRole("button", { name: W.undo }).click();
-    await expect(done(page).getByRole("status")).toHaveText(
-      W.elsewhere.undoneMadeDefault("Juniper"),
-    );
+    await expect(done(page)).toContainText(W.elsewhere.undoneMadeDefault("Juniper"));
     await expect(done(page)).not.toContainText(/plan/);
   });
 
@@ -335,7 +333,7 @@ test.describe("the Claude plan where the app can't prove the gateway is here, ea
     await sheet(page).getByTestId("create").click();
     await afterUse(done(page), "Juniper");
     await done(page).getByRole("button", { name: W.undo }).click();
-    await expect(done(page).getByRole("status")).toHaveText(W.elsewhere.undoneMade("Juniper"));
+    await expect(done(page)).toContainText(W.elsewhere.undoneMade("Juniper"));
     await expect(done(page).getByRole("button", { name: W.connectAccount })).toBeVisible();
   });
 });

@@ -493,7 +493,12 @@ function SourceLine({
         {verb} by {bot}
         {step.at ? ` at ${clockTime(step.at)}` : ""}
       </span>
-      <button type="button" className="link-button" onClick={() => onShowInChat(step.stepId)}>
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        onClick={() => onShowInChat(step.stepId)}
+      >
         Show in chat
       </button>
     </p>
@@ -562,7 +567,8 @@ function Outcome({
         <p className="reader-why">
           <button
             type="button"
-            className="link-button"
+            className="button"
+            data-size="sm"
             onClick={() => onShowInChat(sourceStep.stepId)}
           >
             Show in chat
@@ -860,7 +866,8 @@ function ChangesView({
                   )}
                   <button
                     type="button"
-                    className="link-button"
+                    className="button"
+                    data-size="sm"
                     onClick={() => onShowInChat(change.source.stepId)}
                   >
                     Show in chat

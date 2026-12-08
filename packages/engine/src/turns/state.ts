@@ -219,6 +219,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "turn.cancelled"(db, event) {
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
     db.prepare("DELETE FROM messages WHERE id = ?").run(value(event, "messageId"));
+    // Its files go with it.
+    db.prepare("DELETE FROM files WHERE message_id = ?").run(value(event, "messageId"));
   },
   "message.steered"(db, event) {
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "queuedTurnId"));

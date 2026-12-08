@@ -44,6 +44,7 @@ import { menuMaxHeight, shownRows } from "../src/presentation/composer-menus.ts"
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { TASK_LINKS_OFFLINE } from "../src/components/Composer.tsx";
+import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { ThreadLinksContext } from "../src/thread-links.ts";
@@ -1053,7 +1054,7 @@ describe("the list and the chip, on the phone", () => {
     await focus(drawn);
     await typeAt(drawn, "/");
     await flush();
-    const avoiding = drawn.renderer.root.findByType("KeyboardAvoidingView" as never);
+    const avoiding = drawn.renderer.root.findByType(KeyboardPadding);
     expect(avoiding.findAll((node) => node.props.testID === "composer-menu").length).toBe(1);
     expect(one(drawn, "composer-menu-list").props.style).toEqual({
       maxHeight: menuMaxHeight(844),

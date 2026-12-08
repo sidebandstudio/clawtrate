@@ -31,7 +31,7 @@ import { PlusIcon, SortIcon } from "../components/icons.tsx";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { barAction } from "../presentation/vertical-bar.ts";
 import { SearchButton, SettingsButton, settingsButtonLabel, Top } from "../components/Top.tsx";
-import { Button, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
+import { Button, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
 import { homeModel, type BotRow } from "../lists.ts";
@@ -49,14 +49,14 @@ function Row({ row, onOpen, held, animate }: BotItem) {
   const nameText = redact(row.name);
   const labelText = row.label ? redact(row.label) : null;
   const name = (
-    <Txt
+    <Name
       testID={`bot-name-${redact(row.bot.id)}`}
       size={TOUCH.bodyText}
       weight="strong"
       numberOfLines={stack ? undefined : 1}
     >
       {nameText}
-    </Txt>
+    </Name>
   );
   const label = labelText && (
     <Txt
@@ -187,6 +187,7 @@ function Tile({
         <Avatar
           bot={row.bot}
           size={featured ? 84 : S["avatar-pin"]}
+          centred={featured}
           native
           animate={animate}
           primary={row.primary}
@@ -208,7 +209,7 @@ function Tile({
         )}
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "90%" }}>
-        <Txt
+        <Name
           testID={`${pinned ? "pin" : "bot"}-name-${redact(row.bot.id)}`}
           size={featured ? TOUCH.bodyText : S["text-sm"]}
           weight={featured ? "medium" : "regular"}
@@ -216,7 +217,7 @@ function Tile({
           style={{ flexShrink: 1 }}
         >
           {redact(row.name)}
-        </Txt>
+        </Name>
         {row.unread && <UnreadDot />}
       </View>
     </Pressable>

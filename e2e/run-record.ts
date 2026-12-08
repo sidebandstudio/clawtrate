@@ -20,6 +20,8 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { RUN_DIR } from "../tools/dev-gateway/src/env.ts";
+import { runDirFor } from "../tools/dev-gateway/src/instance.ts";
 import {
   processIdentity,
   processVerdict,
@@ -27,6 +29,7 @@ import {
   type Identify,
 } from "../tools/dev-gateway/src/state-guard.ts";
 
+const ROOT = join(import.meta.dirname, "..");
 export const TEMP_PREFIX = "clawtrate-e2e-";
 
 export type Proc = { pid: number; identity: string };
@@ -95,6 +98,7 @@ export const INSTANCE_SUFFIXES = [
   "-help",
   "-helpbot",
   "-found",
+  "-claude",
   // The engine's own runs (e2e-engine/global-setup.ts): an engine's home, with no gateway.
   "-engine",
 ] as const;
@@ -232,15 +236,61 @@ function staysIn(dir: string, root: string): boolean {
   }
 }
 
+export function defaultLogsDir(env: NodeJS.ProcessEnv = process.env): string | null {
+  const run = env.CLAWTRATE_E2E_RUN;
+  return run && /^[0-9a-f]{8}$/.test(run) ? join(ROOT, "test-results", run, "logs") : null;
+}
+
+/**
+ * Copy an instance's gateway and scripted-model logs before `reset` removes its run folder,
+ * redacting the instance's gateway token. Reads only an instance whose `connection.json`
+ * carries `runId`. Never throws, so a log that cannot be saved never blocks teardown.
+ */
+export function saveInstanceLogs(
+  instance: string,
+  runId: string,
+  output: string,
+  runRoot: string = RUN_DIR,
+): void {
+  try {
+    const runDir = runDirFor(instance, runRoot);
+    const connectionPath = join(runDir, "connection.json");
+    if (!existsSync(connectionPath)) return;
+    const connection = JSON.parse(readFileSync(connectionPath, "utf8")) as {
+      token?: unknown;
+      runId?: unknown;
+    };
+    if (typeof connection.token !== "string" || !connection.token || connection.runId !== runId) {
+      return;
+    }
+    for (const file of ["gateway.log", "provider.log"]) {
+      try {
+        const text = readFileSync(join(runDir, file), "utf8");
+        mkdirSync(output, { recursive: true });
+        writeFileSync(join(output, file), text.replaceAll(connection.token, "[redacted]"), {
+          mode: 0o600,
+        });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          console.warn(`Could not save ${instance}'s ${file}.`);
+        }
+      }
+    }
+  } catch {
+    console.warn(`Could not save ${instance}'s logs.`);
+  }
+}
+
 /**
  * Remove everything a record lists, synchronously, so it also works from a
  * signal or exit handler. The preview host is signalled only while it is
- * still the recorded process. Each instance goes through `reset` by name and
- * run id, which proves its processes itself, under the home it was started in.
- * The run's folders go last, only once the host is proven gone and every reset
- * has succeeded: an instance's home is one of them. If that cannot be
- * determined, they are kept. Returns what could not be cleaned up; the record
- * is removed only when nothing is left.
+ * still the recorded process. Each instance's logs are saved to the run's
+ * results folder before `reset` removes its run folder; each instance then
+ * goes through `reset` by name and run id, which proves its processes itself,
+ * under the home it was started in. The run's folders go last, only once the
+ * host is proven gone and every reset has succeeded: an instance's home is one
+ * of them. If that cannot be determined, they are kept. Returns what could not
+ * be cleaned up; the record is removed only when nothing is left.
  */
 export function cleanUp(
   dir: string,
@@ -248,6 +298,7 @@ export function cleanUp(
   reset: (name: string, runId: string, home?: string) => void,
   identify: Identify = processIdentity,
   hostStopMs = 10_000,
+  options: { logsDir?: string | null; runRoot?: string } = {},
 ): string[] {
   const problems: string[] = [];
   // A pending host without a record never ran: its gate opens only after the record.
@@ -275,7 +326,9 @@ export function cleanUp(
       );
     }
   }
+  const logsDir = options.logsDir === undefined ? defaultLogsDir() : options.logsDir;
   for (const { name, runId, home } of [...record.instances].reverse()) {
+    if (logsDir !== null) saveInstanceLogs(name, runId, join(logsDir, name), options.runRoot);
     try {
       reset(name, runId, home);
     } catch (error) {
@@ -324,7 +377,7 @@ export function recoverDeadRuns(
       continue;
     }
     log(`Cleaning up interrupted end-to-end run ${record.run}`);
-    const problems = cleanUp(dir, record, reset, identify);
+    const problems = cleanUp(dir, record, reset, identify, undefined, { logsDir: null });
     for (const problem of problems) log(problem);
   }
   forgetFinishedCleanUps(dir, identify);

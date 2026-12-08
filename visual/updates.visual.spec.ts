@@ -327,3 +327,19 @@ test.describe("what this build added, by keyboard", () => {
     await picture(page.getByRole("dialog"), "updates/whats-new-keyboard-light-1440.png");
   });
 });
+
+test("F-231: a failed check's row carries a small, untinted triangle before its sentence", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=main&updates=failcheck&tracks=one", "dark");
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
+  const line = page.getByTestId("update-line");
+  await expect(line).toHaveText("Couldn't check for updates.");
+  await expect(line.locator(".update-failed-mark")).toHaveCount(1);
+  await expect(page.locator('.updates-section [data-tone="warn"]')).toHaveCount(0);
+  // "This build can't install updates itself." stays the plain line above the card.
+  await expect(page.locator(".updates-plain-note")).toHaveText(
+    "This build can't install updates itself.",
+  );
+});

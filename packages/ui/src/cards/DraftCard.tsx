@@ -259,13 +259,13 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
         {commandsShown && (
           <button
             type="button"
-            className="link-button"
-            data-tone="muted"
+            className="unfold"
             aria-expanded={rawOpen}
             aria-controls={rawId}
             onClick={() => setRawOpen(!rawOpen)}
           >
             {RAW_WORDS.raw}
+            <ChevronIcon className="unfold-chevron" />
           </button>
         )}
       </div>

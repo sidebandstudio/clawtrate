@@ -67,6 +67,11 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file.write": "manage",
   "task.name.again": "operate",
+  // A person's file, a piece at a time, for a message to carry; and one put and not sent, removed.
+  "file.put.begin": "operate",
+  "file.put.piece": "operate",
+  "file.put.end": "operate",
+  "file.drop": "operate",
   "agents.look": "read",
   // It installs a program on the engine's computer; a paired app may.
   "agent.install": "manage",

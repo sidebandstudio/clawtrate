@@ -164,6 +164,12 @@ export type GatewayAccount = {
    * as inherited; null when it is in the shared store, which every bot sees.
    */
   keptBy: string | null;
+  /**
+   * Per-bot status for each bot whose own store keeps a saved copy of this id,
+   * present when more than one bot keeps its own copy or a bot's own saved copy
+   * reports a different status from the shared row.
+   */
+  keptStatuses?: Record<string, string | null>;
   logoutSupported: boolean;
   /** The row's title, where the host names the account itself; else its provider and label. */
   title?: string;
@@ -1142,23 +1148,49 @@ export function mergeAccounts(
   kinds: ReadonlyMap<string, KindRecord>,
   sharedStoreBot: string | null = null,
 ): GatewayAccount[] {
-  const seen = new Map<string, { profile: ViewProfile; shared: boolean; owners: Set<string> }>();
+  const seen = new Map<
+    string,
+    {
+      profile: ViewProfile;
+      shared: boolean;
+      sharedStatus: boolean;
+      owners: Map<string, string | null>;
+    }
+  >();
   for (const [botId, view] of views) {
     for (const profile of view.profiles) {
-      const entry = seen.get(profile.id) ?? { profile, shared: false, owners: new Set<string>() };
+      const isShared = profile.source !== "saved" || botId === sharedStoreBot;
+      const entry = seen.get(profile.id) ?? {
+        profile,
+        shared: false,
+        sharedStatus: isShared,
+        owners: new Map<string, string | null>(),
+      };
       // A label comes only with admin: take any view's.
       if (!entry.profile.label && profile.label)
         entry.profile = { ...entry.profile, label: profile.label };
-      if (profile.source === "saved") entry.owners.add(botId);
-      if (profile.source !== "saved" || botId === sharedStoreBot) entry.shared = true;
+      if (isShared && !entry.sharedStatus) {
+        entry.profile = { ...entry.profile, status: profile.status, expiresAt: profile.expiresAt };
+        entry.sharedStatus = true;
+      }
+      if (profile.source === "saved") entry.owners.set(botId, profile.status);
+      if (isShared) entry.shared = true;
       seen.set(profile.id, entry);
     }
   }
   const accounts: GatewayAccount[] = [];
   for (const { profile, shared, owners } of seen.values()) {
     if (accounts.length >= MAX_ACCOUNTS) break;
-    // Saved in several bots' own stores, and inherited by none: each keeps its own copy.
-    const keptBy = shared ? null : ([...owners].sort()[0] ?? null);
+    const ownerIds = [...owners.keys()].sort();
+    // Saved in several bots' own stores, and inherited by none: `keptBy` names the first owner
+    // for single-owner callers, and `keptStatuses` keeps every owner and its own status.
+    const keptBy = shared ? null : (ownerIds[0] ?? null);
+    const keepPerBot =
+      (!shared && ownerIds.length > 1) ||
+      (shared && ownerIds.some((id) => owners.get(id) !== profile.status));
+    const keptStatuses = keepPerBot
+      ? Object.fromEntries(ownerIds.map((id) => [id, owners.get(id) ?? null]))
+      : undefined;
     accounts.push({
       id: profile.id,
       provider: profile.provider,
@@ -1169,6 +1201,7 @@ export function mergeAccounts(
       kind: kindOf(kinds.get(profile.id)),
       made: madeOf(kinds.get(profile.id)),
       keptBy,
+      ...(keptStatuses ? { keptStatuses } : {}),
       logoutSupported: profile.logoutSupported,
     });
   }

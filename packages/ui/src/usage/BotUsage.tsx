@@ -15,13 +15,11 @@ import { Bars, PeriodChoice, useNow, useUsageReport } from "./parts.tsx";
 import {
   botUsageError,
   botUsageLoading,
-  budgetLine,
   budgetOf,
   CONTEXT_HINT,
   contextValue,
   costHint,
   costValue,
-  figureLine,
   full,
   moreTasks,
   refreshFailed,
@@ -31,6 +29,7 @@ import {
   USAGE_COUNTING,
   TOKEN_PARTS,
   TASKS_CAPPED,
+  usageRowLine,
 } from "./words.ts";
 import "./usage.css";
 
@@ -40,19 +39,19 @@ function UsageRow({ bot, onOpen, visible }: { bot: Bot; onOpen: () => void; visi
   const now = useNow();
   const own = budgetOf(state.usage, bot.id, now);
   const report = useUsageReport(bot.id, "week", false, visible, own?.count?.asOf ?? null);
-  const week =
-    report.status === "error" && !report.report
+  // One grey line (the product desk's design): the budget, else the week's use; the cost, the time
+  // and a read that failed again are on the Usage page.
+  const value =
+    usageRowLine(own, report.report?.figure ?? null) ??
+    (report.status === "error"
       ? "Couldn't load"
-      : report.report
-        ? `This week: ${figureLine(report.report.figure)}${report.status === "error" ? " · Couldn't read it again" : report.status === "loading" && report.waiting ? " · Waiting to read again" : ""}`
-        : report.status === "loading" && report.waiting
-          ? "Waiting…"
-          : "Loading…";
-  const value = own ? `Budget ${budgetLine(own.budget, own.count)} · ${week}` : week;
+      : report.status === "loading" && report.waiting
+        ? "Waiting…"
+        : "Loading…");
   return (
     <>
-      <h3 className="b-tabgroup">Usage</h3>
-      <dl className="facts">
+      {/* One row that carries the card's name: no label above it (rule 14). */}
+      <dl className="facts b-solo">
         <div>
           <button
             type="button"
@@ -132,17 +131,20 @@ export function BotUsagePage({
   const budget = (
     <>
       <h4 className="b-group">Budget</h4>
-      <BudgetPart
-        name={name}
-        target={{ botId: bot.id, routineId: null, routineName: null }}
-        budget={own?.budget ?? null}
-        count={own?.count ?? null}
-        usage={state.usage}
-        canSet={canSet}
-        announce={announce}
-        form={form}
-        onForm={setForm}
-      />
+      {/* The budget's state and its action sit in one card (rule 12). */}
+      <div className="c-budget-card">
+        <BudgetPart
+          name={name}
+          target={{ botId: bot.id, routineId: null, routineName: null }}
+          budget={own?.budget ?? null}
+          count={own?.count ?? null}
+          usage={state.usage}
+          canSet={canSet}
+          announce={announce}
+          form={form}
+          onForm={setForm}
+        />
+      </div>
     </>
   );
   // The period choice stays while a period is read, and after its read failed.

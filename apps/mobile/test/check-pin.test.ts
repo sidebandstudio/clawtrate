@@ -27,6 +27,7 @@ const io = vi.hoisted(() => {
     simulator: {
       zone: ok("UTC\n"),
       shutDownOnce: false,
+      spawnNotBootedOnce: false,
       titles: ["F-059: context use"],
       failPictures: false,
     },
@@ -64,12 +65,32 @@ const io = vi.hoisted(() => {
       if (command !== "xcrun") return ok();
       if (args[1] === "getenv") return io.simulator.zone;
       if (args[1] === "spawn" && args[4] === "read") return ok("en_US\n");
+      if (args[1] === "list" && args[2] === "devices")
+        return ok(
+          JSON.stringify({
+            devices: {
+              runtime: [
+                { udid: device, name: `Clawtrate checks ${"45".repeat(24)}`, state: "Shutdown" },
+              ],
+            },
+          }),
+        );
       if (args[1] === "ui" && io.simulator.shutDownOnce) {
         io.simulator.shutDownOnce = false;
         return {
           status: 149,
           stdout: "",
           stderr: "Unable to lookup in current state: Shutdown\n",
+        };
+      }
+      if (args[1] === "spawn" && args[6] === "AppleLanguages" && io.simulator.spawnNotBootedOnce) {
+        io.simulator.spawnNotBootedOnce = false;
+        return {
+          status: 149,
+          stdout: "",
+          stderr:
+            "An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\n" +
+            "Process spawn via launchd failed because device is not booted.\n",
         };
       }
       return ok();
@@ -156,6 +177,7 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
     vi.clearAllMocks();
     io.simulator.zone = { status: 0, stdout: "UTC\n", stderr: "" };
     io.simulator.shutDownOnce = false;
+    io.simulator.spawnNotBootedOnce = false;
     vi.stubEnv("JAVA_HOME", "/check-pin/java");
     for (const [name, value] of Object.entries(SHELL)) vi.stubEnv(name, value);
     before = { SIGINT: process.listeners("SIGINT"), SIGTERM: process.listeners("SIGTERM") };
@@ -321,6 +343,30 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
     const boots = simctlRuns().filter((run) => run.args[0] === "boot");
     expect(boots).toHaveLength(2);
     for (const boot of boots) expect(boot.env?.SIMCTL_CHILD_TZ).toBe("UTC");
+  });
+
+  it("boot once more and redo appearance and locale writes when spawn reports the device not booted (#2043)", async () => {
+    io.simulator.spawnNotBootedOnce = true;
+    expect(await main()).toBe(0);
+    const boots = simctlRuns().filter((run) => run.args[0] === "boot");
+    expect(boots).toHaveLength(2);
+    for (const boot of boots) expect(boot.env?.SIMCTL_CHILD_TZ).toBe("UTC");
+    expect(setupRuns()).toEqual([
+      ["boot", device],
+      ["bootstatus", device, "-b"],
+      ["ui", device, "appearance", "light"],
+      ["spawn", device, "defaults", "write", "-globalDomain", "AppleLocale", "-string", "en_US"],
+      ["spawn", device, "defaults", "write", "-globalDomain", "AppleLanguages", "-array", "en-US"],
+      ["list", "devices", device, "-j"],
+      ["boot", device],
+      ["bootstatus", device, "-b"],
+      ["ui", device, "appearance", "light"],
+      ["spawn", device, "defaults", "write", "-globalDomain", "AppleLocale", "-string", "en_US"],
+      ["spawn", device, "defaults", "write", "-globalDomain", "AppleLanguages", "-array", "en-US"],
+      ["getenv", device, "TZ"],
+      ["spawn", device, "defaults", "read", "-globalDomain", "AppleLocale"],
+      ["install", device, "/check-pin/Clawtrate.app"],
+    ]);
   });
 
   it("fail the run in one line naming both when the device has no zone of its own, before the install", async () => {

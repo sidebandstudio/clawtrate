@@ -17,6 +17,7 @@ import {
   Modal,
   ScrollView,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
@@ -31,9 +32,9 @@ import { t3ApprovalOrigin, t3ApprovalOrigins } from "../host/t3-approval.ts";
 import type { T3ReturnNavigation } from "../host/t3-return.ts";
 import { T3ApprovalBrowser } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
-import { useReduceMotion } from "./motion.ts";
+import { useSheetAnimation } from "./motion.ts";
 import { CloseIcon } from "./icons.tsx";
 import { SettingsRow } from "./SettingsRows.tsx";
 import { Button, RoundButton, Txt } from "./ui.tsx";
@@ -73,8 +74,9 @@ export function T3CodeConnect({
   disabled?: boolean;
 }) {
   const { client, send, t3Return } = useRuntime();
+  const { fontScale } = useWindowDimensions();
   const { c, scheme } = useTheme();
-  const reduceMotion = useReduceMotion(true);
+  const sheetMotion = useSheetAnimation();
   const { gatewayId, target, connectedAt, canAdmin } = connection;
   const { view, waiting, ended, tried, away, readFailed } = state;
   const [readOn, setReadOn] = useState<ShownStamp | null>(null);
@@ -321,26 +323,59 @@ export function T3CodeConnect({
     canAdmin && editAddress && address !== null && (action === "connect" || busy === "connect");
   const notFound = ended === "unreachable" || retry === "";
   const setup = editing || asking || showStatus || problem !== null;
+  const stack = stacked(fontScale);
   return (
     <View testID="t3-code-row">
-      <SettingsRow
-        testID={action ? `t3-code-${action}` : "t3-code-status"}
-        valueID="t3-code-state"
-        label={action === "read" ? labels.read : action ? `${labels[action]} T3 Code` : TITLE}
-        value={shortStatus}
-        valueDot={
-          isConnecting ? "connecting" : !failed && shown === "connected" ? "connected" : "off"
-        }
-        onPress={() => (action ? act() : setShowStatus(true))}
-        disabled={disabled || busy !== null || isConnecting}
-        busy={busy !== null || isConnecting}
-        navigates={shown !== "approving"}
-        wrapValue={shown === "approving"}
-      />
+      {action === "disconnect" ? (
+        <View
+          style={{
+            flexDirection: stack ? "column" : "row",
+            alignItems: stack ? "stretch" : "center",
+            paddingRight: S["space-4"],
+            paddingBottom: stack ? S["space-3"] : 0,
+          }}
+        >
+          <View style={stack ? undefined : { flex: 1 }}>
+            <SettingsRow
+              testID="t3-code-status"
+              label={TITLE}
+              value={shortStatus}
+              valueID="t3-code-state"
+              valueDot={
+                isConnecting ? "connecting" : !failed && shown === "connected" ? "connected" : "off"
+              }
+            />
+          </View>
+          <Button
+            label={labels.disconnect}
+            spoken={`${labels.disconnect} ${TITLE}`}
+            testID="t3-code-disconnect"
+            disabled={disabled || busy !== null}
+            busy={busy !== null}
+            onPress={act}
+            style={{ alignSelf: stack ? "flex-end" : "center" }}
+          />
+        </View>
+      ) : (
+        <SettingsRow
+          testID={action ? `t3-code-${action}` : "t3-code-status"}
+          valueID="t3-code-state"
+          label={action === "read" ? labels.read : action ? `${labels[action]} T3 Code` : TITLE}
+          value={shortStatus}
+          valueDot={
+            isConnecting ? "connecting" : !failed && shown === "connected" ? "connected" : "off"
+          }
+          onPress={() => (action ? act() : setShowStatus(true))}
+          disabled={disabled || busy !== null || isConnecting}
+          busy={busy !== null || isConnecting}
+          navigates={shown !== "approving"}
+          wrapValue={shown === "approving"}
+        />
+      )}
       <Modal
         visible={setup || openSheet !== null}
         presentationStyle="pageSheet"
-        animationType={reduceMotion ? "none" : "slide"}
+        animationType={sheetMotion}
         onRequestClose={openSheet ? cancel : closeSetup}
       >
         {openSheet ? (

@@ -37,6 +37,12 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
+// The server renderer can't draw Conversation's composer portal: draw it in place.
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: unknown) => children,
+}));
+
 const TASK = "agent:ada:main";
 
 /** One bot on its main task, the Work pane open on the tab kept from before: Computer. */
@@ -125,7 +131,11 @@ const kept: Record<string, string> = {
 };
 
 beforeAll(() => {
-  vi.stubGlobal("document", { activeElement: null, documentElement: { dataset: {} } });
+  vi.stubGlobal("document", {
+    activeElement: null,
+    documentElement: { dataset: {} },
+    createElement: () => ({}),
+  });
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => kept[key] ?? null,
     setItem: () => {},

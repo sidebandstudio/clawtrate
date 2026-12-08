@@ -29,16 +29,19 @@ import {
   type ReadingContext,
   activeRun,
   canGoQuiet,
+  cutRow,
+  endingPlace,
   isActive,
   nothingNewWords,
   runningRunId,
   questionPending,
-  steersInto,
+  saidErrorRows,
+  ATTEMPT_FAILURE_WORDS,
+  reasonFromWords,
   type OutgoingMessage,
   type Run,
   type Transcript,
 } from "@clawtrate/core";
-import { itemText } from "./message-words.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
@@ -597,36 +600,6 @@ export function failedTurnTitle(bot: string, earlier: boolean): string {
   return earlier ? `${bot} couldn't finish an earlier turn` : `${bot} couldn't finish this turn`;
 }
 
-/**
- * The person's message that comes after a run's anchor, under which the run's ending is drawn: by
- * where the anchor stands in the transcript, since the anchor may be another session's message,
- * an assistant row (#645). An anchor the transcript doesn't show keeps the earlier rule (the user
- * message after it among the person's own). Null: the ending goes last.
- */
-export function userMessageAfter(
-  items: ReadonlyArray<{ id: string; role: string }>,
-  anchor: string,
-): string | null {
-  const at = items.findIndex((item) => item.id === anchor);
-  if (at < 0) {
-    const users = items.filter((item) => item.role === "user").map((item) => item.id);
-    return users[users.indexOf(anchor) + 1] ?? null;
-  }
-  return items.slice(at + 1).find((item) => item.role === "user")?.id ?? null;
-}
-
-/**
- * Where a finished run that history holds draws its ending and its line: before the person's
- * next message after every message sent into it, its steers included (#1244), or last (null).
- */
-export function endingPlace(
-  run: Run,
-  transcript: Pick<Transcript, "items" | "runs" | "steerAliases" | "queueAliases">,
-): string | null {
-  const last = steersInto(run, transcript).at(-1)?.id ?? run.anchorItemId;
-  return last === null ? null : userMessageAfter(transcript.items, last);
-}
-
 /** A run's calls, by their ids. */
 function callIds(run: Run): Set<string> {
   return new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
@@ -747,14 +720,6 @@ export function heldByEngine(run: Run, transcript: Transcript): boolean {
   );
 }
 
-/** A history item whose visible text is exactly a failed run's error: the gateway's own row of it. */
-export function echoesError(item: TranscriptItem, run: Run): boolean {
-  // The row's text may escape punctuation for markdown ("fail\\."); the event's does not.
-  const plain = (text: string) => text.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, "$1").trim();
-  const error = plain(run.error?.message ?? "");
-  return error !== "" && plain(itemText(item)) === error;
-}
-
 /** A reply the engine holds was cut off: not complete when its run stopped or failed. */
 export function replyCutOff(run: Pick<Run, "state" | "textComplete">): boolean {
   return !run.textComplete && (run.state === "stopped" || run.state === "failed");
@@ -771,37 +736,6 @@ export function historyEnding(
 ): { at: string | null; foot: OutgoingMessage[]; cut: ReturnType<typeof cutRow> } {
   const at = endingPlace(run, transcript);
   return { at, foot: steersOutside(run, transcript), cut: cutRow(run, transcript.items, at) };
-}
-
-/**
- * The row of a stopped or failed run that history holds, between its message and `at`, that its
- * ending speaks for: its last text, when the gateway wrote the failure as that row (`echo`, the
- * card says it once), or a reply the gateway had not reported complete (`incomplete`).
- */
-export function cutRow(
-  run: Run,
-  items: readonly TranscriptItem[],
-  at: string | null,
-): { kind: "echo" | "incomplete"; itemId: string } | null {
-  if (run.state !== "stopped" && run.state !== "failed") return null;
-  const group = items.slice(
-    items.findIndex((item) => item.id === run.anchorItemId) + 1,
-    at === null ? undefined : items.findIndex((item) => item.id === at),
-  );
-  const last = [...group]
-    .reverse()
-    .find(
-      (item) =>
-        item.role === "assistant" &&
-        item.runless !== true &&
-        item.blocks.some((block) => block.kind === "text" && block.text.trim()),
-    );
-  if (!last) return null;
-  if (run.state === "failed" && echoesError(last, run))
-    return last.blocks.every((block) => block.kind === "text")
-      ? { kind: "echo", itemId: last.id }
-      : null;
-  return run.textComplete ? null : { kind: "incomplete", itemId: last.id };
 }
 
 /** A bot's name from one of its session keys (`agent:<bot>:…`), or the key's bot id. */
@@ -868,6 +802,18 @@ export type TurnErrorEnding = Exclude<
   { kind: "stopped" | "stop-unknown" | "finished-before-stop" }
 >;
 
+/** The summary a failed turn shows on both clients. The gateway's words are in Details. */
+function failedTurnReason(run: Run, reason: string): string {
+  const known = run.error?.reason ?? reasonFromWords(reason);
+  if (known) return ATTEMPT_FAILURE_WORDS[known];
+  if (reason.startsWith("No answer was returned.")) return "No answer was returned.";
+  if (/^The model provider is overloaded\./.test(reason))
+    return "The model provider is overloaded.";
+  if (/^(?:The connection dropped\b|Connection error\b)/i.test(reason))
+    return "The connection to the model's provider dropped.";
+  return "The model's provider refused the request.";
+}
+
 /** What Try again sends: the message again, the copy the host holds, or its words. */
 export type Resend = Extract<NonNullable<RetryPlan>, { kind: "again" | "retained" | "text" }>;
 
@@ -926,14 +872,28 @@ export function turnErrorOf(
       : ending.kind === "gateway-timeout"
         ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
         : ending.kind === "failed"
-          ? ending.reason
+          ? failedTurnReason(run, ending.reason)
           : null;
+  const details =
+    cause?.words ?? (ending.kind === "failed" && run.error?.message ? run.error.message : null);
   // The message is on its way again, or its send is recorded and speaks for itself: the
   // conversation shows that send, and no card (`resentCopies`).
   const resentAway = sentAgain?.away === true;
   // A not-run retry that left and has not settled as a failure.
   const sending = sentAgain?.sending === true;
-  return { earlier, notRun, repeated, cause, title, retry, resend, sending, reason, resentAway };
+  return {
+    earlier,
+    notRun,
+    repeated,
+    cause,
+    title,
+    retry,
+    resend,
+    sending,
+    reason,
+    details,
+    resentAway,
+  };
 }
 
 /**
@@ -994,20 +954,11 @@ export function resentCopies(transcript: Transcript, taskKey: string) {
 }
 
 /**
- * The history row a failed run's card says word for word (#723): the card stands in for it, so
- * the conversation leaves the row out and search never lands on it. A card with words of its
- * own, such as the gateway's time limit, leaves its row drawn.
- */
-export function saidErrorRow(run: Run): string | undefined {
-  return endingOf(run)?.kind === "failed" ? run.errorItemId : undefined;
-}
-
-/**
- * The transcript without the rows its failed runs' cards say (`saidErrorRow`), nor a message's
+ * The transcript without the rows its failed runs' cards say (`saidErrorRows`), nor a message's
  * failed copy its send again stands for (`resentCopies`), for search.
  */
 export function withoutSaidErrors(transcript: Transcript): Transcript {
-  const said = new Set(transcript.runs.map(saidErrorRow));
+  const said = saidErrorRows(transcript);
   const resent = resentCopies(transcript, transcript.sessionKey).items;
   return {
     ...transcript,

@@ -36,8 +36,8 @@ import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import {
   DESKTOP_WORDS,
   desktopAccountLabel,
-  desktopSignInBody,
 } from "../../../../packages/ui/src/work/desktop-words.ts";
+import { ACCESS_WORDS } from "../presentation/access.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import { fileConnection } from "../task-files.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -45,7 +45,8 @@ import { Access } from "./Access.tsx";
 import type { DesktopKeys } from "./DesktopPicture.tsx";
 import { KeyboardIcon } from "./icons.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
-import { Button, Txt } from "./ui.tsx";
+import { StateValue } from "./NameValueRow.tsx";
+import { Button, Txt, type DotTone } from "./ui.tsx";
 
 const DesktopPicture = lazy(() => import("./DesktopPicture.tsx"));
 const ease = () => Easing.out(Easing.cubic);
@@ -60,12 +61,12 @@ const words: Record<DesktopPane["status"], string> = {
   connecting: "Connecting",
   live: "Awake",
   unreachable: "Can't reach it",
-  "needs-admin": "Needs full control",
+  "needs-admin": ACCESS_WORDS.adminNeeded,
   "read-only": "Read-only",
   "same-computer": "",
 };
 
-function StateWord({ word, reduce }: { word: string; reduce: boolean }) {
+function StateWord({ word, reduce, tone }: { word: string; reduce: boolean; tone?: DotTone }) {
   const [opacity] = useState(() => new Animated.Value(reduce ? 1 : 0));
   useEffect(() => {
     if (reduce) {
@@ -83,9 +84,17 @@ function StateWord({ word, reduce }: { word: string; reduce: boolean }) {
   }, [opacity, reduce]);
   return (
     <Animated.View style={{ opacity }}>
-      <Txt size={S["text-sm"]} color="text-muted" testID="phone-computer-state">
-        {word}
-      </Txt>
+      {tone ? (
+        <StateValue
+          state={{ label: word, tone }}
+          valueProps={{ testID: "phone-computer-state" }}
+          gap={S["space-1"]}
+        />
+      ) : (
+        <Txt size={S["text-sm"]} color="text-muted" testID="phone-computer-state">
+          {word}
+        </Txt>
+      )}
     </Animated.View>
   );
 }
@@ -133,7 +142,9 @@ function SignIn({
   return (
     <View style={styles.form}>
       <Txt color="text-muted" testID="phone-computer-sign-in-why">
-        {desktopSignInBody(name, asks !== "account")}
+        {asks === "account"
+          ? `${name} asks for a login before it shares its screen.`
+          : `${name} asks for its screen-sharing password before it shares its screen.`}
       </Txt>
       {asks === "account" && (
         <View style={styles.fieldGroup}>
@@ -184,7 +195,7 @@ function SignIn({
       </View>
       {refused && (
         <Txt color="danger" accessibilityRole="alert" testID="phone-computer-refused">
-          {DESKTOP_WORDS.accountRefused}
+          {asks === "account" ? DESKTOP_WORDS.accountRefused : "That password wasn't accepted."}
         </Txt>
       )}
       {tooLong && <Txt color="danger">Name or password is too long</Txt>}
@@ -482,7 +493,7 @@ function Computer({
   const expandable = status === "off" || (status === "sign-in" && notNow) || (live && !control);
   const name = redact(gatewayTitle(state.connection));
   const signingIn = online && advertised && status === "sign-in" && !notNow;
-  const setupLine = status === "off" ? DESKTOP_WORDS.setupLine : "";
+  const setupLine = status === "off" ? "Press to show this computer's screen here." : "";
   // Keep enough of Task Details scrollable when the access card grows with Dynamic Type.
   const scrollSetup = stack && (status === "off" || status === "needs-admin");
   const box = full ? frame : thumb;
@@ -526,7 +537,14 @@ function Computer({
       >
         <View style={{ flex: 1 }}>
           <Txt weight="medium">{name}</Txt>
-          {!!word && <StateWord key={word} word={word} reduce={reduce} />}
+          {!!word && (
+            <StateWord
+              key={word}
+              word={word}
+              reduce={reduce}
+              {...(word === words.live && { tone: "connected" })}
+            />
+          )}
           {setupLine && (
             <Txt size={S["text-sm"]} color="text-muted" testID="phone-computer-line">
               {setupLine}
@@ -595,12 +613,9 @@ function Computer({
                   {name}
                 </Txt>
                 <View style={!stack && styles.signInState}>
-                  <StateWord key={word} word={word} reduce={reduce} />
+                  <StateWord key={word} word={word} reduce={reduce} tone="connecting" />
                 </View>
               </View>
-              <Txt size={S["text-sm"]} color="text-muted" testID="phone-computer-line">
-                {DESKTOP_WORDS.signInLine}
-              </Txt>
               <SignIn
                 name={name}
                 asks={desktop.asks}

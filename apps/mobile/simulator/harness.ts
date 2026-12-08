@@ -31,7 +31,7 @@ import {
 import { createServer as createHttpsServer } from "node:https";
 import { createServer, Socket, type Server } from "node:net";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
 import { DESKTOP_OBSERVE_PATH, INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
@@ -246,8 +246,11 @@ export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
 export const waitGone = (selector: Selector | string, ms = 60_000): Step => ({
   extendedWaitUntil: { notVisible: selector, timeout: ms },
 });
-/** The label of each tap a `tapUntilGone` makes, in order, as Maestro's output names it. */
-const tapLabels = new WeakMap<Step[], string[]>();
+/**
+ * The label of each press a `tapUntilGone`, `tapUntilShown` or `holdUntilShown` makes, in order,
+ * as Maestro's output names it, and whether it taps or holds.
+ */
+const tapLabels = new WeakMap<Step[], { labels: string[]; word: "tap" | "hold" }>();
 
 /**
  * Tap `target` until `gone` has gone, as a person taps again when a tap doesn't take: the tap,
@@ -280,8 +283,22 @@ export function tapUntilShown(
 }
 
 /**
- * The taps and waits of `tapUntilGone` and `tapUntilShown`: each tap after the first only while
- * `what` isn't yet `until`.
+ * Hold `target` until `shown` shows, as `tapUntilShown` taps until something shows: a long press,
+ * then a wait of up to `ms` for it, at most `tries` times, and only while it isn't there. The last
+ * wait is the check's: not there then, the steps fail. `tapsTaken` tells which hold took.
+ */
+export function holdUntilShown(
+  target: Selector,
+  shown: Selector | string,
+  label: string,
+  { tries = 3, ms = 10_000 }: { tries?: number; ms?: number } = {},
+): Step[] {
+  return tapUntil(target, "visible", shown, label, tries, ms, "longPressOn");
+}
+
+/**
+ * The presses and waits of `tapUntilGone`, `tapUntilShown` and `holdUntilShown`: each press after
+ * the first only while `what` isn't yet `until`.
  */
 function tapUntil(
   target: Selector,
@@ -290,29 +307,32 @@ function tapUntil(
   label: string,
   tries: number,
   ms: number,
+  command: "tapOn" | "longPressOn" = "tapOn",
 ): Step[] {
   const labels = Array.from({ length: tries }, (_, at) => `${label} (${at + 1} of ${tries})`);
-  const tapAt = (each: number): Step => ({ tapOn: { ...target, label: labels[each - 1] } });
+  const pressAt = (each: number): Step => ({ [command]: { ...target, label: labels[each - 1] } });
   const wait = (last: boolean): Step => ({
     extendedWaitUntil: { [until]: what, timeout: ms, ...(last ? {} : { optional: true }) },
   });
   const yet = until === "visible" ? "notVisible" : "visible";
-  const commands: Step[] = [tapAt(1), wait(tries === 1)];
+  const commands: Step[] = [pressAt(1), wait(tries === 1)];
   for (let each = 2; each <= tries; each += 1)
     commands.push({
-      runFlow: { when: { [yet]: what }, commands: [tapAt(each), wait(each === tries)] },
+      runFlow: { when: { [yet]: what }, commands: [pressAt(each), wait(each === tries)] },
     });
-  tapLabels.set(commands, labels);
+  tapLabels.set(commands, { labels, word: command === "longPressOn" ? "hold" : "tap" });
   return commands;
 }
 
 /**
- * How many of a `tapUntilGone`'s or `tapUntilShown`'s taps ran, read from Maestro's output, which
- * names each tap that ran as "<label>... COMPLETED". Null when the output doesn't tell, because it
- * names a tap without the tap before it.
+ * How many of a `tapUntilGone`'s, `tapUntilShown`'s or `holdUntilShown`'s presses ran, read from
+ * Maestro's output, which names each press that ran as "<label>... COMPLETED". Null when the
+ * output doesn't tell, because it names a press without the one before it.
  */
 function tapsRan(taps: Step[], output: string): number | null {
-  const ran = (tapLabels.get(taps) ?? []).map((label) => output.includes(`${label}... COMPLETED`));
+  const ran = (tapLabels.get(taps)?.labels ?? []).map((label) =>
+    output.includes(`${label}... COMPLETED`),
+  );
   const count = ran.includes(false) ? ran.indexOf(false) : ran.length;
   return ran.slice(count).includes(true) ? null : count;
 }
@@ -321,10 +341,10 @@ function tapsRan(taps: Step[], output: string): number | null {
 export type ReportLine = { message: string; type: "notice" | "warning" };
 
 /**
- * Which of a `tapUntilGone`'s taps closed `what` (or a `tapUntilShown`'s opened it, as `done`
- * says), for the run's report, read from Maestro's output of steps that passed with them. Steps
- * that passed ended on the last tap that ran. When the output doesn't tell, because it names no
- * tap, or names one without the tap before it, a warning says so.
+ * Which of a `tapUntilGone`'s taps closed `what` (or a `tapUntilShown`'s or `holdUntilShown`'s
+ * opened it, as `done` says), for the run's report, read from Maestro's output of steps that
+ * passed with them. Steps that passed ended on the last press that ran. When the output doesn't
+ * tell, because it names no press, or names one without the one before it, a warning says so.
  */
 export function tapsTaken(
   taps: Step[],
@@ -332,11 +352,16 @@ export function tapsTaken(
   what: string,
   done: "closed" | "opened" = "closed",
 ): ReportLine {
+  const entry = tapLabels.get(taps);
+  const word = entry?.word ?? "tap";
   const count = tapsRan(taps, output);
   if (!count)
-    return { message: `Maestro's output didn't say which tap ${done} ${what}`, type: "warning" };
-  const of = count === 1 ? "" : ` of ${tapLabels.get(taps)!.length}`;
-  return { message: `${what} ${done} on tap ${count}${of}`, type: "notice" };
+    return {
+      message: `Maestro's output didn't say which ${word} ${done} ${what}`,
+      type: "warning",
+    };
+  const of = count === 1 ? "" : ` of ${entry!.labels.length}`;
+  return { message: `${what} ${done} on ${word} ${count}${of}`, type: "notice" };
 }
 
 /** A view controller as UIKit's log names one: its class and address, or `<private>`. */
@@ -378,7 +403,7 @@ export async function viewerFailure(
   const maestro = error instanceof Error ? error.message : String(error);
   const count = tapsRan(taps, maestro);
   const tapped = count
-    ? `${count} of ${tapLabels.get(taps)!.length}`
+    ? `${count} of ${tapLabels.get(taps)!.labels.length}`
     : "Maestro's output didn't say";
   const read = await within(log, ms);
   const lines = read.ok ? presentationLines(read.value) : [];
@@ -574,23 +599,37 @@ async function hierarchy(
     } catch (error) {
       // Stopped: no second try, whatever the first one said.
       if (signal?.aborted) throw error;
-      const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
-      if (attempt === 1 && DRIVER_DID_NOT_START.test(`${stdout}${stderr}`)) continue;
+      const {
+        stdout = "",
+        stderr = "",
+        signal: killedBy,
+      } = error as { stdout?: string; stderr?: string; signal?: string | null };
+      if (
+        attempt === 1 &&
+        (DRIVER_DID_NOT_START.test(`${stdout}${stderr}`) || killedBy === "SIGKILL")
+      )
+        continue;
       throw error;
     }
   }
 }
 
-/** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
-export async function layout(
+export type LayoutBox = { x1: number; y1: number; x2: number; y2: number; text: string };
+export type LayoutMap = Map<string, LayoutBox[]>;
+
+/** Parse Maestro's `hierarchy` output into element bounds plus its raw JSON text. */
+export function parseLayout(
+  stdout: string,
   accessibleText?: string,
-): Promise<Map<string, Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>>> {
-  const stdout = await hierarchy();
-  const tree = JSON.parse(stdout.slice(stdout.indexOf("{"))) as Node;
-  const found = new Map<
-    string,
-    Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>
-  >();
+): { boxes: LayoutMap; raw: string } {
+  const start = stdout.indexOf("{");
+  if (start === -1) {
+    const snippet = stdout.trim().slice(0, 200);
+    throw new Error(`Maestro hierarchy returned no JSON: ${snippet || "(empty)"}`);
+  }
+  const raw = stdout.slice(start);
+  const tree = JSON.parse(raw) as Node;
+  const found: LayoutMap = new Map();
   const walk = (node: Node) => {
     const a = node.attributes ?? {};
     const m = BOUNDS.exec(a.bounds ?? "");
@@ -610,7 +649,102 @@ export async function layout(
     for (const child of node.children ?? []) walk(child);
   };
   walk(tree);
-  return found;
+  return { boxes: found, raw };
+}
+
+/** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
+export async function layout(accessibleText?: string): Promise<LayoutMap> {
+  return parseLayout(await hierarchy(), accessibleText).boxes;
+}
+
+/**
+ * Save a screenshot and raw screen hierarchy where `.github/workflows/ios.yml` uploads failure
+ * artifacts (`build/maestro/screen-reads/screenshots/*.png` and `screen-hierarchy/*.json`).
+ */
+export function saveScreen(
+  name: string,
+  rawHierarchy: string | null,
+  options: { output?: string; takeScreenshot?: (file: string) => void } = {},
+): { png: string | null; json: string | null } {
+  const output = options.output ?? OUTPUT;
+  const takeScreenshot = options.takeScreenshot ?? screenshot;
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "screen";
+  const dir = join(output, "screen-reads");
+  let png: string | null = null;
+  let json: string | null = null;
+  try {
+    const shotsDir = join(dir, "screenshots");
+    mkdirSync(shotsDir, { recursive: true });
+    const file = join(shotsDir, `${slug}.png`);
+    takeScreenshot(file);
+    png = relative(output, file);
+  } catch {
+    // Keeping the original screen-read error matters more than a secondary screenshot failure.
+  }
+  if (rawHierarchy !== null) {
+    try {
+      const treeDir = join(dir, "screen-hierarchy");
+      mkdirSync(treeDir, { recursive: true });
+      const file = join(treeDir, `${slug}.json`);
+      writeFileSync(file, rawHierarchy);
+      json = relative(output, file);
+    } catch {
+      // Never mask the original screen-read failure.
+    }
+  }
+  return { png, json };
+}
+
+/**
+ * Wait for `pick` to find what it needs in Maestro's layout, retrying with `until`.
+ * If the wait times out or a read throws, save a screenshot and the last raw hierarchy so CI
+ * keeps what was on screen (#2015).
+ */
+export async function waitForLayout<T>(
+  name: string,
+  pick: (at: LayoutMap) => T | null | undefined,
+  options: {
+    describe?: (at: LayoutMap) => string;
+    accessibleText?: string;
+    ms?: number;
+    read?: () => Promise<{ boxes: LayoutMap; raw: string }>;
+    save?: (name: string, raw: string | null) => { png: string | null; json: string | null };
+  } = {},
+): Promise<T> {
+  const read = options.read ?? (async () => parseLayout(await hierarchy(), options.accessibleText));
+  const save = options.save ?? ((label, raw) => saveScreen(label, raw));
+  let lastBoxes: LayoutMap | null = null;
+  let lastRaw: string | null = null;
+  const seen = () => {
+    if (!lastBoxes) return "no layout read";
+    if (options.describe) return options.describe(lastBoxes);
+    return lastBoxes.size === 0 ? "empty screen hierarchy" : `saw ${lastBoxes.size} ids`;
+  };
+  try {
+    return await until(
+      () => `${name}: ${seen()}`,
+      async () => {
+        const result = await read();
+        lastBoxes = result.boxes;
+        lastRaw = result.raw;
+        return pick(result.boxes);
+      },
+      options.ms,
+    );
+  } catch (error) {
+    const saved = save(name, lastRaw);
+    const files = [
+      saved.png ? `screenshot ${saved.png}` : null,
+      saved.json ? `hierarchy ${saved.json}` : null,
+    ].filter(Boolean);
+    if (files.length === 0) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${message} (saved ${files.join(", ")})`, { cause: error });
+  }
 }
 
 /** Where `at` has two elements, for a failure's message (#1218, #1238). */
@@ -3444,7 +3578,7 @@ export async function protectedFront(
   }: {
     trust?: boolean;
     redirectUpgrade?: string;
-    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>;
     fromGateway?: (frame: RelayFrame) => void;
   } = {},
 ): Promise<Omit<Front, "port"> & { url: string }> {
@@ -3478,8 +3612,12 @@ export type FrontAnswer = (url: URL) => { status: number; headers: Record<string
 export type Front = {
   port: number;
   requests: FrontRequest[];
-  /** Counts for the setup check. The payload of a credential is never recorded here. */
-  setupTraffic(): { upgrades: number; bootstrapFrames: number };
+  /** Counts and last socket's first closer for the setup check. The payload of a credential is never recorded here. */
+  setupTraffic(): {
+    upgrades: number;
+    bootstrapFrames: number;
+    firstCloser: { side: "phone" | "gateway"; code: number } | null;
+  };
   desktopObservers(): number;
   /** Drops the picture streams while the phone stays connected to the gateway. */
   closeDesktopObservers(): number;
@@ -3519,7 +3657,7 @@ export async function serveFront(
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = () => "",
   redirectUpgrade?: string,
-  fromPhone?: (frame: RelayFrame) => RelayFrame | null,
+  fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>,
   fromGateway?: (frame: RelayFrame) => void,
 ): Promise<Front> {
   const requests: FrontRequest[] = [];
@@ -3553,6 +3691,7 @@ export async function serveFront(
   const rpcSockets: {
     openedAt: number;
     closedAt: number | null;
+    firstCloser: { side: "phone" | "gateway"; code: number } | null;
     trace: ReturnType<typeof gatewayRpcTrace>;
   }[] = [];
   const phones = new WebSocketServer({ noServer: true });
@@ -3588,6 +3727,7 @@ export async function serveFront(
       const record: (typeof rpcSockets)[number] = {
         openedAt: Date.now(),
         closedAt: null,
+        firstCloser: null,
         trace: gatewayRpcTrace(),
       };
       rpcSockets.push(record);
@@ -3601,7 +3741,8 @@ export async function serveFront(
       gateway.on("open", () => {
         for (const data of waiting.splice(0)) gateway.send(data);
       });
-      phone.on("message", (data) => {
+      // A frame `fromPhone` holds passes on when its promise settles; later frames don't wait.
+      phone.on("message", async (data) => {
         const text = String(data);
         record.trace.request(text);
         try {
@@ -3609,7 +3750,7 @@ export async function serveFront(
             params?: { auth?: { bootstrapToken?: unknown } };
           };
           if (typeof frame.params?.auth?.bootstrapToken === "string") bootstrapFrames += 1;
-          const reply = fromPhone?.(frame as RelayFrame);
+          const reply = await fromPhone?.(frame as RelayFrame);
           if (reply) {
             const response = JSON.stringify(reply);
             record.trace.reply(response);
@@ -3635,10 +3776,25 @@ export async function serveFront(
         }
         if (phone.readyState === WebSocket.OPEN) phone.send(text);
       });
-      gateway.on("close", () => phone.close());
-      gateway.on("error", () => phone.terminate());
-      phone.on("close", () => gateway.terminate());
-      phone.on("error", () => gateway.terminate());
+      const closedBy = (side: "phone" | "gateway", code: number) => {
+        record.firstCloser ??= { side, code };
+      };
+      gateway.on("close", (code) => {
+        closedBy("gateway", code);
+        phone.close();
+      });
+      gateway.on("error", () => {
+        closedBy("gateway", 1006);
+        phone.terminate();
+      });
+      phone.on("close", (code) => {
+        closedBy("phone", code);
+        gateway.terminate();
+      });
+      phone.on("error", () => {
+        closedBy("phone", 1006);
+        gateway.terminate();
+      });
     });
   });
   server.on("connection", (socket: Socket) => {
@@ -3659,7 +3815,11 @@ export async function serveFront(
   return {
     port,
     requests,
-    setupTraffic: () => ({ upgrades, bootstrapFrames }),
+    setupTraffic: () => ({
+      upgrades,
+      bootstrapFrames,
+      firstCloser: rpcSockets.at(-1)?.firstCloser ?? null,
+    }),
     desktopObservers: () => desktop.size,
     closeDesktopObservers: () => {
       const observers = [...desktop];

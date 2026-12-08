@@ -59,9 +59,10 @@ const row = (snapshot: NotificationsSnapshot, error: string | null = null) =>
   );
 
 describe("a bot's Notifications row", () => {
-  it("F-202 is a switch named Notifications, on for every bot, under its own heading", () => {
+  it("F-202 is a switch named Notifications, on for every bot, in a card with no label above it", () => {
     const html = row(ON);
-    expect(html).toContain('<h3 class="b-tabgroup">Notifications</h3>');
+    // One row that carries the card's name: no label above it (rule 14).
+    expect(html).not.toContain('<h3 class="b-tabgroup">Notifications</h3>');
     expect(html).toContain('<span id="bot-notify-label">Notifications</span>');
     expect(html).toContain('role="switch" aria-checked="true" aria-labelledby="bot-notify-label"');
     expect(html).toContain('aria-describedby="bot-notify-note"');

@@ -31,9 +31,7 @@
           - radio "Skip Check the holds another way." [disabled]
       - paragraph: You can read this question but not answer it from this device.
       - button "Request access"
-    - paragraph:
-      - text: Juniper is waiting for an approval or an answer. This device can't see it on a read-only connection.
-      - button "Request access"
+    - paragraph: Juniper is waiting for an approval or an answer. This device can't see it on a read-only connection.
     - 'group "Juniper, thinking: Waiting for an answer."': Waiting for an answer
     - status
   - region "Access":

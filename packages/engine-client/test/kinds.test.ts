@@ -62,6 +62,7 @@ const EVERY: Record<Kind, 0> = {
   readBotCopy: 0, duplicateBot: 0, checkBotCopy: 0, retryBotCopy: 0, findBotCopy: 0,
   readBotExport: 0, checkBotImport: 0, importBot: 0,
   readT3Code: 0, connectT3Code: 0, checkT3SignIn: 0, endT3SignIn: 0, disconnectT3Code: 0,
+  helpReadAgain: 0, switchToClaudeCode: 0,
 };
 
 describe("the commands a session answers", () => {

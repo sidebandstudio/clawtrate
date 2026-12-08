@@ -1,4 +1,4 @@
-import type { ConnectionState, HostInfo } from "@clawtrate/core";
+import { UPGRADE_STOPPED, type ConnectionState, type HostInfo } from "@clawtrate/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { useCommand } from "./bridge.tsx";
 import { copyText } from "./clipboard.ts";
@@ -96,7 +96,8 @@ export function AccessBar({
         tone = "danger";
         body = (
           <>
-            <b>Couldn't send the request.</b> {upgrade.error}
+            <b>{upgrade.stopped ? UPGRADE_STOPPED : "Couldn't send the request."}</b>{" "}
+            {upgrade.error}
           </>
         );
         action = (

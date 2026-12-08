@@ -19,7 +19,7 @@ import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
-import { ProfileEffort } from "../components/ProfileEffort.tsx";
+import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
@@ -27,7 +27,8 @@ import { NameValueRow } from "../components/NameValueRow.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, PageTitle, Txt } from "../components/ui.tsx";
+import { useFoldedVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { sameRoutineGateway } from "../navigation.ts";
 import {
   profileConnection,
@@ -38,6 +39,9 @@ import {
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Usage } from "./Usage.tsx";
+import { barBack } from "../presentation/vertical-bar.ts";
+
+const IDLE_EFFORT: EffortSave = { busy: false, problem: null };
 
 type Readers = ReturnType<typeof createProfileReader>;
 type Detail =
@@ -52,23 +56,35 @@ function Header({
   back,
   onBack,
   active = true,
+  inRail = false,
 }: {
   title: string;
   back: string;
   onBack: () => void;
   active?: boolean;
+  inRail?: boolean;
 }) {
   return (
-    <ClockRow style={{ flexDirection: "row", alignItems: "center", padding: gap, gap }}>
-      <BackButton label={back} onPress={onBack} />
+    <ClockRow style={{ flexDirection: "row", alignItems: "center", padding: S["space-4"], gap }}>
+      {!inRail && <BackButton label={back} onPress={onBack} />}
       <View style={{ flex: 1 }}>
-        <Title text={title} active={active} />
+        <Title text={title} active={active} fit />
       </View>
     </ClockRow>
   );
 }
 
-function Title({ text, active, lines }: { text: string; active: boolean; lines?: number }) {
+function Title({
+  text,
+  active,
+  fit = false,
+  lines,
+}: {
+  text: string;
+  active: boolean;
+  fit?: boolean;
+  lines?: number;
+}) {
   const heading = useRef<ComponentRef<typeof View>>(null);
   useEffect(() => {
     if (active && heading.current)
@@ -76,9 +92,13 @@ function Title({ text, active, lines }: { text: string; active: boolean; lines?:
   }, [active, text]);
   return (
     <View ref={heading} accessible accessibilityRole="header" accessibilityLabel={text}>
-      <Txt size={TOUCH.bodyText} weight="strong" numberOfLines={lines}>
-        {text}
-      </Txt>
+      {fit ? (
+        <PageTitle size={TOUCH.bodyText}>{text}</PageTitle>
+      ) : (
+        <Txt size={TOUCH.bodyText} weight="strong" numberOfLines={lines}>
+          {text}
+        </Txt>
+      )}
     </View>
   );
 }
@@ -220,9 +240,18 @@ export function BotProfile({
   const runtime = useRuntime();
   const { client, send, engine } = runtime;
   const { c } = useTheme();
+  const foldedBar = useFoldedVerticalBar(visible);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [reveal, setReveal] = useState<BackReveal | null>(null);
   const [pull, setPull] = useState(false);
+  // The effort choices remount on each settings read. A save under way and its refusal outlive
+  // that, and the read after a save never joins one that started before it landed (#1967). They
+  // belong to the model they were for: another model's choices start closed.
+  const [effortSave, setEffortSave] = useState<{ model: string | null; save: EffortSave }>({
+    model: bot.model,
+    save: IDLE_EFFORT,
+  });
+  const [effortSaves, setEffortSaves] = useState(0);
   const at = profileConnection(state, stamp, bot.id);
   const scope = at === null ? null : JSON.stringify([stamp.target, stamp.gatewayId, at, bot.id]);
   const current = () => at !== null && profileConnection(client.store.get(), stamp, bot.id) === at;
@@ -233,7 +262,11 @@ export function BotProfile({
   );
   const settingsKey = scope === null ? null : JSON.stringify([scope, bot.model]);
   const [settings, retrySettings] = useKeyedRead(settingsKey, () =>
-    ask("settings", () => client.readProfileSettings(bot.id, stamp), settingsKey!),
+    ask(
+      "settings",
+      () => client.readProfileSettings(bot.id, stamp),
+      JSON.stringify([settingsKey, effortSaves]),
+    ),
   );
   const [agents, retryAgents] = useKeyedRead(scope, () =>
     ask("agents", () => client.readProfileInstruction(bot.id, stamp, "AGENTS.md")),
@@ -311,7 +344,7 @@ export function BotProfile({
   const cleanValue = (value: Parameters<typeof profileWords>[0]) => profileWords(value, runtime);
   const name = clean(bot.name, bot.cut?.includes("name"));
   const label = bot.theme ? clean(bot.theme, bot.cut?.includes("theme")) : null;
-  const model = bot.model ? clean(bot.model, bot.cut?.includes("model")) : null;
+
   const connection = state.connection;
   const roster = botListStamp(connection, state.discovery);
   const jobScope = roster && scopeSatisfied(connection.scopes, READ_SCOPE) ? scope : null;
@@ -351,6 +384,17 @@ export function BotProfile({
   const [details, retryDetails] = useKeyedRead(modelKey, () =>
     ask("profile-model", () => client.readProfileModel(bot.id, stamp, profileModel!), modelKey!),
   );
+  const configured = bot.model
+    ? { text: bot.model, cut: bot.cut?.includes("model") ?? false }
+    : settings.status === "ready"
+      ? settings.value.model
+      : null;
+  const model = details.status === "ready" ? details.value?.name?.trim() : null;
+  const modelName = model
+    ? clean(model)
+    : configured?.text
+      ? clean(parseModelRef(configured.text)?.model ?? configured.text, configured.cut)
+      : "Not reported";
   const renameWarning = state.botNames?.find(
     (line) =>
       line.botId === bot.id &&
@@ -372,8 +416,10 @@ export function BotProfile({
         ? clean(detail.path)
         : detail?.name;
   const content = { padding: S["space-4"], paddingBottom: S["space-8"], gap: S["space-4"] };
+  const backTo = backLabel ?? `Back to ${name}'s tasks`;
   return (
     <View style={{ flex: 1 }}>
+      {foldedBar && <VerticalBar actions={[barBack(detail ? "Back to profile" : backTo, close)]} />}
       <BackLayer shown={detail === null} reveal={detail ? reveal : null}>
         <SwipeBack
           page="profile"
@@ -383,15 +429,16 @@ export function BotProfile({
           onPreview={onPreview}
         >
           <ScreenFrame
-            rail={rail}
+            rail={rail || foldedBar}
             pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="bot-profile"
           >
             <Header
               title="Profile"
-              back={backLabel ?? `Back to ${name}'s tasks`}
+              back={backTo}
               onBack={onBack}
+              inRail={foldedBar}
               active={visible && detail === null}
             />
             <ScrollView
@@ -447,12 +494,7 @@ export function BotProfile({
                 <NameValueRow
                   label="Model"
                   labelProps={{ weight: "medium", testID: "profile-model-label" }}
-                  value={
-                    model ??
-                    (settings.status === "ready"
-                      ? cleanValue(settings.value.model) || "Not reported"
-                      : "Not reported")
-                  }
+                  value={modelName}
                   valueProps={{ testID: "profile-model-value" }}
                 />
                 <View style={{ gap: S["space-2"] }}>
@@ -491,7 +533,12 @@ export function BotProfile({
                                   : details
                               }
                               retry={retryDetails}
-                              reread={retrySettings}
+                              save={effortSave.model === bot.model ? effortSave.save : IDLE_EFFORT}
+                              setSave={(save) => setEffortSave({ model: bot.model, save })}
+                              reread={() => {
+                                setEffortSaves((n) => n + 1);
+                                retrySettings();
+                              }}
                             />
                           )}
                         </>
@@ -624,7 +671,7 @@ export function BotProfile({
       {detail && detailTitle && (
         <SwipeBack page={detail.kind} left={left} onBack={close} onPreview={setReveal}>
           <ScreenFrame
-            rail={rail}
+            rail={rail || foldedBar}
             pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="profile-detail"
@@ -632,10 +679,12 @@ export function BotProfile({
             {(sideIndicators) => (
               <>
                 <ScreenScrollHeader bodyID="profile-detail-body">
-                  <ClockRow style={{ padding: gap, alignItems: "flex-start" }}>
-                    <BackButton label="Back to profile" onPress={close} />
-                  </ClockRow>
-                  {sideIndicators && (
+                  {!foldedBar && (
+                    <ClockRow style={{ padding: gap, alignItems: "flex-start" }}>
+                      <BackButton label="Back to profile" onPress={close} />
+                    </ClockRow>
+                  )}
+                  {(sideIndicators || foldedBar) && (
                     <ClockRow
                       style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}
                     >
@@ -648,7 +697,7 @@ export function BotProfile({
                   key={detailTitle}
                   contentContainerStyle={content}
                 >
-                  {!sideIndicators && <Title text={detailTitle} active={visible} />}
+                  {!sideIndicators && !foldedBar && <Title text={detailTitle} active={visible} />}
                   {at === null ? (
                     <Txt color="text-muted">Not connected to the gateway.</Txt>
                   ) : (
@@ -738,15 +787,17 @@ export function ProfileUsage({
 }) {
   const runtime = useRuntime();
   const { c } = useTheme();
+  const foldedBar = useFoldedVerticalBar();
   const [period, setPeriod] = useState<UsagePeriod>("week");
   return (
     <SwipeBack page="profile-usage" left={left} onBack={onBack} onPreview={onPreview}>
       <ScreenFrame
-        rail={rail}
+        rail={rail || foldedBar}
         style={{ backgroundColor: c.bg, flex: 1 }}
         pane={left > 0 ? "detail" : undefined}
       >
-        <Header title="Usage" back="Back to profile" onBack={onBack} />
+        {foldedBar && <VerticalBar actions={[barBack("Back to profile", onBack)]} />}
+        <Header title="Usage" back="Back to profile" onBack={onBack} inRail={foldedBar} />
         <Usage
           state={state}
           now={now}

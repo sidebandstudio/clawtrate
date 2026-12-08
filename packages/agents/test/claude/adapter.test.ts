@@ -1,6 +1,10 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { AgentEvent, Recording } from "../../src/index.ts";
 import { limitWindow } from "../../src/claude/events.ts";
+import { MAX_PICTURE_BYTES } from "../../src/claude/session.ts";
 import { loadRecording } from "../recordings.ts";
 import { claude, open, play, prompts } from "./harness.ts";
 
@@ -512,5 +516,90 @@ describe("Claude turns are bound to the messages they sent, by uuid", () => {
       ["failed", "echo [hidden] | missing-command"],
     ]);
     expect(command[1]!.detail).toBe("[hidden]: missing-command: not found");
+  });
+});
+
+describe("a person's files, sent to Claude Code", () => {
+  // Made-up bytes in a folder of this test's own.
+  const folder = mkdtempSync(join(tmpdir(), "claude-files-test-"));
+  afterAll(() => rmSync(folder, { recursive: true, force: true }));
+  const write = (name: string, bytes: Buffer) => {
+    writeFileSync(join(folder, name), bytes);
+    return join(folder, name);
+  };
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const picture = { path: write("photo.png", png), mimeType: "image/png" };
+  const notes = { path: write("notes.txt", Buffer.from("notes\n")), mimeType: "text/plain" };
+  const large = {
+    path: write("large.png", Buffer.alloc(MAX_PICTURE_BYTES + 1, 1)),
+    mimeType: "image/png",
+  };
+  const line = (...files: { path: string }[]) =>
+    "<attached-files>The person attached: " +
+    files
+      .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
+      .join("; ") +
+    "</attached-files>";
+  const image = {
+    type: "image",
+    source: { type: "base64", media_type: "image/png", data: png.toString("base64") },
+  };
+
+  /** The recording with the content of its prompt `label` as given; the player compares the rest. */
+  const expecting = (name: string, label: string, content: (text: string) => unknown) => {
+    const recording = loadRecording(name);
+    const entries = recording.entries.map((entry) => {
+      if (entry.type !== "expect_outbound" || entry.label !== label) return entry;
+      const frame = structuredClone(entry.frame) as { message: { message: { content: string } } };
+      frame.message.message.content = content(frame.message.message.content) as string;
+      return { ...entry, frame };
+    });
+    return { ...recording, entries };
+  };
+
+  it("sends a picture as a picture and names any other file ahead of the words", async () => {
+    const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
+      image,
+      { type: "text", text: `${line(notes)}\n\n${text}` },
+    ]);
+    const played = play(recording);
+    const watched = await open(played);
+    const [text] = prompts(loadRecording("simple/claude_transcript.ndjson"));
+    await watched.session.startTurn({ turnId: "t1", text: text!, files: [picture, notes] });
+    await watched.closed();
+    played.player.finish();
+    expect(of(watched.events, "message").at(-1)?.text).toBe("fixture simple ok");
+  });
+
+  it("names a picture past the model's size by its path, as any other file", async () => {
+    const recording = expecting(
+      "simple/claude_transcript.ndjson",
+      "prompt.offer:1",
+      (text) => `${line(large)}\n\n${text}`,
+    );
+    const played = play(recording);
+    const watched = await open(played);
+    const [text] = prompts(loadRecording("simple/claude_transcript.ndjson"));
+    await watched.session.startTurn({ turnId: "t1", text: text!, files: [large] });
+    await watched.closed();
+    played.player.finish();
+  });
+
+  it("carries a steer's files into the running turn", async () => {
+    const recording = expecting(
+      "message_steering/claude_transcript.ndjson",
+      "prompt.offer:2",
+      (text) => [image, { type: "text", text: `${line(notes)}\n\n${text}` }],
+    );
+    const played = play(recording);
+    const [initial, steer] = prompts(recording);
+    const watched = await open(played);
+    await watched.session.startTurn({ turnId: "t1", text: initial!, files: [] });
+    await watched.session.steerTurn({ text: steer!, files: [picture, notes] });
+    expect(await watched.ended("t1")).toMatchObject({ outcome: "finished" });
+    played.player.finish();
+    expect(of(watched.events, "message").at(-1)).toMatchObject({
+      text: "steering fixture observed",
+    });
   });
 });

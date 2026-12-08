@@ -23,6 +23,24 @@ const SHUTTING_DOWN = failure(
   "An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\n" +
     "Unable to lookup in current state: Shutting Down\n",
 );
+// Launchd's refusal on `simctl spawn` after `simctl ui` finished (#2043).
+const LAUNCHD_NOT_BOOTED = failure(
+  "An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\n" +
+    "Process spawn via launchd failed because device is not booted.\n" +
+    "Underlying error (domain=com.apple.SimLaunchHostService.RequestError, code=3):\n" +
+    `\tBad or unknown session: com.apple.CoreSimulator.SimDevice.${UDID}\n`,
+);
+/** `simctl list devices <udid> -j` output reporting `state` for `UDID`. */
+const listed = (state: string) =>
+  ok(
+    JSON.stringify({
+      devices: {
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
+          { udid: UDID, name: `Clawtrate checks ${"11".repeat(24)}`, state },
+        ],
+      },
+    }),
+  );
 /** CoreSimulator's refusal of a shutdown in `state`. */
 const refused = (state: string) =>
   failure(
@@ -73,8 +91,19 @@ type Run = [string[], number];
 const BOOT: Run = [["boot", UDID], 10 * 60_000];
 const WAIT: Run = [["bootstatus", UDID, "-b"], 6 * 60_000];
 const SHUTDOWN: Run = [["shutdown", UDID], 6 * 60_000];
+const LIST: Run = [["list", "devices", UDID, "-j"], 6 * 60_000];
 const UI: Run = [["ui", UDID, "appearance", "light"], 6 * 60_000];
+const LOCALE: Run = [
+  ["spawn", UDID, "defaults", "write", "-globalDomain", "AppleLocale", "-string", "en_US"],
+  6 * 60_000,
+];
+const LANGUAGES: Run = [
+  ["spawn", UDID, "defaults", "write", "-globalDomain", "AppleLanguages", "-array", "en-US"],
+  6 * 60_000,
+];
+const SETUP = [UI[0], LOCALE[0], LANGUAGES[0]];
 const LIGHT = `simctl ${UI[0].join(" ")}`;
+const WRITE_LANGUAGES = `simctl ${LANGUAGES[0].join(" ")}`;
 const NO_ANSWER = `CoreSimulator did not answer for the Simulator device ${UDID}`;
 const NOT_SHUT_DOWN = `The Simulator device ${UDID} did not reach Shutdown`;
 const OUT_OF_TIME = `The 30-minute budget for booting the Simulator device ${UDID} ran out`;
@@ -107,10 +136,10 @@ function simulator(...results: Answer[]) {
     clock += result.error === TIMED_OUT ? limitMs : (result.took ?? 0);
     return result;
   };
-  const boot = () =>
+  const boot = (commands: readonly string[][] = [UI[0]]) =>
     bootDevice(
       UDID,
-      UI[0],
+      commands,
       run,
       (line) => logged.push(line),
       () => clock,
@@ -741,7 +770,7 @@ describe("bootDevice within its 30-minute budget", () => {
       return ok();
     };
     try {
-      expect(() => bootDevice(UDID, UI[0], run, () => {})).toThrow(OUT_OF_TIME);
+      expect(() => bootDevice(UDID, [UI[0]], run, () => {})).toThrow(OUT_OF_TIME);
     } finally {
       monotonic.mockRestore();
       system.mockRestore();
@@ -863,5 +892,196 @@ describe("bootDevice within its 30-minute budget", () => {
       ),
     );
     expect(simctl.runs).toHaveLength(5);
+  });
+});
+
+describe("bootDevice when a post-boot spawn is refused by launchd (#2043)", () => {
+  it("reads the device state, boots once more, and redoes all post-boot commands when the device is shut down", () => {
+    const simctl = simulator(
+      ok(),
+      ok(ALREADY),
+      ok(),
+      ok(),
+      LAUNCHD_NOT_BOOTED,
+      listed("Shutdown"),
+      ok(),
+      ok(ALREADY),
+      ok(),
+      ok(),
+      ok(),
+    );
+    simctl.boot(SETUP);
+    expect(simctl.runs).toEqual([
+      BOOT,
+      WAIT,
+      UI,
+      LOCALE,
+      LANGUAGES,
+      LIST,
+      BOOT,
+      WAIT,
+      UI,
+      LOCALE,
+      LANGUAGES,
+    ]);
+    expect(simctl.logged).toContain(
+      `The device ${UDID} is not booted (${WRITE_LANGUAGES} found it not booted (state: Shutdown) after its boot); booting it once more…`,
+    );
+  });
+
+  it.each([
+    ["Shutting Down", refused("Shutdown"), "waiting for it to shut down and "],
+    ["Booted", ok(), "shutting it down and "],
+  ])(
+    "shuts down before booting once more when simctl list reports %s",
+    (state, shutdown, action) => {
+      const simctl = simulator(
+        ok(),
+        ok(ALREADY),
+        ok(),
+        ok(),
+        LAUNCHD_NOT_BOOTED,
+        listed(state),
+        shutdown,
+        ok(),
+        ok(ALREADY),
+        ok(),
+        ok(),
+        ok(),
+      );
+      simctl.boot(SETUP);
+      expect(simctl.runs).toEqual([
+        BOOT,
+        WAIT,
+        UI,
+        LOCALE,
+        LANGUAGES,
+        LIST,
+        SHUTDOWN,
+        BOOT,
+        WAIT,
+        UI,
+        LOCALE,
+        LANGUAGES,
+      ]);
+      expect(simctl.logged).toContain(
+        `The device ${UDID} is not booted (${WRITE_LANGUAGES} found it not booted (state: ${state}) after its boot); ${action}booting it once more…`,
+      );
+    },
+  );
+
+  it("fails naming the device state on a second refusal, with no third boot", () => {
+    const simctl = simulator(
+      ok(),
+      ok(ALREADY),
+      ok(),
+      ok(),
+      LAUNCHD_NOT_BOOTED,
+      listed("Shutdown"),
+      ok(),
+      ok(ALREADY),
+      ok(),
+      ok(),
+      LAUNCHD_NOT_BOOTED,
+      listed("Booted"),
+      ok(),
+      ok(),
+    );
+    expect(() => simctl.boot(SETUP)).toThrow(
+      new Error(
+        `The Simulator device ${UDID} is not booted: ${WRITE_LANGUAGES} found it not booted (state: Shutdown) after its boot, ` +
+          `then ${WRITE_LANGUAGES} found it not booted (state: Booted) after booting once more.`,
+      ),
+    );
+    expect(simctl.runs).toEqual([
+      BOOT,
+      WAIT,
+      UI,
+      LOCALE,
+      LANGUAGES,
+      LIST,
+      BOOT,
+      WAIT,
+      UI,
+      LOCALE,
+      LANGUAGES,
+      LIST,
+    ]);
+  });
+
+  it("fails naming the state with no boot more when a stopped wait already spent it", () => {
+    const simctl = simulator(
+      ok(),
+      stopped(ok(WAITING)),
+      ok(),
+      ok(),
+      ok(ALREADY),
+      ok(),
+      ok(),
+      LAUNCHD_NOT_BOOTED,
+      listed("Shutting Down"),
+      ok(),
+    );
+    expect(() => simctl.boot(SETUP)).toThrow(
+      new Error(
+        `The Simulator device ${UDID} is not booted: ${stop(WAIT, 360, WAITING_LAST)}, ` +
+          `then ${WRITE_LANGUAGES} found it not booted (state: Shutting Down) after booting once more.`,
+      ),
+    );
+    expect(simctl.runs).toEqual([BOOT, WAIT, SHUTDOWN, BOOT, WAIT, UI, LOCALE, LANGUAGES, LIST]);
+  });
+
+  it.each([
+    ["simctl list fails", failure("CoreSimulator unavailable\n"), "state unknown"],
+    ["simctl list omits the device", ok(JSON.stringify({ devices: {} })), "not listed"],
+    ["simctl list returns non-state text", listed(`${HOME} ${TOKEN}`), "state unknown"],
+  ])("falls back safely when %s", (_, listResult, detail) => {
+    const simctl = simulator(
+      ok(),
+      stopped(ok(WAITING)),
+      ok(),
+      ok(),
+      ok(ALREADY),
+      ok(),
+      ok(),
+      LAUNCHD_NOT_BOOTED,
+      listResult,
+    );
+    let failed = "";
+    try {
+      simctl.boot(SETUP);
+    } catch (error) {
+      failed = (error as Error).message;
+    }
+    expect(failed).toBe(
+      `The Simulator device ${UDID} is not booted: ${stop(WAIT, 360, WAITING_LAST)}, ` +
+        `then ${WRITE_LANGUAGES} found it not booted (${detail}) after booting once more.`,
+    );
+    for (const secret of [HOME, HOME_DIR, TOKEN]) expect(failed).not.toContain(secret);
+  });
+
+  it("keeps the state read within the boot budget and preserves the refusal if it times out", () => {
+    const simctl = simulator(
+      after(10, ok()),
+      after(5, ok(ALREADY)),
+      after(5, ok()),
+      after(5, ok()),
+      after(4, LAUNCHD_NOT_BOOTED),
+      stopped(ok()),
+      ok(),
+    );
+    expect(() => simctl.boot(SETUP)).toThrow(
+      new Error(
+        `${OUT_OF_TIME}: ${WRITE_LANGUAGES} found it not booted after its boot, ` +
+          `then ${stop(LIST, 60)}.`,
+      ),
+    );
+    expect(simctl.runs.at(-1)).toEqual([LIST[0], 60_000]);
+  });
+
+  it("takes launchd's wording only from a run that failed", () => {
+    const simctl = simulator(ok(), ok(ALREADY), ok(), ok(), { ...LAUNCHD_NOT_BOOTED, status: 0 });
+    simctl.boot(SETUP);
+    expect(simctl.runs).toEqual([BOOT, WAIT, UI, LOCALE, LANGUAGES]);
   });
 });
