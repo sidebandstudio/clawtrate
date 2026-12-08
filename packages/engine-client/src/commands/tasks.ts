@@ -76,9 +76,10 @@ export const TASK_COMMANDS = {
   async newTask(command, { client }) {
     return { key: await newTask(client, command.botId, command.label) };
   },
-  // A bot's next task after its last one went: on the engine, a task like any other.
+  // The bot's main task becomes an ordinary one, and a new, empty one becomes its main task.
   async newMainTask(command, { client }) {
-    return { key: await newTask(client, command.botId, null) };
+    const { made } = await client.command("task.main.new", { botId: command.botId });
+    return { key: made[0]! };
   },
   async sendMessage(command, { client, mine }) {
     const key = mine(command.key);

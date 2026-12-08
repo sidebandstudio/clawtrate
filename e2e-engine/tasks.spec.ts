@@ -5,6 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { stopChild } from "../e2e/global-setup.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+import { NO_SUCH_TASK } from "../packages/engine-client/src/fold/transcript.ts";
 import { seedBot } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
@@ -19,10 +20,18 @@ async function openBot(page: Page, url: string, bot: string): Promise<void> {
     .click();
 }
 
-/** A new bot's page, on a new task of its own from the rail's New menu. */
-async function newTask(page: Page, bot: string, url = URL): Promise<void> {
+/** A new bot's page, open on its main task, which the rail does not list. */
+async function newBot(page: Page, bot: string, url = URL): Promise<void> {
   await seedBot(url, bot);
   await openBot(page, url, bot);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await expect(tasksOf(page, bot).getByTestId("task")).toHaveCount(0);
+  await expect(page.getByText(NO_SUCH_TASK)).toHaveCount(0);
+}
+
+/** A new bot's page, on a new task of its own from the rail's New menu. */
+async function newTask(page: Page, bot: string, url = URL): Promise<void> {
+  await newBot(page, bot, url);
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: `New task for ${bot}` }).click();
   await expect(tasksOf(page, bot).locator('[data-testid="task"][aria-current="true"]')).toHaveCount(
@@ -53,7 +62,7 @@ test("F-054 F-095: a new task takes a message, and its reply appears whole, once
 });
 
 test("F-112: a question card answered from the screen, and the turn goes on", async ({ page }) => {
-  await newTask(page, "Basil");
+  await newBot(page, "Basil");
   await send(page, "Ask me a question");
   const question = page.getByTestId("question-card");
   await expect(question).toHaveAttribute("data-state", "pending");
@@ -67,7 +76,7 @@ test("F-112: a question card answered from the screen, and the turn goes on", as
 });
 
 test("F-163: an approval resolved from the screen", async ({ page }) => {
-  await newTask(page, "Clover");
+  await newBot(page, "Clover");
   await send(page, "Ask for approval");
   const approval = page.getByTestId("approval-card");
   await expect(approval).toContainText("Turn on the hose?");
