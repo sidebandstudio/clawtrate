@@ -3468,8 +3468,12 @@ export type FrontAnswer = (url: URL) => { status: number; headers: Record<string
 export type Front = {
   port: number;
   requests: FrontRequest[];
-  /** Counts for the setup check. The payload of a credential is never recorded here. */
-  setupTraffic(): { upgrades: number; bootstrapFrames: number };
+  /** Counts and last socket's first closer for the setup check. The payload of a credential is never recorded here. */
+  setupTraffic(): {
+    upgrades: number;
+    bootstrapFrames: number;
+    firstCloser: { side: "phone" | "gateway"; code: number } | null;
+  };
   desktopObservers(): number;
   /** Drops the picture streams while the phone stays connected to the gateway. */
   closeDesktopObservers(): number;
@@ -3543,6 +3547,7 @@ export async function serveFront(
   const rpcSockets: {
     openedAt: number;
     closedAt: number | null;
+    firstCloser: { side: "phone" | "gateway"; code: number } | null;
     trace: ReturnType<typeof gatewayRpcTrace>;
   }[] = [];
   const phones = new WebSocketServer({ noServer: true });
@@ -3578,6 +3583,7 @@ export async function serveFront(
       const record: (typeof rpcSockets)[number] = {
         openedAt: Date.now(),
         closedAt: null,
+        firstCloser: null,
         trace: gatewayRpcTrace(),
       };
       rpcSockets.push(record);
@@ -3626,10 +3632,25 @@ export async function serveFront(
         }
         if (phone.readyState === WebSocket.OPEN) phone.send(text);
       });
-      gateway.on("close", () => phone.close());
-      gateway.on("error", () => phone.terminate());
-      phone.on("close", () => gateway.terminate());
-      phone.on("error", () => gateway.terminate());
+      const closedBy = (side: "phone" | "gateway", code: number) => {
+        record.firstCloser ??= { side, code };
+      };
+      gateway.on("close", (code) => {
+        closedBy("gateway", code);
+        phone.close();
+      });
+      gateway.on("error", () => {
+        closedBy("gateway", 1006);
+        phone.terminate();
+      });
+      phone.on("close", (code) => {
+        closedBy("phone", code);
+        gateway.terminate();
+      });
+      phone.on("error", () => {
+        closedBy("phone", 1006);
+        gateway.terminate();
+      });
     });
   });
   server.on("connection", (socket: Socket) => {
@@ -3650,7 +3671,11 @@ export async function serveFront(
   return {
     port,
     requests,
-    setupTraffic: () => ({ upgrades, bootstrapFrames }),
+    setupTraffic: () => ({
+      upgrades,
+      bootstrapFrames,
+      firstCloser: rpcSockets.at(-1)?.firstCloser ?? null,
+    }),
     desktopObservers: () => desktop.size,
     closeDesktopObservers: () => {
       const observers = [...desktop];

@@ -16,8 +16,8 @@ import {
 } from "../src/diagnostics.ts";
 import { initialSetupState, type SetupLook, type SetupState } from "../src/setup.ts";
 import { initialState, type ConnectionState } from "../src/types.ts";
-import { accountsClient } from "./accounts-fake.ts";
-import { openTask } from "./client-harness.ts";
+import { accountsClient, CHOICES } from "./accounts-fake.ts";
+import { ONCE, openTask, URL_A, URL_B } from "./client-harness.ts";
 import { deferred, sleep, until } from "./fake-gateway.ts";
 
 afterEach(() => {
@@ -508,6 +508,72 @@ describe("F-653: through the client", () => {
     client.stop();
   });
 
+  it("#1738: a repair that starts while Disconnect's saved-settings read is in flight keeps Disconnect saved and opens no socket", async () => {
+    const { client, gateway, storage } = await openTask({ client: ONCE });
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await until(() => client.state.connection.status === "reconnecting");
+    await client.checkHelp();
+    gateway.refuseConnections = false;
+    const readEntered = deferred<void>();
+    const releaseRead = deferred<void>();
+    const originalGet = storage.get;
+    storage.get = async (key) => {
+      if (key === "connection") {
+        storage.get = originalGet;
+        readEntered.resolve();
+        await releaseRead.promise;
+      }
+      return originalGet(key);
+    };
+    const suspending = client.suspend();
+    await readEntered.promise;
+    const repairing = client.repairHelp();
+    await until(() => client.state.help?.status === "repairing");
+    const sockets = gateway.sockets.length;
+    releaseRead.resolve();
+    await Promise.all([suspending, repairing]);
+    const saved = JSON.parse(storage.data.get("connection")!) as { suspended?: boolean };
+    expect(saved.suspended).toBe(true);
+    expect(gateway.sockets.length).toBe(sockets);
+    expect(client.state.connection.status).toBe("disconnected");
+    expect(client.state.help).toMatchObject({ status: "ready", repair: "disconnected" });
+    client.stop();
+  });
+
+  it("#1738: a repair that starts while Connect to another gateway is saving opens no second socket", async () => {
+    const { client, gateway, storage } = await openTask({ client: ONCE });
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await until(() => client.state.connection.status === "reconnecting");
+    await client.checkHelp();
+    gateway.refuseConnections = false;
+    const writeEntered = deferred<void>();
+    const releaseWrite = deferred<void>();
+    const originalSet = storage.set;
+    storage.set = async (key, value) => {
+      if (key === "connection") {
+        storage.set = originalSet;
+        writeEntered.resolve();
+        await releaseWrite.promise;
+      }
+      return originalSet(key, value);
+    };
+    const socketsA = gateway.sockets.filter((each) => each.url === URL_A).length;
+    const connecting = client.connect({ url: URL_B });
+    await writeEntered.promise;
+    const repairing = client.repairHelp();
+    await until(() => client.state.help?.status === "repairing");
+    releaseWrite.resolve();
+    await Promise.all([connecting, repairing]);
+    await until(() => client.state.connection.status === "connected");
+    expect(client.state.connection.gatewayUrl).toBe(URL_B);
+    expect(gateway.sockets.filter((each) => each.url === URL_B)).toHaveLength(1);
+    expect(gateway.sockets.filter((each) => each.url === URL_A)).toHaveLength(socketsA);
+    expect(client.state.help ?? null).toBeNull();
+    client.stop();
+  });
+
   it("#1738: the repair's reconnect writes no guide and doesn't read the accounts or the model list again; an ordinary reconnect does both", async () => {
     const { client, fake } = await accountsClient({ guides: true });
     const gateway = fake.gateway;
@@ -552,6 +618,54 @@ describe("F-653: through the client", () => {
     );
     await until(() => gateway.requests.slice(after).some((each) => each.method === "models.list"));
     await until(() => keepGuides.mock.calls.length > 0);
+    client.stop();
+  });
+
+  it("#1738: a repair reconnect with a sign-in in progress sends nothing for it while the repair runs, and confirms it once Help's checks are done", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    const gateway = fake.gateway;
+    await client.startSignIn(CHOICES.device, null);
+    expect(accounts().signIn).toMatchObject({ stage: "waiting", result: null });
+    // Open, but the check's read gets no answer: the repair opens the same route again.
+    const hang = deferred<unknown>();
+    const identity = gateway.handlers["gateway.identity.get"]!;
+    gateway.handlers["gateway.identity.get"] = () => hang.promise;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const first = client.checkHelp();
+    await vi.advanceTimersByTimeAsync(HELP_READ_MS);
+    await first;
+    vi.useRealTimers();
+    // The repair's own read waits until the hello's has named the gateway and its upkeep ran, so
+    // a confirmation sent from the hello would land while the repair is still running.
+    let reads = 0;
+    gateway.handlers["gateway.identity.get"] = async (params) => {
+      if (client.state.help?.status === "repairing" && ++reads === 2) {
+        await until(() => client.state.connection.gatewayId !== null);
+        await sleep(200);
+      }
+      return identity(params);
+    };
+    const during: string[] = [];
+    for (const method of ["models.authStatus", "models.list"]) {
+      const handler = gateway.handlers[method]!;
+      gateway.handlers[method] = (params) => {
+        if (client.state.help?.status === "repairing") during.push(method);
+        return handler(params);
+      };
+    }
+    fake.shared.push({ id: "acme:travel", provider: "acme", type: "oauth" });
+    const connects = gateway.connects.length;
+    await client.repairHelp();
+    expect(gateway.connects.length).toBe(connects + 1);
+    expect(client.state.help).toMatchObject({ repair: "restored" });
+    // The connection stays up: no later reconnect is needed for the confirmation.
+    await until(() => accounts().signIn?.result !== null);
+    expect(accounts().signIn).toMatchObject({
+      stage: "ended",
+      result: { added: ["acme:travel"], landed: "shared", readFailed: false },
+    });
+    expect(during).toEqual([]);
+    expect(gateway.connects.length).toBe(connects + 1);
     client.stop();
   });
 

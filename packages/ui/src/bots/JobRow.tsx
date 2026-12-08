@@ -22,6 +22,7 @@ import {
   JOB_ROW,
   noteJobSaved,
   NOT_SET_YET,
+  readBotJob,
   requestSetupAsk,
   setupAskFor,
 } from "./setup-ask.ts";
@@ -60,17 +61,9 @@ export function JobRow({
   const at = connection.connectedAt;
   useEffect(() => {
     if (!visible || !online) return;
-    let live = true;
-    bridge.invoke({ type: "readBotJob", botId: bot.id }).then(
-      ({ job, stamp }) => {
-        if (!live) return;
-        setRead({ botId: bot.id, at, job, stamp });
-      },
-      () => {},
+    return readBotJob(bridge, bot.id, ({ job, stamp }) =>
+      setRead({ botId: bot.id, at, job, stamp }),
     );
-    return () => {
-      live = false;
-    };
   }, [bridge, bot.id, at, visible, online]);
   // A read counts for the bot and the connection it was made on.
   const shown = read?.botId === bot.id && read.at === at ? read : null;
