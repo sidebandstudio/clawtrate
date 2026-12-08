@@ -94,6 +94,9 @@ interface System {
   isRunning(run: ServiceRun): boolean;
 }
 
+const hasControlCharacter = (value: string): boolean =>
+  [...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
+
 const xml = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const unXml = (value: string): string =>
@@ -102,6 +105,16 @@ const unXml = (value: string): string =>
 /** A word of a unit's command line as systemd reads it: quoted, with specifiers and variables kept literal. */
 const systemdWord = (value: string): string =>
   `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("$", "$$$$").replaceAll("%", "%%")}"`;
+/**
+ * The first word of a unit's command line, the program's path: systemd expands no variables in it
+ * and refuses one holding a backslash, a quote or a glob character, so those are refused before.
+ */
+const systemdProgram = (value: string): string => `"${value.replaceAll("%", "%%")}"`;
+/** Why systemd can't take `path` as the first word of its command line; undefined when it can. */
+const systemdProgramRefused = (path: string): string | undefined =>
+  /[\\"'*?[]/.test(path) || hasControlCharacter(path)
+    ? `${path} can't be the program of a systemd unit: its path holds a backslash, a quote, *, ? or [. Install with a Node program at another path.`
+    : undefined;
 /** A value systemd unquotes but does not expand variables in. */
 const systemdValue = (value: string): string =>
   `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
@@ -121,7 +134,8 @@ function systemdWords(line: string): string[] {
     while (at < line.length && line[at] !== (quoted ? '"' : " ")) {
       const char = line[at]!;
       const next = line[at + 1];
-      const doubled = (char === "$" || char === "%") && next === char;
+      // The first word, the program's path, has no variables: its `$` is never doubled.
+      const doubled = (char === "%" || (char === "$" && words.length > 0)) && next === char;
       const escaped = quoted && char === "\\" && next !== undefined;
       word += escaped ? next : char;
       at += doubled || escaped ? 2 : 1;
@@ -227,7 +241,7 @@ function linuxSystem(folder: string): System {
         "WorkingDirectory=%h",
         `Environment=${systemdValue(`HOME=${personHome}`)}`,
         `Environment=${systemdValue(`PATH=${path}`)}`,
-        `ExecStart=${program.map(systemdWord).join(" ")}`,
+        `ExecStart=${[systemdProgram(program[0]!), ...program.slice(1).map(systemdWord)].join(" ")}`,
         "Restart=always",
         "RestartSec=5",
         `StandardOutput=append:${log.replaceAll("%", "%%")}`,
@@ -330,9 +344,6 @@ export function rotateServiceLog(home: string, fd = 1, limit = SERVICE_LOG_LIMIT
   }
 }
 
-const hasControlCharacter = (value: string): boolean =>
-  [...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
-
 const shown = (program: readonly string[]): string =>
   program.map((word) => (/[\s"'\\$]/.test(word) ? JSON.stringify(word) : word)).join(" ");
 
@@ -429,6 +440,8 @@ async function install(
       );
     }
   }
+  const refused = options.platform === "linux" ? systemdProgramRefused(options.node) : undefined;
+  if (refused !== undefined) throw new Error(refused);
   const text = system.render({ program, personHome, path, log });
   if (found.kind === "other") throw leftAlone(system, found.what);
   if (found.kind === "ours" && found.text === text) {

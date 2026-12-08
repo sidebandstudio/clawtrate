@@ -246,24 +246,53 @@ describe("service install", () => {
       `The service runs ${shown([node, ENTRY, "serve", "--home", mac.home])};`,
     );
 
+    // On Linux the program's path is systemd's first word: no variables there, so `$` is kept as is.
+    const linuxNode = "/made/up/it is $dollar %h ; & </x>/node";
     const linux = stand("linux", join(tempDir("service-"), odd));
-    await runService(linux.options(["install", "--home", linux.home], { node }));
+    await runService(linux.options(["install", "--home", linux.home], { node: linuxNode }));
     const word = (value: string) =>
       value
         .replaceAll("\\", "\\\\")
         .replaceAll('"', '\\"')
         .replaceAll("$", "$$$$")
         .replaceAll("%", "%%");
-    const expected = unit(word(linux.home), word(node))
+    const expected = unit(word(linux.home), linuxNode.replaceAll("%", "%%"))
       .replace(`append:${word(linux.home)}`, `append:${linux.home.replaceAll("%", "%%")}`)
       .replace(`append:${word(linux.home)}`, `append:${linux.home.replaceAll("%", "%%")}`);
     expect(readFileSync(linux.file, "utf8")).toBe(expected);
     expect(readFileSync(linux.file, "utf8")).toContain(
-      `ExecStart="/made/up/a \\"b\\" 'c' $$HOME %%h \\\\x </string><key>K</key> & ;/node"`,
+      `ExecStart="/made/up/it is $dollar %%h ; & </x>/node" "${ENTRY}" "serve" "--home" "`,
     );
     await runService(linux.options(["status"]));
     expect(linux.printed()).toContain(
-      `The service runs ${shown([node, ENTRY, "serve", "--home", linux.home])};`,
+      `The service runs ${shown([linuxNode, ENTRY, "serve", "--home", linux.home])};`,
+    );
+  });
+
+  it("refuses on Linux a program path systemd can't take as its first word", async () => {
+    for (const node of [
+      "/made/up/it's $dollar/node",
+      '/made/up/a "b"/node',
+      "/made/up/a\\b/node",
+      "/made/up/*/node",
+      "/made/up/a?/node",
+      "/made/up/[a]/node",
+    ]) {
+      const s = stand("linux");
+      await expect(runService(s.options(["install", "--home", s.home], { node }))).rejects.toThrow(
+        `${node} can't be the program of a systemd unit: its path holds a backslash, a quote, *, ? or [. Install with a Node program at another path.`,
+      );
+      expect(existsSync(s.unitFolder)).toBe(false);
+      expect(existsSync(s.home)).toBe(false);
+      expect(s.commands).toEqual([]);
+    }
+    // A launch agent runs its program with no shell, no variables and no globbing: any path is taken.
+    const mac = stand("darwin");
+    await runService(
+      mac.options(["install", "--home", mac.home], { node: "/made/up/it's $dollar/*/node" }),
+    );
+    expect(readFileSync(mac.file, "utf8")).toContain(
+      "<string>/made/up/it's $dollar/*/node</string>",
     );
   });
 
