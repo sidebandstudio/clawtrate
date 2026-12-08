@@ -1,6 +1,8 @@
 // What a turn's input becomes for Codex, and what Codex's work items become for us.
 
-import type { TurnFile, WorkItemKind, WorkItemStatus } from "../adapter.ts";
+import type { SteerInput, TurnInput, WorkItemKind, WorkItemStatus } from "../adapter.ts";
+import { withContext } from "../context.ts";
+import { isPicture, withFiles } from "../files.ts";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
 import type { UserInput } from "./protocol/v2/UserInput.ts";
 
@@ -8,13 +10,17 @@ export function textInput(text: string): UserInput {
   return { type: "text", text, text_elements: [] };
 }
 
-/** Pictures go as pictures Codex reads itself; any other file is named by its path in the text. */
-export function turnInput(text: string, files: readonly TurnFile[]): UserInput[] {
-  const pictures = files.filter((file) => file.mimeType?.startsWith("image/"));
-  const others = files.filter((file) => !pictures.includes(file)).map((file) => file.path);
-  const fullText = others.length === 0 ? text : [text, "", ...others].join("\n");
+/**
+ * A turn's or a steer's input: the note first, then any other file named by its path in a marked
+ * line, then the person's words; each picture goes as a picture Codex reads itself.
+ */
+export function turnInput(input: SteerInput & Pick<TurnInput, "context">): UserInput[] {
+  const files = input.files ?? [];
+  const pictures = files.filter(isPicture);
+  const others = files.filter((file) => !isPicture(file));
+  const text = withContext({ ...input, text: withFiles(input.text, others) });
   return [
-    textInput(fullText),
+    ...(text === "" ? [] : [textInput(text)]),
     ...pictures.map((file): UserInput => ({ type: "localImage", path: file.path })),
   ];
 }

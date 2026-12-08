@@ -391,7 +391,7 @@ function PendingApproval({
     <button
       type="button"
       className="button"
-      data-variant="quiet"
+      data-size="sm"
       data-decision="deny"
       aria-disabled={decisionRefusal(card, "deny") !== null || undefined}
       onClick={() => decide("deny")}
@@ -540,7 +540,7 @@ function PendingApproval({
           <p className="request-ended">
             You can read this request but not answer it from this device.
           </p>
-          {!env.connection.fullPairing && (
+          {!env.connection.fullPairing && !env.connection.engine && (
             <div className="request-actions">
               <button
                 type="button"
@@ -565,11 +565,13 @@ function PendingApproval({
                   : "Only Deny is offered until you read it whole."}{" "}
                 <button
                   type="button"
-                  className="link-button"
+                  className="unfold"
+                  aria-expanded={false}
                   disabled={reading === "loading"}
                   onClick={readWhole}
                 >
                   {reading === "loading" ? "Reading…" : "Read the whole request"}
+                  <ChevronIcon className="unfold-chevron" />
                 </button>
               </span>
             </div>

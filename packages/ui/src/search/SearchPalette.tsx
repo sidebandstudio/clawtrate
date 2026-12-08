@@ -163,6 +163,28 @@ function middleCut(name: string, max = 48): string {
   return `${name.slice(0, max - tail.length - 1)}…${tail}`;
 }
 
+/** Hidden on the engine: the Computer section (its machines and device approval). */
+const ENGINE_HIDDEN: ReadonlySet<SettingsSection> = new Set(["computer"]);
+/**
+ * Found by name alone on the engine, with no line: each line names something hidden there (other
+ * chats, bot voice, the skill library, usage counts and budgets, T3 Code, OpenClaw's settings and
+ * update).
+ */
+const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
+  "general",
+  "usage",
+  "gateway",
+  "updates",
+]);
+
+/** The Settings sections search offers, each with the line it shows and matches, if any. */
+export function settingEntries(engine: boolean): Array<[SettingsSection, string, string | null]> {
+  if (!engine) return SETTINGS_SECTIONS;
+  return SETTINGS_SECTIONS.filter(([section]) => !ENGINE_HIDDEN.has(section)).map(
+    ([section, name, line]) => [section, name, ENGINE_NAME_ONLY.has(section) ? null : line],
+  );
+}
+
 export function SearchPalette({
   state,
   kept = null,
@@ -757,22 +779,22 @@ export function SearchPalette({
 
     out.push(routinesGroup());
 
-    const settingRows: Row[] = SETTINGS_SECTIONS.filter(
-      ([, name, line]) => findIn(name, query) || findIn(line, query),
-    ).map(([section, name, line]) => ({
-      key: `setting:${section}`,
-      kind: "setting",
-      name: `Setting ${name}`,
-      lead: (
-        <span className="s-icon">
-          <SettingsIcon />
-        </span>
-      ),
-      first: <Marked text={name} query={query} />,
-      second: line,
-      hint: "Open",
-      open: () => onOpen({ kind: "setting", section }),
-    }));
+    const settingRows: Row[] = settingEntries(state.connection.engine === true)
+      .filter(([, name, line]) => findIn(name, query) || (line !== null && findIn(line, query)))
+      .map(([section, name, line]) => ({
+        key: `setting:${section}`,
+        kind: "setting",
+        name: `Setting ${name}`,
+        lead: (
+          <span className="s-icon">
+            <SettingsIcon />
+          </span>
+        ),
+        first: <Marked text={name} query={query} />,
+        ...(line === null ? {} : { second: line }),
+        hint: "Open",
+        open: () => onOpen({ kind: "setting", section }),
+      }));
     out.push({
       id: "settings",
       name: "Settings",
@@ -1026,6 +1048,7 @@ export function SearchPalette({
     query,
     listedBotsNow,
     state.discovery,
+    state.connection.engine,
     tasks,
     taskByKey,
     botsById,

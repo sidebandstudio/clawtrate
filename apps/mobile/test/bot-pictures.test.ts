@@ -18,6 +18,7 @@ vi.mock("react-native", () => ({
   Modal: "Modal",
   Pressable: "Pressable",
   StyleSheet: { absoluteFill: {} },
+  useWindowDimensions: () => ({ fontScale: 1 }),
 }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",

@@ -83,7 +83,7 @@ export function NewTask({
           }}
         >
           <View style={{ alignItems: "center", gap: S["space-2"], paddingTop: S["space-6"] }}>
-            <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} />
+            <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} centred />
             <Txt weight="medium" accessibilityRole="header">
               {CONVERSATION_WORDS.emptyTitle}
             </Txt>

@@ -1856,7 +1856,7 @@ test.describe("access", () => {
     await expect(announcer(page)).toHaveText("You can now send, stop and answer");
   });
 
-  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for, with Request access", async ({
+  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for; Request access is the strip's", async ({
     page,
   }) => {
     await open(page, "read-wait");
@@ -1871,7 +1871,12 @@ test.describe("access", () => {
       return note.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING;
     });
     expect(order).toBeTruthy();
-    await note.getByRole("button", { name: "Request access" }).click();
+    // The note asks for nothing itself: the read-only strip under the chat carries Request access.
+    await expect(note.getByRole("button")).toHaveCount(0);
+    await page
+      .getByRole("region", { name: "Access" })
+      .getByRole("button", { name: "Request access" })
+      .click();
     await expect(page.getByRole("region", { name: "Access" })).toContainText(
       "Waiting for the gateway's owner.",
     );
@@ -1936,7 +1941,7 @@ test.describe("errors and resync", () => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await open(page, "run-failed");
     const card = page.getByTestId("turn-error");
-    const raw = card.getByRole("button", { name: "Raw" });
+    const raw = card.getByRole("button", { name: "Details" });
     await expect(raw).toHaveAttribute("aria-expanded", "false");
     await raw.click();
     await expect(raw).toHaveAttribute("aria-expanded", "true");
@@ -1974,7 +1979,7 @@ test.describe("errors and resync", () => {
     await expect(page.getByTestId("card-announcer")).toHaveText(
       "Couldn't copy. The text is selected.",
     );
-    await expect(card.getByRole("button", { name: "Raw" })).toHaveAttribute(
+    await expect(card.getByRole("button", { name: "Details" })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
@@ -2388,6 +2393,41 @@ test.describe("the phone", () => {
     expect(sizes.length).toBeGreaterThan(4);
     expect(sizes.filter((each) => each.width < 44 || each.height < 44)).toEqual([]);
   });
+
+  test("F-480 F-654: a failed turn's Get help and Details stay on the same line at phone width", async ({
+    page,
+  }) => {
+    await open(page, "not-run-computer-use-off");
+    const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+    const box = async (name: string) => (await card.getByRole("button", { name }).boundingBox())!;
+    await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
+    const [tryBox, putBox, helpBox, detailsBox] = await Promise.all([
+      box("Try again"),
+      box("Put back"),
+      box("Get help"),
+      box("Details"),
+    ]);
+    expect(Math.abs(tryBox.y - putBox.y)).toBeLessThanOrEqual(2);
+    expect(Math.abs(helpBox.y - detailsBox.y)).toBeLessThanOrEqual(2);
+    expect(detailsBox.x).toBeGreaterThan(helpBox.x);
+    expect(helpBox.y).toBeGreaterThan(tryBox.y);
+  });
+});
+
+test("F-480 F-654: a failed turn's actions stay on one line at desktop widths", async ({
+  page,
+}) => {
+  await open(page, "not-run-computer-use-off");
+  const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+  const buttons = card.locator(".turn-error-actions button");
+  await expect(buttons).toHaveText(["Try again", "Put back", "Get help", "Details"]);
+  for (const size of SIZES.filter((each) => !each.phone)) {
+    await page.setViewportSize({ width: size.width, height: size.height });
+    await settle(page);
+    const boxes = await Promise.all([0, 1, 2, 3].map((i) => buttons.nth(i).boundingBox()));
+    const ys = boxes.map((box) => box!.y);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(2);
+  }
 });
 
 test("F-480 #988: an unknown reason is behind Details", async ({ page }) => {

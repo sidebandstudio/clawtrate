@@ -107,10 +107,10 @@
     - heading "Pip's memory" [level=3]
     - button "About Pip's memory"
     - heading "What Pip knows about you" [level=4]
-    - paragraph: Nothing saved yet.
+    - text: Nothing saved yet.
     - button "Add something Pip knows about you": Add
     - heading "What Pip remembers" [level=4]
-    - paragraph: Nothing saved yet.
+    - text: Nothing saved yet.
     - button "Add something Pip remembers": Add
   - status
 - status

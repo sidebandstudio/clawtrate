@@ -9,8 +9,34 @@ export const MAX_SENT_FILE_BYTES = 32 * 1024 * 1024;
 
 const MB = 1024 * 1024;
 
-/** A file's type from its first bytes, else from its name's ending. */
-function typeOf(bytes: Uint8Array, name: string): string {
+/**
+ * Every type the engine gives a file. A picture's or a PDF's comes only from its bytes; a text kind
+ * is plain text and anything else plain bytes, so nothing is ever run as a page or shown as a
+ * picture from its name.
+ */
+export const FILE_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "application/pdf",
+  "text/plain",
+  "application/octet-stream",
+] as const;
+
+/** Names whose ending says text: given as plain text, markup and vector pictures included. */
+const TEXT_ENDINGS = new Set(["txt", "md", "csv", "json", "html", "htm", "xml", "svg", "log"]);
+
+/** A type given before this list existed, as the engine gives it now. */
+export const servedType = (type: string): string =>
+  (FILE_TYPES as readonly string[]).includes(type)
+    ? type
+    : type.startsWith("text/") || type === "application/json"
+      ? "text/plain"
+      : "application/octet-stream";
+
+/** A file's type: one of `FILE_TYPES`. */
+export function typeOf(bytes: Uint8Array, name: string): string {
   const starts = (at: number, ...expected: number[]) =>
     expected.every((byte, index) => bytes[at + index] === byte);
   if (starts(0, 0x89, 0x50, 0x4e, 0x47)) return "image/png";
@@ -19,14 +45,9 @@ function typeOf(bytes: Uint8Array, name: string): string {
   if (starts(0, 0x52, 0x49, 0x46, 0x46) && starts(8, 0x57, 0x45, 0x42, 0x50)) return "image/webp";
   if (starts(0, 0x25, 0x50, 0x44, 0x46)) return "application/pdf";
   const ending = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
-  const byEnding: Record<string, string> = {
-    txt: "text/plain",
-    md: "text/markdown",
-    csv: "text/csv",
-    json: "application/json",
-    html: "text/html",
-  };
-  return (ending !== undefined && byEnding[ending]) || "application/octet-stream";
+  return ending !== undefined && TEXT_ENDINGS.has(ending)
+    ? "text/plain"
+    : "application/octet-stream";
 }
 
 export const sendFile = defineTool({

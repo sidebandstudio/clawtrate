@@ -3,15 +3,18 @@
 // Standard output carries one line, `{"port":…,"engineId":…}`, once it listens; the engine closes
 // when its standard input ends or it is asked to stop.
 // `clawtrate-engine serve`, `pair`, `status`, `sharing off` and `tunnel off`: the engine with no app
-// (`serve.ts`).
+// (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept running
+// (`service.ts`).
 import { createReadStream } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
+import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
 import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
+import { askControl } from "./control.ts";
 import { realEngineOptions } from "./real.ts";
 import {
   personCommandUnavailable,
@@ -21,6 +24,7 @@ import {
   runStatus,
   runTunnelOff,
 } from "./serve.ts";
+import { runBounded, runService } from "./service.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { PortTakenError, startEngine, type Engine } from "./start.ts";
@@ -183,11 +187,40 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
   process.exit(0);
 }
 
+/** `service install`, `uninstall` or `status`, with this computer's own folders and programs. */
+async function serviceCommand(argv: readonly string[]): Promise<void> {
+  const { platform, env } = process;
+  const personHome = homedir();
+  const config = env.XDG_CONFIG_HOME?.startsWith("/")
+    ? env.XDG_CONFIG_HOME
+    : join(personHome, ".config");
+  await runService({
+    argv,
+    platform,
+    personHome,
+    node: process.execPath,
+    entry: import.meta.filename,
+    path: env.PATH ?? "",
+    unitFolder:
+      platform === "darwin"
+        ? join(personHome, "Library", "LaunchAgents")
+        : join(config, "systemd", "user"),
+    uid: process.getuid?.() ?? -1,
+    user: userInfo().username,
+    // The system's own service programs: run here alone, never in a test.
+    starter: (command) => runBounded(command),
+    ask: (home) => askControl(home, { request: "status" }, platform),
+    stdout: process.stdout,
+  }).catch(fail);
+  process.exit(0);
+}
+
 const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel"]);
 
 async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
   if (command !== undefined && PERSON_COMMANDS.has(command)) return personCommand(command, rest);
+  if (command === "service") return serviceCommand(rest);
   const started: { running?: Promise<RunningEngine> } = {};
   // First, so a stop asked for while the engine starts still closes what it started.
   const stop = (): void =>

@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { useAccountsSection } from "../src/bots/AccountsSection.tsx";
 import { Connect } from "../src/bots/Connect.tsx";
+import { providerTiles } from "../src/bots/provider-tiles.ts";
 
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
 const admin: ConnectionState = {
@@ -63,6 +64,8 @@ function state(
     accounts?: GatewayAccount[];
     /** The gateway takes no Anthropic key here, and offers an Anthropic sign-in instead. */
     noKeyForm?: boolean;
+    /** The finder found Claude Code, and the gateway can switch a bot to it (#934). */
+    claudeCode?: boolean;
   } = {},
 ): AccountsState {
   const on = { gatewayId: "gateway-a", target: 7, connectedAt: 100, ...options.on };
@@ -110,6 +113,7 @@ function state(
               connectedAt: on.connectedAt ?? null,
             },
             rows: ROWS,
+            claudeCode: options.claudeCode ? "claude-cli/claude-opus-5-5" : null,
           },
         }),
   };
@@ -128,13 +132,25 @@ function withBridge(child: () => ReactNode, connection: ConnectionState): string
   );
 }
 
-function connect(accounts: AccountsState, connection = admin): string {
+function connect(
+  accounts: AccountsState,
+  connection = admin,
+  options: { forBot?: string; claudeWays?: boolean } = {},
+): string {
+  // Claude's ways open at once, as its tile opens them.
+  const claude = providerTiles(
+    accounts.methods,
+    accounts.accounts,
+    accounts.keyProviders,
+    true,
+  ).find((tile) => tile.key === "claude")!;
   return withBridge(
     () =>
       createElement(Connect, {
-        from: "create",
+        from: options.forBot ? "settings" : "create",
         draftName: "Juniper",
-        forBot: null,
+        forBot: options.forBot ?? null,
+        ...(options.claudeWays ? { startFound: { tile: claude } } : {}),
         accounts,
         bots: bots as never,
         connection,
@@ -209,6 +225,53 @@ describe("found accounts in Connect an account", () => {
     expect(foundList(html)).toBeUndefined();
     expect(html).toContain('aria-label="Providers"');
     expect(text(html)).not.toMatch(/looking|finding|checking/i);
+  });
+});
+
+describe("Claude Code's sign-in on Claude's tile", () => {
+  const ways = (html: string) =>
+    /<ul[^>]*aria-label="Ways to sign in to Claude"[^>]*>.*?<\/ul>/s.exec(html)?.[0];
+  const forBot = { forBot: "main" };
+
+  it("F-679: is Claude's first way, for a bot, on an admin connection where the gateway found it", () => {
+    const list = ways(
+      connect(state({ claudeCode: true }), admin, { ...forBot, claudeWays: true }),
+    )!;
+    expect(text(list)).toBe("Use Claude Code's sign-in Found on Studio API key Billed per token");
+    expect(list.indexOf('data-method="claude-code"')).toBeLessThan(
+      list.indexOf('data-method="api-key"'),
+    );
+    expect(text(list)).not.toMatch(/signed in|ready|connected/i);
+  });
+
+  it("F-679: brings Claude's tile among the plans, where it isn't otherwise", () => {
+    const tile = /<button[^>]*data-tile="claude".*?<\/button>/s;
+    const offered = tile.exec(connect(state({ claudeCode: true }), admin, forBot))?.[0];
+    expect(offered).toBeDefined();
+    expect(text(offered!)).toBe("Claude");
+    expect(connect(state(), admin, forBot)).not.toMatch(tile);
+  });
+
+  it("F-679: isn't offered without admin, without a bot, unfound, or found on another connection", () => {
+    const offered = (accounts: AccountsState, connection = admin, bot: string | null = "main") =>
+      connect(accounts, connection, { claudeWays: true, ...(bot ? { forBot: bot } : {}) }).includes(
+        'data-method="claude-code"',
+      );
+    expect(offered(state({ claudeCode: true }))).toBe(true);
+    expect(offered(state({ claudeCode: true }), writer)).toBe(false);
+    expect(offered(state({ claudeCode: true }), admin, null)).toBe(false);
+    expect(offered(state())).toBe(false);
+    expect(offered(state({ claudeCode: true, on: { connectedAt: 99 } }))).toBe(false);
+  });
+
+  it("F-679: the key's form says what a Claude plan needs behind its i, with no command to run", () => {
+    const html = connect(state(), admin, forBot);
+    const card = /<p[^>]*id="b-claude-plan-note"[^>]*>(.*?)<\/p>/s.exec(html)?.[1];
+    expect(html).toContain('aria-label="About a Claude plan"');
+    expect(text(card!)).toMatch(
+      /Claude Code is signed in to it on the computer that runs your gateway/,
+    );
+    expect(text(card!)).not.toMatch(/terminal|run |login|setup-token/i);
   });
 });
 

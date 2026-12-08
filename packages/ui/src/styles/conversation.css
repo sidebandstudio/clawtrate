@@ -442,6 +442,15 @@ div.status-line:hover {
   margin-top: 10px;
 }
 
+/* Keep Get help and Details/Raw together so Details does not drop alone onto a second line. */
+.turn-error-actions-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: inherit;
+  max-width: 100%;
+}
+
 /* The gateway-wide action can wrap on narrow conversations. */
 .turn-error .turn-error-recovery {
   height: auto;

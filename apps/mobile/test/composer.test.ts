@@ -71,6 +71,7 @@ vi.mock("react-native", async () => {
       return createElement("TextInput", { ...props, ref });
     }),
     KeyboardAvoidingView: "KeyboardAvoidingView",
+    Keyboard: { addListener: () => ({ remove: () => {} }) },
     useWindowDimensions: () => native.window,
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
@@ -1121,6 +1122,14 @@ describe("where Send goes: the gateway the screen was opened on", () => {
       throw new GatewayError({ code: "INVALID_REQUEST", message: "No room" });
     };
     const drawn = await draw(client, { newTask: true });
+    // New task's creature is drawn large on the centre line; the bar's small one stays as cropped.
+    const faces = drawn.renderer.root
+      .findAll((node) => (node.type as unknown) === "Avatar")
+      .map((node) => [node.props.size, node.props.centred === true]);
+    expect(faces).toEqual([
+      [22, false],
+      [64, true],
+    ]);
     await sendText(drawn, "Start a report");
     await settle(() => client.state.creations[0]?.status === "failed");
     expect(buttons(drawn, "Send again")).toHaveLength(1);

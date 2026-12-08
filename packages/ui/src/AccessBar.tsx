@@ -1,4 +1,4 @@
-import type { ConnectionState, HostInfo } from "@clawtrate/core";
+import { UPGRADE_STOPPED, type ConnectionState, type HostInfo } from "@clawtrate/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { useCommand } from "./bridge.tsx";
 import { copyText } from "./clipboard.ts";
@@ -96,7 +96,8 @@ export function AccessBar({
         tone = "danger";
         body = (
           <>
-            <b>Couldn't send the request.</b> {upgrade.error}
+            <b>{upgrade.stopped ? UPGRADE_STOPPED : "Couldn't send the request."}</b>{" "}
+            {upgrade.error}
           </>
         );
         action = (
@@ -121,8 +122,9 @@ export function AccessBar({
     }
   }
 
-  // Asking needs the gateway: while the connection is down the bar only explains.
-  if (connection.status !== "connected") action = null;
+  // Asking needs the gateway: while the connection is down the bar only explains. The engine
+  // gives a device its access when it is let in, so nothing is asked there.
+  if (connection.status !== "connected" || connection.engine) action = null;
   const pending = !info.readOnly && upgrade.status === "pending";
   return (
     <footer className="composer" data-readonly="true">

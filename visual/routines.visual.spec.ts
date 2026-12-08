@@ -103,3 +103,23 @@ for (const size of SIZES) {
     });
   }
 }
+
+test.describe("routine rows", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "1440")!,
+      "dark",
+    ),
+  );
+  test("a row ends in a chevron, and a schedule with no plain form reads Custom schedule", async ({
+    page,
+  }) => {
+    await openFixture(page, ON, "dark");
+    await routines(page, false);
+    const rows = view(page).getByTestId("routine-row");
+    await expect(rows.first().locator(".r-row-chevron")).toHaveCount(1);
+    // No expression on the first level: it is on the routine's page.
+    await expect(view(page).locator(".r-rows .r-mono")).toHaveCount(0);
+    await expect(rows.filter({ hasText: "Certificate renewal" })).toContainText("Custom schedule");
+  });
+});

@@ -187,7 +187,12 @@
 }
 
 .r-row-text {
+  flex: 1;
   min-width: 0;
+}
+
+.r-row-chevron {
+  color: var(--text-faint);
 }
 
 .r-row-name {

@@ -4,6 +4,7 @@ import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { TASK_DECIDERS } from "./tasks/commands.ts";
 import { MAIN_TASK_DECIDERS } from "./tasks/main.ts";
 import { IMPORT_DECIDERS, IMPORT_WORK_DECIDERS } from "./import/record.ts";
+import { PUT_DECIDERS } from "./tools/put.ts";
 import { TOOL_DECIDERS } from "./tools/record.ts";
 import { TURN_DECIDERS } from "./turns/commands.ts";
 import type { Command, Decider } from "./types.ts";
@@ -42,6 +43,7 @@ export const DECIDERS: Record<string, Decider> = {
   ...IMPORT_DECIDERS,
   ...IMPORT_WORK_DECIDERS,
   ...TOOL_DECIDERS,
+  ...PUT_DECIDERS,
   ...CHECKIN_DECIDERS,
   ...subscriptionDeciders(),
 };

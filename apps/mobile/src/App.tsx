@@ -50,7 +50,7 @@ import { GatewayFeedback, GatewaysPage, useGatewayStatus } from "./screens/Gatew
 import { createStatusAnnouncement, StatusAnnouncement, useTaskSync } from "./components/Strip.tsx";
 import { VerticalBarScope, useVerticalBar } from "./components/VerticalBar.tsx";
 import { Button } from "./components/ui.tsx";
-import { useReduceMotion } from "./components/motion.ts";
+import { keepSheetMotion, useReduceMotion } from "./components/motion.ts";
 import { ThreadLinksContext } from "./thread-links.ts";
 import { Settings } from "./screens/Settings.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "./components/SwipeBack.tsx";
@@ -154,7 +154,7 @@ function Screens({
   }, [client, setupAsks]);
   const botDraft = useNewBotDraft(state.connection.gatewayId);
   const verticalBar = useVerticalBar();
-  const settingsInBar = settingsOpen && verticalBar;
+  const settingsInline = settingsOpen && (verticalBar || shape?.hasHinge === true);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
   const { seen, onRead } = usePhoneReads(state, sample?.readsStore ?? READS_STORE, reads);
@@ -855,156 +855,161 @@ function Screens({
   const profileUsesRail = verticalBar && listBarActive && list !== null;
   return (
     <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
-      {[
-        // Under what it opened, unseen and untouchable, and out of VoiceOver's reach.
-        search && (
-          <BackLayer
-            key="search"
-            // The whole display while the chat pane is empty; the list pane once a result is open beside it.
-            style={split && show.chat !== "none" ? place("list") : StyleSheet.absoluteFill}
-            shown={show.list === "search" && !conversations}
-            reveal={revealOf("search")}
-          >
-            <SwipeBack
-              page="search"
-              left={split && show.chat !== "none" ? listLeft : 0}
-              onBack={show.list === "search" ? closeSearch : undefined}
-              preview={<View style={place("list")}>{home}</View>}
+      {/* While Settings covers the panes, nothing under it keeps controls in the rail. */}
+      <VerticalBarScope active={!settingsInline}>
+        {[
+          // Under what it opened, unseen and untouchable, and out of VoiceOver's reach.
+          search && (
+            <BackLayer
+              key="search"
+              // The whole display while the chat pane is empty; the list pane once a result is open beside it.
+              style={split && show.chat !== "none" ? place("list") : StyleSheet.absoluteFill}
+              shown={show.list === "search" && !conversations}
+              reveal={revealOf("search")}
             >
-              {search}
-            </SwipeBack>
-          </BackLayer>
-        ),
-        covered && coveredKey && (
-          <BackLayer key={coveredKey} style={chatStyle} reveal={revealOf(coveredKey)}>
-            <ThreadLinksContext.Provider value={threadLinks}>{covered}</ThreadLinksContext.Provider>
-          </BackLayer>
-        ),
-        list && (
-          <View
-            key="list"
-            style={place("list")}
-            pointerEvents={settingsInBar || hidden ? "none" : "auto"}
-            accessibilityElementsHidden={settingsInBar || hidden}
-          >
-            <VerticalBarScope active={listBarActive}>{list}</VerticalBarScope>
-          </View>
-        ),
-        profile && profileBot && profileKey && sameRoutineGateway(profile, state.connection) && (
-          <BackLayer
-            key={profileKey}
-            style={chatStyle}
-            shown={profileVisible}
-            reveal={revealOf(profileKey)}
-          >
-            <BotProfile
-              bot={profileBot}
-              state={state}
-              stamp={profile}
-              left={chatLeft}
-              rail={profileUsesRail}
-              reader={readProfile}
-              visible={profileVisible && !settingsOpen && !newBotOpen}
-              preview={
-                profileChat ? null : split ? (
-                  <NoChat />
-                ) : profile.fromHome ? (
-                  home
-                ) : (
-                  botTasks(profileBot, null)
-                )
-              }
-              {...(profileChat && coveredKey ? { onPreview: showPreview(coveredKey) } : {})}
-              {...(profile.fromChat ? { backLabel: "Back to chat" } : {})}
-              {...(profile.fromHome ? { backLabel: TASK_WORDS.back } : {})}
-              onBack={() => setRoute(back({ ...profile, page: "overview" }))}
-              onRoutines={() =>
-                setRoute({
-                  name: "routines",
-                  botId: profile.botId,
-                  target: profile.target,
-                  gatewayId: profile.gatewayId,
-                  id: null,
-                  profile,
-                })
-              }
-              onUsage={() => setRoute({ ...profile, page: "usage" })}
-              onFiles={() => setRoute({ ...profile, page: "files" })}
-            />
-          </BackLayer>
-        ),
-        shown.name === "profile" && shown.page === "usage" && bot && profileKey && (
-          <BackLayer key="profile-usage" style={chatStyle} shown>
-            <ProfileUsage
-              bot={bot}
-              state={state}
-              now={now}
-              left={chatLeft}
-              rail={profileUsesRail}
-              onBack={() => setRoute(back(shown))}
-              onPreview={showPreview(profileKey)}
-            />
-          </BackLayer>
-        ),
-        shown.name === "profile" && shown.page === "files" && bot && profileKey && (
-          <BackLayer key="profile-files" style={chatStyle} shown>
-            <TaskInfo
-              bot={bot}
-              state={state}
-              opened={shown}
-              transcript={undefined}
-              left={chatLeft}
-              onClose={() => setRoute(back(shown))}
-              onPreviewChat={showPreview(profileKey)}
-            />
-          </BackLayer>
-        ),
-        routinePlace && routineBot && sameRoutineGateway(routinePlace, state.connection) && (
-          <BackLayer
-            key={routineKey}
-            style={chatStyle}
-            shown={routinesVisible}
-            reveal={routineKey ? revealOf(routineKey) : null}
-          >
-            <Routines
-              state={state}
-              bot={routineBot}
-              id={routinePlace.id}
-              now={now}
-              onBack={() => setRoute(back(routinePlace))}
-              {...(routinePlace.profile ? { listBackLabel: "Back to profile" } : {})}
-              backSwipe={{
-                page: routinePlace.id ?? "routines",
-                left: chatLeft,
-                preview: routinePlace.profile ? null : split ? (
-                  <NoChat />
-                ) : (
-                  botTasks(routineBot, null)
-                ),
-                ...(profileKey && routinePlace.id === null
-                  ? { onPreview: showPreview(profileKey) }
-                  : {}),
-              }}
-              covered={!routinesVisible}
-              onRoutine={(id) => setRoute({ ...routinePlace, id })}
-              onTask={(task) =>
-                setRoute({
-                  name: "task",
-                  botId: task.botId,
-                  key: task.key,
-                  from: "routines",
-                  routine: routinePlace,
-                })
-              }
-            />
-          </BackLayer>
-        ),
-        chat && (
-          <BackLayer key={chatsTask ? `chat:${chatsTask.key}` : "chat"} style={chatStyle} shown>
-            <ThreadLinksContext.Provider value={threadLinks}>{chat}</ThreadLinksContext.Provider>
-          </BackLayer>
-        ),
-      ]}
+              <SwipeBack
+                page="search"
+                left={split && show.chat !== "none" ? listLeft : 0}
+                onBack={show.list === "search" ? closeSearch : undefined}
+                preview={<View style={place("list")}>{home}</View>}
+              >
+                {search}
+              </SwipeBack>
+            </BackLayer>
+          ),
+          covered && coveredKey && (
+            <BackLayer key={coveredKey} style={chatStyle} reveal={revealOf(coveredKey)}>
+              <ThreadLinksContext.Provider value={threadLinks}>
+                {covered}
+              </ThreadLinksContext.Provider>
+            </BackLayer>
+          ),
+          list && (
+            <View
+              key="list"
+              style={place("list")}
+              pointerEvents={settingsInline || hidden ? "none" : "auto"}
+              accessibilityElementsHidden={settingsInline || hidden}
+            >
+              <VerticalBarScope active={listBarActive}>{list}</VerticalBarScope>
+            </View>
+          ),
+          profile && profileBot && profileKey && sameRoutineGateway(profile, state.connection) && (
+            <BackLayer
+              key={profileKey}
+              style={chatStyle}
+              shown={profileVisible}
+              reveal={revealOf(profileKey)}
+            >
+              <BotProfile
+                bot={profileBot}
+                state={state}
+                stamp={profile}
+                left={chatLeft}
+                rail={profileUsesRail}
+                reader={readProfile}
+                visible={profileVisible && !settingsOpen && !newBotOpen}
+                preview={
+                  profileChat ? null : split ? (
+                    <NoChat />
+                  ) : profile.fromHome ? (
+                    home
+                  ) : (
+                    botTasks(profileBot, null)
+                  )
+                }
+                {...(profileChat && coveredKey ? { onPreview: showPreview(coveredKey) } : {})}
+                {...(profile.fromChat ? { backLabel: "Back to chat" } : {})}
+                {...(profile.fromHome ? { backLabel: TASK_WORDS.back } : {})}
+                onBack={() => setRoute(back({ ...profile, page: "overview" }))}
+                onRoutines={() =>
+                  setRoute({
+                    name: "routines",
+                    botId: profile.botId,
+                    target: profile.target,
+                    gatewayId: profile.gatewayId,
+                    id: null,
+                    profile,
+                  })
+                }
+                onUsage={() => setRoute({ ...profile, page: "usage" })}
+                onFiles={() => setRoute({ ...profile, page: "files" })}
+              />
+            </BackLayer>
+          ),
+          shown.name === "profile" && shown.page === "usage" && bot && profileKey && (
+            <BackLayer key="profile-usage" style={chatStyle} shown>
+              <ProfileUsage
+                bot={bot}
+                state={state}
+                now={now}
+                left={chatLeft}
+                rail={profileUsesRail}
+                onBack={() => setRoute(back(shown))}
+                onPreview={showPreview(profileKey)}
+              />
+            </BackLayer>
+          ),
+          shown.name === "profile" && shown.page === "files" && bot && profileKey && (
+            <BackLayer key="profile-files" style={chatStyle} shown>
+              <TaskInfo
+                bot={bot}
+                state={state}
+                opened={shown}
+                transcript={undefined}
+                left={chatLeft}
+                onClose={() => setRoute(back(shown))}
+                onPreviewChat={showPreview(profileKey)}
+              />
+            </BackLayer>
+          ),
+          routinePlace && routineBot && sameRoutineGateway(routinePlace, state.connection) && (
+            <BackLayer
+              key={routineKey}
+              style={chatStyle}
+              shown={routinesVisible}
+              reveal={routineKey ? revealOf(routineKey) : null}
+            >
+              <Routines
+                state={state}
+                bot={routineBot}
+                id={routinePlace.id}
+                now={now}
+                onBack={() => setRoute(back(routinePlace))}
+                {...(routinePlace.profile ? { listBackLabel: "Back to profile" } : {})}
+                backSwipe={{
+                  page: routinePlace.id ?? "routines",
+                  left: chatLeft,
+                  preview: routinePlace.profile ? null : split ? (
+                    <NoChat />
+                  ) : (
+                    botTasks(routineBot, null)
+                  ),
+                  ...(profileKey && routinePlace.id === null
+                    ? { onPreview: showPreview(profileKey) }
+                    : {}),
+                }}
+                covered={!routinesVisible}
+                onRoutine={(id) => setRoute({ ...routinePlace, id })}
+                onTask={(task) =>
+                  setRoute({
+                    name: "task",
+                    botId: task.botId,
+                    key: task.key,
+                    from: "routines",
+                    routine: routinePlace,
+                  })
+                }
+              />
+            </BackLayer>
+          ),
+          chat && (
+            <BackLayer key={chatsTask ? `chat:${chatsTask.key}` : "chat"} style={chatStyle} shown>
+              <ThreadLinksContext.Provider value={threadLinks}>{chat}</ThreadLinksContext.Provider>
+            </BackLayer>
+          ),
+        ]}
+      </VerticalBarScope>
       {newBotOpen && (
         <NewBotSheet
           state={state}
@@ -1036,6 +1041,8 @@ function Screens({
 
 export function App({ switcherProbePort }: { switcherProbePort?: number }) {
   useSwitcherProbe(switcherProbePort);
+  // A sheet takes its motion as it appears: Reduce Motion is known by then.
+  useEffect(keepSheetMotion, []);
   const runtime = useSyncExternalStore(shownRuntime.subscribe, shownRuntime.get);
   const [sample, setSample] = useState<Runtime | null>(null);
   const openSample = () => {

@@ -15,6 +15,13 @@ export const CSS_PER_POINT = 96 / 72;
 /** Space around the pages and between two of them, in CSS pixels. */
 export const PAGE_GAP = 12;
 
+/** Room around the pages: between them, and at each side. */
+export type PageSpacing = { gap: number; side: number };
+/** In the pane: the same gap between the pages as at their sides. */
+export const PANE_SPACING: PageSpacing = { gap: PAGE_GAP, side: PAGE_GAP };
+/** In the whole window, the reading view: 16 px between the pages, 32 px at each side. */
+export const READING_SPACING: PageSpacing = { gap: 16, side: 32 };
+
 /** "Fit width" never draws a page wider than this: in the whole window a page stays readable. */
 export const FIT_WIDEST = 960;
 
@@ -24,11 +31,18 @@ export type Zoom = "fit" | number;
 /** A page's size in points, as the PDF gives it (its rotation applied). */
 export type PageSize = { width: number; height: number };
 
-/** The zoom that fits the widest page to `available` CSS pixels, never wider than `FIT_WIDEST`. */
-export function fitScale(sizes: readonly PageSize[], available: number): number {
-  const widest = Math.max(0, ...sizes.map((size) => size.width));
-  if (!(widest > 0) || !(available > 0)) return 1;
-  return Math.min(available, FIT_WIDEST) / (widest * CSS_PER_POINT);
+/**
+ * The zoom that fits the widest page to `available` CSS pixels, never wider than `widest` (the
+ * pane's `FIT_WIDEST`; the reading view's page opens at its full width, so has none).
+ */
+export function fitScale(
+  sizes: readonly PageSize[],
+  available: number,
+  widest: number = FIT_WIDEST,
+): number {
+  const page = Math.max(0, ...sizes.map((size) => size.width));
+  if (!(page > 0) || !(available > 0)) return 1;
+  return Math.min(available, widest) / (page * CSS_PER_POINT);
 }
 
 /** The scale drawn for a zoom: fit width's own, or the step chosen. */
@@ -70,7 +84,7 @@ export function scrollKeeping(
   const y = scroll.top + at.y;
   let page = before.tops.length - 1;
   for (let index = 0; index < before.tops.length; index += 1)
-    if (before.tops[index]! + before.heights[index]! + PAGE_GAP / 2 > y) {
+    if (before.tops[index]! + before.heights[index]! + before.gap / 2 > y) {
       page = index;
       break;
     }
@@ -110,15 +124,21 @@ export type Layout = {
   heights: number[];
   /** From the top of the first page's gap to the bottom of the last one's. */
   height: number;
-  /** The widest page, with the gap at each side. */
+  /** The widest page, with the room at each side. */
   width: number;
+  /** The room between two pages, and above the first. */
+  gap: number;
 };
 
-export function pageLayout(sizes: readonly PageSize[], scale: number): Layout {
+export function pageLayout(
+  sizes: readonly PageSize[],
+  scale: number,
+  { gap, side }: PageSpacing = PANE_SPACING,
+): Layout {
   const tops: number[] = [];
   const widths: number[] = [];
   const heights: number[] = [];
-  let at = PAGE_GAP;
+  let at = gap;
   let widest = 0;
   for (const size of sizes) {
     const width = Math.max(1, Math.round(size.width * CSS_PER_POINT * scale));
@@ -127,9 +147,9 @@ export function pageLayout(sizes: readonly PageSize[], scale: number): Layout {
     widths.push(width);
     heights.push(height);
     widest = Math.max(widest, width);
-    at += height + PAGE_GAP;
+    at += height + gap;
   }
-  return { tops, widths, heights, height: at, width: widest + 2 * PAGE_GAP };
+  return { tops, widths, heights, height: at, width: widest + 2 * side, gap };
 }
 
 /**
@@ -139,7 +159,7 @@ export function pageLayout(sizes: readonly PageSize[], scale: number): Layout {
 export function pageAt(layout: Layout, scrollTop: number, viewHeight: number): number {
   const line = scrollTop + viewHeight / 3;
   for (let index = 0; index < layout.tops.length; index += 1)
-    if (layout.tops[index]! + layout.heights[index]! + PAGE_GAP / 2 > line) return index;
+    if (layout.tops[index]! + layout.heights[index]! + layout.gap / 2 > line) return index;
   return Math.max(0, layout.tops.length - 1);
 }
 
@@ -168,7 +188,7 @@ export function pagesNear(
 
 /** Where the view scrolls to show a page from its top, from 0. */
 export const pageTop = (layout: Layout, index: number): number =>
-  Math.max(0, (layout.tops[index] ?? 0) - PAGE_GAP);
+  Math.max(0, (layout.tops[index] ?? 0) - layout.gap);
 
 /**
  * A page asked for by number, from 1, and what to say when it isn't one the viewer holds: past

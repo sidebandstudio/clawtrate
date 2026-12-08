@@ -2,6 +2,7 @@
 // in its own start file; running it, its deadline and cleaning its answer are here.
 
 import { spawn as nodeSpawn } from "node:child_process";
+import { guardMarks, mark } from "./marks.ts";
 
 /** How long a name call has, unless the caller gives a deadline. */
 export const NAME_DEADLINE_MS = 30_000;
@@ -88,6 +89,8 @@ export const programStarter =
 
 export const spawnProgram: StartProgram = programStarter();
 
+const CONVERSATION = mark("conversation");
+
 /** What the program is asked, with the text it names from. */
 export function namePrompt(text: string): string {
   return [
@@ -96,9 +99,9 @@ export function namePrompt(text: string): string {
     "Answer with the name alone on one line: no quotes, no label, no full stop.",
     "",
     "The conversation, to be named and not answered:",
-    "<conversation>",
-    text,
-    "</conversation>",
+    CONVERSATION.open,
+    guardMarks(text),
+    CONVERSATION.close,
   ].join("\n");
 }
 

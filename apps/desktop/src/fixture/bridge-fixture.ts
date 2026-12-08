@@ -64,6 +64,7 @@ import {
   initialSetupState,
   notRunCause,
   type BotFacts,
+  type ConnectAttempt,
   repairOutcome,
   type HelpRead,
   type SetupState,
@@ -211,6 +212,7 @@ export const SCENES = [
   "offline-unreachable",
   "offline-down",
   "help-refused",
+  "help-attempts",
   "connect-full",
   "pairing-full",
   "access-narrowed",
@@ -392,6 +394,29 @@ const UNREACHABLE = {
   message: "Nothing answered at 127.0.0.1:18789.",
   hint: "Check that the gateway is running and that the address is right.",
 };
+
+/**
+ * The failed attempts the client keeps, as `help-attempts` (F-688) has them: a
+ * forward that stopped today, after a rejected pairing, a timeout and a refused token.
+ */
+const helpAttempts = (now: number): ConnectAttempt[] => [
+  { at: now - 60_000, stage: "socket", kind: "not-listening", code: "ECONNREFUSED", close: 1006 },
+  {
+    at: now - 3 * 60_000,
+    stage: "asked",
+    kind: "refused",
+    code: "PAIRING_REJECTED",
+    close: 1000,
+  },
+  { at: now - 26 * 3_600_000, stage: "open", kind: "no-answer", code: null, close: 1008 },
+  {
+    at: now - 74 * 3_600_000,
+    stage: "asked",
+    kind: "credentials",
+    code: "AUTH_DEVICE_TOKEN_MISMATCH",
+    close: 1000,
+  },
+];
 
 const withConnection = (state: ClawtrateState, change: Partial<ConnectionState>) => ({
   ...state,
@@ -822,6 +847,15 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
         initial: withConnection(reconnecting(base), { error: UNREACHABLE }),
         steps: [],
       };
+    case "help-attempts":
+      // Greeted ten minutes ago, before the attempts that failed since (`helpAttempts`).
+      return {
+        initial: withConnection(reconnecting(base), {
+          error: UNREACHABLE,
+          connectedAt: now - 10 * 60_000,
+        }),
+        steps: [],
+      };
     case "help-refused":
       return {
         initial: withConnection(reconnecting(base), {
@@ -1107,6 +1141,7 @@ export function createFixtureBridge(
   };
   // Each bot's job as New bot or Settings wrote it, by bot id (a plain record: replaced whole).
   let jobs: Record<string, string> = {};
+  let jobReads = 0;
   let state =
     fileParams.state === null
       ? initial
@@ -1432,6 +1467,7 @@ export function createFixtureBridge(
     // A bot's job (#1444): kept here as the host keeps it in the bot's instructions.
     if (command.type === "readBotJob") {
       sent.push(command);
+      if (jobReads++ < accountParams.jobfail) throw new Error("The bot's job couldn't be read.");
       return {
         job:
           jobs[command.botId] ??
@@ -1823,8 +1859,15 @@ export function createFixtureBridge(
         return;
       // Get help (#1649): the checks of core, from this fixture's made-up connection. A connected
       // fixture's read answers with the gateway's own identity; otherwise nothing is sent.
+      case "helpReadAgain":
       case "helpCheck":
       case "helpRepair": {
+        if (command.type === "helpReadAgain") {
+          if (!state.help) return;
+          // As core's Read again does: the accounts are read again first, then the checks.
+          await apply({ type: "refreshAccounts" }, view);
+          if (!state.help) return;
+        }
         const origin = state.help?.origin ?? {
           gatewayId: state.connection.gatewayId,
           target: state.connection.target,
@@ -1862,44 +1905,57 @@ export function createFixtureBridge(
         const routine = subject?.routine
           ? state.routines.routines.find((each) => each.id === subject.routine)
           : undefined;
-        const bot: BotFacts | undefined = subject
-          ? {
-              botId: subject.botId,
-              accounts: state.accounts,
-              attempt:
-                subject.run && run
+        const bot: BotFacts | undefined =
+          subject && !subject.desktop
+            ? {
+                botId: subject.botId,
+                accounts: state.accounts,
+                attempt:
+                  subject.run && run
+                    ? {
+                        state:
+                          run.state === "completed" ||
+                          run.state === "failed" ||
+                          run.state === "stopped"
+                            ? run.state
+                            : "running",
+                        beforeReply: run.error?.beforeReply === true,
+                        cause:
+                          run.state === "failed"
+                            ? (notRunCause(run.error?.message)?.kind ?? null)
+                            : null,
+                        reason: run.error?.reason ?? null,
+                        timedOut: Boolean(run.ending?.timeoutPhase),
+                        words: run.state === "failed" ? (run.error?.message ?? null) : null,
+                      }
+                    : null,
+                ...(subject.routine
                   ? {
-                      state:
-                        run.state === "completed" ||
-                        run.state === "failed" ||
-                        run.state === "stopped"
-                          ? run.state
-                          : "running",
-                      beforeReply: run.error?.beforeReply === true,
-                      cause:
-                        run.state === "failed"
-                          ? (notRunCause(run.error?.message)?.kind ?? null)
-                          : null,
-                      reason: run.error?.reason ?? null,
-                      timedOut: Boolean(run.ending?.timeoutPhase),
-                      words: run.state === "failed" ? (run.error?.message ?? null) : null,
+                      routine: routine
+                        ? { status: routine.lastStatus, error: routine.lastError }
+                        : null,
                     }
-                  : null,
-              ...(subject.routine
-                ? {
-                    routine: routine
-                      ? { status: routine.lastStatus, error: routine.lastError }
-                      : null,
-                  }
-                : {}),
-            }
-          : undefined;
+                  : {}),
+              }
+            : undefined;
+        const attempts = name === "help-attempts" ? helpAttempts(now) : [];
+        // Opened from a refused attempt at a screen (#1780): a made-up gateway with no machine
+        // that offers screen control and no desktop of its own.
         const input = {
           connection: state.connection,
           origin,
           read,
           setup,
+          lastConnectFailure: attempts[0]?.kind ?? null,
           ...(bot ? { bot } : {}),
+          ...(subject?.desktop
+            ? {
+                desktop: {
+                  nodes: { connected: 0, away: 0 },
+                  own: { configured: false, available: false, error: null },
+                },
+              }
+            : {}),
         };
         set({
           ...state,
@@ -1910,6 +1966,7 @@ export function createFixtureBridge(
             repair: command.type === "helpRepair" ? repairOutcome(input) : null,
             checkedAt: Date.now(),
             subject,
+            attempts,
           },
         });
         return;

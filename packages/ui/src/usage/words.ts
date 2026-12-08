@@ -5,6 +5,7 @@ import {
   BUDGET_UNCONFIRMED,
   budgetPercent,
   currentCount,
+  limitName,
   SESSIONS_LIMIT,
   type Budget,
   type BudgetCount,
@@ -24,6 +25,10 @@ import { clock } from "../bots/words.ts";
 
 /** A count in full: 1,640,000. */
 export const full = (n: number): string => n.toLocaleString("en-US");
+
+/** A count in a row's one grey line: 1.64M from a million, else in full (562,000). */
+export const short = (n: number): string =>
+  n >= 1_000_000 ? `${Number((n / 1_000_000).toFixed(2))}M` : full(n);
 
 /** The device's own time zone: the person's, for periods and new budgets. */
 export function deviceTimeZone(): string {
@@ -54,13 +59,15 @@ export function asOf(at: number | null): string {
 export function limitWords(provider: string, window: LimitWindow, updatedAt: number | null) {
   const percent = Math.round(window.usedPercent);
   const when = updatedAt === null ? "" : asOf(updatedAt);
+  // In the app's words, never the gateway's label ("168h" is weekly).
+  const name = limitName(window.label);
   const share = `${percent}% used`;
   const day = window.resetAt
     ? new Date(window.resetAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })
     : null;
   return {
     // The gateway's time is said once, by the group's heading; a screen reader hears it on each.
-    heading: `${provider} · ${window.label}`,
+    heading: `${provider} · ${name.title}`,
     share,
     // The share alone, the figure the card shows large; "used" follows it.
     percent: `${percent}%`,
@@ -70,8 +77,25 @@ export function limitWords(provider: string, window: LimitWindow, updatedAt: num
     resetLine: day ? `Resets ${day}.` : null,
     width: Math.min(100, window.usedPercent),
     tone: meterTone(percent, 100),
-    spoken: `${provider}'s ${window.label} limit: ${share}${when ? `, ${when}` : ""}`,
+    spoken: `${provider}'s ${name.word ? `${name.word} ` : ""}limit: ${share}${when ? `, ${when}` : ""}`,
   };
+}
+
+/**
+ * The note above the composer for a provider's limit near or at its end, in the app's words ("its
+ * weekly limit", "its Opus limit", or "its limit" for one the gateway didn't name).
+ */
+export function limitNoteWords(
+  provider: string,
+  window: Pick<LimitWindow, "label" | "usedPercent">,
+  at: string,
+  resetDay: string | null,
+): string {
+  const word = limitName(window.label).word;
+  const limit = word ? `its ${word} limit` : "its limit";
+  return window.usedPercent >= 100
+    ? `${provider} reports ${limit} reached, ${at}.${resetDay ? ` It resets ${resetDay}.` : ""}`
+    : `${provider} reports ${Math.round(window.usedPercent)}% of ${limit} used, ${at}. It doesn't say which of your ${provider} accounts.`;
 }
 
 export const LIMITS_LOADING = "Reading the providers' limits…";
@@ -305,6 +329,25 @@ export function botsLeftOut(cut: readonly string[] | undefined): number {
     if (match) return Number(match[1]);
   }
   return 0;
+}
+
+/**
+ * The bot's Usage row, one grey line (the product desk's design): the budget when there is one,
+ * "1.64M of 2.5M tokens this week", else the week's use, "562,000 tokens this week". The cost
+ * and the time are on the Usage page.
+ */
+export function usageRowLine(
+  own: { budget: Budget; count: BudgetCount | null } | null,
+  week: UsageFigure | null,
+): string | null {
+  if (own) {
+    const used = own.count?.used ?? null;
+    const of = `${short(own.budget.tokens)} tokens ${periodWord(own.budget.period)}`;
+    return used === null
+      ? `${of}, ${own.count?.error ? "count unavailable" : "not counted yet"}`
+      : `${short(used)} of ${of}${own.count?.counting ? " so far" : ""}`;
+  }
+  return week ? `${short(week.tokens.total)} tokens this week${soFar(week.counting)}` : null;
 }
 
 /** A bot's or every bot's figure in a row's value: its total, its cost and when it is from. */

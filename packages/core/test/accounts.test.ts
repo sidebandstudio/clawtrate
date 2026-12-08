@@ -39,6 +39,7 @@ import { ACCOUNTS_READ_CUT_OFF, AccountsEngine, identityFile } from "../src/acco
 import {
   FIRST_BOT_PROBE_MS,
   initialAccountsState,
+  mergeAccounts,
   modelIdProblem,
   type AccountsState,
 } from "../src/accounts.ts";
@@ -661,6 +662,55 @@ describe("the accounts as each bot sees them", () => {
       ],
     });
     expect(view.profiles[0]!.source).toBe("saved");
+  });
+
+  it("keeps every owner and its status when several bots save the same profile id", () => {
+    const merged = mergeAccounts(
+      new Map([
+        [
+          "beta",
+          readBotView({
+            providers: [
+              {
+                provider: "acme",
+                profiles: [
+                  { profileId: "acme:default", source: "saved", type: "oauth", status: "expired" },
+                  { profileId: "acme:work", source: "saved", type: "oauth", status: "expired" },
+                  { profileId: "acme:solo", source: "saved", type: "api_key", status: "static" },
+                ],
+              },
+            ],
+          }),
+        ],
+        [
+          "alpha",
+          readBotView({
+            providers: [
+              {
+                provider: "acme",
+                profiles: [
+                  { profileId: "acme:default", source: "saved", type: "oauth", status: "ok" },
+                  { profileId: "acme:work", source: "inherited", type: "oauth", status: "ok" },
+                ],
+              },
+            ],
+          }),
+        ],
+      ]),
+      new Map(),
+    );
+    const byId = Object.fromEntries(merged.map((each) => [each.id, each]));
+    expect(byId["acme:default"]).toMatchObject({
+      keptBy: "alpha",
+      keptStatuses: { alpha: "ok", beta: "expired" },
+    });
+    expect(byId["acme:work"]).toMatchObject({
+      keptBy: null,
+      status: "ok",
+      keptStatuses: { beta: "expired" },
+    });
+    expect(byId["acme:solo"]?.keptBy).toBe("beta");
+    expect(byId["acme:solo"]?.keptStatuses).toBeUndefined();
   });
 });
 
@@ -2198,7 +2248,7 @@ describe("a bot made in New bot starts as itself, without OpenClaw's first-run q
 
   it("names the bot, and names a picture only when one was chosen, in lines the gateway reads", () => {
     expect(identityFile("  Maple \n Leaf ", false)).toBe(
-      "# IDENTITY.md - Who Am I?\n\n- **Name:** Maple Leaf\n\nYour name was chosen in Clawtrate when you were made. Keep it unless the person asks for another.\n\nWhen the person gives you a new name, write it on the `- Name:` line above. Clawtrate shows it as your name after your turn, when it can.\n",
+      "# IDENTITY.md - Who Am I?\n\n- **Name:** Maple Leaf\n\nYour name was chosen in Clawtrate when you were made. Keep it unless the person asks for another.\n\nWhen the person gives you a new name, change only the `- Name:` line above. Clawtrate shows it as your name after your turn; there is nothing for the person to confirm. Don't change the gateway's settings for it.\n",
     );
     const withPicture = identityFile("Maple", true);
     expect(withPicture).toMatch(/^- \*\*Picture:\*\* chosen in Clawtrate/m);

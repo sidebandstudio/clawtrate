@@ -64,6 +64,7 @@ import {
 } from "./menu-rows.ts";
 import { drawable, previewOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
+import { isNotAvailable, notAvailableWords } from "./NotAvailable.tsx";
 import {
   bindQuotes,
   bringBack,
@@ -74,6 +75,15 @@ import {
   useQuotes,
 } from "./quotes.ts";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
+import {
+  askAboutFile,
+  currentReadingAsk,
+  dropReadingChip,
+  pageChip,
+  pagedText,
+  readingSent,
+  useReadingAsk,
+} from "./work/reading-ask.ts";
 import { ThreadChipFace, ThreadLinksContext } from "./ThreadLink.tsx";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -205,8 +215,19 @@ type MenuState = {
   /** Whether the gateway's answer held every matching row (fewer than `MAX_MENU_ROWS`). */
   complete: boolean;
   error: string | null;
+  /** The failed read's error itself, for the engine's "not available yet" (NotAvailable.tsx). */
+  failure?: unknown;
   loading: boolean;
 };
+
+/** The menu's line when its read failed: the engine's "not available yet", else the reason. */
+export function MenuFailed({ error, failure }: { error: string; failure?: unknown }) {
+  return (
+    <p className="composer-menu-note" role="alert">
+      {isNotAvailable(failure) ? notAvailableWords("This menu") : MENU_WORDS.failed(error)}
+    </p>
+  );
+}
 
 /** Whether `state` already holds every row that could match `query` for `trigger`. */
 function menuCovered(state: MenuState | null, trigger: "/" | "@", query: string): boolean {
@@ -281,6 +302,9 @@ export function Composer({
   // Once the gateway confirms the session, the passages kept for this task are that session's.
   useEffect(() => bindQuotes(place), [place]);
   const quotes = useQuotes(place);
+  // A file open in the reading view over this conversation: the field asks about it (its page as a
+  // chip), and a message takes the file with it.
+  const reading = useReadingAsk(gatewayId, taskKey);
   // A passage just added here: the field takes focus, once the pane has given the window back.
   useEffect(
     () =>
@@ -417,17 +441,30 @@ export function Composer({
   // a command chip's text in front, and each file as the request names it.
   const refusalOf = (file: Attached) =>
     file.error ?? refusalFor({ size: file.bytes, type: file.mimeType, name: file.name }, ceilings);
+  // The reading view's file goes with the message as a chosen file does, and is checked as one.
+  const readingFile = reading?.file ?? null;
+  const readingRefused = readingFile
+    ? refusalFor(
+        { size: readingFile.bytes, type: readingFile.type, name: readingFile.name },
+        ceilings,
+      )
+    : null;
   const whole = messageRefusal(
     {
       sessionKey: taskKey,
       text: composedText(tokens, quotes, withThreadLinks(text, linked)),
       idempotencyKey: "x".repeat(36),
       queueMode: view.mode === "steer" ? "steer" : "followup",
-      files: files.map((file) => ({
-        fileName: file.name,
-        mimeType: file.mimeType,
-        bytes: file.bytes,
-      })),
+      files: [
+        ...files.map((file) => ({
+          fileName: file.name,
+          mimeType: file.mimeType,
+          bytes: file.bytes,
+        })),
+        ...(readingFile
+          ? [{ fileName: readingFile.name, mimeType: readingFile.type, bytes: readingFile.bytes }]
+          : []),
+      ],
     },
     ceilings,
   );
@@ -438,7 +475,10 @@ export function Composer({
     quotesRefusal(tokens, quotes, withThreadLinks(text, linked), slashRows) ??
     tasksRefusal(tokens, linked.length, text, slashRows);
   const refused =
-    files.some((file) => refusalOf(file) !== null) || tooMuch || quotesRefused !== null;
+    files.some((file) => refusalOf(file) !== null) ||
+    readingRefused !== null ||
+    tooMuch ||
+    quotesRefused !== null;
   // A file the limits admit is on its way to the host until the host holds it.
   const pending = (file: Attached) => !file.info && refusalOf(file) === null;
   // A picture is a tile: its thumbnail, with its name and size read, not printed. One refused says
@@ -456,7 +496,7 @@ export function Composer({
     linked.length > 0;
   const canSend = hasContent && !refused && !uploading && !attaching;
   const refusalReason = refused
-    ? (quotesRefused ?? whole ?? "Remove the files that are too large to send.")
+    ? (quotesRefused ?? readingRefused ?? whole ?? "Remove the files that are too large to send.")
     : null;
 
   const stop = useCallback(
@@ -540,12 +580,15 @@ export function Composer({
         return;
       }
       // A command typed by hand whose kind isn't known yet: the "/" menu's rows are read first, so
-      // quotes and tasks never go behind one of the gateway's own commands, which would drop them.
+      // quotes and tasks never go behind one of the gateway's own commands, which would drop them,
+      // and a page's line goes with a skill and not with one of those.
+      const paging = how !== "new-task" && reading?.chip === true && reading.page !== null;
+      let rows = slashRows;
       if (
-        (quotes.length > 0 || linked.length > 0) &&
+        (quotes.length > 0 || linked.length > 0 || paging) &&
         leadingCommand(tokens, text, slashRows)?.kind === "unknown"
       ) {
-        const rows = await bridge
+        rows = await bridge
           .invoke({ type: "readComposerMenu", key: taskKey, trigger: "/" })
           .catch(() => null);
         const refusal =
@@ -586,14 +629,51 @@ export function Composer({
         return;
       }
       const sentKeys = sent.map(({ link }) => link.key);
-      const body = composedText(chips, send.quotes, withThreadLinks(words, sent));
+      const linkedWords = withThreadLinks(words, sent);
+      const composed = composedText(chips, send.quotes, linkedWords);
+      // What is sent leaves the field now, before any wait: anything typed or added while the
+      // reading view's file is handed over stays for the next message. A send that doesn't go
+      // puts what it took back in front of it.
       const taken = files;
-      const attachmentIds = taken.flatMap((file) => (file.info ? [file.info.id] : []));
       setText("");
       setFiles([]);
       setTokens([]);
       setTaskKeys((current) => current.filter((key) => !sentKeys.includes(key)));
       setPicker(null);
+      const putBack = () => {
+        setTextState((current) => {
+          const back = current.trim() ? `${words}\n${current}` : words;
+          writeDraft(draftKey, back);
+          return back;
+        });
+        setFiles((current) => [...taken, ...current]);
+        setTokens((current) => [...chips, ...current]);
+        setTaskKeys((current) => [
+          ...sentKeys,
+          ...current.filter((key) => !sentKeys.includes(key)),
+        ]);
+      };
+      // Over the reading view: the file goes with it, as a chosen file does, and its page first.
+      const asking = how === "new-task" ? null : reading;
+      const asked = asking ? await asking.attach().catch(() => null) : null;
+      if (asking && !asked) {
+        putBack();
+        submitting.current = false;
+        send.settle(false);
+        onNotice({
+          title: "Couldn't send this message.",
+          reason: "The file couldn't be attached. Your message is still here. Send it again.",
+        });
+        return;
+      }
+      const body =
+        asking?.chip && asking.page !== null
+          ? pagedText(composed, pageChip(asking.page), leadingCommand(chips, linkedWords, rows))
+          : composed;
+      const attachmentIds = [
+        ...taken.flatMap((file) => (file.info ? [file.info.id] : [])),
+        ...(asked ? [asked.id] : []),
+      ];
       try {
         if (how === "new-task") {
           const { key } = await bridge.invoke({
@@ -614,21 +694,24 @@ export function Composer({
           mode: how === "queue" ? "queue" : "auto",
           attachmentIds,
         });
+        // The reading view gives way to this conversation, at its latest message, where the reply
+        // comes, with the composer's focus there: the view it was asked from, only while that
+        // file is still the one open. A step to another file meanwhile keeps that one.
+        const open = currentReadingAsk();
+        if (
+          asking &&
+          open?.taskKey === asking.taskKey &&
+          open.gatewayId === asking.gatewayId &&
+          open.file.key === asking.file.key
+        ) {
+          readingSent(taskKey);
+          asking.onSent();
+        }
         // A pending question holds every message, however it was sent.
         if (view.mode === "hold") onAnnounce("Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Queued");
       } catch (error) {
-        setTextState((current) => {
-          const back = current.trim() ? `${words}\n${current}` : words;
-          writeDraft(draftKey, back);
-          return back;
-        });
-        setFiles((current) => [...taken, ...current]);
-        setTokens((current) => [...chips, ...current]);
-        setTaskKeys((current) => [
-          ...sentKeys,
-          ...current.filter((key) => !sentKeys.includes(key)),
-        ]);
+        putBack();
         send.settle(false);
         onNotice({
           title: how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
@@ -640,6 +723,7 @@ export function Composer({
       }
     },
     [
+      reading,
       canSend,
       hasContent,
       uploading,
@@ -773,6 +857,7 @@ export function Composer({
             rows: [],
             complete: false,
             error: error instanceof Error ? error.message : String(error),
+            failure: error,
             loading: false,
           });
           // What was typed while this read was out is asked for; the failed query isn't again.
@@ -1401,9 +1486,7 @@ export function Composer({
                   {MENU_WORDS.loading[picker!.trigger]}
                 </p>
               ) : menuRows.error ? (
-                <p className="composer-menu-note" role="alert">
-                  {MENU_WORDS.failed(menuRows.error)}
-                </p>
+                <MenuFailed error={menuRows.error} failure={menuRows.failure} />
               ) : (
                 <ul
                   id="composer-menu"
@@ -1562,6 +1645,7 @@ export function Composer({
               {tooMuch && <p className="attachments-note">{refusalReason}</p>}
             </div>
           )}
+          {readingRefused && <p className="attachments-note">{readingRefused}</p>}
           <div className="composer-row">
             <button
               type="button"
@@ -1587,8 +1671,8 @@ export function Composer({
               className="composer-input"
               rows={1}
               value={text}
-              placeholder={view.placeholder}
-              aria-label={view.placeholder}
+              placeholder={reading ? askAboutFile(bot.name) : view.placeholder}
+              aria-label={reading ? askAboutFile(bot.name) : view.placeholder}
               data-testid="composer-input"
               onChange={(event) => {
                 setText(event.target.value);
@@ -1613,6 +1697,22 @@ export function Composer({
               onKeyDown={onFieldKey}
               onPaste={onPaste}
             />
+            {reading?.chip && reading.page !== null && (
+              <span className="chip page-chip" data-testid="page-chip">
+                {pageChip(reading.page)}
+                <button
+                  type="button"
+                  className="chip-remove"
+                  aria-label={`Remove ${pageChip(reading.page)}`}
+                  onClick={() => {
+                    dropReadingChip();
+                    focusRef.current?.focus();
+                  }}
+                >
+                  <CloseIcon />
+                </button>
+              </span>
+            )}
             {showMode && (
               <button
                 ref={modeRef}
@@ -1774,7 +1874,6 @@ export function ShelfRow({
           type="button"
           className="button"
           data-size="sm"
-          data-variant="quiet"
           onClick={() => send("deleteMessage")}
         >
           Remove
@@ -1855,13 +1954,7 @@ export function ShelfRow({
           </button>
         )
       )}
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        data-variant="quiet"
-        onClick={() => send("cancelQueued")}
-      >
+      <button type="button" className="button" data-size="sm" onClick={() => send("cancelQueued")}>
         Cancel
       </button>
     </div>

@@ -4,8 +4,9 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
-import { GetHelpButton } from "./GetHelp.tsx";
+import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";
 import {
+  echoesRunError,
   gatewayStamp,
   type ComputerUseChange,
   isTerminal,
@@ -143,7 +144,7 @@ export function OutgoingBubble({
  * failure keeps its text and is captioned "Incomplete".
  */
 export function RunReply({ run }: { run: Run }) {
-  if (!run.text) return null;
+  if (!run.text || echoesRunError(run.text, run)) return null;
   // Streaming until the gateway reports the reply complete or the run is over:
   // pressing Stop does not end the reply; the confirmation does.
   const streaming = !run.textComplete && !isTerminal(run.state);
@@ -207,6 +208,7 @@ export function RunEnding({
 }) {
   const bridge = useBridge();
   const announce = useAnnounce();
+  const openHelp = useOpenHelp();
   const { bots, connection, computerUseUndo } = useClawtrateState();
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
@@ -324,15 +326,9 @@ export function RunEnding({
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  const { notRun, repeated, cause, title, retry, resend, reason, resentAway } = turnErrorOf(
-    run,
-    ending,
-    transcript,
-    taskKey,
-    bot.name,
-  );
+  const { notRun, repeated, cause, title, retry, resend, reason, details, resentAway } =
+    turnErrorOf(run, ending, transcript, taskKey, bot.name);
   if (resentAway) return null;
-  const details = cause?.words;
   const computerUse = cause?.kind === "computer-use-timeout";
   const canAdmin =
     connection?.status === "connected" && connection.canAdmin && !bridge.info?.readOnly;
@@ -347,7 +343,9 @@ export function RunEnding({
     !run.retryGatewayChanged &&
     (undoExpiresAt !== null ||
       (known ?? (run.computerUseReadback === "already-off" ? "off" : null)) === "off");
-  const repair = computerUse && repeated && !computerUseOff && !run.retryGatewayChanged;
+  // Turning Computer Use off is the gateway's setting: the engine has none to change.
+  const repair =
+    computerUse && repeated && !computerUseOff && !run.retryGatewayChanged && !connection?.engine;
   // Off with no Put back left (its receipt was lost, another writer turned it off, or its week
   // ended): a new change can turn it on again.
   const turnBackOn = computerUse && computerUseOff && !undo;
@@ -415,6 +413,7 @@ export function RunEnding({
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
   // like, and how the gateway ended this run, with the same repairs.
   const helpable =
+    Boolean(openHelp) &&
     !run.retryGatewayChanged &&
     (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout");
   const tryFirst = !repeated && (cause?.kind === "other" || cause?.kind === "computer-use-timeout");
@@ -431,6 +430,7 @@ export function RunEnding({
   );
   const requestId = run.requestId ?? null;
   const raw = run.error?.raw;
+  const showDetails = Boolean(requestId || raw || details);
   const showRaw = (open: boolean) => {
     setRawOpen(open);
     // Read when it is opened, as a step's raw is; it is not in the state.
@@ -563,11 +563,9 @@ export function RunEnding({
         </p>
       )}
       {(resend ||
-        requestId ||
-        raw ||
+        showDetails ||
         helpable ||
         connectAccount ||
-        details ||
         ways.length > 0 ||
         repair ||
         undo ||
@@ -691,22 +689,26 @@ export function RunEnding({
               Copy request ID
             </button>
           )}
-          {helpable && (
-            <GetHelpButton
-              subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
-              quiet={false}
-            />
-          )}
-          {(requestId || raw || details) && (
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              aria-expanded={rawOpen}
-              onClick={() => showRaw(!rawOpen)}
-            >
-              {details ? "Details" : "Raw"}
-            </button>
+          {(helpable || showDetails) && (
+            <span className="turn-error-actions-group">
+              {helpable && (
+                <GetHelpButton
+                  subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
+                  quiet={false}
+                />
+              )}
+              {showDetails && (
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  aria-expanded={rawOpen}
+                  onClick={() => showRaw(!rawOpen)}
+                >
+                  {details ? "Details" : "Raw"}
+                </button>
+              )}
+            </span>
           )}
         </div>
       )}

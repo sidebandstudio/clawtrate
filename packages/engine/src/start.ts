@@ -26,7 +26,10 @@ import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { checkMainTasks } from "./tasks/main.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
+import { createFileStore, sweepUnused } from "./tools/files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
+import { createUploads, type Uploads } from "./tools/uploads.ts";
+import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
 import {
   createTunnel,
@@ -149,6 +152,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let worker: Worker | undefined;
   let server: EngineServer | undefined;
   let tools: ToolEndpoint | undefined;
+  let taskFiles: TaskFiles | undefined;
+  let uploads: Uploads | undefined;
   let scheduler: CheckInScheduler | undefined;
   let programs: AgentWork | undefined;
   let control: ControlSocket | undefined;
@@ -165,8 +170,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const programsClosed = programs?.close();
       // All begin at once, so nothing new starts once the close has begun.
       const serverClosed = server?.close();
-      // Every token ends with the engine.
+      // Every token ends with the engine, and every unfinished upload.
       tools?.close();
+      uploads?.close();
+      taskFiles?.close();
       tunnel?.close();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
@@ -199,8 +206,18 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const resolveBot = createBotResolver({ record, botsRoot, rules });
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
-    // The agents' tools, on the socket's listener; handed-over files are kept in the home.
-    tools = createToolEndpoint({ record, botsRoot, home: folder, clock });
+    // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
+    // one store in the home.
+    const files = createFileStore(folder);
+    tools = createToolEndpoint({ record, botsRoot, home: folder, files, clock });
+    const held = record;
+    uploads = createUploads({
+      record,
+      files,
+      sweep: () => sweepUnused(held, files),
+      home: folder,
+      clock,
+    });
     const { setUp } = options;
     programs = createAgentWork({
       record,
@@ -257,6 +274,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       callers: {
         ...botCallers({ record, botsRoot }),
+        ...uploads.callers,
         ...namer.callers,
         ...programs.callers,
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
@@ -300,6 +318,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       env: { ...env },
       situation,
       tools,
+      files: (taskFiles = createTaskFiles(folder, record, files)),
     });
     const turns = runner;
     worker = record.startWorker({

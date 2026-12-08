@@ -92,7 +92,7 @@ function draw(engine: boolean): string {
   );
 }
 
-beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
+beforeAll(() => vi.stubGlobal("document", { activeElement: null, createElement: () => ({}) }));
 
 describe("first setup opening by itself", () => {
   it("doesn't open by itself on the engine", () => {

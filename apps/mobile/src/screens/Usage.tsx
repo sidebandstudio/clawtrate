@@ -45,8 +45,8 @@ import {
   USAGE_LOADING,
   usageError,
 } from "../../../../packages/ui/src/usage/words.ts";
-import { ChevronIcon } from "../components/icons.tsx";
 import { useInFront } from "../components/motion.ts";
+import { SettingsDivider, SettingsGroup, settingsRowStyle } from "../components/SettingsRows.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { useRuntime } from "../runtime.ts";
@@ -189,38 +189,59 @@ function BotFigures({ report }: { report: UsageReport }) {
   const sourceNote = sources ? sourcesNote(sources, stillCounted(report)).trim() : "";
   return (
     <>
-      {TOKEN_PARTS.map(([key, label]) => (
+      <SettingsGroup>
+        {TOKEN_PARTS.map(([key, label]) => (
+          <View key={key}>
+            <Fact
+              id={key}
+              label={label}
+              value={
+                figure.missingTokens?.includes(key)
+                  ? "Unavailable"
+                  : `${full(figure.tokens[key])} tokens`
+              }
+            />
+            <SettingsDivider />
+          </View>
+        ))}
+        <Fact id="total" label="Total" value={tokensText(figure)} />
+      </SettingsGroup>
+      <SettingsGroup>
+        <Fact id="cost" label="Cost" value={costValue(figure.cost, figure.counting)} />
+        {(figure.cost.status !== "unavailable" || costNote !== null) && (
+          <View style={figureNotes}>
+            {figure.cost.status !== "unavailable" && (
+              <Note testID="usage-as-of">{figureAge(figure)}</Note>
+            )}
+            {costNote !== null && <Note>{costNote}</Note>}
+          </View>
+        )}
+      </SettingsGroup>
+      <SettingsGroup>
         <Fact
-          key={key}
-          id={key}
-          label={label}
-          value={
-            figure.missingTokens?.includes(key)
-              ? "Unavailable"
-              : `${full(figure.tokens[key])} tokens`
-          }
+          id="source-bots"
+          label={messages?.name ?? "Messages from other bots"}
+          value={messages ? barText(messages) : "Unavailable"}
         />
-      ))}
-      <Fact id="total" label="Total" value={tokensText(figure)} />
-      <Fact id="cost" label="Cost" value={costValue(figure.cost, figure.counting)} />
-      {figure.cost.status !== "unavailable" && (
-        <Note testID="usage-as-of">{figureAge(figure)}</Note>
-      )}
-      {costNote !== null && <Note>{costNote}</Note>}
-      <Note testID="usage-breakdown">{BREAKDOWN_UNAVAILABLE}</Note>
-      <Fact
-        id="source-bots"
-        label={messages?.name ?? "Messages from other bots"}
-        value={messages ? barText(messages) : "Unavailable"}
-      />
-      {messages && sourceNote && <Note>{sourceNote}</Note>}
+        <View style={figureNotes}>
+          <Note testID="usage-breakdown">{BREAKDOWN_UNAVAILABLE}</Note>
+          {messages && sourceNote && <Note>{sourceNote}</Note>}
+        </View>
+      </SettingsGroup>
     </>
   );
 }
 
+const figureNotes = {
+  paddingHorizontal: S["space-4"],
+  paddingBottom: S["space-3"],
+  gap: S["space-1"],
+};
+
 function Fact({ id, label, value }: { id: string; label: string; value: string }) {
   return (
     <NameValueRow
+      style={settingsRowStyle}
       label={label}
       labelProps={{ weight: "medium" }}
       value={value}
@@ -263,9 +284,6 @@ function BotList({
             <Txt weight="medium">{row.name}</Txt>
             <Note>{barText(row)}</Note>
             {row.width !== null && <Bar width={row.width} />}
-          </View>
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <ChevronIcon color={c["text-faint"]} />
           </View>
         </Pressable>
       ))}

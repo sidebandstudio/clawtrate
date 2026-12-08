@@ -85,9 +85,9 @@ import { useRuntime } from "../runtime.ts";
 import type { PhoneClient } from "../engine.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { useReduceMotion } from "./motion.ts";
+import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, Name, Txt } from "./ui.tsx";
 
 /** How long a finger holds a task before its sheet opens, as iOS's own long press. */
 export const HOLD_MS = 500;
@@ -185,7 +185,7 @@ export function useTaskActions({
     };
   }, []);
   // The list is no longer on the gateway it was opened on: an open sheet goes.
-  const onItsGateway = sameStamp(opened, gatewayStamp(state.connection));
+  const onItsGateway = stillOn(opened, state.connection);
   useEffect(() => {
     if (!onItsGateway) dismiss();
   }, [onItsGateway]);
@@ -808,7 +808,7 @@ function RenameSheet({
   onSave: (label: string) => string | null;
 }) {
   const { c, scheme } = useTheme();
-  const reduce = useReduceMotion(true);
+  const sheet = useSheetAnimation();
   const [value, setValue] = useState(title);
   const [error, setError] = useState<string | null>(null);
   // Sent once: a second press before the sheet has gone sends nothing more.
@@ -829,12 +829,7 @@ function RenameSheet({
     } else sent.current = true;
   };
   return (
-    <Modal
-      visible
-      animationType={reduce ? "none" : "slide"}
-      presentationStyle="pageSheet"
-      onRequestClose={onCancel}
-    >
+    <Modal visible animationType={sheet} presentationStyle="pageSheet" onRequestClose={onCancel}>
       <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
         <ClockRow
           testID="rename-header"
@@ -1072,13 +1067,13 @@ function ArchivedGroup({
                     backgroundColor: pressed ? c["bg-hover"] : "transparent",
                   })}
                 >
-                  <Txt
+                  <Name
                     size={S["text-base"]}
                     color="text-muted"
                     style={{ flexGrow: 1, flexShrink: 1 }}
                   >
                     {redact(task.title)}
-                  </Txt>
+                  </Name>
                   {time !== "" && (
                     <Txt
                       size={S["text-xs"]}

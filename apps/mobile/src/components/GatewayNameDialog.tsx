@@ -1,9 +1,9 @@
 import { cleanGatewayName, MAX_GATEWAY_NAME_CHARS } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState } from "react";
-import { Modal, ScrollView, TextInput } from "react-native";
+import { Modal, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { Button, Txt } from "./ui.tsx";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { Button, PageTitle, Txt } from "./ui.tsx";
 
 export function GatewayNameDialog({
   address,
@@ -17,6 +17,8 @@ export function GatewayNameDialog({
   close: () => void;
 }) {
   const { c, scheme } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const stack = stacked(fontScale);
   const [draft, setDraft] = useState(name);
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -54,9 +56,7 @@ export function GatewayNameDialog({
           onAccessibilityEscape={close}
         >
           <ClockRow style={{ gap: S["space-3"] }}>
-            <Txt accessibilityRole="header" size={22} weight="strong">
-              Rename gateway
-            </Txt>
+            <PageTitle>Rename gateway</PageTitle>
             <Txt
               selectable
               size={S["text-sm"]}
@@ -103,16 +103,24 @@ export function GatewayNameDialog({
               Couldn't save the gateway name. Try again.
             </Txt>
           )}
-          <Button
-            label="Save"
-            variant="primary"
-            large
-            disabled={saving}
-            busy={saving}
-            onPress={() => void submit()}
-            testID="gateway-name-save"
-          />
-          <Button label="Cancel" variant="quiet" large onPress={close} />
+          <View
+            style={{
+              flexDirection: stack ? "column" : "row",
+              justifyContent: "flex-end",
+              gap: S["space-2"],
+            }}
+          >
+            <Button label="Cancel" large={stack} onPress={close} testID="gateway-name-cancel" />
+            <Button
+              label="Save"
+              variant="primary"
+              large={stack}
+              disabled={saving}
+              busy={saving}
+              onPress={() => void submit()}
+              testID="gateway-name-save"
+            />
+          </View>
         </ScrollView>
       </ScreenFrame>
     </Modal>

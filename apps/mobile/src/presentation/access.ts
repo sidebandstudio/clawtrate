@@ -11,6 +11,7 @@ import {
   protectedGatewayUrl,
   QUESTIONS_SCOPE,
   scopeSatisfied,
+  UPGRADE_STOPPED,
   WRITE_SCOPE,
   type ConnectionState,
 } from "@clawtrate/core";
@@ -88,6 +89,7 @@ export const gatewayOwnsUnread = (connection: ConnectionState) =>
   connection.status === "connected" && connection.canWrite;
 
 export const ACCESS_WORDS = {
+  adminNeeded: "Admin access needed",
   request: "Request access",
   again: "Request again",
   tryAgain: "Try again",
@@ -191,7 +193,7 @@ function wordsFor(
             action: canWrite(connection) && encrypted ? "Request admin access" : null,
           };
         return {
-          lead: canWrite(connection) ? "Admin access needed." : "Read-only.",
+          lead: canWrite(connection) ? `${ACCESS_WORDS.adminNeeded}.` : "Read-only.",
           rest: encrypted
             ? " Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask."
             : ` Creating a bot changes the gateway's settings, which needs admin access. ${ADMIN_NEEDS_PROTECTED}`,
@@ -232,6 +234,13 @@ function wordsFor(
         action: ACCESS_WORDS.again,
       };
     case "failed":
+      // Asking again waits for a connection; the stop's own notice offers that.
+      if (connection.upgrade.stopped)
+        return {
+          lead: UPGRADE_STOPPED,
+          rest: connection.upgrade.error ? ` ${connection.upgrade.error}` : "",
+          action: null,
+        };
       if (need === "admin")
         return {
           lead: "Couldn't send the request.",

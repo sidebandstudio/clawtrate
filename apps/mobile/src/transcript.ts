@@ -51,7 +51,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { actionWords, isTerminal } from "@clawtrate/core";
+import { actionWords, echoesRunError, isTerminal } from "@clawtrate/core";
 import { redactCall } from "./presentation/action-details.ts";
 import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentation/endings.ts";
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
@@ -680,7 +680,7 @@ export function chatRows(
   // (`heldByEngine`). The row keeps its id as the run ends, so it stays where it was.
   for (const run of transcript.runs) {
     if (run !== active && !replyAwaited(run, transcript.items)) continue;
-    if (run.text.trim() === "") continue;
+    if (run.text.trim() === "" || echoesRunError(run.text, run)) continue;
     const streaming =
       run === active && !run.textComplete && link.connected && link.current !== false;
     if (

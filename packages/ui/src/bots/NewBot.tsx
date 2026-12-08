@@ -969,8 +969,11 @@ export function NewBot({
   };
   // A create the gateway refused while a bot of the same id is still being removed (#1648): Finish
   // removing asks it to end that removal, once, and then Create runs again for what was chosen.
+  // Only while the name is the one refused: another name is another bot, which Create makes.
   const pendingRemoval =
-    creation?.status === "failed" && creation.pendingRemoval ? creation.pendingRemoval : null;
+    creation?.status === "failed" && creation.pendingRemoval && creation.name === name
+      ? creation.pendingRemoval
+      : null;
   const [removal, setRemoval] = useState<
     | { for: string; at: "finishing" }
     | { for: string; at: "again" }
@@ -1011,7 +1014,8 @@ export function NewBot({
   };
   const partial = creation?.status === "partial" ? creation : null;
   // Beside the first bot only where it is made as it is: not on the plan, and not while a
-  // creation is to be finished, checked again or recovered.
+  // creation is to be finished, checked again or its removal waited on. A Create that failed
+  // outright made nothing, so the group stays as it was, and the next Create sends its ticks.
   const startersShown =
     first &&
     madeFirst === null &&
@@ -1020,12 +1024,7 @@ export function NewBot({
       here: canSubmitHere,
       ready,
       account: firstChoice !== null && onPlan === null && madeOnPlan === null && !nameIt,
-      recovering:
-        partial !== null ||
-        creation?.status === "failed" ||
-        firstRequestFailed ||
-        attempt !== null ||
-        pendingRemoval !== null,
+      recovering: partial !== null || attempt !== null || pendingRemoval !== null,
     });
   const finish = async (account?: string) => {
     // Bound as Create is: this opening, on the gateway it was opened on.
@@ -1498,7 +1497,7 @@ export function NewBot({
             <p>
               {creation.uncertain
                 ? "The gateway didn’t confirm whether it made your bot. Create bot checks before trying again."
-                : `The gateway couldn’t create your bot. ${creation.error ?? ""} Try again or connect another account.`}
+                : "The gateway couldn’t create your bot. Try again or connect another account."}
             </p>
           </Note>
         )}
@@ -1582,7 +1581,7 @@ export function NewBot({
                 ? "Checking…"
                 : busy || preparing
                   ? "Creating…"
-                  : problem === "unchecked" && !onPlan
+                  : problem === "unchecked" && !onPlan && !(startersShown && ticked.length > 0)
                     ? "Try again"
                     : createLabel(startersShown ? ticked.length : 0)}
             </button>
@@ -1606,7 +1605,10 @@ export function NewBot({
             <button
               type="button"
               className="button"
-              data-variant={firstChoice || onPlan || planFound ? "quiet" : "primary"}
+              // Filled where Create isn't offered beside it: the account chosen can't run a model.
+              data-variant={
+                (firstChoice && problem !== "unusable") || onPlan || planFound ? "quiet" : "primary"
+              }
               onClick={() => {
                 if (!partial) void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
                 openFirstConnect();
@@ -1927,7 +1929,7 @@ export function NewBot({
             )}
           </Note>
         )}
-        {creation?.status === "failed" && pendingRemoval === null && (
+        {creation?.status === "failed" && !creation.pendingRemoval && (
           <Note tone="danger" testId="create-failed">
             <p>
               <b>Could not create the bot.</b>{" "}

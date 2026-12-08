@@ -19,8 +19,10 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { clockTime } from "../format.ts";
+import { isNotAvailable, notAvailable } from "../NotAvailable.tsx";
 import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from "../icons.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
@@ -53,7 +55,7 @@ import {
 import { sentRowKey, type SentList, type SentRow } from "./sent-in-chat.ts";
 import { SentInChat } from "./SentInChat.tsx";
 import { useSentInChat } from "./useSentInChat.ts";
-import { useTaskFiles, useWorkspaceFolder } from "./useFiles.ts";
+import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
 
 export type Level =
   | { kind: "task" }
@@ -124,6 +126,19 @@ const NO_MARKS = new Map<string, FileMark>();
 /** The filter appears past this many files (section 3). */
 const FILTER_FROM = 12;
 
+/**
+ * Which form the task's list takes. A refusal as not available yet holds until a read succeeds:
+ * reading again (the tab shown, a reconnect, a file change) doesn't swap its line for a skeleton.
+ */
+export function taskListForm(
+  files: Pick<ListState, "list" | "loading" | "error" | "failure">,
+): "list" | "unavailable" | "loading" | "failed" {
+  if (files.list) return "list";
+  if (isNotAvailable(files.failure)) return "unavailable";
+  if (files.loading) return "loading";
+  return files.error ? "failed" : "list";
+}
+
 export function FilesTab({
   bridge,
   botId,
@@ -143,7 +158,10 @@ export function FilesTab({
   onPathChange,
   wide = false,
   onWide = () => {},
+  creature = null,
 }: {
+  /** The bot's creature, for the reading view's title pill. */
+  creature?: ReactNode;
   bridge: ClawtrateBridge;
   botId: string;
   bot: string;
@@ -165,7 +183,7 @@ export function FilesTab({
   onPathChange: (path: string | null) => void;
   /** The pane has the whole window (a handed-over file's view asks for it). */
   wide?: boolean | undefined;
-  onWide?: ((wide: boolean) => void) | undefined;
+  onWide?: ((wide: boolean, asked?: boolean) => void) | undefined;
 }) {
   // What this task had open, kept only for this gateway once it is known (F-634).
   const connection = bridge.getState().connection;
@@ -388,6 +406,8 @@ export function FilesTab({
       {level.kind === "task" && (
         <TaskLevel
           files={files}
+          // The engine doesn't answer the workspace's read yet; its row would only lead to that.
+          workspace={!connection.engine}
           marks={marks}
           bot={bot}
           online={online}
@@ -480,6 +500,8 @@ export function FilesTab({
           wide={wide}
           onWide={onWide}
           others={others}
+          creature={creature}
+          stepper={place ? { place, onStep: (to) => step(place, to) } : null}
           steps={
             place && (
               <ReaderSteps place={place} onStep={(to) => step(place, to)} focusRef={stepFocus} />
@@ -560,6 +582,7 @@ function Skeleton() {
 
 function TaskLevel({
   files,
+  workspace,
   marks,
   bot,
   online,
@@ -571,6 +594,8 @@ function TaskLevel({
   onWorkspace,
 }: {
   files: ReturnType<typeof useTaskFiles>;
+  /** Whether the bot's workspace row is offered. */
+  workspace: boolean;
   marks: Map<string, FileMark>;
   bot: string;
   online: boolean;
@@ -616,7 +641,7 @@ function TaskLevel({
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
       : null;
 
-  const workspaceRow = (
+  const workspaceRow = workspace && (
     <>
       <h3>Workspace</h3>
       <ul className="file-list files-workspace" onKeyDown={onRowKeys}>
@@ -641,7 +666,17 @@ function TaskLevel({
     </>
   );
 
-  if (!list && loading) {
+  const form = taskListForm(files);
+  if (form === "unavailable") {
+    return (
+      <>
+        {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
+        {notAvailable("The file list", files.failure)}
+        {workspaceRow}
+      </>
+    );
+  }
+  if (form === "loading") {
     return (
       <>
         <Freshness checkedAt={null} checking online={online} onRefresh={files.refresh} />
@@ -651,7 +686,7 @@ function TaskLevel({
       </>
     );
   }
-  if (!list && error) {
+  if (form === "failed") {
     return (
       <>
         {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
@@ -930,12 +965,15 @@ function FolderLevel({
         {partial &&
           ` · Sorted by ${sort === "name" ? "name" : "modified time"} among the ${folder.entries.length.toLocaleString("en-US")} loaded.`}
       </p>
-      <Freshness
-        checkedAt={folder.checkedAt}
-        checking={folder.loading}
-        online={online}
-        onRefresh={folder.refresh}
-      />
+      {/* Its Refresh only reads again what the engine doesn't answer yet. */}
+      {!(folder.checkedAt === null && isNotAvailable(folder.failure)) && (
+        <Freshness
+          checkedAt={folder.checkedAt}
+          checking={folder.loading}
+          online={online}
+          onRefresh={folder.refresh}
+        />
+      )}
       {folder.missing ? (
         <div className="files-note" data-testid="folder-gone">
           <p>This folder no longer exists.</p>
@@ -944,16 +982,23 @@ function FolderLevel({
           </button>
         </div>
       ) : folder.error && folder.checkedAt === null ? (
-        <div className="work-empty" data-testid="folder-failed">
-          <span className="empty-mark" data-tone="danger">
-            <WarnIcon />
-          </span>
-          <h3>Couldn't open this folder.</h3>
-          <p>{folder.error}</p>
-          <button type="button" className="button" data-variant="default" onClick={folder.refresh}>
-            Try again
-          </button>
-        </div>
+        (notAvailable("The workspace", folder.failure) ?? (
+          <div className="work-empty" data-testid="folder-failed">
+            <span className="empty-mark" data-tone="danger">
+              <WarnIcon />
+            </span>
+            <h3>Couldn't open this folder.</h3>
+            <p>{folder.error}</p>
+            <button
+              type="button"
+              className="button"
+              data-variant="default"
+              onClick={folder.refresh}
+            >
+              Try again
+            </button>
+          </div>
+        ))
       ) : folder.checkedAt === null ? (
         <Skeleton />
       ) : (

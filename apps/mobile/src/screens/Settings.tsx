@@ -45,38 +45,37 @@ import {
   View,
   type Text,
 } from "react-native";
-import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import MARK from "../../assets/logo-mark.png";
 import { T3CodeConnect } from "../components/T3CodeConnect.tsx";
 import { Access } from "../components/Access.tsx";
-import { BackIcon, CloseIcon } from "../components/icons.tsx";
+import { BackIcon, CheckIcon, CloseIcon, CopyIcon } from "../components/icons.tsx";
 import {
   SettingsDivider,
   SettingsGroup,
+  SettingsHeader,
   SettingsRow,
+  settingsColumn,
   settingsRowStyle,
 } from "../components/SettingsRows.tsx";
 import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
 import { GatewaysPage, useGatewayStatus } from "./Gateways.tsx";
 import { Cleartext, ForgetComputer, UseAnotherGateway } from "./Connect.tsx";
-import { Button, Choice, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, Choice, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
-import { useReduceMotion } from "../components/motion.ts";
+import { useReduceMotion, useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, stacked, type BubblePreference, useTheme } from "../theme/index.ts";
 
 const LICENSES_TITLE = "Licenses";
 const MESSAGES = "Your messages";
 
 const sheetBody = {
-  alignSelf: "center",
-  width: "100%",
-  maxWidth: 560,
-  paddingHorizontal: S["space-4"],
+  ...settingsColumn,
   paddingBottom: S["space-6"],
   gap: S["space-5"],
 } as const;
@@ -91,17 +90,9 @@ function SettingsHeading({
   ref?: Ref<ComponentRef<typeof Text>>;
 }) {
   return (
-    <Txt
-      testID={testID}
-      ref={ref ?? null}
-      size={22}
-      weight="strong"
-      accessibilityRole="header"
-      maxFontSizeMultiplier={3}
-      style={{ flex: 1 }}
-    >
+    <PageTitle testID={testID} ref={ref ?? null} style={{ flex: 1 }}>
       {title}
-    </Txt>
+    </PageTitle>
   );
 }
 
@@ -280,16 +271,32 @@ function GatewayDetails({
         {deviceId && (
           <>
             <SettingsDivider />
-            <Fact label="Device ID">
-              <Txt testID="gateway-device-id">{deviceId.slice(0, 8)}</Txt>
-              <Button
-                label="Copy device ID"
-                testID="gateway-device-copy"
-                variant="quiet"
-                onPress={() => void copyDeviceId(deviceId)}
-                style={{ alignSelf: "flex-start" }}
-              />
-            </Fact>
+            <NameValueRow
+              style={factPadding}
+              label="Device ID"
+              labelProps={factLabel}
+              value={deviceId.slice(0, 8)}
+              valueProps={{ testID: "gateway-device-id" }}
+              valueAccessory={
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Copy device ID"
+                  testID="gateway-device-copy"
+                  hitSlop={S["space-2"]}
+                  onPress={() => void copyDeviceId(deviceId)}
+                  style={({ pressed }) => ({
+                    width: 28,
+                    height: 28,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    borderRadius: S["radius-sm"],
+                    backgroundColor: pressed ? c["bg-selected"] : "transparent",
+                  })}
+                >
+                  <CopyIcon color={c["text-muted"]} />
+                </Pressable>
+              }
+            />
           </>
         )}
         <SettingsDivider />
@@ -324,22 +331,22 @@ function GatewayDetails({
         briefReadOnly
       />
       {engineSession ? (
-        <SettingsGroup>
-          <ForgetComputer computer={redact(settingsGatewayName(connection))} row disabled={busy} />
-        </SettingsGroup>
+        <ForgetComputer
+          computer={redact(settingsGatewayName(connection))}
+          destructive
+          disabled={busy}
+        />
       ) : (
         actions.forget && (
-          <SettingsGroup>
-            <UseAnotherGateway
-              gatewayUrl={connection.gatewayUrl}
-              label="Forget"
-              testID="gateway-forget"
-              onForgotten={onForget}
-              rowTone="danger"
-              confirm={stamp}
-              disabled={busy}
-            />
-          </SettingsGroup>
+          <UseAnotherGateway
+            gatewayUrl={connection.gatewayUrl}
+            label="Forget"
+            testID="gateway-forget"
+            onForgotten={onForget}
+            destructive
+            confirm={stamp}
+            disabled={busy}
+          />
         )
       )}
     </ScrollView>
@@ -393,7 +400,11 @@ export function Settings({
   const [progress] = useState(() => new Animated.Value(1));
   const [direction, setDirection] = useState(1);
   const reduceMotion = useReduceMotion(visible);
+  const sheet = useSheetAnimation();
   const vertical = useVerticalBar();
+  const inline = fullScreen || vertical;
+  const indexUsesBar = vertical && layout?.kind !== "split";
+  const railActions = vertical && (indexUsesBar || usage !== null);
   if (!visible && (usage || page)) {
     setPage(null);
     setUsage(null);
@@ -442,7 +453,7 @@ export function Settings({
     if (usage?.botId) setUsage({ ...usage, botId: null });
     else setUsage(null);
   };
-  const leftPageUsesBar = vertical && !split;
+  const leftPageUsesBar = indexUsesBar && !split;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   const actions = gatewayActions(connection);
   // On the engine, its computer is forgotten only where a session of this phone's own joined it.
@@ -455,14 +466,7 @@ export function Settings({
     titleId?: string,
     heading?: ReactNode,
   ) => (
-    <ClockRow
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        padding: S["space-4"],
-        gap: S["space-3"],
-      }}
-    >
+    <SettingsHeader>
       {!usesBar && back && (
         <RoundButton label={back.label} onPress={back.press} testID={back.id}>
           <BackIcon color={c.text} />
@@ -474,17 +478,17 @@ export function Settings({
           <CloseIcon color={c.text} />
         </RoundButton>
       )}
-    </ClockRow>
+    </SettingsHeader>
   );
   const leftPane = split ? { left: split.list.x, width: split.list.width } : undefined;
   const settingsPage = (
     <ScreenFrame
-      rail={vertical}
+      rail={indexUsesBar}
       pane={split ? "list" : undefined}
       top={fullScreen || !!split}
       style={{ flex: 1 }}
     >
-      {header(W.title, vertical, undefined, !split)}
+      {header(W.title, indexUsesBar, undefined, !split, "settings-title")}
       <ScrollView
         testID="settings"
         keyboardShouldPersistTaps="handled"
@@ -659,7 +663,7 @@ export function Settings({
       licenses: { title: LICENSES_TITLE, back: "licenses-back" },
     }[page];
   const gatewayPage = (heading?: ReactNode) => (
-    <ScreenFrame rail={vertical} top={fullScreen} style={{ flex: 1 }}>
+    <ScreenFrame rail={leftPageUsesBar} top={fullScreen} style={{ flex: 1 }}>
       {header(
         engineSession ? W.computer : W.gateway,
         leftPageUsesBar,
@@ -684,10 +688,10 @@ export function Settings({
   const content = (
     <View
       style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]}
-      accessibilityViewIsModal={vertical}
-      onAccessibilityEscape={vertical ? close : undefined}
+      accessibilityViewIsModal={inline}
+      onAccessibilityEscape={inline ? close : undefined}
     >
-      {vertical && (
+      {railActions && (
         <VerticalBar
           actions={[
             ...(backAction ? [backAction] : []),
@@ -755,7 +759,7 @@ export function Settings({
                 />,
               )
             ) : (
-              <ScreenFrame rail={vertical} top={fullScreen} style={{ flex: 1 }}>
+              <ScreenFrame rail={leftPageUsesBar} top={fullScreen} style={{ flex: 1 }}>
                 {header(
                   detail.title,
                   leftPageUsesBar,
@@ -776,6 +780,7 @@ export function Settings({
                             key={choice}
                             label={choice === "accent" ? "Accent" : "Neutral"}
                             selected={choice === appearance.bubbles}
+                            selectedAccessory={<CheckIcon color={c.text} />}
                             onPress={() => {
                               try {
                                 appearance.chooseBubbles(choice);
@@ -815,14 +820,16 @@ export function Settings({
                   <ScrollView testID="licenses" contentContainerStyle={sheetBody}>
                     {[...FONT_LICENSES, ...DESKTOP_LICENSES, ...THIRD_PARTY_LICENSES].map(
                       (license) => (
-                        <View key={license.name} style={{ gap: S["space-2"] }}>
-                          <Txt weight="medium" accessibilityRole="header">
-                            {license.name}
-                          </Txt>
-                          <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
-                            {license.text}
-                          </Txt>
-                        </View>
+                        <SettingsGroup key={license.name}>
+                          <View style={{ padding: S["space-4"], gap: S["space-2"] }}>
+                            <Txt weight="medium" accessibilityRole="header">
+                              {license.name}
+                            </Txt>
+                            <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
+                              {license.text}
+                            </Txt>
+                          </View>
+                        </SettingsGroup>
                       ),
                     )}
                   </ScrollView>
@@ -861,13 +868,14 @@ export function Settings({
       )}
     </View>
   );
-  if (vertical) return visible ? content : null;
+  // Keep the same Settings tree while the Duo moves its controls into or out of the rail.
+  if (inline) return visible ? content : null;
   return (
     <Modal
       visible={visible}
-      animationType={reduceMotion ? "none" : "slide"}
-      presentationStyle={fullScreen ? "fullScreen" : "pageSheet"}
-      allowSwipeDismissal={!fullScreen}
+      animationType={sheet}
+      presentationStyle="pageSheet"
+      allowSwipeDismissal
       onRequestClose={close}
     >
       {content}

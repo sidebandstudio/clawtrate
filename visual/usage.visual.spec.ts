@@ -40,7 +40,7 @@ const SCENES: Scene[] = [
     name: "usage-row",
     query: PANE,
     ready: (page) =>
-      expect(page.getByTestId("usage-row")).toContainText("This week: 1,640,000 tokens"),
+      expect(page.getByTestId("usage-row")).toContainText("1.64M of 2.5M tokens this week"),
   },
   { name: "usage-page", query: PAGE, ready: usagePage },
   { name: "usage-page-warned", query: `${PAGE}&budget=warn`, ready: usagePage },
@@ -92,6 +92,19 @@ const SCENES: Scene[] = [
       await expect(page.getByTestId("limit-note")).toBeVisible();
     },
   },
+  // Windows the gateway names "168h", "5h", "Week" and "Opus", said in the app's words.
+  {
+    name: "limit-words-note",
+    query: `scene=main&${OTTO_DISK}&access=write&plimit=words`,
+    ready: async (page) => {
+      await expect(page.getByTestId("limit-note").first()).toBeVisible();
+    },
+  },
+  {
+    name: "limit-words-usage",
+    query: `scene=main&${OTTO_DISK}&access=write&plimit=words`,
+    ready: settingsUsage,
+  },
 ];
 
 for (const size of SIZES) {
@@ -118,3 +131,28 @@ for (const size of SIZES) {
     });
   }
 }
+
+test.describe("usage cards", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "1440")!,
+      "dark",
+    ),
+  );
+  test("a bot's budget sits in a card, and no provider limits reported is a card row", async ({
+    page,
+  }) => {
+    await openFixture(page, PAGE, "dark");
+    await usagePage(page);
+    const usage = page.getByTestId("usage-page").first();
+    await expect(usage.locator(".c-budget-card")).toHaveCount(1);
+    await expect(usage.locator(".c-budget-card").getByTestId("budget")).toBeVisible();
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=write&usage=nolimits`, "dark");
+    await settingsUsage(page);
+    const none = page.getByTestId("limits-none");
+    await expect(page.locator(".facts.settings-card.c-limits").filter({ has: none })).toHaveCount(
+      1,
+    );
+    await expect(none.locator(".settings-card-title")).toHaveText("No limits reported");
+  });
+});

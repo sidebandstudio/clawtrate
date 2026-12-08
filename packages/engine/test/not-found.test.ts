@@ -6,7 +6,7 @@ import { ClaudeAdapter, CodexAdapter, type AgentAdapter } from "@clawtrate/agent
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createTurnRunner, Live, type BotSetup } from "../src/index.ts";
-import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { BEFORE_MESSAGE_FILES, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "agent", instructions: "Be brief." };
@@ -59,6 +59,7 @@ describe("migration 12", () => {
         VALUES ('turn-1', 'i1', '${taskId}', 'command', 'completed', 'ls', 'null', 1);
       INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at)
         VALUES ('turn-1', 'r1', '${taskId}', 'question', 'Go?', '[]', 'closed', 1);
+      ${BEFORE_MESSAGE_FILES}
       UPDATE meta SET value = '11' WHERE key = 'schema_version';
     `);
     const before = db.prepare("SELECT * FROM turns").all();

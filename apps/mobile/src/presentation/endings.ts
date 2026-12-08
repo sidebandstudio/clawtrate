@@ -18,6 +18,7 @@ import {
   noReplyWords,
   readingContextOf,
   runLineOf,
+  saidErrorRows,
   unansweredMessage,
   type Bot,
   type Run,
@@ -29,7 +30,6 @@ import {
   heldByEngine,
   historyEnding,
   resentCopies,
-  saidErrorRow,
   steersMayRun,
   stoppedWithLines,
   turnErrorOf,
@@ -65,10 +65,12 @@ export type TurnErrorRow = {
   tryAgain: "offered" | "busy" | null;
   /** The id of the request that started the run, where this device sent it (F-301). */
   requestId: string | null;
-  /** The gateway's own words for a message it couldn't run, behind "Details" in place of Raw. */
+  /** The gateway's own words, behind "Details" in place of Raw. */
   details: string | null;
-  /** Raw is offered: what the gateway sent of the failure was kept, or there is a request id. */
+  /** The card can show its Details or Raw disclosure. */
   raw: boolean;
+  /** The gateway event can also be read behind Details for an ordinary failed turn. */
+  rawEvent: boolean;
   /** Dismiss lets go of what the host holds to try a message the gateway couldn't run again. */
   releases: boolean;
 };
@@ -224,7 +226,7 @@ function turnError(
       : []),
   ];
   const requestId = run.requestId ?? null;
-  const details = said.cause?.words ?? null;
+  const { details } = said;
   return {
     kind: "turn-error",
     id: `turn-error:${run.id}`,
@@ -236,6 +238,7 @@ function turnError(
     requestId,
     details,
     raw: requestId !== null || run.error?.raw !== undefined || details !== null,
+    rawEvent: ending.kind === "failed" && run.error?.raw !== undefined,
     releases: said.notRun !== null && (retry?.kind === "retained" || retry?.kind === "again"),
   };
 }
@@ -334,8 +337,9 @@ export type EndPlaces = {
   /** Runs placed in history, keyed by the next turn's first message (null: history's end). */
   before: Map<string | null, Run[]>;
   /**
-   * History items a failed run's card says: the run's own error row as core marks it, wherever
-   * the card is drawn (`saidErrorRow`), and an anchored run's last row that only repeats its error.
+   * History items a failed run's card says: the rows core leaves out wherever the card is drawn
+   * (`saidErrorRows`), and an anchored run's last row that only repeats its error in the phone's
+   * turns.
    */
   echoes: Set<string>;
   /** History items that end a reply a stop or a failure cut off. */
@@ -365,7 +369,8 @@ function placeRuns(transcript: Transcript): EndPlaces {
   const places: EndPlaces = {
     foot: [],
     before: new Map(),
-    echoes: new Set(),
+    // Wherever the run's card is drawn, as the desktop's `buildLive` leaves it (#818).
+    echoes: new Set(saidErrorRows(transcript)),
     incomplete: new Set(),
     resent: resentCopies(transcript, transcript.sessionKey),
   };
@@ -379,9 +384,6 @@ function placeRuns(transcript: Transcript): EndPlaces {
   });
   const history = { ...transcript, items: turns };
   for (const run of transcript.runs) {
-    // Wherever the run's card is drawn, as the desktop's `buildLive` leaves it (#818).
-    const said = saidErrorRow(run);
-    if (said) places.echoes.add(said);
     if (places.resent.runs.has(run.id)) continue;
     const place = keptPlaces(
       run,
@@ -396,9 +398,12 @@ function placeRuns(transcript: Transcript): EndPlaces {
       ],
       () => {
         if (run.state === "queued" || run.state === "cancelled") return null;
-        if (run === active || heldByEngine(run, transcript) || run.anchorItemId === null)
+        const atFoot = run === active || heldByEngine(run, transcript) || run.anchorItemId === null;
+        if (atFoot && (run.anchorItemId === null || run.state !== "failed"))
           return { foot: true, next: null, cut: null };
         const ending = historyEnding(run, history);
+        if (atFoot)
+          return { foot: true, next: null, cut: ending.cut?.kind === "echo" ? ending.cut : null };
         return { foot: ending.foot.length > 0, next: ending.at, cut: ending.cut };
       },
     );
