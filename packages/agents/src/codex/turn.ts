@@ -8,6 +8,8 @@ export interface Turn {
   codexId: string | null;
   /** Codex has said `turn/started`; a stop sent before that can be ignored. */
   started: boolean;
+  /** The session said the turn started: once Codex answered `turn/start` or said `turn/started`. */
+  announced: boolean;
   stopWanted: boolean;
   /** Each streaming message's text so far, by Codex's item id. */
   readonly messages: Map<string, string>;
@@ -31,6 +33,7 @@ export function newTurn(id: string): Turn {
     id,
     codexId: null,
     started: false,
+    announced: false,
     stopWanted: false,
     messages: new Map(),
     lastError: null,

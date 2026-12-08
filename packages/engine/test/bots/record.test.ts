@@ -608,7 +608,8 @@ describe("bots in the record", () => {
       folder: join(root, "notes"),
       agent: "codex",
       permissions: "full-access",
-      instructions: "Your name is Notes.\n\nKeeps notes.\n\nThe engine's rules.",
+      instructions: "Keeps notes.\n",
+      rules: "The engine's rules.",
     });
     expect(await resolve("nobody")).toBeUndefined();
     expect(await resolve("later")).toBeUndefined();
