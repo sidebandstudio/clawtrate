@@ -123,6 +123,24 @@ A program that runs the engine in its own process calls `startEngine` (`start.ts
 
 It resolves with `{ port, engineId, close() }` once the socket listens.
 
+### With no app: `serve` and `pair`
+
+On a computer nobody sits at, two commands run the engine and let the first device in. They work on macOS and Linux; on Windows they say they are not available yet.
+
+```sh
+node packages/engine/src/bin.ts serve [--home <folder>] [--port <n>]
+node packages/engine/src/bin.ts pair [--home <folder>] [--host <name[:port]>]
+```
+
+- `serve` runs the engine in the foreground until `SIGTERM` or `SIGINT`, with the person's real agents and with agent set-up on (a paired device may install an agent; starting a sign-in stays the owner's). It prints the home, the port, and that `pair` lets a device in.
+- Its home is `--home`, else `~/.clawtrate-engine`, apart from the app's own engine. Besides the record and `bots/`, it keeps `serve.json` (`0600`: the port in use, and the host `pair` was last given) and, while it runs, `control.sock`.
+- Its port is `--port`, else the one kept in `serve.json`, else 4790. A port in use fails the start: a tunnel points at one port, so another is never picked.
+- No owner's secret is kept or asked for. `serve` makes one at random for the run, in memory only, and nothing uses it.
+- `control.sock` is how `pair` reaches a running engine. The home is `0700` and the socket `0600`, so being able to open it is the proof: the same user on the same computer, with no secret. Any program running as that user on that computer, a bot's agent included, can ask for a code the same way.
+- The socket takes one line of JSON and answers one, then closes: `{"request":"code","host":…}`, `{"request":"status"}` or `{"request":"sharing-off"}`, each as the owner. Anything else is refused. A request is at most 1024 bytes and must come within 5 seconds; at most 4 connections are open at once. A socket file left by an engine that died is removed once the home's lock is held; a link or a file at that path is refused. An engine started with `--secret-fd` opens no socket.
+- `pair` prints a code, when it expires, the address, and a link a phone opens (`clawtrate://pair?host=<host>&code=<code>`). The address is `--host` (kept for next time), else the kept one, else the HTTPS address the person's tunnel already serves the engine's port at, read from the tunnel's status and never changed. With none, no code is made and `pair` says what to pass.
+- `status` prints the port, the engine's id and whether sharing is on; `sharing off` turns every device out.
+
 ## The record
 
 Everything that changes the record is a command: `{ id, kind, payload, at }`. The caller gives the id and the time.
