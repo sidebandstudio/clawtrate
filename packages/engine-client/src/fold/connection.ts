@@ -48,6 +48,8 @@ export function welcomed(
     paired: true,
     engine: true,
     computer: computerOf(frame),
+    // The screens say the address when the engine gives no name.
+    gatewayName: frame.computer?.host.trim() || null,
   };
 }
 
