@@ -32,18 +32,22 @@ const TOKEN_BYTES = 32;
 
 const digest = (text: string): Buffer => createHash("sha256").update(text).digest();
 
-/** A name and an optional port the engine may be reached by, lowercase; undefined for anything else. */
+/**
+ * A name and an optional port the engine may be reached by, as a client sends it in `Host`: lower
+ * case, and without `:443`, which a secure socket leaves out. Undefined for anything else.
+ */
 export function hostName(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 300) return undefined;
   const match = /^(\[[^\]]+\]|[^:[\]]+)(?::([1-9]\d{0,4}))?$/.exec(value);
   if (match === null) return undefined;
   const [, name = "", port] = match;
   if (port !== undefined && Number(port) > 65_535) return undefined;
-  if (name.startsWith("[")) return isIP(name.slice(1, -1)) === 6 ? value.toLowerCase() : undefined;
-  if (/^[\d.]+$/.test(name)) return isIP(name) === 4 ? value.toLowerCase() : undefined;
+  const sent = (port === "443" ? name : value).toLowerCase();
+  if (name.startsWith("[")) return isIP(name.slice(1, -1)) === 6 ? sent : undefined;
+  if (/^[\d.]+$/.test(name)) return isIP(name) === 4 ? sent : undefined;
   const label = "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?";
   const named = new RegExp(`^(?=.{1,253}$)${label}(\\.${label})*$`, "i").test(name);
-  return named ? value.toLowerCase() : undefined;
+  return named ? sent : undefined;
 }
 
 interface Code {
