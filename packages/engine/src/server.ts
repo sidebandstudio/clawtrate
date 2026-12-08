@@ -358,7 +358,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // The credential first, so a caller without it cannot learn what answers here. A wrong code
     // is refused as a wrong credential is.
     if ("pair" in frame) {
-      const code = devices.findCode(frame.pair.code);
+      const via = { host: connection.host, deviceHost: connection.deviceHost };
+      const code = devices.findCode(frame.pair.code, via);
       if (code === undefined) return refuse(connection, "credential");
       if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
       const { id, token, scopes } = devices.redeem(code, frame.pair.name);
@@ -368,7 +369,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const owned = connection.deviceHost
       ? undefined
       : credentialScopes(frame.credential, ownerSecret);
-    const session = owned === undefined ? devices.authenticate(frame.credential) : undefined;
+    const via = { host: connection.host, deviceHost: connection.deviceHost };
+    const session = owned === undefined ? devices.authenticate(frame.credential, via) : undefined;
     const given = owned ?? session?.scopes;
     if (given === undefined) return refuse(connection, "credential");
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");

@@ -307,6 +307,28 @@ describe("a code's host", () => {
     await expect(connect(port, { host: HOST })).rejects.toThrow("403");
   });
 
+  it("binds its code and its session: each is refused, as a wrong credential is, through any other host", async () => {
+    const { port, me } = await setUp();
+    const loopback = `127.0.0.1:${port}`;
+    const other = "other.example:8443";
+    await makeCode(me, { host: other });
+    const made = await makeCode(me, { host: HOST });
+    // Through another host the code is refused and not used up.
+    expect((await pair(port, made.code)).frame).toEqual(REFUSED);
+    expect((await pair(port, made.code, { host: other })).frame).toEqual(REFUSED);
+    const far = await paired(port, made.code, { host: HOST });
+    for (const via of [loopback, other]) {
+      expect((await hello(port, far.token, via)).frame).toEqual(REFUSED);
+    }
+    expect((await hello(port, far.token, HOST)).frame).toMatchObject({ t: "welcome" });
+    // A code and a session with no host are for the owner's own hosts only.
+    const near = await makeCode(me);
+    expect((await pair(port, near.code, { host: HOST })).frame).toEqual(REFUSED);
+    const local = await paired(port, near.code);
+    expect((await hello(port, local.token, HOST)).frame).toEqual(REFUSED);
+    expect((await hello(port, local.token, loopback)).frame).toMatchObject({ t: "welcome" });
+  });
+
   it("is a host name or an address, with an optional port, and nothing else", async () => {
     const { me } = await setUp();
     for (const host of ["studio", "127.0.0.1:4100", "[fd7a:115c::1]:443", "a-b.c.example"]) {

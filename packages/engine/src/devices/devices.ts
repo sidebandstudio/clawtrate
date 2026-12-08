@@ -75,15 +75,24 @@ export interface DevicesOptions {
   sharingChanged(): void;
 }
 
+/** The host a socket came in by, and whether only a device session may use it. */
+export interface Via {
+  host: string;
+  deviceHost: boolean;
+}
+
 export interface Devices {
   /** A new code, good once, for `PAIR_CODE_TTL_MS`. Sharing is on from now. */
   makeCode(host: string | null): { code: string; expiresAt: number };
-  /** The live code `given` is, or undefined. */
-  findCode(given: string): Code | undefined;
+  /** The live code `given` is, when it may be redeemed through `via`, or undefined. */
+  findCode(given: string, via: Via): Code | undefined;
   /** Uses `code` up and opens a session for the device that gave it. */
   redeem(code: Code, name: string): { id: string; token: string; scopes: Scope[] };
-  /** The session `token` belongs to, while sharing is on and it has not expired; a use of it. */
-  authenticate(token: string): { id: string; scopes: Scope[] } | undefined;
+  /**
+   * The session `token` belongs to, while sharing is on, it has not expired and `via` is its
+   * host; a use of it.
+   */
+  authenticate(token: string, via: Via): { id: string; scopes: Scope[] } | undefined;
   /**
    * A frame from the session's socket: whether it may be served. One past its time is ended
    * here, before its last use moves.
@@ -179,6 +188,13 @@ export function createDevices(options: DevicesOptions): Devices {
   };
   schedule();
 
+  /**
+   * A code or a session is for the host it names, or with none for the owner's own hosts: a
+   * device paired through one host is never let in through another.
+   */
+  const fits = (host: string | null, via: Via): boolean =>
+    host === null ? !via.deviceHost : host === via.host;
+
   /** A use of a live session: its last use moves, and is written once in a while. */
   const touch = (session: Session): void => {
     session.lastUse = now();
@@ -197,12 +213,12 @@ export function createDevices(options: DevicesOptions): Devices {
       tell();
       return { code, expiresAt };
     },
-    findCode(given) {
+    findCode(given, via) {
       const hash = digest(given.toUpperCase());
       // Every live code is compared, in constant time, whichever matches.
       let found: Code | undefined;
       for (const code of liveCodes()) if (timingSafeEqual(code.hash, hash)) found = code;
-      return found;
+      return found !== undefined && fits(found.host, via) ? found : undefined;
     },
     redeem(code, name) {
       codes = codes.filter((each) => each !== code);
@@ -224,13 +240,13 @@ export function createDevices(options: DevicesOptions): Devices {
       tell();
       return { id: session.id, token, scopes: [...session.scopes] };
     },
-    authenticate(token) {
+    authenticate(token, via) {
       if (!sharing) return undefined;
       const hash = digest(token);
       // As for codes: every session is compared and none ends the loop early.
       let found: Session | undefined;
       for (const session of live()) if (timingSafeEqual(session.hash, hash)) found = session;
-      if (found === undefined) return undefined;
+      if (found === undefined || !fits(found.host, via)) return undefined;
       touch(found);
       return { id: found.id, scopes: [...found.scopes] };
     },
