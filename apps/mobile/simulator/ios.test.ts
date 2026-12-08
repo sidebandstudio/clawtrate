@@ -11093,8 +11093,17 @@ describe("the iOS app", () => {
       const host = new URL(engine.url).host;
       const computer = new URL(engine.url).hostname;
       const paste = [
-        { longPressOn: { id: "setup-code-field" } },
-        waitFor("Paste"),
+        // At the largest text size the edit menu can miss a long press on a field not yet focused.
+        {
+          retry: {
+            maxRetries: 2,
+            commands: [
+              tap({ id: "setup-code-field" }),
+              { longPressOn: { id: "setup-code-field" } },
+              waitFor("Paste", 5_000),
+            ],
+          },
+        },
         tap("Paste"),
         waitFor({ id: "review-setup-code", enabled: true }),
         tap({ id: "review-setup-code" }),
