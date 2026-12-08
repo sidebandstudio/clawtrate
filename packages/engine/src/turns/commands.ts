@@ -45,7 +45,7 @@ export function sendToTask(
   taskId: string,
   body: string,
   newId: () => string,
-  from: { checkInId?: string } = {},
+  from: { checkInId?: string; fromBot?: string } = {},
 ): Decided {
   const messageId = newId();
   const ordinal = nextOrdinal(state, taskId);

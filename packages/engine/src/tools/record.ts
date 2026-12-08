@@ -4,7 +4,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { CHECKIN_DECIDERS, clockTime, lineZone } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import type { CheckIn } from "../checkins/state.ts";
-import { titleFrom } from "../tasks/commands.ts";
+import { guardMark } from "../situation.ts";
+import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { sendToTask } from "../turns/commands.ts";
 import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
 
@@ -15,6 +16,16 @@ import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from ".
 export const MAX_TASK_CHAIN = 3;
 /** The files handed over in one task add up to at most this many bytes. */
 export const MAX_TASK_FILE_BYTES = 256 * 1024 * 1024;
+
+/** The line saying a bot scheduled a check-in shows its text cut to this many characters. */
+export const LINE_TEXT_CHARS = 60;
+
+/** `text` as one line of data: spaces for line breaks, no control or format character. */
+const oneLine = (text: string): string =>
+  text
+    .replace(/\s+/gu, " ")
+    .replace(/[\p{Cc}\p{Cf}]/gu, "")
+    .trim();
 
 /** A bot holds at most this many check-ins it scheduled itself. */
 export const MAX_BOT_CHECKINS = 10;
@@ -96,9 +107,30 @@ export function fromBotText(name: string | undefined, body: string): string {
       ? "A message from a bot that has since been removed, not from the person:"
       : `A message from the bot ${name}, not from the person:`;
   // The ending mark, in any case or spacing, loses its brackets: nothing inside can end the block.
-  const inside = body.replace(/<\s*\/\s*bot-message\s*>/gi, "(/bot-message)");
-  return `${label}\n${OPEN_MARK}\n${inside}\n${CLOSE_MARK}`;
+  return `${label}\n${marked(body)}`;
 }
+
+/** `body` in the marked block; the ending mark, in any case or spacing, loses its brackets inside. */
+const marked = (body: string): string =>
+  `${OPEN_MARK}\n${body.replace(/<\s*\/\s*bot-message\s*>/gi, "(/bot-message)")}\n${CLOSE_MARK}`;
+
+/**
+ * A run of a check-in the bot scheduled for itself, as its agent is given it: its own words from
+ * before, in the marked block, never the person's. `name` is the check-in's, or undefined once it
+ * has been removed.
+ */
+export function checkInText(name: string | undefined, body: string): string {
+  const label =
+    name === undefined
+      ? "A check-in you scheduled for yourself, since removed; not a message from the person:"
+      : `Your check-in "${guardMark(name)}", which you scheduled for yourself; not a message from the person:`;
+  return `${label}\n${marked(body)}`;
+}
+
+/** How a task started at a depth past the chain's limit is refused, by every tool. */
+const CHAIN_FULL =
+  `This task was started by a chain of ${MAX_TASK_CHAIN} tasks, each started from the ` +
+  "one before by a tool, the most there may be: it cannot start another.";
 
 export const TOOL_DECIDERS: Record<string, Decider> = {
   /**
@@ -120,13 +152,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     }
     const fromBot = botId === by.botId ? undefined : by.botId;
     const depth = (parent.startedBy?.depth ?? 0) + 1;
-    if (depth > MAX_TASK_CHAIN) {
-      return {
-        refused:
-          `This task was started by a chain of ${MAX_TASK_CHAIN} tasks, each started from the ` +
-          "one before by a tool, the most there may be: it cannot start another.",
-      };
-    }
+    if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
     const taskId = newId();
     const named = words(title);
     const sent = sendToTask(state, taskId, body, newId);
@@ -161,6 +187,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (task === undefined || bot === undefined || task.botId !== bot.id) {
       return { refused: "That task is not yours." };
     }
+    // The tasks its runs make are started by this one, and held to the same chain.
+    const depth = (task.startedBy?.depth ?? 0) + 1;
+    if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
     if (state.botMadeCheckIns(bot.id) >= MAX_BOT_CHECKINS) {
       return {
         refused:
@@ -191,19 +220,20 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const payload = { botId: bot.id, name, text: body, schedule, target, madeBy: "bot" };
     const created = create(state, { ...command, payload }, newId);
     if ("refused" in created) return created;
-    const checkIn = created.events[0]?.payload.checkIn as CheckIn;
-    const events = [...created.events];
-    // Its runs go to this task.
-    if (checkIn.target === "one-task") {
-      events.push({
-        kind: "checkin.changed",
-        payload: { checkInId: checkIn.id, fields: { taskId: task.id } },
-      });
-    }
+    const made = created.events[0]?.payload.checkIn as CheckIn;
+    const checkIn = {
+      ...made,
+      // Its runs go to this task, or to new ones started from it.
+      taskId: made.target === "one-task" ? task.id : null,
+      startedByTask: task.id,
+      chainDepth: depth,
+    };
+    const events: NewEvent[] = [{ kind: "checkin.created", payload: { checkIn } }];
     const first = clockTime(Number(checkIn.nextRunAt), lineZone(schedule));
     const line =
       `${bot.name} scheduled the check-in "${name}", ${howOften(schedule)}` +
-      `${checkIn.target === "new-task" ? ", each run in a new task" : ""}. Its first run is ${first}.`;
+      `${checkIn.target === "new-task" ? ", each run in a new task" : ""}: ` +
+      `"${cutAtWord(oneLine(body), LINE_TEXT_CHARS)}" Its first run is ${first}.`;
     const ordinal = (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1;
     events.push({
       kind: "message.sent",

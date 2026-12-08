@@ -30,6 +30,10 @@ export interface CheckIn {
   /** For an import: the id it had where it came from. */
   sourceId: string | null;
   createdAt: number;
+  /** For one a bot made: the task it was scheduled in, which the tasks its runs make start from. */
+  startedByTask: string | null;
+  /** How deep in a chain of started tasks the tasks its runs make are. */
+  chainDepth: number;
 }
 
 export interface CheckInRun {
@@ -71,6 +75,8 @@ export const toCheckIn = (row: Row): CheckIn => ({
   madeBy: String(row.made_by) as MadeBy,
   sourceId: orNull(row.source_id, String),
   createdAt: Number(row.created_at),
+  startedByTask: orNull(row.started_by_task, String),
+  chainDepth: Number(row.chain_depth ?? 0),
 });
 
 export const toRun = (row: Row): CheckInRun => ({
@@ -231,8 +237,9 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     const made = event.payload.checkIn as Omit<CheckIn, "createdAt">;
     db.prepare(
       `INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
-         paused_reason, next_run_at, made_by, source_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         paused_reason, next_run_at, made_by, source_id, created_at, task_id, started_by_task,
+         chain_depth)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       made.id,
       made.botId,
@@ -246,6 +253,9 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       made.madeBy,
       made.sourceId,
       event.occurredAt,
+      made.taskId ?? null,
+      made.startedByTask ?? null,
+      made.chainDepth ?? 0,
     );
   },
   "checkin.changed"(db, event) {

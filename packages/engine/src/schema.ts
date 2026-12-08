@@ -251,6 +251,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     version: 12,
     // A run of a check-in a bot made can be skipped as too soon: both tables are made again with
     // that status allowed, the runs' table first, so no row ever names a check-in that is gone.
+    // A check-in a bot made keeps the task it was scheduled in, and how deep the tasks it makes are.
     sql: `
       CREATE TABLE check_ins_v12 (
         id TEXT PRIMARY KEY,
@@ -269,9 +270,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         last_error TEXT,
         made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),
         source_id TEXT UNIQUE,
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        started_by_task TEXT,
+        chain_depth INTEGER NOT NULL DEFAULT 0
       );
-      INSERT INTO check_ins_v12 SELECT * FROM check_ins;
+      INSERT INTO check_ins_v12 (id, bot_id, name, text, schedule_json, target, task_id, enabled, paused_reason, next_run_at, last_run_at, last_status, last_error, made_by, source_id, created_at)
+        SELECT id, bot_id, name, text, schedule_json, target, task_id, enabled, paused_reason, next_run_at, last_run_at, last_status, last_error, made_by, source_id, created_at FROM check_ins;
       CREATE TABLE check_in_runs_v12 (
         id TEXT PRIMARY KEY,
         check_in_id TEXT NOT NULL REFERENCES check_ins_v12 (id),

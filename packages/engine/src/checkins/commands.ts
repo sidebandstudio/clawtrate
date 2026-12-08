@@ -91,6 +91,15 @@ function run(
     const made = newId();
     const payload = { botId: checkIn.botId, title: checkIn.name };
     events.push({ kind: "task.created", taskId: made, payload });
+    // A run of a check-in a bot made is that bot's start, one deeper than where it was scheduled.
+    if (checkIn.madeBy === "bot" && checkIn.startedByTask !== null) {
+      const origin = {
+        botId: checkIn.botId,
+        taskId: checkIn.startedByTask,
+        depth: checkIn.chainDepth,
+      };
+      events.push({ kind: "task.origin", taskId: made, payload: origin });
+    }
     return (taskId = made);
   };
   let status: RunStatus = "sent";
@@ -119,7 +128,9 @@ function run(
     status = "failed";
     reason = NOT_READY;
   } else {
-    const sent = sendToTask(state, task(), checkIn.text, newId, { checkInId: checkIn.id });
+    // A bot's own check-in is its words, never the person's.
+    const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
+    const sent = sendToTask(state, task(), checkIn.text, newId, { checkInId: checkIn.id, ...from });
     events.push(...sent.events);
     effects = sent.effects;
     turnId = String(sent.events[0]?.payload.startsTurn);
