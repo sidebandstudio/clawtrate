@@ -37,7 +37,8 @@ import { requestBotSettings } from "./settings-request.ts";
 import { Connect } from "./Connect.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
-import { AdminBar, GrantedBar, Note, useAnnouncer, useGranted } from "./parts.tsx";
+import { AdminBar, GrantedBar, Note, useAnnouncer, useGranted, Wait } from "./parts.tsx";
+import { systemName } from "../help-prompt.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import {
   FINISH_AND_CREATE,
@@ -77,6 +78,7 @@ import {
   effortFor,
   engineCreateLine,
   engineState,
+  engineWaitLine,
   firstNewBotAccount,
   gatewayLine,
   sharedAccounts,
@@ -263,6 +265,11 @@ export function NewBot({
   const admin = connection.canAdmin;
   // On the engine: no gateway to choose or connect through, and the computer its bots run on.
   const engine = connection.engine ? { computer: connection.computer ?? "this computer" } : null;
+  // On the engine, why a bot can't be made here yet, on the waiting line: never an empty body.
+  const engineWait = (why: Parameters<typeof engineWaitLine>[0]) => (
+    <Wait>{engineWaitLine(why, connection.computer, systemName(globalThis.navigator))}</Wait>
+  );
+  const cantMake = connection.status === "connected" && !admin ? "no-manage" : "reconnecting";
   const [now] = useState(() => Date.now());
   const keepFirstDraft = (
     name: string,
@@ -1334,20 +1341,30 @@ export function NewBot({
             </p>
           </Note>
         ) : !canSubmitHere || !admin ? (
-          <p role="status">
-            {waitingForGateway && waitExpired
-              ? "Your gateway hasn’t reconnected. Try again to finish setup."
-              : connection.status !== "connected" && connection.target === target
-                ? "Waiting for your gateway to reconnect. Setup will continue when it returns."
-                : "Reconnect to this gateway with full control to finish setting up."}
-          </p>
+          engine ? (
+            engineWait(cantMake)
+          ) : (
+            <p role="status">
+              {waitingForGateway && waitExpired
+                ? "Your gateway hasn’t reconnected. Try again to finish setup."
+                : connection.status !== "connected" && connection.target === target
+                  ? "Waiting for your gateway to reconnect. Setup will continue when it returns."
+                  : "Reconnect to this gateway with full control to finish setting up."}
+            </p>
+          )
         ) : failed ? (
-          <Note tone="warn">
-            <p>Couldn’t load this gateway’s accounts and models.</p>
-            {retry}
-          </Note>
+          !engine && (
+            <Note tone="warn">
+              <p>Couldn’t load this gateway’s accounts and models.</p>
+              {retry}
+            </Note>
+          )
         ) : !ready ? (
-          <p role="status">Checking which models your gateway can use…</p>
+          engine ? (
+            engineWait("looking")
+          ) : (
+            <p role="status">Checking which models your gateway can use…</p>
+          )
         ) : engine ? (
           // Every account, one that can't answer saying why: the person chooses among the others.
           <>
@@ -1792,7 +1809,7 @@ export function NewBot({
             <div className="skeleton" style={{ height: 58, width: "100%" }} />
           </div>
         )}
-        {failed && (
+        {failed && !engine && (
           <Note tone="danger">
             <p>
               <b>Couldn't load the gateway's accounts.</b>
@@ -1894,11 +1911,15 @@ export function NewBot({
     foot = granted ? (
       <GrantedBar />
     ) : !admin ? (
-      <AdminBar
-        connection={connection}
-        info={info}
-        need="Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask."
-      />
+      engine ? (
+        engineWait(cantMake)
+      ) : (
+        <AdminBar
+          connection={connection}
+          info={info}
+          need="Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask."
+        />
+      )
     ) : (
       <>
         {creation?.status === "failed" && pendingRemoval !== null && (
@@ -1998,7 +2019,8 @@ export function NewBot({
             {engineLine}
           </p>
         )}
-        {!canSubmitHere && (
+        {!canSubmitHere && engine && engineWait("reconnecting")}
+        {!canSubmitHere && !engine && (
           <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
             {connection.gatewayUrl !== gateway ||
             (connection.status === "connected" && connection.gatewayId !== null)

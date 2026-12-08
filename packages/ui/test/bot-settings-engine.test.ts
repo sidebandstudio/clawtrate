@@ -1,0 +1,211 @@
+// A bot's Settings tab on the engine: where the bot runs and its usage, both the gateway's, are
+// gone; with no account binding nothing waits for one, and once the engine's client fills one the
+// Account, model and "What it's for" rows show. On a gateway the tab still waits for the bot's
+// binding, with both rows.
+import {
+  initialAccountsState,
+  initialState,
+  type AccountsState,
+  type Bot,
+  type BotBinding,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type ConnectionState,
+  type GatewayAccount,
+  type HostInfo,
+} from "@clawtrate/core";
+import type * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
+
+// Drawn once on the server: a store's snapshot is its current one.
+vi.mock("react", async (importOriginal) => {
+  const react = await importOriginal<typeof React>();
+  return {
+    ...react,
+    useSyncExternalStore: <T>(
+      subscribe: (listener: () => void) => () => void,
+      get: () => T,
+      server?: () => T,
+    ) => react.useSyncExternalStore(subscribe, get, server ?? get),
+  };
+});
+
+const BOT: Bot = {
+  id: "ada",
+  name: "Ada",
+  emoji: null,
+  avatarUrl: null,
+  theme: null,
+  model: null,
+  isDefault: false,
+};
+
+/** The engine's shell as its client folds it (#2089): Ada on Codex's default subscription. */
+const SHELL = {
+  sequence: 1,
+  tasks: [],
+  bots: [
+    {
+      id: "ada",
+      name: "Ada",
+      picture: null,
+      agent: "codex",
+      model: null,
+      effort: null,
+      subscription: "codex",
+      createdAt: 1,
+      status: "ready",
+      failure: null,
+      nameBy: null,
+    },
+  ],
+  subscriptions: [
+    { id: "codex", agent: "codex", name: "Codex", isDefault: true, limits: null, out: null },
+  ],
+  agents: [{ agent: "codex", state: "ready" }],
+} as unknown as Parameters<typeof foldAccounts>[1];
+
+/** A gateway's binding for the same bot, on a gateway's account. */
+const GATEWAY_BINDING = {
+  botId: "ada",
+  primary: "codex/default@codex:codex",
+  provider: "codex",
+  model: "default",
+  account: "codex:codex",
+  mode: "account",
+  fallbacks: null,
+  suffixLost: false,
+  accountMissing: false,
+  effort: null,
+  order: null,
+  evidence: { status: "none", error: null, checkedAt: null, lastMatchAt: null, lostAt: null },
+  fallbacksUnwritten: false,
+} as unknown as BotBinding;
+
+const GATEWAY_CODEX: GatewayAccount = {
+  id: "codex:codex",
+  provider: "codex",
+  label: "Default",
+  type: null,
+  status: "ok",
+  expiresAt: null,
+  kind: "subscription",
+  made: null,
+  keptBy: null,
+  logoutSupported: false,
+};
+
+const info = { kind: "desktop", version: "1.0.0", readOnly: false } as HostInfo;
+
+const connectionOf = (engine: boolean): ConnectionState => ({
+  ...initialState.connection,
+  status: "connected",
+  gatewayUrl: "ws://127.0.0.1:1/ws",
+  gatewayId: "gw",
+  target: 1,
+  connectedAt: 9,
+  canWrite: true,
+  canAdmin: true,
+  ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
+});
+
+function draw(
+  engine: boolean,
+  accountsStatus: "ready" | "error" = "ready",
+  more: Partial<AccountsState> = {},
+): string {
+  const connection = connectionOf(engine);
+  const accounts = { ...initialAccountsState, status: accountsStatus, ...more };
+  const state: ClawtrateState = { ...initialState, connection, accounts, bots: [BOT] };
+  const bridge = {
+    info,
+    getState: () => state,
+    subscribe: () => () => {},
+    send: () => new Promise(() => {}),
+    invoke: () => new Promise(() => {}),
+  } as unknown as ClawtrateBridge;
+  return renderToStaticMarkup(
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(BotSettingsWithUsage, {
+        bot: BOT,
+        accounts,
+        bots: [BOT],
+        tasks: [],
+        transcripts: {},
+        connection,
+        info,
+        visible: true,
+        announce: () => {},
+        task: null,
+      }),
+    }),
+  ).replaceAll("&#x27;", "'");
+}
+
+beforeAll(() => {
+  vi.stubGlobal("document", { activeElement: null });
+  // The model menu measures the window it opens in.
+  vi.stubGlobal("innerHeight", 900);
+});
+
+describe("a bot's Settings on the engine", () => {
+  it("waits for no binding, and has no Runs on or Usage row", () => {
+    const gateway = draw(false);
+    expect(gateway).toContain('data-testid="settings-loading"');
+    expect(gateway).toContain('data-testid="usage-row"');
+    expect(gateway).toContain('data-bs="runs-on"');
+    expect(draw(false, "error")).toContain("The gateway did not answer.");
+
+    for (const html of [draw(true), draw(true, "error")]) {
+      expect(html).not.toContain('data-testid="settings-loading"');
+      expect(html).not.toContain("Couldn't load Ada's settings");
+      expect(html).not.toContain('data-testid="usage-row"');
+      expect(html).not.toContain('data-bs="runs-on"');
+      expect(html).not.toContain("gateway");
+      // What stays: the bot's instructions and its memory.
+      expect(html).toContain('data-bs="instructions"');
+      expect(html).toContain('data-bs="memory"');
+      // Nothing of the bot's account or model while there is no binding to draw them from.
+      expect(html).not.toContain('data-bs="account"');
+    }
+  });
+
+  it("shows the Account, model and What it's for rows once the engine fills the bot's binding", () => {
+    // The binding as the engine's client folds it from its shell.
+    const folded = foldAccounts(
+      { ...initialState, connection: connectionOf(true) },
+      SHELL,
+      { gatewayId: "gw", target: 1, connectedAt: 9 },
+      9,
+    ).accounts;
+    expect(folded.bindings).toHaveLength(1);
+    const html = draw(true, "ready", folded);
+    expect(html).toContain('data-bs="account"');
+    expect(html).toContain('aria-label="Account: Your ChatGPT plan. Open."');
+    expect(html).not.toContain("codex:codex");
+    expect(html).not.toContain('data-testid="account-word"');
+    expect(html).toContain('data-testid="bot-job"');
+    expect(html).toContain("Codex's default");
+    expect(html).not.toContain("as the gateway lists them");
+    // The account in its own words, its line under the row's name; no fast mode, which the
+    // engine doesn't answer yet.
+    expect(html).toContain("<small>Through Codex on this Mac.</small>");
+    expect(html).not.toContain("Fast mode");
+    expect(html).not.toContain('data-testid="usage-row"');
+    expect(html).not.toContain('data-bs="runs-on"');
+    // On a gateway, the same binding keeps its line about the gateway's list.
+    const gateway = draw(false, "ready", {
+      bindings: [GATEWAY_BINDING],
+      accounts: [GATEWAY_CODEX],
+      models: folded.models,
+    });
+    expect(gateway).toContain("as the gateway lists them");
+    expect(gateway).toContain("Fast mode");
+  });
+});

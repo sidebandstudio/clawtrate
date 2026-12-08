@@ -1,0 +1,229 @@
+// Settings and a bot's Settings tab on the engine against approved baselines, dark, at 1440 and
+// at phone width: what only a gateway answers is gone, a row the engine doesn't answer yet is one
+// grey line, and nothing empty is left. The fixture's state is made the engine's by its one flag;
+// the accounts are made up, as the engine's client folds them (packages/engine-client/src/fold).
+import { test, type Page } from "@playwright/test";
+import type { ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+
+const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
+const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
+
+/**
+ * The fixture as the engine's client has it: its flag and its accounts, each in its own words.
+ * `bound`: Otto has the binding the client fills, its kind's account and its one default model;
+ * otherwise no bot has one.
+ */
+async function onEngine(page: Page, bound = false) {
+  await page.evaluate((bound) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    const account = (id: string, more: Partial<GatewayAccount>): GatewayAccount => ({
+      id,
+      provider: id.split(":")[0]!,
+      label: "Default",
+      type: null,
+      status: "ok",
+      expiresAt: null,
+      kind: "subscription",
+      made: null,
+      keptBy: null,
+      logoutSupported: false,
+      ...more,
+    });
+    const accounts = [
+      account("codex:codex", { title: "Your ChatGPT plan", detail: "Through Codex on this Mac." }),
+      ...(bound
+        ? [
+            account("codex:work", {
+              label: "Work",
+              title: "Work",
+              detail: "Through Codex on this Mac.",
+            }),
+            account("claude:claude", {
+              title: "Your Claude plan",
+              detail: "Through Claude Code on this Mac.",
+              status: "not-found",
+            }),
+          ]
+        : []),
+    ];
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, engine: true, computer: "this Mac" },
+      accounts: {
+        ...state.accounts,
+        status: "ready",
+        modelsStatus: "ready",
+        error: null,
+        accounts,
+        models: ["codex", "claude"].map((provider) => ({
+          provider,
+          id: "default",
+          name: provider === "codex" ? "Codex's default" : "Claude Code's default",
+          available: true,
+          levels: [],
+          defaultLevel: null,
+        })),
+        bindings: bound
+          ? state.accounts.bindings
+              .filter((each) => each.botId === "otto")
+              .map((each) => ({
+                ...each,
+                primary: "codex/default@codex:codex",
+                provider: "codex",
+                model: "default",
+                account: "codex:codex",
+                mode: "account" as const,
+                fallbacks: null,
+                suffixLost: false,
+                accountMissing: false,
+                effort: null,
+                order: null,
+                evidence: { ...each.evidence, status: "none" as const, lostAt: null },
+                fallbacksUnwritten: false,
+              }))
+          : [],
+      },
+    }));
+  }, bound);
+}
+
+async function openSettings(page: Page, ...path: string[]) {
+  await openFixture(page, ADMIN);
+  await onEngine(page);
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings).toBeVisible();
+  for (const each of path)
+    await settings
+      .getByRole("button", { name: new RegExp(`^${each}`) })
+      .first()
+      .click();
+  await expect(settings.locator("#b-section-title")).toHaveText(path.at(-1)!);
+  return settings;
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`Settings on the engine at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("General: no gateway rows; turn limit and check-ins not available yet", async ({
+      page,
+    }) => {
+      const settings = await openSettings(page, "General");
+      await expect(settings.getByText("Turn time limit isn't available yet.")).toBeVisible();
+      await expect(settings.getByText("Check-ins isn't available yet.")).toBeVisible();
+      for (const gone of ["Other chats", "Bot voice", "Skills"])
+        await expect(settings.getByRole("button", { name: new RegExp(`^${gone}`) })).toHaveCount(0);
+      await picture(page, `settings-engine-general-dark-${size.name}.png`);
+    });
+
+    test("Computer: this Mac running, paired devices not available yet", async ({ page }) => {
+      const settings = await openSettings(page, "Computer");
+      await expect(settings.getByText("Your bots run here.")).toBeVisible();
+      await expect(settings.getByTestId("gateway-state")).toHaveText("Running");
+      await expect(settings.getByText("Paired devices isn't available yet.")).toBeVisible();
+      for (const gone of ["Switch", "Disconnect"])
+        await expect(settings.getByRole("button", { name: gone })).toHaveCount(0);
+      await expect(settings.getByText(/OpenClaw|T3 Code|gateway/)).toHaveCount(0);
+      await picture(page, `settings-engine-computer-dark-${size.name}.png`);
+    });
+
+    test("Computer › Details: its version alone", async ({ page }) => {
+      const settings = await openSettings(page, "Computer", "Details");
+      await expect(settings.getByTestId("gateway-facts").locator("dt")).toHaveText(["Version"]);
+      await picture(page, `settings-engine-details-dark-${size.name}.png`);
+    });
+
+    test("Accounts: each in the engine's words; adding another not available yet", async ({
+      page,
+    }) => {
+      const settings = await openSettings(page, "Accounts");
+      await expect(settings.getByText("Your ChatGPT plan")).toBeVisible();
+      await expect(
+        settings.getByText("Adding another subscription isn't available yet."),
+      ).toBeVisible();
+      await expect(settings.getByText("Default model")).toHaveCount(0);
+      await expect(settings.getByTestId("existing-sign-in")).toHaveCount(0);
+      await picture(page, `settings-engine-accounts-dark-${size.name}.png`);
+    });
+
+    test("Usage: the limits alone", async ({ page }) => {
+      const settings = await openSettings(page, "Usage");
+      await expect(settings.getByRole("heading", { name: "Limits" })).toBeVisible();
+      await expect(settings.getByText(/Budgets|By bot/)).toHaveCount(0);
+      await picture(page, `settings-engine-usage-dark-${size.name}.png`);
+    });
+
+    test("Updates: the app's own alone", async ({ page }) => {
+      const settings = await openSettings(page, "Updates");
+      await expect(settings.getByTestId("openclaw-updates")).toHaveCount(0);
+      await picture(page, `settings-engine-updates-dark-${size.name}.png`);
+    });
+
+    test("a bot's Settings tab: no binding waited for, no Runs on or Usage", async ({ page }) => {
+      await openFixture(page, PANE);
+      await onEngine(page);
+      const tab = page.getByTestId("bot-settings");
+      await expect(tab).toBeVisible();
+      await expect(tab.getByTestId("settings-loading")).toHaveCount(0);
+      await expect(tab.getByTestId("usage-row")).toHaveCount(0);
+      await expect(tab.locator('[data-bs="runs-on"]')).toHaveCount(0);
+      await picture(page, `bot-settings-engine-dark-${size.name}.png`);
+    });
+
+    test("a bound bot: its account in its own words, no fast mode or gateway line", async ({
+      page,
+    }) => {
+      await openFixture(page, PANE);
+      await onEngine(page, true);
+      const tab = page.getByTestId("bot-settings");
+      const row = tab.locator('[data-bs="account"]');
+      await expect(row).toContainText("Your ChatGPT plan");
+      await expect(row).toContainText("Through Codex on this Mac.");
+      await expect(tab.getByTestId("account-word")).toHaveCount(0);
+      await expect(tab.getByRole("switch", { name: /Fast mode/ })).toHaveCount(0);
+      await expect(tab.getByText(/gateway/)).toHaveCount(0);
+      await picture(page, `bot-settings-bound-engine-dark-${size.name}.png`);
+      // Its model menu keeps the one default: nothing to refresh or read more of.
+      await tab.getByTestId("model-select").click();
+      const menu = page.getByRole("menu", { name: "Model" });
+      await expect(menu.getByRole("menuitemradio", { name: "Codex's default" })).toBeVisible();
+      for (const gone of ["Refresh", "View more"])
+        await expect(menu.getByRole("menuitem", { name: gone })).toHaveCount(0);
+    });
+
+    test("a bound bot's Account page: the account and Change account alone", async ({ page }) => {
+      await openFixture(page, PANE);
+      await onEngine(page, true);
+      const tab = page.getByTestId("bot-settings");
+      await tab.locator('[data-bs="account"]').click();
+      await expect(tab.getByRole("heading", { name: "Account" })).toBeVisible();
+      await expect(tab.getByText("Through Codex on this Mac.")).toBeVisible();
+      await expect(tab.getByText(/gateway|Lock|lock|order/)).toHaveCount(0);
+      await expect(tab.getByRole("button", { name: /^Copy/ })).toHaveCount(0);
+      await expect(tab.locator('[data-bs="change"]')).toBeVisible();
+      await picture(page, `bot-account-engine-dark-${size.name}.png`);
+    });
+
+    test("Change account: no gateway choice; another ready account is taken", async ({ page }) => {
+      await openFixture(page, PANE);
+      await onEngine(page, true);
+      const tab = page.getByTestId("bot-settings");
+      await tab.locator('[data-bs="account"]').click();
+      await tab.locator('[data-bs="change"]').click();
+      const choices = tab.getByRole("radiogroup", { name: "Accounts for Otto" });
+      await expect(choices.getByRole("radio", { name: /Let the gateway choose/ })).toHaveCount(0);
+      await expect(choices.getByRole("radio", { name: /^Your Claude plan/ })).toBeDisabled();
+      await expect(tab.locator('[data-bs="connect"]')).toHaveCount(0);
+      await choices.getByRole("radio", { name: /^Work/ }).click();
+      await picture(page, `bot-change-account-engine-dark-${size.name}.png`);
+      await tab.getByRole("button", { name: "Save" }).click();
+      // Back on the Account page, which now names the account chosen.
+      await expect(tab.getByRole("heading", { name: "Account" })).toBeVisible();
+      await expect(tab.locator("dl.facts").first()).toContainText("Work");
+    });
+  });
+}

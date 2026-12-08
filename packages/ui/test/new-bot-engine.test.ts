@@ -57,7 +57,7 @@ const WORK = account("codex:w1", {
   status: "missing",
 });
 
-const accountsOf = (list: GatewayAccount[]): AccountsState => ({
+const accountsOf = (list: GatewayAccount[], more: Partial<AccountsState> = {}): AccountsState => ({
   ...initialAccountsState,
   status: "ready",
   modelsStatus: "ready",
@@ -65,9 +65,10 @@ const accountsOf = (list: GatewayAccount[]): AccountsState => ({
   labels: true,
   accounts: list,
   models: [model("codex", "Codex's default"), model("claude", "Claude Code's default")],
+  ...more,
 });
 
-const connectionOf = (engine: boolean): ConnectionState => ({
+const connectionOf = (engine: boolean, more: Partial<ConnectionState> = {}): ConnectionState => ({
   ...initialState.connection,
   status: "connected",
   gatewayUrl: "ws://127.0.0.1:1/ws",
@@ -77,6 +78,7 @@ const connectionOf = (engine: boolean): ConnectionState => ({
   canWrite: true,
   canAdmin: true,
   ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
+  ...more,
 });
 
 const bridge = {
@@ -92,6 +94,7 @@ function draw(
     chosen = null,
   }: { engine: boolean; first?: boolean; chosen?: string | null },
   list: GatewayAccount[] = [CODEX, CLAUDE, WORK],
+  more: { accounts?: Partial<AccountsState>; connection?: Partial<ConnectionState> } = {},
 ) {
   // First setup keeps the person's choice for the gateway it was made on.
   if (first && chosen)
@@ -118,9 +121,9 @@ function draw(
     createElement(BridgeProvider, {
       bridge,
       children: createElement(NewBot, {
-        accounts: accountsOf(list),
+        accounts: accountsOf(list, more.accounts),
         bots: [],
-        connection: connectionOf(engine),
+        connection: connectionOf(engine, more.connection),
         info: { readOnly: false } as never,
         first,
         onClose: () => {},
@@ -137,6 +140,12 @@ const radios = (html: string) =>
     checked: tag.includes('aria-checked="true"'),
     disabled: tag.includes('aria-disabled="true"'),
   }));
+
+/** The waiting line, with its pulsing dot, as it is said. */
+const wait = (html: string) =>
+  /<p class="b-wait" role="status"><span[^>]*><\/span>([^<]*)<\/p>/
+    .exec(html)?.[1]
+    ?.replaceAll("&#x27;", "'") ?? null;
 
 const create = (html: string) => /<button[^>]*data-testid="create"[^>]*>/.exec(html)?.[0];
 
@@ -162,7 +171,11 @@ const GATEWAY_LINES = [
 ];
 
 // The dialog keeps the control that opened it: none here.
-beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
+beforeAll(() => {
+  vi.stubGlobal("document", { activeElement: null });
+  // The window runs on a Mac.
+  vi.stubGlobal("navigator", { platform: "MacIntel" });
+});
 afterEach(() => {
   remember("new-bot", null);
   remember("first-bot", null);
@@ -207,6 +220,46 @@ describe("New bot on the engine", () => {
     expect(createLine(draw({ engine: true }, [CLAUDE, WORK]))).toBe(
       "Neither Claude Code nor Codex is ready on this Mac yet.",
     );
+  });
+
+  it("says nothing of the gateway's when the accounts fail, admin is missing or the gateway is unnamed", () => {
+    const lines = [
+      "Couldn't load the gateway's accounts.",
+      "Creating a bot changes the gateway's settings",
+      "Reopen New bot to use this gateway",
+      "Waiting for the gateway to say which gateway it is.",
+    ];
+    const cases = [
+      { accounts: { status: "error" as const } },
+      { connection: { canAdmin: false } },
+      { connection: { gatewayId: null } },
+    ];
+    const said = (engine: boolean, more: (typeof cases)[number]) =>
+      draw({ engine }, undefined, more).replaceAll("&#x27;", "'");
+    const gateway = cases.map((more) => said(false, more));
+    expect(gateway[0]).toContain(lines[0]);
+    expect(gateway[1]).toContain(lines[1]);
+    expect(gateway[2]).toContain(lines[3]);
+    for (const more of cases)
+      for (const line of lines) expect(said(true, more)).not.toContain(line);
+  });
+
+  it("says on the waiting line why a bot can't be made here: no manage, or reconnecting", () => {
+    const said = (more: Parameters<typeof draw>[2]) =>
+      wait(draw({ engine: true }, undefined, more));
+    expect(said({ connection: { canAdmin: false } })).toBe(
+      "This Mac can't make bots on this Mac. To change that, add it again there with a new setup code.",
+    );
+    expect(said({ connection: { gatewayId: null } })).toBe(
+      "Reconnecting. This carries on by itself.",
+    );
+    expect(said({ connection: { status: "reconnecting", computer: "studio" } })).toBe(
+      "Reconnecting to studio. This carries on by itself.",
+    );
+    // On a gateway, none of the engine's lines.
+    expect(
+      wait(draw({ engine: false }, undefined, { connection: { canAdmin: false } })),
+    ).toBeNull();
   });
 
   it("is unchanged on a gateway: the gateway's choice and lines stay", () => {
@@ -265,6 +318,41 @@ describe("first-bot setup on the engine", () => {
     // Back, the choice stands as it was.
     const back = draw({ engine: true, first: true, chosen: "claude:claude" }, [CODEX, ready]);
     expect(radios(back).find((each) => each.checked)?.name).toMatch(/^Your Claude plan/);
+  });
+
+  it("says nothing of the gateway's while the accounts load, fail or can't be used here", () => {
+    const lines = [
+      "Checking which models your gateway can use…",
+      "Couldn’t load this gateway’s accounts and models.",
+      "Reconnect to this gateway with full control to finish setting up.",
+    ];
+    const cases = [
+      { accounts: { status: "loading" as const } },
+      { accounts: { status: "error" as const } },
+      { connection: { canAdmin: false } },
+    ];
+    cases.forEach((more, at) =>
+      expect(draw({ engine: false, first: true }, undefined, more)).toContain(lines[at]),
+    );
+    for (const more of cases) {
+      const html = draw({ engine: true, first: true }, undefined, more);
+      for (const line of lines) expect(html).not.toContain(line);
+    }
+  });
+
+  it("never shows an empty body: looking for the agents, no manage, or reconnecting", () => {
+    const said = (more: Parameters<typeof draw>[2]) =>
+      wait(draw({ engine: true, first: true }, undefined, more));
+    expect(said({ accounts: { status: "loading" } })).toBe("Looking for Claude Code and Codex…");
+    expect(said({ connection: { canAdmin: false, computer: "studio" } })).toBe(
+      "This Mac can't make bots on studio. To change that, add it again there with a new setup code.",
+    );
+    expect(said({ connection: { status: "reconnecting" } })).toBe(
+      "Reconnecting. This carries on by itself.",
+    );
+    expect(
+      wait(draw({ engine: false, first: true }, undefined, { accounts: { status: "loading" } })),
+    ).toBeNull();
   });
 
   it("asks the person to choose among several that can answer", () => {
