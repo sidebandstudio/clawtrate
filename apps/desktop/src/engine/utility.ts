@@ -6,7 +6,7 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import { ownEnvironment, realAgents, startEngine, type Engine } from "@clawtrate/engine";
 import { withLoginPath } from "./login-path.ts";
 import { agentsFor, type EngineAgents } from "./mode.ts";
-import { scriptedAgents } from "../web-host/scripted-agents.ts";
+import { scriptedAgents } from "./scripted-agents.ts";
 
 /** What the main process sends first: the engine's home, the owner's secret, the port it had. */
 export interface EngineStart {
