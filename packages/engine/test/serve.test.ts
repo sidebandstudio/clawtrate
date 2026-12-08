@@ -1,0 +1,1101 @@
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { connect as connectSocket, createServer, type Server } from "node:net";
+import { join } from "node:path";
+import { Writable } from "node:stream";
+import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import type { ProgramLaunch } from "@clawtrate/agents";
+import type { AgentSetUp } from "../src/agents/setup.ts";
+import {
+  askControl,
+  checkControlPath,
+  CONTROL_DRAIN_MS,
+  controlFailure,
+  finishConnection,
+  CONTROL_DEADLINE_MS,
+  CONTROL_SOCKET,
+  MAX_CONTROL_CONNECTIONS,
+  MAX_CONTROL_REQUEST_BYTES,
+} from "../src/control.ts";
+import {
+  defaultServeHome,
+  personCommandUnavailable,
+  pairLink,
+  runPair,
+  runServe,
+  runSharingOff,
+  runStatus,
+  runTunnelOff,
+  SERVE_FILE,
+} from "../src/serve.ts";
+import { exitCodeOf, PORT_TAKEN_EXIT } from "../src/bin.ts";
+import { PortTakenError, startEngine } from "../src/start.ts";
+import type { TunnelRun, TunnelStarter } from "../src/tunnel/tunnel.ts";
+import { connect, manualClock, SECRET } from "./socket.ts";
+import { ENGINE_PROTOCOL } from "../src/index.ts";
+
+/** The run's owner's secret, looked for afterwards in the home and the output. */
+const RUN_SECRET = "serve-run-secret-7c41-2b9e-4d80-a6f3-1e5d";
+const HOST = "box.tailnet.example";
+
+/**
+ * A stand-in for the tunnel's program: it runs nothing and answers the four forms the engine uses.
+ * `hold` makes `serve status` wait until it settles; `calls` is every command given.
+ */
+function tunnelStand(options: { hold?: Promise<void>; found?: boolean } = {}) {
+  const tcp: Record<string, unknown> = {};
+  const web: Record<string, unknown> = {};
+  const calls: string[][] = [];
+  const printed = (stdout: string, code = 0): TunnelRun => ({ found: true, code, stdout });
+  const starter: TunnelStarter = {
+    platform: "darwin",
+    async run(args) {
+      calls.push([...args]);
+      if (options.found === false) return { found: false };
+      const key = args.join(" ");
+      if (key === "version") return printed("1.80.3\n");
+      if (key === "status --json") {
+        const self = { DNSName: `${HOST}.`, CapMap: { https: null } };
+        return printed(JSON.stringify({ BackendState: "Running", Self: self }));
+      }
+      if (key === "serve status --json") {
+        await options.hold;
+        return printed(JSON.stringify({ TCP: tcp, Web: web }));
+      }
+      const port = args.find((arg) => arg.startsWith("--https="))?.slice(8) ?? "";
+      if (args[1] === "--bg") {
+        tcp[port] = { HTTPS: true };
+        web[`${HOST}:${port}`] = { Handlers: { "/": { Proxy: args.at(-1) } } };
+        return printed("");
+      }
+      if (args.at(-1) === "off") {
+        delete tcp[port];
+        delete web[`${HOST}:${port}`];
+        return printed("");
+      }
+      return printed("", 1);
+    },
+  };
+  /** An entry made by hand that serves `target` at `port`. */
+  const byHand = (port: number, target: string) => {
+    tcp[String(port)] = { HTTPS: true };
+    web[`${HOST}:${port}`] = { Handlers: { "/": { Proxy: target } } };
+  };
+  return { starter, calls, byHand, tcp, web };
+}
+
+/** A gate a test opens by hand. */
+function gate() {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { opened, open };
+}
+
+/** The scripted agent as `codex`, with a look that is never reached here. */
+function agents(): Map<string, AgentAdapter> {
+  const scripted = new ScriptedAgent({ turns: [] });
+  const adapter: AgentAdapter = {
+    kind: "codex",
+    capabilities: () => scripted.capabilities(),
+    openSession: (input) => scripted.openSession(input),
+    look: () => Promise.resolve({ found: false }),
+  };
+  return new Map([["codex", adapter]]);
+}
+
+/** Text written to it, kept. */
+function output() {
+  const out = { text: "" };
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      out.text += String(chunk);
+      done();
+    },
+  });
+  return Object.assign(out, { stream });
+}
+
+/** A person's home and an engine's home inside a folder this test owns. */
+function homes() {
+  const root = tempDir("serve-");
+  const personHome = join(root, "person");
+  mkdirSync(personHome);
+  return { personHome, home: join(root, "home") };
+}
+
+/** A stand-in for what starts a program: it records the launch and starts nothing. */
+function setUpStand(personHome: string) {
+  const launches: ProgramLaunch[] = [];
+  const setUp: AgentSetUp = {
+    home: personHome,
+    platform: "linux",
+    start: (launch) => {
+      launches.push(launch);
+      throw new Error("nothing is started in a test");
+    },
+    fetch: () => Promise.reject(new Error("nothing is fetched in a test")),
+    canRun: () => false,
+  };
+  return { launches, setUp };
+}
+
+async function serveIn(personHome: string, argv: string[], tunnel?: TunnelStarter) {
+  const out = output();
+  const stop = new AbortController();
+  const { setUp, launches } = setUpStand(personHome);
+  const serving = await runServe({
+    argv,
+    agents: agents(),
+    env: { ENGINE_TEST: "yes" },
+    personHome,
+    platform: process.platform,
+    setUp,
+    stdout: out.stream,
+    stop: stop.signal,
+    makeSecret: () => RUN_SECRET,
+    ...(tunnel === undefined ? {} : { tunnel }),
+  });
+  onTestFinished(async () => {
+    stop.abort();
+    await serving.closed;
+  });
+  const stopped = async () => {
+    stop.abort();
+    await serving.closed;
+  };
+  return { ...serving, out, stop: stopped, launches };
+}
+
+/** A port nothing listens on just now. */
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+/** Writes `text` to the socket at `path` and resolves with all it is sent before it closes. */
+function raw(path: string, text?: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = connectSocket(path, () => {
+      if (text !== undefined) socket.write(text);
+    });
+    let got = "";
+    socket.on("data", (data) => (got += String(data)));
+    socket.on("close", () => resolve(got));
+    // A connection closed as it comes may fail its write; what it was sent is the answer.
+    socket.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") reject(error);
+    });
+  });
+}
+
+/** Every file under `folder`, read whole. */
+function filesUnder(folder: string): Buffer[] {
+  return readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => readFileSync(join(entry.parentPath, entry.name)));
+}
+
+async function pairIn(personHome: string, argv: string[]) {
+  const out = output();
+  await runPair({ argv, personHome, platform: process.platform, stdout: out.stream });
+  return out.text;
+}
+
+const portTaken = (port: number) =>
+  `Port ${port} is in use by another program; the engine keeps its port for its devices.`;
+
+const codeOf = (text: string): string => /^Code: (\S+)$/m.exec(text)?.[1] ?? "";
+
+describe("serve", () => {
+  it("has a default home of its own under the person's home", () => {
+    expect(defaultServeHome("/made-up/person")).toBe("/made-up/person/.clawtrate-engine");
+  });
+
+  it("listens, says where, keeps its port, and stops on its signal", async () => {
+    const { personHome, home } = homes();
+    const port = await freePort();
+    const first = await serveIn(personHome, ["--home", home, "--port", String(port)]);
+    expect(first.engine.port).toBe(port);
+    expect(first.out.text).toBe(
+      [
+        `The engine is running in ${home}.`,
+        `It listens on 127.0.0.1:${port}.`,
+        `To let a device in, run: clawtrate-engine pair --home ${home}`,
+        "",
+      ].join("\n"),
+    );
+    expect(statSync(home).mode & 0o777).toBe(0o700);
+    await first.stop();
+    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+
+    // The next run takes the port the engine kept in its record, with no device paired: the
+    // settings file holds no port.
+    expect(existsSync(join(home, SERVE_FILE))).toBe(false);
+    const second = await serveIn(personHome, ["--home", home]);
+    expect(second.engine.port).toBe(port);
+    await second.stop();
+
+    // The kept port taken by another program: the same line, and the exit code for it.
+    const blocker = createServer();
+    await new Promise<void>((resolve) => blocker.listen(port, "127.0.0.1", resolve));
+    onTestFinished(() => void blocker.close());
+    const taken = serveIn(personHome, ["--home", home]);
+    await expect(taken).rejects.toBeInstanceOf(PortTakenError);
+    await expect(taken).rejects.toThrow(portTaken(port));
+    expect(exitCodeOf(await taken.catch((error: unknown) => error))).toBe(PORT_TAKEN_EXIT);
+  });
+
+  it("uses its default home when none is given", async () => {
+    const { personHome } = homes();
+    const port = await freePort();
+    const serving = await serveIn(personHome, ["--port", String(port)]);
+    expect(serving.out.text).toContain(`running in ${defaultServeHome(personHome)}.`);
+    expect(serving.out.text).toContain("run: clawtrate-engine pair\n");
+    expect(existsSync(join(defaultServeHome(personHome), CONTROL_SOCKET))).toBe(true);
+  });
+
+  it("fails plainly on a port in use and never picks another", async () => {
+    const { personHome, home } = homes();
+    const blocker = createServer();
+    await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => void blocker.close());
+    const { port } = blocker.address() as { port: number };
+    const given = serveIn(personHome, ["--home", home, "--port", String(port)]);
+    await expect(given).rejects.toBeInstanceOf(PortTakenError);
+    await expect(given).rejects.toThrow(portTaken(port));
+    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+  });
+
+  it("counts a port as taken when another program listens on every address", async () => {
+    const { personHome, home } = homes();
+    for (const address of ["::", "0.0.0.0"]) {
+      const other = createServer((socket) => socket.destroy());
+      await new Promise<void>((resolve) => other.listen(0, address, resolve));
+      const { port } = other.address() as { port: number };
+      const given = serveIn(personHome, ["--home", home, "--port", String(port)]);
+      await expect(given).rejects.toBeInstanceOf(PortTakenError);
+      await expect(given).rejects.toThrow(portTaken(port));
+      await new Promise((resolve) => other.close(resolve));
+    }
+  });
+
+  it("refuses a second engine in the same home with the engine's own line", async () => {
+    const { personHome, home } = homes();
+    await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    await expect(
+      serveIn(personHome, ["--home", home, "--port", String(await freePort())]),
+    ).rejects.toThrow(`Another engine is running in ${home}.`);
+    // On the same port too.
+    await expect(serveIn(personHome, ["--home", home])).rejects.toThrow(
+      `Another engine is running in ${home}.`,
+    );
+    // The first one's socket still answers.
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("writes and prints nothing of its secret", async () => {
+    const { personHome, home } = homes();
+    const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const text = await pairIn(personHome, ["--home", home, "--host", HOST]);
+    await serving.stop();
+    for (const file of filesUnder(home)) expect(file.includes(RUN_SECRET)).toBe(false);
+    expect(serving.out.text + text).not.toContain(RUN_SECRET);
+  });
+
+  it("lets a paired device install an agent, and starts no sign-in for it", async () => {
+    const { personHome, home } = homes();
+    const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const code = codeOf(await pairIn(personHome, ["--home", home, "--host", HOST]));
+    const peer = await connect(serving.engine.port, { host: HOST });
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
+    // With set-up given, an install is answered for this computer (not offered off macOS)...
+    peer.send({ t: "call", id: "i-1", kind: "agent.install", payload: { agent: "codex" } });
+    expect(await peer.next()).toMatchObject({
+      id: "i-1",
+      ok: true,
+      value: { result: "failed", reason: "not-supported" },
+    });
+    // ...and a sign-in stays the owner's.
+    peer.send({ t: "call", id: "s-1", kind: "agent.sign-in", payload: { agent: "codex" } });
+    expect(await peer.next()).toMatchObject({ id: "s-1", ok: false, reason: "not allowed" });
+    expect(serving.launches).toEqual([]);
+  });
+});
+
+describe("the control socket", () => {
+  it("makes a code, says the status and turns sharing off, as the owner", async () => {
+    const { personHome, home } = homes();
+    const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const { port, engineId } = serving.engine;
+    expect(await askControl(home, { request: "status" }, process.platform)).toEqual({
+      ok: true,
+      port,
+      engineId,
+      sharing: false,
+      devices: 0,
+      tunnel: null,
+    });
+    const made = await askControl(home, { request: "code", host: HOST }, process.platform);
+    expect(made).toMatchObject({
+      ok: true,
+      host: HOST,
+      code: expect.stringMatching(/^[A-Z2-7]{20}$/),
+    });
+    const peer = await connect(port, { host: HOST });
+    peer.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      pair: { code: (made as unknown as { code: string }).code, name: "Phone" },
+    });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      sharing: true,
+      devices: 1,
+    });
+
+    expect(await askControl(home, { request: "sharing-off" }, process.platform)).toEqual({
+      ok: true,
+    });
+    expect(await peer.next()).toMatchObject({ t: "refused", reason: "revoked" });
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      sharing: false,
+      devices: 0,
+    });
+  });
+
+  it("refuses what it does not know and what carries more", async () => {
+    const { personHome, home } = homes();
+    await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const path = join(home, CONTROL_SOCKET);
+    const refused = (reason: string) => `${JSON.stringify({ ok: false, reason })}\n`;
+    expect(await raw(path, '{"request":"secret"}\n')).toBe(refused("unknown request"));
+    expect(await raw(path, '{"request":"status","all":true}\n')).toBe(refused("unknown request"));
+    expect(await raw(path, "not json\n")).toBe(refused("malformed"));
+    expect(await raw(path, `${"x".repeat(MAX_CONTROL_REQUEST_BYTES + 1)}`)).toBe(
+      refused("too large"),
+    );
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      sharing: false,
+    });
+  });
+
+  it(
+    "cuts a silent connection at its deadline and takes only a few at once",
+    async () => {
+      const { personHome, home } = homes();
+      await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+      const path = join(home, CONTROL_SOCKET);
+      const silent = Array.from({ length: MAX_CONTROL_CONNECTIONS }, () => raw(path));
+      // Past the limit, one is told the engine is busy.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const began = Date.now();
+      expect(await raw(path, '{"request":"status"}\n')).toBe(
+        `${JSON.stringify({ ok: false, reason: "busy" })}\n`,
+      );
+      expect(Date.now() - began).toBeLessThan(CONTROL_DEADLINE_MS / 2);
+      expect(await Promise.all(silent)).toEqual(silent.map(() => ""));
+      expect(Date.now() - began).toBeGreaterThan(CONTROL_DEADLINE_MS / 2);
+      expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+        ok: true,
+      });
+    },
+    CONTROL_DEADLINE_MS * 4,
+  );
+
+  it("cuts a connection once it has its answer, and says when it is busy", async () => {
+    const { personHome, home } = homes();
+    await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const path = join(home, CONTROL_SOCKET);
+    // Clients that read their answer and never close their side: each place is given back.
+    for (let round = 0; round < 2; round++) {
+      const answers = await Promise.all(
+        Array.from(
+          { length: MAX_CONTROL_CONNECTIONS },
+          () =>
+            new Promise<string>((resolve, reject) => {
+              const socket = connectSocket({ path, allowHalfOpen: true }, () =>
+                socket.write('{"request":"status"}\n'),
+              );
+              onTestFinished(() => void socket.destroy());
+              let got = "";
+              socket.on("data", (data) => (got += String(data)));
+              socket.once("end", () => resolve(got));
+              socket.once("error", reject);
+            }),
+        ),
+      );
+      for (const answer of answers) expect(answer).toContain('"ok":true');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      ok: true,
+    });
+
+    // At the limit, one more is told the engine is busy, and the command says so plainly.
+    const silent = Array.from({ length: MAX_CONTROL_CONNECTIONS }, () => {
+      const socket = connectSocket(path);
+      onTestFinished(() => void socket.destroy());
+      return new Promise<void>((resolve) => socket.once("connect", () => resolve()));
+    });
+    await Promise.all(silent);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const out = output();
+    await expect(
+      runStatus({
+        argv: ["--home", home],
+        personHome,
+        platform: process.platform,
+        stdout: out.stream,
+      }),
+    ).rejects.toThrow(/^The engine is busy; try again in a moment\.$/);
+  });
+
+  it("is this user's alone, and gone once the engine closes", async () => {
+    const { personHome, home } = homes();
+    const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const path = join(home, CONTROL_SOCKET);
+    expect(lstatSync(path).isSocket()).toBe(true);
+    expect(lstatSync(path).mode & 0o777).toBe(0o600);
+    await serving.stop();
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("replaces a socket a dead engine left, and refuses a link or a file", async () => {
+    const { personHome, home } = homes();
+    mkdirSync(home, { mode: 0o700 });
+    const path = join(home, CONTROL_SOCKET);
+    // A socket file no one listens on any more.
+    const left: Server = createServer();
+    await new Promise<void>((resolve) => left.listen(join(home, "left.sock"), resolve));
+    renameSync(join(home, "left.sock"), path);
+    await new Promise((resolve) => left.close(resolve));
+    expect(lstatSync(path).isSocket()).toBe(true);
+    const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      ok: true,
+    });
+    await serving.stop();
+
+    const elsewhere = join(tempDir("serve-elsewhere-"), "target");
+    writeFileSync(elsewhere, "");
+    symlinkSync(elsewhere, path);
+    const port = String(await freePort());
+    await expect(serveIn(personHome, ["--home", home, "--port", port])).rejects.toThrow(
+      `${path} is not a socket; it is left as it is.`,
+    );
+    expect(lstatSync(path).isSymbolicLink()).toBe(true);
+
+    renameSync(path, join(home, "link"));
+    writeFileSync(path, "kept");
+    await expect(serveIn(personHome, ["--home", home, "--port", port])).rejects.toThrow(
+      "is not a socket",
+    );
+    expect(readFileSync(path, "utf8")).toBe("kept");
+  });
+
+  it("answers in full a client that reads only once the engine is done with it", async () => {
+    const { home } = homes();
+    const clock = manualClock();
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: agents(),
+      env: {},
+      clock,
+      control: { platform: process.platform },
+    });
+    onTestFinished(() => engine.close());
+    const socket = connectSocket(join(home, CONTROL_SOCKET));
+    onTestFinished(() => void socket.destroy());
+    socket.pause();
+    socket.write('{"request":"status"}\n');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    clock.advance(CONTROL_DRAIN_MS);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const got = new Promise<string>((resolve, reject) => {
+      let text = "";
+      socket.on("data", (data) => (text += String(data)));
+      socket.once("end", () => resolve(text));
+      socket.once("error", reject);
+    });
+    socket.resume();
+    expect(JSON.parse(await got)).toMatchObject({ ok: true, engineId: engine.engineId });
+  });
+
+  it("says busy to a client whose request it never reads", async () => {
+    const { personHome, home } = homes();
+    await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const path = join(home, CONTROL_SOCKET);
+    const silent = Array.from({ length: MAX_CONTROL_CONNECTIONS }, () => {
+      const socket = connectSocket(path);
+      onTestFinished(() => void socket.destroy());
+      return new Promise<void>((resolve) => socket.once("connect", () => resolve()));
+    });
+    await Promise.all(silent);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Far more than the engine reads before it answers: much of it is certainly unread.
+    const got = await new Promise<string>((resolve, reject) => {
+      const socket = connectSocket(path, () => socket.write(Buffer.alloc(256 * 1024, 0x61)));
+      onTestFinished(() => void socket.destroy());
+      let text = "";
+      socket.on("data", (data) => (text += String(data)));
+      socket.once("end", () => resolve(text));
+      socket.once("error", reject);
+    });
+    expect(got).toBe(`${JSON.stringify({ ok: false, reason: "busy" })}\n`);
+  });
+
+  it("writes the answer, then ends, then drains, and only then destroys", () => {
+    const steps: string[] = [];
+    const listeners: { data?: (chunk: Buffer) => void; close?: () => void } = {};
+    let flushed = () => {};
+    const socket = {
+      end: (text: string, done: () => void) => (steps.push(`end ${text.trim()}`), (flushed = done)),
+      on: (_event: "data", listener: (chunk: Buffer) => void) => (listeners.data = listener),
+      once: (_event: "close", listener: () => void) => (listeners.close = listener),
+      removeAllListeners: () => steps.push("stop reading the request"),
+      resume: () => steps.push("read and drop"),
+      destroy: () => steps.push("destroy"),
+    };
+    const clock = manualClock();
+    finishConnection(socket, { ok: false, reason: "busy" }, clock, () => steps.push("release"));
+    listeners.data?.(Buffer.from("more"));
+    expect(steps).toEqual([
+      "stop reading the request",
+      "read and drop",
+      'end {"ok":false,"reason":"busy"}',
+    ]);
+    clock.advance(CONTROL_DRAIN_MS);
+    expect(steps).not.toContain("destroy");
+    flushed();
+    expect(steps.at(-1)).toBe("release");
+    clock.advance(CONTROL_DRAIN_MS - 1);
+    expect(steps).not.toContain("destroy");
+    clock.advance(1);
+    expect(steps.at(-1)).toBe("destroy");
+
+    // A client that closes first ends the drain: nothing is destroyed after.
+    const second: string[] = [];
+    let close = () => {};
+    finishConnection(
+      {
+        ...socket,
+        end: (_text: string, done: () => void) => done(),
+        once: (_event: "close", listener: () => void) => (close = listener),
+        destroy: () => second.push("destroy"),
+      },
+      { ok: true },
+      clock,
+      () => {},
+    );
+    close();
+    clock.advance(CONTROL_DRAIN_MS);
+    expect(second).toEqual([]);
+  });
+
+  it("reads a reset before any answer as busy, and keeps any other failure", () => {
+    const failure = (code: string) => Object.assign(new Error(`${code} from the system`), { code });
+    expect(controlFailure(failure("ECONNRESET"), false)).toEqual({ ok: false, reason: "busy" });
+    expect(controlFailure(failure("EPIPE"), false)).toEqual({ ok: false, reason: "busy" });
+    expect(controlFailure(failure("ECONNRESET"), true)).toMatchObject({ code: "ECONNRESET" });
+    expect(controlFailure(failure("ENOENT"), false)).toMatchObject({ name: "NoEngineError" });
+    expect(controlFailure(failure("EACCES"), false)).toMatchObject({ code: "EACCES" });
+  });
+
+  it("waits for a code the tunnel's look holds up, keeping every rule while it waits", async () => {
+    const { home } = homes();
+    const clock = manualClock();
+    const look = gate();
+    const stand = tunnelStand({ hold: look.opened });
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: agents(),
+      env: {},
+      clock,
+      tunnel: stand.starter,
+      control: { platform: process.platform },
+    });
+    onTestFinished(() => engine.close());
+    stand.byHand(443, `http://127.0.0.1:${engine.port}`);
+    const path = join(home, CONTROL_SOCKET);
+
+    // Asked with no host, the code waits on the look for the tunnel's host; past the request's
+    // deadline it is still answered.
+    const waiting = askControl(home, { request: "code" }, process.platform);
+    await vi.waitFor(() =>
+      expect(stand.calls.map((call) => call.join(" "))).toContain("serve status --json"),
+    );
+    clock.advance(CONTROL_DEADLINE_MS);
+
+    // The other places, taken by clients that close while their answers are made: each place
+    // comes back, and nothing is written to them.
+    const closing = Array.from({ length: MAX_CONTROL_CONNECTIONS - 1 }, () => {
+      const socket = connectSocket(path, () => socket.write('{"request":"code"}\n'));
+      let got = "";
+      socket.on("data", (data) => (got += String(data)));
+      return { socket, got: () => got };
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    for (const { socket } of closing) socket.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      ok: true,
+    });
+
+    look.open();
+    expect(await waiting).toMatchObject({ ok: true, host: HOST, code: expect.any(String) });
+    for (const { got } of closing) expect(got()).toBe("");
+  });
+
+  it("closes while a code waits on the tunnel, answering nothing more", async () => {
+    const { home } = homes();
+    const look = gate();
+    const stand = tunnelStand({ hold: look.opened });
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: agents(),
+      env: {},
+      tunnel: stand.starter,
+      control: { platform: process.platform },
+    });
+    const waiting = askControl(home, { request: "code" }, process.platform).then(
+      (answer) => answer,
+      (error: Error) => error.message,
+    );
+    await vi.waitFor(() => expect(stand.calls.length).toBeGreaterThan(2));
+    await engine.close();
+    look.open();
+    expect(await waiting).toBe("The engine's answer could not be read.");
+    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+  });
+
+  it("cuts a silent connection by the engine's own clock", async () => {
+    const { home } = homes();
+    const clock = manualClock();
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: agents(),
+      env: {},
+      clock,
+      control: { platform: process.platform },
+    });
+    onTestFinished(() => engine.close());
+    const silent = raw(join(home, CONTROL_SOCKET));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    clock.advance(CONTROL_DEADLINE_MS);
+    const cut = await Promise.race([
+      silent.then(() => "cut"),
+      new Promise((resolve) => setTimeout(() => resolve("still open"), 1000)),
+    ]);
+    expect(cut).toBe("cut");
+  });
+
+  it("measures the socket's path by the system it is given", async () => {
+    // 104 bytes with its closing zero on macOS, 108 on Linux.
+    const path = `/${"p".repeat(104)}`;
+    expect(() => checkControlPath(path, "darwin")).toThrow("use a shorter --home");
+    expect(() => checkControlPath(path, "linux")).not.toThrow();
+    const { personHome } = homes();
+    const home = join(tempDir("s-"), "h".repeat(100)).slice(0, 104 - CONTROL_SOCKET.length - 1);
+    const status = (platform: NodeJS.Platform) =>
+      runStatus({ argv: ["--home", home], personHome, platform, stdout: output().stream });
+    await expect(status("darwin")).rejects.toThrow("use a shorter --home");
+    await expect(status("linux")).rejects.toThrow("No engine is running in");
+  });
+
+  it("is not opened by an engine started the app's way", async () => {
+    const { home } = homes();
+    const engine = await startEngine({ home, ownerSecret: SECRET, agents: agents(), env: {} });
+    onTestFinished(() => engine.close());
+    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+  });
+});
+
+describe("the tunnel through the control socket", () => {
+  it("turns the engine's own tunnel on and off, and status shows it", async () => {
+    const { personHome, home } = homes();
+    const stand = tunnelStand();
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+    );
+    const { port } = serving.engine;
+    const ask = (request: string) =>
+      askControl(home, { request } as never, process.platform) as Promise<Record<string, unknown>>;
+    expect(await ask("tunnel-on")).toEqual({ ok: true, result: "on", host: HOST });
+    expect(stand.calls).toContainEqual([
+      "serve",
+      "--bg",
+      "--https=443",
+      `http://127.0.0.1:${port}`,
+    ]);
+    expect((await ask("status")).tunnel).toEqual({
+      available: true,
+      on: true,
+      host: HOST,
+      ours: true,
+      command: `tailscale serve --bg --https=443 http://127.0.0.1:${port}`,
+    });
+    expect(await ask("tunnel-off")).toEqual({ ok: true, result: "off", removed: true });
+    expect((await ask("status")).tunnel).toMatchObject({ available: true, on: false });
+  });
+
+  it("is refused by an engine given no tunnel, whose status has none", async () => {
+    const { personHome, home } = homes();
+    await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const ask = (request: string) =>
+      askControl(home, { request } as never, process.platform) as Promise<Record<string, unknown>>;
+    expect(await ask("tunnel-on")).toEqual({
+      ok: false,
+      reason: "This engine does not set up a tunnel.",
+    });
+    expect(await ask("tunnel-off")).toMatchObject({ ok: false });
+    expect((await ask("status")).tunnel).toBeNull();
+  });
+});
+
+describe("pair --tailscale and tunnel off", () => {
+  const tunnelOff = async (personHome: string, home: string) => {
+    const out = output();
+    await runTunnelOff({
+      argv: ["--home", home],
+      personHome,
+      platform: process.platform,
+      stdout: out.stream,
+    });
+    return out.text;
+  };
+
+  it("turns the engine's tunnel on, makes a code that carries its host, and off again", async () => {
+    const { personHome, home } = homes();
+    const stand = tunnelStand();
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+    );
+    const text = await pairIn(personHome, ["--home", home, "--tailscale"]);
+    expect(text).toContain(`Address: ${HOST}\n`);
+    expect(text).toContain(`Link: ${pairLink(HOST, codeOf(text))}\n`);
+    const peer = await connect(serving.engine.port, { host: HOST });
+    peer.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      pair: { code: codeOf(text), name: "Phone" },
+    });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
+
+    expect(await tunnelOff(personHome, home)).toBe("The engine's entry on Tailscale is removed.\n");
+    expect(await tunnelOff(personHome, home)).toBe("No entry on Tailscale serves this engine.\n");
+  });
+
+  it("makes no code when the tunnel is not available, and says what to run by hand", async () => {
+    const { personHome, home } = homes();
+    const stand = tunnelStand({ found: false });
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+    );
+    const out = output();
+    await expect(
+      runPair({
+        argv: ["--home", home, "--tailscale"],
+        personHome,
+        platform: process.platform,
+        stdout: out.stream,
+      }),
+    ).rejects.toThrow(
+      new Error(
+        `Tailscale is not on this computer. To serve the engine by hand: tailscale serve --bg --https=443 http://127.0.0.1:${serving.engine.port}`,
+      ),
+    );
+    expect(out.text).toBe("");
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      sharing: false,
+    });
+    await expect(
+      pairIn(personHome, ["--home", home, "--tailscale", "--host", HOST]),
+    ).rejects.toThrow("--tailscale and --host can't be given together.");
+  });
+
+  it("leaves an entry it did not add, and names a leftover, each with its command", async () => {
+    const { personHome, home } = homes();
+    const stand = tunnelStand();
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+    );
+    stand.byHand(8443, `http://127.0.0.1:${serving.engine.port}`);
+    expect(await tunnelOff(personHome, home)).toBe(
+      "The entry serving this engine on Tailscale was not added by it; to remove it by hand: tailscale serve --https=8443 --set-path=/ off\n",
+    );
+    // An entry the engine added for a port it no longer listens on, still served.
+    stand.byHand(10000, "http://127.0.0.1:1");
+    writeFileSync(
+      join(home, "tunnel.json"),
+      JSON.stringify({
+        added: [{ httpsPort: 10000, target: "http://127.0.0.1:1", confirmed: true, writtenAt: 0 }],
+      }),
+    );
+    expect(await tunnelOff(personHome, home)).toContain(
+      "\nAn entry the engine added for an earlier port is still there; to remove it by hand: tailscale serve --https=10000 --set-path=/ off\n",
+    );
+  });
+});
+
+describe("pair", () => {
+  it("prints a code, its address and its link, and remembers the host given", async () => {
+    const { personHome, home } = homes();
+    const stand = tunnelStand();
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+    );
+    const text = await pairIn(personHome, ["--home", home, "--host", HOST]);
+    const code = codeOf(text);
+    expect(text).toMatch(new RegExp(`^Code: ${code}\nGood once, until .+\\.\nAddress: ${HOST}\n`));
+    expect(text).toContain(`Link: ${pairLink(HOST, code)}\n`);
+    expect(pairLink(HOST, code)).toBe(`clawtrate://pair?host=${HOST}&code=${code}`);
+
+    // The code lets a device in through that host.
+    const peer = await connect(serving.engine.port, { host: HOST });
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
+    expect(await peer.next()).toMatchObject({
+      t: "welcome",
+      device: { token: expect.any(String) },
+    });
+
+    // Next time the remembered host is used, and the tunnel is not looked at.
+    stand.byHand(8443, `http://127.0.0.1:${serving.engine.port}`);
+    const before = stand.calls.length;
+    expect(await pairIn(personHome, ["--home", home])).toContain(`Address: ${HOST}\n`);
+    expect(stand.calls.length).toBe(before);
+  });
+
+  it("keeps a host given with :443 as a device sends it, and pairs through it", async () => {
+    const { personHome, home } = homes();
+    const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const pairThrough = async (code: string) => {
+      const peer = await connect(serving.engine.port, { host: HOST });
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
+      expect(await peer.next()).toMatchObject({ t: "welcome" });
+    };
+    const first = await pairIn(personHome, ["--home", home, "--host", `${HOST.toUpperCase()}:443`]);
+    expect(first).toContain(`Address: ${HOST}\n`);
+    expect(first).toContain(`Link: ${pairLink(HOST, codeOf(first))}\n`);
+    await pairThrough(codeOf(first));
+    // The remembered host, with no flag.
+    const second = await pairIn(personHome, ["--home", home]);
+    expect(second).toContain(`Address: ${HOST}\n`);
+    await pairThrough(codeOf(second));
+    // One remembered with :443 by an earlier version is read the same way.
+    writeFileSync(
+      join(home, SERVE_FILE),
+      JSON.stringify({ port: serving.engine.port, host: `${HOST}:443` }),
+    );
+    const third = await pairIn(personHome, ["--home", home]);
+    expect(third).toContain(`Address: ${HOST}\n`);
+    await pairThrough(codeOf(third));
+    // The socket's own request takes the same rule.
+    expect(
+      await askControl(home, { request: "code", host: `${HOST}:443` }, process.platform),
+    ).toMatchObject({
+      host: HOST,
+    });
+  });
+
+  it("takes the address the tunnel serves this engine's port at, from the engine's look", async () => {
+    const { personHome, home } = homes();
+    const stand = tunnelStand();
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+    );
+    const { port } = serving.engine;
+    // An entry made by hand.
+    stand.byHand(8443, `http://127.0.0.1:${port}`);
+    const byHand = await pairIn(personHome, ["--home", home]);
+    expect(byHand).toContain(`Address: ${HOST}:8443\n`);
+    const peer = await connect(port, { host: `${HOST}:8443` });
+    peer.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      pair: { code: codeOf(byHand), name: "Phone" },
+    });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
+    // Nothing found by the tunnel is remembered.
+    expect(
+      existsSync(join(home, SERVE_FILE)) && readFileSync(join(home, SERVE_FILE), "utf8"),
+    ).not.toContain("host");
+  });
+
+  it("with no address makes no code and prints no link", async () => {
+    // No tunnel at all; no tunnel program; a tunnel that serves another port; one that serves
+    // this port over plain HTTP.
+    const setUps: ((port: number) => TunnelStarter | undefined)[] = [
+      () => undefined,
+      () => tunnelStand({ found: false }).starter,
+      (port) => {
+        const stand = tunnelStand();
+        stand.byHand(443, `http://127.0.0.1:${port + 1}`);
+        return stand.starter;
+      },
+      (port) => {
+        const stand = tunnelStand();
+        stand.tcp["80"] = { HTTP: true };
+        stand.web[`${HOST}:80`] = { Handlers: { "/": { Proxy: `http://127.0.0.1:${port}` } } };
+        return stand.starter;
+      },
+    ];
+    for (const setUp of setUps) {
+      const { personHome, home } = homes();
+      const port = await freePort();
+      await serveIn(personHome, ["--home", home, "--port", String(port)], setUp(port));
+      const out = output();
+      await expect(
+        runPair({
+          argv: ["--home", home],
+          personHome,
+          platform: process.platform,
+          stdout: out.stream,
+        }),
+      ).rejects.toThrow(
+        new Error(
+          `This engine can only be reached from this computer. Give the address a tunnel serves port ${port} at, with: clawtrate-engine pair --home ${home} --host <name>; or let the engine add one on Tailscale, with: clawtrate-engine pair --home ${home} --tailscale`,
+        ),
+      );
+      expect(out.text).toBe("");
+      expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+        sharing: false,
+      });
+    }
+  });
+
+  it("says to run serve when no engine runs in the home", async () => {
+    const { personHome, home } = homes();
+    await expect(pairIn(personHome, ["--home", home, "--host", HOST])).rejects.toThrow(
+      `No engine is running in ${home}; start one with: clawtrate-engine serve --home ${home}`,
+    );
+    const out = output();
+    await expect(
+      runStatus({ argv: [], personHome, platform: process.platform, stdout: out.stream }),
+    ).rejects.toThrow(
+      `No engine is running in ${defaultServeHome(personHome)}; start one with: clawtrate-engine serve`,
+    );
+  });
+
+  it("says what is wrong in one plain line, never the system's own error", async () => {
+    const { personHome, home } = homes();
+    const run = (argv: string[]) =>
+      runStatus({
+        argv: ["--home", home, ...argv],
+        personHome,
+        platform: process.platform,
+        stdout: output().stream,
+      });
+    const noEngine = `No engine is running in ${home}; start one with: clawtrate-engine serve --home ${home}`;
+    // A regular file where the socket would be.
+    mkdirSync(home, { mode: 0o700 });
+    writeFileSync(join(home, CONTROL_SOCKET), "");
+    await expect(run([])).rejects.toThrow(new Error(noEngine));
+    // A home whose path is too long for a socket: the line `serve` gives, before any connect.
+    const long = join(tempDir("serve-long-"), "h".repeat(120));
+    await expect(
+      runStatus({
+        argv: ["--home", long],
+        personHome,
+        platform: process.platform,
+        stdout: output().stream,
+      }),
+    ).rejects.toThrow("The home's path is too long for its control socket; use a shorter --home.");
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "says plainly that the home's settings file cannot be read",
+    async () => {
+      const { personHome, home } = homes();
+      mkdirSync(home, { mode: 0o700 });
+      const file = join(home, SERVE_FILE);
+      writeFileSync(file, "{}", { mode: 0o600 });
+      chmodSync(file, 0o000);
+      onTestFinished(() => chmodSync(file, 0o600));
+      const line = `The engine's settings file ${file} cannot be read.`;
+      await expect(serveIn(personHome, ["--home", home])).rejects.toThrow(new Error(line));
+    },
+  );
+
+  it("fails serve on a settings file it cannot understand, and leaves it as it is", async () => {
+    const { personHome, home } = homes();
+    mkdirSync(home, { mode: 0o700 });
+    const file = join(home, SERVE_FILE);
+    const line = `The engine's settings file ${file} cannot be understood; it is left as it is.`;
+    for (const text of ["{host", "[]", '"text"', '{"host":5}', '{"host":"a b"}']) {
+      writeFileSync(file, text);
+      await expect(serveIn(personHome, ["--home", home])).rejects.toThrow(new Error(line));
+      expect(readFileSync(file, "utf8")).toBe(text);
+    }
+  });
+
+  it("status and sharing off print their lines", async () => {
+    const { personHome, home } = homes();
+    const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    await pairIn(personHome, ["--home", home, "--host", HOST]);
+    const status = output();
+    await runStatus({
+      argv: ["--home", home],
+      personHome,
+      platform: process.platform,
+      stdout: status.stream,
+    });
+    expect(status.text).toBe(
+      `The engine ${serving.engine.engineId} listens on 127.0.0.1:${serving.engine.port}.\nSharing is on, with 0 devices.\n`,
+    );
+    const off = output();
+    await runSharingOff({
+      argv: ["--home", home],
+      personHome,
+      platform: process.platform,
+      stdout: off.stream,
+    });
+    expect(off.text).toBe("Sharing is off. Every device has to pair again.\n");
+  });
+});
+
+describe("on Windows", () => {
+  it("says in one line that the commands are not available yet", () => {
+    expect(personCommandUnavailable("serve", "win32")).toBe(
+      "clawtrate-engine serve is not available on Windows yet.",
+    );
+    expect(personCommandUnavailable("pair", "win32")).toBe(
+      "clawtrate-engine pair is not available on Windows yet.",
+    );
+    expect(personCommandUnavailable("serve", "darwin")).toBeUndefined();
+    expect(personCommandUnavailable("pair", "linux")).toBeUndefined();
+  });
+});

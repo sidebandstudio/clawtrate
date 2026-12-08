@@ -9,6 +9,7 @@ import {
   createBotResolver,
 } from "./bots/work.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
+import { startControlSocket, type ControlSocket } from "./control.ts";
 import { openHomeRecord, prepareHome } from "./home.ts";
 import {
   checkImports,
@@ -71,12 +72,23 @@ export interface StartEngineOptions {
    */
   setUp?: AgentSetUp;
   /**
+   * Listens on `<home>/control.sock` as well, where the person at this computer may make a code,
+   * read the status and turn sharing off, as the owner. Only `serve` asks for it.
+   */
+  control?: { platform: NodeJS.Platform };
+  /**
    * Lets the engine look at Tailscale on this computer and add or remove its own entry there
    * (`tunnel.on`, `tunnel.off`, `tunnel.look`), for an engine started for the person at this
    * computer. Without it, the shell has no `tunnel` and the calls are refused; nothing a client
    * sends turns it on.
    */
   tunnel?: TunnelStarter;
+  /**
+   * The port stays the one from the last start, kept in the record whatever points at it, or
+   * `fallback` when none is kept; `free` is asked before listening, and a port it says is held
+   * fails the start as a taken port does. For `serve`, whose person's own tunnel may point at it.
+   */
+  fixedPort?: { fallback: number; free(port: number): Promise<boolean> };
 }
 
 /** The port the engine kept is taken: it does not move, since a device or a tunnel points at it. */
@@ -139,12 +151,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let tools: ToolEndpoint | undefined;
   let scheduler: CheckInScheduler | undefined;
   let programs: AgentWork | undefined;
+  let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;
 
   const shutDown = async (): Promise<void> => {
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
+      const controlClosed = control?.close();
       // Name calls end first and at once: none is waited on, and none touches the record after.
       namer?.close();
       // Looks and sign-ins end with the engine; an install runs on to its end.
@@ -163,6 +177,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve);
       });
       await serverClosed;
+      await controlClosed;
       await sessionsClosed;
       await programsClosed;
       await Promise.race([stopped, giveUp]);
@@ -196,7 +211,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(setUp === undefined ? {} : { setUp }),
     });
     const kept = options.port === undefined ? record.rememberedPort() : undefined;
-    const port = options.port ?? kept;
+    const { fixedPort } = options;
+    const port = options.port ?? kept ?? fixedPort?.fallback;
+    if (fixedPort !== undefined && port !== undefined && !(await fixedPort.free(port))) {
+      throw new PortTakenError(port);
+    }
     /**
      * The port is kept while something points at it (a device session, an entry or a leftover of
      * the tunnel on record) and forgotten once nothing does.
@@ -204,7 +223,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const settlePort = (): void => {
       try {
         if (server === undefined || record === undefined) return;
-        const needed = record.deviceRows().all().length > 0 || tunnelHolds(folder);
+        const needed =
+          fixedPort !== undefined || record.deviceRows().all().length > 0 || tunnelHolds(folder);
         if (needed) record.rememberPort(server.port);
         else record.forgetPort();
       } catch {
@@ -249,10 +269,21 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       sessionsChanged: settlePort,
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
-      throw kept !== undefined && taken ? new PortTakenError(kept) : error;
+      const fixed = kept ?? (fixedPort === undefined ? undefined : port);
+      throw fixed !== undefined && taken ? new PortTakenError(fixed) : error;
     });
     tunnel?.listening(server.port);
     settlePort();
+    // Only once the home's lock is held: a socket file left in the home is then this engine's.
+    if (options.control !== undefined) {
+      const { port, owner } = server;
+      const { platform } = options.control;
+      control = await startControlSocket(
+        folder,
+        { port, engineId: record.engineId, owner },
+        { clock, platform },
+      );
+    }
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
     checkMainTasks(record, clock.now());

@@ -88,7 +88,8 @@ const CONNECTED = "Connected";
 
 /**
  * The state word for an account, as the gateway's status gives it (section
- * 4): nothing for `ok` and `static`; "Needs sign-in" for `missing`; an expiry
+ * 4): nothing for `ok` and `static`; "Needs sign-in" for `missing` (and the
+ * engine's `not-found`); an expiry
  * only for a kind the gateway cannot renew by itself (a `token`). A sign-in
  * that still works has no tone, its expiry plain words: amber only once it has
  * run out.
@@ -97,7 +98,8 @@ export function stateWord(
   account: GatewayAccount,
   now: number,
 ): { tone: "warn" | "danger" | null; word: string } {
-  if (account.status === "missing") return { tone: "warn", word: "Needs sign-in" };
+  if (account.status === "missing" || account.status === "not-found")
+    return { tone: "warn", word: "Needs sign-in" };
   if (account.type === "token" && account.status === "expired")
     return { tone: "danger", word: "Expired" };
   if (account.type === "token" && account.status === "expiring") {
@@ -110,6 +112,43 @@ export function stateWord(
     };
   }
   return { tone: null, word: CONNECTED };
+}
+
+/**
+ * On the engine, why an account can't answer: its agent's program isn't on `computer` (the one
+ * its bots run on), or isn't signed in. Null for one that can.
+ */
+export function engineState(account: GatewayAccount, computer: string): string | null {
+  if (account.status === "not-found") return `Not on ${computer}`;
+  if (account.status === "missing") return "Not signed in";
+  return null;
+}
+
+/** The engine's agents, as a person reads them: the engine client's `AGENT_NAMES`. */
+export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
+  codex: "Codex",
+  claude: "Claude Code",
+};
+
+/**
+ * On the engine, the line under Create while it is off for want of an account that can answer:
+ * nothing chosen (`chosen` null), or the account chosen can't answer. Null otherwise.
+ */
+export function engineCreateLine(
+  chosen: GatewayAccount | null,
+  anyReady: boolean,
+  computer: string,
+): string | null {
+  if (chosen === null)
+    return anyReady
+      ? "Choose what this bot runs on."
+      : `Neither Claude Code nor Codex is ready on ${computer} yet.`;
+  const agent = ENGINE_AGENT_NAMES[chosen.provider] ?? providerName(chosen.provider);
+  if (chosen.status === "missing")
+    return `${agent} isn't signed in on ${computer}, so it can't run this bot.`;
+  if (chosen.status === "not-found")
+    return `${agent} isn't on ${computer}, so it can't run this bot.`;
+  return null;
 }
 
 /** How old a lock's evidence is, against the connection it is shown on. */

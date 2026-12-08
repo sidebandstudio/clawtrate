@@ -25,30 +25,61 @@ export const defaultModelName = (agent: BotAgent): string => `${AGENT_NAMES[agen
 export const accountIdOf = (subscription: Pick<ShellSubscription, "agent" | "id">): string =>
   `${subscription.agent}:${subscription.id}`;
 
+/** A default subscription's title: the plan it is signed in to, as the agent's program names it. */
+const PLAN_TITLES: Readonly<Record<BotAgent, (max: boolean) => string>> = {
+  claude: (max) => (max ? "Your Claude Max plan" : "Your Claude plan"),
+  codex: () => "Your ChatGPT plan",
+};
+
 /**
- * An account's status from how its agent's program was last found: ready is usable; not found or
- * not signed in is `missing`, as a signed-out account is. While a look runs the account keeps what
- * it had (null before the first). An engine that cannot look at an agent says nothing against it.
+ * An account's status from how its agent's program was last found: ready is usable; not signed
+ * in is `missing`, as a signed-out account is, and not found is `not-found`. While a look runs
+ * the account keeps what it had, and one new since takes what its agent's others have (null
+ * before the first look). An engine that cannot look at an agent says nothing against it.
  */
-function statusOf(shell: Shell, agent: BotAgent, held: GatewayAccount | undefined) {
+function statusOf(
+  shell: Shell,
+  agent: BotAgent,
+  held: GatewayAccount | undefined,
+  agentHeld: GatewayAccount | undefined,
+) {
   const found = shell.agents?.find((each) => each.agent === agent);
   if (found === undefined || found.state === "ready") return "ok";
-  if (found.state === "looking") return held?.status ?? null;
-  return "missing";
+  if (found.state === "looking") return (held ?? agentHeld)?.status ?? null;
+  return found.state === "not-signed-in" ? "missing" : "not-found";
 }
 
-function accountOf(subscription: ShellSubscription, status: string | null): GatewayAccount {
+function accountOf(
+  subscription: ShellSubscription,
+  shell: Shell,
+  held: AccountsState,
+  computer: string,
+): GatewayAccount {
+  const { agent } = subscription;
+  const id = accountIdOf(subscription);
+  const own = held.accounts.find((each) => each.id === id);
+  const found = shell.agents?.find((each) => each.agent === agent);
+  // The plan is reported only while ready: a look under way keeps the title it had.
+  const max =
+    found?.state === "looking" ? own?.title === PLAN_TITLES[agent](true) : found?.plan === "max";
   return {
-    id: accountIdOf(subscription),
-    provider: subscription.agent,
+    id,
+    provider: agent,
     label: subscription.name,
     type: null,
-    status,
+    status: statusOf(
+      shell,
+      agent,
+      own,
+      held.accounts.find((each) => each.provider === agent),
+    ),
     expiresAt: null,
     kind: "subscription",
     made: null,
     keptBy: null,
     logoutSupported: false,
+    title: subscription.isDefault ? PLAN_TITLES[agent](max) : subscription.name,
+    detail: `Through ${AGENT_NAMES[agent]} on ${computer}.`,
   };
 }
 
@@ -72,15 +103,9 @@ export function foldAccounts(
   now: number,
 ): ClawtrateState {
   const held = state.accounts;
+  const computer = state.connection.computer ?? "this computer";
   const accounts = shell.subscriptions.map((subscription) =>
-    accountOf(
-      subscription,
-      statusOf(
-        shell,
-        subscription.agent,
-        held.accounts.find((each) => each.id === accountIdOf(subscription)),
-      ),
-    ),
+    accountOf(subscription, shell, held, computer),
   );
   const agents = [...new Set(shell.subscriptions.map((each) => each.agent))];
   const status = accounts.every((account) => account.status !== null) ? "ready" : "loading";

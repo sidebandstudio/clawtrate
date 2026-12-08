@@ -704,6 +704,31 @@ button.b-choice:hover {
 }
 
 /* new: model and effort, side by side. Two pill buttons that open menus. */
+/* The engine's one model for an account, as words: nothing opens. */
+.b-model-plain {
+  margin: 0 2px;
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--text);
+}
+
+/* An account on the engine that can't answer: no hover, as nothing is chosen by pressing it. */
+button.b-choice[data-state="unready"]:hover {
+  background: transparent;
+}
+
+/* Its state gives way before the row does: a long computer name ends in an ellipsis. */
+.b-choice[data-state="unready"] .settings-card-state {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.b-choice[data-state="unready"] .settings-card-state > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .b-pair {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);

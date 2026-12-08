@@ -21,6 +21,7 @@ import {
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
+import type { Sharing, ShellTunnel } from "./wire/frames.ts";
 import {
   callScope,
   commandScope,
@@ -122,7 +123,22 @@ export interface EngineServer {
   close(): Promise<void>;
   /** The last error a command threw; a client is told only that it failed. */
   readonly lastError: unknown;
+  /** The calls the owner makes on devices and the tunnel, and what the shell says of both. */
+  readonly owner: ServerOwner;
 }
+
+/** What the person at this computer may do without a socket of the server's own. */
+export interface ServerOwner {
+  /** Answered when its work ends; `signal` aborts when whoever asked has gone. */
+  call(kind: OwnerCall, payload: Payload, signal: AbortSignal): Promise<Answered>;
+  sharing(): Sharing;
+  /** The tunnel as last looked at; undefined for an engine without one. */
+  tunnel(): ShellTunnel | undefined;
+  /** The host the tunnel serves the engine at, after a look when the last one is old. */
+  tunnelHost(): Promise<string | undefined>;
+}
+
+export type OwnerCall = "device.code.create" | "sharing.off" | "tunnel.on" | "tunnel.off";
 
 interface Connection {
   socket: WebSocket;
@@ -672,6 +688,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     close: () => (closing ??= shutDown()),
     get lastError() {
       return lastError;
+    },
+    owner: {
+      async call(kind, payload, signal) {
+        if (Object.hasOwn(deviceCallTable, kind)) {
+          return deviceCallTable[kind]!(payload, { deviceId: undefined, host: local });
+        }
+        const caller = Object.hasOwn(callers, kind) ? callers[kind] : undefined;
+        return caller === undefined ? { refused: "unknown call" } : caller(payload, signal);
+      },
+      sharing: () => devices.sharing(),
+      tunnel: () => tunnel?.shell(),
+      tunnelHost: async () => tunnel?.freshHost(),
     },
   };
 }
