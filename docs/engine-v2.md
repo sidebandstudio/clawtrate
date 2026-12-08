@@ -8,11 +8,11 @@ The engine is a local program. It keeps a record of bots, tasks, messages and tu
 
 What it never does:
 
-- It holds no sign-in and reads none. An agent program runs on the person's own settings and sign-in. The engine only starts it, and never opens anything inside an agent program's home.
+- It holds no sign-in. An agent program runs on the person's own settings and sign-in. The engine only starts it, and never opens anything inside an agent program's home. When it imports from another product, files that hold only sign-ins are never opened, and from a settings file that may also hold keys only the named fields are kept.
 - It calls no model itself. Even a task's name is asked of the bot's own agent program.
-- The `clawtrate-engine` program takes the owner's secret only from a pipe, never from an argument, an environment variable or a file (see [Run the engine](#run-the-engine)).
+- The `clawtrate-engine` program takes the owner's secret from a descriptor its parent passes (`--secret-fd`), never from an argument or an environment variable. A terminal is refused (see [Run the engine](#run-the-engine)).
 - It listens on `127.0.0.1` unless told otherwise.
-- It never writes into another product's home when it imports from one.
+- When it imports from another product, it changes nothing that product keeps. Files are opened read-only. A database the other product has open is read the way SQLite lets a second program read it, which only marks the read in that database's shared-memory file.
 
 ## The packages
 
@@ -20,7 +20,7 @@ What it never does:
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `packages/engine`        | The engine: the record, the socket, the turns and the `clawtrate-engine` program. `@clawtrate/engine/wire` exports the frame types alone.                                                                                       |
 | `packages/agents`        | The adapter interface, the Codex and Claude adapters, the scripted agent and the recording player.                                                                                                                              |
-| `packages/import`        | Reads another product's home on this computer and never writes to it. The code names the two it reads `openclaw` and `hermes` (`readOpenClawHome`, `readHermesHome`). Only the engine's `import` folder uses it.                |
+| `packages/import`        | Reads another product's home on this computer and changes nothing it keeps. The code names the two it reads `openclaw` and `hermes` (`readOpenClawHome`, `readHermesHome`). Only the engine's `import` folder uses it.          |
 | `packages/engine-client` | The app's client of the engine. It says hello, follows the shell and the open tasks, folds frames into the `@clawtrate/core` state, and reconnects from the sequences it holds. A command it cannot answer gets `NotAvailable`. |
 
 Inside `packages/engine/src`:
@@ -107,7 +107,7 @@ It prints one line once it listens, then stops when its standard input ends:
 ```
 
 - `--home <folder>`: the engine's folder, made when missing. It holds `record.sqlite` and `bots/`. The engine sets the folders to `0700` and the record to `0600`. One engine at a time runs in a home: a second one is refused with `Another engine is running in <home>.`
-- `--secret-fd <n>`: a pipe the parent passes, 3 or more (0 to 2 are the engine's own). The engine reads the owner's secret up to its first line break, then closes it. A terminal is refused. The secret is at most 1024 bytes, at least 32 characters, and has at least 16 different characters.
+- `--secret-fd <n>`: a descriptor the parent passes, usually a pipe, 3 or more (0 to 2 are the engine's own). The engine reads the owner's secret up to its first line break, then closes it. A terminal is refused. The secret is at most 1024 bytes, at least 32 characters, and has at least 16 different characters.
 - It stops when its standard input ends, or on `SIGTERM` or `SIGINT`. It closes every agent session it started. On a bad argument or secret it prints the reason on standard error and exits with 1.
 
 The `3< <(…)` form is bash. A parent program passes the pipe as a fourth entry of the child's standard streams instead.
