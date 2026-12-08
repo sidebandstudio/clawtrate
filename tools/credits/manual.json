@@ -117,6 +117,11 @@
           "shipsIn": []
         },
         {
+          "repoPath": "apps/desktop/src/engine/login-path.ts",
+          "upstream": "packages/shared/src/shell.ts, apps/server/src/os-jank.ts (reading PATH from the login shell, commit c1c461d0)",
+          "shipsIn": ["desktop"]
+        },
+        {
           "repoPath": "packages/core/src/task-names.ts",
           "upstream": "ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.)",
           "shipsIn": ["desktop", "mobile"]
