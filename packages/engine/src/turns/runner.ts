@@ -11,6 +11,7 @@ import type {
   TurnFailure,
 } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
+import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
@@ -34,6 +35,10 @@ export interface BotSetup {
   readonly folder: string;
   /** The agent kind, a key of `agents`. */
   readonly agent: string;
+  /** The subscription it runs on; the agent's default when not given. */
+  readonly subscription?: string;
+  /** That subscription's home, which the agent's program is started with; none for a default. */
+  readonly home?: string;
   readonly model?: string;
   readonly effort?: string;
   readonly permissions?: PermissionMode;
@@ -98,6 +103,10 @@ const FAILURE_KINDS: Record<TurnFailure["kind"], FailureKind> = {
   other: "other",
 };
 
+/** An ISO 8601 time that names its zone, in milliseconds; NaN for one that does not. */
+const zonedTime = (text: string | undefined): number =>
+  text !== undefined && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text) ? Date.parse(text) : NaN;
+
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** A task's open agent session, kept for its later turns. */
@@ -106,6 +115,10 @@ interface Held {
   /** The bot's setup it was opened with; a change opens a new one. */
   readonly key: string;
   readonly botId: string;
+  /** The subscription it was opened under, which what it reports is about. */
+  readonly subscription: string;
+  /** Opened fresh because its task's conversation was made under another subscription. */
+  moved: boolean;
   sessionId: string | null;
   closeIdle?: (() => void) | undefined;
   /** What the session was last told of what can change; nothing yet when it resumed a conversation. */
@@ -123,6 +136,8 @@ interface Running {
   session?: Held;
   /** The agent said it started: from then on it can be stopped or steered. */
   started: boolean;
+  /** The agent has answered: its subscription is in use. */
+  answered: boolean;
   /** What the session knows once the agent has taken this turn and its note. */
   told?: Told;
   readonly whenStarted: Promise<void>;
@@ -149,6 +164,7 @@ function newRunning(id: string, taskId: string): Running {
     taskId,
     count: 0,
     started: false,
+    answered: false,
     whenStarted,
     markStarted,
     stopRequested: false,
@@ -232,7 +248,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
-    const resetsAt = failure?.kind === "usage_limit" ? Date.parse(failure.resetsAt ?? "") : NaN;
+    // A time without its zone would be read in this computer's: it is taken as none.
+    const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage: failure.message ?? null,
@@ -240,6 +257,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     };
     // Its open items and requests are settled in the same commit.
     report(turn, "turn.end", { status, ...failed });
+    if (status === "finished") markAnswered(turn);
+    // A usage limit is the subscription's: a bot on another one goes on.
+    if (failure?.kind === "usage_limit" && turn.session !== undefined) {
+      commitAs(turn.taskId, `${turn.id}:out`, "subscription.out", {
+        subscriptionId: turn.session.subscription,
+        until: failed?.resetsAt ?? null,
+      });
+    }
     if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
     const held = turn.session;
     if (held !== undefined && sessions.get(turn.taskId) === held) {
@@ -247,6 +272,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     turn.markStarted(); // What waits for a start that will not come goes on.
     turn.markEnded();
+  };
+
+  /** Once a turn has an answer, a usage limit its subscription was marked with is over. */
+  const markAnswered = (turn: Running): void => {
+    if (turn.answered || turn.session === undefined) return;
+    turn.answered = true;
+    const subscriptionId = turn.session.subscription;
+    // Read first, so a turn on a subscription in use writes nothing more.
+    const marked = record.view((state) => state.subscriptionState(subscriptionId)?.outAt != null);
+    if (marked) commitAs(turn.taskId, `${turn.id}:back`, "subscription.back", { subscriptionId });
   };
 
   const interrupt = (turn: Running): void => {
@@ -277,8 +312,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const id = event.agentSessionId;
     if (id === undefined || id === held.sessionId) return;
     held.sessionId = id;
-    commitAs(taskId, `session:${taskId}:${id}`, "turn.session", { taskId, agentSessionId: id });
-    if (event.conversationGone) {
+    commitAs(taskId, `session:${taskId}:${held.subscription}:${id}`, "turn.session", {
+      taskId,
+      agentSessionId: id,
+      subscriptionId: held.subscription,
+    });
+    if (event.conversationGone || held.moved) {
+      held.moved = false;
       commitAs(taskId, `fresh:${taskId}:${id}`, "turn.line", {
         taskId,
         text: FRESH_CONVERSATION_LINE,
@@ -288,6 +328,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   const onEvent = (taskId: string, held: Held, event: AgentEvent): void => {
     if (event.type === "session") return onSession(taskId, held, event);
+    if (event.type === "limits") {
+      // The record merges it into what it has, and keeps nothing when nothing changed.
+      commitAs(taskId, `limits:${randomUUID()}`, "subscription.limits", {
+        subscriptionId: held.subscription,
+        limits: event.limits,
+      });
+      return;
+    }
     const turn = active.get(taskId);
     // Work that outlives its turn is not the next turn's.
     if (turn === undefined || turn.session !== held || event.turnId !== turn.id) return;
@@ -300,8 +348,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         if (turn.stopRequested) interrupt(turn);
         return;
       case "message":
+        markAnswered(turn);
         return onMessage(turn, event);
       case "work_item": {
+        markAnswered(turn);
         const { id: itemId, kind, status, title, detail } = event;
         report(turn, "turn.item", { itemId, kind, status, title, detail: detail ?? null });
         return;
@@ -333,7 +383,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     if (kept !== undefined) await closeSession(task.id, kept);
     if (closing) throw new EngineClosingError();
-    const resume = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
+    const subscription = bot.subscription ?? bot.agent;
+    // The program never starts on a home that is no longer the folder that was added.
+    if (bot.home !== undefined && ownFolder(bot.home) === undefined) {
+      throw new Error(SUBSCRIPTION_HOME_CHANGED);
+    }
+    const earlier = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
+    // A conversation made under one home cannot be carried on under another.
+    const moved = earlier !== null && task.agentSubscription !== subscription;
+    const resume = moved ? null : earlier;
     const start = situation?.start(task, messages, bot);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session.
@@ -343,6 +401,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       cwd: bot.folder,
       instructions: start?.text ?? ownAndRules.join("\n"),
       env,
+      ...(bot.home === undefined ? {} : { home: bot.home }),
       ...(resume ? { resumeSessionId: resume } : {}),
       ...(bot.model === undefined ? {} : { model: bot.model }),
       ...(bot.effort === undefined ? {} : { effort: bot.effort }),
@@ -359,7 +418,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           granted?.revoke();
           return session.close().catch(() => {});
         }
-        const kept: Held = { session, key, botId: task.botId, sessionId: task.agentSessionId };
+        const sessionId = moved ? null : task.agentSessionId;
+        const kept: Held = { session, key, botId: task.botId, subscription, moved, sessionId };
         if (granted !== undefined) kept.revoke = granted.revoke;
         // A resumed conversation keeps what it was told when it began: it is told everything again.
         if (!resume) kept.told = start?.told;

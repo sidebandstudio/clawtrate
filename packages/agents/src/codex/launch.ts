@@ -24,9 +24,21 @@ export interface LaunchHost {
 
 const THIS_HOST: LaunchHost = { platform: process.platform, exists: existsSync };
 
+/** The variable Codex reads its home folder from: its settings, sign-in and conversations. */
+export const CODEX_HOME_VARIABLE = "CODEX_HOME";
+
+/** The environment with Codex's home set to `home`, when there is one; every Codex start uses it. */
+export function codexEnv(
+  env: Readonly<Record<string, string>>,
+  home: string | undefined,
+): Record<string, string> {
+  return home === undefined ? { ...env } : { ...env, [CODEX_HOME_VARIABLE]: home };
+}
+
 /**
  * `codex app-server` from the person's PATH (or `codexPath`), in the session's folder, with the
- * session's environment. Codex's home is never set: it runs on the person's own settings.
+ * session's environment. Codex's home is set only when the session names one; otherwise it runs
+ * on the person's own settings.
  */
 export function codexLaunch(
   input: OpenSessionInput,
@@ -34,7 +46,7 @@ export function codexLaunch(
   host: LaunchHost = THIS_HOST,
 ): CodexLaunch {
   const args = ["app-server"];
-  const env: Record<string, string> = { ...input.env };
+  const env = codexEnv(input.env, input.home);
   if (input.toolServer) {
     // `-c` values are TOML; a JSON string is a valid TOML string.
     args.push(
@@ -82,7 +94,7 @@ function codexCall(
   codexPath: string | undefined,
   host: LaunchHost,
 ): ProgramCall {
-  const env = { ...input.env };
+  const env = codexEnv(input.env, input.home);
   const command = codexPath ?? "codex";
   if (host.platform !== "win32") return { command, args, cwd: input.cwd, env, stdin };
   return {

@@ -18,6 +18,7 @@ export const RECORDINGS = [
   "late_item/codex_transcript.ndjson",
   "resume_gone/codex_transcript.ndjson",
   "secrets_in_output/codex_transcript.ndjson",
+  "limits_at_open/codex_transcript.ndjson",
   "command_output_streaming/claude_transcript.ndjson",
   "tool_call_denied_write/claude_transcript.ndjson",
   "turn_interrupt_mid_tool/claude_transcript.ndjson",
@@ -33,6 +34,7 @@ export const RECORDINGS = [
   "resume_missing_stderr/claude_transcript.ndjson",
   "tool_server/claude_transcript.ndjson",
   "secret_echo/claude_transcript.ndjson",
+  "rate_limits/claude_transcript.ndjson",
 ];
 
 export function readRecording(name: string): string {

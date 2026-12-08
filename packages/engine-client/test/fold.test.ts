@@ -16,6 +16,7 @@ const task = {
   status: "running",
   waitingFor: null,
   agentSessionId: null,
+  agentSubscription: null,
   titleSource: "person",
   pinned: false,
   unread: false,
@@ -359,6 +360,7 @@ describe("the shell and the connection", () => {
         model: null,
         effort: null,
         permissions: "full",
+        subscription: "codex",
         status: "ready",
         failure: null,
         nameBy: null,
@@ -366,6 +368,7 @@ describe("the shell and the connection", () => {
         renameId: null,
       },
     ],
+    subscriptions: [],
   });
   const read = { gatewayId: "engine", target: 1, connectedAt: 7 };
 

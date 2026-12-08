@@ -201,6 +201,7 @@ describe("bots in the record", () => {
       "previousName",
       "renameId",
       "status",
+      "subscription",
     ]);
     expect(JSON.stringify(e.shells)).not.toContain(".removed");
   });
@@ -607,6 +608,7 @@ describe("bots in the record", () => {
     expect(await resolve("notes")).toEqual({
       folder: join(root, "notes"),
       agent: "codex",
+      subscription: "codex",
       permissions: "full-access",
       instructions: "Keeps notes.\n",
       rules: "The engine's rules.",

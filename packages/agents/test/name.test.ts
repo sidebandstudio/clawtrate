@@ -87,6 +87,28 @@ const CLAUDE_ARGS = [
   "dontAsk",
 ];
 
+describe("a task's name under a subscription", () => {
+  const VARIABLES = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME" } as const;
+  it.each(["claude", "codex"] as const)(
+    "%s's call runs with its home variable set to the subscription's, and unset for the default",
+    async (kind) => {
+      const { adapter, answer } = ADAPTERS[kind];
+      const home = "/tmp/name-test-home";
+      const named = standIn({ code: 0, stdout: answer("Login failure") });
+      await expect(adapter(named.start).nameTask({ ...input, home })).resolves.toBe(
+        "Login failure",
+      );
+      // Every call, a list of the tool servers included, runs under that home.
+      expect(named.calls.map((call) => call.env)).toEqual(
+        named.calls.map(() => ({ ...env, [VARIABLES[kind]]: home })),
+      );
+      const plain = standIn({ code: 0, stdout: answer("Login failure") });
+      await adapter(plain.start).nameTask(input);
+      expect(plain.calls.map((call) => call.env)).toEqual(plain.calls.map(() => env));
+    },
+  );
+});
+
 describe("a task's name from the Claude Code program", () => {
   it("is one print-mode call with no tools, nothing saved and no tool server", async () => {
     const { start, calls, stops } = standIn({ code: 0, stdout: claudeJson("Login failure") });
