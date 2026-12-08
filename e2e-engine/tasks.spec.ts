@@ -24,7 +24,13 @@ async function openBot(page: Page, url: string, bot: string): Promise<void> {
 async function newBot(page: Page, bot: string, url = URL): Promise<void> {
   await seedBot(url, bot);
   await openBot(page, url, bot);
-  await expect(page.getByTestId("composer-input")).toBeVisible();
+  // The empty task's own screen shows only once its transcript has loaded.
+  await expect(
+    transcript(page).getByRole("heading", {
+      level: 1,
+      name: /^(Send a message to start|Nothing here yet)$/,
+    }),
+  ).toBeVisible();
   await expect(tasksOf(page, bot).getByTestId("task")).toHaveCount(0);
   await expect(page.getByText(NO_SUCH_TASK)).toHaveCount(0);
 }
@@ -73,6 +79,8 @@ test("F-112: a question card answered from the screen, and the turn goes on", as
   await expect(
     transcript(page).getByText("Watered the bed you chose.", { exact: true }),
   ).toHaveCount(1);
+  // The reply stayed in the main task, which the rail does not list.
+  await expect(tasksOf(page, "Basil").getByTestId("task")).toHaveCount(0);
 });
 
 test("F-163: an approval resolved from the screen", async ({ page }) => {

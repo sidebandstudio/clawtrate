@@ -54,26 +54,26 @@ describe("a bot's main task on the engine", () => {
     expect(tasksUnderBot(listed(me, botId))).toEqual([]);
   });
 
-  it("starts a new, empty main task, the old one staying in the rail with its messages", async () => {
+  it("answers newMainTask with the main task it has, however often, and moves nothing", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["Hello."] }]]);
     const me = await peer(address);
     const botId = await bot(me);
-    const old = mainKey(me, botId);
-    await opened(me, old, 0);
-    await me.apply({ type: "sendMessage", key: old, text: "Hi", mode: "auto", attachmentIds: [] });
-    await opened(me, old, 2);
+    const main = mainKey(me, botId);
+    await opened(me, main, 0);
+    await me.apply({ type: "sendMessage", key: main, text: "Hi", mode: "auto", attachmentIds: [] });
+    await opened(me, main, 2);
 
-    const { key } = await me.apply({ type: "newMainTask", botId });
-    expect(key).not.toBe(old);
-    expect(mainKey(me, botId)).toBe(key);
-    expect(tasksUnderBot(listed(me, botId)).map((task) => [task.key, task.title])).toEqual([
-      [old, "Hi"],
-    ]);
-    expect(said(me.client.state.transcripts[old])).toEqual([
+    const first = await me.apply({ type: "newMainTask", botId });
+    const second = await me.apply({ type: "newMainTask", botId });
+    expect([first.key, second.key]).toEqual([main, main]);
+    const sent = me.sockets.flatMap((socket) => socket.sent.map((frame) => frame.kind));
+    expect(sent).not.toContain("task.main.new");
+    expect(mainKey(me, botId)).toBe(main);
+    expect(tasksUnderBot(listed(me, botId))).toEqual([]);
+    expect(said(me.client.state.transcripts[main])).toEqual([
       ["user", "Hi"],
       ["assistant", "Hello."],
     ]);
-    expect((await opened(me, key, 0)).runs).toEqual([]);
   });
 
   it("keeps the main task when the bot's last other task is archived", async () => {

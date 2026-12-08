@@ -76,8 +76,10 @@ export const TASK_COMMANDS = {
   async newTask(command, { client }) {
     return { key: await newTask(client, command.botId, command.label) };
   },
-  // The bot's main task becomes an ordinary one, and a new, empty one becomes its main task.
+  // The bot's main task, as on a gateway however often it is asked; made only when it has none.
   async newMainTask(command, { client }) {
+    const main = client.state.tasksByBot[command.botId]?.find((task) => task.isMain === true);
+    if (main !== undefined) return { key: main.key };
     const { made } = await client.command("task.main.new", { botId: command.botId });
     return { key: made[0]! };
   },
