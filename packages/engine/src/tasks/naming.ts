@@ -41,8 +41,12 @@ export interface Namer {
 
 type NameAnswer = { value: NameOutcome } | { refused: string };
 
-/** What the agent names the task from: what the person asked and how the bot began. */
-function nameFrom(messages: readonly Message[]): string | undefined {
+/**
+ * What the agent names the task from: what the person asked and how the bot began. In a task
+ * holding a conversation brought over, only what came after its last line counts.
+ */
+function nameFrom(all: readonly Message[]): string | undefined {
+  const messages = all.slice(all.findLastIndex((message) => message.line !== null) + 1);
   const asked = messages.find((message) => message.role === "person");
   if (asked === undefined || asked.text.trim() === "") return undefined;
   const reply = messages.find(
