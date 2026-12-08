@@ -3,7 +3,16 @@
 // It never follows a link: not a linked bot folder, nor a link inside one (see files.ts for
 // what that guarantees while the bot's agent changes its folder).
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  type BigIntStats,
+} from "node:fs";
 import { join } from "node:path";
 import {
   AGENTS,
@@ -160,26 +169,46 @@ function removedIds(root: string): Set<string> {
   return new Set(readdirSync(removed).flatMap((entry) => REMOVED_ENTRY.exec(entry)?.[1] ?? []));
 }
 
-/** The empty folder that holds a bot's name, as it was seen when it was taken. */
-interface Claim extends Folder {
-  id: string;
+/**
+ * The file-system calls that put a bot's folder in place; a test gives ones that behave as another
+ * system's do. `stat` is `lstat` with bigint numbers, undefined when nothing is at the path.
+ */
+export interface FolderCalls {
+  rename: (from: string, to: string) => void;
+  stat: (path: string) => BigIntStats | undefined;
 }
 
-const claimed = (root: string, id: string): Claim => {
-  const folder = seeFolder(join(root, id));
-  if (folder === undefined) throw new BotError("unavailable", "the name was taken");
-  return { ...folder, id };
+const SYSTEM_CALLS: FolderCalls = {
+  rename: renameSync,
+  stat: (path) => lstatSync(path, { bigint: true, throwIfNoEntry: false }),
+};
+
+/** The empty folder that holds a bot's name, as it was seen when it was taken. */
+interface Claim {
+  id: string;
+  path: string;
+  dev: bigint;
+  ino: bigint;
+  birthtimeNs: bigint;
+}
+
+const claimed = (root: string, id: string, calls: FolderCalls): Claim => {
+  const path = join(root, id);
+  const entry = calls.stat(path);
+  if (entry?.isDirectory() !== true) throw new BotError("unavailable", "the name was taken");
+  const { dev, ino, birthtimeNs } = entry;
+  return { id, path, dev, ino, birthtimeNs };
 };
 
 /** Takes the first free folder name by making it empty; a name another create took is skipped. */
-function claimFolder(root: string, base: string): Claim {
+function claimFolder(root: string, base: string, calls: FolderCalls): Claim {
   const removed = removedIds(root);
   for (let n = 1; ; n++) {
     const id = n === 1 ? base : `${base}-${n}`;
     if (removed.has(id) || isDeviceName(id)) continue;
     try {
       mkdirSync(join(root, id));
-      return claimed(root, id);
+      return claimed(root, id, calls);
     } catch (error) {
       if (codeOf(error) !== "EEXIST") throw error;
     }
@@ -192,16 +221,16 @@ function isEmptyFolder(path: string): boolean {
 }
 
 /** Takes exactly the folder `id` by making it empty, or by taking over an empty one a claim left. */
-function claimExact(root: string, id: string): Claim {
+function claimExact(root: string, id: string, calls: FolderCalls): Claim {
   if (!BOT_FOLDER.test(id) || isDeviceName(id)) throw new BotError("invalid", "not a bot's id");
   const taken = () => new BotError("exists", "another folder has the bot's name");
   if (removedIds(root).has(id)) throw taken();
   try {
     mkdirSync(join(root, id));
-    return claimed(root, id);
+    return claimed(root, id, calls);
   } catch (error) {
     if (codeOf(error) !== "EEXIST") throw error;
-    if (isEmptyFolder(join(root, id))) return claimed(root, id);
+    if (isEmptyFolder(join(root, id))) return claimed(root, id, calls);
     throw taken();
   }
 }
@@ -216,9 +245,6 @@ export function clearUnfinishedCreate(root: string, id: string): void {
     if (isEmptyFolder(join(root, id))) rmdirSync(join(root, id));
   });
 }
-
-/** Renames a folder; a test can give one that behaves as another system's does. */
-export type Rename = (from: string, to: string) => void;
 
 /** What Windows answers when a folder is renamed onto a folder that is there. */
 const ONTO_FOLDER = new Set<unknown>(["EPERM", "EEXIST", "ENOTEMPTY"]);
@@ -236,14 +262,23 @@ const pause = (ms: number): void => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
 
-/** Whether what is at the claim's path is still the real folder the claim made. */
-const isClaim = (claim: Claim, entry = entryAt(claim.path)): boolean =>
-  entry?.isDirectory() === true && entry.dev === claim.dev && entry.ino === claim.ino;
+/**
+ * Whether `entry`, what is at the claim's path, is still the real folder the claim made: the same
+ * device, inode and birth time. A file system can give a folder made just after the claim was
+ * removed the claim's inode number (ext4 often does), and the birth time tells them apart. Where
+ * the file system keeps no birth time, Node reports 0 (or, without statx, the change time), and a
+ * 0 leaves only the device and inode: such a folder is then taken for the claim.
+ */
+const isClaim = (claim: Claim, entry: BigIntStats | undefined): boolean =>
+  entry?.isDirectory() === true &&
+  entry.dev === claim.dev &&
+  entry.ino === claim.ino &&
+  entry.birthtimeNs === claim.birthtimeNs;
 
 /** Removes the claim while it is still the folder made; anything else there stays. */
-function releaseClaim(claim: Claim): void {
+function releaseClaim(claim: Claim, calls: FolderCalls): void {
   try {
-    if (isClaim(claim)) rmdirSync(claim.path);
+    if (isClaim(claim, calls.stat(claim.path))) rmdirSync(claim.path);
   } catch {
     // The failure that brought us here is the one to report.
   }
@@ -256,15 +291,15 @@ function releaseClaim(claim: Claim): void {
  * Something other than the claim at the name fails as unavailable and stays; any other failure is
  * the rename's own, and the claim is removed while it is still the folder made.
  */
-function renameOntoClaim(from: string, claim: Claim, rename: Rename): void {
+function renameOntoClaim(from: string, claim: Claim, calls: FolderCalls): void {
   let ours = true;
   for (let retries = 0; ;) {
     try {
-      rename(from, claim.path);
+      calls.rename(from, claim.path);
       return;
     } catch (error) {
       const code = codeOf(error);
-      const entry = entryAt(claim.path);
+      const entry = calls.stat(claim.path);
       if (entry !== undefined && !(ours && isClaim(claim, entry))) {
         throw new BotError("unavailable", "the name was taken");
       }
@@ -275,7 +310,7 @@ function renameOntoClaim(from: string, claim: Claim, rename: Rename): void {
         retries += 1;
         pause(HELD_WAIT_MS);
       } else {
-        if (ours) releaseClaim(claim);
+        if (ours) releaseClaim(claim, calls);
         throw error;
       }
     }
@@ -283,10 +318,16 @@ function renameOntoClaim(from: string, claim: Claim, rename: Rename): void {
 }
 
 /** Moves a bot to the folder `to`, which must be free, and gives it that id. */
-export function moveBot(root: string, from: string, to: string, rename: Rename = renameSync): Bot {
+export function moveBot(
+  root: string,
+  from: string,
+  to: string,
+  given: Partial<FolderCalls> = {},
+): Bot {
   return guard(label(from), () => {
+    const calls = { ...SYSTEM_CALLS, ...given };
     const { folder, bot } = openBot(root, from);
-    renameOntoClaim(folder, claimExact(root, to), rename);
+    renameOntoClaim(folder, claimExact(root, to, calls), calls);
     const moved = { ...bot, id: to };
     writeFile(walk(join(root, to), [], false) as Folder[], "bot.json", botJson(moved));
     flushFolder(root);
@@ -307,8 +348,9 @@ function removeStaleCreates(root: string): void {
 }
 
 /** Makes a bot, all at once: it is built under a temporary name and renamed into place. */
-export function createBot(root: string, input: NewBot, rename: Rename = renameSync): Bot {
+export function createBot(root: string, input: NewBot, given: Partial<FolderCalls> = {}): Bot {
   return guard("creating a bot", () => {
+    const calls = { ...SYSTEM_CALLS, ...given };
     checkRoot(root);
     const name = checkName(input.name);
     if (typeof input.job !== "string") throw new BotError("invalid", "a bot's job is text");
@@ -338,18 +380,20 @@ export function createBot(root: string, input: NewBot, rename: Rename = renameSy
       }
       writeNewFile(temp, "CLAUDE.md", CLAUDE_MD);
       claim =
-        input.id === undefined ? claimFolder(root, folderFor(name)) : claimExact(root, input.id);
+        input.id === undefined
+          ? claimFolder(root, folderFor(name), calls)
+          : claimExact(root, input.id, calls);
       const bot: Bot = { id: claim.id, ...fields };
       writeNewFile(temp, "bot.json", botJson(bot));
       flushFolder(temp);
       const into = claim;
       claim = undefined; // The rename clears the claim when it fails.
-      renameOntoClaim(temp, into, rename);
+      renameOntoClaim(temp, into, calls);
       flushFolder(root);
       return bot;
     } catch (error) {
       rmSync(temp, { recursive: true, force: true });
-      if (claim !== undefined) releaseClaim(claim);
+      if (claim !== undefined) releaseClaim(claim, calls);
       throw error;
     }
   });

@@ -16,7 +16,9 @@ import {
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
-import { BotError, createBot, listBots, moveBot, type Rename } from "../../src/index.ts";
+import { BotError, createBot, listBots, moveBot, type FolderCalls } from "../../src/index.ts";
+
+type Calls = Partial<FolderCalls>;
 
 const failed = (code: string): Error => Object.assign(new Error(code), { code });
 
@@ -30,24 +32,40 @@ const windows = (
     before?: (to: string, call: number) => void;
     held?: (call: number) => boolean;
   } = {},
-): Rename => {
+): Calls => {
   const calls = options.calls ?? [];
-  return (from, to) => {
-    calls.push([from, to]);
-    options.before?.(to, calls.length);
-    if (options.held?.(calls.length) === true) throw failed("EBUSY");
-    if (existsSync(to) && statSync(from).isDirectory()) throw failed("EPERM");
-    renameSync(from, to);
+  return {
+    rename(from, to) {
+      calls.push([from, to]);
+      options.before?.(to, calls.length);
+      if (options.held?.(calls.length) === true) throw failed("EBUSY");
+      if (existsSync(to) && statSync(from).isDirectory()) throw failed("EPERM");
+      renameSync(from, to);
+    },
   };
 };
 
 /** A rename that always fails with `code`, counting its calls. */
-const always =
-  (code: string, calls: string[][] = []): Rename =>
-  (from, to) => {
+const always = (code: string, calls: string[][] = []): Calls => ({
+  rename(from, to) {
     calls.push([from, to]);
     throw failed(code);
-  };
+  },
+});
+
+/**
+ * `lstat` as on a file system that gives a new folder the inode number of one just removed: every
+ * entry has the same device and inode, so only the birth time tells two folders apart.
+ */
+const sameInode = (path: string) => {
+  const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return (
+    entry &&
+    new Proxy(entry, {
+      get: (target, key) => (key === "dev" || key === "ino" ? 1n : Reflect.get(target, key)),
+    })
+  );
+};
 
 const refusal = (run: () => unknown): { code: string; message: string } => {
   try {
@@ -99,8 +117,10 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
     const rename = windows({
       before: (to, call) => {
         if (call !== 1) return;
+        // Made before the claim is removed, so it is certainly another entry, then put in place.
+        replace(`${to}.new`);
         rmdirSync(to);
-        replace(to);
+        renameSync(`${to}.new`, to);
         replaced = lstatSync(to);
       },
     });
@@ -116,6 +136,24 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
       replaced?.isSymbolicLink(),
       replaced?.isFile(),
     ]);
+  });
+
+  it("tells a folder made where its claim was from the claim by its birth time when the inode is the same", () => {
+    const root = tempDir("bots-");
+    const rename = windows({
+      before: (to, call) => {
+        if (call !== 1) return;
+        rmdirSync(to);
+        mkdirSync(to);
+      },
+    });
+
+    expect(refusal(() => createBot(root, ada, { ...rename, stat: sameInode }))).toEqual({
+      code: "unavailable",
+      message: "the name was taken",
+    });
+    expect(readdirSync(root)).toEqual(["ada"]);
+    expect(readdirSync(join(root, "ada"))).toEqual([]);
   });
 
   it("tries again while the folder is held, on the first rename and after the claim is removed", () => {
@@ -165,9 +203,11 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
 
   it("reports the rename's own error when its claim was gone before it", () => {
     const root = tempDir("bots-");
-    const rename: Rename = (_, to) => {
-      if (existsSync(to)) rmdirSync(to);
-      throw failed("EPERM");
+    const rename: Calls = {
+      rename(_, to) {
+        if (existsSync(to)) rmdirSync(to);
+        throw failed("EPERM");
+      },
     };
 
     expect(refusal(() => createBot(root, ada, rename))).toEqual({
