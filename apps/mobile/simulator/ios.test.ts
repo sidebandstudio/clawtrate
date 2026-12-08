@@ -11106,7 +11106,8 @@ describe("the iOS app", () => {
         },
         tap("Paste"),
         waitFor({ id: "review-setup-code", enabled: true }),
-        tap({ id: "review-setup-code" }),
+        // The keyboard's Go: at the largest size the keyboard covers Review code.
+        { pressKey: "Enter" },
         waitFor({ id: "setup-code-review" }),
       ];
       simctlOnce(["ui", env.device, "appearance", "dark"]);
