@@ -1,7 +1,9 @@
 // Getting each agent's program ready on the engine's computer: a look at whether it is there and
 // signed in, an install with its maker's own installer, and the start of its own sign-in. The
 // engine never reads what an installer or a sign-in prints, and never sees a link, a code or a
-// credential: a look's checks answer only found, signed in and a known plan's name.
+// credential: a look's checks answer only found, signed in, a known plan's name and the models the
+// program lists, which are kept in the record, one list a subscription, until a look replaces it.
+import { randomUUID } from "node:crypto";
 import { spawn as nodeSpawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import {
@@ -18,13 +20,16 @@ import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
 import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
 import type { TurnClock } from "../turns/runner.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
   AGENTS,
   type AgentState,
   type BotAgent,
   type ShellAgent,
+  type ShellModel,
   type SignInEnd,
 } from "../wire/frames.ts";
+import { shellModels } from "./models.ts";
 import {
   canRun,
   fetchInstaller,
@@ -249,6 +254,8 @@ interface Looked {
 /** A look's answer; `finished` false when it was cut short, so that nothing acts on it. */
 interface LookResult extends Looked {
   finished: boolean;
+  /** The program's models, cleaned; null when it listed none. */
+  models?: ShellModel[] | null;
 }
 
 /** What the engine last saw of an agent's default subscription. */
@@ -352,6 +359,17 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return found.at <= now && now - found.at < INSTALL_HOLD_MS ? "busy" : "unfinished";
   };
 
+  /** The models a look last kept for a subscription, and when it first saw them. */
+  const storedModels = (subscription: string) => {
+    const state = record.view((view) => view.subscriptionState(subscription));
+    const listed = state?.models == null ? null : (JSON.parse(state.models) as ShellModel[]);
+    return {
+      models: listed ?? [],
+      modelsListed: listed !== null,
+      modelsAt: state?.modelsAt ?? null,
+    };
+  };
+
   const list = (): ShellAgent[] =>
     kinds.map((agent): ShellAgent => {
       const seen = defaults.get(agent);
@@ -362,6 +380,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         agent,
         state: looking ? "looking" : seen.state,
         ...(looking || seen.plan === undefined ? {} : { plan: seen.plan }),
+        ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
         canInstall: canInstallHere,
         canSignIn: canSignInHere && canSignIn,
@@ -429,7 +448,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const looked = stateOf(answer);
         if (records !== undefined && looked.state !== "not-found")
           quietly(() => records.remove(before));
-        return { ...looked, finished: true };
+        const models = answer.found && answer.signedIn ? shellModels(answer.models) : null;
+        return { ...looked, finished: true, models };
       } finally {
         cancel();
         cut.abort();
@@ -437,10 +457,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       }
     })();
     looks.set(target.id, looking);
-    void looking.then(({ finished, ...looked }) => {
+    void looking.then(({ finished, models, ...looked }) => {
       looks.delete(target.id);
       if (closed) return;
       const lookedAt = clock.now();
+      // A finished look's list replaces the one kept, an empty answer included.
+      if (finished) keepModels(target.id, models ?? null);
       if (!isDefault) {
         if (finished) named.set(target.id, { ...looked, lookedAt });
         return;
@@ -455,6 +477,19 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       changed();
     });
     return looking;
+  };
+
+  const keepModels = (subscriptionId: string, models: ShellModel[] | null): void => {
+    try {
+      record.commit({
+        id: `${REPORT_ID_PREFIX}models:${subscriptionId}:${randomUUID()}`,
+        kind: "subscription.models",
+        payload: { subscriptionId, models },
+        at: clock.now(),
+      });
+    } catch {
+      // The record is closed: this process is ending.
+    }
   };
 
   const defaultTarget = (agent: BotAgent): Target => ({ id: agent, agent });
@@ -772,7 +807,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (held !== undefined) return { value: subscriptionLook(target, held) };
         const looked = await look(target, true);
         if (closed) return CLOSING;
-        const { finished: _, ...state } = looked;
+        const { finished: _, models: _models, ...state } = looked;
         return { value: subscriptionLook(target, state) };
       },
       async "agent.install"(payload) {

@@ -27,6 +27,10 @@ export interface Subscription {
 export interface SubscriptionState {
   limits: string | null;
   outAt: number | null;
+  /** The models its program last listed, as JSON; null when it listed none. */
+  models: string | null;
+  /** When that list was first seen. */
+  modelsAt: number | null;
 }
 
 export interface SubscriptionView {
@@ -75,6 +79,8 @@ export function subscriptionView(db: DatabaseSync): SubscriptionView {
       return {
         limits: row.limits_json === null ? null : String(row.limits_json),
         outAt: row.out_at === null ? null : Number(row.out_at),
+        models: row.models_json == null ? null : String(row.models_json),
+        modelsAt: row.models_at == null ? null : Number(row.models_at),
       };
     },
   };
@@ -317,6 +323,23 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       return { events: [{ kind: "subscription.out", payload }], effects: [] };
     },
 
+    /**
+     * What a look at its program found of its models, already cleaned, or null for none: kept
+     * when it differs from what is stored.
+     */
+    "subscription.models"(state, command) {
+      const { subscriptionId, models } = command.payload;
+      if (typeof subscriptionId !== "string" || state.subscription(subscriptionId) === undefined) {
+        return NOTHING;
+      }
+      const listed = Array.isArray(models) ? JSON.stringify(models) : null;
+      const stored = state.subscriptionState(subscriptionId);
+      if (stored !== undefined && stored.models === listed) return NOTHING;
+      if (stored === undefined && listed === null) return NOTHING;
+      const payload = { subscriptionId, models: listed === null ? null : models };
+      return { events: [{ kind: "subscription.models.seen", payload }], effects: [] };
+    },
+
     /** A turn on it got an answer: a usage limit it was marked with is over. */
     "subscription.back"(state, command) {
       const { subscriptionId } = command.payload;
@@ -353,6 +376,18 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
        ON CONFLICT (subscription_id) DO UPDATE SET limits_json = excluded.limits_json,
          limits_seen_at = excluded.limits_seen_at`,
     ).run(idOf(event.payload), JSON.stringify(event.payload.limits), event.occurredAt);
+  },
+  "subscription.models.seen"(db, event) {
+    const { models } = event.payload;
+    db.prepare(
+      `INSERT INTO subscription_state (subscription_id, models_json, models_at) VALUES (?, ?, ?)
+       ON CONFLICT (subscription_id) DO UPDATE SET models_json = excluded.models_json,
+         models_at = excluded.models_at`,
+    ).run(
+      idOf(event.payload),
+      Array.isArray(models) ? JSON.stringify(models) : null,
+      event.occurredAt,
+    );
   },
   "subscription.out"(db, event) {
     const until = event.payload.until;

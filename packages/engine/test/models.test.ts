@@ -1,0 +1,262 @@
+// What a turn runs on: the task's choice over the bot's, fast only where the agent's last list says
+// the model can, a refused model told plainly; and the list itself, as the engine keeps it.
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { ScriptedAgent, type AgentModel, type ScriptStep } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { shellModels } from "../src/agents/models.ts";
+import {
+  createTurnRunner,
+  Live,
+  MODEL_REFUSED_LINE,
+  type BotSetup,
+  type EngineRecord,
+  type StoredEvent,
+} from "../src/index.ts";
+import { REPORT_ID_PREFIX } from "../src/worker.ts";
+import {
+  MODEL_EFFORTS_MAX,
+  MODEL_TEXT_MAX_CHARS,
+  MODELS_MAX,
+  type ShellModel,
+} from "../src/wire/frames.ts";
+import { BEFORE_MESSAGE_FILES, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { manualClock } from "./socket.ts";
+
+const BOT: BotSetup = {
+  folder: "/bots/ada",
+  agent: "codex",
+  instructions: "Be brief.",
+  model: "bot-model",
+  effort: "low",
+  fast: false,
+};
+
+const model = (id: string, more: Partial<ShellModel> = {}): ShellModel => ({
+  id,
+  name: id,
+  isDefault: false,
+  efforts: ["low", "high"],
+  defaultEffort: null,
+  fast: false,
+  ...more,
+});
+
+/** A record and a turn runner over `agent`, standing in for Codex, its bot `BOT` unless given. */
+function engine(agent: ScriptedAgent, bot: () => BotSetup = () => BOT) {
+  const record = testRecord(recordPath(), { newId: randomUUID });
+  const clock = manualClock();
+  clock.advance(10_000);
+  const runner = createTurnRunner({
+    record,
+    agents: new Map([["codex", agent]]),
+    resolveBot: async () => bot(),
+    live: new Live(),
+    clock,
+  });
+  record.startWorker({ handlers: runner.handlers, now: clock.now });
+  onTestFinished(() => runner.close());
+  let commands = 0;
+  const command = (kind: string, payload: Record<string, unknown>) =>
+    record.commit({ id: `person-${++commands}`, kind, payload, at: 5000 });
+  /** What a look would keep for Codex's default subscription. */
+  const listed = (models: ShellModel[] | null) =>
+    record.commit({
+      id: `${REPORT_ID_PREFIX}models-${++commands}`,
+      kind: "subscription.models",
+      payload: { subscriptionId: "codex", models },
+      at: 5000,
+    });
+  const taskId = taskIdOf(createTask(record));
+  /** Sends a message and resolves once its turn has ended. */
+  const turn = async (text = "Hello") => {
+    const ended = until(record, (event) => event.kind === "turn.ended");
+    command("message.send", { taskId, text });
+    return ended;
+  };
+  return { record, command, listed, taskId, turn };
+}
+
+const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
+  new Promise<StoredEvent>((resolve) => {
+    const stop = record.subscribe((event) => {
+      if (!match(event)) return;
+      stop();
+      resolve(event);
+    });
+  });
+
+const say = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
+
+describe("what a turn runs on", () => {
+  it("is the task's choice over the bot's, field by field, fast only where the list says it can", async () => {
+    const agent = new ScriptedAgent({ turns: [say("1"), say("2"), say("3"), say("4")] });
+    const e = engine(agent);
+    e.listed([model("bot-model"), model("task-model", { fast: true })]);
+
+    await e.turn();
+    expect(agent.started[0]?.choice).toEqual({ model: "bot-model", effort: "low", fast: false });
+
+    e.command("task.model.set", { taskId: e.taskId, model: "task-model", fast: true });
+    await e.turn();
+    expect(agent.started[1]?.choice).toEqual({ model: "task-model", effort: "low", fast: true });
+    expect(e.record.snapshot(e.taskId).task?.fastUnavailable).toBe(false);
+
+    // The bot's model offers no fast mode: the turn runs at standard, and the task says so.
+    e.command("task.model.set", { taskId: e.taskId, model: null });
+    await e.turn();
+    expect(agent.started[2]?.choice).toEqual({ model: "bot-model", effort: "low", fast: false });
+    expect(e.record.shell().tasks[0]).toMatchObject({ fast: true, fastUnavailable: true });
+
+    // A model the list does not name cannot be said to run fast either; nothing refuses it.
+    e.command("task.model.set", { taskId: e.taskId, model: "unlisted" });
+    await e.turn();
+    expect(agent.started[3]?.choice).toEqual({ model: "unlisted", effort: "low", fast: false });
+    // Each change went with its turn: one session throughout.
+    expect(agent.opened).toHaveLength(1);
+  });
+
+  it("opens the session again, resuming its conversation, only when a choice is dropped", async () => {
+    const agent = new ScriptedAgent({
+      turns: [say("1"), say("2"), say("3")],
+      capabilities: { canResumeAfterRestart: true },
+      sessionId: "conversation-1",
+    });
+    const { model: _model, effort: _effort, ...plain } = BOT;
+    const e = engine(agent, () => plain);
+    e.command("task.model.set", { taskId: e.taskId, model: "task-model", effort: "high" });
+    await e.turn();
+    e.command("task.model.set", { taskId: e.taskId, effort: null });
+    await e.turn();
+    e.command("task.model.set", { taskId: e.taskId, model: null });
+    await e.turn();
+    expect(
+      agent.opened.map(({ model, effort, resumeSessionId }) => [model, effort, resumeSessionId]),
+    ).toEqual([
+      ["task-model", "high", undefined],
+      ["task-model", undefined, "conversation-1"],
+      [undefined, undefined, "conversation-1"],
+    ]);
+  });
+
+  it("leaves a running turn as it began; the next one takes the change", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [{ type: "ask", id: "q1", kind: "question", prompt: "Go on?" }, ...say("1")],
+        say("2"),
+      ],
+    });
+    const e = engine(agent);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const first = e.turn();
+    const { payload } = await asked;
+    e.command("task.model.set", { taskId: e.taskId, model: "task-model" });
+    e.command("request.answer", {
+      turnId: payload.turnId,
+      requestId: "q1",
+      answer: { text: "Yes" },
+    });
+    await first;
+    await e.turn();
+    expect(agent.started.map((each) => each.choice?.model)).toEqual(["bot-model", "task-model"]);
+  });
+
+  it("tells a refused model in one plain sentence an app can act on", async () => {
+    const refused: ScriptStep[] = [
+      { type: "end", outcome: "failed", failure: { kind: "model_refused" } },
+    ];
+    const e = engine(new ScriptedAgent({ turns: [refused] }));
+    e.command("task.model.set", { taskId: e.taskId, model: "nope" });
+    const ended = await e.turn();
+    expect(ended.payload).toMatchObject({
+      status: "failed",
+      failureKind: "model-refused",
+      failureMessage: MODEL_REFUSED_LINE,
+    });
+    expect(e.record.snapshot(e.taskId).turns[0]).toMatchObject({
+      failureKind: "model-refused",
+      failureMessage: MODEL_REFUSED_LINE,
+    });
+  });
+});
+
+describe("a record from before models", () => {
+  it("opens with its bots and tasks on no choice and fast off, and takes a refused model's kind", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = taskIdOf(createTask(record));
+    record.close();
+    const db = new DatabaseSync(path);
+    db.exec(`${BEFORE_MESSAGE_FILES} UPDATE meta SET value = '13' WHERE key = 'schema_version';`);
+    db.close();
+
+    const opened = testRecord(path);
+    expect(opened.shell().bots[0]).toMatchObject({ id: "bot-1", fast: false });
+    expect(opened.shell().tasks[0]).toMatchObject({
+      id: taskId,
+      model: null,
+      effort: null,
+      fast: null,
+      fastUnavailable: false,
+    });
+    opened.close();
+    const after = new DatabaseSync(path);
+    onTestFinished(() => after.close());
+    after
+      .prepare(
+        `INSERT INTO turns (id, task_id, message_id, status, created_at, failure_kind)
+         VALUES ('t-1', ?, 'm-1', 'failed', 1, 'model-refused')`,
+      )
+      .run(taskId);
+    expect(after.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
+      value: "15",
+    });
+  });
+});
+
+describe("the models the engine keeps of a look", () => {
+  const given = (id: string, more: Partial<AgentModel> = {}): AgentModel => ({
+    id,
+    name: id,
+    isDefault: false,
+    efforts: [],
+    fast: false,
+    ...more,
+  });
+
+  it("is null when the program gave no list, and empty when it gave an empty one", () => {
+    expect(shellModels(undefined)).toBeNull();
+    expect(shellModels([])).toEqual([]);
+  });
+
+  it("cuts a list past its limits, and never refuses one", () => {
+    const many = Array.from({ length: MODELS_MAX + 10 }, (_, index) => given(`m-${index}`));
+    expect(shellModels(many)).toHaveLength(MODELS_MAX);
+    const efforts = Array.from({ length: MODEL_EFFORTS_MAX + 5 }, (_, index) => `e-${index}`);
+    const [kept] = shellModels([given("m", { efforts, defaultEffort: "e-14" })])!;
+    expect(kept?.efforts).toEqual(efforts.slice(0, MODEL_EFFORTS_MAX));
+    // A default the cut list no longer has is none.
+    expect(kept?.defaultEffort).toBeNull();
+  });
+
+  it("makes a hostile name one line and cuts it, and leaves out an id it cannot name", () => {
+    const long = "Ünïcode ".repeat(40);
+    const models = shellModels([
+      given("ok", { name: "Bad\u0000\nname‮ here", efforts: ["low", "lo\nw", "low"] }),
+      given("long", { name: long }),
+      given("two\nlines"),
+      given(" padded"),
+      given("x".repeat(MODEL_TEXT_MAX_CHARS + 1)),
+      given("ok", { name: "the same id again" }),
+      given("blank", { name: "\u0007\u0007" }),
+      { id: 7 } as unknown as AgentModel,
+      given("first", { isDefault: true }),
+      given("second", { isDefault: true }),
+    ])!;
+    expect(models.map((each) => each.id)).toEqual(["ok", "long", "blank", "first", "second"]);
+    expect(models[0]).toMatchObject({ name: "Bad name here", efforts: ["low"] });
+    expect([...models[1]!.name].length).toBeLessThanOrEqual(MODEL_TEXT_MAX_CHARS);
+    expect(models[2]!.name).toBe("blank");
+    expect(models.filter((each) => each.isDefault).map((each) => each.id)).toEqual(["first"]);
+  });
+});

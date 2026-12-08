@@ -276,7 +276,11 @@ const RUNNER: Record<string, Decider> = {
   "turn.begin"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "queued") return NOTHING;
-    const payload = { turnId: turn.id, canSteer: command.payload.canSteer === true };
+    const payload = {
+      turnId: turn.id,
+      canSteer: command.payload.canSteer === true,
+      fastUnavailable: command.payload.fastUnavailable === true,
+    };
     return { events: [{ kind: "turn.began", taskId: turn.taskId, payload }], effects: [] };
   },
 

@@ -18,6 +18,7 @@ import { PassThrough } from "node:stream";
 import {
   ClaudeAdapter,
   type AgentAdapter,
+  type ClaudeAdapterOptions,
   CodexAdapter,
   type AgentTransport,
   type ProgramCall,
@@ -76,13 +77,33 @@ function placeProgram(folder: string, name: string): string {
   return path;
 }
 
-/** Claude Code's two checks, answered by a stand-in: `--version`, then `auth status --json`. */
+/**
+ * Claude Code's two checks, answered by a stand-in: `--version`, then `auth status --json`; and
+ * the query a look opens for the models, which reports `models` or, unset, none.
+ */
 function claudeChecks() {
   const state = {
     signed: "no" as Signed,
     calls: [] as ProgramCall[],
     /** When set, `auth status` answers once it settles. */
     gate: undefined as Promise<void> | undefined,
+    models: undefined as unknown[] | undefined,
+    queries: 0,
+  };
+  const run: NonNullable<ClaudeAdapterOptions["run"]> = () => {
+    state.queries += 1;
+    return {
+      [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }),
+      interrupt: async () => undefined,
+      setModel: async () => {},
+      applyFlagSettings: async () => {},
+      supportedModels: async () => {
+        if (state.models === undefined) throw new Error("none");
+        // The program's report as it gave it: its shape is what the test says.
+        return state.models as never;
+      },
+      close() {},
+    };
   };
   const start: StartProgram = (call) => {
     state.calls.push(call);
@@ -100,7 +121,7 @@ function claudeChecks() {
     });
     return { ended: gate.then(() => ({ code: loggedIn ? 0 : 1, stdout })), stop() {} };
   };
-  return { state, start };
+  return { state, start, run };
 }
 
 /** A promise the test settles. */
@@ -137,13 +158,17 @@ function countingClock() {
   };
 }
 
-/** `codex app-server`, answered by a stand-in transport: the handshake and the account. */
+/**
+ * `codex app-server`, answered by a stand-in transport: the handshake, the account and the models,
+ * `models` as one page or, unset, an error.
+ */
 function codexChecks() {
   const state = {
     signed: "no" as Signed,
     launches: [] as unknown[],
     stops: 0,
     plan: "plus" as unknown,
+    models: undefined as unknown[] | undefined,
   };
   const start = (launch: unknown) => {
     state.launches.push(launch);
@@ -166,7 +191,13 @@ function codexChecks() {
       send(frame) {
         const { id, method } = frame as { id?: number; method?: string };
         if (id === undefined || (state.signed === "slow" && method === "account/read")) return;
-        queueMicrotask(() => frames.emit("frame", { id, result: answer(id, method) }));
+        const reply =
+          method !== "model/list"
+            ? { id, result: answer(id, method) }
+            : state.models === undefined
+              ? { id, error: { code: -32601, message: "unknown" } }
+              : { id, result: { data: state.models, nextCursor: null } };
+        queueMicrotask(() => frames.emit("frame", reply));
       },
       onFrame(listener) {
         frames.on("frame", listener);
@@ -269,7 +300,7 @@ function setUpWork(
   const work = createAgentWork({
     record,
     agents: new Map<string, AgentAdapter>([
-      ["claude", new ClaudeAdapter({ startProgram: claude.start })],
+      ["claude", new ClaudeAdapter({ startProgram: claude.start, run: claude.run })],
       ["codex", new CodexAdapter({ version: "0.0.0", start: codex.start })],
     ]),
     env,
@@ -300,9 +331,101 @@ function setUpWork(
   };
   return {
     ...{ work, folder, cwd, env, home, claude, codex, stand, fetcher, clock, call, entry },
-    ...{ addSubscription, lockFile, records, attempts },
+    ...{ addSubscription, lockFile, records, attempts, record },
   };
 }
+
+describe("the models a look finds", () => {
+  /** One Codex model as `model/list` gives it. */
+  const codexModel = (id: string, more: Record<string, unknown> = {}) => ({
+    id,
+    model: id,
+    displayName: `${id} name`,
+    supportedReasoningEfforts: [{ reasoningEffort: "low", description: "" }],
+    defaultReasoningEffort: "low",
+    additionalSpeedTiers: [],
+    serviceTiers: [],
+    isDefault: false,
+    ...more,
+  });
+
+  it("shows each agent's list in its row, keeps it for a later start, and a new look replaces it", async () => {
+    const { work, record, folder, claude, codex, cwd, env, clock, entry } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    claude.state.signed = "yes";
+    codex.state.signed = "yes";
+    claude.state.models = [
+      { value: "default", displayName: "Default", description: "", resolvedModel: "opus-x" },
+      {
+        value: "opus",
+        resolvedModel: "opus-x",
+        displayName: `Opus${"!".repeat(200)}`,
+        description: "",
+        supportsEffort: true,
+        supportedEffortLevels: ["low", "high"],
+        supportsFastMode: true,
+      },
+    ];
+    codex.state.models = [
+      codexModel("gpt-a", { isDefault: true, serviceTiers: [{ id: "priority", name: "Fast" }] }),
+      codexModel("gpt-\u0000b"),
+    ];
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({
+      state: "ready",
+      models: [
+        {
+          id: "opus",
+          name: `Opus${"!".repeat(96)}`,
+          isDefault: true,
+          efforts: ["low", "high"],
+          defaultEffort: null,
+          fast: true,
+        },
+      ],
+      modelsListed: true,
+      modelsAt: 0,
+    });
+    // An id with a control character cannot be named as it is: it is left out.
+    expect(entry("codex")).toMatchObject({
+      models: [
+        {
+          id: "gpt-a",
+          name: "gpt-a name",
+          isDefault: true,
+          efforts: ["low"],
+          defaultEffort: "low",
+          fast: true,
+        },
+      ],
+      modelsListed: true,
+    });
+    expect(claude.state.queries).toBe(1);
+
+    // A later start of the engine shows the list kept, before any look of its own.
+    const later = createAgentWork({
+      record,
+      agents: new Map<string, AgentAdapter>([
+        ["claude", new ClaudeAdapter({ startProgram: claude.start, run: claude.run })],
+      ]),
+      env,
+      cwd,
+      clock,
+    });
+    onTestFinished(() => later.close());
+    const [row] = later.list();
+    expect(row).toMatchObject({ agent: "claude", state: "looking", modelsListed: true });
+    expect(row?.models.map((each) => each.id)).toEqual(["opus"]);
+
+    // A look whose program gives no list, and one not signed in, each replace it with none.
+    claude.state.models = undefined;
+    codex.state.signed = "no";
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({ models: [], modelsListed: false });
+    expect(entry("codex")).toMatchObject({ models: [], modelsListed: false });
+  });
+});
 
 describe("the look at the agents' programs", () => {
   it("is looking until the first look ends, then says each agent's state", async () => {
@@ -812,7 +935,9 @@ describe("the shell's agents", () => {
     const engine = await startEngine({
       home: join(tempDir("engine-"), "home"),
       ownerSecret: SECRET,
-      agents: new Map([["claude", new ClaudeAdapter({ startProgram: claude.start })]]),
+      agents: new Map([
+        ["claude", new ClaudeAdapter({ startProgram: claude.start, run: claude.run })],
+      ]),
       env: { PATH: folder },
       clock: manualClock(),
       setUp: {
@@ -853,7 +978,7 @@ function standInAgents() {
   const claude = claudeChecks();
   const codex = codexChecks();
   const agents = new Map<string, AgentAdapter>([
-    ["claude", new ClaudeAdapter({ startProgram: claude.start })],
+    ["claude", new ClaudeAdapter({ startProgram: claude.start, run: claude.run })],
     ["codex", new CodexAdapter({ version: "0.0.0", start: codex.start })],
   ]);
   const started = () => claude.state.calls.length + codex.state.launches.length;

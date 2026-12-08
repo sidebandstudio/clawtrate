@@ -709,7 +709,10 @@ describe("migration 11", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     const rows = after.prepare("SELECT * FROM bots ORDER BY id").all();
-    expect(rows).toEqual(before.map((row) => ({ ...row, subscription: String(row.agent) })));
+    // Migration 15's column, at its default, comes with the rest.
+    expect(rows).toEqual(
+      before.map((row) => ({ ...row, subscription: String(row.agent), fast: 0 })),
+    );
     expect(record.shell().bots.map((bot) => [bot.id, bot.subscription])).toEqual([
       ["bot-1", "codex"],
       ["ada", "claude"],
