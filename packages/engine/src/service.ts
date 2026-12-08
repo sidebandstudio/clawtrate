@@ -485,7 +485,9 @@ async function runAll(
   }
 }
 
-const lingering = async (options: ServiceOptions): Promise<boolean> => {
+/** Whether the user manager outlives a logout, as `loginctl` says: on, off, or it did not say. */
+async function lingerLine(options: ServiceOptions): Promise<string> {
+  const user = shellWord(options.user);
   const run = await options.starter([
     "loginctl",
     "show-user",
@@ -493,11 +495,15 @@ const lingering = async (options: ServiceOptions): Promise<boolean> => {
     "--property=Linger",
     "--value",
   ]);
-  return run.code === 0 && run.stdout.trim() === "yes";
-};
-
-const lingerLine = (options: ServiceOptions): string =>
-  `Lingering is off for ${options.user}, so the service stops when they log out; an administrator turns it on with: sudo loginctl enable-linger ${options.user}`;
+  const said = run.code === 0 ? run.stdout.trim() : "";
+  if (said === "yes") {
+    return `Lingering is on for ${options.user}, so the service keeps running after they log out.`;
+  }
+  if (said === "no") {
+    return `Lingering is off for ${options.user}, so the service stops when they log out; an administrator turns it on with: sudo loginctl enable-linger ${user}`;
+  }
+  return `The system did not say whether lingering is on for ${options.user}; to check: loginctl show-user ${user} --property=Linger`;
+}
 
 /** Whether an engine answers on `home`'s control socket. */
 const answering = (options: ServiceOptions, home: string): Promise<ControlAnswer | undefined> =>
@@ -633,7 +639,7 @@ async function finishInstall(
     `To let a device in, run: clawtrate-engine pair${homeFlag}`,
   ];
   if (options.platform === "darwin") lines.push("It runs while you are logged in on this Mac.");
-  else if (!(await lingering(options))) lines.push(lingerLine(options));
+  else lines.push(await lingerLine(options));
   options.stdout.write(`${lines.join("\n")}\n`);
 }
 
@@ -693,9 +699,7 @@ async function status(
     }
   }
   if (found.kind === "ours" && options.platform === "linux") {
-    unit += (await lingering(options))
-      ? " Lingering is on, so it keeps running after a logout."
-      : " Lingering is off, so it stops at logout.";
+    unit += ` ${await lingerLine(options)}`;
   }
   const answer = await answering(options, home);
   let engine: string;

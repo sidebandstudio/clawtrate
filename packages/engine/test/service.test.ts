@@ -46,7 +46,8 @@ interface Stand {
   options: (argv: readonly string[], change?: Partial<ServiceOptions>) => ServiceOptions;
   /** What the system says: whether the service is loaded and runs, and whether lingering is on. */
   state: "running" | "stopped" | "unloaded" | "unknown";
-  lingering: boolean;
+  /** Undefined: `loginctl` fails, as when the system has no record of the user. */
+  lingering: boolean | undefined;
   /** What the engine on the home answers; undefined when none does. */
   answer: ControlAnswer | undefined;
   stopFails: boolean;
@@ -100,7 +101,9 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
             }[s.state],
           );
         }
-        if (command[0] === "loginctl") return run(0, s.lingering ? "yes\n" : "no\n");
+        if (command[0] === "loginctl") {
+          return s.lingering === undefined ? run(1) : run(0, s.lingering ? "yes\n" : "no\n");
+        }
         if (s.stopFails && (command[1] === "bootout" || command[3] === "--now")) return run(1);
         return run(0);
       },
@@ -194,6 +197,9 @@ const LINUX_STATE = [
   "--property=ActiveState",
   "--property=UnitFileState",
 ];
+const LINGER_OFF =
+  "Lingering is off for person, so the service stops when they log out; an administrator turns it on with: sudo loginctl enable-linger person";
+const LINGER_ON = "Lingering is on for person, so the service keeps running after they log out.";
 const MAC_STATE = ["launchctl", "print", `gui/501/${SERVICE_LABEL}`];
 const LINGER = ["loginctl", "show-user", "person", "--property=Linger", "--value"];
 
@@ -249,14 +255,21 @@ describe("service install", () => {
     );
   });
 
-  it("says nothing of lingering when it is on", async () => {
-    const s = stand("linux");
-    s.lingering = true;
-    await runService(s.options(["install", "--home", s.home]));
-    expect(s.printed()).not.toContain("Lingering");
-    expect(s.printed().split("\n").at(-2)).toBe(
-      `To let a device in, run: clawtrate-engine pair --home '${s.home}'`,
-    );
+  it("says when lingering is on, and when the system did not say", async () => {
+    for (const [lingering, line] of [
+      [true, LINGER_ON],
+      [
+        undefined,
+        "The system did not say whether lingering is on for person; to check: loginctl show-user person --property=Linger",
+      ],
+    ] as const) {
+      const s = stand("linux");
+      s.lingering = lingering;
+      await runService(s.options(["install", "--home", s.home]));
+      expect(s.printed().split("\n").at(-2)).toBe(line);
+      await runService(s.options(["status"]));
+      expect(s.printed().split("\n").at(-3)).toContain(` ${line}`);
+    }
   });
 
   it("writes paths with spaces, quotes and markup safely for each format", async () => {
@@ -615,8 +628,7 @@ describe("service status", () => {
                   stopped: `The service runs ${program}; the system has it loaded but says it is not running. To start it again: ${repair}`,
                   unloaded: `The service is installed to run ${program}, but the system has not loaded it. To load it: ${repair}`,
                   unknown: `The service is installed to run ${program}; the system did not say whether it is loaded or running.`,
-                }[state] +
-                (platform === "linux" ? " Lingering is off, so it stops at logout." : "");
+                }[state] + (platform === "linux" ? ` ${LINGER_OFF}` : "");
             const engineLine = answering
               ? "The engine e-1 listens on 127.0.0.1:4790. Sharing is on, with 2 devices."
               : `No engine answers in ${home}.`;
@@ -638,7 +650,7 @@ describe("service status", () => {
     await runService(s.options(["install", "--home", s.home], { entry }));
     await runService(s.options(["status", "--home", s.home], { entry }));
     expect(s.printed().split("\n").at(-3)).toBe(
-      `The service is installed to run ${shown([NODE, entry, "serve", "--home", s.home])}, but ${NODE} is no longer there; install again to repair it: clawtrate-engine service install --home '${s.home}' Lingering is on, so it keeps running after a logout.`,
+      `The service is installed to run ${shown([NODE, entry, "serve", "--home", s.home])}, but ${NODE} is no longer there; install again to repair it: clawtrate-engine service install --home '${s.home}' ${LINGER_ON}`,
     );
   });
 });
