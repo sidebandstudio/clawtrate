@@ -30,6 +30,10 @@ export function stateView(db: DatabaseSync): StateView {
       const row = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
       return row === undefined ? undefined : toTask(row);
     },
+    mainTask(botId) {
+      const row = db.prepare("SELECT * FROM tasks WHERE bot_id = ? AND main = 1").get(botId);
+      return row === undefined ? undefined : toTask(row);
+    },
     messages(taskId) {
       return db
         .prepare("SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal")
@@ -74,8 +78,8 @@ export const PROJECTORS: Record<string, Projector> = {
   "task.created"(db, event) {
     db.prepare(
       `INSERT INTO tasks (id, bot_id, title, title_source, status, created_at, updated_at,
-         last_sequence)
-       VALUES (?, ?, ?, ?, 'idle', ?, ?, ?)`,
+         last_sequence, main)
+       VALUES (?, ?, ?, ?, 'idle', ?, ?, ?, ?)`,
     ).run(
       event.taskId,
       text(event, "botId"),
@@ -84,6 +88,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.occurredAt,
       event.occurredAt,
       event.sequence,
+      event.payload.main === true ? 1 : 0,
     );
   },
   "message.sent"(db, event) {

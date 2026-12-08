@@ -18,6 +18,7 @@ import {
 import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
+import { checkMainTasks } from "./tasks/main.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { Live } from "./turns/live.ts";
@@ -148,6 +149,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
+    checkMainTasks(record, clock.now());
     // An import left running by a process that ended has stopped, whether or not this one imports.
     checkImports({ record, at: clock.now() });
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;

@@ -43,6 +43,7 @@ export {
 } from "./wire/protocol.ts";
 export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
 export { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/commands.ts";
+export { checkMainTasks, MAIN_TASK_STAYS } from "./tasks/main.ts";
 export {
   DEFAULT_PAGE,
   EXCERPT_CHARS,
