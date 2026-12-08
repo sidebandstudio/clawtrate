@@ -2301,7 +2301,8 @@ export class ClawtrateClient {
   /** The next hello follows a reconnect this client made on purpose, so it is not a resync. */
   private quietReconnect = false;
   /** Get help's read on its way, by connection: never two at once (`helpRead`). */
-  private helpRequest: { generation: number; answer: Promise<HelpRead> } | null = null;
+  private helpRequest: { generation: number; epoch: number; answer: Promise<HelpRead> } | null =
+    null;
   /**
    * A Get help repair under way: a second press sends nothing, and Help opened again meanwhile
    * checks once it has ended (#1738).
@@ -3775,10 +3776,12 @@ export class ClawtrateClient {
     // for below, so the reopened panel checks what it left.
     if (this.helpRepairing && shown) return;
     const repairing = this.helpRepairing;
-    const origin = shown?.origin ?? {
-      gatewayId: this.state.connection.gatewayId,
-      target: this.state.connection.target,
-    };
+    const origin = this.resolveHelpOrigin(
+      shown?.origin ?? {
+        gatewayId: this.state.connection.gatewayId,
+        target: this.state.connection.target,
+      },
+    );
     // Opened from a failure, Help is about that bot; checking again keeps it.
     const about = shown ? shown.subject : (subject ?? null);
     const epoch = (this.helpEpoch += 1);
@@ -3794,14 +3797,19 @@ export class ClawtrateClient {
     if (repairing) await repairing;
     if (epoch !== this.helpEpoch || !this.state.help) return;
     // Confirm which gateway answers before reading accounts or screen control from it (#1761).
-    const { read, desktop, attempts } = await this.helpReads(origin, epoch);
+    const reads = await this.helpReads(origin, epoch, true);
     if (epoch !== this.helpEpoch || !this.state.help) return;
+    const { origin: resolved, attempts, socket } = reads;
+    let { read, desktop } = reads;
+    const sameSocket = () => socket.generation === this.generation && socket.epoch === this.epoch;
     // The bot's accounts, read with the app's own read when they aren't held, or were read
     // before this bot was on the gateway: the gateway's records only, never a request to a
     // provider. Only once the answering gateway is confirmed to be the one asked about.
     if (
       about &&
-      sameHelpGateway({ connection: this.state.connection, origin, read }) &&
+      !about.desktop &&
+      sameSocket() &&
+      sameHelpGateway({ connection: this.state.connection, origin: resolved, read }) &&
       (this.state.accounts.status !== "ready" ||
         !this.state.accounts.bindings.some((each) => each.botId === about.botId)) &&
       this.state.connection.status === "connected"
@@ -3809,7 +3817,22 @@ export class ClawtrateClient {
       await this.refreshAccounts().catch(() => {});
       if (epoch !== this.helpEpoch || !this.state.help) return;
     }
-    this.showHelpChecks(origin, read, null, desktop, attempts);
+    // Re-check before showing: a gateway swap during the reads above makes the earlier identity
+    // stale, so drop desktop facts and read the live socket again (#1761).
+    if (
+      !sameSocket() ||
+      (read.kind === "answered" &&
+        this.state.connection.gatewayId !== null &&
+        this.state.connection.gatewayId !== read.gatewayId)
+    ) {
+      desktop = null;
+      read =
+        this.state.connection.target === resolved.target
+          ? await this.helpRead()
+          : { kind: "not-sent" };
+      if (epoch !== this.helpEpoch || !this.state.help) return;
+    }
+    this.showHelpChecks(resolved, read, null, desktop, attempts);
   }
 
   /** What the client holds of the bot Help was opened about: its accounts, run and routine. */
@@ -3871,7 +3894,7 @@ export class ClawtrateClient {
     const origin = shown.origin;
     const epoch = (this.helpEpoch += 1);
     if (this.settings?.suspended) {
-      const { read, desktop, attempts } = await this.helpReads(origin, epoch);
+      const { read, desktop, attempts } = await this.helpReads(origin, epoch, false);
       if (epoch === this.helpEpoch && this.state.help)
         this.showHelpChecks(origin, read, "disconnected", desktop, attempts);
       return;
@@ -3899,7 +3922,7 @@ export class ClawtrateClient {
     }
     const { read, desktop, attempts } =
       this.state.connection.target === origin.target
-        ? await this.helpReads(origin, epoch)
+        ? await this.helpReads(origin, epoch, false)
         : {
             read: { kind: "not-sent" } as const,
             desktop: null,
@@ -4033,22 +4056,45 @@ export class ClawtrateClient {
     this.store.update((state) => ({ ...state, help }));
   }
 
+  /** Fill a blank origin once the same target names itself, so Check again can confirm it (#1761). */
+  private resolveHelpOrigin(origin: HelpOrigin, read?: HelpRead): HelpOrigin {
+    if (origin.gatewayId !== null || this.state.connection.target !== origin.target) return origin;
+    const known =
+      this.state.connection.gatewayId ?? (read?.kind === "answered" ? read.gatewayId : null);
+    return known !== null ? { ...origin, gatewayId: known } : origin;
+  }
+
   /**
    * Help's reads: the gateway's identity first, and only once it confirms `origin`, where Help is
    * about a refused attempt at a computer's screen, the gateway's machines and its own desktop
-   * (`operator.read`), each answered within `HELP_READ_MS` or not known.
+   * (`operator.read`), each answered within `HELP_READ_MS` or not known. Re-checks the live
+   * connection after each read so a gateway swap in between never passes as confirmed (#1761).
    */
-  private async helpReads(origin: HelpOrigin, epoch: number) {
-    const [read, attempts] = await Promise.all([this.helpRead(), this.connectAttempts()]);
+  private async helpReads(origin: HelpOrigin, epoch: number, fillOrigin: boolean) {
+    let socket = { generation: this.generation, epoch: this.epoch };
+    const sameSocket = () => socket.generation === this.generation && socket.epoch === this.epoch;
+    const [firstRead, attempts] = await Promise.all([this.helpRead(), this.connectAttempts()]);
+    if (epoch !== this.helpEpoch || !this.state.help)
+      return { origin, read: firstRead, desktop: null, attempts, socket };
+    let read = firstRead;
+    if (!sameSocket()) {
+      socket = { generation: this.generation, epoch: this.epoch };
+      read =
+        this.state.connection.target === origin.target
+          ? await this.helpRead()
+          : { kind: "not-sent" };
+      if (epoch !== this.helpEpoch || !this.state.help)
+        return { origin, read, desktop: null, attempts, socket };
+    }
+    const resolved = fillOrigin ? this.resolveHelpOrigin(origin, read) : origin;
     const connected = this.state.connection.status === "connected" && this.protocol?.connected;
     if (
-      epoch !== this.helpEpoch ||
-      !this.state.help ||
       !this.state.help.subject?.desktop ||
       !connected ||
-      !sameHelpGateway({ connection: this.state.connection, origin, read })
+      !sameSocket() ||
+      !sameHelpGateway({ connection: this.state.connection, origin: resolved, read })
     )
-      return { read, desktop: null, attempts };
+      return { origin: resolved, read, desktop: null, attempts, socket };
     const within = (method: string, params: unknown) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       return Promise.race([
@@ -4062,7 +4108,20 @@ export class ClawtrateClient {
       within("node.list", {}),
       within("computer.status", { probe: false }),
     ]);
-    return { read, desktop: readDesktopFacts(nodes, status), attempts };
+    if (epoch !== this.helpEpoch || !this.state.help)
+      return { origin: resolved, read, desktop: null, attempts, socket };
+    if (
+      !sameSocket() ||
+      !sameHelpGateway({ connection: this.state.connection, origin: resolved, read })
+    ) {
+      socket = { generation: this.generation, epoch: this.epoch };
+      read =
+        this.state.connection.target === resolved.target
+          ? await this.helpRead()
+          : { kind: "not-sent" };
+      return { origin: resolved, read, desktop: null, attempts, socket };
+    }
+    return { origin: resolved, read, desktop: readDesktopFacts(nodes, status), attempts, socket };
   }
 
   /**
@@ -4074,8 +4133,9 @@ export class ClawtrateClient {
     if (this.state.connection.status !== "connected" || !this.protocol?.connected)
       return { kind: "not-sent" };
     const generation = this.generation;
+    const epoch = this.epoch;
     const inFlight =
-      this.helpRequest?.generation === generation
+      this.helpRequest?.generation === generation && this.helpRequest.epoch === epoch
         ? this.helpRequest.answer
         : this.request("gateway.identity.get", {}).then(
             (result): HelpRead => {
@@ -4091,7 +4151,7 @@ export class ClawtrateClient {
                 ? { kind: "refused", words: gatewayWords(error.message, this.secrets()) }
                 : { kind: "no-answer" },
           );
-    const request = { generation, answer: inFlight };
+    const request = { generation, epoch, answer: inFlight };
     this.helpRequest = request;
     void inFlight.finally(() => {
       if (this.helpRequest === request) this.helpRequest = null;
@@ -4103,7 +4163,7 @@ export class ClawtrateClient {
     try {
       const read = await Promise.race([inFlight, late]);
       // An answer from an earlier connection says nothing of this one.
-      return generation === this.generation ? read : { kind: "no-answer" };
+      return generation === this.generation && epoch === this.epoch ? read : { kind: "no-answer" };
     } finally {
       clearTimeout(timer);
     }

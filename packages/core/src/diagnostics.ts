@@ -10,6 +10,7 @@
 
 import type { ConnectAttempt, ConnectFailureKind } from "./connect-errors.ts";
 import {
+  attemptCheck,
   botChecks,
   desktopCheck,
   type BotFacts,
@@ -511,6 +512,18 @@ export function gatewayCheck(input: HelpInput): HelpCheck {
       "This device was pointed at another gateway since you opened Help.",
       source,
     );
+  if (
+    origin.gatewayId !== null &&
+    connection.gatewayId !== null &&
+    connection.gatewayId !== origin.gatewayId
+  )
+    return check(
+      "gateway",
+      "problem",
+      "A different gateway answered here.",
+      "The gateway at this address now gives another identity than the one you asked about. Clawtrate changes nothing on it.",
+      source,
+    );
   if (read.kind !== "answered" || read.gatewayId === null || origin.gatewayId === null)
     return check(
       "gateway",
@@ -702,10 +715,12 @@ export function localInstallCheck(setup: SetupState): HelpCheck {
 /** Whether the read confirmed the gateway Help was opened about: same target, same identity. */
 export function sameHelpGateway(input: Pick<HelpInput, "connection" | "origin" | "read">): boolean {
   return (
+    input.connection.status === "connected" &&
     input.connection.target === input.origin.target &&
     input.read.kind === "answered" &&
     input.origin.gatewayId !== null &&
-    input.read.gatewayId === input.origin.gatewayId
+    input.read.gatewayId === input.origin.gatewayId &&
+    (input.connection.gatewayId === null || input.connection.gatewayId === input.origin.gatewayId)
   );
 }
 
@@ -715,10 +730,14 @@ export function helpChecks(input: HelpInput): HelpCheck[] {
   const checks = [connectionCheck(input), restartCheck(input), gateway, versionCheck(input)];
   if (input.setup !== undefined)
     checks.push(localServiceCheck(input.setup), localInstallCheck(input.setup));
-  // Bot and screen-control facts and repairs belong only to the gateway Help confirmed (#1761).
+  // Account, routine and screen-control facts and repairs belong only to the gateway Help
+  // confirmed (#1761). The last attempt comes from this device's own record of the failed run, so
+  // it doesn't wait for a gateway read.
   if (gateway.outcome === "ok") {
     if (input.bot) checks.push(...botChecks(input.bot, input.secrets));
     if (input.desktop) checks.push(desktopCheck(input.desktop, input.secrets));
+  } else if (input.bot?.attempt) {
+    checks.push(attemptCheck(input.bot.attempt, input.secrets));
   }
   return checks;
 }
@@ -731,6 +750,12 @@ export function helpChecks(input: HelpInput): HelpCheck[] {
  */
 export function repairOutcome(input: HelpInput): HelpRepair {
   if (input.connection.target !== input.origin.target) return "other-gateway";
+  if (
+    input.origin.gatewayId !== null &&
+    input.connection.gatewayId !== null &&
+    input.connection.gatewayId !== input.origin.gatewayId
+  )
+    return "other-gateway";
   if (input.read.kind !== "answered" || input.connection.status !== "connected")
     return "not-restored";
   if (input.origin.gatewayId === null || input.read.gatewayId === null) return "unconfirmed";

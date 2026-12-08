@@ -267,6 +267,48 @@ describe("F-654: Get help on a bot's failure", () => {
     expect(html).toContain("A different gateway answered here.");
     expect(html).not.toContain("Reconnect and check again");
     expect(html).not.toContain("-fix");
+    expect(html).not.toContain("this bot&#x27;s settings");
+    expect(html).toContain(
+      "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else.",
+    );
+  });
+
+  it("#1761: opened from a bot's failed run while disconnected, the attempt row still shows and the lead says only what is shown", () => {
+    const disconnectedRun: HelpState = {
+      status: "ready",
+      origin: ORIGIN,
+      checks: helpChecks({
+        connection: down,
+        origin: ORIGIN,
+        read: { kind: "not-sent" },
+        setup: undefined,
+        bot: {
+          botId: "otto",
+          accounts: { ...initialAccountsState, status: "error" },
+          attempt: {
+            state: "failed",
+            beforeReply: true,
+            cause: "other",
+            reason: "auth",
+            timedOut: false,
+            words: "Couldn't sign in to the AI service.",
+          },
+        },
+      }),
+      repair: null,
+      checkedAt: 1,
+      subject: { botId: "otto", run: { key: "agent:otto:main", runId: "run-1" } },
+      attempts: [],
+    };
+    const html = render(createElement(HelpSheet, { onClose: () => {} }), disconnectedRun);
+    expect(html).toContain("The provider refused the last attempt&#x27;s sign-in.");
+    expect(html).not.toContain('data-testid="help-account"');
+    expect(html).not.toContain('data-testid="help-sign-in"');
+    expect(html).not.toContain('data-testid="help-model"');
+    expect(html).not.toContain("this bot&#x27;s settings");
+    expect(html).toContain(
+      "These checks look at this device, your gateway and the last attempt. They send nothing to the bot&#x27;s provider, and nothing anywhere else.",
+    );
   });
 
   it("#1761: closing Get help before Read again's accounts read ends leaves Help closed, so the next failure's panel has its own subject", async () => {

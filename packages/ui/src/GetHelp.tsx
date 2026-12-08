@@ -79,6 +79,26 @@ export function repairOffered(help: HelpState): boolean {
   );
 }
 
+/** What the panel's lead claims: only the checks the panel actually shows (#1761). */
+function helpLead(help: HelpState | null): string {
+  const botId = help?.subject?.botId ?? null;
+  if (botId === null || help?.subject?.desktop)
+    return "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else.";
+  if (
+    help?.checks.some(
+      (each) =>
+        each.id === "account" ||
+        each.id === "sign-in" ||
+        each.id === "model" ||
+        each.id === "routine",
+    )
+  )
+    return "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else.";
+  if (help?.checks.some((each) => each.id === "attempt"))
+    return "These checks look at this device, your gateway and the last attempt. They send nothing to the bot's provider, and nothing anywhere else.";
+  return "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else.";
+}
+
 /** What the panel says it is doing, or how the repair ended. */
 function statusWords(help: HelpState | null): string {
   if (!help || help.status === "checking") return "Checking…";
@@ -248,11 +268,7 @@ export function HelpSheet({
         </button>
       </header>
       <div className="b-body">
-        <p className="help-lead">
-          {botId === null || help?.subject?.desktop
-            ? "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
-            : "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else."}
-        </p>
+        <p className="help-lead">{helpLead(help)}</p>
         {help && help.checks.length > 0 && (
           <ul className="help-checks" data-testid="help-checks">
             {help.checks.map((check) => (

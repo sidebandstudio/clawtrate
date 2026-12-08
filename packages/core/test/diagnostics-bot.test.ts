@@ -26,7 +26,7 @@ import { failoverReasonOf } from "../src/runs.ts";
 import { accountsClient } from "./accounts-fake.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { grantingGateway, KEY, openTask, URL_A } from "./client-harness.ts";
-import { memoryStorage, tokenKey, until } from "./fake-gateway.ts";
+import { memoryStorage, deferred, tokenKey, until } from "./fake-gateway.ts";
 
 /** What each version wrote, live (the run's end) and in history, for each refusal. */
 const SAID = {
@@ -500,6 +500,215 @@ describe("F-654: through the client", () => {
     expect(client.state.help?.checks.filter((each) => BOT_CHECKS.has(each.id))).toEqual([]);
     expect(client.state.help?.checks.filter((each) => each.fix !== undefined)).toEqual([]);
     client.stop();
+  });
+
+  it("#1761: if another gateway replaces this one at the same address while Help's reads are under way, Help says so and shows no bot or screen-control rows from it", async () => {
+    const GATEWAY_BOT_CHECKS = new Set(["account", "sign-in", "model", "routine", "desktop"]);
+
+    // Case 1: gateway A drops and B comes up while connectAttempts is waiting, after identity answered A.
+    {
+      const { client, fake, storage } = await accountsClient({ read: false });
+      try {
+        expect(client.state.connection.gatewayId).toBe("gateway-a");
+        const holdHistory = deferred<void>();
+        const historyEntered = deferred<void>();
+        const origGet = storage.get;
+        storage.get = async (key) => {
+          if (key === "connect-attempts") {
+            storage.get = origGet;
+            historyEntered.resolve();
+            await holdHistory.promise;
+          }
+          return origGet(key);
+        };
+        const beforeCheck = fake.gateway.requests.length;
+        const checking = client.checkHelp({ botId: "otto" });
+        await historyEntered.promise;
+        // Wait for A's identity read to finish, then swap to B at the same address.
+        await until(() =>
+          fake.gateway.requests
+            .slice(beforeCheck)
+            .some((each) => each.method === "gateway.identity.get"),
+        );
+        const beforeSwap = fake.gateway.requests.length;
+        fake.identity = "gateway-b";
+        fake.gateway.dropAll();
+        await until(() => client.state.connection.gatewayId === "gateway-b");
+        const afterSwap = fake.gateway.requests.length;
+        holdHistory.resolve();
+        await checking;
+        const sentToB = fake.gateway.requests.slice(afterSwap).map((each) => each.method);
+        for (const method of ["models.authStatus", "config.get", "models.list", "agents.list"])
+          expect(sentToB, method).not.toContain(method);
+        expect(fake.gateway.requests.slice(beforeSwap).map((each) => each.method)).toContain(
+          "gateway.identity.get",
+        );
+        expect(client.state.help?.checks.find((each) => each.id === "gateway")).toMatchObject({
+          outcome: "problem",
+          line: "A different gateway answered here.",
+        });
+        expect(client.state.help?.checks.filter((each) => GATEWAY_BOT_CHECKS.has(each.id))).toEqual(
+          [],
+        );
+      } finally {
+        client.stop();
+      }
+    }
+
+    // Case 2: gateway A drops and B comes up at the same address before refreshAccounts finishes.
+    {
+      const { client, fake } = await accountsClient({ read: false });
+      try {
+        expect(client.state.connection.gatewayId).toBe("gateway-a");
+        const origRefresh = client.refreshAccounts.bind(client);
+        client.refreshAccounts = async () => {
+          fake.identity = "gateway-b";
+          fake.gateway.dropAll();
+          await until(() => client.state.connection.gatewayId === "gateway-b");
+          await origRefresh();
+        };
+        await client.checkHelp({ botId: "otto" });
+        expect(client.state.accounts.status).toBe("ready");
+        expect(client.state.help?.checks.find((each) => each.id === "gateway")).toMatchObject({
+          outcome: "problem",
+          line: "A different gateway answered here.",
+        });
+        expect(client.state.help?.checks.filter((each) => GATEWAY_BOT_CHECKS.has(each.id))).toEqual(
+          [],
+        );
+        expect(client.state.help?.checks.filter((each) => each.fix !== undefined)).toEqual([]);
+      } finally {
+        client.stop();
+      }
+    }
+
+    // Case 3: gateway A drops while node.list/computer.status is in flight: neither confirmed nor desktop shown.
+    {
+      const { client, fake } = await accountsClient({ read: false });
+      try {
+        expect(client.state.connection.gatewayId).toBe("gateway-a");
+        const holdNodes = deferred<void>();
+        const nodesEntered = deferred<void>();
+        fake.gateway.handlers["node.list"] = async () => {
+          nodesEntered.resolve();
+          await holdNodes.promise;
+          return { nodes: [] };
+        };
+        fake.gateway.handlers["computer.status"] = () => ({
+          configured: false,
+          available: false,
+          error: null,
+        });
+        const checking = client.checkHelp({ botId: "otto", desktop: true });
+        await nodesEntered.promise;
+        fake.gateway.refuseConnections = true;
+        fake.gateway.dropAll();
+        holdNodes.resolve();
+        await checking;
+        expect(client.state.help?.checks.find((each) => each.id === "gateway")?.outcome).not.toBe(
+          "ok",
+        );
+        expect(client.state.help?.checks.filter((each) => GATEWAY_BOT_CHECKS.has(each.id))).toEqual(
+          [],
+        );
+      } finally {
+        client.stop();
+      }
+    }
+  });
+
+  it("#1761: Help opened during a reconnect's identity gap fills in its origin once the same target names itself, so Check again shows the bot rows", async () => {
+    const { client, fake } = await accountsClient({ read: false });
+    try {
+      expect(client.state.connection.gatewayId).toBe("gateway-a");
+      // On reconnect, gateway.identity.get fails at first so connection.gatewayId stays null.
+      const origIdentity = fake.gateway.handlers["gateway.identity.get"]!;
+      const holdReconnectIdentity = deferred<unknown>();
+      let firstAfterDrop = true;
+      fake.gateway.handlers["gateway.identity.get"] = () => {
+        if (firstAfterDrop) {
+          firstAfterDrop = false;
+          return holdReconnectIdentity.promise;
+        }
+        return Promise.reject(new Error("temporarily unavailable"));
+      };
+      const beforeHello = client.state.connection.hello;
+      fake.gateway.dropAll();
+      await until(
+        () =>
+          client.state.connection.status === "connected" &&
+          client.state.connection.hello > beforeHello &&
+          client.state.connection.gatewayId === null,
+      );
+      // Open Help during the identity gap while gateway.identity.get fails.
+      await client.checkHelp({ botId: "otto" });
+      expect(client.state.help?.origin.gatewayId).toBeNull();
+      expect(client.state.help?.checks.find((each) => each.id === "gateway")).toMatchObject({
+        outcome: "unknown",
+        line: "Clawtrate can't tell which gateway answered.",
+      });
+      expect(client.state.help?.checks.some((each) => each.id === "account")).toBe(false);
+
+      // The same target now names itself as gateway-a.
+      fake.gateway.handlers["gateway.identity.get"] = origIdentity;
+      holdReconnectIdentity.resolve({ deviceId: "gateway-a" });
+      await until(() => client.state.connection.gatewayId === "gateway-a");
+
+      // Check again fills in origin.gatewayId and shows the bot rows.
+      await client.checkHelp();
+      expect(client.state.help?.origin.gatewayId).toBe("gateway-a");
+      expect(client.state.help?.checks.find((each) => each.id === "gateway")).toMatchObject({
+        outcome: "ok",
+        line: "This is the gateway you asked about.",
+      });
+      expect(client.state.help?.checks.map((each) => each.id)).toEqual(
+        expect.arrayContaining(["account", "sign-in", "model"]),
+      );
+
+      // Once filled, a different gateway later answering at the same address is caught.
+      fake.identity = "gateway-b";
+      await client.checkHelp();
+      expect(client.state.help?.checks.find((each) => each.id === "gateway")).toMatchObject({
+        outcome: "problem",
+        line: "A different gateway answered here.",
+      });
+      expect(client.state.help?.checks.some((each) => each.id === "account")).toBe(false);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1761: the attempt row still shows when Help opens from a failed run while disconnected, while gateway-read bot rows wait for confirmation", async () => {
+    const { client, gateway, transcript } = await openTask();
+    try {
+      const runId = "run-offline-attempt";
+      gateway.emit("chat", {
+        runId,
+        sessionKey: KEY,
+        seq: 1,
+        state: "error",
+        errorMessage: "A message whose words name no reason.",
+        errorDetail: { provider: "acme", model: "dev-1", failoverReason: "auth" },
+      });
+      await until(() =>
+        transcript().runs.some((each) => each.id === runId && each.state === "failed"),
+      );
+      gateway.refuseConnections = true;
+      gateway.dropAll();
+      await until(() => client.state.connection.status === "reconnecting");
+      await client.checkHelp({ botId: "otto", run: { key: KEY, runId } });
+      const ids = client.state.help?.checks.map((each) => each.id) ?? [];
+      expect(ids).toContain("attempt");
+      for (const id of ["account", "sign-in", "model", "routine", "desktop"] as const)
+        expect(ids, id).not.toContain(id);
+      expect(client.state.help?.checks.find((each) => each.id === "attempt")).toMatchObject({
+        outcome: "problem",
+        line: "The provider refused the last attempt's sign-in.",
+      });
+      expect(client.state.help?.checks.find((each) => each.id === "attempt")?.fix).toBeUndefined();
+    } finally {
+      client.stop();
+    }
   });
 });
 
