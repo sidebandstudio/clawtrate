@@ -72,6 +72,8 @@ export const SETTINGS_WORDS = {
   title: "Settings",
   close: "Close settings",
   gateway: "Gateway",
+  /** The card's heading on the engine, where the phone is joined to a computer. */
+  computer: "Computer",
   address: "Address",
   noAddress: "None yet",
   state: "State",

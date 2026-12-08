@@ -17,10 +17,14 @@ export type SetupCodeProblem =
   | Exclude<SetupCodeOutcome["kind"], "waiting" | "paired" | "cancelled">
   | "unavailable"
   | "switch-waiting"
-  | "gateway-limit";
+  | "gateway-limit"
+  /** An engine's code went, and the connection dropped before the engine let the phone in. */
+  | "join-dropped";
 
 export type SetupCodeReview = {
   url: string;
+  /** An engine's link (`engine-join.ts`), not a gateway's setup code. */
+  engine?: true;
   expiresAtMs: number;
   discard?: () => void;
   redeem(): Promise<SetupCodeProblem | "paired" | void>;

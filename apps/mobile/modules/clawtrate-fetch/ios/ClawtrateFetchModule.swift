@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import UIKit
 
 /// Pause a transfer while this many bytes wait unread, and go on once they are read.
 private let holdBytes = 1 << 20
@@ -40,6 +41,11 @@ public final class ClawtrateFetchModule: Module {
         return nil
       #endif
     }
+
+    // The device's own name, as iOS gives it to an app, for the engine it joins (src/engine-join.ts).
+    AsyncFunction("deviceName") { () -> String in
+      MainActor.assumeIsolated { UIDevice.current.name }
+    }.runOnQueue(.main)
 
     AsyncFunction("openSetupSocket") { (id: String, url: String) in
       self.setupSockets.open(id: id, url: url) { [weak self] id, kind, data in

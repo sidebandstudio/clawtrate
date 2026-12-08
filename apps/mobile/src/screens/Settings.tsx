@@ -57,7 +57,7 @@ import {
 } from "../components/SettingsRows.tsx";
 import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
 import { GatewaysPage, useGatewayStatus } from "./Gateways.tsx";
-import { Cleartext, UseAnotherGateway } from "./Connect.tsx";
+import { Cleartext, ForgetComputer, UseAnotherGateway } from "./Connect.tsx";
 import { Button, Choice, RoundButton, Txt } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
@@ -351,7 +351,7 @@ export function Settings({
 }) {
   const { connection } = state;
   const { busy } = useGatewayStatus();
-  const { send, redact, sample, engine } = useRuntime();
+  const { send, redact, sample, engine, engineSession } = useRuntime();
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
   const [page, setPage] = useState<Page | null>(null);
@@ -421,6 +421,8 @@ export function Settings({
   const leftPageUsesBar = vertical && !split;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   const actions = gatewayActions(connection);
+  // On the engine, its computer is forgotten only where a session of this phone's own joined it.
+  const forgetShown = engine ? !!engineSession : actions.forget;
   const header = (
     title: string,
     usesBar: boolean,
@@ -465,7 +467,7 @@ export function Settings({
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={sheetBody}
       >
-        <SettingsGroup title={W.gateway}>
+        <SettingsGroup title={engine ? W.computer : W.gateway}>
           <SettingsRow
             label={redact(settingsGatewayName(connection))}
             rowRef={gatewayRow}
@@ -478,7 +480,7 @@ export function Settings({
             onPress={sample ? undefined : () => openPage("gateway")}
             strong
           />
-          {(sample || actions.disconnect || actions.forget) && (
+          {(sample || actions.disconnect || forgetShown) && (
             <View
               testID="settings-gateway-actions"
               style={{
@@ -515,11 +517,12 @@ export function Settings({
                       style={
                         stacked(fontScale)
                           ? { alignSelf: "stretch" }
-                          : { alignSelf: "flex-start", ...(!actions.forget && { flexGrow: 1 }) }
+                          : { alignSelf: "flex-start", ...(!forgetShown && { flexGrow: 1 }) }
                       }
                     />
                   )}
-                  {actions.forget && (
+                  {engine && forgetShown && <ForgetComputer pill disabled={busy} />}
+                  {!engine && actions.forget && (
                     <UseAnotherGateway
                       gatewayUrl={connection.gatewayUrl}
                       label={W.useAnother}

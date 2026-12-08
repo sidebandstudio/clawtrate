@@ -43,8 +43,9 @@ function tokensIn(key: string, value: string): string[] {
     return [record.username, record.token].filter(
       (part): part is string => typeof part === "string",
     );
-  // The saved connection carries the bootstrap token; a token record its device token.
-  if (key === "connection" || key.startsWith("deviceToken:")) {
+  // The saved connection carries the bootstrap token; a token record its device token, and the
+  // engine session its own (`engine-session.ts`).
+  if (key === "connection" || key.startsWith("deviceToken:") || key === "clawtrate.engine") {
     return typeof record.token === "string" ? [record.token] : [];
   }
   return [];

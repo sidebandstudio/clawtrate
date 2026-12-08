@@ -7,8 +7,10 @@ import {
   createEngineClient,
   createEngineSession,
   NotAvailable,
+  type EngineClient,
   type EngineSocket,
   type HostClient,
+  type PairedDevice,
 } from "@clawtrate/engine-client";
 
 /** What the app calls on its client, apart from the session's commands. */
@@ -38,14 +40,15 @@ const refuse = (): never => {
 const refuseRead = async (): Promise<never> => refuse();
 
 /**
- * The engine at `url` alone hears the credential: a connect to any other address, typed or saved,
- * is refused before the engine's client sees it.
+ * The engine at `url` alone hears the credential, the owner's or a device session's: a connect to
+ * any other address, typed or saved, is refused before the engine's client sees it.
  */
 export function engineClient(
   open: (url: string) => EngineSocket,
-  { url, credential }: { url: string; credential: string },
-): { client: PhoneClient; session: BridgeSession } {
-  const engine = createEngineClient({ open, credential });
+  url: string,
+  as: { credential: string } | { device: PairedDevice },
+): { client: PhoneClient; session: BridgeSession; engine: EngineClient } {
+  const engine = createEngineClient({ open, ...as });
   const engineSession = createEngineSession(engine);
   const elsewhere = (command: BridgeCommand) => command.type === "connect" && command.url !== url;
   const session: BridgeSession = {
@@ -91,5 +94,5 @@ export function engineClient(
     peekTakeBack: refuse,
     requireNoPendingGatewayMessages: refuse,
   };
-  return { client, session };
+  return { client, session, engine };
 }

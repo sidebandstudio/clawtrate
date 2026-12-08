@@ -8,6 +8,7 @@
 // Messaged card opened, so Back finds it where it was, the card still open.
 
 import type { ConnectionError, ThreadLink } from "@clawtrate/core";
+import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { createSetupAsks } from "./setup-asks.ts";
 import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
@@ -31,7 +32,15 @@ import { ConversationList } from "./screens/ConversationList.tsx";
 import { Routines } from "./screens/Routines.tsx";
 import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
-import { Address, Pairing, Protocol, Setup, SetupCodeEntry, Welcome } from "./screens/Connect.tsx";
+import {
+  Address,
+  Pairing,
+  Protocol,
+  SessionEnded,
+  Setup,
+  SetupCodeEntry,
+  Welcome,
+} from "./screens/Connect.tsx";
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
@@ -82,7 +91,7 @@ import { usePhoneReads } from "./reads.ts";
 import {
   RuntimeContext,
   sampleRuntime,
-  startRuntime,
+  shownRuntime,
   useClawtrateState,
   useRuntime,
   type Runtime,
@@ -118,7 +127,7 @@ function Screens({
 }) {
   const state = useClawtrateState();
   const taskSync = useTaskSync(state);
-  const { client, gateways, reads, send, setupCodes, sample } = useRuntime();
+  const { client, gateways, reads, send, setupCodes, sample, engineSession } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
   const gatewayStatus = useGatewayStatus();
   const [adding, setAdding] = useState(false);
@@ -280,7 +289,9 @@ function Screens({
       </SwipeBack>
     );
 
-  if (adding || !inShell(state, kept)) {
+  // An ended engine session leaves the shell: nothing it holds can be reached again.
+  const ended = !!engineSession && connection.error?.code === DEVICE_SESSION_ENDED;
+  if (adding || ended || !inShell(state, kept)) {
     const codeAttempt = codeTarget !== null;
     const codeConnecting = codeAttempt && codeTarget !== connection.target;
     const leaveAdd = () => {
@@ -338,6 +349,11 @@ function Screens({
     );
     const connectScreen = () => {
       if (codeAttempt && codeProblem) return showSetup();
+      // An ended session never reconnects by itself: a new code, or forgetting the computer.
+      if (ended && !codeSource)
+        return (
+          <SessionEnded computer={engineSession.computer} onScan={() => setCodeSource("scan")} />
+        );
       // Add gateway leaves the old connection in place until the person submits a new choice.
       const view =
         adding && !codeConnecting
@@ -1014,7 +1030,7 @@ function Screens({
 
 export function App({ switcherProbePort }: { switcherProbePort?: number }) {
   useSwitcherProbe(switcherProbePort);
-  const [runtime] = useState(startRuntime);
+  const runtime = useSyncExternalStore(shownRuntime.subscribe, shownRuntime.get);
   const [sample, setSample] = useState<Runtime | null>(null);
   const openSample = () => {
     if (runtime.gateways.status().busy || runtime.gateways.store.entries().length > 0) return;
@@ -1033,7 +1049,7 @@ export function App({ switcherProbePort }: { switcherProbePort?: number }) {
           <WindowShapeProvider>
             <StatusAnnouncement.Provider value={announcement}>
               <Screens
-                key={sample ? "sample" : "gateway"}
+                key={sample ? "sample" : runtime.generation}
                 appearance={appearance}
                 openSample={openSample}
               />
