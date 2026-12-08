@@ -260,7 +260,7 @@ vi.mock("../src/host/runtime.ts", async () => {
 
 // The app on its engine, unless a test of the gateway's own start says otherwise.
 vi.mock("../src/engine/mode.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../src/engine/mode.ts")>()),
+  ...(await importOriginal<object>()),
   get ON_ENGINE() {
     return recorded.onEngine;
   },
