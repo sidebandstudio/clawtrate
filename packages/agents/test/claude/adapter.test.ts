@@ -112,6 +112,7 @@ describe("the Claude Code adapter, against recordings", () => {
       [{ path: "/elsewhere/outside.txt", kind: "changed" }],
       [{ path: at("refused.md"), kind: "changed" }],
     ]);
+    // A change that did not happen still names its file, marked as not applied.
     const ended = items.filter((item) => item.status !== "running");
     expect(ended.map((item) => [item.status, item.changes])).toEqual([
       ["completed", [{ path: at("notes.md"), kind: "made" }]],
@@ -119,9 +120,9 @@ describe("the Claude Code adapter, against recordings", () => {
       ["completed", [{ path: at("notes.md"), kind: "changed" }]],
       ["completed", [{ path: at("app.ts"), kind: "changed" }]],
       ["completed", [{ path: at("cells.ipynb"), kind: "changed" }]],
-      ["completed", []],
+      ["completed", [{ path: at("held.md"), kind: "changed", applied: false }]],
       ["completed", [{ path: "/elsewhere/outside.txt", kind: "changed" }]],
-      ["failed", undefined],
+      ["failed", [{ path: at("refused.md"), kind: "changed", applied: false }]],
     ]);
   });
 

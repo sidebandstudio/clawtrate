@@ -175,6 +175,8 @@ export type WorkItemStatus = "running" | "completed" | "failed" | "interrupted";
 export interface ChangedFile {
   readonly path: string;
   readonly kind: "made" | "changed" | "removed";
+  /** False when it did not happen: the change failed, was declined or is held for review. */
+  readonly applied?: false;
 }
 
 export interface WorkItemEvent {

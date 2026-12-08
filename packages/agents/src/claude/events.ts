@@ -106,8 +106,8 @@ export class Translator {
         this.#tools.delete(block.tool_use_id);
         if (!block.is_error) events.push(completed(item, output));
         else {
-          const { changes: _, ...failed } = item;
-          events.push({ ...failed, status: "failed", detail: resultText(block.content) });
+          const failed = { ...item, status: "failed", detail: resultText(block.content) } as const;
+          events.push(item.changes ? { ...failed, changes: notApplied(item.changes) } : failed);
         }
       }
       return events;
@@ -115,6 +115,10 @@ export class Translator {
     return [];
   }
 }
+
+/** The files a call named, none of whose changes happened. */
+const notApplied = (changes: readonly ChangedFile[]): ChangedFile[] =>
+  changes.map((change) => ({ ...change, applied: false }));
 
 /**
  * A tool call that ended well, with what it did to its file: a write says whether it made the file;
@@ -125,7 +129,7 @@ function completed(item: WorkItemEvent, output: unknown): WorkItemEvent {
   if (item.changes === undefined) return done;
   const said = (key: string) =>
     typeof output === "object" && output !== null ? Reflect.get(output, key) : undefined;
-  if (said("staged") === true) return { ...done, changes: [] };
+  if (said("staged") === true) return { ...done, changes: notApplied(item.changes) };
   if (said("type") !== "create") return done;
   return { ...done, changes: item.changes.map((change) => ({ ...change, kind: "made" })) };
 }

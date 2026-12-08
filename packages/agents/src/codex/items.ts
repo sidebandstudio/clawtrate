@@ -78,8 +78,11 @@ export function workItem(
     }
     case "fileChange": {
       const title = item.changes.map((change) => change.path).join(", ");
-      const changes = item.changes.flatMap(changedFiles);
-      return { kind: "file_change", status: status(item.status), title, changes };
+      const shown = status(item.status);
+      const changes = item.changes
+        .flatMap(changedFiles)
+        .map((change) => (shown === "failed" ? { ...change, applied: false as const } : change));
+      return { kind: "file_change", status: shown, title, changes };
     }
     case "webSearch":
       return { kind: "search", status: status(), title: item.query };

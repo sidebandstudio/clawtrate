@@ -201,9 +201,11 @@ describe("the Codex adapter", () => {
     const request = (await play.events.until(asked)) as RequestEvent;
     await session.respond({ requestId: request.id, answer: { optionId: "decline" } });
     expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    // The declined change still names its file, marked as not applied.
     expect(play.events.of("work_item").at(-1)).toMatchObject({
       kind: "file_change",
       status: "failed",
+      changes: [{ path: "<workspace>/notes.txt", kind: "made", applied: false }],
     });
     expect(play.events.of("request").at(-1)).toMatchObject({ status: "answered" });
     await play.events.until(closed);
