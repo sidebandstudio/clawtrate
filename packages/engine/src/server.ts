@@ -115,7 +115,12 @@ export interface EngineServerOptions {
 
 type Answered = { value: unknown } | { refused: string };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
-export type DirectCall = (payload: Payload, signal: AbortSignal) => Promise<Answered>;
+export type DirectCall = (
+  payload: Payload,
+  signal: AbortSignal,
+  /** Who asked: a device session, or the owner (none, or no `deviceId`). */
+  caller?: Caller,
+) => Promise<Answered>;
 
 export interface EngineServer {
   port: number;
@@ -352,7 +357,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ? { t: "answer", id, ok: false, reason: answered.refused }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
-      const answered = (answer as DirectCall)(payload, gone);
+      const answered = (answer as DirectCall)(payload, gone, caller);
       return answered instanceof Promise ? answered.then(framed, failed) : framed(answered);
     } catch (error) {
       return failed(error);

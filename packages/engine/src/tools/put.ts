@@ -9,6 +9,10 @@ import { MAX_SENT_FILE_BYTES } from "./send-file.ts";
 export const MAX_MESSAGE_FILES = 10;
 /** A file's name is at most this many bytes in UTF-8. */
 export const MAX_FILE_NAME_BYTES = 255;
+/** The files put and not sent with a message add up to at most this many bytes, across the engine. */
+export const MAX_UNSENT_FILE_BYTES = 512 * 1024 * 1024;
+/** Why a file is refused when that many are waiting. */
+export const TOO_MUCH_WAITING = "Too many files are waiting to be sent. Send or remove some first.";
 /** A file put and not sent with a message is removed after this long. */
 export const PUT_FILE_KEEP_MINUTES = 60;
 
@@ -46,8 +50,16 @@ const toStored = (row: Record<string, unknown>): StoredFile => ({
   createdAt: Number(row.created_at),
 });
 
-export function putView(db: DatabaseSync): Pick<StateView, "storedFile" | "unsentFiles"> {
+export function putView(
+  db: DatabaseSync,
+): Pick<StateView, "storedFile" | "unsentFiles" | "unsentFileBytes"> {
   return {
+    unsentFileBytes() {
+      const row = db
+        .prepare("SELECT COALESCE(SUM(size), 0) AS bytes FROM files WHERE message_id IS NULL")
+        .get();
+      return Number(row?.bytes ?? 0);
+    },
     storedFile(id) {
       const row = db.prepare("SELECT * FROM files WHERE id = ?").get(id);
       return row === undefined ? undefined : toStored(row);
@@ -107,6 +119,8 @@ export const PUT_DECIDERS: Record<string, Decider> = {
     if (state.taskFileBytes(task.id) + size > MAX_TASK_FILE_BYTES) {
       return { refused: "This task has no room for more files." };
     }
+    if (state.unsentFileBytes() + size > MAX_UNSENT_FILE_BYTES)
+      return { refused: TOO_MUCH_WAITING };
     const file = { id: newId(), name: name as string, type, size };
     return {
       events: [{ kind: "file.put", taskId: task.id, payload: { file, hash } }],

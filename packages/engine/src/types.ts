@@ -103,6 +103,8 @@ export interface StateView extends BotView, CheckInView, ImportView, Subscriptio
   storedFile(id: string): StoredFile | undefined;
   /** The files put before `before` and not sent with a message, oldest first. */
   unsentFiles(before: number): StoredFile[];
+  /** The bytes of every file put and not sent with a message, across the engine. */
+  unsentFileBytes(): number;
 }
 
 export type Decision =

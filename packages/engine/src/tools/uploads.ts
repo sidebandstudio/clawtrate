@@ -6,13 +6,19 @@
 import { createHash, randomUUID, type Hash } from "node:crypto";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
 import type { Payload } from "../types.ts";
 import { ARCHIVED } from "../turns/commands.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
-import { nameRefusal, PUT_FILE_KEEP_MINUTES } from "./put.ts";
+import {
+  MAX_UNSENT_FILE_BYTES,
+  nameRefusal,
+  PUT_FILE_KEEP_MINUTES,
+  TOO_MUCH_WAITING,
+} from "./put.ts";
 import { MAX_TASK_FILE_BYTES } from "./record.ts";
 import { MAX_SENT_FILE_BYTES, typeOf } from "./send-file.ts";
 
@@ -24,6 +30,10 @@ export const MAX_CONNECTION_UPLOADS = 4;
 export const MAX_ENGINE_UPLOADS = 16;
 /** An upload not ended this long after it began is removed. */
 export const UPLOAD_OPEN_MINUTES = 10;
+/** An upload that has had no piece for this long is removed. */
+export const UPLOAD_IDLE_SECONDS = 60;
+/** Of the engine's upload places, this many are kept for the owner: devices never hold them. */
+const OWNER_PLACES = 1;
 /** How often files put and never sent are looked for. */
 const EXPIRE_EVERY_MS = 60_000;
 const MINUTE_MS = 60_000;
@@ -61,6 +71,8 @@ interface Upload {
   received: number;
   head: Buffer;
   readonly stop: () => void;
+  /** Cancels the removal of an upload that has had no piece for a while. */
+  idle: () => void;
 }
 
 type Answered = { value: unknown } | { refused: string };
@@ -92,7 +104,7 @@ export function createUploads(options: UploadsOptions): Uploads {
       at: clock.now(),
     });
 
-  const begin = (payload: Payload, owner: AbortSignal): Answered => {
+  const begin = (payload: Payload, owner: AbortSignal, caller?: Caller): Answered => {
     const { taskId, name, size } = payload;
     if (closed || owner.aborted) return { refused: "The engine is closing." };
     if (typeof taskId !== "string") return { refused: "That task does not exist." };
@@ -106,7 +118,9 @@ export function createUploads(options: UploadsOptions): Uploads {
     }
     const found = record.view((state) => {
       const task = state.task(taskId);
-      return task && { archived: task.archivedAt !== null, bytes: state.taskFileBytes(taskId) };
+      const unsent = state.unsentFileBytes();
+      const bytes = state.taskFileBytes(taskId);
+      return task && { archived: task.archivedAt !== null, bytes, unsent };
     });
     if (found === undefined) return { refused: "That task does not exist." };
     if (found.archived) return { refused: ARCHIVED };
@@ -115,11 +129,16 @@ export function createUploads(options: UploadsOptions): Uploads {
     if (found.bytes + coming + size > MAX_TASK_FILE_BYTES) {
       return { refused: "This task has no room for more files." };
     }
+    const allComing = [...open.values()].reduce((sum, upload) => sum + upload.size, 0);
+    if (found.unsent + allComing + size > MAX_UNSENT_FILE_BYTES)
+      return { refused: TOO_MUCH_WAITING };
     const mine = [...open.values()].filter((upload) => upload.owner === owner).length;
     if (mine >= MAX_CONNECTION_UPLOADS) {
       return { refused: `At most ${MAX_CONNECTION_UPLOADS} files go up at once. Wait for one.` };
     }
-    if (open.size >= MAX_ENGINE_UPLOADS) {
+    const places =
+      caller?.deviceId === undefined ? MAX_ENGINE_UPLOADS : MAX_ENGINE_UPLOADS - OWNER_PLACES;
+    if (open.size >= places) {
       return { refused: "Too many files are going up right now. Try again in a moment." };
     }
     const id = randomUUID();
@@ -131,6 +150,7 @@ export function createUploads(options: UploadsOptions): Uploads {
     owner.addEventListener("abort", gone, { once: true });
     const stop = () => {
       cancel();
+      upload.idle();
       owner.removeEventListener("abort", gone);
     };
     const upload: Upload = {
@@ -144,6 +164,7 @@ export function createUploads(options: UploadsOptions): Uploads {
       received: 0,
       head: Buffer.alloc(0),
       stop,
+      idle: clock.after(UPLOAD_IDLE_SECONDS * 1000, gone),
     };
     open.set(id, upload);
     return { value: { uploadId: id } };
@@ -183,6 +204,9 @@ export function createUploads(options: UploadsOptions): Uploads {
       upload.head = Buffer.concat([upload.head, data.subarray(0, HEAD_BYTES)]);
     }
     upload.received += data.byteLength;
+    // A piece came: its idle time starts again.
+    upload.idle();
+    upload.idle = clock.after(UPLOAD_IDLE_SECONDS * 1000, () => remove(upload));
     return { value: { received: upload.received } };
   };
 
@@ -243,9 +267,9 @@ export function createUploads(options: UploadsOptions): Uploads {
 
   /** Each call answers when it ends; an error it throws is the server's to report. */
   const call =
-    (answer: (payload: Payload, owner: AbortSignal) => Answered): DirectCall =>
-    async (payload, owner) =>
-      answer(payload, owner);
+    (answer: (payload: Payload, owner: AbortSignal, caller?: Caller) => Answered): DirectCall =>
+    async (payload, owner, caller) =>
+      answer(payload, owner, caller);
   return {
     callers: {
       "file.put.begin": call(begin),

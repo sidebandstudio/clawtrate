@@ -19,6 +19,7 @@ export { TASK_FILE_CHUNK_BYTES } from "./files.ts";
 export {
   MAX_FILE_NAME_BYTES,
   MAX_MESSAGE_FILES,
+  MAX_UNSENT_FILE_BYTES,
   PUT_FILE_KEEP_MINUTES,
   type StoredFile,
 } from "./put.ts";
@@ -26,6 +27,7 @@ export {
   MAX_CONNECTION_UPLOADS,
   MAX_ENGINE_UPLOADS,
   MAX_PUT_PIECE_BYTES,
+  UPLOAD_IDLE_SECONDS,
   UPLOAD_OPEN_MINUTES,
 } from "./uploads.ts";
 

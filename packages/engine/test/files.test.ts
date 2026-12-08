@@ -21,7 +21,10 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { servedType } from "../src/tools/send-file.ts";
 import {
   FILE_TYPES,
+  ENGINE_PROTOCOL,
   MAX_CONNECTION_UPLOADS,
+  MAX_ENGINE_UPLOADS,
+  MAX_UNSENT_FILE_BYTES,
   MAX_FILE_NAME_BYTES,
   MAX_MESSAGE_FILES,
   MAX_PUT_PIECE_BYTES,
@@ -29,9 +32,11 @@ import {
   PUT_FILE_KEEP_MINUTES,
   READ_SCOPES,
   startEngine,
+  UPLOAD_IDLE_SECONDS,
   UPLOAD_OPEN_MINUTES,
 } from "../src/index.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { createTask, taskIdOf, testRecord } from "./helpers.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const MINUTE = 60_000;
 /** The first bytes of a PNG, and a few more: a made-up picture. */
@@ -324,6 +329,84 @@ describe("putting a file", () => {
     expect(
       await call(peer, "file.put.piece", { uploadId: id, offset: 0, bytes: piece }),
     ).toMatchObject({ ok: false, reason: "That upload is not open." });
+  });
+
+  it("ends an upload that has had no piece for a minute", async () => {
+    const { home, port, clock } = await started();
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const begun = await call(peer, "file.put.begin", { taskId, name: "a.txt", size: 8 });
+    const { uploadId } = begun.value as { uploadId: string };
+    const piece = (offset: number) =>
+      call(peer, "file.put.piece", {
+        uploadId,
+        offset,
+        bytes: TEXT.subarray(offset, offset + 4).toString("base64"),
+      });
+    clock.advance((UPLOAD_IDLE_SECONDS - 1) * 1000);
+    expect(await piece(0)).toMatchObject({ ok: true });
+    // Each piece starts its idle time again.
+    clock.advance((UPLOAD_IDLE_SECONDS - 1) * 1000);
+    expect(await piece(4)).toMatchObject({ ok: true });
+    clock.advance(UPLOAD_IDLE_SECONDS * 1000);
+    expect(await call(peer, "file.put.end", { uploadId })).toMatchObject({
+      ok: false,
+      reason: "That upload is not open.",
+    });
+    expect(listed(join(home, "uploads"))).toEqual([]);
+  });
+
+  it("keeps a place for the owner when devices hold the others", async () => {
+    const { port } = await started();
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const devices: Peer[] = [];
+    for (let n = 0; n < 4; n++) {
+      const code = await call(peer, "device.code.create", {});
+      const device = await connect(port);
+      device.send({
+        t: "hello",
+        protocol: ENGINE_PROTOCOL,
+        pair: { code: (code.value as { code: string }).code, name: `Phone ${n}` },
+      });
+      expect(await device.next()).toMatchObject({ t: "welcome" });
+      devices.push(device);
+    }
+    const begin = (on: Peer) => call(on, "file.put.begin", { taskId, name: "a.txt", size: 1 });
+    let held = 0;
+    for (const device of devices) {
+      for (let n = 0; n < MAX_CONNECTION_UPLOADS && held < MAX_ENGINE_UPLOADS - 1; n++, held++) {
+        expect(await begin(device)).toMatchObject({ ok: true });
+      }
+    }
+    expect(await begin(devices[3]!)).toMatchObject({ ok: false });
+    expect(await begin(peer)).toMatchObject({ ok: true });
+    expect(await begin(peer)).toMatchObject({ ok: false });
+  });
+
+  it("refuses a file once the files waiting unsent across the engine reach their limit", () => {
+    const record = testRecord();
+    const tasks = [1, 2, 3].map((n) => taskIdOf(createTask(record, `create-${n}`)));
+    const size = MAX_SENT_FILE_BYTES;
+    const put = (n: number) =>
+      record.commit({
+        id: `put-${n}`,
+        kind: "file.put",
+        payload: {
+          taskId: tasks[Math.floor(n / 8)],
+          name: `f${n}.bin`,
+          type: "application/octet-stream",
+          size,
+          hash: "a".repeat(64),
+        },
+        at: 3000,
+      }).receipt;
+    const fit = MAX_UNSENT_FILE_BYTES / size;
+    for (let n = 0; n < fit; n++) expect(put(n).status, String(n)).toBe("accepted");
+    expect(put(fit)).toMatchObject({
+      status: "refused",
+      error: "Too many files are waiting to be sent. Send or remove some first.",
+    });
   });
 
   it("refuses names with separators, '..', control characters or too long", async () => {
