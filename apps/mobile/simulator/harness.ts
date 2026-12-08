@@ -77,6 +77,11 @@ export const env = {
   get token() {
     return need("CLAWTRATE_IOS_TOKEN");
   },
+  /** The engine `pnpm mobile:check` started instead of a gateway, for the "on the engine:" checks. */
+  get engine() {
+    const url = process.env.CLAWTRATE_IOS_ENGINE;
+    return url ? { url, credential: need("CLAWTRATE_IOS_ENGINE_CREDENTIAL") } : null;
+  },
 };
 
 /** One Maestro command, as its YAML takes it. */
@@ -942,23 +947,34 @@ let launchedAt = Date.now();
 
 /**
  * Start the app, naming the gateway the check runs as the development gateway
- * (so the pairing screen shows the dev tool's approve command). `fresh` first
- * resets the device's Keychain: the app starts with no gateway and a new key.
+ * (so the pairing screen shows the dev tool's approve command), or the engine it
+ * runs on instead. `fresh` first resets the device's Keychain: the app starts
+ * with no gateway and a new key.
  */
-export function launch(options: {
-  fresh?: boolean;
-  devGateway: string;
-  switcherProbePort?: number;
-  args?: string[];
-}) {
+export function launch(
+  options: {
+    fresh?: boolean;
+    switcherProbePort?: number;
+    args?: string[];
+  } & ({ devGateway: string } | { engine: { url: string; credential: string } }),
+) {
   quit();
   if (options.fresh) simctl("keychain", env.device, "reset");
   launchedAt = Date.now();
   launchArgs = [
-    "-ClawtrateDevGatewayURL",
-    options.devGateway,
-    "-ClawtrateDevGatewayInstance",
-    env.instance,
+    ...("engine" in options
+      ? [
+          "-ClawtrateDevEngineURL",
+          options.engine.url,
+          "-ClawtrateDevEngineCredential",
+          options.engine.credential,
+        ]
+      : [
+          "-ClawtrateDevGatewayURL",
+          options.devGateway,
+          "-ClawtrateDevGatewayInstance",
+          env.instance,
+        ]),
     ...(options.switcherProbePort === undefined
       ? []
       : ["-ClawtrateSwitcherProbePort", String(options.switcherProbePort)]),

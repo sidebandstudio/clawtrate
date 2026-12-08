@@ -256,6 +256,7 @@ import {
 } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
+import { ENGINE_REPLY, ENGINE_WORKING, engineBots } from "./engine-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
@@ -786,6 +787,8 @@ const switcherProbe = new WebSocketServer({ server: browser });
 beforeAll(async () => {
   keepAppWarnings();
   started = Date.now();
+  // The checks on the engine have no gateway.
+  if (env.engine) return;
   // Read while the rest is set up; it never throws.
   openclawRun = ranOn(instanceReads());
   proxy = new Proxy(Number(new URL(env.gateway).port));
@@ -10963,6 +10966,45 @@ describe("the iOS app", () => {
       } finally {
         if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
       }
+    },
+  );
+
+  it(
+    "on the engine: on iPhone, Home lists the engine's bots, a chat shows the reply to a message, and Stop stops a running reply",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [ada, otto] = await engineBots(engine.url, engine.credential, ["Ada", "Otto"]);
+      launch({ fresh: true, engine });
+      await steps("engine-home", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${ada}`, text: ".*Ada.*" }, 60_000),
+        see({ id: `bot-${otto}`, text: ".*Otto.*" }),
+      ]);
+      await shoot("engine-home");
+      await steps("engine-reply", [
+        tap({ id: `bot-${ada}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        typeInto("composer-field", "Water the beds"),
+        waitFor({ id: "send" }),
+        tap({ id: "send" }),
+        waitFor(lit(ENGINE_REPLY), 120_000),
+        waitGone({ id: "stop" }, 60_000),
+      ]);
+      await shoot("engine-reply");
+      await steps("engine-running", [
+        typeInto("composer-field", "And the next one?"),
+        tap({ id: "send" }),
+        waitFor(lit(ENGINE_WORKING), 120_000),
+        waitFor({ id: "stop", text: "Stop Ada" }, 60_000),
+      ]);
+      await steps("engine-stop", [
+        tap({ id: "stop" }),
+        waitFor({ text: "Stopped.*Completed actions are not undone\\." }, 120_000),
+        notSee({ id: "stop" }),
+      ]);
+      await shoot("engine-stopped");
     },
   );
 });
