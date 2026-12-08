@@ -46,7 +46,7 @@ export interface ClaudeAdapterOptions {
   readonly startProgram?: StartProgram;
   /** Where an administrator's tool-server file would be; tests give their own. */
   readonly managedToolServersPath?: string;
-  /** Times the look's wait for the models; tests give their own. */
+  /** Times the look's wait for the models and a session's changes; tests give their own. */
   readonly clock?: Clock;
 }
 
@@ -75,7 +75,8 @@ export class ClaudeAdapter implements AgentAdapter {
     const run = this.#options.run ?? (await loadQuery());
     const log = this.#options.log ?? ((line: string) => console.warn(line));
     const newUuid = this.#options.newUuid ?? randomUUID;
-    return new ClaudeSession(input, { executable, run, log, newUuid });
+    const clock = this.#options.clock ?? SYSTEM_CLOCK;
+    return new ClaudeSession(input, { executable, run, log, newUuid, clock });
   }
 
   /**

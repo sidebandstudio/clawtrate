@@ -12,6 +12,7 @@ import {
   type TurnChoice,
 } from "../../src/index.ts";
 import type { RunQuery } from "../../src/claude/launch.ts";
+import { CHANGE_DEADLINE_MS } from "../../src/claude/session.ts";
 import { claudeModels } from "../../src/claude/models.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
 import { claude } from "./harness.ts";
@@ -36,6 +37,11 @@ function standIn(
     models?: ModelInfo[] | "never";
     refuseModel?: boolean;
     rejects?: readonly ("setModel" | "applyFlagSettings")[];
+    /** The program ends when a live change is asked, which then rejects. */
+    endsOnChange?: boolean;
+    /** A live change is never answered. */
+    hangs?: boolean;
+    clock?: Clock;
   } = {},
 ) {
   const opened: Options[] = [];
@@ -68,8 +74,14 @@ function standIn(
         } as unknown as SDKMessage);
       }
     })();
-    const live = (name: "setModel" | "applyFlagSettings", value: unknown) => {
+    const live = async (name: "setModel" | "applyFlagSettings", value: unknown) => {
       calls.push({ [name]: value });
+      if (options.hangs) return new Promise<void>(() => {});
+      if (options.endsOnChange) {
+        // The rejection comes first; the end of the program's output just after it.
+        setTimeout(() => out.end(), 1);
+        throw new Error("the program is gone");
+      }
       if (options.rejects?.includes(name)) throw new Error(`refused at ${PATH_SAID}`);
     };
     return {
@@ -88,7 +100,11 @@ function standIn(
       },
     };
   };
-  const adapter = new ClaudeAdapter({ run, newUuid: () => crypto.randomUUID() });
+  const adapter = new ClaudeAdapter({
+    run,
+    newUuid: () => crypto.randomUUID(),
+    ...(options.clock ? { clock: options.clock } : {}),
+  });
   const open = (more = {}) =>
     adapter.openSession({ cwd: "/tmp", instructions: "", env: { PATH: claude.dir }, ...more });
   return { adapter, run, opened, calls, closed, open };
@@ -168,6 +184,47 @@ describe("a turn's model, effort and speed, as Claude Code is told them", () => 
     // Nothing was sent to a model for the refused turn.
     expect(live.calls).toEqual([{ applyFlagSettings: { effortLevel: "bogus" } }]);
     await other.close();
+  });
+});
+
+describe("a live change that does not go through", () => {
+  it("is the session's end, not a refused model, when the program ends meanwhile", async () => {
+    const gone = standIn({ endsOnChange: true });
+    const session = await gone.open();
+    expect(await turn(session, "t1", { model: "opus", fast: false })).toEqual({
+      type: "turn_ended",
+      turnId: "t1",
+      outcome: "failed",
+      failure: { kind: "process_ended" },
+    });
+  });
+
+  it("fails the turn plainly at its deadline, and a stop of it returns at once", async () => {
+    const waits: { ms: number; wake: () => void }[] = [];
+    const clock: Clock = { sleep: (ms) => new Promise((wake) => waits.push({ ms, wake })) };
+    const hanging = standIn({ hangs: true, clock });
+    const session = await hanging.open();
+    const first = turn(session, "t1", { model: "opus", fast: false });
+    await vi.waitFor(() => expect(waits.some((each) => each.ms === CHANGE_DEADLINE_MS)).toBe(true));
+    for (const each of waits.splice(0)) if (each.ms === CHANGE_DEADLINE_MS) each.wake();
+    expect(await first).toEqual({
+      type: "turn_ended",
+      turnId: "t1",
+      outcome: "failed",
+      failure: {
+        kind: "no_answer",
+        step: "a change of model",
+        message: "Claude Code did not take the change of model in time.",
+      },
+    });
+
+    const second = turn(session, "t2", { model: "sonnet", fast: false });
+    await vi.waitFor(() => expect(hanging.calls).toContainEqual({ setModel: "sonnet" }));
+    await session.interruptTurn();
+    expect(await second).toEqual({ type: "turn_ended", turnId: "t2", outcome: "stopped" });
+    // Nothing was sent to a model for either turn.
+    expect(hanging.calls.filter((call) => call === "prompt")).toEqual([]);
+    await session.close();
   });
 });
 
