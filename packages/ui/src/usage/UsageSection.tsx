@@ -114,10 +114,13 @@ function GroupHeading({
 function Limits() {
   const state = useClawtrateState();
   const limits = state.usage?.limits;
-  const note = {
-    id: "limits-note",
-    text: "The gateway doesn't say which of your accounts a limit is about, and a limit says nothing about what a run will do.",
-  };
+  // The engine reads each limit from its own subscription: the gateway's caveat isn't its.
+  const note = state.connection.engine
+    ? null
+    : {
+        id: "limits-note",
+        text: "The gateway doesn't say which of your accounts a limit is about, and a limit says nothing about what a run will do.",
+      };
   if (!limits || limits.status === "unknown" || limits.status === "error")
     return (
       <>
@@ -549,6 +552,7 @@ function ByBotBars({
  */
 export function useUsageSection({
   bots,
+  connection,
   info,
   announce,
   toNav,
@@ -564,16 +568,21 @@ export function useUsageSection({
   const body = (
     <div className="c-usage settings-cards" data-testid="usage-section">
       <Limits />
-      <ByBot bots={bots} shown={shown} />
-      <h4 className="b-group">
-        Budgets
-        <InfoTip id="budgets-note" about="Budgets" />
-      </h4>
-      <InfoCard id="budgets-note">
-        A budget is a warning, shown only: nothing on the gateway stops a bot at it. Each counts in
-        your time unless it was set in another time zone.
-      </InfoCard>
-      <Budgets bots={bots} canSet={!info.readOnly} announce={announce} />
+      {/* The engine counts no usage and keeps no budgets: its subscriptions' limits alone. */}
+      {!connection.engine && (
+        <>
+          <ByBot bots={bots} shown={shown} />
+          <h4 className="b-group">
+            Budgets
+            <InfoTip id="budgets-note" about="Budgets" />
+          </h4>
+          <InfoCard id="budgets-note">
+            A budget is a warning, shown only: nothing on the gateway stops a bot at it. Each counts
+            in your time unless it was set in another time zone.
+          </InfoCard>
+          <Budgets bots={bots} canSet={!info.readOnly} announce={announce} />
+        </>
+      )}
     </div>
   );
   return { title: "Usage", back: toNav, body, foot: null };

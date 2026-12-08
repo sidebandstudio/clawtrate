@@ -327,6 +327,18 @@ function SwitchRow({
   );
 }
 
+/** A row the engine doesn't answer yet: its name and one grey line, and nothing to press. */
+function NotYetRow({ name, thing = name }: { name: string; thing?: string }) {
+  return (
+    <div className="b-row" data-testid="not-yet">
+      <span className="b-row-main">
+        <span>{name}</span>
+        <small>{`${thing} isn't available yet.`}</small>
+      </span>
+    </div>
+  );
+}
+
 /** "Show thinking" and "Show commands", both off by default (conversation.md, 7.11). */
 function ShownSwitches({ announce }: { announce: (text: string) => void }) {
   const [commands, setCommands] = useShowCommands();
@@ -1093,9 +1105,12 @@ export function Settings({
 }) {
   const send = useCommand();
   const dialogRef = useRef<HTMLDivElement>(null);
-  const [section, setSectionState] = useState<Section>(
+  const engine = connection.engine === true;
+  const [chosenSection, setSectionState] = useState<Section>(
     () => initialSection ?? recall<Section>(SHOWN_LAST) ?? "accounts",
   );
+  // Computer is the gateway's machines and devices: the engine has none of it.
+  const section = engine && chosenSection === "computer" ? "accounts" : chosenSection;
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
   const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
@@ -1291,7 +1306,7 @@ export function Settings({
     canWrite: connection.canWrite && !info.readOnly,
     announce,
     // Only while General or its page is on screen: on a phone, the section list ends the visit.
-    shown: sectionShown && section === "general" && (page === null || page === "voice"),
+    shown: !engine && sectionShown && section === "general" && (page === null || page === "voice"),
     onOpen: () => openPage("voice"),
   });
   // Bot voice opened, then the read says the gateway has no plugin: the page would be empty, so
@@ -1304,7 +1319,7 @@ export function Settings({
   useEffect(() => {
     if (wentBack > 0) dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
   }, [wentBack]);
-  const t3Word = useT3CodeWord(connection, section === "gateway" && page === null);
+  const t3Word = useT3CodeWord(connection, !engine && section === "gateway" && page === null);
   const usageSection = useUsageSection({
     bots,
     connection,
@@ -1453,7 +1468,7 @@ export function Settings({
         </div>
       )}
       {/* Devices waiting for approval (setup-effortless.md §5). */}
-      <DeviceRequestsList />
+      {!engine && <DeviceRequestsList />}
       {/* Connect a phone (F-506): only on a host that makes codes, for a device with admin. */}
       {phoneOffered(info, connection) && (
         <>
@@ -1464,7 +1479,7 @@ export function Settings({
         </>
       )}
       {/* T3 Code, which only the gateway talks to (bots.md section 16). */}
-      {t3Word !== null && (
+      {!engine && t3Word !== null && (
         <>
           <h4 className="b-group">Connected services</h4>
           <div className="facts settings-card">
@@ -1473,33 +1488,37 @@ export function Settings({
         </>
       )}
       {/* The OpenClaw Clawtrate set up on this Mac, by the host's record (F-514). */}
-      <RemoveOpenClaw info={info} onRemoved={onClose} />
-      <h4 className="b-group">Advanced</h4>
-      <div className="facts settings-card">
-        <div>
-          <button
-            type="button"
-            className="b-open settings-card-row"
-            data-page="openclaw"
-            aria-labelledby="openclaw-row-title"
-            aria-describedby="openclaw-row-line"
-            onClick={() => openPage("openclaw")}
-          >
-            <span className="settings-card-text">
-              <span className="settings-card-title" id="openclaw-row-title">
-                {OPENCLAW_SETTINGS_NAME}
-              </span>
-              <small id="openclaw-row-line">
-                Everything the gateway has, for changes Clawtrate doesn&apos;t cover.
-              </small>
-            </span>
-            <span className="settings-card-open" aria-hidden="true">
-              Open
-              <ChevronIcon />
-            </span>
-          </button>
-        </div>
-      </div>
+      {!engine && <RemoveOpenClaw info={info} onRemoved={onClose} />}
+      {!engine && (
+        <>
+          <h4 className="b-group">Advanced</h4>
+          <div className="facts settings-card">
+            <div>
+              <button
+                type="button"
+                className="b-open settings-card-row"
+                data-page="openclaw"
+                aria-labelledby="openclaw-row-title"
+                aria-describedby="openclaw-row-line"
+                onClick={() => openPage("openclaw")}
+              >
+                <span className="settings-card-text">
+                  <span className="settings-card-title" id="openclaw-row-title">
+                    {OPENCLAW_SETTINGS_NAME}
+                  </span>
+                  <small id="openclaw-row-line">
+                    Everything the gateway has, for changes Clawtrate doesn&apos;t cover.
+                  </small>
+                </span>
+                <span className="settings-card-open" aria-hidden="true">
+                  Open
+                  <ChevronIcon />
+                </span>
+              </button>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 
@@ -1533,7 +1552,7 @@ export function Settings({
               <dd data-testid="gateway-access">{access}</dd>
             </div>
           )}
-        {connection.serverVersion && (
+        {!engine && connection.serverVersion && (
           <div>
             <dt>Gateway</dt>
             <dd>
@@ -1544,7 +1563,7 @@ export function Settings({
         )}
       </dl>
       {/* A newer OpenClaw, or its update under way: the line, and where it is made (#590). */}
-      {updateLine && <UpdateOpenClawLink line={updateLine} where="gateway" />}
+      {!engine && updateLine && <UpdateOpenClawLink line={updateLine} where="gateway" />}
       {missing.length > 0 && (
         <p className="settings-note" data-testid="narrower-grant">
           {narrower}
@@ -1578,7 +1597,7 @@ export function Settings({
           )}
         </div>
       )}
-      {canRePair && (
+      {!engine && canRePair && (
         <div className="settings-repair-actions">
           <button
             type="button"
@@ -1590,7 +1609,7 @@ export function Settings({
           </button>
         </div>
       )}
-      {connection.gatewayUrl && (
+      {!engine && connection.gatewayUrl && (
         <p className="settings-note">
           {gatewayTitle(connection)} keeps this device's pairing while it is disconnected.{" "}
           {connection.fullPairing
@@ -1655,13 +1674,17 @@ export function Settings({
               {view.body}
               <h4 className="b-group">New bots</h4>
               <dl className="facts settings-card settings-new-bots">
-                <OpenRow
-                  name={SETTINGS_PAGES.models[1]}
-                  value={defaultModelName(accounts)}
-                  line="A new bot starts on this unless you choose another."
-                  page="models"
-                  onOpen={() => openPage("models")}
-                />
+                {engine ? (
+                  <NotYetRow name={SETTINGS_PAGES.models[1]} />
+                ) : (
+                  <OpenRow
+                    name={SETTINGS_PAGES.models[1]}
+                    value={defaultModelName(accounts)}
+                    line="A new bot starts on this unless you choose another."
+                    page="models"
+                    onOpen={() => openPage("models")}
+                  />
+                )}
               </dl>
             </>
           ),
@@ -1678,32 +1701,44 @@ export function Settings({
               <h4 className="b-group">Conversation</h4>
               <div className="facts settings-card">
                 <ShownSwitches announce={announce} />
-                <TurnLimitRow announce={announce} />
+                {engine ? (
+                  <NotYetRow name="Turn time limit" />
+                ) : (
+                  <TurnLimitRow announce={announce} />
+                )}
               </div>
               <h4 className="b-group">Bots</h4>
               <div className="facts settings-card">
-                <OpenRow
-                  name={SETTINGS_PAGES.otherchats[1]}
-                  line="Chats from channels and from other tools."
-                  page="otherchats"
-                  onOpen={() => openPage("otherchats")}
-                />
-                {botVoice.row}
-                <OpenRow
-                  name={SETTINGS_PAGES.checkins[1]}
-                  value={checkInsValue(checkIns, bots)}
-                  line="Bots check in on a schedule."
-                  page="checkins"
-                  onOpen={() => openPage("checkins")}
-                />
-                <OpenRow
-                  name={SETTINGS_PAGES.skills[1]}
-                  line="Your gateway skill library, and importing SKILL.md files."
-                  page="skills"
-                  onOpen={() => openPage("skills")}
-                />
+                {!engine && (
+                  <OpenRow
+                    name={SETTINGS_PAGES.otherchats[1]}
+                    line="Chats from channels and from other tools."
+                    page="otherchats"
+                    onOpen={() => openPage("otherchats")}
+                  />
+                )}
+                {!engine && botVoice.row}
+                {engine ? (
+                  <NotYetRow name={SETTINGS_PAGES.checkins[1]} />
+                ) : (
+                  <OpenRow
+                    name={SETTINGS_PAGES.checkins[1]}
+                    value={checkInsValue(checkIns, bots)}
+                    line="Bots check in on a schedule."
+                    page="checkins"
+                    onOpen={() => openPage("checkins")}
+                  />
+                )}
+                {!engine && (
+                  <OpenRow
+                    name={SETTINGS_PAGES.skills[1]}
+                    line="Your gateway skill library, and importing SKILL.md files."
+                    page="skills"
+                    onOpen={() => openPage("skills")}
+                  />
+                )}
               </div>
-              <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />
+              {!engine && <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />}
               <QuietHoursRow announce={announce} />
             </div>
           ),
@@ -1783,7 +1818,7 @@ export function Settings({
               <h2 id="settings-title">Settings</h2>
               {closeButton}
             </div>
-            {SETTINGS_SECTIONS.map(([id, label]) => (
+            {SETTINGS_SECTIONS.filter(([id]) => !engine || id !== "computer").map(([id, label]) => (
               <button
                 key={id}
                 type="button"

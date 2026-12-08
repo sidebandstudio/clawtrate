@@ -189,6 +189,7 @@ export function BotSettings({
   const rootRef = useRef<HTMLDivElement>(null);
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
+  const engine = connection.engine === true;
   const binding = accounts.bindings.find((each) => each.botId === bot.id) ?? null;
   // "View more" for the bot's model, and for Change account's provider: each read when opened
   // and held by this screen only.
@@ -221,7 +222,7 @@ export function BotSettings({
   const placement = usePlacement(
     bot.id,
     connection,
-    visible && (view === "main" || view === "runs"),
+    !engine && visible && (view === "main" || view === "runs"),
   );
   const nameOf = (id: string) => bots.find((each) => each.id === id)?.name ?? id;
   // The gateway desktop's failed prepare, kept while these settings live for this bot on this
@@ -514,7 +515,8 @@ export function BotSettings({
     );
   }
 
-  const runsOnRow = (
+  // Where a bot runs is the gateway's machines: the engine runs every bot on its own computer.
+  const runsOnRow = !engine && (
     <RunsOnRow
       botName={name}
       read={placement.read}
@@ -532,7 +534,8 @@ export function BotSettings({
     const failed = accounts.status === "error";
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
-        {failed ? (
+        {/* The engine keeps no account binding: nothing is waited for. */}
+        {engine ? null : failed ? (
           <div className="work-empty">
             <span className="empty-mark">
               <WarnIcon />

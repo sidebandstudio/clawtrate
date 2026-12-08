@@ -57,7 +57,7 @@ const WORK = account("codex:w1", {
   status: "missing",
 });
 
-const accountsOf = (list: GatewayAccount[]): AccountsState => ({
+const accountsOf = (list: GatewayAccount[], more: Partial<AccountsState> = {}): AccountsState => ({
   ...initialAccountsState,
   status: "ready",
   modelsStatus: "ready",
@@ -65,9 +65,10 @@ const accountsOf = (list: GatewayAccount[]): AccountsState => ({
   labels: true,
   accounts: list,
   models: [model("codex", "Codex's default"), model("claude", "Claude Code's default")],
+  ...more,
 });
 
-const connectionOf = (engine: boolean): ConnectionState => ({
+const connectionOf = (engine: boolean, more: Partial<ConnectionState> = {}): ConnectionState => ({
   ...initialState.connection,
   status: "connected",
   gatewayUrl: "ws://127.0.0.1:1/ws",
@@ -77,6 +78,7 @@ const connectionOf = (engine: boolean): ConnectionState => ({
   canWrite: true,
   canAdmin: true,
   ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
+  ...more,
 });
 
 const bridge = {
@@ -92,6 +94,7 @@ function draw(
     chosen = null,
   }: { engine: boolean; first?: boolean; chosen?: string | null },
   list: GatewayAccount[] = [CODEX, CLAUDE, WORK],
+  more: { accounts?: Partial<AccountsState>; connection?: Partial<ConnectionState> } = {},
 ) {
   // First setup keeps the person's choice for the gateway it was made on.
   if (first && chosen)
@@ -118,9 +121,9 @@ function draw(
     createElement(BridgeProvider, {
       bridge,
       children: createElement(NewBot, {
-        accounts: accountsOf(list),
+        accounts: accountsOf(list, more.accounts),
         bots: [],
-        connection: connectionOf(engine),
+        connection: connectionOf(engine, more.connection),
         info: { readOnly: false } as never,
         first,
         onClose: () => {},
@@ -209,6 +212,28 @@ describe("New bot on the engine", () => {
     );
   });
 
+  it("says nothing of the gateway's when the accounts fail, admin is missing or the gateway is unnamed", () => {
+    const lines = [
+      "Couldn't load the gateway's accounts.",
+      "Creating a bot changes the gateway's settings",
+      "Reopen New bot to use this gateway",
+      "Waiting for the gateway to say which gateway it is.",
+    ];
+    const cases = [
+      { accounts: { status: "error" as const } },
+      { connection: { canAdmin: false } },
+      { connection: { gatewayId: null } },
+    ];
+    const said = (engine: boolean, more: (typeof cases)[number]) =>
+      draw({ engine }, undefined, more).replaceAll("&#x27;", "'");
+    const gateway = cases.map((more) => said(false, more));
+    expect(gateway[0]).toContain(lines[0]);
+    expect(gateway[1]).toContain(lines[1]);
+    expect(gateway[2]).toContain(lines[3]);
+    for (const more of cases)
+      for (const line of lines) expect(said(true, more)).not.toContain(line);
+  });
+
   it("is unchanged on a gateway: the gateway's choice and lines stay", () => {
     // Nothing chosen, so no model menu, which draws only in a window.
     const html = draw({ engine: false });
@@ -265,6 +290,26 @@ describe("first-bot setup on the engine", () => {
     // Back, the choice stands as it was.
     const back = draw({ engine: true, first: true, chosen: "claude:claude" }, [CODEX, ready]);
     expect(radios(back).find((each) => each.checked)?.name).toMatch(/^Your Claude plan/);
+  });
+
+  it("says nothing of the gateway's while the accounts load, fail or can't be used here", () => {
+    const lines = [
+      "Checking which models your gateway can use…",
+      "Couldn’t load this gateway’s accounts and models.",
+      "Reconnect to this gateway with full control to finish setting up.",
+    ];
+    const cases = [
+      { accounts: { status: "loading" as const } },
+      { accounts: { status: "error" as const } },
+      { connection: { canAdmin: false } },
+    ];
+    cases.forEach((more, at) =>
+      expect(draw({ engine: false, first: true }, undefined, more)).toContain(lines[at]),
+    );
+    for (const more of cases) {
+      const html = draw({ engine: true, first: true }, undefined, more);
+      for (const line of lines) expect(html).not.toContain(line);
+    }
   });
 
   it("asks the person to choose among several that can answer", () => {

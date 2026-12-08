@@ -94,7 +94,7 @@ export function UpdatesWithOpenClaw({
   const state = useClawtrateState();
   const send = useCommand();
   const { connection } = state;
-  const asks = connection.status === "connected" && connection.canAdmin;
+  const asks = connection.status === "connected" && connection.canAdmin && !connection.engine;
   useEffect(() => {
     if (asks) void send({ type: "checkOpenClawUpdate" }).catch(() => {});
   }, [asks, send, connection.gatewayId, connection.connectedAt]);
@@ -123,7 +123,9 @@ export function UpdatesWithOpenClawView({
   const title = (
     <span className="settings-card-title">{version ? `OpenClaw ${version}` : "OpenClaw"}</span>
   );
-  const content = useUpdatePart(state, place, filled, title);
+  const part = useUpdatePart(state, place, filled, title);
+  // The engine has no OpenClaw: the app's own updates alone.
+  const content = state.connection.engine ? null : part;
   if (content === null && app === null) return null;
   return (
     <div className="settings-cards">

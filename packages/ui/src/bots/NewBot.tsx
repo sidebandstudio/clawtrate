@@ -1335,20 +1335,24 @@ export function NewBot({
             </p>
           </Note>
         ) : !canSubmitHere || !admin ? (
-          <p role="status">
-            {waitingForGateway && waitExpired
-              ? "Your gateway hasn’t reconnected. Try again to finish setup."
-              : connection.status !== "connected" && connection.target === target
-                ? "Waiting for your gateway to reconnect. Setup will continue when it returns."
-                : "Reconnect to this gateway with full control to finish setting up."}
-          </p>
+          !engine && (
+            <p role="status">
+              {waitingForGateway && waitExpired
+                ? "Your gateway hasn’t reconnected. Try again to finish setup."
+                : connection.status !== "connected" && connection.target === target
+                  ? "Waiting for your gateway to reconnect. Setup will continue when it returns."
+                  : "Reconnect to this gateway with full control to finish setting up."}
+            </p>
+          )
         ) : failed ? (
-          <Note tone="warn">
-            <p>Couldn’t load this gateway’s accounts and models.</p>
-            {retry}
-          </Note>
+          !engine && (
+            <Note tone="warn">
+              <p>Couldn’t load this gateway’s accounts and models.</p>
+              {retry}
+            </Note>
+          )
         ) : !ready ? (
-          <p role="status">Checking which models your gateway can use…</p>
+          !engine && <p role="status">Checking which models your gateway can use…</p>
         ) : engine ? (
           // Every account, one that can't answer saying why: the person chooses among the others.
           <>
@@ -1790,7 +1794,7 @@ export function NewBot({
             <div className="skeleton" style={{ height: 58, width: "100%" }} />
           </div>
         )}
-        {failed && (
+        {failed && !engine && (
           <Note tone="danger">
             <p>
               <b>Couldn't load the gateway's accounts.</b>
@@ -1892,11 +1896,13 @@ export function NewBot({
     foot = granted ? (
       <GrantedBar />
     ) : !admin ? (
-      <AdminBar
-        connection={connection}
-        info={info}
-        need="Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask."
-      />
+      !engine && (
+        <AdminBar
+          connection={connection}
+          info={info}
+          need="Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask."
+        />
+      )
     ) : (
       <>
         {creation?.status === "failed" && pendingRemoval !== null && (
@@ -1996,7 +2002,7 @@ export function NewBot({
             {engineLine}
           </p>
         )}
-        {!canSubmitHere && (
+        {!canSubmitHere && !engine && (
           <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
             {connection.gatewayUrl !== gateway ||
             (connection.status === "connected" && connection.gatewayId !== null)
