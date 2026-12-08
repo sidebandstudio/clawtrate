@@ -1,7 +1,9 @@
-// The packaged app launches, shows its window and connect screen, and pairs
-// with a development gateway instance of this run's own. On Windows, where no
-// development gateway runs, the tests that need one are skipped.
+// The packaged app launches, shows its window connected to its own engine, which runs in a process
+// of its own, and makes a bot and a task there. The tests that pair with a development gateway
+// instance of this run's own need a gateway, which the app no longer starts on; on Windows, where
+// no development gateway runs, they are skipped.
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -88,6 +90,13 @@ function holds(path: string, value: string): string[] {
 const WINDOWS = process.platform === "win32";
 const NO_GATEWAY = "no development gateway runs on Windows";
 
+type Hello = { state: ClawtrateState };
+/** The window's own state, as its page has it from the main process. */
+const hello = () =>
+  page.evaluate(() =>
+    (window as unknown as { clawtrateHost: { hello(): Promise<Hello> } }).clawtrateHost.hello(),
+  );
+
 /**
  * Every Windows process, asked for again when the list timed out. The first list of a run starts
  * PowerShell and the provider it asks, which on a slow runner takes longer than the list's own
@@ -160,7 +169,7 @@ test.afterAll(async () => {
 const overlay = overlayEvidence(APP_EXIT);
 test.afterEach(() => overlay.after(test.info()));
 
-test("opens its window from the packaged app on the connect screen", async () => {
+test("opens its window from the packaged app, connected to its own engine", async () => {
   expect(USER_DATA).toBe(realpathSync.native(USER_DATA));
   // The renderer is the one inside the app's archive, not the source tree.
   const bundled = WINDOWS
@@ -170,12 +179,27 @@ test("opens its window from the packaged app on the connect screen", async () =>
     : `file://${realpathSync(APP)}/Contents/Resources/app.asar/out/renderer/index.html`;
   expect(decodeURI(page.url())).toBe(bundled);
   await expect(page).toHaveTitle("Clawtrate");
-  await expect(page.getByRole("heading", { name: "Clawtrate" })).toBeVisible();
-  // The first screen asks where OpenClaw runs; the address-and-token form is under Advanced.
-  await expect(page.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeVisible();
-  await page.getByRole("button", { name: "Advanced" }).click();
-  await expect(page.getByPlaceholder("Gateway address")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Connect" })).toBeVisible();
+  // The engine listens on this computer only, and the window is on it from the start: no connect
+  // screen. Its process is the app's own, apart from the window's.
+  await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
+  const { connection } = (await hello()).state;
+  expect(connection.status).toBe("connected");
+  expect(connection.gatewayUrl).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/ws$/);
+  const listens = await new Promise<boolean>((resolve) => {
+    const socket = new WebSocket(connection.gatewayUrl!);
+    socket.onopen = () => {
+      socket.close();
+      resolve(true);
+    };
+    socket.onerror = () => resolve(false);
+  });
+  expect(listens, "the engine listens").toBe(true);
+  expect(
+    helpers().filter(({ command }) =>
+      /\s--utility-sub-type=node\.mojom\.NodeService(\s|$)/.test(command),
+    ),
+    "the engine's process, a utility process of the app's",
+  ).toHaveLength(1);
   // This checks the packaged build capability before a verified offer exists.
   const updates = await page.evaluate(() =>
     (
@@ -253,6 +277,7 @@ test("opens dark, with no theme chosen yet", async () => {
 });
 
 test("looks on this computer only in the sandbox the launch check gave it", async () => {
+  test.skip(true, "the setup look is a gateway's: the app on its engine shows no connect screen");
   await page.getByRole("button", { name: "Back" }).click();
   await page
     .getByRole("list", { name: "Where does OpenClaw run?" })
@@ -272,6 +297,39 @@ test("looks on this computer only in the sandbox the launch check gave it", asyn
   await page.getByRole("button", { name: "Back" }).click();
   await page.getByRole("button", { name: "Advanced" }).click();
   await expect(page.getByPlaceholder("Gateway address")).toBeVisible();
+});
+
+test("makes a bot and a task on its engine, from its window", async () => {
+  // As New bot and the New menu send them, over the window's own bridge.
+  const send = (command: object) =>
+    page.evaluate(
+      (sent) =>
+        (
+          window as unknown as { clawtrateHost: { send(command: object): Promise<unknown> } }
+        ).clawtrateHost.send(sent),
+      command,
+    );
+  const { gatewayId, target } = (await hello()).state.connection;
+  const { botId } = (await send({
+    type: "createBot",
+    name: "Juniper",
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: "",
+    effort: null,
+    job: "Keeps the launch check company.",
+    stamp: { gatewayId, target },
+  })) as { botId: string };
+  await expect(
+    page.getByTestId("bot-list").getByRole("button", { name: /^Juniper\b/ }),
+  ).toBeVisible({ timeout: 20_000 });
+  const { key } = (await send({ type: "newTask", botId, label: "Launch check" })) as {
+    key: string;
+  };
+  await expect
+    .poll(async () => (await hello()).state.tasksByBot[botId]?.map((task) => task.key) ?? [])
+    .toContain(key);
 });
 
 test("starts with the update tracks compiled into the packaged app", async () => {
@@ -629,17 +687,19 @@ test("stays on its own content", async () => {
   // Playwright waiting for one to finish.
   const result = await page.evaluate(async () => {
     const before = location.href;
+    const bots = () => document.querySelectorAll('[data-testid="bot"]').length;
+    const shown = bots();
     const win = window.open("file:///etc/hosts");
     location.href = "https://example.invalid/";
     await new Promise((resolve) => setTimeout(resolve, 1000));
     return {
       windowRefused: win === null,
       stayed: location.href === before,
-      bots: document.querySelectorAll('[data-testid="bot"]').length,
+      botsStill: shown > 0 && bots() === shown,
     };
   });
-  // Paired on macOS, so the seeded bots are still shown; on Windows the connect screen is.
-  expect(result).toEqual({ windowRefused: true, stayed: true, bots: WINDOWS ? 0 : 4 });
+  // The bot made above is still shown.
+  expect(result).toEqual({ windowRefused: true, stayed: true, botsStill: true });
   expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
 });
 
@@ -735,7 +795,8 @@ test("F-393: checking spelling asks for no dictionary", async () => {
       .poll(() => view!.contexts().flatMap((context) => context.pages()).length)
       .toBeGreaterThan(0);
     const shown = view.contexts().flatMap((context) => context.pages())[0]!;
-    await expect(shown.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeVisible();
+    // The copy is on an engine of its own, in its own data folder.
+    await expect(shown.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
     // Chromium writes events only once 15 are waiting, and an idle app logs
     // none, so a request can sit unwritten until the app quits. Each picture
     // the page asks for adds events, and events are written in the order they
