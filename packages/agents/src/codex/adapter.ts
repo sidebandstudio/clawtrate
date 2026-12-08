@@ -4,10 +4,20 @@ import type {
   AgentAdapter,
   AgentCapabilities,
   AgentSession,
+  NameTaskInput,
   OpenSessionInput,
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
-import { codexLaunch, refuseNul, type CodexLaunch } from "./launch.ts";
+import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
+import {
+  codexLaunch,
+  codexNameCall,
+  codexToolServerList,
+  CODEX_TOOL_SERVER_LIST_MS,
+  enabledToolServers,
+  refuseNul,
+  type CodexLaunch,
+} from "./launch.ts";
 import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
 import { Secrets } from "./scrub.ts";
 import { CodexSession } from "./session.ts";
@@ -22,6 +32,8 @@ export interface CodexAdapterOptions {
   readonly start?: (launch: CodexLaunch) => CodexProcess;
   /** Times each request's deadline; tests give their own. */
   readonly clock?: Clock;
+  /** Starts the program a task's name is asked of; tests give a stand-in. */
+  readonly startProgram?: StartProgram;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -62,5 +74,35 @@ export class CodexAdapter implements AgentAdapter {
     const session = new CodexSession(process, input, this.#options.clock);
     await session.open(this.#options.version);
     return session;
+  }
+
+  /**
+   * Its last message on stdout is the name. The person's tool servers are listed first, so the
+   * call can turn each off; when they cannot be listed, it runs without that list.
+   */
+  async nameTask(input: NameTaskInput): Promise<string> {
+    const program = "Codex";
+    const start = this.#options.startProgram ?? spawnProgram;
+    const { codexPath } = this.#options;
+    return withDeadline(program, input, async (signal) => {
+      const toolServers = await withDeadline(
+        program,
+        { deadlineMs: CODEX_TOOL_SERVER_LIST_MS, signal },
+        async (listing) => {
+          const call = codexToolServerList(input, codexPath);
+          refuseNul(call);
+          const listed = await runProgram(start, call, program, listing);
+          return listed.code === 0 ? enabledToolServers(listed.stdout) : [];
+        },
+      ).catch(() => []);
+      const call = codexNameCall(input, toolServers, codexPath);
+      refuseNul(call);
+      return nameOf(
+        await runProgram(start, call, program, signal),
+        program,
+        (out) => out,
+        input.maxChars,
+      );
+    });
   }
 }

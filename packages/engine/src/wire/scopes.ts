@@ -10,6 +10,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "message.send": "operate",
   "turn.stop": "operate",
   "queued.cancel": "operate",
+  "queued.send-now": "operate",
   "request.answer": "operate",
   "request.skip": "operate",
   "task.rename": "operate",
@@ -61,6 +62,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
  */
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file.write": "manage",
+  "task.name.again": "operate",
 };
 
 /** What following a stream needs. */

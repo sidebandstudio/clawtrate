@@ -5,9 +5,20 @@ import type {
   AgentAdapter,
   AgentCapabilities,
   AgentSession,
+  NameTaskInput,
   OpenSessionInput,
 } from "../adapter.ts";
-import { CLAUDE_PERMISSION_MODES, findClaude, loadQuery, type RunQuery } from "./launch.ts";
+import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
+import {
+  CLAUDE_PERMISSION_MODES,
+  claudeNameCall,
+  claudeNameOf,
+  findClaude,
+  hasManagedToolServers,
+  loadQuery,
+  NO_SESSION_PERSISTENCE_REFUSED,
+  type RunQuery,
+} from "./launch.ts";
 import { ClaudeSession } from "./session.ts";
 
 export interface ClaudeAdapterOptions {
@@ -19,6 +30,10 @@ export interface ClaudeAdapterOptions {
   readonly log?: (line: string) => void;
   /** Makes each user message's uuid; tests give a recording's. */
   readonly newUuid?: () => string;
+  /** Starts the program a task's name is asked of; tests give a stand-in. */
+  readonly startProgram?: StartProgram;
+  /** Where an administrator's tool-server file would be; tests give their own. */
+  readonly managedToolServersPath?: string;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -47,5 +62,27 @@ export class ClaudeAdapter implements AgentAdapter {
     const log = this.#options.log ?? ((line: string) => console.warn(line));
     const newUuid = this.#options.newUuid ?? randomUUID;
     return new ClaudeSession(input, { executable, run, log, newUuid });
+  }
+
+  /** Asks the `claude` a session would start, found the same way. */
+  async nameTask(input: NameTaskInput): Promise<string> {
+    const program = "Claude Code";
+    const start = this.#options.startProgram ?? spawnProgram;
+    return withDeadline(program, input, async (signal) => {
+      const executable = await findClaude(input.env, this.#options.claudePath);
+      const managedToolServers = await hasManagedToolServers(this.#options.managedToolServersPath);
+      const run = (saveless: boolean) =>
+        runProgram(
+          start,
+          claudeNameCall(input, executable, { managedToolServers, saveless }),
+          program,
+          signal,
+        );
+      let result = await run(true);
+      if (result.code !== 0 && result.stderr?.includes(NO_SESSION_PERSISTENCE_REFUSED) === true) {
+        result = await run(false);
+      }
+      return nameOf(result, program, claudeNameOf, input.maxChars);
+    });
   }
 }
