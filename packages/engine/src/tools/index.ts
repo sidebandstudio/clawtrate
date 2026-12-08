@@ -16,6 +16,18 @@ export { MAX_BOT_CHECKINS, MAX_TASK_CHAIN, MAX_TASK_FILE_BYTES } from "./record.
 export { MAX_SENT_FILE_BYTES } from "./send-file.ts";
 export { MAX_REPLY_CHARS, MAX_WAITING_CALLS } from "./message-bot.ts";
 export { TASK_FILE_CHUNK_BYTES } from "./files.ts";
+export {
+  MAX_FILE_NAME_CHARS,
+  MAX_MESSAGE_FILES,
+  PUT_FILE_KEEP_MINUTES,
+  type StoredFile,
+} from "./put.ts";
+export {
+  MAX_CONNECTION_UPLOADS,
+  MAX_ENGINE_UPLOADS,
+  MAX_PUT_PIECE_BYTES,
+  UPLOAD_OPEN_MINUTES,
+} from "./uploads.ts";
 
 /** What an agent is told of the engine's tools, for the start to append to the engine's rules. */
 export const TOOLS_RULES =

@@ -370,6 +370,31 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 14,
+    // A person's message carries files: a file put and not sent yet has no message. The files'
+    // table is made again with its message allowed to be empty; nothing refers to its rows.
+    sql: `
+      ALTER TABLE messages ADD COLUMN files_json TEXT;
+      CREATE TABLE files_v14 (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      INSERT INTO files_v14 SELECT id, task_id, message_id, name, type, size, hash, created_at
+        FROM files;
+      DROP TABLE files;
+      ALTER TABLE files_v14 RENAME TO files;
+      CREATE INDEX files_by_task ON files (task_id);
+      CREATE INDEX files_by_hash ON files (hash);
+      CREATE INDEX files_by_message ON files (message_id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

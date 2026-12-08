@@ -68,13 +68,23 @@ export interface Message {
   /** The bot whose agent sent it with `message_bot`; null for anyone else's. */
   fromBot: string | null;
   /** A file a bot's agent handed over with it, read with `task.file`. */
-  file: { id: string; name: string; type: string; size: number } | null;
+  file: TaskFile | null;
+  /** The files a person sent with it, read with `task.file` as a bot's is; empty for none. */
+  files: TaskFile[];
   /** The check-in that sent it, or whose missed run it tells of. */
   checkInId: string | null;
   /** A system line's kind and fields, which the app draws it from; its text is a plain fallback. */
   line: TaskLine | null;
   createdAt: number;
   ordinal: number;
+}
+
+/** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
+export interface TaskFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
 }
 
 /**

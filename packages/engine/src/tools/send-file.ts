@@ -9,8 +9,11 @@ export const MAX_SENT_FILE_BYTES = 32 * 1024 * 1024;
 
 const MB = 1024 * 1024;
 
-/** A file's type from its first bytes, else from its name's ending. */
-function typeOf(bytes: Uint8Array, name: string): string {
+/**
+ * A file's type from its first bytes, else from its name's ending; a picture's or a PDF's only ever
+ * from its bytes.
+ */
+export function typeOf(bytes: Uint8Array, name: string): string {
   const starts = (at: number, ...expected: number[]) =>
     expected.every((byte, index) => bytes[at + index] === byte);
   if (starts(0, 0x89, 0x50, 0x4e, 0x47)) return "image/png";

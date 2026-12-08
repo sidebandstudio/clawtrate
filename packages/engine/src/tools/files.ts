@@ -25,6 +25,13 @@ const STORED = /^[0-9a-f]{64}$/;
 export interface FileStore {
   /** Stores the bytes, kept from `sweep` until `release`; returns their hash. */
   hold(bytes: Uint8Array): string;
+  /**
+   * Stores the file at `from`, whose bytes hash to `hash`, by moving it in (`from` must be on the
+   * store's disk); kept from `sweep` until `release`. `from` is gone afterwards either way.
+   */
+  holdFile(from: string, hash: string): void;
+  /** Where a stored file is on disk. */
+  path(hash: string): string;
   release(hash: string): void;
   /** Removes each stored file `used` says no task holds, and what a stopped write left. */
   sweep(used: (hash: string) => boolean): void;
@@ -45,6 +52,19 @@ export function createFileStore(home: string): FileStore {
   };
   return {
     release,
+    path,
+    holdFile(from, hash) {
+      const to = path(hash);
+      held.set(hash, (held.get(hash) ?? 0) + 1);
+      try {
+        mkdirSync(folder, { recursive: true });
+        renameSync(from, to);
+      } catch (error) {
+        release(hash);
+        rmSync(from, { force: true });
+        throw error;
+      }
+    },
     hold(bytes) {
       const hash = createHash("sha256").update(bytes).digest("hex");
       held.set(hash, (held.get(hash) ?? 0) + 1);
@@ -100,6 +120,14 @@ export function createFileStore(home: string): FileStore {
       }
     },
   };
+}
+
+/** Removes each stored file no task holds any more. */
+export function sweepUnused(record: EngineRecord, store: FileStore): void {
+  store.sweep((hash) => {
+    const used = record.readers()["file.used"]?.({ hash });
+    return used === undefined || !("value" in used) || used.value === true;
+  });
 }
 
 /**
