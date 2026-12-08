@@ -671,6 +671,7 @@ import {
   type BotFacts,
   type DesktopFacts,
   type HelpSubject,
+  type RoutineFacts,
 } from "./diagnostics-bot.ts";
 import {
   isLoopbackOnlyRefusal,
@@ -3794,22 +3795,39 @@ export class ClawtrateClient {
     if (epoch !== this.helpEpoch || !this.state.help) return;
     // The bot's accounts, read with the app's own read when they aren't held, or were read
     // before this bot was on the gateway: the gateway's records only, never a request to a
-    // provider. A connection that isn't up reads nothing.
+    // provider. A connection that isn't up, or a bot no longer on the gateway, reads nothing.
     if (
       about &&
+      about.botId !== null &&
+      !this.botRemoved(about.botId) &&
       (this.state.accounts.status !== "ready" ||
         !this.state.accounts.bindings.some((each) => each.botId === about.botId)) &&
-      about.botId !== null &&
       this.state.connection.status === "connected"
     )
       await this.refreshAccounts().catch(() => {});
-    const { read, desktop, attempts } = await this.helpReads();
+    const { read, desktop, routineRun, attempts } = await this.helpReads();
     if (epoch !== this.helpEpoch || !this.state.help) return;
-    this.showHelpChecks(origin, read, null, desktop, attempts);
+    this.showHelpChecks(origin, read, null, desktop, routineRun, attempts);
+  }
+
+  /** True when the bot list was read on this connection without truncation and excludes `botId`. */
+  private botRemoved(botId: string | null): boolean {
+    if (botId === null) return false;
+    const read = this.state.discovery.botsRead;
+    if (
+      !read ||
+      read.target !== this.target ||
+      read.connectedAt !== this.state.connection.connectedAt
+    )
+      return false;
+    if (this.lastRoster === "some") return false;
+    if (this.lastRoster === "all")
+      return !this.lastRosterIds.has(botId) && !this.state.bots.some((each) => each.id === botId);
+    return this.state.bots.length < MAX_BOTS && !this.state.bots.some((each) => each.id === botId);
   }
 
   /** What the client holds of the bot Help was opened about: its accounts, run and routine. */
-  private botFacts(subject: HelpSubject): BotFacts {
+  private botFacts(subject: HelpSubject, routineRun: RoutineFacts | null = null): BotFacts {
     const run = subject.run
       ? this.state.transcripts[subject.run.key]?.runs.find((each) => each.id === subject.run!.runId)
       : undefined;
@@ -3828,16 +3846,22 @@ export class ClawtrateClient {
             words: run.state === "failed" ? (run.error?.message ?? null) : null,
           }
         : null;
-    const routine = subject.routine
-      ? this.state.routines.routines.find((each) => each.id === subject.routine)
-      : undefined;
+    const routine =
+      subject.routine && !subject.routineRun
+        ? this.state.routines.routines.find((each) => each.id === subject.routine)
+        : undefined;
     return {
       botId: subject.botId,
+      ...(this.botRemoved(subject.botId) ? { botRemoved: true } : {}),
       accounts: this.state.accounts,
       attempt,
       ...(subject.routine
         ? {
-            routine: routine ? { status: routine.lastStatus, error: routine.lastError } : null,
+            routine: subject.routineRun
+              ? (routineRun ?? { unavailable: "read-failed" })
+              : routine
+                ? { status: routine.lastStatus, error: routine.lastError }
+                : null,
           }
         : {}),
     };
@@ -3867,9 +3891,9 @@ export class ClawtrateClient {
     const origin = shown.origin;
     const epoch = (this.helpEpoch += 1);
     if (this.settings?.suspended) {
-      const { read, desktop, attempts } = await this.helpReads();
+      const { read, desktop, routineRun, attempts } = await this.helpReads();
       if (epoch === this.helpEpoch && this.state.help)
-        this.showHelpChecks(origin, read, "disconnected", desktop, attempts);
+        this.showHelpChecks(origin, read, "disconnected", desktop, routineRun, attempts);
       return;
     }
     this.setHelp({ ...shown, status: "repairing", repair: null });
@@ -3893,12 +3917,13 @@ export class ClawtrateClient {
     } finally {
       this.helpReconnect = false;
     }
-    const { read, desktop, attempts } =
+    const { read, desktop, routineRun, attempts } =
       this.state.connection.target === origin.target
         ? await this.helpReads()
         : {
             read: { kind: "not-sent" } as const,
             desktop: null,
+            routineRun: null,
             attempts: await this.connectAttempts(),
           };
     if (epoch !== this.helpEpoch || !this.state.help) return;
@@ -3914,6 +3939,7 @@ export class ClawtrateClient {
             setup: this.state.setup,
           }),
       desktop,
+      routineRun,
       attempts,
     );
   }
@@ -3994,6 +4020,7 @@ export class ClawtrateClient {
     read: HelpRead,
     repair: HelpRepair | null,
     desktop: DesktopFacts | null,
+    routineRun: RoutineFacts | null,
     attempts: ConnectAttempt[],
   ): void {
     const subject = this.state.help?.subject ?? null;
@@ -4015,7 +4042,7 @@ export class ClawtrateClient {
               },
             }
           : subject
-            ? { bot: this.botFacts(subject) }
+            ? { bot: this.botFacts(subject, routineRun) }
             : {}),
       }),
       repair,
@@ -4029,9 +4056,37 @@ export class ClawtrateClient {
     this.store.update((state) => ({ ...state, help }));
   }
 
+  /** One routine run for Help, read from the first page of `cron.runs` within `HELP_READ_MS`. */
+  private async readHelpRoutineRun(
+    id: string,
+    target: NonNullable<HelpSubject["routineRun"]>,
+  ): Promise<RoutineFacts> {
+    const generation = this.generation;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const page = await Promise.race([
+        this.routines.runs(id),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("no answer")), HELP_READ_MS);
+        }),
+      ]);
+      if (generation !== this.generation) return { unavailable: "read-failed" };
+      const match = page.runs.find(
+        (each) => each.runAt === target.runAt && each.runId === target.runId,
+      );
+      return match
+        ? { status: match.status, error: match.error, specificRun: true }
+        : { unavailable: "not-on-page" };
+    } catch {
+      return { unavailable: "read-failed" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /**
    * Help's reads: the gateway's identity, and, where Help is about a refused attempt at a
-   * computer's screen, the gateway's machines and its own desktop (`operator.read`), each answered
+   * computer's screen or a specific routine run, those reads (`operator.read`), each answered
    * within `HELP_READ_MS` or not known.
    */
   private async helpReads() {
@@ -4045,19 +4100,25 @@ export class ClawtrateClient {
         }),
       ]).finally(() => clearTimeout(timer));
     };
+    const subject = this.state.help?.subject ?? null;
     const desktop =
-      this.state.help?.subject?.desktop && connected
+      subject?.desktop && connected
         ? Promise.allSettled([
             within("node.list", {}),
             within("computer.status", { probe: false }),
           ]).then(([nodes, status]) => readDesktopFacts(nodes, status))
         : null;
-    const [read, facts, attempts] = await Promise.all([
+    const routineRun =
+      subject?.routine && subject.routineRun && connected
+        ? this.readHelpRoutineRun(subject.routine, subject.routineRun)
+        : null;
+    const [read, facts, runFacts, attempts] = await Promise.all([
       this.helpRead(),
       desktop,
+      routineRun,
       this.connectAttempts(),
     ]);
-    return { read, desktop: facts, attempts };
+    return { read, desktop: facts, routineRun: runFacts, attempts };
   }
 
   /**

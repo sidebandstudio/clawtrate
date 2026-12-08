@@ -1575,6 +1575,15 @@ function helpSubjectOf(value: unknown): HelpSubject {
   const run = subject.run === undefined ? undefined : asRecord(subject.run);
   if (subject.run !== undefined && !run) throw new Error("invalid help subject");
   const routine = subject.routine === undefined ? undefined : id(subject.routine, "routine id");
+  const routineRunRaw = subject.routineRun === undefined ? undefined : asRecord(subject.routineRun);
+  if (subject.routineRun !== undefined && (!routineRunRaw || routine === undefined))
+    throw new Error("invalid help subject");
+  const routineRun = routineRunRaw
+    ? {
+        runAt: count(routineRunRaw.runAt, Number.MAX_SAFE_INTEGER, "run time"),
+        runId: routineRunRaw.runId === null ? null : id(routineRunRaw.runId, "run id"),
+      }
+    : undefined;
   const botId =
     subject.botId === null &&
     routine !== undefined &&
@@ -1582,10 +1591,16 @@ function helpSubjectOf(value: unknown): HelpSubject {
     subject.desktop === undefined
       ? null
       : id(subject.botId, "bot id");
+  if (subject.command !== undefined && subject.command !== true)
+    throw new Error("invalid help subject");
+  const command = subject.command === true ? true : undefined;
+  if (command && (botId !== null || routine === undefined)) throw new Error("invalid help subject");
   return {
     botId,
     ...(run ? { run: { key: sessionKey(run.key), runId: id(run.runId, "run id") } } : {}),
     ...(routine === undefined ? {} : { routine }),
+    ...(routineRun ? { routineRun } : {}),
+    ...(command ? { command } : {}),
     ...(subject.desktop === true || subject.desktop === "node" ? { desktop: subject.desktop } : {}),
   };
 }

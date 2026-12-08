@@ -709,14 +709,18 @@ function Page({
 /**
  * The Help subject for a failed routine run: the bot the run's own session recorded, or null
  * when the run gives no evidence, never the routine's current owner by assumption (#1761).
+ * Includes the viewed run's identity so Help checks that run instead of the routine's last run.
  */
 export function routineRunHelpSubject(
-  routine: Pick<Routine, "id">,
-  run: Pick<RoutineRun, "sessionKey">,
+  routine: Pick<Routine, "id" | "payload">,
+  run: Pick<RoutineRun, "sessionKey" | "runAt" | "runId">,
 ): HelpSubject {
+  const botId = run.sessionKey ? botIdFromSessionKey(run.sessionKey) : null;
   return {
-    botId: run.sessionKey ? botIdFromSessionKey(run.sessionKey) : null,
+    botId,
     routine: routine.id,
+    routineRun: { runAt: run.runAt, runId: run.runId },
+    ...(botId === null && routine.payload === "other" ? { command: true as const } : {}),
   };
 }
 

@@ -190,6 +190,11 @@ export function HelpSheet({
   const busy = !help || help.status !== "ready";
   const said = statusWords(help);
   const botId = help?.subject?.botId ?? null;
+  const routine = help?.subject?.routine
+    ? (state.routines.routines.find((each) => each.id === help.subject?.routine) ?? null)
+    : null;
+  const command = botId === null && Boolean(help?.subject?.command || routine?.payload === "other");
+  const botRemoved = help?.checks.some((each) => each.id === "bot") === true;
   // A picker opens in the bot's settings, once the panel is out of the way; reading again reads
   // the bot's accounts with the app's own read, then checks.
   const onFix = (fix: HelpFix) => {
@@ -198,7 +203,7 @@ export function HelpSheet({
       void send({ type: "helpReadAgain" }).catch(() => {});
       return;
     }
-    if (botId === null) return;
+    if (botId === null || botRemoved) return;
     onClose();
     requestBotSettings(botId, fix);
   };
@@ -223,6 +228,12 @@ export function HelpSheet({
         connection: state.connection,
         setup: state.setup,
         help,
+        routine,
+        botIds: [
+          ...state.bots.map((each) => each.id),
+          ...state.accounts.bindings.map((each) => each.botId),
+          ...state.routines.routines.map((each) => each.botId),
+        ],
       }),
     );
   };
@@ -246,10 +257,16 @@ export function HelpSheet({
       <div className="b-body">
         <p className="help-lead">
           {help?.subject?.routine && botId === null
-            ? "Which bot ran this isn't known, so no bot's account, sign-in or model was checked. These checks look at this device, your gateway and the routine, and send nothing anywhere else."
-            : botId === null || help?.subject?.desktop
-              ? "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
-              : "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else."}
+            ? command
+              ? "A command ran this on the gateway, not a bot, so no bot's account, sign-in or model was checked. These checks look at this device, your gateway and the routine, and send nothing anywhere else."
+              : "Which bot ran this isn't known, so no bot's account, sign-in or model was checked. These checks look at this device, your gateway and the routine, and send nothing anywhere else."
+            : botRemoved
+              ? help?.subject?.routine
+                ? "These checks look at this device, your gateway and the routine, and send nothing anywhere else."
+                : "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
+              : botId === null || help?.subject?.desktop
+                ? "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
+                : "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else."}
         </p>
         {help && help.checks.length > 0 && (
           <ul className="help-checks" data-testid="help-checks">
@@ -257,7 +274,9 @@ export function HelpSheet({
               <CheckRow
                 key={check.id}
                 check={check}
-                onFix={botId === null && check.fix !== "read-again" ? undefined : onFix}
+                onFix={
+                  (botId === null || botRemoved) && check.fix !== "read-again" ? undefined : onFix
+                }
               />
             ))}
           </ul>

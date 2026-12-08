@@ -53,7 +53,8 @@ export type RoutineParams = {
     | "running"
     | "scheduler-off"
     | "many"
-    | "truncated";
+    | "truncated"
+    | "help";
   hold?: string | null;
   fail?: string | null;
   olderFail?: boolean;
@@ -80,7 +81,8 @@ export function routineParams(params: URLSearchParams): RoutineParams {
       state === "running" ||
       state === "scheduler-off" ||
       state === "many" ||
-      state === "truncated"
+      state === "truncated" ||
+      state === "help"
         ? state
         : state === "on"
           ? "ready"
@@ -220,6 +222,37 @@ export function unkeptRoutines(now: number): Routine[] {
 }
 
 export function fixtureRoutineList(now: number, params: RoutineParams): Routine[] {
+  if (params.state === "help") {
+    const lastBackup = at(now, NY, 0, 3, 30) < now ? at(now, NY, 0, 3, 30) : at(now, NY, -1, 3, 30);
+    return [
+      base({
+        id: "routine-backup",
+        botId: "pip",
+        name: "Nightly backup check",
+        schedule: schedule({ expr: "30 3 * * *", tz: NY }),
+        text: "Check last night's backup finished and that its size is in line with the week before.",
+        nextRunAt: nextAt(now, NY, 3, 30),
+        lastRunAt: lastBackup,
+        lastStatus: "error",
+        lastError:
+          "Couldn't sign in to the AI service. Sign in again under Models in the Control UI or run `openclaw configure`.",
+      }),
+      base({
+        id: "routine-sync",
+        botId: "otto",
+        name: "Disk sync command",
+        schedule: schedule({ expr: "0 4 * * *", tz: NY }),
+        payload: "other",
+        canRecreate: false,
+        target: "other",
+        text: "rsync -a /srv/notes /srv/backup",
+        nextRunAt: nextAt(now, NY, 4, 0),
+        lastRunAt: lastBackup + 30 * MINUTE,
+        lastStatus: "error",
+        lastError: "Command exited with status 1.",
+      }),
+    ];
+  }
   const lastDigest = at(now, NY, now > at(now, NY, 0, 8) ? 0 : -1, 8);
   // A bot past the 32 the client holds: its routine is listed under its id.
   const absent =
@@ -399,6 +432,57 @@ const run = (
 /** Every run the fixture's gateway recorded for a routine, newest first; more than 20 with `routines=many`. */
 export function fixtureRuns(routine: Routine, now: number, params: RoutineParams): RoutineRun[] {
   if (routine.lastRunAt === null) return [];
+  if (params.state === "help") {
+    if (routine.id === "routine-sync")
+      return [
+        run(routine, routine.lastRunAt, {
+          status: "error",
+          completion: "failed",
+          error: "Command exited with status 1.",
+          summary: null,
+          model: null,
+          provider: null,
+          inputTokens: null,
+          outputTokens: null,
+          totalTokens: null,
+          sessionKey: null,
+        }),
+      ];
+    if (routine.id === "routine-backup") {
+      const authError =
+        "Couldn't sign in to the AI service. Sign in again under Models in the Control UI or run `openclaw configure`.";
+      return [
+        run(routine, routine.lastRunAt, {
+          status: "error",
+          completion: "failed",
+          error: authError,
+          summary: null,
+          sessionKey: `agent:pip:cron:${routine.id}:run:latest`,
+        }),
+        run(routine, routine.lastRunAt - DAY, {
+          status: "error",
+          completion: "failed",
+          error: "The model didn't answer within 120 seconds.",
+          summary: null,
+          sessionKey: `agent:otto:cron:${routine.id}:run:older-otto`,
+        }),
+        run(routine, routine.lastRunAt - 2 * DAY, {
+          status: "error",
+          completion: "failed",
+          error: authError,
+          summary: null,
+          sessionKey: `agent:old-helper:cron:${routine.id}:run:removed`,
+        }),
+        run(routine, routine.lastRunAt - 3 * DAY, {
+          status: "error",
+          completion: "failed",
+          error: authError,
+          summary: null,
+          sessionKey: null,
+        }),
+      ];
+    }
+  }
   if (routine.target === "main")
     return [
       run(routine, routine.lastRunAt, {

@@ -1912,6 +1912,8 @@ export const HELP: Bound = object<HelpState>()({
     botId: ID,
     run: object<NonNullable<HelpSubject["run"]>>()({ key: ID, runId: ID }),
     routine: ID,
+    routineRun: object<NonNullable<HelpSubject["routineRun"]>>()({ runAt: NUMBER, runId: ID }),
+    command: FLAG,
     desktop: ENUM,
   }),
   attempts: list(

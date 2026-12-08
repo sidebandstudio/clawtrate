@@ -31,6 +31,7 @@ export const HELP_CHECK_IDS = [
   "version",
   "local-service",
   "local-install",
+  "bot",
   "account",
   "sign-in",
   "model",

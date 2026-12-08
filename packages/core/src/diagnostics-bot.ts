@@ -22,6 +22,10 @@ export type HelpSubject = {
   run?: { key: string; runId: string };
   /** A routine whose run failed, by its id. */
   routine?: string;
+  /** The routine run Help was opened from; absent when asking about the routine's last run. */
+  routineRun?: { runAt: number; runId: string | null };
+  /** True when the failed routine run was a gateway command (no bot runs it). */
+  command?: true;
   /**
    * A refused attempt at a computer's screen: Help checks for screen control instead of the
    * bot's account, sign-in and model, which the refusal says nothing about. `"node"` when the
@@ -45,15 +49,25 @@ export type AttemptFacts = {
   words: string | null;
 };
 
-/** A routine's last run as the client holds it; null when the routine isn't in the list read. */
-export type RoutineFacts = {
-  status: "ok" | "error" | "skipped" | null;
-  error: string | null;
-} | null;
+/**
+ * A routine's run as the client read it: either a run's own status and error (`specificRun` true
+ * for the run Help was opened from, else the routine's last run), why a specific run couldn't be
+ * described, or null when the routine isn't in the list read.
+ */
+export type RoutineFacts =
+  | {
+      status: "ok" | "error" | "skipped" | "other" | null;
+      error: string | null;
+      specificRun?: boolean;
+    }
+  | { unavailable: "read-failed" | "not-on-page" }
+  | null;
 
 export type BotFacts = {
   /** Null when a failed routine run gave no evidence of which bot ran it. */
   botId: string | null;
+  /** True when the whole bot list was read and does not include `botId`. */
+  botRemoved?: boolean;
   accounts: AccountsState;
   /** Null when Help wasn't opened from a run. */
   attempt: AttemptFacts | null;
@@ -415,40 +429,61 @@ export function attemptCheck(attempt: AttemptFacts, secrets: readonly string[] =
 }
 
 /**
- * Check 16: a routine's last run, as the gateway recorded it. With no bot known to have run it
- * (`botKnown` false), no bot's sign-in is offered as the repair.
+ * Check 16: a routine's run, as the gateway recorded it. With no bot known to have run it or
+ * still on the gateway (`botKnown` false), no bot's sign-in is offered as the repair.
  */
 export function routineCheck(
   routine: RoutineFacts,
   secrets: readonly string[] = [],
   botKnown = true,
 ): HelpCheck {
-  const source = "The routine's last run as the gateway recorded it.";
+  const lastSource = "The routine's last run as the gateway recorded it.";
+  const runSource = "This routine run as the gateway recorded it.";
   if (routine === null)
     return check(
       "routine",
       "unknown",
       "Clawtrate couldn't read this routine's runs.",
       "The routine isn't in the list Clawtrate read.",
-      source,
+      lastSource,
     );
+  if ("unavailable" in routine)
+    return routine.unavailable === "not-on-page"
+      ? check(
+          "routine",
+          "unknown",
+          "Clawtrate couldn't find this run in the routine's recent runs.",
+          "This run isn't on the page of runs Clawtrate read from your gateway, so Clawtrate can't describe how it ended.",
+          runSource,
+        )
+      : check(
+          "routine",
+          "unknown",
+          "Clawtrate couldn't read this routine's runs.",
+          "The read of this routine's runs from your gateway didn't finish, so Clawtrate can't describe how this run ended.",
+          runSource,
+        );
+  const label = routine.specificRun ? "This routine run" : "The routine's last run";
+  const source = routine.specificRun ? runSource : lastSource;
   if (routine.status === "ok")
-    return check(
-      "routine",
-      "ok",
-      "The routine's last run finished.",
-      "It ended without an error.",
-      source,
-    );
+    return check("routine", "ok", `${label} finished.`, "It ended without an error.", source);
   if (routine.status === "skipped")
     return check(
       "routine",
       "note",
-      "The routine's last run was skipped.",
+      `${label} was skipped.`,
       "The gateway didn't run it at its time.",
       source,
       null,
       gatewayWords(routine.error, secrets),
+    );
+  if (routine.status === "other")
+    return check(
+      "routine",
+      "unknown",
+      "Clawtrate couldn't read how this routine run ended.",
+      "The gateway recorded this run with a status Clawtrate doesn't recognise.",
+      source,
     );
   if (routine.status === null)
     return check(
@@ -462,16 +497,16 @@ export function routineCheck(
   const reason = reasonFromWords(routine.error);
   const line =
     reason === "auth"
-      ? "The routine's last run failed: the provider refused the account's sign-in."
+      ? `${label} failed: the provider refused the account's sign-in.`
       : reason === "billing"
-        ? "The routine's last run failed: the provider refused it for billing."
+        ? `${label} failed: the provider refused it for billing.`
         : reason === "rate-limit"
-          ? "The routine's last run failed: the provider limited its requests."
+          ? `${label} failed: the provider limited its requests.`
           : reason === "timeout"
-            ? "The routine's last run failed: it timed out."
+            ? `${label} failed: it timed out.`
             : words === null
-              ? "The routine's last run failed. OpenClaw didn't say why."
-              : "The routine's last run failed.";
+              ? `${label} failed. OpenClaw didn't say why.`
+              : `${label} failed.`;
   return check(
     "routine",
     "problem",
@@ -577,6 +612,20 @@ export function desktopCheck(facts: DesktopFacts, secrets: readonly string[] = [
 export function botChecks(facts: BotFacts, secrets: readonly string[] = []): HelpCheck[] {
   if (facts.botId === null)
     return facts.routine !== undefined ? [routineCheck(facts.routine, secrets, false)] : [];
+  if (facts.botRemoved) {
+    const checks: HelpCheck[] = [
+      check(
+        "bot",
+        "note",
+        "The bot that ran this isn't on your gateway any more.",
+        "Its id isn't among the bots your gateway lists now, so Clawtrate didn't check its account, sign-in or model.",
+        "Your gateway's list of bots, as Clawtrate last read it.",
+      ),
+    ];
+    if (facts.attempt) checks.push(attemptCheck(facts.attempt, secrets));
+    if (facts.routine !== undefined) checks.push(routineCheck(facts.routine, secrets, false));
+    return checks;
+  }
   const checks = [accountCheck(facts), signInCheck(facts), modelCheck(facts)];
   if (facts.attempt) checks.push(attemptCheck(facts.attempt, secrets));
   if (facts.routine !== undefined) checks.push(routineCheck(facts.routine, secrets));

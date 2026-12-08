@@ -16,6 +16,7 @@ import {
   type HelpRepair,
   type HelpState,
   type HostInfo,
+  type Routine,
   type SetupState,
 } from "@clawtrate/core";
 
@@ -81,6 +82,10 @@ export type HelpPromptFacts = {
   connection: ConnectionState;
   setup: SetupState | undefined;
   help: HelpState;
+  /** Bot ids the app knows, scrubbed from quoted gateway words. */
+  botIds?: readonly string[];
+  /** The routine Help was opened from, when known: its owner is scrubbed and its kind shapes the prompt. */
+  routine?: Pick<Routine, "id" | "botId" | "payload"> | null;
 };
 
 /** The system this runs on, from the browser's own platform name, in fixed words only. */
@@ -192,21 +197,28 @@ export function helpPrompt(facts: HelpPromptFacts): string {
   const { info, build, connection, setup, help } = facts;
   // Everything that names this gateway, this device or a bot, taken out wherever it turns up.
   const host = hostOf(connection.gatewayUrl);
-  const known = [
-    host,
-    connection.gatewayName,
-    connection.gatewayId,
-    help.origin.gatewayId,
-    connection.deviceId,
-    setup?.code?.host,
-    hostOf(info.devGateway?.url),
-    info.deviceName,
-    help.subject?.botId,
-    help.subject?.run?.key,
-    help.subject?.run?.runId,
-    help.subject?.routine,
-    ...(setup?.look?.others ?? []),
-  ].filter((each): each is string => typeof each === "string" && each.length > 0);
+  const known = Array.from(
+    new Set(
+      [
+        host,
+        connection.gatewayName,
+        connection.gatewayId,
+        help.origin.gatewayId,
+        connection.deviceId,
+        setup?.code?.host,
+        hostOf(info.devGateway?.url),
+        info.deviceName,
+        help.subject?.botId,
+        help.subject?.run?.key,
+        help.subject?.run?.runId,
+        help.subject?.routine,
+        help.subject?.routineRun?.runId,
+        facts.routine?.botId,
+        ...(facts.botIds ?? []),
+        ...(setup?.look?.others ?? []),
+      ].filter((each): each is string => typeof each === "string" && each.length > 0),
+    ),
+  );
   const scrub = (text: string | null | undefined) => gatewayWords(text, [], { known });
 
   const kind = info.kind === "desktop" ? "desktop app" : "web preview";
@@ -231,12 +243,17 @@ export function helpPrompt(facts: HelpPromptFacts): string {
   const hint = scrub(connection.error?.hint);
   if (hint) evidence.push("The gateway's hint with that error:", `> ${hint}`);
 
+  const command =
+    help.subject?.botId === null &&
+    Boolean(help.subject.command || facts.routine?.payload === "other");
   const subject = help.subject
     ? help.subject.desktop
       ? "Get help was opened from one bot's computer action the gateway refused. The bot isn't named here."
       : help.subject.routine
         ? help.subject.botId === null
-          ? "Get help was opened from a failed routine run whose bot isn't known, so no bot's settings were checked."
+          ? command
+            ? "Get help was opened from a failed routine run that a command ran on the gateway, not a bot, so no bot's account, sign-in or model was checked."
+            : "Get help was opened from a failed routine run whose bot isn't known, so no bot's account, sign-in or model was checked."
           : "Get help was opened from one bot's failed routine run. The bot isn't named here."
         : "Get help was opened from one bot's message the gateway couldn't run. The bot isn't named here."
     : "Get help was opened from a connection or setup screen, or from the gateway menu.";

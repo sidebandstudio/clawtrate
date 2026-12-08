@@ -62,11 +62,14 @@ import {
   sameStamp,
   helpChecks,
   initialSetupState,
+  MAX_BOTS,
   notRunCause,
   type BotFacts,
   type ConnectAttempt,
   repairOutcome,
   type HelpRead,
+  type RoutineFacts,
+  type RoutineRuns,
   type SetupState,
   initialComputerState,
 } from "@clawtrate/core";
@@ -1897,13 +1900,51 @@ export function createFixtureBridge(
         const run = subject?.run
           ? state.transcripts[subject.run.key]?.runs.find((each) => each.id === subject.run!.runId)
           : undefined;
-        const routine = subject?.routine
-          ? state.routines.routines.find((each) => each.id === subject.routine)
-          : undefined;
+        const routine =
+          subject?.routine && !subject.routineRun
+            ? state.routines.routines.find((each) => each.id === subject.routine)
+            : undefined;
+        let routineFacts: RoutineFacts | undefined;
+        if (subject?.routine) {
+          if (subject.routineRun) {
+            if (state.connection.status !== "connected") {
+              routineFacts = { unavailable: "read-failed" };
+            } else {
+              try {
+                const page = (await routineCommand(
+                  { type: "readRoutineRuns", id: subject.routine, offset: 0 },
+                  () => state,
+                  set,
+                )) as RoutineRuns | undefined;
+                const match = page?.runs.find(
+                  (each) =>
+                    each.runAt === subject.routineRun!.runAt &&
+                    each.runId === subject.routineRun!.runId,
+                );
+                routineFacts = match
+                  ? { status: match.status, error: match.error, specificRun: true }
+                  : { unavailable: "not-on-page" };
+              } catch {
+                routineFacts = { unavailable: "read-failed" };
+              }
+            }
+          } else {
+            routineFacts = routine
+              ? { status: routine.lastStatus, error: routine.lastError }
+              : null;
+          }
+        }
+        const botRemoved =
+          subject !== null &&
+          subject.botId !== null &&
+          state.discovery.botsRead != null &&
+          state.bots.length < MAX_BOTS &&
+          !state.bots.some((each) => each.id === subject.botId);
         const bot: BotFacts | undefined =
           subject && !subject.desktop
             ? {
                 botId: subject.botId,
+                ...(botRemoved ? { botRemoved: true } : {}),
                 accounts: state.accounts,
                 attempt:
                   subject.run && run
@@ -1924,13 +1965,7 @@ export function createFixtureBridge(
                         words: run.state === "failed" ? (run.error?.message ?? null) : null,
                       }
                     : null,
-                ...(subject.routine
-                  ? {
-                      routine: routine
-                        ? { status: routine.lastStatus, error: routine.lastError }
-                        : null,
-                    }
-                  : {}),
+                ...(routineFacts !== undefined ? { routine: routineFacts } : {}),
               }
             : undefined;
         const attempts = name === "help-attempts" ? helpAttempts(now) : [];

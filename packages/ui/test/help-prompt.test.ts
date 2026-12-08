@@ -325,7 +325,7 @@ describe("F-677: the AI troubleshooting prompt", () => {
     }
   });
 
-  it("#1761: a failed routine run with no bot evidence says the bot isn't known", () => {
+  it("#1761: a failed routine run with no bot evidence names the account, sign-in and model checks like the panel", () => {
     const prompt = helpPrompt(
       facts({
         help: {
@@ -335,8 +335,56 @@ describe("F-677: the AI troubleshooting prompt", () => {
       }),
     );
     expect(prompt).toContain(
-      "- Get help was opened from a failed routine run whose bot isn't known, so no bot's settings were checked.",
+      "- Get help was opened from a failed routine run whose bot isn't known, so no bot's account, sign-in or model was checked.",
     );
     expect(prompt).not.toContain("one bot's failed routine run");
+  });
+
+  it("#1761: a failed command routine run says a command ran it on the gateway, not a bot", () => {
+    const prompt = helpPrompt(
+      facts({
+        help: {
+          ...helpFor(down, initialSetupState),
+          subject: { botId: null, routine: "routine-cmd", command: true },
+        },
+      }),
+    );
+    expect(prompt).toContain(
+      "- Get help was opened from a failed routine run that a command ran on the gateway, not a bot, so no bot's account, sign-in or model was checked.",
+    );
+    expect(prompt).not.toContain("whose bot isn't known");
+  });
+
+  it("#1761: scrubs the routine owner's bot id and other known bot ids from agents/<id>/agent paths in a run's error", () => {
+    const ownerId = ["owner", "fake", "bot"].join("-");
+    const otherId = ["other", "fake", "bot"].join("-");
+    const error = `Catalog superseded for /s/agents/${ownerId}/agent while reading /s/agents/${otherId}/agent`;
+    const base = helpFor(down, initialSetupState);
+    for (const botId of ["otto", null] as const) {
+      const prompt = helpPrompt(
+        facts({
+          routine: { id: "routine-1", botId: ownerId, payload: "agentTurn" },
+          botIds: ["otto", ownerId, otherId],
+          help: {
+            ...base,
+            subject: { botId, routine: "routine-1", routineRun: { runAt: 1, runId: "run-1" } },
+            checks: [
+              ...base.checks,
+              {
+                id: "routine",
+                outcome: "problem",
+                line: "This routine run failed.",
+                reason: "The gateway recorded the run as failed, with its own words.",
+                source: "This routine run as the gateway recorded it.",
+                words: error,
+              },
+            ],
+          },
+        }),
+      );
+      expect(prompt).not.toContain(ownerId);
+      expect(prompt).not.toContain(otherId);
+      expect(prompt).toContain("/s/agents/[address]/agent");
+    }
   });
 });

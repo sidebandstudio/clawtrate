@@ -367,15 +367,66 @@ describe("F-654: the bot's checks", () => {
   it("#1761: a routine run with no bot evidence omits bot checks and offers no repair", () => {
     const unknown = facts({
       botId: null,
-      routine: { status: "error", error: SAID.auth[0] },
+      routine: { status: "error", error: SAID.auth[0], specificRun: true },
     });
     const checks = botChecks(unknown);
     expect(checks.map((each) => each.id)).toEqual(["routine"]);
     expect(checks[0]).toMatchObject({
       outcome: "problem",
-      line: "The routine's last run failed: the provider refused the account's sign-in.",
+      line: "This routine run failed: the provider refused the account's sign-in.",
+      source: "This routine run as the gateway recorded it.",
     });
     expect(checks[0]?.fix).toBeUndefined();
+  });
+
+  it("#1761: a specific routine run that isn't on the page read, couldn't be read, or has an unknown status says so with no repair", () => {
+    const notOnPage = routineCheck({ unavailable: "not-on-page" });
+    expect(notOnPage).toMatchObject({
+      outcome: "unknown",
+      line: "Clawtrate couldn't find this run in the routine's recent runs.",
+      source: "This routine run as the gateway recorded it.",
+    });
+    expect(notOnPage.fix).toBeUndefined();
+
+    const failed = routineCheck({ unavailable: "read-failed" });
+    expect(failed).toMatchObject({
+      outcome: "unknown",
+      line: "Clawtrate couldn't read this routine's runs.",
+      source: "This routine run as the gateway recorded it.",
+    });
+    expect(failed.reason).not.toContain("list Clawtrate read");
+    expect(failed.fix).toBeUndefined();
+
+    const other = routineCheck({ status: "other", error: null, specificRun: true });
+    expect(other).toMatchObject({
+      outcome: "unknown",
+      line: "Clawtrate couldn't read how this routine run ended.",
+      source: "This routine run as the gateway recorded it.",
+    });
+    expect(other.fix).toBeUndefined();
+  });
+
+  it("#1761: a run by a bot no longer on the gateway states that once, omits bot checks, and offers no repair", () => {
+    const checks = botChecks(
+      facts({
+        botId: "old-helper",
+        botRemoved: true,
+        accounts: accounts(),
+        routine: { status: "error", error: SAID.auth[0], specificRun: true },
+      }),
+    );
+    expect(checks.map((each) => each.id)).toEqual(["bot", "routine"]);
+    expect(checks[0]).toMatchObject({
+      outcome: "note",
+      line: "The bot that ran this isn't on your gateway any more.",
+    });
+    expect(checks[0]?.fix).toBeUndefined();
+    expect(checks[1]).toMatchObject({
+      outcome: "problem",
+      line: "This routine run failed: the provider refused the account's sign-in.",
+    });
+    expect(checks[1]?.fix).toBeUndefined();
+    expect(JSON.stringify(checks)).not.toContain("couldn't read this bot's accounts");
   });
 });
 
@@ -400,11 +451,12 @@ describe("F-654: through the client", () => {
     expect(sent).toContain("gateway.identity.get");
     expect(provider(fake.gateway)).toEqual([]);
     // A bot the accounts read before it was made isn't in them: they are read again for it.
-    const read = fake.gateway.requests.length;
     await client.closeHelp();
     fake.bots.push({ id: "fern", name: "Fern" });
     const entries = (fake.config.agents as { entries: Record<string, unknown> }).entries;
     entries.fern = { workspace: "/w/fern", model: { primary: "acme/dev-1@acme:work" } };
+    await client.retryNow();
+    const read = fake.gateway.requests.length;
     await client.checkHelp({ botId: "fern" });
     expect(
       fake.gateway.requests.slice(read).some((each) => each.method === "models.authStatus"),
@@ -521,6 +573,139 @@ describe("F-654: a routine's recorded words and the credential this client holds
     expect(client.state.help?.subject).toEqual({ botId: null, routine });
     client.stop();
   });
+
+  it("#1761: Help opened on a specific older routine run reads cron.runs and describes that run, not the routine's last run", async () => {
+    const { client, fake } = await accountsClient({ read: true });
+    const routine = "b848f781-dd42-4069-ba05-d104990bec2c";
+    fake.gateway.handlers["cron.status"] = () => ({ enabled: true });
+    fake.gateway.handlers["cron.list"] = () => ({
+      jobs: [
+        {
+          id: routine,
+          agentId: "pip",
+          name: "Nightly backup check",
+          enabled: true,
+          createdAtMs: 1,
+          updatedAtMs: 2,
+          schedule: { kind: "cron", expr: "30 3 * * *", tz: "America/New_York" },
+          sessionTarget: "isolated",
+          wakeMode: "now",
+          payload: { kind: "agentTurn", message: "Check backup." },
+          delivery: { mode: "none" },
+          state: { lastRunStatus: "error", lastError: SAID.auth[0] },
+        },
+      ],
+      hasMore: false,
+    });
+    fake.gateway.handlers["cron.runs"] = () => ({
+      entries: [
+        {
+          jobId: routine,
+          runId: "run-latest",
+          runAtMs: 2_000,
+          status: "error",
+          error: SAID.auth[0],
+          sessionKey: `agent:pip:cron:${routine}:run:latest`,
+        },
+        {
+          jobId: routine,
+          runId: "run-older",
+          runAtMs: 1_000,
+          status: "error",
+          error: "Disk full on the media box",
+          sessionKey: `agent:otto:cron:${routine}:run:older`,
+        },
+      ],
+      hasMore: false,
+    });
+    await client.refreshRoutines();
+    await until(() => client.state.routines.routines.length === 1);
+
+    // Older Otto run failed with disk full, while Pip's latest run failed on sign-in:
+    // Help on Otto's run describes disk full and offers no Connect an account for Otto.
+    await client.checkHelp({
+      botId: "otto",
+      routine,
+      routineRun: { runAt: 1_000, runId: "run-older" },
+    });
+    const older = client.state.help?.checks.find((each) => each.id === "routine");
+    expect(older).toMatchObject({
+      outcome: "problem",
+      line: "This routine run failed.",
+      words: "Disk full on the media box",
+      source: "This routine run as the gateway recorded it.",
+    });
+    expect(older?.fix).toBeUndefined();
+
+    // A run not on the page read says so with no repair and never falls back to lastError.
+    client.closeHelp();
+    await client.checkHelp({
+      botId: "otto",
+      routine,
+      routineRun: { runAt: 500, runId: "run-aged-out" },
+    });
+    const missing = client.state.help?.checks.find((each) => each.id === "routine");
+    expect(missing).toMatchObject({
+      outcome: "unknown",
+      line: "Clawtrate couldn't find this run in the routine's recent runs.",
+    });
+    expect(missing?.fix).toBeUndefined();
+
+    // A failed cron.runs read says so with no repair and never falls back to lastError.
+    fake.gateway.handlers["cron.runs"] = () => {
+      throw new Error("boom");
+    };
+    client.closeHelp();
+    await client.checkHelp({
+      botId: "otto",
+      routine,
+      routineRun: { runAt: 1_000, runId: "run-older" },
+    });
+    const unread = client.state.help?.checks.find((each) => each.id === "routine");
+    expect(unread).toMatchObject({
+      outcome: "unknown",
+      line: "Clawtrate couldn't read this routine's runs.",
+    });
+    expect(unread?.fix).toBeUndefined();
+    client.stop();
+  });
+
+  it("#1761: Help opened on a routine run by a removed bot skips accounts read, omits bot checks, says the bot isn't on the gateway, and offers no repair", async () => {
+    const { client, fake } = await accountsClient({ read: true });
+    const routine = "b848f781-dd42-4069-ba05-d104990bec2c";
+    fake.gateway.handlers["cron.runs"] = () => ({
+      entries: [
+        {
+          jobId: routine,
+          runId: "run-removed",
+          runAtMs: 1_000,
+          status: "error",
+          error: SAID.auth[0],
+          sessionKey: `agent:old-helper:cron:${routine}:run:removed`,
+        },
+      ],
+      hasMore: false,
+    });
+    const before = fake.gateway.requests.length;
+    await client.checkHelp({
+      botId: "old-helper",
+      routine,
+      routineRun: { runAt: 1_000, runId: "run-removed" },
+    });
+    const sent = fake.gateway.requests.slice(before).map((each) => each.method);
+    expect(sent).not.toContain("models.authStatus");
+    const checks = client.state.help?.checks ?? [];
+    expect(checks.map((each) => each.id)).not.toContain("account");
+    expect(checks.map((each) => each.id)).not.toContain("sign-in");
+    expect(checks.map((each) => each.id)).not.toContain("model");
+    expect(checks.find((each) => each.id === "bot")).toMatchObject({
+      outcome: "note",
+      line: "The bot that ran this isn't on your gateway any more.",
+    });
+    expect(checks.find((each) => each.id === "routine")?.fix).toBeUndefined();
+    expect(JSON.stringify(checks)).not.toContain("couldn't read this bot's accounts");
+    client.stop();
+  });
 });
 
 describe("F-654: the bridge's Get help command", () => {
@@ -543,6 +728,42 @@ describe("F-654: the bridge's Get help command", () => {
       type: "helpCheck",
       subject: { botId: null, routine: "routine-1" },
     });
+    expect(
+      parseBridgeCommand({
+        type: "helpCheck",
+        subject: {
+          botId: "otto",
+          routine: "routine-1",
+          routineRun: { runAt: 1_795_000_000_000, runId: "run-1" },
+        },
+      }),
+    ).toEqual({
+      type: "helpCheck",
+      subject: {
+        botId: "otto",
+        routine: "routine-1",
+        routineRun: { runAt: 1_795_000_000_000, runId: "run-1" },
+      },
+    });
+    expect(
+      parseBridgeCommand({
+        type: "helpCheck",
+        subject: {
+          botId: null,
+          routine: "routine-1",
+          routineRun: { runAt: 1_795_000_000_000, runId: null },
+          command: true,
+        },
+      }),
+    ).toEqual({
+      type: "helpCheck",
+      subject: {
+        botId: null,
+        routine: "routine-1",
+        routineRun: { runAt: 1_795_000_000_000, runId: null },
+        command: true,
+      },
+    });
     expect(parseBridgeCommand({ type: "helpCheck" })).toEqual({ type: "helpCheck" });
     for (const subject of [
       null,
@@ -553,6 +774,12 @@ describe("F-654: the bridge's Get help command", () => {
       { botId: null, run: { key: "agent:otto:main", runId: "run-1" } },
       { botId: null, routine: "routine-1", desktop: true },
       { botId: "otto", run: "x" },
+      { botId: "otto", routineRun: { runAt: 1, runId: null } },
+      { botId: "otto", routine: "routine-1", routineRun: "x" },
+      { botId: "otto", routine: "routine-1", routineRun: { runAt: -1, runId: null } },
+      { botId: "otto", routine: "routine-1", routineRun: { runAt: 1, runId: "" } },
+      { botId: "otto", routine: "routine-1", command: true },
+      { botId: null, routine: "routine-1", command: false },
     ])
       expect(
         () => parseBridgeCommand({ type: "helpCheck", subject }),

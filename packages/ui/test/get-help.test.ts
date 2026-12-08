@@ -255,6 +255,7 @@ describe("F-654: Get help on a bot's failure", () => {
           routine: {
             status: "error",
             error: "Couldn't sign in to the AI service.",
+            specificRun: true,
           },
         }),
       ],
@@ -263,6 +264,69 @@ describe("F-654: Get help on a bot's failure", () => {
     expect(html).toContain(
       "Which bot ran this isn&#x27;t known, so no bot&#x27;s account, sign-in or model was checked.",
     );
+    expect(html).toContain('data-testid="help-routine"');
+    expect(html).not.toContain('data-testid="help-account"');
+    expect(html).not.toContain('data-testid="help-sign-in"');
+    expect(html).not.toContain('data-testid="help-model"');
+    expect(html).not.toContain("-fix");
+  });
+
+  it("#1761: opened from a failed command routine run, says a command ran it on the gateway, not a bot", () => {
+    const commandRoutine: HelpState = {
+      ...helpFor(up, true),
+      subject: { botId: null, routine: "routine-sync", command: true },
+      checks: [
+        ...helpFor(up, true).checks,
+        ...botChecks({
+          botId: null,
+          accounts: initialAccountsState,
+          attempt: null,
+          routine: {
+            status: "error",
+            error: "Command exited with status 1.",
+            specificRun: true,
+          },
+        }),
+      ],
+    };
+    const html = render(createElement(HelpSheet, { onClose: () => {} }), commandRoutine);
+    expect(html).toContain(
+      "A command ran this on the gateway, not a bot, so no bot&#x27;s account, sign-in or model was checked.",
+    );
+    expect(html).not.toContain("Which bot ran this isn&#x27;t known");
+    expect(html).toContain('data-testid="help-routine"');
+    expect(html).not.toContain('data-testid="help-account"');
+    expect(html).not.toContain("-fix");
+  });
+
+  it("#1761: opened from a failed routine run by a removed bot, states that once and omits bot checks and repairs", () => {
+    const removedBot: HelpState = {
+      ...helpFor(up, true),
+      subject: {
+        botId: "old-helper",
+        routine: "routine-backup",
+        routineRun: { runAt: 1_000, runId: "run-1" },
+      },
+      checks: [
+        ...helpFor(up, true).checks,
+        ...botChecks({
+          botId: "old-helper",
+          botRemoved: true,
+          accounts: initialAccountsState,
+          attempt: null,
+          routine: {
+            status: "error",
+            error: "Couldn't sign in to the AI service.",
+            specificRun: true,
+          },
+        }),
+      ],
+    };
+    const html = render(createElement(HelpSheet, { onClose: () => {} }), removedBot);
+    expect(html).toContain("The bot that ran this isn&#x27;t on your gateway any more.");
+    expect(html).not.toMatch(/help-lead[^>]*>[^<]*isn&#x27;t on your gateway/);
+    expect(html).not.toContain("this bot&#x27;s settings");
+    expect(html).toContain('data-testid="help-bot"');
     expect(html).toContain('data-testid="help-routine"');
     expect(html).not.toContain('data-testid="help-account"');
     expect(html).not.toContain('data-testid="help-sign-in"');

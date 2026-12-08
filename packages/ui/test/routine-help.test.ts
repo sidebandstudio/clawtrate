@@ -94,7 +94,7 @@ const failedRun = (sessionKey: string | null): RoutineRun => ({
   manual: false,
 });
 
-function renderRun(sessionKey: string | null) {
+function renderRun(sessionKey: string | null, over: Partial<Routine> = {}) {
   seen.length = 0;
   renderToStaticMarkup(
     createElement(BridgeProvider, {
@@ -103,7 +103,7 @@ function renderRun(sessionKey: string | null) {
         open: () => {},
         children: createElement(RunView, {
           gateway: "gw-a",
-          routine,
+          routine: { ...routine, ...over },
           run: failedRun(sessionKey),
           bot,
           mainKey: "agent:pip:main",
@@ -116,14 +116,16 @@ function renderRun(sessionKey: string | null) {
 }
 
 describe("#1761: failed routine run Get help resolves the bot from the run", () => {
-  it("opens Help about the bot recorded in an older run's session, not the routine's current owner", () => {
+  it("opens Help about the bot and run recorded in an older run's session, not the routine's current owner", () => {
     expect(renderRun("agent:otto:cron:routine-backup:run:1")).toEqual({
       botId: "otto",
       routine: "routine-backup",
+      routineRun: { runAt: 1_795_000_000_000, runId: "run-1" },
     });
     expect(renderRun("agent:otto:main")).toEqual({
       botId: "otto",
       routine: "routine-backup",
+      routineRun: { runAt: 1_795_000_000_000, runId: "run-1" },
     });
   });
 
@@ -131,10 +133,28 @@ describe("#1761: failed routine run Get help resolves the bot from the run", () 
     expect(renderRun(null)).toEqual({
       botId: null,
       routine: "routine-backup",
+      routineRun: { runAt: 1_795_000_000_000, runId: "run-1" },
     });
     expect(renderRun("unscoped-session")).toEqual({
       botId: null,
       routine: "routine-backup",
+      routineRun: { runAt: 1_795_000_000_000, runId: "run-1" },
+    });
+  });
+
+  it("marks a command routine's run with no session as a command, while an older run with a session still names its bot", () => {
+    expect(renderRun(null, { payload: "other", target: "other" })).toEqual({
+      botId: null,
+      routine: "routine-backup",
+      routineRun: { runAt: 1_795_000_000_000, runId: "run-1" },
+      command: true,
+    });
+    expect(
+      renderRun("agent:otto:cron:routine-backup:run:1", { payload: "other", target: "other" }),
+    ).toEqual({
+      botId: "otto",
+      routine: "routine-backup",
+      routineRun: { runAt: 1_795_000_000_000, runId: "run-1" },
     });
   });
 });

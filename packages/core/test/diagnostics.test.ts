@@ -258,6 +258,28 @@ describe("F-653: each check's sentence", () => {
     ]);
     expect(helpChecks(input({ setup: setup({}) }))).toHaveLength(6);
   });
+
+  it("#1761: a removed bot check slots in before routine and omits account, sign-in and model", () => {
+    const checks = helpChecks(
+      input({
+        bot: {
+          botId: "old-helper",
+          botRemoved: true,
+          accounts: initialState.accounts,
+          attempt: null,
+          routine: { status: "error", error: null, specificRun: true },
+        },
+      }),
+    );
+    expect(checks.map((each) => each.id)).toEqual([
+      "connection",
+      "restart",
+      "gateway",
+      "version",
+      "bot",
+      "routine",
+    ]);
+  });
 });
 
 describe("F-653: what the gateway said is data", () => {
