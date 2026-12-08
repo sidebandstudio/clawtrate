@@ -101,6 +101,7 @@ export {
   SKILL_MAX_BYTES,
   type ImportFrom,
 } from "./import/work.ts";
+export { FRESH_START_TEXT } from "./import/record.ts";
 export type {
   Counts,
   ImportedBot,
@@ -155,4 +156,10 @@ export {
   type StartedBy,
   type Told,
 } from "./situation.ts";
-export { ownEnvironment, realAgents } from "./real.ts";
+export {
+  ownEnvironment,
+  realAgents,
+  realEngineOptions,
+  thisComputer,
+  type RealEngineOptions,
+} from "./real.ts";

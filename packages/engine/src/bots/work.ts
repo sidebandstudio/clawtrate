@@ -33,13 +33,16 @@ const entryOf = (payload: Payload): string | null =>
   typeof payload.entry === "string" ? payload.entry : null;
 
 /** The report of a bot's file work: what it left, or the code of why it failed. Never retried. */
-function report(work: BotWork, run: (payload: Payload) => Payload): EffectHandler {
+function report(
+  work: BotWork,
+  run: (payload: Payload) => Payload | Promise<Payload>,
+): EffectHandler {
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
     const { requestId } = effect.payload;
     const asked = typeof requestId === "string" ? { requestId } : {};
     try {
-      const done = run(effect.payload);
+      const done = await run(effect.payload);
       return { kind: "bot.settle", payload: { botId, work, ok: true, ...asked, ...done } };
     } catch (error) {
       const failure = error instanceof BotError ? error.code : "unavailable";
@@ -58,8 +61,14 @@ function madeBefore(root: string, payload: Payload): Bot | undefined {
   }
 }
 
-/** The worker's handlers for the bots' effects, over the folders under `botsRoot`. */
-export function botEffectHandlers(botsRoot: string): Record<string, EffectHandler> {
+/**
+ * The worker's handlers for the bots' effects, over the folders under `botsRoot`. A removal waits
+ * for `closeBot` to close the bot's open sessions before it moves the folder.
+ */
+export function botEffectHandlers(
+  botsRoot: string,
+  closeBot: (botId: string) => Promise<void> = async () => {},
+): Record<string, EffectHandler> {
   return {
     "bot.create": report("create", (payload) => {
       const bot =
@@ -88,8 +97,9 @@ export function botEffectHandlers(botsRoot: string): Record<string, EffectHandle
     "bot.picture": report("change", (payload) => ({
       bot: setPicture(botsRoot, text(payload, "botId"), pictureInput(payload.picture)),
     })),
-    "bot.remove": report("remove", (payload) => {
+    "bot.remove": report("remove", async (payload) => {
       const botId = text(payload, "botId");
+      await closeBot(botId);
       try {
         return { entry: removeBot(botsRoot, botId, payload.at as number) };
       } catch (error) {

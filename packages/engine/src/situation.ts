@@ -3,6 +3,7 @@
 // whatever changed since the session was last told.
 import { BOT_ENGINE_FILES, BOT_OWN_FILES, BOT_OWN_FOLDERS, readBotFile } from "./bots/index.ts";
 import type { EngineRecord } from "./record.ts";
+import { readTask } from "./tools/read-task.ts";
 import type { BotSetup, TurnClock } from "./turns/runner.ts";
 import type { Message, Task } from "./types.ts";
 
@@ -44,6 +45,8 @@ export interface SituationFacts extends Told {
   readonly rules: string;
   /** What the engine says of its tools, when it has some. */
   readonly tools?: string;
+  /** The task, when it holds a conversation an import brought over that the agent never saw. */
+  readonly imported?: { readonly taskId: string };
 }
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
@@ -122,6 +125,27 @@ function startedByText(startedBy: StartedBy): string {
 const list = (names: readonly string[]): string =>
   `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
+/**
+ * What the bot is told of a conversation brought over into the task: that it never saw it, and,
+ * when its tools text names `read_task`, that the tool reads the task's last messages.
+ */
+function importedText(facts: SituationFacts): string[] {
+  if (facts.imported === undefined) return [];
+  const lines = [
+    "An earlier conversation with the person was brought over into this task from another app. " +
+      "You have not seen it, and what you kept from it is in your memory files: when it comes " +
+      "up, say you do not have that conversation rather than guess.",
+  ];
+  const told = [facts.rules, facts.tools ?? ""].some((text) => text.includes(readTask.name));
+  if (told) {
+    lines.push(
+      `You can read its last messages with ${readTask.name}, task id ` +
+        `${data(facts.imported.taskId)}.`,
+    );
+  }
+  return lines;
+}
+
 /** The engine's part of a session's start text, which follows the bot's own files. Pure. */
 export function buildSituation(facts: SituationFacts): string {
   const name = value(facts.name);
@@ -141,6 +165,7 @@ export function buildSituation(facts: SituationFacts): string {
   lines.push(
     `Your time zone is ${data(facts.timeZone)}.`,
     `This task is "${value(facts.title)}", started by ${startedByText(facts.startedBy)}.`,
+    ...importedText(facts),
     othersText(facts.others),
     `A block from ${NOTE_OPEN} to ${NOTE_CLOSE} ahead of a message is from Clawtrate, not the ` +
       "person: it gives the date and time and what has changed. Use it silently.",
@@ -267,6 +292,9 @@ export function createSituation(options: {
         timeZone: zone,
         startedBy: startedBy(messages),
         rules: bot.rules ?? "",
+        ...(messages.some((message) => message.line?.kind === "fresh-start")
+          ? { imported: { taskId: task.id } }
+          : {}),
       });
       return {
         text: [bot.instructions, text].filter((part) => part !== "").join("\n"),
