@@ -14,12 +14,13 @@ import {
 } from "@clawtrate/core";
 import {
   ENGINE_PROTOCOL,
+  isDeviceName,
   type ClientFrame,
   type Payload,
   type ShellBot,
 } from "@clawtrate/engine/wire";
 import { retryWait, SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
-import { refusal, welcomed } from "./fold/connection.ts";
+import { DEVICE_NAME_ERROR, refusal, welcomed } from "./fold/connection.ts";
 import {
   applyEvents,
   applyLive,
@@ -332,6 +333,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           retryAt: null,
         },
       }));
+      // A name the engine would refuse is never dialled with: the person changes it.
+      if (pair !== null && !isDeviceName(pair.name)) {
+        address = null;
+        return connection({ status: "error", error: DEVICE_NAME_ERROR, retryAt: null });
+      }
       openSocket();
     },
     suspend() {

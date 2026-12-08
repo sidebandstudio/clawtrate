@@ -1,4 +1,4 @@
-import { AGENTS, PERMISSIONS, PICTURE_FILES } from "../wire/frames.ts";
+import { AGENTS, NOT_ONE_LINE, PERMISSIONS, PICTURE_FILES } from "../wire/frames.ts";
 import type {
   BotAgent,
   BotPermissions,
@@ -8,7 +8,7 @@ import type {
 } from "../wire/frames.ts";
 import { BotError } from "./files.ts";
 
-export { AGENTS, PERMISSIONS, PICTURE_FILES };
+export { AGENTS, NOT_ONE_LINE, PERMISSIONS, PICTURE_FILES };
 export type { BotAgent, BotPermissions, BotPicture, PictureDescription, PictureFile };
 
 /** A bot's folder name, which is also its id. */
@@ -59,13 +59,6 @@ const isPicture = (value: unknown): value is BotPicture =>
     Object.keys(value).length === 2 &&
     isText(value.creature, TEXT_MAX_CHARS) &&
     isText(value.colour, TEXT_MAX_CHARS));
-
-/**
- * What breaks a line or hides itself: control and format characters (the joiner inside an emoji
- * aside) and line and paragraph separators. A name a bot or a source gives that goes into a line
- * holds none.
- */
-export const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;
 
 export function checkName(name: unknown): string {
   const trimmed = typeof name === "string" ? name.trim() : name;

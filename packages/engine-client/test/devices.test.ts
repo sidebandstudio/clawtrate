@@ -3,6 +3,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import {
   createEngineClient,
+  DEVICE_NAME_INVALID,
   DEVICE_SESSION_ENDED,
   RETRY_FIRST_MS,
   type EngineClient,
@@ -44,6 +45,15 @@ const ended = (client: EngineClient) =>
   until(client, (state) => state.connection.status === "error" && state.connection.error);
 
 describe("a device's client", () => {
+  it("checks the device's name before it dials, and says the name is the problem", async () => {
+    const { address } = await engine([]);
+    const phone = device(address, { pair: { code: "ANYCODE", name: "two\nlines" }, onPaired() {} });
+    const error = await ended(phone.client);
+    expect(error.code).toBe(DEVICE_NAME_INVALID);
+    expect(error.message).toMatch(/name/);
+    expect(phone.sockets).toHaveLength(0);
+  });
+
   it("pairs, hands the token back once, reconnects with it, and reports a revoked session as its own error", async () => {
     const { address } = await engine([]);
     const owner = await peer(address);

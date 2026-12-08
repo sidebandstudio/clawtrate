@@ -96,16 +96,24 @@ describe("one-time codes", () => {
     expect((await pair(port, late.code)).frame).toEqual(REFUSED);
   });
 
-  it("refuses a device name that is empty, too long, or holds a line break or a control character", async () => {
+  it("takes a name as a bot's: one line, emoji joined or not, at least one visible character", async () => {
     const { port, me } = await setUp();
     const { code } = await makeCode(me);
-    for (const name of ["", "   ", "x".repeat(61), "two\nlines", "bell\u0007", "hidden​"]) {
+    const bad = ["", "   ", "x".repeat(61), "two\nlines", "bell\u0007", "hidden\u200b", "\u0301"];
+    for (const name of bad) {
       expect((await pair(port, code, { name })).frame).toEqual({
         t: "refused",
         reason: "malformed",
       });
     }
-    await paired(port, code, { name: "é".repeat(60) });
+    for (const name of [
+      "\u{1f469}\u200d\u{1f4bb} Ada",
+      "\u{1f3f3}\ufe0f\u200d\u{1f308}",
+      "é".repeat(60),
+    ]) {
+      await paired(port, (await makeCode(me)).code, { name });
+    }
+    await paired(port, code);
   });
 
   it("is not dropped by wrong guesses, so no other program can keep the owner from pairing", async () => {

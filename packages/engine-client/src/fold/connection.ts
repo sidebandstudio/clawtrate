@@ -1,7 +1,12 @@
 // The connection's part of the state: what the engine said when it let this client in, or why it
 // did not.
 import type { ConnectionError, ConnectionState } from "@clawtrate/core";
-import { ENGINE_PROTOCOL, type RefusedReason, type ServerFrame } from "@clawtrate/engine/wire";
+import {
+  DEVICE_NAME_MAX_CHARS,
+  ENGINE_PROTOCOL,
+  type RefusedReason,
+  type ServerFrame,
+} from "@clawtrate/engine/wire";
 
 type Welcome = Extract<ServerFrame, { t: "welcome" }>;
 
@@ -33,6 +38,14 @@ export function welcomed(
 
 /** The code of the error for a device whose session was revoked or expired, or whose code was not taken. */
 export const DEVICE_SESSION_ENDED = "DEVICE_SESSION_ENDED";
+/** The code of the error for a device name the engine would not take: nothing is dialled. */
+export const DEVICE_NAME_INVALID = "DEVICE_NAME_INVALID";
+
+export const DEVICE_NAME_ERROR: ConnectionError = {
+  code: DEVICE_NAME_INVALID,
+  message: `This device's name can't be used. Give it one line of at most ${DEVICE_NAME_MAX_CHARS} characters.`,
+  hint: null,
+};
 
 /**
  * A refusal is not retried: the person has to act. `device` says the client spoke for a device

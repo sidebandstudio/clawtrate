@@ -279,13 +279,22 @@ export interface DeviceSummary {
 export const DEVICE_NAME_MAX_CHARS = 60;
 
 /**
- * A device's name: 1 to `DEVICE_NAME_MAX_CHARS` characters, one line, no control, format or
- * unassigned characters, and not only spaces.
+ * What breaks a line or hides itself: control and format characters (the joiner inside an emoji
+ * aside) and line and paragraph separators. A name a bot or a source gives that goes into a line
+ * holds none.
+ */
+export const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;
+
+/** A character that shows: not a space, a mark on another, or a control or format character. */
+const VISIBLE = /[^\s\p{M}\p{C}\p{Z}]/u;
+
+/**
+ * A device's name: at most `DEVICE_NAME_MAX_CHARS` characters on one line (as a bot's name), with
+ * at least one that shows.
  */
 export function isDeviceName(value: unknown): value is string {
-  if (typeof value !== "string" || value.trim() === "") return false;
-  if ([...value].length > DEVICE_NAME_MAX_CHARS) return false;
-  return !/[\p{C}\p{Zl}\p{Zp}]/u.test(value);
+  if (typeof value !== "string" || [...value].length > DEVICE_NAME_MAX_CHARS) return false;
+  return !NOT_ONE_LINE.test(value) && VISIBLE.test(value);
 }
 
 /** A reply while it streams: its whole text so far. It is not stored; the whole message follows. */
