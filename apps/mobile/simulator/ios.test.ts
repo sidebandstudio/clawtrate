@@ -11193,9 +11193,18 @@ describe("the iOS app", () => {
               ...enter(tag, link),
               scrollTo({ id: "connect-setup-code" }, "DOWN"),
               tap({ id: "connect-setup-code" }),
-              // At the largest size the line is taller than the screen: seen, not whole.
-              waitFor({ id: "review-setup-code" }, 60_000),
-              waitFor({ id: "setup-code-problem", text: lit(ENGINE_CODE_WORDS["code-refused"]) }),
+              // At the largest size the line is taller than the screen: seen in part, not whole.
+              {
+                scrollUntilVisible: {
+                  element: {
+                    id: "setup-code-problem",
+                    text: lit(ENGINE_CODE_WORDS["code-refused"]),
+                  },
+                  direction: "DOWN",
+                  visibilityPercentage: 10,
+                  timeout: 60_000,
+                },
+              },
             ]),
           );
           await shoot(`engine-join-refused-${tag}`, "dark");
