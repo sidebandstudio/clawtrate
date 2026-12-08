@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { DECIDERS } from "./commands.ts";
 import { enqueueEffect } from "./effects.ts";
 import * as log from "./log.ts";
-import { ENGINE_ID, openDatabase, readMeta, transaction } from "./schema.ts";
+import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { shellImport } from "./import/record.ts";
@@ -45,6 +45,9 @@ export type EventListener = (event: StoredEvent) => void;
 export function openRecord(path: string, options: RecordOptions = {}): EngineRecord {
   return new EngineRecord(openDatabase(path), options);
 }
+
+/** The meta key of the port kept between starts. */
+const PORT = "port";
 
 const toReceipt = (row: Record<string, unknown>): Receipt => ({
   commandId: String(row.command_id),
@@ -123,6 +126,16 @@ export class EngineRecord {
   /** The device sessions and the sharing switch, which no command or event touches. */
   deviceRows(): DeviceRows {
     return deviceRows(this.#db);
+  }
+
+  /** The port the engine keeps between starts, once a device or a tunnel points at it. */
+  rememberedPort(): number | undefined {
+    const port = Number(readMeta(this.#db, PORT));
+    return Number.isInteger(port) && port > 0 && port <= 65_535 ? port : undefined;
+  }
+
+  rememberPort(port: number): void {
+    if (this.rememberedPort() !== port) writeMeta(this.#db, PORT, port);
   }
 
   /** Reads the state as a decider sees it, in one read. */

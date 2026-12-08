@@ -48,6 +48,10 @@ export interface StartEngineOptions {
   /** Gives the app that started the engine every scope. */
   ownerSecret: string;
   host?: string;
+  /**
+   * Without it, the port the engine kept from an earlier start, once a device session or a tunnel
+   * entry pointed at it; with none kept, one the system picks.
+   */
   port?: number;
   allowedHosts?: readonly string[];
   allowedOrigins?: readonly string[];
@@ -71,6 +75,17 @@ export interface StartEngineOptions {
    * the shell has no `tunnel` and both calls are refused; nothing a client sends turns it on.
    */
   tunnel?: TunnelStarter;
+}
+
+/** The port the engine kept is taken: it does not move, since a device or a tunnel points at it. */
+export class PortTakenError extends Error {
+  readonly code = "PORT_TAKEN";
+  readonly port: number;
+  constructor(port: number) {
+    super(`Port ${port} is in use by another program; the engine keeps its port for its devices.`);
+    this.name = "PortTakenError";
+    this.port = port;
+  }
 }
 
 export interface Engine {
@@ -178,14 +193,23 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
       ...(setUp === undefined ? {} : { setUp }),
     });
+    const kept = options.port === undefined ? record.rememberedPort() : undefined;
+    const port = options.port ?? kept;
+    const keepPort = (): void => {
+      try {
+        if (server !== undefined) record?.rememberPort(server.port);
+      } catch {
+        // The record was closed first: the next start picks a port as before.
+      }
+    };
     if (options.tunnel !== undefined) {
-      tunnel = createTunnel({ starter: options.tunnel, home: folder, clock, added: () => {} });
+      tunnel = createTunnel({ starter: options.tunnel, home: folder, clock, added: keepPort });
     }
     server = await startEngineServer({
       record,
       ownerSecret,
       ...(options.host === undefined ? {} : { host: options.host }),
-      ...(options.port === undefined ? {} : { port: options.port }),
+      ...(port === undefined ? {} : { port }),
       ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       readers: {
@@ -206,8 +230,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       tools,
       programs,
       ...(tunnel === undefined ? {} : { tunnel }),
+      paired: keepPort,
+    }).catch((error: unknown) => {
+      const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
+      throw kept !== undefined && taken ? new PortTakenError(kept) : error;
     });
     tunnel?.listening(server.port);
+    // An engine with devices or a tunnel entry from before keeps the port it listens on now.
+    if (record.deviceRows().all().length > 0 || tunnel?.holds()) keepPort();
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
     checkMainTasks(record, clock.now());

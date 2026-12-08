@@ -150,7 +150,7 @@ export {
 } from "./agents/setup.ts";
 export { installLine, signInCommand, withInstallerFolders } from "./agents/installers.ts";
 export { INSTALLER_FETCH_MS, INSTALLER_MAX_BYTES, type InstallerGet } from "./agents/install.ts";
-export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
+export { PortTakenError, startEngine, type Engine, type StartEngineOptions } from "./start.ts";
 export {
   tailscaleStarter,
   TUNNEL_COMMAND_MS,

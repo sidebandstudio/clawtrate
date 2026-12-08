@@ -1,12 +1,14 @@
 // The tunnel: a look at Tailscale, an entry added for the engine's port and removed again, and the
 // port kept between starts. Tailscale is always a stand-in here, written from its documentation.
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   CALL_SCOPES,
   ENGINE_PROTOCOL,
+  PortTakenError,
   realEngineOptions,
   startEngine,
   TUNNEL_COMMAND_MS,
@@ -511,6 +513,50 @@ describe("the tunnel's host", () => {
     const ownerThere = await connect(engine.port, { host: NAME });
     ownerThere.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
     expect(await ownerThere.next()).toEqual({ t: "refused", reason: "credential" });
+  });
+});
+
+describe("one port between starts", () => {
+  it("keeps the port once a tunnel entry exists, and asks for it at the next start", async () => {
+    const state = stand();
+    const first = await engineWith(state);
+    await ask(first.me, "tunnel.on");
+    const port = first.engine.port;
+    await first.engine.close();
+    const second = await engineWith(stand(), first.home);
+    expect(second.engine.port).toBe(port);
+  });
+
+  it("keeps the port once a device session exists", async () => {
+    const first = await engineWith();
+    const made = await ask(first.me, "device.code.create");
+    await pairThrough(first.engine.port, (made.value as { code: string }).code);
+    const port = first.engine.port;
+    await first.engine.close();
+    const second = await engineWith(undefined, first.home);
+    expect(second.engine.port).toBe(port);
+  });
+
+  it("fails with one line when the kept port is taken, rather than move", async () => {
+    const first = await engineWith(stand());
+    await ask(first.me, "tunnel.on");
+    const port = first.engine.port;
+    await first.engine.close();
+    const holder = createServer();
+    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+    onTestFinished(() => void holder.close());
+    const started = startEngine({
+      home: first.home,
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+    });
+    await expect(started).rejects.toBeInstanceOf(PortTakenError);
+    const error = (await started.catch((caught: unknown) => caught)) as Error;
+    expect(error.message).toBe(
+      `Port ${port} is in use by another program; the engine keeps its port for its devices.`,
+    );
+    expect(error.message).not.toContain("\n");
   });
 });
 
