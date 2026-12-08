@@ -2671,8 +2671,13 @@ describe("the iOS app", () => {
       expect(front.setupTraffic()).toEqual({
         upgrades: label === "redirect" ? 1 : 0,
         bootstrapFrames: 0,
+        firstCloser: null,
       });
-      expect(target.setupTraffic()).toEqual({ upgrades: 0, bootstrapFrames: 0 });
+      expect(target.setupTraffic()).toEqual({
+        upgrades: 0,
+        bootstrapFrames: 0,
+        firstCloser: null,
+      });
       expect(target.requests).toHaveLength(0);
     }
   });
@@ -2718,7 +2723,14 @@ describe("the iOS app", () => {
       tap({ id: "connect-setup-code" }),
       waitFor({ id: "pairing-device-code" }, 90_000),
       see(lit(CONNECT_WORDS.waitingStep)),
-    ]);
+    ]).catch((error: unknown) => {
+      const { upgrades, bootstrapFrames, firstCloser } = front.setupTraffic();
+      const closed = firstCloser ? `${firstCloser.side} (${firstCloser.code})` : "none";
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}\nSetup traffic: upgrades=${upgrades}, bootstrapFrames=${bootstrapFrames}, firstCloser=${closed}`,
+        { cause: error },
+      );
+    });
     const request = await until("the phone's setup-code pairing request", async () =>
       (await devices()).pending.find((entry) => entry.requestId && !before.has(entry.requestId)),
     );
@@ -6166,10 +6178,16 @@ describe("the iOS app", () => {
       const low = { id: "profile-effort-choice", text: "Low" };
       refuse = true;
       readsFrom = reads;
-      await steps("effort-refused", [
+      const patched = writes.length;
+      await steps("effort-low", [
         tap(change),
         { scrollUntilVisible: { element: low, direction: "DOWN", centerElement: true } },
         tap(low),
+      ]);
+      // The save reads the config before it patches, seconds on a slow runner. A scroll started
+      // before the refusal is drawn leaves it above the screen, out of a scroll down's reach (#2038).
+      await until("the phone's refused effort save", async () => writes.length > patched);
+      await steps("effort-refused", [
         scrollTo(refusal, "DOWN"),
         pull,
         pull,
@@ -10369,6 +10387,7 @@ describe("the iOS app", () => {
     const entry = { id: "try-sample-bots", text: "Try sample bots" };
     const hint = lit("Made-up bots to look around with. No gateway needed.");
     const sent = "Could you check the fan?";
+    const errandSent = "Add the post office.";
     const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
     const pictures = await shoot();
     const take = async (name: string, both = false) => {
@@ -10438,9 +10457,47 @@ describe("the iOS app", () => {
       // The chat started with one bot bubble and a send should add just one.
       expect((await layout()).get("turn-bot")).toHaveLength(2);
       await take("chat");
-      await steps("sample-settings", [
+      await steps("sample-task-send", [
         tap({ id: "back", text: "Back to bots" }),
         waitFor({ id: "home" }),
+        ...openBotTasks("pip"),
+        waitFor({ id: "bot-tasks-pip" }),
+        tap({ id: "task-agent:pip:sample-\\d+-errands" }),
+        waitFor({ id: "composer-field" }),
+        typeInto("composer-field", errandSent),
+        dismissKeyboard,
+        still,
+        tap({ id: "send" }),
+        waitGone({ id: "send" }),
+        dismissKeyboard,
+        still,
+        waitFor(lit(SAMPLE_REPLY)),
+        see(lit(errandSent)),
+        tap({ id: "back", text: "Back to Pip's tasks" }),
+        waitFor({ id: "bot-tasks-pip" }),
+      ]);
+      const pipTasks = await layout();
+      const errandRow = [...pipTasks.entries()].find(([id]) =>
+        /^task-agent:pip:sample-\d+-errands$/.test(id),
+      )?.[1][0];
+      const picnicRow = [...pipTasks.entries()].find(([id]) =>
+        /^task-agent:pip:sample-\d+-picnic$/.test(id),
+      )?.[1][0];
+      expect(errandRow).toBeDefined();
+      expect(picnicRow).toBeDefined();
+      expect(errandRow!.y1).toBeLessThan(picnicRow!.y1);
+      await take("tasks-after-send");
+      await steps("sample-home-after-send", [
+        ...backToBots(),
+        waitFor({ id: "home" }),
+        see({ id: "bot-preview-pip", text: lit(SAMPLE_REPLY) }),
+        see({ id: "bot-preview-otto", text: lit(SAMPLE_REPLY) }),
+      ]);
+      const homeAfter = await layout();
+      expect(homeAfter.get("bot-pip")?.[0]?.y1).toBeLessThan(homeAfter.get("bot-otto")![0]!.y1);
+      expect(homeAfter.get("bot-otto")?.[0]?.y1).toBeLessThan(homeAfter.get("bot-marlow")![0]!.y1);
+      await take("home-after-send", true);
+      await steps("sample-settings", [
         ...openSettings,
         see({ id: "gateway-details-open", text: "Sample bots" }),
         notSee({ id: "disconnect" }),
@@ -10469,7 +10526,7 @@ describe("the iOS app", () => {
         notSee({ id: "connect-gateways" }),
       ]);
       expect(proxy.connections).toBe(connections);
-      expect(containerHits([sent])).toEqual([0]);
+      expect(containerHits([sent, errandSent])).toEqual([0, 0]);
     } finally {
       textSize("large");
       if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);

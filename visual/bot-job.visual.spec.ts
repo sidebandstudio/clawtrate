@@ -162,5 +162,33 @@ for (const size of [WIDE, PHONE]) {
       await expect.poll(asks).toBe(1);
       await expect(ask).toHaveCount(0);
     });
+
+    // A first read that fails is asked again (#1996): the line and the row are drawn as they are
+    // when it doesn't, so each is held to that picture.
+    test("F-627: a job read that fails once still says the bot has no job", async ({ page }) => {
+      await openFixture(
+        page,
+        "scene=main&access=admin&nojob=1&jobfail=1&bot=marlow&task=agent:marlow:main&panel=closed",
+        "dark",
+      );
+      await expect(page.getByTestId("job-line")).toContainText("Marlow has no job yet.");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-job-no-job-line-dark-${size.name}.png`);
+    });
+
+    test("F-627: a Settings job read that fails once still shows the job, to change", async ({
+      page,
+    }) => {
+      await openFixture(page, `${ADMIN}&job=${encodeURIComponent(JOB)}&jobfail=1`, "dark");
+      if (!(await page.getByTestId("work-panel").isVisible()))
+        await page.keyboard.press("ControlOrMeta+\\");
+      await page.getByRole("tab", { name: "Settings" }).click();
+      const row = page.getByTestId("bot-job");
+      await expect(
+        row.getByRole("button", { name: `What it's for: ${JOB}. Change` }),
+      ).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-job-settings-dark-${size.name}.png`);
+    });
   });
 }

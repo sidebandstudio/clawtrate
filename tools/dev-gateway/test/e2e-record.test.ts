@@ -17,9 +17,10 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   cleanUp,
+  defaultLogsDir,
   INSTANCE_SUFFIXES,
   pruneRunOutputs,
   readRecord,
@@ -27,11 +28,13 @@ import {
   recordSuccessor,
   recoverDeadRuns,
   resolvedRunDir,
+  saveInstanceLogs,
   saveRecord,
   successorAtCleanUp,
   TEMP_PREFIX,
   type RunRecord,
 } from "../../../e2e/run-record.ts";
+import { runDirFor } from "../src/instance.ts";
 import {
   newRunId,
   processIdentity,
@@ -537,5 +540,115 @@ describe("the output earlier runs left in test-results (#866)", () => {
     expect(() =>
       pruneRunOutputs(join(tempDir("clawtrate-results-"), "none"), "aabbccdd", NOW),
     ).not.toThrow();
+  });
+});
+
+describe("saving development gateway logs before teardown removes them (#1969)", () => {
+  it("copies each instance's gateway and provider logs before reset deletes them, redacting its token", () => {
+    const run = aRun(deadProcess());
+    const runRoot = own(tempDir("clawtrate-runroot-"));
+    const logsDir = own(tempDir("clawtrate-logs-"));
+    for (const { name, runId } of run.record.instances) {
+      const token = `tok-${name}-secret`;
+      const runDir = runDirFor(name, runRoot);
+      mkdirSync(runDir, { recursive: true });
+      writeFileSync(join(runDir, "connection.json"), JSON.stringify({ runId, token }));
+      writeFileSync(
+        join(runDir, "gateway.log"),
+        `[reload] config hot reload applied (agents.entries.bot)\nauth=${token}\n`,
+      );
+      writeFileSync(join(runDir, "provider.log"), `completion last=user:"${token}"\n`);
+    }
+
+    const problems = cleanUp(
+      run.records,
+      run.record,
+      (name, runId) => {
+        run.reset(name, runId);
+        // Matches `dev-gateway reset`, which removes the named instance's run folder.
+        rmSync(runDirFor(name, runRoot), { recursive: true, force: true });
+      },
+      processIdentity,
+      10_000,
+      { logsDir, runRoot },
+    );
+
+    expect(problems).toEqual([]);
+    expect(run.gone()).toBe(true);
+    for (const { name } of run.record.instances) {
+      expect(existsSync(runDirFor(name, runRoot))).toBe(false);
+      expect(readFileSync(join(logsDir, name, "gateway.log"), "utf8")).toBe(
+        "[reload] config hot reload applied (agents.entries.bot)\nauth=[redacted]\n",
+      );
+      expect(readFileSync(join(logsDir, name, "provider.log"), "utf8")).toBe(
+        'completion last=user:"[redacted]"\n',
+      );
+    }
+  });
+
+  it("skips instances whose run id differs or whose token is missing, and tolerates a missing provider log", () => {
+    const runRoot = own(tempDir("clawtrate-runroot-"));
+    const output = own(tempDir("clawtrate-logs-"));
+    const instance = "e2e-aabbccdd";
+    const runDir = runDirFor(instance, runRoot);
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "gateway.log"), "[reload] config source revision 1 accepted\n");
+
+    const mismatch = join(output, "mismatch");
+    writeFileSync(
+      join(runDir, "connection.json"),
+      JSON.stringify({ runId: "other-run", token: "tok-1" }),
+    );
+    saveInstanceLogs(instance, "this-run", mismatch, runRoot);
+    expect(existsSync(mismatch)).toBe(false);
+
+    const noToken = join(output, "no-token");
+    writeFileSync(join(runDir, "connection.json"), JSON.stringify({ runId: "this-run" }));
+    saveInstanceLogs(instance, "this-run", noToken, runRoot);
+    expect(existsSync(noToken)).toBe(false);
+
+    const matched = join(output, "matched");
+    writeFileSync(
+      join(runDir, "connection.json"),
+      JSON.stringify({ runId: "this-run", token: "tok-1" }),
+    );
+    saveInstanceLogs(instance, "this-run", matched, runRoot);
+    expect(readFileSync(join(matched, "gateway.log"), "utf8")).toBe(
+      "[reload] config source revision 1 accepted\n",
+    );
+    expect(existsSync(join(matched, "provider.log"))).toBe(false);
+  });
+
+  it("still resets and removes the run when saving logs fails", () => {
+    const run = aRun(deadProcess());
+    const runRoot = own(tempDir("clawtrate-runroot-"));
+    const blocker = join(own(tempDir("clawtrate-logs-")), "not-a-dir");
+    writeFileSync(blocker, "file");
+    for (const { name, runId } of run.record.instances) {
+      const runDir = runDirFor(name, runRoot);
+      mkdirSync(runDir, { recursive: true });
+      writeFileSync(join(runDir, "connection.json"), JSON.stringify({ runId, token: "tok-1" }));
+      writeFileSync(join(runDir, "gateway.log"), "[gateway] ready\n");
+    }
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const problems = cleanUp(run.records, run.record, run.reset, processIdentity, 10_000, {
+        logsDir: blocker,
+        runRoot,
+      });
+      expect(problems).toEqual([]);
+      expect(run.gone()).toBe(true);
+      expect(run.resets).toHaveLength(run.record.instances.length);
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("places a run's logs under test-results/<run>/logs only for a valid run id", () => {
+    const expected = join(import.meta.dirname, "../../../test-results/aabbccdd/logs");
+    expect(defaultLogsDir({ CLAWTRATE_E2E_RUN: "aabbccdd" })).toBe(expected);
+    expect(defaultLogsDir({})).toBeNull();
+    expect(defaultLogsDir({ CLAWTRATE_E2E_RUN: "../escape" })).toBeNull();
   });
 });
