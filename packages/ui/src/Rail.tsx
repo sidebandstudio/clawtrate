@@ -2057,7 +2057,7 @@ export function Rail({
         : []),
       // Only on a task Clawtrate made: nothing of ours writes to another tool's. Every task on
       // the engine is. Its session goes with the press, so a task reset meanwhile is never the
-      // one renamed; the engine's tasks have none.
+      // one renamed; an engine task has none, and its key goes in its place, unread there.
       ...(items.includes("rename") &&
       (connection.engine || (namedInAutoLabel(task.key) && task.sessionId))
         ? [
@@ -2067,7 +2067,7 @@ export function Rail({
               icon: <RefreshIcon />,
               onSelect: () => {
                 closeMenu(true);
-                regenerate(task, task.sessionId ?? "");
+                regenerate(task, task.sessionId ?? task.key);
               },
             },
           ]
