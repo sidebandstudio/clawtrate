@@ -1350,19 +1350,23 @@ describe("a bot's main chat", () => {
    * Pebble with its main chat imported and one live turn in its main task, finished or still
    * running; `before` adds to the main chat ahead of the import.
    */
-  async function withLiveTurn(live: "finished" | "running", before?: (made: MadeHome) => void) {
+  async function withLiveTurn(
+    live: "finished" | "failed" | "running",
+    before?: (made: MadeHome) => void,
+    ending: ScriptStep[] = say("Glad to help."),
+  ) {
     const made = makeHome();
     before?.(made);
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } }, undefined, {
-      turns: [[{ type: "pause", ms: 1 }, ...say("Glad to help.")]],
+      turns: [[{ type: "pause", ms: 1 }, ...ending]],
       clock: { sleep: () => (live === "running" ? held : Promise.resolve()) },
     });
     const pebble = (await importAll(e)).bots[0]?.botId as string;
     const main = mainTask(e, pebble).id;
     await ask(e.peer, "command", "message.send", { taskId: main, text: "Thanks!" });
-    if (live === "finished") await e.worker.drain();
+    if (live !== "running") await e.worker.drain();
     else
       await vi.waitFor(() => expect(e.record.snapshot(main).turns.at(-1)?.status).toBe("running"));
     const liveTurn = e.record.snapshot(main).turns.at(-1)!;
@@ -1480,5 +1484,28 @@ describe("a bot's main chat", () => {
     await importAll(e);
     expect(linesAt(e, mainOfBot())).toEqual([all]);
     expect(e.record.snapshot(mainOfBot()).messages).toHaveLength(all + 1);
+  });
+
+  const FAILS: ScriptStep[] = [
+    { type: "end", outcome: "failed", failure: { kind: "other", message: "It broke." } },
+  ];
+
+  it("leaves the status of a main task whose live turn failed as it is", async () => {
+    const { made, e, main } = await withLiveTurn("failed", undefined, FAILS);
+    expect(e.record.view((state) => state.task(main))?.status).toBe("failed");
+    appendToMain(made, "m5", FOLLOW_UP);
+    expect((await importAll(e)).bots[0]?.came.messages).toBe(1);
+    expect(e.record.view((state) => state.task(main))?.status).toBe("failed");
+  });
+
+  it("takes a task's status from its live turn when it ends after an import, not an imported one", async () => {
+    const { made, e, main, release } = await withLiveTurn("running", undefined, FAILS);
+    appendToMain(made, "m5", FOLLOW_UP);
+    await importAll(e, "codex", false);
+    expect(e.record.view((state) => state.task(main))?.status).toBe("running");
+    release();
+    await e.worker.drain();
+    expect(e.record.snapshot(main).turns.find((turn) => turn.status === "failed")).toBeDefined();
+    expect(e.record.view((state) => state.task(main))?.status).toBe("failed");
   });
 });

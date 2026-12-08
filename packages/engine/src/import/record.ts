@@ -631,7 +631,10 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
     const changed = db
       .prepare(
         `UPDATE tasks SET updated_at = MAX(updated_at, ?), last_sequence = ?,
-           status = CASE WHEN status IN ('queued', 'running', 'waiting') THEN status ELSE 'done' END
+           status = CASE WHEN EXISTS (
+             SELECT 1 FROM turns
+               JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
+             WHERE turns.task_id = tasks.id) THEN status ELSE 'done' END
          WHERE id = ?`,
       )
       .run(last, event.sequence, taskId);
