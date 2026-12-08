@@ -165,6 +165,26 @@ describe("what a chosen notification opens", () => {
     expect(shownConversation([main, newer], opened.key, null, main)).toBe(newer);
   });
 
+  it("on the engine, where a task's session is the task itself, it opens that task", () => {
+    const main = { key: "main-1", botId: "otto", sessionId: "main-1", isMain: true } as Task;
+    const notes = { key: "task-1", botId: "otto", sessionId: "task-1" } as Task;
+    const chosen: NoticeTarget = {
+      gatewayId: "engine-1",
+      botId: "otto",
+      taskKey: notes.key,
+      sessionId: notes.key,
+      card: "question",
+    };
+    const state = {
+      connection: { ...initialState.connection, gatewayId: "engine-1", engine: true },
+      tasksByBot: { otto: [main, notes] },
+    } as Parameters<typeof noticeOpening>[1];
+    expect(noticeOpening(chosen, state)).toEqual(chosen);
+    expect(shownConversation([main, notes], chosen.taskKey, null, main, chosen.sessionId)).toBe(
+      notes,
+    );
+  });
+
   it("F-207 its card is brought into view once, and only in its own task", () => {
     arriveAtCard("agent:otto:disk");
     expect(takeCardArrival("agent:pip:other")).toBe(false);

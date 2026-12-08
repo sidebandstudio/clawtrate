@@ -50,7 +50,7 @@ function archived(task: Task): ArchivedTask {
   return {
     key: task.id,
     botId: task.botId,
-    sessionId: null,
+    sessionId: task.id,
     title: titleOf(task.title),
     preview: null,
     archivedAt: task.archivedAt,
@@ -144,7 +144,7 @@ export const TASK_LIST_COMMANDS = {
         }
         found.hits.push({
           sessionKey: hit.taskId,
-          sessionId: null,
+          sessionId: hit.taskId,
           messageId: hit.messageId,
           botId: hit.botId,
           role,

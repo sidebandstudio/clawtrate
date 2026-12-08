@@ -1130,8 +1130,7 @@ async function main(): Promise<void> {
   });
   // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
   // Only a state a gateway event made notifies; what a read brought is taken in silently.
-  // On the engine, none yet: what notifies comes with its own events.
-  if (runtime) followEngine(notifications, runtime.client);
+  followEngine(notifications, client);
   app.on("quit", () => notifications.stop());
   serveNotifications(notifications, fromAppPage, {
     handle: (channel, answer) => ipcMain.handle(channel, answer),
