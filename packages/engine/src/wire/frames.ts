@@ -300,6 +300,45 @@ export interface Shell {
   subscriptions: ShellSubscription[];
   /** Each agent program a bot can run on, as last looked at; absent from an engine that cannot look. */
   agents?: ShellAgent[];
+  /** Whether other devices may connect, and how many hold a session; the server adds it. */
+  sharing?: Sharing;
+}
+
+export interface Sharing {
+  on: boolean;
+  devices: number;
+}
+
+/** A device session as `devices.list` gives it: never its token or the token's hash. */
+export interface DeviceSummary {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastSeenAt: number;
+  /** Whether a socket of it is open now. */
+  connected: boolean;
+}
+
+/** The most characters of a device's name. */
+export const DEVICE_NAME_MAX_CHARS = 60;
+
+/**
+ * What breaks a line or hides itself: control and format characters (the joiner inside an emoji
+ * aside) and line and paragraph separators. A name a bot or a source gives that goes into a line
+ * holds none.
+ */
+export const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;
+
+/** A character that shows: not a space, a mark on another, or a control or format character. */
+const VISIBLE = /[^\s\p{M}\p{C}\p{Z}]/u;
+
+/**
+ * A device's name: at most `DEVICE_NAME_MAX_CHARS` characters on one line (as a bot's name), with
+ * at least one that shows.
+ */
+export function isDeviceName(value: unknown): value is string {
+  if (typeof value !== "string" || [...value].length > DEVICE_NAME_MAX_CHARS) return false;
+  return !NOT_ONE_LINE.test(value) && VISIBLE.test(value);
 }
 
 /** A reply while it streams: its whole text so far. It is not stored; the whole message follows. */
@@ -313,12 +352,15 @@ export interface LivePiece {
 export const ENGINE_PROTOCOL = 1;
 const MAX_NAME_CHARS = 256;
 
-export type Scope = "read" | "operate" | "manage";
+/** `owner`: only the owner's secret gives it; a device session never has it. */
+export type Scope = "read" | "operate" | "manage" | "owner";
 
 export type StreamName = { stream: "shell" } | { stream: "task"; taskId: string };
 
 export type ClientFrame =
   | { t: "hello"; protocol: number; credential: string }
+  /** A one-time code the owner made, exchanged for a device session; `name` is the device's own. */
+  | { t: "hello"; protocol: number; pair: { code: string; name: string } }
   | { t: "command"; id: string; kind: string; payload: Payload }
   /** Answered by `answer`; it never changes anything. */
   | { t: "read"; id: string; kind: string; payload: Payload }
@@ -334,7 +376,8 @@ export type ClientFrame =
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" };
 
-export type RefusedReason = "protocol" | "credential" | "malformed";
+/** `revoked`: sent to a device's open socket when its session is revoked, then it closes. */
+export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
 
 export type ServerFrame =
   | {
@@ -344,6 +387,8 @@ export type ServerFrame =
       startId: string;
       version: string;
       scopes: Scope[];
+      /** Only in the answer to a `pair` hello: the session's token, which the engine keeps only hashed. */
+      device?: { id: string; token: string };
     }
   | { t: "refused"; reason: RefusedReason }
   | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
@@ -382,10 +427,24 @@ export function decodeClientFrame(text: string): ClientFrame {
   if (!isObject(parsed)) return bad("A frame is an object.");
   const frame = parsed;
   switch (frame.t) {
-    case "hello":
-      exactKeys(frame, ["t", "protocol", "credential"]);
+    case "hello": {
+      if (!("pair" in frame)) {
+        exactKeys(frame, ["t", "protocol", "credential"]);
+        if (typeof frame.protocol !== "number") return bad("Bad protocol.");
+        return { t: "hello", protocol: frame.protocol, credential: string(frame.credential) };
+      }
+      exactKeys(frame, ["t", "protocol", "pair"]);
       if (typeof frame.protocol !== "number") return bad("Bad protocol.");
-      return { t: "hello", protocol: frame.protocol, credential: string(frame.credential) };
+      const { pair } = frame;
+      if (!isObject(pair)) return bad("Bad pair.");
+      exactKeys(pair, ["code", "name"]);
+      if (!isDeviceName(pair.name)) return bad("Bad device name.");
+      return {
+        t: "hello",
+        protocol: frame.protocol,
+        pair: { code: name(pair.code), name: pair.name },
+      };
+    }
     case "command":
     case "read":
     case "call":

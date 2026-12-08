@@ -60,7 +60,9 @@ vi.mock("../src/wire/scopes.ts", async (importOriginal) => {
     ...original,
     credentialScopes(credential: string, ownerSecret: string) {
       const given = original.credentialScopes(credential, ownerSecret);
-      return scopes.withoutManage ? given?.filter((scope) => scope !== "manage") : given;
+      return scopes.withoutManage
+        ? given?.filter((scope) => scope !== "manage" && scope !== "owner")
+        : given;
     },
   };
 });

@@ -57,6 +57,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.list": "read",
   "checkin.get": "read",
   "checkin.runs": "read",
+  "devices.list": "manage",
 };
 
 /**
@@ -67,16 +68,23 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file.write": "manage",
   "task.name.again": "operate",
   "agents.look": "read",
-  // They install programs and start a program's own sign-in on the engine's computer.
+  // It installs a program on the engine's computer; a paired app may.
   "agent.install": "manage",
-  "agent.sign-in": "manage",
-  "agent.sign-in.stop": "manage",
+  // They start and stop a program's own sign-in, which opens a browser on the engine's computer:
+  // only the owner's own app, never a paired device.
+  "agent.sign-in": "owner",
+  "agent.sign-in.stop": "owner",
+  "device.code.create": "manage",
+  "device.revoke": "manage",
+  "device.rename": "manage",
+  // It turns every device out, and only the owner's own app can let one in again.
+  "sharing.off": "owner",
 };
 
 /** What following a stream needs. */
 export const FOLLOW_SCOPE: Scope = "read";
 
-const OWNER_SCOPES: readonly Scope[] = ["read", "operate", "manage"];
+const OWNER_SCOPES: readonly Scope[] = ["read", "operate", "manage", "owner"];
 
 export function commandScope(kind: string): Scope | undefined {
   return Object.hasOwn(COMMAND_SCOPES, kind) ? COMMAND_SCOPES[kind] : undefined;
@@ -92,7 +100,7 @@ export function callScope(kind: string): Scope | undefined {
 
 const digest = (text: string): Buffer => createHash("sha256").update(text).digest();
 
-/** The scopes a credential gives, or undefined when it gives none. Only the owner's secret, for now. */
+/** The scopes the owner's secret gives, or undefined for any other credential. */
 export function credentialScopes(
   credential: string,
   ownerSecret: string,
