@@ -1769,8 +1769,6 @@ export function Conversation({
               transcript={transcript}
               connected={online}
               limits={connection.sendLimits}
-              // The engine doesn't take files yet; the files work removes this.
-              takesFiles={!connection.engine}
               notices={[
                 ...stopNotices.map((notice) => ({
                   ...notice,
