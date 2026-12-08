@@ -383,11 +383,14 @@ export function BotSettingsWithUsage(props: BotSettingsProps & { task: Task | nu
         ) : null
       }
       extraGroups={
-        <UsageRow
-          bot={props.bot}
-          visible={props.visible}
-          onOpen={() => setPage({ botId: props.bot.id, form: false, seq: 0 })}
-        />
+        // The engine counts no usage and keeps no budgets.
+        props.connection.engine ? null : (
+          <UsageRow
+            bot={props.bot}
+            visible={props.visible}
+            onOpen={() => setPage({ botId: props.bot.id, form: false, seq: 0 })}
+          />
+        )
       }
     />
   );

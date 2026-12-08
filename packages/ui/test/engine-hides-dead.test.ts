@@ -169,6 +169,14 @@ describe("the main window and a task on the engine", () => {
     expect(paired).toContain("<strong>studio-mini</strong><span>Running</span>");
   });
 
+  it("offers no way to add a file to a message", () => {
+    const html = draw(true);
+    expect(html).toContain('data-testid="composer-input"');
+    expect(html).not.toContain("Attach files");
+    expect(html).not.toContain('type="file"');
+    expect(draw(false)).toContain('aria-label="Attach files"');
+  });
+
   it("draws no full-control offer", () => {
     expect(draw(true)).not.toContain("full control");
   });
@@ -323,7 +331,7 @@ describe("Settings' parts on the engine", () => {
       "Accounts",
       "General",
       "Usage",
-      "Gateway",
+      "Computer",
       "Updates",
     ]);
     expect(engine[0]![2]).toBe(SETTINGS_SECTIONS[0]![2]);

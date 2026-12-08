@@ -622,23 +622,27 @@ export function ModelPair({
       onSelect: () => {},
     });
   const looking = found?.status === "looking";
-  rows.push({
-    label: "Refresh",
-    note: looking ? "Looking…" : "Look for new models",
-    ...(looking ? { disabled: true } : {}),
-    ...(shownResult
-      ? {
-          line: shownResult.line,
-          ...(shownResult.more.length > 0
-            ? { more: { label: shownResult.label, lines: shownResult.more } }
-            : {}),
-        }
-      : {}),
-    onSelect: () => list.lookAgain(),
-  });
+  // On the engine a model list is its agent's one default: nothing to refresh or read more of.
+  const engine = state.connection.engine === true;
+  if (!engine)
+    rows.push({
+      label: "Refresh",
+      note: looking ? "Looking…" : "Look for new models",
+      ...(looking ? { disabled: true } : {}),
+      ...(shownResult
+        ? {
+            line: shownResult.line,
+            ...(shownResult.more.length > 0
+              ? { more: { label: shownResult.label, lines: shownResult.more } }
+              : {}),
+          }
+        : {}),
+      onSelect: () => list.lookAgain(),
+    });
   let section: SelectSection | undefined;
-  if (held === null) rows.push({ label: "View more", expands: true, onSelect: () => list.ask() });
-  else if (held.status === "loading")
+  if (held === null) {
+    if (!engine) rows.push({ label: "View more", expands: true, onSelect: () => list.ask() });
+  } else if (held.status === "loading")
     rows.push({ label: "View more", note: "Loading…", disabled: true, onSelect: () => {} });
   else if (held.status === "ready")
     section = {

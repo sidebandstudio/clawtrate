@@ -31,7 +31,7 @@ import { useBridge } from "../bridge.tsx";
 import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { withoutSaidErrors } from "../live.ts";
-import { SETTINGS_SECTIONS, type SettingsSection } from "../Settings.tsx";
+import { SETTINGS_SECTIONS, sectionNameOn, type SettingsSection } from "../Settings.tsx";
 import { findIn, indexLinks } from "./match.ts";
 import {
   announcement,
@@ -181,7 +181,11 @@ const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
 export function settingEntries(engine: boolean): Array<[SettingsSection, string, string | null]> {
   if (!engine) return SETTINGS_SECTIONS;
   return SETTINGS_SECTIONS.filter(([section]) => !ENGINE_HIDDEN.has(section)).map(
-    ([section, name, line]) => [section, name, ENGINE_NAME_ONLY.has(section) ? null : line],
+    ([section, name, line]) => [
+      section,
+      sectionNameOn(true, section, name),
+      ENGINE_NAME_ONLY.has(section) ? null : line,
+    ],
   );
 }
 

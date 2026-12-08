@@ -31,6 +31,8 @@ export function accountName(
   account: GatewayAccount,
   accounts: Pick<AccountsState, "labels" | "accounts">,
 ): string {
+  // An account the engine names in its own words goes by them everywhere.
+  if (account.title !== undefined) return account.title;
   const provider = providerName(account.provider);
   const { label, id } = accountParts(account, accounts);
   return `${provider}${label ? ` · ${label}` : ""}${id ? ` ${id}` : ""}`;
@@ -509,4 +511,25 @@ export function firstNewBotAccount(
 ): string | null {
   const named = defaultAccount(accounts);
   return named && shared.some((account) => account.id === named) ? named : null;
+}
+
+/**
+ * New bot on the engine, where it can't make a bot yet: the link to the engine dropped, this
+ * device may not make bots, or the agents are still being looked for. `computer` is where the
+ * bots run as the engine named it ("this Mac", or the computer's name for a paired app).
+ */
+export function engineWaitLine(
+  why: "reconnecting" | "no-manage" | "looking",
+  computer: string | undefined,
+  platform: string | null,
+): string {
+  const where = computer ?? "this computer";
+  if (why === "looking") return "Looking for Claude Code and Codex…";
+  if (why === "reconnecting")
+    return where.startsWith("this ")
+      ? "Reconnecting. This carries on by itself."
+      : `Reconnecting to ${where}. This carries on by itself.`;
+  const device =
+    platform === "macOS" ? "This Mac" : platform === "Windows" ? "This PC" : "This device";
+  return `${device} can't make bots on ${where}. To change that, add it again there with a new setup code.`;
 }

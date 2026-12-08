@@ -82,6 +82,7 @@ export function useAccountsSection({
   const [now] = useState(() => Date.now());
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
+  const engine = connection.engine === true;
   useFindAccounts(connection, shown);
 
   // Settings reads the accounts when it opens, and so the locks of the bots on them.
@@ -130,7 +131,7 @@ export function useAccountsSection({
   );
   const adminFoot = granted ? (
     <GrantedBar />
-  ) : admin ? null : (
+  ) : admin || engine ? null : (
     <AdminBar
       connection={connection}
       info={info}
@@ -292,7 +293,7 @@ export function useAccountsSection({
                 {accounts.labels ? (
                   <>
                     <span>{account.label ?? "None"}</span>
-                    {admin && (
+                    {admin && !engine && (
                       <button
                         type="button"
                         className="button"
@@ -323,37 +324,43 @@ export function useAccountsSection({
               <StateDot tone={tone ?? "ok"} word={word} />
             </dd>
           </div>
-          <div>
-            <dt>Used by</dt>
-            <dd>
-              {account.keptBy
-                ? `Only ${keeper} can use it`
-                : users.length > 0
-                  ? users
-                      .map((each) =>
-                        each.lock
-                          ? `${each.bot.name} (${lockText(each.lock, true)})`
-                          : each.bot.name,
-                      )
-                      .join(", ")
-                  : "No bots"}
-            </dd>
-          </div>
-          <div>
-            <dt>On the gateway</dt>
-            <dd className="mono b-wrap-value">{account.id}</dd>
-          </div>
+          {!engine && (
+            <div>
+              <dt>Used by</dt>
+              <dd>
+                {account.keptBy
+                  ? `Only ${keeper} can use it`
+                  : users.length > 0
+                    ? users
+                        .map((each) =>
+                          each.lock
+                            ? `${each.bot.name} (${lockText(each.lock, true)})`
+                            : each.bot.name,
+                        )
+                        .join(", ")
+                    : "No bots"}
+              </dd>
+            </div>
+          )}
+          {!engine && (
+            <div>
+              <dt>On the gateway</dt>
+              <dd className="mono b-wrap-value">{account.id}</dd>
+            </div>
+          )}
         </dl>
         {labelError && (
           <p className="b-field-error" id="b-relabel-error" role="alert">
             {labelError}
           </p>
         )}
-        <p className="b-hint">
-          {howMade(account)}. The gateway keeps the sign-in; Clawtrate can't read it.
-          {keeper ? ` Kept in ${keeper}'s own store. Other bots can't use it.` : ""}
-        </p>
-        {admin && (
+        {!engine && (
+          <p className="b-hint">
+            {howMade(account)}. The gateway keeps the sign-in; Clawtrate can't read it.
+            {keeper ? ` Kept in ${keeper}'s own store. Other bots can't use it.` : ""}
+          </p>
+        )}
+        {admin && !engine && (
           <div className="b-actions" style={{ marginTop: 18 }}>
             {account.kind === "subscription" && method ? (
               <button
@@ -451,48 +458,59 @@ export function useAccountsSection({
   // The saved accounts couldn't be read: one line with Try again, and what still works below it.
   const failed = accounts.status === "error" && accounts.accounts.length === 0;
   // The page's one filled button, named by its row's title.
-  const connectRow = admin && (accounts.accounts.length > 0 || found.length > 0 || failed) && (
+  const connectRow = engine ? (
     <div className="settings-card-row">
       <span className="settings-card-text">
-        <span className="settings-card-title" id="connect-account-title">
-          Connect an account
-        </span>
-        <small>Use a plan or a key you already have.</small>
+        <small>Adding another subscription isn&apos;t available yet.</small>
       </span>
-      <button
-        type="button"
-        className="button"
-        data-variant="primary"
-        data-open="connect"
-        aria-labelledby="connect-account-title"
-        onClick={() => go({ page: "connect", startWith: null })}
-      >
-        Connect
-      </button>
     </div>
+  ) : (
+    admin &&
+    (accounts.accounts.length > 0 || found.length > 0 || failed) && (
+      <div className="settings-card-row">
+        <span className="settings-card-text">
+          <span className="settings-card-title" id="connect-account-title">
+            Connect an account
+          </span>
+          <small>Use a plan or a key you already have.</small>
+        </span>
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          data-open="connect"
+          aria-labelledby="connect-account-title"
+          onClick={() => go({ page: "connect", startWith: null })}
+        >
+          Connect
+        </button>
+      </div>
+    )
   );
   // A bot on the person's Claude plan, through Claude Code on the gateway's Mac (#1657): its own
   // page one level down, shown also when there are no accounts.
   const moreRows = (
     <dl className="facts settings-card settings-more-rows">
       {connectRow}
-      <div>
-        <button
-          type="button"
-          className="b-open"
-          data-testid="existing-sign-in"
-          data-open="existing"
-          aria-label={`${CLAUDE_PLAN_WORDS.title}. ${CLAUDE_PLAN_WORDS.elsewhere.line} Open.`}
-          onClick={() => go({ page: "existing" })}
-        >
-          <span className="settings-card-text">
-            <span>{CLAUDE_PLAN_WORDS.title}</span>
-            {/* Drawn before any check, so it says only what is true wherever the gateway runs. */}
-            <small>{CLAUDE_PLAN_WORDS.elsewhere.line}</small>
-          </span>
-          <ChevronIcon />
-        </button>
-      </div>
+      {!engine && (
+        <div>
+          <button
+            type="button"
+            className="b-open"
+            data-testid="existing-sign-in"
+            data-open="existing"
+            aria-label={`${CLAUDE_PLAN_WORDS.title}. ${CLAUDE_PLAN_WORDS.elsewhere.line} Open.`}
+            onClick={() => go({ page: "existing" })}
+          >
+            <span className="settings-card-text">
+              <span>{CLAUDE_PLAN_WORDS.title}</span>
+              {/* Drawn before any check, so it says only what is true wherever the gateway runs. */}
+              <small>{CLAUDE_PLAN_WORDS.elsewhere.line}</small>
+            </span>
+            <ChevronIcon />
+          </button>
+        </div>
+      )}
     </dl>
   );
   // The first level as cards under their labels: each group of accounts, the ones found, then
@@ -506,7 +524,7 @@ export function useAccountsSection({
         </div>
       ) : (
         <>
-          {failed && (
+          {failed && !engine && (
             <Note tone="warn" testId="accounts-failed">
               <p>Couldn't load the gateway's accounts.</p>
               <div className="b-actions">
@@ -542,9 +560,9 @@ export function useAccountsSection({
                 <h4 className="b-group">
                   {group.title}
                   {/* Who keeps the sign-ins, behind the first group's "i". */}
-                  {at === 0 && <InfoTip id="accounts-note" about="Accounts" />}
+                  {at === 0 && !engine && <InfoTip id="accounts-note" about="Accounts" />}
                 </h4>
-                {at === 0 && (
+                {at === 0 && !engine && (
                   <InfoCard id="accounts-note">
                     Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate
                     never sees a password or keeps a sign-in.
@@ -566,7 +584,7 @@ export function useAccountsSection({
                 </ul>
               </div>
             ))
-          ) : found.length > 0 || failed ? null : (
+          ) : found.length > 0 || failed || engine ? null : (
             <div className="work-empty">
               <span className="empty-mark">
                 <LockIcon />
