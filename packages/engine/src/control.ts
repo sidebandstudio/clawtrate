@@ -36,7 +36,11 @@ export function checkControlPath(path: string, platform: NodeJS.Platform): void 
 }
 
 export type ControlRequest =
-  { request: "code"; host?: string } | { request: "status" } | { request: "sharing-off" };
+  | { request: "code"; host?: string }
+  | { request: "status" }
+  | { request: "sharing-off" }
+  | { request: "tunnel-on" }
+  | { request: "tunnel-off" };
 
 export type ControlAnswer =
   ({ ok: true } & Record<string, unknown>) | { ok: false; reason: string };
@@ -75,7 +79,17 @@ export async function answerControl(
   if (kind === "status" && keys.length === 0) {
     const sharing = owner.sharing();
     const { port, engineId } = engine;
-    return { ok: true, port, engineId, sharing: sharing.on, devices: sharing.devices };
+    // What the shell shows of the tunnel, without whether a look or a change is under way.
+    const shown = owner.tunnel();
+    const tunnel =
+      shown === undefined ? null : (({ looking: _, working: __, ...rest }) => rest)(shown);
+    return { ok: true, port, engineId, sharing: sharing.on, devices: sharing.devices, tunnel };
+  }
+  if ((kind === "tunnel-on" || kind === "tunnel-off") && keys.length === 0) {
+    const call = kind === "tunnel-on" ? "tunnel.on" : "tunnel.off";
+    const answered = await owner.call(call, {}, signal);
+    if ("refused" in answered) return { ok: false, reason: answered.refused };
+    return { ok: true, ...(answered.value as Record<string, unknown>) };
   }
   if (kind === "sharing-off" && keys.length === 0) {
     const answered = await owner.call("sharing.off", {}, signal);

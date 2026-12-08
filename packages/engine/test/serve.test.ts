@@ -150,7 +150,7 @@ function setUpStand(personHome: string) {
   return { launches, setUp };
 }
 
-async function serveIn(personHome: string, argv: string[]) {
+async function serveIn(personHome: string, argv: string[], tunnel?: TunnelStarter) {
   const out = output();
   const stop = new AbortController();
   const { setUp, launches } = setUpStand(personHome);
@@ -164,6 +164,7 @@ async function serveIn(personHome: string, argv: string[]) {
     stdout: out.stream,
     stop: stop.signal,
     makeSecret: () => RUN_SECRET,
+    ...(tunnel === undefined ? {} : { tunnel }),
   });
   onTestFinished(async () => {
     stop.abort();
@@ -348,6 +349,7 @@ describe("the control socket", () => {
       engineId,
       sharing: false,
       devices: 0,
+      tunnel: null,
     });
     const made = await askControl(home, { request: "code", host: HOST }, process.platform);
     expect(made).toMatchObject({
@@ -725,6 +727,50 @@ describe("the control socket", () => {
     const engine = await startEngine({ home, ownerSecret: SECRET, agents: agents(), env: {} });
     onTestFinished(() => engine.close());
     expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+  });
+});
+
+describe("the tunnel through the control socket", () => {
+  it("turns the engine's own tunnel on and off, and status shows it", async () => {
+    const { personHome, home } = homes();
+    const stand = tunnelStand();
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+    );
+    const { port } = serving.engine;
+    const ask = (request: string) =>
+      askControl(home, { request } as never, process.platform) as Promise<Record<string, unknown>>;
+    expect(await ask("tunnel-on")).toEqual({ ok: true, result: "on", host: HOST });
+    expect(stand.calls).toContainEqual([
+      "serve",
+      "--bg",
+      "--https=443",
+      `http://127.0.0.1:${port}`,
+    ]);
+    expect((await ask("status")).tunnel).toEqual({
+      available: true,
+      on: true,
+      host: HOST,
+      ours: true,
+      command: `tailscale serve --bg --https=443 http://127.0.0.1:${port}`,
+    });
+    expect(await ask("tunnel-off")).toEqual({ ok: true, result: "off", removed: true });
+    expect((await ask("status")).tunnel).toMatchObject({ available: true, on: false });
+  });
+
+  it("is refused by an engine given no tunnel, whose status has none", async () => {
+    const { personHome, home } = homes();
+    await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const ask = (request: string) =>
+      askControl(home, { request } as never, process.platform) as Promise<Record<string, unknown>>;
+    expect(await ask("tunnel-on")).toEqual({
+      ok: false,
+      reason: "This engine does not set up a tunnel.",
+    });
+    expect(await ask("tunnel-off")).toMatchObject({ ok: false });
+    expect((await ask("status")).tunnel).toBeNull();
   });
 });
 

@@ -22,6 +22,7 @@ import {
   type TunnelStatus,
 } from "./serve.ts";
 import type { Computer } from "./situation.ts";
+import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { PortTakenError, startEngine, type Engine } from "./start.ts";
 
 /** The owner's secret is refused past this many bytes. */
@@ -159,9 +160,12 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     const stop = new AbortController();
     process.once("SIGTERM", () => stop.abort());
     process.once("SIGINT", () => stop.abort());
+    const real = realEngineOptions(process.env);
     const { closed } = await runServe({
       argv,
-      ...realEngineOptions(process.env),
+      ...real,
+      // The person's own tunnel program, looked at and changed only when they ask.
+      tunnel: tailscaleStarter(real.env),
       personHome,
       platform,
       setUp: { start: spawnSetUpProgram, home: personHome },

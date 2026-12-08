@@ -14,6 +14,7 @@ import { HomeInUseError } from "./home.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
+import type { TunnelStarter } from "./tunnel/tunnel.ts";
 
 /** The port `serve` listens on when none was given and none was kept. */
 export const DEFAULT_SERVE_PORT = 4790;
@@ -118,6 +119,8 @@ export interface RunServeOptions {
   platform: NodeJS.Platform;
   /** What installs an agent's program and starts its sign-in. */
   setUp: AgentSetUp;
+  /** What lets the engine look at the tunnel program and add or remove its own entry. */
+  tunnel?: TunnelStarter;
   importFrom?: ImportFrom;
   computer?: Computer;
   stdout: Writable;
@@ -166,6 +169,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
       env,
       setUp,
       control: { platform: options.platform },
+      ...(options.tunnel === undefined ? {} : { tunnel: options.tunnel }),
       ...(importFrom === undefined ? {} : { importFrom }),
       ...(computer && { computer }),
     });
