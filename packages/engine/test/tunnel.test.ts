@@ -8,8 +8,11 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import type { Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -27,6 +30,7 @@ import {
   type TunnelRun,
   type TunnelStarter,
 } from "../src/index.ts";
+import { PORT_TAKEN_EXIT } from "../src/bin.ts";
 import { createTunnel, readTunnelRecord } from "../src/tunnel/tunnel.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
@@ -132,6 +136,7 @@ const other = (port: number, to = "http://127.0.0.1:8080") => ({
   web: { [`${NAME}:${port}`]: { Handlers: { "/": { Proxy: to } } } },
 });
 
+const BIN = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
 const ENGINE_PORT = 47_123;
 const TARGET = `http://127.0.0.1:${ENGINE_PORT}`;
 
@@ -900,5 +905,31 @@ describe("what the shell shows while it looks or works", () => {
 
   it("lets a device look, and refuses it on and off", () => {
     expect(CALL_SCOPES["tunnel.look"]).toBe("read");
+  });
+});
+
+describe("the engine's own command", () => {
+  it("prints one line and exits with its own code when the kept port is taken", async () => {
+    const first = await engineWith();
+    const made = await ask(first.me, "device.code.create");
+    await pairThrough(first.engine.port, (made.value as { code: string }).code);
+    const port = first.engine.port;
+    await first.engine.close();
+    const holder = createServer();
+    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+    onTestFinished(() => void holder.close());
+    const child = spawn(process.execPath, [BIN, "--home", first.home, "--secret-fd", "3"], {
+      stdio: ["pipe", "pipe", "pipe", "pipe"],
+      env: { PATH: process.env.PATH ?? "" },
+    });
+    onTestFinished(() => void child.kill());
+    (child.stdio[3] as Writable).end(`${SECRET}\n`);
+    let stderr = "";
+    child.stderr!.on("data", (chunk) => (stderr += String(chunk)));
+    const code = await new Promise<number | null>((resolve) => child.once("exit", resolve));
+    expect(code).toBe(PORT_TAKEN_EXIT);
+    expect(stderr).toBe(
+      `Port ${port} is in use by another program; the engine keeps its port for its devices.\n`,
+    );
   });
 });
