@@ -124,15 +124,25 @@ export type HostRuntime = {
 export type EngineRuntimeOptions = {
   kind: HostInfo["kind"];
   displayName: string;
-  /** Runs the engine in this process instead of connecting to a gateway. */
-  engine: {
-    /** The engine's folder. Required: there is no default. */
-    home: string;
-    /** The adapter for each agent kind a bot can run on. */
-    agents: ReadonlyMap<string, AgentAdapter>;
-    /** The whole environment the agents' programs get: nothing else of this process reaches them. */
-    env: Readonly<Record<string, string>>;
-  };
+  /**
+   * Runs the engine in this process instead of connecting to a gateway, or connects to one the
+   * host started in a process of its own and that already listens.
+   */
+  engine:
+    | {
+        /** The engine's folder. Required: there is no default. */
+        home: string;
+        /** The adapter for each agent kind a bot can run on. */
+        agents: ReadonlyMap<string, AgentAdapter>;
+        /** The whole environment the agents' programs get: nothing else of this process reaches them. */
+        env: Readonly<Record<string, string>>;
+      }
+    | {
+        /** The loopback port it listens on. */
+        port: number;
+        /** The owner's secret the host gave it. */
+        ownerSecret: string;
+      };
 };
 
 /** A runtime on the engine: its client, and a session of the engine for each viewer. */
@@ -141,7 +151,9 @@ export type EngineHostRuntime = {
   info: HostInfo;
   policy: BridgePolicy;
   session(policy: BridgePolicy): BridgeSession;
-  /** Stops the client and closes the engine. */
+  /** The engine listens again, on `port`, after its process restarted: the client goes there now. */
+  reattach(port: number): void;
+  /** Stops the client, and closes the engine when it runs in this process. */
   stop(): Promise<void>;
 };
 
