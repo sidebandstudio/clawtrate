@@ -11107,7 +11107,7 @@ describe("the iOS app", () => {
         tap("Paste"),
         waitFor({ id: "review-setup-code", enabled: true }),
         tap({ id: "review-setup-code" }),
-        waitFor({ id: "setup-code-address", text: lit(SETUP_CODE_WORDS.address(host)) }),
+        waitFor({ id: "setup-code-review" }),
       ];
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
@@ -11130,6 +11130,11 @@ describe("the iOS app", () => {
               tap({ id: "paste-setup-code" }),
               ...paste,
               see(lit(SETUP_CODE_WORDS.connectTo(host))),
+              // At the largest text size the lines are under the fold.
+              scrollTo(
+                { id: "setup-code-address", text: lit(SETUP_CODE_WORDS.address(host)) },
+                "DOWN",
+              ),
               notSee({ id: "setup-code-expiry" }),
             ]),
           );
@@ -11164,15 +11169,17 @@ describe("the iOS app", () => {
           // Removed on the computer: the phone says so and dials no more.
           expect(await revokeDevices(engine.url, engine.credential)).toBe(1);
           await steps(`engine-join-ended-${tag}`, [
-            waitFor({ id: "engine-ended", text: lit(ENGINE_CODE_WORDS.ended(computer)) }, 60_000),
-            see({ id: "engine-ended-why", text: lit(ENGINE_CODE_WORDS.endedWhy) }),
+            waitFor({ id: "engine-session-ended" }, 60_000),
+            scrollTo({ id: "engine-ended", text: lit(ENGINE_CODE_WORDS.ended(computer)) }, "DOWN"),
+            scrollTo({ id: "engine-ended-why", text: lit(ENGINE_CODE_WORDS.endedWhy) }, "DOWN"),
+            scrollTo({ id: "engine-ended-scan", text: lit(SETUP_CODE_WORDS.scan) }, "DOWN"),
             scrollTo({ id: "forget-computer" }, "DOWN"),
-            see({ id: "engine-ended-scan", text: lit(SETUP_CODE_WORDS.scan) }),
           ]);
           await shoot(`engine-join-ended-${tag}`, "dark");
           // The code it joined with works only once.
           await withSetupCode(`engine-join-used-${tag}`, link, () =>
             steps(`engine-join-used-${tag}`, [
+              scrollTo({ id: "engine-ended-scan" }, "UP"),
               tap({ id: "engine-ended-scan" }),
               // A Simulator with a camera asks for it first; either way the code is pasted.
               {
@@ -11191,9 +11198,10 @@ describe("the iOS app", () => {
               ...paste,
               scrollTo({ id: "connect-setup-code" }, "DOWN"),
               tap({ id: "connect-setup-code" }),
-              waitFor(
+              waitFor({ id: "setup-code-paste" }, 60_000),
+              scrollTo(
                 { id: "setup-code-problem", text: lit(ENGINE_CODE_WORDS["code-refused"]) },
-                60_000,
+                "DOWN",
               ),
             ]),
           );
