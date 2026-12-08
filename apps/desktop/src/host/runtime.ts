@@ -7,6 +7,7 @@ import {
   defaultApprovalInstructions,
   type ApprovalInstructions,
   type BridgePolicy,
+  type BridgeSession,
   type ClientOptions,
   type HostInfo,
   type ThisMacHost,
@@ -15,6 +16,8 @@ import {
 /** Where the computer node's own key is kept: a credential key, so secure storage seals it. */
 export const THIS_MAC_NODE_KEY = `deviceToken:${encodeURIComponent("this-mac")}:node:key`;
 import { createNodeHost, storedKeySigner, type SecretBox } from "@clawtrate/core/node";
+import type { AgentAdapter } from "@clawtrate/agents";
+import type { HostClient } from "@clawtrate/engine-client";
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -118,6 +121,30 @@ export type HostRuntime = {
   takesSetupCodes?: boolean;
 };
 
+export type EngineRuntimeOptions = {
+  kind: HostInfo["kind"];
+  displayName: string;
+  /** Runs the engine in this process instead of connecting to a gateway. */
+  engine: {
+    /** The engine's folder. Required: there is no default. */
+    home: string;
+    /** The adapter for each agent kind a bot can run on. */
+    agents: ReadonlyMap<string, AgentAdapter>;
+    /** The whole environment the agents' programs get: nothing else of this process reaches them. */
+    env: Readonly<Record<string, string>>;
+  };
+};
+
+/** A runtime on the engine: its client, and a session of the engine for each viewer. */
+export type EngineHostRuntime = {
+  client: HostClient;
+  info: HostInfo;
+  policy: BridgePolicy;
+  session(policy: BridgePolicy): BridgeSession;
+  /** Stops the client and closes the engine. */
+  stop(): Promise<void>;
+};
+
 export class SavedGatewayRefusedError extends Error {
   constructor(url: string) {
     super(
@@ -139,7 +166,7 @@ export function asksAccountFinder(packaged: boolean, env: NodeJS.ProcessEnv): bo
   return packaged || env.CLAWTRATE_DEV_FINDER === "1";
 }
 
-export async function startHostRuntime(options: {
+type GatewayRuntimeOptions = {
   kind: HostInfo["kind"];
   displayName: string;
   dataDir: string;
@@ -191,7 +218,15 @@ export async function startHostRuntime(options: {
   resume?: boolean;
   /** This Mac for the bot (`this-mac.ts`): the desktop app on a Mac gives its helper and its pill. */
   thisMac?: Omit<ThisMacHost, "signer" | "version">;
-}): Promise<HostRuntime> {
+};
+
+export function startHostRuntime(options: EngineRuntimeOptions): Promise<EngineHostRuntime>;
+export function startHostRuntime(options: GatewayRuntimeOptions): Promise<HostRuntime>;
+export async function startHostRuntime(
+  options: GatewayRuntimeOptions | EngineRuntimeOptions,
+): Promise<HostRuntime | EngineHostRuntime> {
+  // Loaded only here, so a host that never asks for the engine never loads it.
+  if ("engine" in options) return (await import("./engine-runtime.ts")).startEngineRuntime(options);
   if (options.devOnly && !options.devGateway) {
     throw new Error(
       "Development-only mode needs the development gateway. Run `pnpm dev-gateway up`.",

@@ -12,6 +12,8 @@
     "visual/**/*.ts",
     "e2e-packaged/**/*.ts",
     "e2e-updates/**/*.ts",
+    "e2e-engine/**/*.ts",
+    "playwright.engine.config.ts",
     "playwright.updates.config.ts",
     "test/**/*.ts",
     "plugins/*/test/**/*.ts",

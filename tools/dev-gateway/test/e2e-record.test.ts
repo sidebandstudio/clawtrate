@@ -312,13 +312,15 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
   });
 
   it("recovers every instance a spec or the set-up names for its run", () => {
-    const e2e = join(import.meta.dirname, "../../../e2e");
     const named = new Set<string>();
-    for (const file of readdirSync(e2e).filter((name) => name.endsWith(".ts")))
-      for (const [, suffix] of readFileSync(join(e2e, file), "utf8").matchAll(
-        /`e2e-\$\{(?:record\.run|run|RUN)\}(-[a-z]+)?`/g,
-      ))
-        named.add(suffix ?? "");
+    for (const dir of ["e2e", "e2e-engine"].map((name) =>
+      join(import.meta.dirname, "../../..", name),
+    ))
+      for (const file of readdirSync(dir).filter((name) => name.endsWith(".ts")))
+        for (const [, suffix] of readFileSync(join(dir, file), "utf8").matchAll(
+          /`e2e-\$\{(?:record\.run|run|RUN)\}(-[a-z]+)?`/g,
+        ))
+          named.add(suffix ?? "");
     expect([...named].sort()).toEqual([...INSTANCE_SUFFIXES].sort());
     const run = aRun(deadProcess());
     for (const suffix of named)
