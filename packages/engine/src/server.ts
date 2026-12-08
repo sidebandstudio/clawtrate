@@ -189,7 +189,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
   // The record's own reads, then the caller's.
-  const devices = createDevices(record.deviceRows(), clock.now);
+  /** The sockets of the sessions given, or of every device, are told and closed after what is being answered. */
+  const closeDevices = (which: (deviceId: string) => boolean): void =>
+    queueMicrotask(() => {
+      for (const connection of connections) {
+        const { deviceId, refused } = connection;
+        if (deviceId !== undefined && which(deviceId) && !refused) refuse(connection, "revoked");
+      }
+    });
+  const devices = createDevices({
+    rows: record.deviceRows(),
+    clock,
+    ended: (ids) => closeDevices((id) => ids.includes(id)),
+    sharingChanged: () => queueShell(),
+  });
   const deviceConnected = (id: string): boolean =>
     [...connections].some((connection) => connection.deviceId === id && !connection.refused);
   const readTable: Readonly<Record<string, DirectRequest>> = {
@@ -199,17 +212,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   const startId = randomUUID();
   const connections = new Set<Connection>();
-  /** The sessions' sockets are told and closed, after the answer to the call that ended them. */
-  const deviceCallTable = deviceCalls(devices, (ids) =>
-    queueMicrotask(() => {
-      for (const connection of connections) {
-        const { deviceId, refused } = connection;
-        if (deviceId !== undefined && ids.includes(deviceId) && !refused) {
-          refuse(connection, "revoked");
-        }
-      }
-    }),
-  );
+  const deviceCallTable = deviceCalls(devices, () => closeDevices(() => true));
   let closing: Promise<void> | undefined;
   let lastError: unknown;
 
@@ -399,7 +402,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     const { scopes, deviceId } = connection;
     if (scopes === undefined) return hello(connection, frame);
-    if (deviceId !== undefined) devices.touch(deviceId);
+    // A session that has ended, or is past its time, is served nothing more.
+    if (deviceId !== undefined && !devices.use(deviceId)) return refuse(connection, "revoked");
     switch (frame.t) {
       case "hello":
         return refuse(connection, "malformed");
@@ -571,7 +575,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
-  const unsubscribeDevices = devices.subscribe(queueShell);
   const unsubscribe = record.subscribe((event) => {
     queueShell();
     markUnread(event);
@@ -590,7 +593,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
-    unsubscribeDevices();
+    devices.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();
     const open = [...connections].map(({ socket }) => socket);

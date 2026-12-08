@@ -205,7 +205,7 @@ describe("device sessions", () => {
     expect(clock.now() - written).toBeGreaterThan(DEVICE_SESSION_TTL_MS);
     const { peer: last } = await hello(port, token);
     last.socket.close();
-    clock.advance(DEVICE_SESSION_TTL_MS);
+    clock.advance(DEVICE_SESSION_TTL_MS + 1);
     expect((await hello(port, token)).frame).toEqual(REFUSED);
   });
 
@@ -346,5 +346,88 @@ describe("migration 13", () => {
     expect(after.prepare("SELECT * FROM devices").all()).toEqual([]);
     const version = after.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
     expect(Number(version?.value)).toBe(SCHEMA_VERSION);
+  });
+});
+
+/** The kinds of the frames a peer gets before the answer to a ping it sends now. */
+async function untilPong(peer: Peer): Promise<unknown[]> {
+  peer.send({ t: "ping" });
+  const kinds: unknown[] = [];
+  for (let frame = await peer.next(); frame.t !== "pong"; frame = await peer.next()) {
+    kinds.push(frame.t === "shell" ? frame.sharing : frame.t);
+  }
+  return kinds;
+}
+
+describe("a session's end", () => {
+  it("comes at its time: an idle open socket is closed with revoked, and nothing more reaches it", async () => {
+    const { port, me, clock, record } = await setUp();
+    const { token } = await paired(port, (await makeCode(me)).code);
+    const { peer: phone } = await hello(port, token);
+    phone.send({ t: "follow", stream: "shell" });
+    expect(await phone.next()).toMatchObject({ t: "shell" });
+    clock.advance(DEVICE_SESSION_TTL_MS + 1);
+    expect(await phone.next()).toEqual({ t: "refused", reason: "revoked" });
+    expect(await phone.closed).toBe(1008);
+    const seen = phone.texts.length;
+    createTask(record, "after-end");
+    expect(await ask(me, "read", "devices.list")).toEqual({ value: [] });
+    expect(phone.texts).toHaveLength(seen);
+  });
+
+  it("is moved by a frame before it: a ping at 30 days less a second keeps the session", async () => {
+    const { port, me, clock } = await setUp();
+    const { token } = await paired(port, (await makeCode(me)).code);
+    const { peer: phone } = await hello(port, token);
+    clock.advance(DEVICE_SESSION_TTL_MS - 1000);
+    expect(await untilPong(phone)).toEqual([]);
+    clock.advance(1001);
+    expect(await untilPong(phone)).toEqual([]);
+    expect(await makeCode(phone)).toMatchObject({ host: `127.0.0.1:${port}` });
+  });
+
+  it("is served nothing once past its time, even before anything ends it", async () => {
+    const { port, me, clock } = await setUp();
+    const { token } = await paired(port, (await makeCode(me)).code);
+    const { peer: phone } = await hello(port, token);
+    // Moved past its time without the timers running: the frame itself ends it.
+    clock.jump(DEVICE_SESSION_TTL_MS + 1);
+    phone.send({ t: "call", id: "late", kind: "device.code.create", payload: {} });
+    expect(await phone.next()).toEqual({ t: "refused", reason: "revoked" });
+    expect(await phone.closed).toBe(1008);
+  });
+
+  it("sharing off closes a socket whose session has already gone by", async () => {
+    const { port, me, clock } = await setUp();
+    const { token } = await paired(port, (await makeCode(me)).code);
+    const { peer: phone } = await hello(port, token);
+    clock.advance(DEVICE_SESSION_TTL_MS + 1);
+    await ask(me, "read", "devices.list");
+    await ask(me, "call", "sharing.off");
+    expect(phone.texts.map((text) => JSON.parse(text) as Frame)).toContainEqual({
+      t: "refused",
+      reason: "revoked",
+    });
+    expect(await phone.closed).toBe(1008);
+  });
+
+  it("tells the shell, and the shell is sent again only when sharing changed", async () => {
+    const { port, me, clock } = await setUp();
+    const watcher = await owner(port);
+    watcher.send({ t: "follow", stream: "shell" });
+    expect(await watcher.next()).toMatchObject({ sharing: { on: false, devices: 0 } });
+    const first = await makeCode(me);
+    expect(await untilPong(watcher)).toEqual([{ on: true, devices: 0 }]);
+    await makeCode(me);
+    expect(await untilPong(watcher)).toEqual([]);
+    clock.advance(PAIR_CODE_TTL_MS);
+    expect(await untilPong(watcher)).toEqual([]);
+    const fresh = await makeCode(me);
+    expect(first.code).not.toBe(fresh.code);
+    const { token } = await paired(port, fresh.code);
+    expect(await untilPong(watcher)).toEqual([{ on: true, devices: 1 }]);
+    await hello(port, token);
+    clock.advance(DEVICE_SESSION_TTL_MS + 1);
+    expect(await untilPong(watcher)).toEqual([{ on: true, devices: 0 }]);
   });
 });

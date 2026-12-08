@@ -60,6 +60,21 @@ interface Session {
   lastUse: number;
 }
 
+/** The time and the timers devices use: the server's own. */
+export interface DevicesClock {
+  now(): number;
+  after(ms: number, fn: () => void): () => void;
+}
+
+export interface DevicesOptions {
+  rows: DeviceRows;
+  clock: DevicesClock;
+  /** The sessions given have ended, whatever ended them: their sockets are told and closed. */
+  ended(ids: readonly string[]): void;
+  /** What `sharing()` says has changed. */
+  sharingChanged(): void;
+}
+
 export interface Devices {
   /** A new code, good once, for `PAIR_CODE_TTL_MS`. Sharing is on from now. */
   makeCode(host: string | null): { code: string; expiresAt: number };
@@ -67,23 +82,31 @@ export interface Devices {
   findCode(given: string): Code | undefined;
   /** Uses `code` up and opens a session for the device that gave it. */
   redeem(code: Code, name: string): { id: string; token: string; scopes: Scope[] };
-  /** The session `token` belongs to, while sharing is on and it has not expired. */
+  /** The session `token` belongs to, while sharing is on and it has not expired; a use of it. */
   authenticate(token: string): { id: string; scopes: Scope[] } | undefined;
-  /** The session was used now. */
-  touch(id: string): void;
+  /**
+   * A frame from the session's socket: whether it may be served. One past its time is ended
+   * here, before its last use moves.
+   */
+  use(id: string): boolean;
   revoke(id: string): boolean;
   rename(id: string, name: string): boolean;
   list(connected: (id: string) => boolean): DeviceSummary[];
-  /** Revokes every session and drops every code; returns the sessions revoked. */
-  off(): string[];
+  /** Ends every session and drops every code. */
+  off(): void;
   /** The hosts answered for device sessions: those of live sessions and live codes. */
   hosts(): Set<string>;
   sharing(): Sharing;
-  /** Called after what the shell's `sharing` or `hosts()` say may have changed. */
-  subscribe(listener: () => void): () => void;
+  /** Stops the expiry timer. */
+  close(): void;
 }
 
-export function createDevices(rows: DeviceRows, now: () => number): Devices {
+/** `setTimeout` takes no longer wait; a later expiry is waited for in turns. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+export function createDevices(options: DevicesOptions): Devices {
+  const { rows, clock, ended, sharingChanged } = options;
+  const now = (): number => clock.now();
   const sessions = new Map<string, Session>(
     rows.all().map((row) => [
       row.id,
@@ -99,9 +122,15 @@ export function createDevices(rows: DeviceRows, now: () => number): Devices {
   // No count of failed pairings is kept: a 100-bit code cannot be guessed, and dropping codes
   // after failures would let any program on the network keep the owner from pairing at all.
   let codes: Code[] = [];
-  const listeners = new Set<() => void>();
-  const changed = (): void => {
-    for (const listener of [...listeners]) listener();
+
+  const state = (): Sharing => ({ on: sharing, devices: sessions.size });
+  let told = JSON.stringify(state());
+  /** The shell is told only when what it carries changed. */
+  const tell = (): void => {
+    const current = JSON.stringify(state());
+    if (current === told) return;
+    told = current;
+    sharingChanged();
   };
 
   const liveCodes = (): Code[] => {
@@ -109,16 +138,53 @@ export function createDevices(rows: DeviceRows, now: () => number): Devices {
     codes = codes.filter((code) => code.expiresAt > at);
     return codes;
   };
-  const expired = (session: Session): boolean =>
-    now() - Math.max(session.lastSeenAt, session.lastUse) >= DEVICE_SESSION_TTL_MS;
-  /** Forgets expired sessions, so their hosts go with them. */
+  /** The last moment the session is good. */
+  const endsAt = (session: Session): number =>
+    Math.max(session.lastSeenAt, session.lastUse) + DEVICE_SESSION_TTL_MS;
+  const expired = (session: Session): boolean => now() > endsAt(session);
+
+  /** The one way a session ends: its row goes, its sockets are closed, the shell is told. */
+  const end = (ids: readonly string[]): void => {
+    const gone = ids.filter((id) => sessions.delete(id));
+    for (const id of gone) rows.remove(id);
+    if (gone.length > 0) ended(gone);
+    tell();
+  };
+  /** Ends the sessions past their time and returns the rest. */
   const live = (): Session[] => {
-    for (const session of sessions.values()) {
-      if (!expired(session)) continue;
-      sessions.delete(session.id);
-      rows.remove(session.id);
-    }
+    end([...sessions.values()].filter(expired).map((session) => session.id));
     return [...sessions.values()];
+  };
+
+  // One timer, for the earliest end; it ends what is due and waits for the next.
+  let timer: { at: number; cancel: () => void } | undefined;
+  const schedule = (): void => {
+    const next = Math.min(...[...sessions.values()].map(endsAt));
+    if (!Number.isFinite(next)) {
+      timer?.cancel();
+      timer = undefined;
+      return;
+    }
+    if (timer !== undefined && timer.at <= next) return;
+    timer?.cancel();
+    const wait = Math.min(Math.max(next - now() + 1, 0), MAX_TIMER_MS);
+    timer = {
+      at: next,
+      cancel: clock.after(wait, () => {
+        timer = undefined;
+        live();
+        schedule();
+      }),
+    };
+  };
+  schedule();
+
+  /** A use of a live session: its last use moves, and is written once in a while. */
+  const touch = (session: Session): void => {
+    session.lastUse = now();
+    if (session.lastUse - session.lastSeenAt < LAST_SEEN_WRITE_MS) return;
+    session.lastSeenAt = session.lastUse;
+    rows.seen(session.id, session.lastSeenAt);
   };
 
   return {
@@ -128,7 +194,7 @@ export function createDevices(rows: DeviceRows, now: () => number): Devices {
       const expiresAt = now() + PAIR_CODE_TTL_MS;
       codes = [...liveCodes(), { hash: digest(code), expiresAt, host }].slice(-MAX_LIVE_CODES);
       if (!sharing) rows.setSharing((sharing = true));
-      changed();
+      tell();
       return { code, expiresAt };
     },
     findCode(given) {
@@ -154,7 +220,8 @@ export function createDevices(rows: DeviceRows, now: () => number): Devices {
       };
       rows.insert({ ...session, tokenHash: session.hash.toString("hex") });
       sessions.set(session.id, session);
-      changed();
+      schedule();
+      tell();
       return { id: session.id, token, scopes: [...session.scopes] };
     },
     authenticate(token) {
@@ -164,26 +231,27 @@ export function createDevices(rows: DeviceRows, now: () => number): Devices {
       let found: Session | undefined;
       for (const session of live()) if (timingSafeEqual(session.hash, hash)) found = session;
       if (found === undefined) return undefined;
-      this.touch(found.id);
+      touch(found);
       return { id: found.id, scopes: [...found.scopes] };
     },
-    touch(id) {
+    use(id) {
       const session = sessions.get(id);
-      if (session === undefined) return;
-      session.lastUse = now();
-      if (session.lastUse - session.lastSeenAt < LAST_SEEN_WRITE_MS) return;
-      session.lastSeenAt = session.lastUse;
-      rows.seen(id, session.lastSeenAt);
+      if (session === undefined) return false;
+      if (expired(session)) {
+        end([id]);
+        return false;
+      }
+      touch(session);
+      return true;
     },
     revoke(id) {
-      if (!sessions.delete(id)) return false;
-      rows.remove(id);
-      changed();
+      if (!sessions.has(id)) return false;
+      end([id]);
       return true;
     },
     rename(id, name) {
-      const session = sessions.get(id);
-      if (session === undefined || expired(session)) return false;
+      const session = live().find((each) => each.id === id);
+      if (session === undefined) return false;
       session.name = name;
       rows.rename(id, name);
       return true;
@@ -197,21 +265,19 @@ export function createDevices(rows: DeviceRows, now: () => number): Devices {
         connected: connected(session.id),
       })),
     off() {
-      const revoked = [...sessions.keys()];
-      sessions.clear();
+      const all = [...sessions.keys()];
       codes = [];
       rows.setSharing((sharing = false));
-      changed();
-      return revoked;
+      end(all);
     },
     hosts() {
       const hosts = [...live(), ...liveCodes()].map((each) => each.host);
       return new Set(hosts.filter((host) => host !== null));
     },
-    sharing: () => ({ on: sharing, devices: live().length }),
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
+    sharing: state,
+    close() {
+      timer?.cancel();
+      timer = undefined;
     },
   };
 }
@@ -227,13 +293,10 @@ export type DeviceCall = (payload: Payload, caller: Caller) => Answered;
 
 const NO_SUCH_DEVICE = "No such device.";
 
-/**
- * The calls on devices. `end` closes the sockets of the sessions given; `connected` says whether
- * one has a socket open.
- */
+/** The calls on devices. `closeAll` closes every socket of a device, whether or not its session is held. */
 export function deviceCalls(
   devices: Devices,
-  end: (ids: readonly string[]) => void,
+  closeAll: () => void,
 ): Readonly<Record<string, DeviceCall>> {
   const deviceId = (payload: Payload): string | undefined =>
     typeof payload.deviceId === "string" ? payload.deviceId : undefined;
@@ -258,7 +321,6 @@ export function deviceCalls(
     "device.revoke"(payload) {
       const id = deviceId(payload);
       if (id === undefined || !devices.revoke(id)) return { refused: NO_SUCH_DEVICE };
-      end([id]);
       return { value: null };
     },
     "device.rename"(payload) {
@@ -268,7 +330,8 @@ export function deviceCalls(
       return { value: null };
     },
     "sharing.off"() {
-      end(devices.off());
+      devices.off();
+      closeAll();
       return { value: null };
     },
   };

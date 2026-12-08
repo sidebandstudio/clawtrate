@@ -86,8 +86,8 @@ export function rawRequest(port: number, request: string): Promise<string> {
   });
 }
 
-/** A clock that moves only when the test says. */
-export function manualClock(): ServerClock & { advance(ms: number): void } {
+/** A clock that moves only when the test says; `jump` moves it without running its timers. */
+export function manualClock(): ServerClock & { advance(ms: number): void; jump(ms: number): void } {
   let time = 0;
   const timers = new Set<{ at: number; fn: () => void }>();
   return {
@@ -96,6 +96,9 @@ export function manualClock(): ServerClock & { advance(ms: number): void } {
       const timer = { at: time + ms, fn };
       timers.add(timer);
       return () => timers.delete(timer);
+    },
+    jump(ms) {
+      time += ms;
     },
     advance(ms) {
       time += ms;
