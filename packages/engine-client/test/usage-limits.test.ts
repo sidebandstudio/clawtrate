@@ -1,0 +1,161 @@
+// The subscriptions' limits through the session and in the state, against a real engine in this
+// process.
+import type { LimitWindow } from "@clawtrate/agents";
+import { GATEWAY_CHANGED_MESSAGE } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { NOT_CONNECTED, RETRY_FIRST_MS } from "../src/index.ts";
+import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+const shellRead = (me: Peer) => until(me.client, (state) => state.discovery.status === "ready");
+const read = (me: Peer) => me.apply({ type: "readUsageLimits", stamp: stamp(me.client) });
+
+/** The limits after a turn in which the agent reported `windows` and `plan`. */
+async function reported(windows: LimitWindow[], plan?: string) {
+  const limits = { windows, ...(plan === undefined ? {} : { plan }) };
+  const { address } = await engine([
+    [
+      { type: "limits", limits },
+      { type: "say", pieces: ["Done."] },
+    ],
+  ]);
+  const me = await peer(address);
+  const botId = await bot(me);
+  const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+  // The limits are committed before the turn ends, so their shell comes first.
+  await until(me.client, (state) =>
+    state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+  );
+  return { me, botId, key, limits: await read(me) };
+}
+
+describe("usage limits on the engine", () => {
+  it("lists the two default subscriptions with no windows before any agent reports", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await connected(me.client);
+    // Asked before the first shell comes: the answer waits for it.
+    expect(me.client.subscriptions()).toBeNull();
+    const limits = await read(me);
+    expect(limits).toEqual({
+      status: "ok",
+      updatedAt: null,
+      refreshing: false,
+      providers: ["codex", "claude"].map((agent) => ({
+        provider: agent,
+        displayName: agent === "codex" ? "Codex" : "Claude Code",
+        windows: [],
+        error: null,
+        subscription: agent,
+        plan: null,
+        seenAt: null,
+        out: null,
+      })),
+    });
+    expect(limits).toMatchObject(me.client.state.usage!.limits);
+  });
+
+  it("gives the windows, plan and times an agent reported, in the answer and the state", async () => {
+    const { me, botId, key, limits } = await reported(
+      [
+        {
+          id: "primary",
+          usedPercent: 12.5,
+          resetsAt: "2026-12-07T20:00:00.000Z",
+          windowMinutes: 300,
+        },
+        { id: "secondary", usedPercent: 40, windowMinutes: 10080 },
+        // No percentage: nothing to show.
+        { id: "tertiary", windowMinutes: 60 },
+      ],
+      "plus",
+    );
+    const seenAt = limits.updatedAt;
+    expect(seenAt).toEqual(expect.any(Number));
+    expect(limits.providers[0]).toEqual({
+      provider: "codex",
+      displayName: "Codex",
+      windows: [
+        {
+          label: "5-hour",
+          usedPercent: 12.5,
+          resetAt: Date.parse("2026-12-07T20:00:00.000Z"),
+          windowMinutes: 300,
+        },
+        { label: "Weekly", usedPercent: 40, resetAt: null, windowMinutes: 10080 },
+      ],
+      error: null,
+      subscription: "codex",
+      plan: "plus",
+      seenAt,
+      out: null,
+    });
+    expect(limits.providers[1]).toMatchObject({ provider: "claude", windows: [], seenAt: null });
+
+    // The state holds the same entries, with only the fields its type names.
+    const usage = me.client.state.usage!;
+    expect(limits).toMatchObject(usage.limits);
+    expect(Object.keys(usage.limits.providers[0]!).sort()).toEqual([
+      "displayName",
+      "error",
+      "provider",
+      "windows",
+    ]);
+    // A shell whose subscriptions read the same keeps the state's usage.
+    await me.apply({ type: "pinTask", key, pinned: true, stamp: stamp(me.client) });
+    expect(me.client.state.tasksByBot[botId]?.find((task) => task.key === key)?.pinned).toBe(true);
+    expect(me.client.state.usage).toBe(usage);
+  });
+
+  it("names windows given by id alone, as Claude Code gives them", async () => {
+    const { limits } = await reported([
+      { id: "five_hour", usedPercent: 10 },
+      { id: "seven_day", usedPercent: 20 },
+      { id: "seven_day_opus", usedPercent: 30 },
+    ]);
+    expect(limits.providers[0]?.windows.map((window) => window.label)).toEqual([
+      "5-hour",
+      "Weekly",
+      "Limit",
+    ]);
+  });
+
+  it("fails at once while the connection is not up", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await shellRead(me);
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    await expect(read(me)).rejects.toThrow(NOT_CONNECTED);
+  });
+
+  it("fails when the connection ends before the first shell", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await connected(me.client);
+    const reading = read(me);
+    me.client.suspend();
+    await expect(reading).rejects.toThrow(NOT_CONNECTED);
+  });
+
+  it("refuses a stamp from another connection, and the old engine's once another answers", async () => {
+    const old = await engine([]);
+    const me = await peer(old.address);
+    await shellRead(me);
+    const stale = { ...stamp(me.client), target: stamp(me.client).target - 1 };
+    await expect(me.apply({ type: "readUsageLimits", stamp: stale })).rejects.toThrow(
+      GATEWAY_CHANGED_MESSAGE,
+    );
+
+    // Stamped on the old engine, asked once another engine answers at the same address.
+    const onOld = stamp(me.client);
+    await old.close();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    const fresh = await engine([], { port: old.port });
+    me.clock.advance(RETRY_FIRST_MS);
+    await until(me.client, (state) => state.connection.gatewayId === fresh.engineId);
+    await expect(me.apply({ type: "readUsageLimits", stamp: onOld })).rejects.toThrow(
+      GATEWAY_CHANGED_MESSAGE,
+    );
+    await expect(read(me)).resolves.toMatchObject({ status: "ok" });
+  });
+});

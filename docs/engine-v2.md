@@ -109,6 +109,7 @@ It prints one line once it listens, then stops when its standard input ends:
 - `--home <folder>`: the engine's folder, made when missing. It holds `record.sqlite` and `bots/`. The engine sets the folders to `0700` and the record to `0600`. One engine at a time runs in a home: a second one is refused with `Another engine is running in <home>.`
 - `--secret-fd <n>`: a descriptor the parent passes, usually a pipe, 3 or more (0 to 2 are the engine's own). The engine reads the owner's secret up to its first line break, then closes it. A terminal is refused. The secret is at most 1024 bytes, at least 32 characters, and has at least 16 different characters.
 - It stops when its standard input ends, or on `SIGTERM` or `SIGINT`. It closes every agent session it started. On a bad argument or secret it prints the reason on standard error and exits with 1.
+- While a paired device or a tunnel entry points at it, the engine keeps its port and asks for the same one at its next start. When another program holds that port, it prints one line on standard error and exits with 3 (`PORT_TAKEN_EXIT` in `bin.ts`). It never moves to another port. A program that starts the engine can tell this exit from any other failure. Once no device and no tunnel entry points at it, the engine forgets the port.
 
 The `3< <(…)` form is bash. A parent program passes the pipe as a fourth entry of the child's standard streams instead.
 

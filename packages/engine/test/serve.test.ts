@@ -14,7 +14,7 @@ import { connect as connectSocket, createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { ProgramLaunch } from "@clawtrate/agents";
 import type { AgentSetUp } from "../src/agents/setup.ts";
@@ -41,12 +41,66 @@ import {
   tunnelHost,
 } from "../src/serve.ts";
 import { startEngine } from "../src/start.ts";
+import type { TunnelRun, TunnelStarter } from "../src/tunnel/tunnel.ts";
 import { connect, manualClock, SECRET } from "./socket.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 
 /** The run's owner's secret, looked for afterwards in the home and the output. */
 const RUN_SECRET = "serve-run-secret-7c41-2b9e-4d80-a6f3-1e5d";
 const HOST = "box.tailnet.example";
+
+/**
+ * A stand-in for the tunnel's program: it runs nothing and answers the four forms the engine uses.
+ * `hold` makes `serve status` wait until it settles; `calls` is every command given.
+ */
+function tunnelStand(options: { hold?: Promise<void>; found?: boolean } = {}) {
+  const tcp: Record<string, unknown> = {};
+  const web: Record<string, unknown> = {};
+  const calls: string[][] = [];
+  const printed = (stdout: string, code = 0): TunnelRun => ({ found: true, code, stdout });
+  const starter: TunnelStarter = {
+    platform: "darwin",
+    async run(args) {
+      calls.push([...args]);
+      if (options.found === false) return { found: false };
+      const key = args.join(" ");
+      if (key === "version") return printed("1.80.3\n");
+      if (key === "status --json") {
+        const self = { DNSName: `${HOST}.`, CapMap: { https: null } };
+        return printed(JSON.stringify({ BackendState: "Running", Self: self }));
+      }
+      if (key === "serve status --json") {
+        await options.hold;
+        return printed(JSON.stringify({ TCP: tcp, Web: web }));
+      }
+      const port = args.find((arg) => arg.startsWith("--https="))?.slice(8) ?? "";
+      if (args[1] === "--bg") {
+        tcp[port] = { HTTPS: true };
+        web[`${HOST}:${port}`] = { Handlers: { "/": { Proxy: args.at(-1) } } };
+        return printed("");
+      }
+      if (args.at(-1) === "off") {
+        delete tcp[port];
+        delete web[`${HOST}:${port}`];
+        return printed("");
+      }
+      return printed("", 1);
+    },
+  };
+  /** An entry made by hand that serves `target` at `port`. */
+  const byHand = (port: number, target: string) => {
+    tcp[String(port)] = { HTTPS: true };
+    web[`${HOST}:${port}`] = { Handlers: { "/": { Proxy: target } } };
+  };
+  return { starter, calls, byHand };
+}
+
+/** A gate a test opens by hand. */
+function gate() {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { opened, open };
+}
 
 /** The scripted agent as `codex`, with a look that is never reached here. */
 function agents(): Map<string, AgentAdapter> {
@@ -560,6 +614,75 @@ describe("the control socket", () => {
     expect(controlFailure(failure("ECONNRESET"), true)).toMatchObject({ code: "ECONNRESET" });
     expect(controlFailure(failure("ENOENT"), false)).toMatchObject({ name: "NoEngineError" });
     expect(controlFailure(failure("EACCES"), false)).toMatchObject({ code: "EACCES" });
+  });
+
+  it("waits for a code the tunnel's look holds up, keeping every rule while it waits", async () => {
+    const { home } = homes();
+    const clock = manualClock();
+    const look = gate();
+    const stand = tunnelStand({ hold: look.opened });
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: agents(),
+      env: {},
+      clock,
+      tunnel: stand.starter,
+      control: { platform: process.platform },
+    });
+    onTestFinished(() => engine.close());
+    stand.byHand(443, `http://127.0.0.1:${engine.port}`);
+    const path = join(home, CONTROL_SOCKET);
+
+    // Asked with no host, the code waits on the look for the tunnel's host; past the request's
+    // deadline it is still answered.
+    const waiting = askControl(home, { request: "code" }, process.platform);
+    await vi.waitFor(() =>
+      expect(stand.calls.map((call) => call.join(" "))).toContain("serve status --json"),
+    );
+    clock.advance(CONTROL_DEADLINE_MS);
+
+    // The other places, taken by clients that close while their answers are made: each place
+    // comes back, and nothing is written to them.
+    const closing = Array.from({ length: MAX_CONTROL_CONNECTIONS - 1 }, () => {
+      const socket = connectSocket(path, () => socket.write('{"request":"code"}\n'));
+      let got = "";
+      socket.on("data", (data) => (got += String(data)));
+      return { socket, got: () => got };
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    for (const { socket } of closing) socket.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      ok: true,
+    });
+
+    look.open();
+    expect(await waiting).toMatchObject({ ok: true, host: HOST, code: expect.any(String) });
+    for (const { got } of closing) expect(got()).toBe("");
+  });
+
+  it("closes while a code waits on the tunnel, answering nothing more", async () => {
+    const { home } = homes();
+    const look = gate();
+    const stand = tunnelStand({ hold: look.opened });
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: agents(),
+      env: {},
+      tunnel: stand.starter,
+      control: { platform: process.platform },
+    });
+    const waiting = askControl(home, { request: "code" }, process.platform).then(
+      (answer) => answer,
+      (error: Error) => error.message,
+    );
+    await vi.waitFor(() => expect(stand.calls.length).toBeGreaterThan(2));
+    await engine.close();
+    look.open();
+    expect(await waiting).toBe("The engine's answer could not be read.");
+    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
   });
 
   it("cuts a silent connection by the engine's own clock", async () => {

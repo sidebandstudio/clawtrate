@@ -4,7 +4,7 @@
 import { chmodSync, lstatSync, unlinkSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
-import type { OwnerDevices } from "./server.ts";
+import type { ServerOwner } from "./server.ts";
 
 /** The socket's file in the home. */
 export const CONTROL_SOCKET = "control.sock";
@@ -45,11 +45,15 @@ export type ControlAnswer =
 export interface ControlEngine {
   port: number;
   engineId: string;
-  owner: OwnerDevices;
+  owner: ServerOwner;
 }
 
-/** The answer to one request line, as the owner. */
-export function answerControl(engine: ControlEngine, line: string): ControlAnswer {
+/** The answer to one request line, as the owner; `signal` aborts when the connection has gone. */
+export async function answerControl(
+  engine: ControlEngine,
+  line: string,
+  signal: AbortSignal,
+): Promise<ControlAnswer> {
   let request: unknown;
   try {
     request = JSON.parse(line);
@@ -63,7 +67,7 @@ export function answerControl(engine: ControlEngine, line: string): ControlAnswe
   const keys = Object.keys(rest);
   const owner = engine.owner;
   if (kind === "code" && keys.every((key) => key === "host")) {
-    const answered = owner.call("device.code.create", rest);
+    const answered = await owner.call("device.code.create", rest, signal);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     const { code, expiresAt, host } = answered.value as Record<string, unknown>;
     return { ok: true, code, expiresAt, host };
@@ -74,7 +78,7 @@ export function answerControl(engine: ControlEngine, line: string): ControlAnswe
     return { ok: true, port, engineId, sharing: sharing.on, devices: sharing.devices };
   }
   if (kind === "sharing-off" && keys.length === 0) {
-    const answered = owner.call("sharing.off", {});
+    const answered = await owner.call("sharing.off", {}, signal);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     return { ok: true };
   }
@@ -168,27 +172,36 @@ export async function startControlSocket(
     placed.add(socket);
     const chunks: Buffer[] = [];
     let size = 0;
+    /** Set once the request is in: what comes after it is read and dropped. */
+    let asked = false;
+    const gone = new AbortController();
     // A connection that has not sent its request in time. All it sent has been read.
     const cancelDeadline = clock.after(CONTROL_DEADLINE_MS, () => socket.destroy());
-    socket.once("close", cancelDeadline);
-    // One that has is let go by its drain.
-    const answer = (given: ControlAnswer): void => {
+    socket.once("close", () => {
       cancelDeadline();
-      finishConnection(socket, given, clock, release);
+      gone.abort();
+    });
+    // One that has keeps its place while its answer is made, and is let go by its drain. One that
+    // closed meanwhile is written nothing; its place went back as it closed.
+    const answer = (given: ControlAnswer | Promise<ControlAnswer>): void => {
+      asked = true;
+      cancelDeadline();
+      void Promise.resolve(given)
+        .catch((): ControlAnswer => ({ ok: false, reason: "failed" }))
+        .then((made) => {
+          if (!gone.signal.aborted) finishConnection(socket, made, clock, release);
+        });
     };
     socket.on("data", (chunk: Buffer) => {
+      if (asked) return;
       const end = chunk.indexOf(0x0a);
       const part = end === -1 ? chunk : chunk.subarray(0, end);
       chunks.push(part);
       size += part.length;
       if (size > MAX_CONTROL_REQUEST_BYTES) return answer({ ok: false, reason: "too large" });
       if (end === -1) return;
-      try {
-        answer(answerControl(engine, Buffer.concat(chunks).toString("utf8")));
-      } catch {
-        // The record could not answer (it was closed).
-        answer({ ok: false, reason: "failed" });
-      }
+      // A record that could not answer (it was closed) is answered as failed.
+      answer(answerControl(engine, Buffer.concat(chunks).toString("utf8"), gone.signal));
     });
   };
 

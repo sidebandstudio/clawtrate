@@ -22,10 +22,12 @@ import {
   type TunnelStatus,
 } from "./serve.ts";
 import type { Computer } from "./situation.ts";
-import { startEngine, type Engine } from "./start.ts";
+import { PortTakenError, startEngine, type Engine } from "./start.ts";
 
 /** The owner's secret is refused past this many bytes. */
 export const MAX_SECRET_BYTES = 1024;
+/** The exit code when the port the engine kept is held by another program; any other failure exits with 1. */
+export const PORT_TAKEN_EXIT = 3;
 
 export interface EngineArgs {
   home: string;
@@ -143,7 +145,7 @@ const readTunnel: TunnelStatus = () =>
 
 const fail = (error: unknown): never => {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exit(1);
+  process.exit(error instanceof PortTakenError ? PORT_TAKEN_EXIT : 1);
 };
 
 /** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
