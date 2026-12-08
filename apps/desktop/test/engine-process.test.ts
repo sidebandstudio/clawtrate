@@ -7,7 +7,11 @@ import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engin
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
+import { randomBytes } from "node:crypto";
+import { createEngineClient } from "@clawtrate/engine-client";
+import { startEngine } from "@clawtrate/engine";
+import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   KILL_WAIT_MS,
@@ -19,6 +23,7 @@ import {
   type EngineChild,
 } from "../src/engine/process.ts";
 import type { EngineHostRuntime } from "../src/host/runtime.ts";
+import type { ListeningEngine } from "../src/engine/process.ts";
 import {
   serveEngine,
   type EngineReady,
@@ -96,7 +101,8 @@ function supervised() {
   const children: FakeChild[] = [];
   const forkArgs: unknown[][] = [];
   const channels: ReturnType<typeof fakeChannel>[] = [];
-  const listened: EngineReady[] = [];
+  const listened: ListeningEngine[] = [];
+  let downs = 0;
   const engine = startEngineProcess({
     home: "/data/engine",
     fork: (...args: unknown[]) => {
@@ -111,9 +117,10 @@ function supervised() {
       return channel;
     },
     listening: (ready) => listened.push(ready),
+    down: () => (downs += 1),
     clock,
   });
-  return { engine, children, forkArgs, channels, listened, move, pending };
+  return { engine, children, forkArgs, channels, listened, downs: () => downs, move, pending };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -121,20 +128,20 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe("the engine's process, from the main process", () => {
   it("hands the secret over the process's port alone", async () => {
     const { engine, children, forkArgs, channels } = supervised();
-    expect(engine.secret).toMatch(/^[\w-]{43}$/);
+    const { secret } = children[0]!.posted[0]!.message;
+    expect(secret).toMatch(/^[\w-]{43}$/);
     // Started with no arguments of ours, so the secret is on no command line.
     expect(forkArgs).toEqual([[]]);
-    expect(JSON.stringify(process.env)).not.toContain(engine.secret);
+    expect(JSON.stringify(process.env)).not.toContain(secret);
     // One message, with the port the rest goes over.
     expect(children[0]!.posted).toEqual([
-      { message: { home: "/data/engine", secret: engine.secret }, transfer: [channels[0]!.port2] },
+      { message: { home: "/data/engine", secret }, transfer: [channels[0]!.port2] },
     ]);
+    expect(engine.running()).toBeNull();
     children[0]!.listening(4100);
-    await expect(engine.ready).resolves.toEqual({
-      type: "ready",
-      port: 4100,
-      engineId: "engine-1",
-    });
+    const listening = { port: 4100, engineId: "engine-1", ownerSecret: secret };
+    await expect(engine.ready).resolves.toEqual(listening);
+    expect(engine.running()).toEqual(listening);
     // A stop carries no secret either.
     const stopped = engine.stop();
     expect(channels[0]!.port1.sent).toEqual([{ type: "stop" }]);
@@ -192,23 +199,29 @@ describe("the engine's process, from the main process", () => {
   });
 
   it("starts the engine again after an exit it didn't ask for, waiting longer each time up to a cap", async () => {
-    const { engine, children, listened, move, pending } = supervised();
+    const { engine, children, listened, downs, move, pending } = supervised();
     children[0]!.listening(4100);
-    await engine.ready;
+    const first = await engine.ready;
+    const secrets = new Set([first.ownerSecret]);
     const waits: number[] = [];
     for (let crash = 0; crash < 8; crash += 1) {
       children.at(-1)!.emit("exit", 1);
       await settle();
+      // Down: said at once, and nothing listening until a start says so.
+      expect(downs()).toBe(crash + 1);
+      expect(engine.running()).toBeNull();
       const [wait] = pending();
       waits.push(wait!);
       await move(wait! - 1);
       expect(children).toHaveLength(crash + 1);
       await move(1);
       expect(children).toHaveLength(crash + 2);
-      // The same home and secret, and the port it had.
-      expect(children.at(-1)!.posted.map(({ message }) => message)).toEqual([
-        { home: "/data/engine", secret: engine.secret, port: 4100 },
-      ]);
+      // The same home and the port it had, and a secret of its own.
+      const { message } = children.at(-1)!.posted[0]!;
+      expect(children.at(-1)!.posted).toHaveLength(1);
+      expect(message).toEqual({ home: "/data/engine", secret: expect.any(String), port: 4100 });
+      expect(secrets.has(message.secret)).toBe(false);
+      secrets.add(message.secret);
     }
     expect(waits).toEqual([500, 1000, 2000, 4000, 8000, 16000, 30000, 30000]);
     expect(waits[0]).toBe(RETRY_FIRST_MS);
@@ -313,11 +326,14 @@ describe("the engine's process, from the main process", () => {
 function inProcessEngine(home: string) {
   /** Each start's end of the channel, which closes as a process's does when it ends. */
   const ports: FakePort[] = [];
+  /** What each start was sent, its secret with it. */
+  const starts: EngineStart[] = [];
   const fork = () => {
     const parent = new EventEmitter();
     const child = Object.assign(new EventEmitter(), {
       postMessage(message: EngineStart, transfer: FakePort[]) {
         ports.push(transfer[0]!);
+        starts.push(message);
         parent.emit("message", { data: message, ports: transfer });
       },
       kill: () => true,
@@ -333,7 +349,44 @@ function inProcessEngine(home: string) {
     const { port1, port2 } = fakeChannel();
     return { port1: port1 as EngineChannelPort, port2: port2 as FakePort & MainPort };
   };
-  return { home, fork, channel, ports };
+  return { home, fork, channel, ports, starts };
+}
+
+/** Listens on `port` as soon as it is free: a program of someone else's, waiting for it. */
+async function squat(port: number) {
+  for (;;) {
+    const server = new WebSocketServer({ host: "127.0.0.1", port });
+    const listening = await new Promise<boolean>((resolve) => {
+      server.once("listening", () => resolve(true));
+      server.once("error", () => resolve(false));
+    });
+    if (listening) {
+      onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
+      const reached: string[] = [];
+      server.on("connection", (socket) =>
+        socket.on("message", (data) => reached.push(String(data))),
+      );
+      return { reached, connections: () => server.clients.size + reached.length };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+/** Whether the engine on `port` lets in a client with `credential`. */
+async function letsIn(port: number, credential: string): Promise<boolean> {
+  const client = createEngineClient({ credential, open: (url) => new WebSocket(url) });
+  onTestFinished(() => client.stop());
+  await client.connect({ url: `ws://127.0.0.1:${port}/ws` });
+  await new Promise<void>((resolve) => {
+    const check = () => {
+      if (!["connected", "error"].includes(client.state.connection.status)) return;
+      stop();
+      resolve();
+    };
+    const stop = client.store.subscribe(check);
+    check();
+  });
+  return client.state.connection.status === "connected";
 }
 
 function until(runtime: EngineHostRuntime, done: (state: ClawtrateState) => boolean) {
@@ -414,5 +467,72 @@ describe("the desktop app on its engine", () => {
     expect(engine.ports).toHaveLength(2);
     expect(runtime.client.state.connection.gatewayUrl).toBe(url);
     expect(runtime.client.state.bots.map((bot) => bot.id)).toContain(botId);
+  });
+
+  it("after an unasked exit, dials nothing until the new start listens: not its old port, not its old secret", async () => {
+    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
+    const desktop = startDesktopEngine(engine);
+    onTestFinished(() => desktop.stop());
+    const runtime = await desktop.started;
+    const oldPort = Number(new URL(runtime.client.state.connection.gatewayUrl!).port);
+    const { botId } = await newBot(runtime);
+
+    // The first process ends, and another program takes its port the moment it is free.
+    engine.ports[0]!.emit("close");
+    const squatter = await squat(oldPort);
+    await until(runtime, (state) => state.connection.status === "reconnecting");
+    // While it is down the client waits, and dials nothing by itself.
+    expect(runtime.client.state.connection.retryAt).toBeNull();
+    await until(runtime, (state) => state.connection.status === "connected");
+    // Past when the client's own reconnect would have fired.
+    await new Promise((resolve) => setTimeout(resolve, RETRY_FIRST_MS * 2));
+    expect(squatter.connections()).toBe(0);
+    expect(squatter.reached).toEqual([]);
+
+    // Back on the new start's own port, as the engine it said it is, with what it held.
+    expect(engine.starts).toHaveLength(2);
+    const newPort = Number(new URL(runtime.client.state.connection.gatewayUrl!).port);
+    expect(newPort).not.toBe(oldPort);
+    expect(runtime.client.state.bots.map((bot) => bot.id)).toContain(botId);
+    // Each start had a secret of its own; the first opens nothing on the second.
+    const [first, second] = engine.starts.map(({ secret }) => secret);
+    expect(first).not.toBe(second);
+    expect(await letsIn(newPort, first!)).toBe(false);
+    expect(await letsIn(newPort, second!)).toBe(true);
+  });
+});
+
+describe("the desktop's runtime on an engine it started", () => {
+  async function listeningEngine() {
+    const ownerSecret = randomBytes(32).toString("base64url");
+    const engine = await startEngine({
+      home: join(tempDir("engine-process-"), "home"),
+      ownerSecret,
+      agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+      env: {},
+    });
+    onTestFinished(() => engine.close());
+    return { port: engine.port, ownerSecret, engineId: engine.engineId };
+  }
+
+  it("is let in only by the engine it was told of", async () => {
+    const engine = await listeningEngine();
+    const attach = (engineId: string) =>
+      startHostRuntime({
+        kind: "desktop",
+        displayName: "Clawtrate Desktop",
+        engine: { ...engine, engineId, dropped: () => {} },
+      });
+    await expect(attach("another-engine")).rejects.toThrow("Another engine answered.");
+    const runtime = await attach(engine.engineId);
+    onTestFinished(() => runtime.stop());
+    // Told of another engine where this one listens, the client lets go of it.
+    await expect(runtime.reattach({ ...engine, engineId: "another-engine" })).rejects.toThrow(
+      "Another engine answered.",
+    );
+    expect(runtime.client.state.connection.status).toBe("disconnected");
+    // And told of this one again, it comes back.
+    await runtime.reattach(engine);
+    expect(runtime.client.state.connection.status).toBe("connected");
   });
 });

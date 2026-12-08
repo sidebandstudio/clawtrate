@@ -16,20 +16,29 @@ import { APP_VERSION, type EngineHostRuntime, type EngineRuntimeOptions } from "
 
 /**
  * What a window may not send: the one client holds the owner's secret and is every window's, so
- * only the host chooses where it connects and when it lets go. `retry` stays: it reconnects to
- * the engine's own address.
+ * only the host chooses where it connects and when it lets go. `retry` stays for an engine in this
+ * process: it reconnects to the engine's own address.
  */
 const HOST_ONLY: ReadonlySet<BridgeCommand["type"]> = new Set(["connect", "disconnect", "suspend"]);
 
-/** Resolves once the client is welcomed; rejects when the engine refuses it. */
-function welcomed(client: EngineClient): Promise<void> {
+/**
+ * Resolves once the client is welcomed by the engine `engineId`; rejects when that engine refuses
+ * it, its socket closes first, or another engine answers.
+ */
+function welcomedBy(client: EngineClient, engineId: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const check = () => {
-      const { status, error } = client.state.connection;
-      if (status !== "connected" && status !== "error") return;
+      const { status, error, gatewayId } = client.state.connection;
+      if (status === "connecting") return;
       stop();
-      if (status === "connected") resolve();
-      else reject(new Error(error?.message ?? "The engine refused this host."));
+      if (status === "connected" && gatewayId === engineId) return resolve();
+      reject(
+        new Error(
+          status === "connected"
+            ? "Another engine answered."
+            : (error?.message ?? "The engine didn't let this host in."),
+        ),
+      );
     };
     const stop = client.store.subscribe(check);
     check();
@@ -42,27 +51,57 @@ export async function startEngineRuntime(
   options: EngineRuntimeOptions,
 ): Promise<EngineHostRuntime> {
   const given = options.engine;
+  // An engine the host started in a process of its own: the client follows it only as the host says.
+  const attached = "port" in given ? given : null;
   let engine: Engine | null = null;
-  let port: number;
-  let ownerSecret: string;
-  if ("port" in given) ({ port, ownerSecret } = given);
+  let listening: { port: number; ownerSecret: string; engineId: string };
+  if (attached !== null) listening = attached;
   else {
     // The owner's secret lives only in this process: the engine and its client are both here.
-    ownerSecret = randomBytes(32).toString("base64url");
-    const { home, agents, env } = given;
+    const ownerSecret = randomBytes(32).toString("base64url");
+    const { home, agents, env } = given as Exclude<typeof given, { port: number }>;
     engine = await startEngine({ home, ownerSecret, agents, env });
-    port = engine.port;
+    listening = { port: engine.port, ownerSecret, engineId: engine.engineId };
   }
-  const client = createEngineClient({ credential: ownerSecret, open: (url) => new WebSocket(url) });
-  let url = engineUrl(port);
+  const client = createEngineClient({
+    credential: listening.ownerSecret,
+    open: (url) => new WebSocket(url),
+  });
+  /** Connects to `next` with its secret, and keeps the client there only if that engine answers. */
+  const attach = async (next: typeof listening) => {
+    await client.connect({ url: engineUrl(next.port), token: next.ownerSecret });
+    try {
+      await welcomedBy(client, next.engineId);
+    } catch (error) {
+      client.disconnect();
+      throw error;
+    }
+  };
+  /** Nothing dials until the host says where the engine listens; the screens say it reconnects. */
+  const detach = () => {
+    client.suspend();
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "reconnecting", retryAt: null },
+    }));
+  };
   try {
-    await client.connect({ url });
-    await welcomed(client);
+    await attach(listening);
   } catch (error) {
     client.stop();
     await engine?.close();
     throw error;
   }
+  if (attached !== null)
+    // The client's own reconnect, which would dial the old address with the secret, never fires: a
+    // drop schedules it (`retryAt`), and this lets go first, once the drop has finished.
+    client.store.subscribe(({ connection }) => {
+      if (connection.status !== "reconnecting" || connection.retryAt === null) return;
+      queueMicrotask(() => {
+        detach();
+        attached.dropped();
+      });
+    });
   return {
     client,
     info: {
@@ -77,15 +116,17 @@ export async function startEngineRuntime(
       return {
         ...session,
         apply: (command) =>
-          HOST_ONLY.has(command.type) ? Promise.reject(new NotAvailable()) : session.apply(command),
+          HOST_ONLY.has(command.type)
+            ? Promise.reject(new NotAvailable())
+            : // The host brings the client back to an engine it started itself; a window's retry
+              // dials nothing.
+              attached !== null && command.type === "retry"
+              ? Promise.resolve(undefined as never)
+              : session.apply(command),
       };
     },
-    reattach(next) {
-      // Where it was: at once, not after the client's own wait. Elsewhere: a new address.
-      if (engineUrl(next) === url) return client.retry();
-      url = engineUrl(next);
-      void client.connect({ url });
-    },
+    reattach: attach,
+    detach,
     async stop() {
       client.stop();
       await engine?.close();

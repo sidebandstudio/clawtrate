@@ -140,8 +140,12 @@ export type EngineRuntimeOptions = {
     | {
         /** The loopback port it listens on. */
         port: number;
-        /** The owner's secret the host gave it. */
+        /** The owner's secret the host gave this start of it. */
         ownerSecret: string;
+        /** The id it said it has: a welcome from any other engine is refused. */
+        engineId: string;
+        /** The client's socket to it closed: the client dials nothing more by itself. */
+        dropped(): void;
       };
 };
 
@@ -151,8 +155,14 @@ export type EngineHostRuntime = {
   info: HostInfo;
   policy: BridgePolicy;
   session(policy: BridgePolicy): BridgeSession;
-  /** The engine listens again, on `port`, after its process restarted: the client goes there now. */
-  reattach(port: number): void;
+  /**
+   * The engine listens again, after its process restarted: the client goes there now, with the
+   * secret of its new start, and is let in only by that engine. Rejects, the client let go, when
+   * another engine answers, the engine refuses it or the socket closes first.
+   */
+  reattach(engine: { port: number; ownerSecret: string; engineId: string }): Promise<void>;
+  /** The engine is down: the client lets go and dials nothing until `reattach`. */
+  detach(): void;
   /** Stops the client, and closes the engine when it runs in this process. */
   stop(): Promise<void>;
 };
