@@ -105,9 +105,9 @@ export interface EngineServerOptions {
    * engine, its host lets in device sessions as a code's host does, and a code the owner makes
    * without a host carries it.
    */
-  tunnel?: Pick<Tunnel, "shell" | "subscribe" | "followed" | "host">;
-  /** A device session has been made. */
-  paired?: () => void;
+  tunnel?: Pick<Tunnel, "shell" | "subscribe" | "followed" | "host" | "freshHost">;
+  /** A device session has been made or has ended. */
+  sessionsChanged?: () => void;
 }
 
 type Answered = { value: unknown } | { refused: string };
@@ -199,7 +199,7 @@ export function checkOwnerSecret(secret: unknown): void {
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
-  const { tools, programs, tunnel, paired } = options;
+  const { tools, programs, tunnel, sessionsChanged } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
@@ -215,7 +215,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const devices = createDevices({
     rows: record.deviceRows(),
     clock,
-    ended: (ids) => closeDevices((id) => ids.includes(id)),
+    ended: (ids) => {
+      closeDevices((id) => ids.includes(id));
+      sessionsChanged?.();
+    },
     sharingChanged: () => queueShell(),
   });
   const deviceConnected = (id: string): boolean =>
@@ -230,7 +233,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const deviceCallTable = deviceCalls(
     devices,
     () => closeDevices(() => true),
-    () => tunnel?.host(),
+    tunnel === undefined ? undefined : () => tunnel.freshHost(),
   );
   let closing: Promise<void> | undefined;
   let lastError: unknown;
@@ -386,7 +389,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (code === undefined) return refuse(connection, "credential");
       if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
       const { id, token, scopes } = devices.redeem(code, frame.pair.name);
-      paired?.();
+      sessionsChanged?.();
       return welcome(connection, scopes, id, { id, token });
     }
     // The owner comes in only by the hosts it was given.

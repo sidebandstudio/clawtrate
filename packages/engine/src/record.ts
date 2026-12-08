@@ -138,6 +138,11 @@ export class EngineRecord {
     if (this.rememberedPort() !== port) writeMeta(this.#db, PORT, port);
   }
 
+  /** Nothing points at the engine's port any more: the next start picks one as before. */
+  forgetPort(): void {
+    this.#db.prepare("DELETE FROM meta WHERE key = ?").run(PORT);
+  }
+
   /** Reads the state as a decider sees it, in one read. */
   view<T>(read: (state: StateView) => T): T {
     return transaction(this.#db, () => read(stateView(this.#db)), "DEFERRED");

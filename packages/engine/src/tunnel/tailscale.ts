@@ -32,6 +32,10 @@ export const removeArgs = (httpsPort: number): string[] => [
   "off",
 ];
 
+/** The command a person runs by hand to remove the entry at the root of `httpsPort`. */
+export const removeCommand = (httpsPort: number): string =>
+  ["tailscale", ...removeArgs(httpsPort)].join(" ");
+
 /** The command a person runs by hand to do what turning the tunnel on does. */
 export const addCommand = (httpsPort: number, target: string): string =>
   ["tailscale", ...addArgs(httpsPort, target)].join(" ");

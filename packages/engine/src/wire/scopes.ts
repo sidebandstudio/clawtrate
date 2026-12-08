@@ -82,6 +82,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // They add or remove an entry in the tunnel program on the engine's computer.
   "tunnel.on": "owner",
   "tunnel.off": "owner",
+  "tunnel.look": "read",
 };
 
 /** What following a stream needs. */

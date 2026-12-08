@@ -153,8 +153,11 @@ export { INSTALLER_FETCH_MS, INSTALLER_MAX_BYTES, type InstallerGet } from "./ag
 export { PortTakenError, startEngine, type Engine, type StartEngineOptions } from "./start.ts";
 export {
   tailscaleStarter,
+  TUNNEL_ADD_WAIT_MS,
   TUNNEL_COMMAND_MS,
   TUNNEL_FOLLOW_LOOK_MS,
+  TUNNEL_HOST_FRESH_MS,
+  TUNNEL_LOOK_AGAIN_MS,
   TUNNEL_PORTS,
   TUNNEL_RECORD,
   type TunnelOffAnswer,

@@ -29,6 +29,7 @@ import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { Live } from "./turns/live.ts";
 import {
   createTunnel,
+  tunnelHolds,
   TUNNEL_UNAVAILABLE_CALLERS,
   type Tunnel,
   type TunnelStarter,
@@ -49,8 +50,8 @@ export interface StartEngineOptions {
   ownerSecret: string;
   host?: string;
   /**
-   * Without it, the port the engine kept from an earlier start, once a device session or a tunnel
-   * entry pointed at it; with none kept, one the system picks.
+   * Without it, the port the engine kept from an earlier start while a device session or a tunnel
+   * entry points at it; with none kept, one the system picks.
    */
   port?: number;
   allowedHosts?: readonly string[];
@@ -71,8 +72,9 @@ export interface StartEngineOptions {
   setUp?: AgentSetUp;
   /**
    * Lets the engine look at Tailscale on this computer and add or remove its own entry there
-   * (`tunnel.on`, `tunnel.off`), for an engine started for the person at this computer. Without it,
-   * the shell has no `tunnel` and both calls are refused; nothing a client sends turns it on.
+   * (`tunnel.on`, `tunnel.off`, `tunnel.look`), for an engine started for the person at this
+   * computer. Without it, the shell has no `tunnel` and the calls are refused; nothing a client
+   * sends turns it on.
    */
   tunnel?: TunnelStarter;
 }
@@ -195,15 +197,28 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     const kept = options.port === undefined ? record.rememberedPort() : undefined;
     const port = options.port ?? kept;
-    const keepPort = (): void => {
+    /**
+     * The port is kept while something points at it (a device session, an entry or a leftover of
+     * the tunnel on record) and forgotten once nothing does.
+     */
+    const settlePort = (): void => {
       try {
-        if (server !== undefined) record?.rememberPort(server.port);
+        if (server === undefined || record === undefined) return;
+        const needed = record.deviceRows().all().length > 0 || tunnelHolds(folder);
+        if (needed) record.rememberPort(server.port);
+        else record.forgetPort();
       } catch {
-        // The record was closed first: the next start picks a port as before.
+        // The record was closed first: what it last held stands.
       }
     };
     if (options.tunnel !== undefined) {
-      tunnel = createTunnel({ starter: options.tunnel, home: folder, clock, added: keepPort });
+      tunnel = createTunnel({
+        starter: options.tunnel,
+        home: folder,
+        clock,
+        keepPort: () => record!.rememberPort(server!.port),
+        released: settlePort,
+      });
     }
     server = await startEngineServer({
       record,
@@ -230,14 +245,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       tools,
       programs,
       ...(tunnel === undefined ? {} : { tunnel }),
-      paired: keepPort,
+      sessionsChanged: settlePort,
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
       throw kept !== undefined && taken ? new PortTakenError(kept) : error;
     });
     tunnel?.listening(server.port);
-    // An engine with devices or a tunnel entry from before keeps the port it listens on now.
-    if (record.deviceRows().all().length > 0 || tunnel?.holds()) keepPort();
+    settlePort();
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
     checkMainTasks(record, clock.now());

@@ -321,16 +321,24 @@ export type TunnelReason =
   | "failed";
 
 /**
- * Tailscale on the engine's computer. Before the first look, `available` is false with no reason.
- * `on` while an entry serves this engine, with the host a device dials (the name, with the port
- * unless it is 443). `command`: what a person runs by hand to add the entry, as text to show.
+ * Tailscale on the engine's computer, as last looked at. `looking` until the first look ends (then
+ * `available` is false with no reason) and while a look a client asked for runs; `working` while
+ * `tunnel.on` or `tunnel.off` runs. `on` while an entry serves this engine, with the host a device
+ * dials (the name, with the port unless it is 443) and whether the engine added it (`ours`; one it
+ * did not is removed only by hand). `command`: what a person runs by hand to add the entry, as text
+ * to show. `leftover`: an entry the engine added for another of its ports, which it never removes,
+ * with the command that removes it by hand.
  */
 export interface ShellTunnel {
+  looking: boolean;
+  working: boolean;
   available: boolean;
   reason?: TunnelReason;
   on: boolean;
   host?: string;
+  ours?: boolean;
   command: string;
+  leftover?: { httpsPort: number; command: string };
 }
 
 export interface Sharing {
