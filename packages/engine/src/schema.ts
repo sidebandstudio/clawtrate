@@ -323,6 +323,36 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     `,
   },
   {
+    version: 12,
+    // A turn can fail because its agent's program is not on this computer. The table is made again
+    // with that kind allowed. Its items and requests name their turn: the checks wait for the end
+    // of the migration, by which the turns are back under the same name with the same ids.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER
+      );
+      INSERT INTO turns SELECT * FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+    `,
+  },
+  {
     version: 13,
     // The device sessions: a token's hash, never the token. `host` is the name the device was let
     // in by, answered for device sessions while a device holds it. `claimed` once the device has

@@ -171,6 +171,30 @@ describe("one-time codes", () => {
 });
 
 describe("device sessions", () => {
+  it("may install an agent but never start or stop its sign-in: that is the owner's", async () => {
+    const calls: string[] = [];
+    const answer = (kind: string) => () => {
+      calls.push(kind);
+      return { value: null };
+    };
+    const kinds = ["agent.install", "agent.sign-in", "agent.sign-in.stop"];
+    const callers = Object.fromEntries(kinds.map((kind) => [kind, answer(kind)]));
+    const server = await serve(testRecord(), { clock: manualClock(), callers });
+    const me = await owner(server.port);
+    const { token } = await paired(server.port, (await makeCode(me)).code);
+    const { peer: phone } = await hello(server.port, token);
+
+    expect(await ask(phone, "call", "agent.install", { agent: "codex" })).toEqual({ value: null });
+    for (const kind of ["agent.sign-in", "agent.sign-in.stop"]) {
+      expect(await ask(phone, "call", kind, { agent: "codex" })).toEqual({
+        refused: "not allowed",
+      });
+      expect(await ask(me, "call", kind, { agent: "codex" })).toEqual({ value: null });
+    }
+    // The device reached the install only; the owner reached both sign-in calls.
+    expect(calls).toEqual(["agent.install", "agent.sign-in", "agent.sign-in.stop"]);
+  });
+
   it("say hello with their token, hold read, operate and manage but never owner, and may let another device in by their own host", async () => {
     const { port, me } = await setUp();
     const { token } = await paired(port, (await makeCode(me)).code);

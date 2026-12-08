@@ -67,6 +67,13 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file.write": "manage",
   "task.name.again": "operate",
+  "agents.look": "read",
+  // It installs a program on the engine's computer; a paired app may.
+  "agent.install": "manage",
+  // They start and stop a program's own sign-in, which opens a browser on the engine's computer:
+  // only the owner's own app, never a paired device.
+  "agent.sign-in": "owner",
+  "agent.sign-in.stop": "owner",
   "device.code.create": "manage",
   "device.revoke": "manage",
   "device.rename": "manage",

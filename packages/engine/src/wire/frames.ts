@@ -88,8 +88,9 @@ export interface TaskLine {
 }
 
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
+/** `not-found`: the bot's agent program is not on the engine's computer. */
 export type FailureKind =
-  "usage-limit" | "not-signed-in" | "process-ended" | "engine-restarted" | "other";
+  "usage-limit" | "not-found" | "not-signed-in" | "process-ended" | "engine-restarted" | "other";
 
 export interface Turn {
   id: string;
@@ -234,6 +235,47 @@ export interface ShellSubscription {
   out: { until: number | null } | null;
 }
 
+/**
+ * An agent's program on the engine's computer, for its default subscription. `looking` until its
+ * first look ends, and again while a look runs that a client asked for (a shell follow or
+ * `agents.look`). The looks the engine makes for its own work (while a sign-in is under way, and
+ * at the end of an install or a sign-in) never show `looking`: the row keeps its state, with
+ * `installing` or `signingIn` true, and changes once, when the result differs. A shell frame goes
+ * out only when something shown changes; `lookedAt` moving alone sends none.
+ */
+export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found";
+
+/** How the last sign-in the engine started ended: signed in, or not by its end. */
+export type SignInEnd = "finished" | "not-finished";
+
+/** What the shell carries of an agent's program, and what the engine can do to get it ready. */
+export interface ShellAgent {
+  agent: BotAgent;
+  state: AgentState;
+  /** The plan's short name, with `ready`, when the program reports one. */
+  plan?: string;
+  /** When the last look at it ended; null before the first. */
+  lookedAt: number | null;
+  /** Whether this engine may run `installCommand` and start the sign-in here. */
+  canInstall: boolean;
+  canSignIn: boolean;
+  /** The one line an install runs on this computer, as text to show; null with none for it. */
+  installCommand: string | null;
+  /** The one command a person runs to sign in on this computer, as text to show. */
+  signInCommand: string | null;
+  /** While the installer the engine started runs; not while it fetches or looks first. */
+  installing: boolean;
+  /**
+   * A start of an install is on record, older than the engine's hold, and no program is found:
+   * one that did not finish. The person can run `installCommand` by hand.
+   */
+  installUnfinished: boolean;
+  /** While the sign-in program the engine started runs. */
+  signingIn: boolean;
+  /** How the last sign-in the engine started for it ended; null before one has. */
+  lastSignIn: SignInEnd | null;
+}
+
 /** A task as the list shows it. */
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
@@ -256,6 +298,8 @@ export interface Shell {
   import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */
   subscriptions: ShellSubscription[];
+  /** Each agent program a bot can run on, as last looked at; absent from an engine that cannot look. */
+  agents?: ShellAgent[];
   /** Whether other devices may connect, and how many hold a session; the server adds it. */
   sharing?: Sharing;
 }

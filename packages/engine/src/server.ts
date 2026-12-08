@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import engine from "../package.json" with { type: "json" };
+import type { AgentWork } from "./agents/setup.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { FOLLOW_PAGE } from "./log.ts";
@@ -93,6 +94,11 @@ export interface EngineServerOptions {
   live?: Live;
   /** The tools for agents, answered at `/mcp`; told the address once the server listens. */
   tools?: ToolEndpoint;
+  /**
+   * The agents' programs as last looked at, sent in the shell, which is sent again on a change; told
+   * when a client follows the shell, which is when they are first looked at.
+   */
+  programs?: Pick<AgentWork, "list" | "subscribe" | "followed">;
 }
 
 type Answered = { value: unknown } | { refused: string };
@@ -184,7 +190,7 @@ export function checkOwnerSecret(secret: unknown): void {
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
-  const { tools } = options;
+  const { tools, programs } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
@@ -236,6 +242,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const shellFrame = (): ServerFrame => ({
     t: "shell",
     ...record.shell(clock.now()),
+    ...(programs === undefined ? {} : { agents: programs.list() }),
     sharing: devices.sharing(),
   });
 
@@ -320,7 +327,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
-      return send(connection, shellFrame());
+      send(connection, shellFrame());
+      return programs?.followed();
     }
     const { taskId } = frame;
     if (live !== undefined && !connection.live.has(taskId)) {
@@ -600,8 +608,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   });
 
+  const unsubscribePrograms = programs?.subscribe(queueShell);
+
   const shutDown = async (): Promise<void> => {
     unsubscribe();
+    unsubscribePrograms?.();
     devices.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();

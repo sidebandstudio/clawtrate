@@ -112,7 +112,7 @@ It prints one line once it listens, then stops when its standard input ends:
 
 The `3< <(…)` form is bash. A parent program passes the pipe as a fourth entry of the child's standard streams instead.
 
-An empty home has no bots, so the run above starts no agent program. Once a bot exists and gets a message, the program uses `realAgents()`, which starts the person's own `codex` or `claude`. That needs the program installed and signed in on your computer.
+An empty home has no bots, so the run above starts no agent program. Once a bot exists and gets a message, the program uses `realAgents()`, which starts the person's own `codex` or `claude`. That needs the program installed and signed in on your computer. When an app connects, the engine checks whether each agent program is installed and signed in, by running that program's own version and status commands.
 
 A program that runs the engine in its own process calls `startEngine` (`start.ts`) instead:
 

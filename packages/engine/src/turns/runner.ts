@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type {
-  AgentAdapter,
-  AgentEvent,
-  AgentSession,
-  MessageEvent,
-  PermissionMode,
-  RequestAnswer,
-  SessionEvent,
-  ToolServer,
-  TurnFailure,
+import {
+  ProgramNotFoundError,
+  type AgentAdapter,
+  type AgentEvent,
+  type AgentSession,
+  type MessageEvent,
+  type PermissionMode,
+  type RequestAnswer,
+  type SessionEvent,
+  type ToolServer,
+  type TurnFailure,
 } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
@@ -102,6 +103,7 @@ export interface TurnRunner {
 
 const FAILURE_KINDS: Record<TurnFailure["kind"], FailureKind> = {
   usage_limit: "usage-limit",
+  not_found: "not-found",
   not_signed_in: "not-signed-in",
   process_ended: "process-ended",
   no_answer: "other",
@@ -113,6 +115,12 @@ const zonedTime = (text: string | undefined): number =>
   text !== undefined && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text) ? Date.parse(text) : NaN;
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** A turn that could not run: its agent's program is not on this computer, or the error's words. */
+const failureOf = (error: unknown): TurnFailure =>
+  error instanceof ProgramNotFoundError
+    ? { kind: "not_found", message: error.message }
+    : { kind: "other", message: reason(error) };
 
 /** A task's open agent session, kept for its later turns. */
 interface Held {
@@ -497,9 +505,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         ...(note === undefined ? {} : { context: note.context }),
       });
     } catch (error) {
-      if (!(error instanceof EngineClosingError)) {
-        return finish(turn, "failed", { kind: "other", message: reason(error) });
-      }
+      if (!(error instanceof EngineClosingError)) return finish(turn, "failed", failureOf(error));
       finish(turn, "stopped");
       throw error;
     }
@@ -517,7 +523,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       await run(turn);
     } catch (error) {
       if (error instanceof EngineClosingError) throw error;
-      finish(turn, "failed", { kind: "other", message: reason(error) });
+      finish(turn, "failed", failureOf(error));
     }
     return undefined;
   };

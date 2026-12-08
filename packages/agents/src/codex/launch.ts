@@ -3,7 +3,9 @@
 import { existsSync } from "node:fs";
 import { win32 } from "node:path";
 import type { NameTaskInput, OpenSessionInput } from "../adapter.ts";
+import { isProgram, programOnPath } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
+import type { PlanType } from "./protocol/PlanType.ts";
 
 /** The variable that carries the tool server's token to Codex, so it never sits on a command line. */
 export const TOOL_SERVER_TOKEN_VARIABLE = "CLAWTRATE_TOOL_SERVER_TOKEN";
@@ -33,6 +35,65 @@ export function codexEnv(
   home: string | undefined,
 ): Record<string, string> {
   return home === undefined ? { ...env } : { ...env, [CODEX_HOME_VARIABLE]: home };
+}
+
+/**
+ * The `codex` a session would start, as the system would find it: `codexPath`, or the first on the
+ * session's PATH; undefined when there is none.
+ */
+export async function findCodex(
+  env: Readonly<Record<string, string>>,
+  codexPath?: string,
+  host: LaunchHost = THIS_HOST,
+): Promise<string | undefined> {
+  if (host.platform === "win32") {
+    const resolved = resolveOnWindows(codexPath ?? "codex", env, host);
+    return host.exists(resolved) ? resolved : undefined;
+  }
+  if (codexPath !== undefined) return (await isProgram(codexPath)) ? codexPath : undefined;
+  return programOnPath("codex", env);
+}
+
+/** The plans' short names the protocol names (its `PlanType`), less `unknown`: any other is not passed on. */
+export const CODEX_PLANS: readonly string[] = [
+  "free",
+  "go",
+  "plus",
+  "pro",
+  "prolite",
+  "promax",
+  "team",
+  "self_serve_business_prolite",
+  "self_serve_business_usage_based",
+  "business",
+  "ent26",
+  "enterprise_cbp_automation",
+  "enterprise_cbp_usage_based",
+  "enterprise",
+  "edu",
+  "edu_plus",
+  "edu_pro",
+  "sci",
+  "sci_plus",
+] satisfies Exclude<PlanType, "unknown">[];
+
+/** Codex's own sign-in, with no flags. */
+export const CODEX_SIGN_IN: readonly string[] = ["login"];
+
+/** `codex` found by `findCodex` with these arguments, in `cwd`, on `home` when one is named. */
+export function codexProgramLaunch(
+  codex: string,
+  args: readonly string[],
+  input: {
+    readonly env: Readonly<Record<string, string>>;
+    readonly home?: string;
+    readonly cwd: string;
+  },
+  host: LaunchHost = THIS_HOST,
+): CodexLaunch {
+  const env = codexEnv(input.env, input.home);
+  if (host.platform !== "win32") return { command: codex, args, cwd: input.cwd, env };
+  return { ...windowsCommand(codex, args, env), cwd: input.cwd, env };
 }
 
 /**

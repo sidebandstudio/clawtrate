@@ -4,13 +4,19 @@ import { randomUUID } from "node:crypto";
 import type {
   AgentAdapter,
   AgentCapabilities,
+  AgentLook,
   AgentSession,
+  LookInput,
   NameTaskInput,
   OpenSessionInput,
+  ProgramLaunch,
 } from "../adapter.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
+import { readClaudeStatus } from "./status.ts";
 import {
   CLAUDE_PERMISSION_MODES,
+  CLAUDE_SIGN_IN,
+  claudeEnv,
   claudeNameCall,
   claudeNameOf,
   findClaude,
@@ -30,7 +36,7 @@ export interface ClaudeAdapterOptions {
   readonly log?: (line: string) => void;
   /** Makes each user message's uuid; tests give a recording's. */
   readonly newUuid?: () => string;
-  /** Starts the program a task's name is asked of; tests give a stand-in. */
+  /** Starts the program a task's name is asked of, and a look's checks; tests give a stand-in. */
   readonly startProgram?: StartProgram;
   /** Where an administrator's tool-server file would be; tests give their own. */
   readonly managedToolServersPath?: string;
@@ -62,6 +68,32 @@ export class ClaudeAdapter implements AgentAdapter {
     const log = this.#options.log ?? ((line: string) => console.warn(line));
     const newUuid = this.#options.newUuid ?? randomUUID;
     return new ClaudeSession(input, { executable, run, log, newUuid });
+  }
+
+  /** `claude --version` and `claude auth status --json` of the `claude` a session would start. */
+  async look(input: LookInput): Promise<AgentLook> {
+    const executable = await findClaude(input.env, this.#options.claudePath).catch(() => undefined);
+    if (executable === undefined) return { found: false };
+    const start = this.#options.startProgram ?? spawnProgram;
+    const env = claudeEnv(input.env, input.home);
+    const status = await readClaudeStatus(executable, async (command, args) => {
+      const call = { command, args, cwd: input.cwd, env, stdin: "" };
+      const { code, stdout } = await runProgram(start, call, "Claude Code", input.signal);
+      return { exitCode: code ?? -1, stdout };
+    });
+    return {
+      found: true,
+      signedIn: status.signedIn,
+      ...(status.plan === undefined ? {} : { plan: status.plan }),
+    };
+  }
+
+  /** `claude auth login` of the `claude` a session would start. */
+  async signInLaunch(input: LookInput): Promise<ProgramLaunch | undefined> {
+    const executable = await findClaude(input.env, this.#options.claudePath).catch(() => undefined);
+    if (executable === undefined) return undefined;
+    const env = claudeEnv(input.env, input.home);
+    return { command: executable, args: CLAUDE_SIGN_IN, cwd: input.cwd, env };
   }
 
   /** Asks the `claude` a session would start, found the same way. */

@@ -142,6 +142,11 @@
           "shipsIn": ["desktop", "mobile"]
         },
         {
+          "repoPath": "packages/engine/src/agents/installers.ts",
+          "upstream": "packages/shared/src/vendorCliInstall.ts, packages/provider-core/src/server/instanceEnvironment.ts (the installers' lines and folders, commit c1c461d0)",
+          "shipsIn": ["desktop"]
+        },
+        {
           "repoPath": "packages/agents/test/recordings/simple/codex_transcript.ndjson",
           "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
           "shipsIn": []
