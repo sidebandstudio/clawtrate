@@ -180,6 +180,7 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     sourceUrl: "https://github.com/pingdotgg/t3code",
     packages: [
       "packages/relay-protocol/src/register-proof.ts (packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db))",
+      "apps/desktop/src/engine/login-path.ts (packages/shared/src/shell.ts, apps/server/src/os-jank.ts (reading PATH from the login shell, commit c1c461d0))",
       "packages/core/src/task-names.ts (ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.))",
       "packages/core/src/thread-link.ts (packages/shared/src/threadLinks.ts (a task's title as a link's text, commit e82da03f))",
       "packages/ui/src/ThreadLink.tsx (apps/web/src/components/chat/MarkdownThreadLink.tsx, apps/web/src/components/ThreadContextChip.tsx (a task as a chip, commit e82da03f))",

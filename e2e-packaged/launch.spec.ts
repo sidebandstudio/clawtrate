@@ -1,7 +1,9 @@
-// The packaged app launches, shows its window and connect screen, and pairs
-// with a development gateway instance of this run's own. On Windows, where no
-// development gateway runs, the tests that need one are skipped.
+// The packaged app launches, shows its window connected to its own engine, which runs in a process
+// of its own, and makes a bot and a task there. The tests that pair with a development gateway
+// instance of this run's own need a gateway, which the app no longer starts on; on Windows, where
+// no development gateway runs, they are skipped.
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -36,6 +38,7 @@ import { newerCopy, packagedManifest } from "../apps/desktop/packaging/newer-cop
 import { parseVersion } from "../apps/desktop/src/main/update/version.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
+import { ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
@@ -87,6 +90,15 @@ function holds(path: string, value: string): string[] {
 }
 const WINDOWS = process.platform === "win32";
 const NO_GATEWAY = "no development gateway runs on Windows";
+/** Why a check of pairing with a gateway is skipped while the app runs on its engine. */
+const ON_ENGINE_SKIP = "the app runs on its engine and pairs with no gateway";
+
+type Hello = { state: ClawtrateState };
+/** The window's own state, as its page has it from the main process. */
+const hello = () =>
+  page.evaluate(() =>
+    (window as unknown as { clawtrateHost: { hello(): Promise<Hello> } }).clawtrateHost.hello(),
+  );
 
 /**
  * Every Windows process, asked for again when the list timed out. The first list of a run starts
@@ -160,7 +172,7 @@ test.afterAll(async () => {
 const overlay = overlayEvidence(APP_EXIT);
 test.afterEach(() => overlay.after(test.info()));
 
-test("opens its window from the packaged app on the connect screen", async () => {
+test("opens its window from the packaged app, connected to its own engine", async () => {
   expect(USER_DATA).toBe(realpathSync.native(USER_DATA));
   // The renderer is the one inside the app's archive, not the source tree.
   const bundled = WINDOWS
@@ -170,12 +182,27 @@ test("opens its window from the packaged app on the connect screen", async () =>
     : `file://${realpathSync(APP)}/Contents/Resources/app.asar/out/renderer/index.html`;
   expect(decodeURI(page.url())).toBe(bundled);
   await expect(page).toHaveTitle("Clawtrate");
-  await expect(page.getByRole("heading", { name: "Clawtrate" })).toBeVisible();
-  // The first screen asks where OpenClaw runs; the address-and-token form is under Advanced.
-  await expect(page.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeVisible();
-  await page.getByRole("button", { name: "Advanced" }).click();
-  await expect(page.getByPlaceholder("Gateway address")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Connect" })).toBeVisible();
+  // The engine listens on this computer only, and the window is on it from the start: no connect
+  // screen. Its process is the app's own, apart from the window's.
+  await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
+  const { connection } = (await hello()).state;
+  expect(connection.status).toBe("connected");
+  expect(connection.gatewayUrl).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/ws$/);
+  const listens = await new Promise<boolean>((resolve) => {
+    const socket = new WebSocket(connection.gatewayUrl!);
+    socket.onopen = () => {
+      socket.close();
+      resolve(true);
+    };
+    socket.onerror = () => resolve(false);
+  });
+  expect(listens, "the engine listens").toBe(true);
+  expect(
+    helpers().filter(({ command }) =>
+      /\s--utility-sub-type=node\.mojom\.NodeService(\s|$)/.test(command),
+    ),
+    "the engine's process, a utility process of the app's",
+  ).toHaveLength(1);
   // This checks the packaged build capability before a verified offer exists.
   const updates = await page.evaluate(() =>
     (
@@ -253,6 +280,10 @@ test("opens dark, with no theme chosen yet", async () => {
 });
 
 test("looks on this computer only in the sandbox the launch check gave it", async () => {
+  test.skip(
+    ON_ENGINE,
+    "the setup look is a gateway's: the app on its engine shows no connect screen",
+  );
   await page.getByRole("button", { name: "Back" }).click();
   await page
     .getByRole("list", { name: "Where does OpenClaw run?" })
@@ -272,6 +303,57 @@ test("looks on this computer only in the sandbox the launch check gave it", asyn
   await page.getByRole("button", { name: "Back" }).click();
   await page.getByRole("button", { name: "Advanced" }).click();
   await expect(page.getByPlaceholder("Gateway address")).toBeVisible();
+});
+
+test("makes a bot, gets its reply and makes a task on its engine, from its window", async () => {
+  test.skip(WINDOWS, "the engine can't yet make a bot's folder on Windows");
+  // A launch check isn't a person's own launch: its engine has the scripted agent, never a real
+  // one. The bot is made as New bot sends it, over the window's own bridge.
+  const send = (command: object) =>
+    page.evaluate(
+      (sent) =>
+        (
+          window as unknown as { clawtrateHost: { send(command: object): Promise<unknown> } }
+        ).clawtrateHost.send(sent),
+      command,
+    );
+  const { gatewayId, target } = (await hello()).state.connection;
+  const { botId } = (await send({
+    type: "createBot",
+    name: "Juniper",
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: "gpt-5",
+    effort: null,
+    job: "Keeps the launch check company.",
+    stamp: { gatewayId, target },
+  })) as { botId: string };
+  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper\b/ });
+  await expect(bot).toBeVisible({ timeout: 20_000 });
+  // A whole turn: a message typed into its main task, and the scripted agent's reply.
+  await bot.click();
+  const transcript = page.getByTestId("transcript");
+  await expect(
+    transcript.getByRole("heading", {
+      level: 1,
+      name: /^(Send a message to start|Nothing here yet)$/,
+    }),
+  ).toBeVisible({ timeout: 20_000 });
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Say hello");
+  await composer.press("Enter");
+  await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toHaveCount(
+    1,
+    { timeout: 30_000 },
+  );
+  // And a task, as the New menu makes one.
+  const { key } = (await send({ type: "newTask", botId, label: "Launch check" })) as {
+    key: string;
+  };
+  await expect
+    .poll(async () => (await hello()).state.tasksByBot[botId]?.map((task) => task.key) ?? [])
+    .toContain(key);
 });
 
 test("starts with the update tracks compiled into the packaged app", async () => {
@@ -485,6 +567,7 @@ async function pair(): Promise<void> {
 
 test("pairs with its own development gateway instance and shows the seeded bots", async () => {
   test.skip(WINDOWS, NO_GATEWAY);
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   await pair();
   await page.getByRole("button", { name: /^Otto, \d+ tasks?/ }).click();
   await page
@@ -497,6 +580,7 @@ test("pairs with its own development gateway instance and shows the seeded bots"
 
 test("sends a key typed into it to the gateway, and keeps it in none of its logs or data", async () => {
   test.skip(WINDOWS, NO_GATEWAY);
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   // Admin access first: only admin connections start a sign-in.
   await page.keyboard.press("Meta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
@@ -547,8 +631,9 @@ test("F-561: carries the build's date and commit, and shows them under Settings 
     releaseDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
     commit,
   });
-  // Settings opens once the app is paired, which needs the development gateway.
-  if (WINDOWS) return;
+  // The rest is walked once the app has paired with the development gateway: not on Windows,
+  // and not while the app runs on its engine.
+  if (WINDOWS || ON_ENGINE) return;
   await page.keyboard.press("Meta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Updates", exact: true }).click();
@@ -614,6 +699,7 @@ test("F-023: the dock badge counts the unread tasks, and follows what the gatewa
 
 test("keeps the device key and tokens in its own data folder, readable by the user only", () => {
   test.skip(WINDOWS, `${NO_GATEWAY}, so the app has paired with none and written no key`);
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   const dir = join(USER_DATA, "gateway");
   expect(statSync(dir).mode & 0o777).toBe(0o700);
   const files = readdirSync(dir);
@@ -629,17 +715,25 @@ test("stays on its own content", async () => {
   // Playwright waiting for one to finish.
   const result = await page.evaluate(async () => {
     const before = location.href;
+    const bots = () => document.querySelectorAll('[data-testid="bot"]').length;
+    const shown = bots();
     const win = window.open("file:///etc/hosts");
     location.href = "https://example.invalid/";
     await new Promise((resolve) => setTimeout(resolve, 1000));
     return {
       windowRefused: win === null,
       stayed: location.href === before,
-      bots: document.querySelectorAll('[data-testid="bot"]').length,
+      shown,
+      botsStill: bots() === shown,
     };
   });
-  // Paired on macOS, so the seeded bots are still shown; on Windows the connect screen is.
-  expect(result).toEqual({ windowRefused: true, stayed: true, bots: WINDOWS ? 0 : 4 });
+  // The bot made above is still shown; on Windows no bot is made yet.
+  expect(result).toEqual({
+    windowRefused: true,
+    stayed: true,
+    shown: WINDOWS ? 0 : 1,
+    botsStill: true,
+  });
   expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
 });
 
@@ -735,7 +829,8 @@ test("F-393: checking spelling asks for no dictionary", async () => {
       .poll(() => view!.contexts().flatMap((context) => context.pages()).length)
       .toBeGreaterThan(0);
     const shown = view.contexts().flatMap((context) => context.pages())[0]!;
-    await expect(shown.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeVisible();
+    // The copy is on an engine of its own, in its own data folder.
+    await expect(shown.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
     // Chromium writes events only once 15 are waiting, and an idle app logs
     // none, so a request can sit unwritten until the app quits. Each picture
     // the page asks for adds events, and events are written in the order they
@@ -795,6 +890,7 @@ test("opens with the same pairing and tasks after a newer build takes its place"
   // one with only its version raised and an ad hoc signature, so this shows
   // the paths a signed update keeps, not Squirrel's handoff itself.
   test.skip(WINDOWS, NO_GATEWAY);
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   test.setTimeout(300_000);
   const gateway = join(USER_DATA, "gateway");
   const state = () =>
@@ -1110,6 +1206,7 @@ async function deviceIdUnderKeychainCheck(
 
 test("keeps this device's credentials in the Keychain: a fresh build moves them out of its files once, and a relaunch reads them back and reconnects", async () => {
   test.skip(WINDOWS, "Windows keeps credentials in its files until DPAPI is turned on");
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   test.skip(
     !KEYCHAIN_CHECK || !KEYCHAIN_PATH,
     "run by hand with CLAWTRATE_CHECK_KEYCHAIN=1 and CLAWTRATE_CHECK_KEYCHAIN_PATH, as a test account whose default login keychain is that disposable one",

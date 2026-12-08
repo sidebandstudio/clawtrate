@@ -17,6 +17,7 @@ import {
   dialog,
   ipcMain,
   type IpcMainInvokeEvent,
+  MessageChannelMain,
   Notification,
   type WebFrameMain,
   nativeImage,
@@ -25,8 +26,10 @@ import {
   session,
   shell,
   systemPreferences,
+  utilityProcess,
   type WebContents,
 } from "electron";
+import { NotAvailable } from "@clawtrate/engine-client";
 import { execFile } from "node:child_process";
 import {
   chmodSync,
@@ -117,10 +120,18 @@ import {
   readDevConnection,
   selectInstance,
   startHostRuntime,
+  type EngineHostRuntime,
   type HostRuntime,
 } from "../host/runtime.ts";
+import { engineAgents, engineHome, ON_ENGINE } from "../engine/mode.ts";
+import { startDesktopEngine, type DesktopEngine } from "../engine/process.ts";
 import { computerHost, PILL_FADE, PILL_STOP, PILL_WINDOW } from "./computer.ts";
-import { messageBoxOptions, SetupController, type Confirmation } from "../setup/controller.ts";
+import {
+  messageBoxOptions,
+  SetupController,
+  type Confirmation,
+  type SetupControllerOptions,
+} from "../setup/controller.ts";
 import { catchT3Return } from "./t3-return.ts";
 import { codeSocket } from "../setup/code-socket.ts";
 import { computerPlace, Installer, installSupported } from "../setup/install.ts";
@@ -176,6 +187,10 @@ function openExternally(raw: string): void {
 }
 
 let runtime: HostRuntime | null = null;
+/** The engine's process and its client, from the moment it starts: what a quit stops. */
+let engineProcess: DesktopEngine | null = null;
+/** The engine, in a process of its own, and its client, once it listens. */
+let engine: EngineHostRuntime | null = null;
 
 /** This Mac for the bot (`computer.ts`): the helper, the prompts and the pill; null off a Mac. */
 const thisMacHost = computerHost(
@@ -726,13 +741,38 @@ function privateDataDir(): string {
   return dir;
 }
 
-async function main(): Promise<void> {
-  await app.whenReady();
-  lockDownSession();
-  if (process.platform === "darwin" && !app.isPackaged) {
-    app.dock?.setIcon(join(RESOURCES, "icon-mac.png"));
+/** The engine in its own process, in the app's own folder; false when the app is leaving. */
+async function startOnEngine(): Promise<boolean> {
+  // A person's own launch, their real agents; any other the scripted one, or the one kind a run names.
+  const agents = engineAgents(SETUP.kind, process.env);
+  // Which, in the app's log: never a path or a secret.
+  console.warn(`[engine agents] ${typeof agents === "string" ? agents : `only:${agents.only}`}`);
+  try {
+    engineProcess = startDesktopEngine({
+      // An automated launch's own data folder, never a person's (`engineHome`).
+      home: engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData")),
+      agents,
+      // The engine's entry, built beside the app's (electron.vite.config.ts).
+      fork: () =>
+        utilityProcess.fork(join(import.meta.dirname, "engine.js"), [], {
+          serviceName: "Clawtrate Engine",
+        }),
+      channel: () => new MessageChannelMain(),
+    });
+    engine = await engineProcess.started;
+    return true;
+  } catch (error) {
+    // A quit while it started stopped it: nothing to say.
+    if (quitting) return false;
+    console.error(`[engine] ${error instanceof Error ? error.message : String(error)}`);
+    dialog.showErrorBox("Clawtrate couldn't start", "Open Clawtrate again.");
+    app.exit(1);
+    return false;
   }
+}
 
+/** The gateway's runtime, not used while the app runs on its engine; false when the app is leaving. */
+async function startGateway(): Promise<boolean> {
   const devInstance = STARTUP.devGateway ? selectInstance(undefined, process.env) : null;
   try {
     runtime = await startHostRuntime({
@@ -782,7 +822,7 @@ async function main(): Promise<void> {
     if (!recover) {
       dialog.showErrorBox(title, message);
       app.exit(1);
-      return;
+      return false;
     }
     // A damaged record or unreadable settings: start fresh, keeping those files, or quit.
     const choice = dialog.showMessageBoxSync({
@@ -807,14 +847,25 @@ async function main(): Promise<void> {
         );
         app.exit(1);
       }
-      return;
+      return false;
     }
     app.exit(1);
-    return;
+    return false;
   }
-  if ((await runtime.credentialStatus?.()) === "session")
+  return true;
+}
+
+async function main(): Promise<void> {
+  await app.whenReady();
+  lockDownSession();
+  if (process.platform === "darwin" && !app.isPackaged) {
+    app.dock?.setIcon(join(RESOURCES, "icon-mac.png"));
+  }
+
+  if (!(await (ON_ENGINE ? startOnEngine() : startGateway()))) return;
+  if ((await runtime?.credentialStatus?.()) === "session")
     void dialog.showMessageBox({ type: "warning", ...SESSION_ONLY });
-  const { client, info, policy } = runtime;
+  const { client, info, policy } = engine ?? runtime!;
   const userDir = app.getPath("userData");
   const updates = await startDesktopUpdates({
     version: app.getVersion(),
@@ -849,14 +900,16 @@ async function main(): Promise<void> {
   // A Mac too old for setup gets no installer, and the card says why (#1156).
   const macOSTooOld = offered !== null && !macOSSetsUp(process.getSystemVersion());
   const installer = macOSTooOld ? null : offered;
-  const setup = new SetupController({
-    client,
+  // Setting OpenClaw up is a gateway's: none on the engine.
+  const onGateway = (options: Omit<SetupControllerOptions, "client">) =>
+    runtime && new SetupController({ client: runtime.client, ...options });
+  const setup = onGateway({
     installer,
     open: opener.open,
     stopPrograms: () => programs.stopAll(),
     confirm: confirmNatively,
     // A pasted setup code only where it can pair this device: its token kept in secure storage.
-    ...(runtime.takesSetupCodes === true ? { codeSocket } : {}),
+    ...(runtime?.takesSetupCodes === true ? { codeSocket } : {}),
     log: (line) => console.log(line),
     // The settings reader's parse worker is an entry of the main bundle (electron.vite.config.ts).
     ...(LOCAL_CONNECT
@@ -869,8 +922,8 @@ async function main(): Promise<void> {
         }
       : {}),
   });
-  policy.setup = setup;
-  closeController = () => setup.close();
+  if (setup) policy.setup = setup;
+  closeController = async () => setup?.close();
   info.setup = {
     look: true,
     pair: true,
@@ -878,12 +931,12 @@ async function main(): Promise<void> {
     local: !!LOCAL_CONNECT,
     install: installer !== null,
     ...(macOSTooOld ? { macOSTooOld } : {}),
-    code: runtime.takesSetupCodes === true,
+    code: runtime?.takesSetupCodes === true,
     phone: true,
   };
   // With local connect, the look only reads files and proves a socket, so it runs before the
   // person is asked anything: a gateway found here is offered on the first screen.
-  if (LOCAL_CONNECT && client.state.connection.gatewayUrl === null) void setup.lookAtStart();
+  if (LOCAL_CONNECT && client.state.connection.gatewayUrl === null) void setup?.lookAtStart();
 
   ipcMain.handle("clawtrate:hello", (): { info: HostInfo; state: ClawtrateState } => ({
     info,
@@ -891,13 +944,18 @@ async function main(): Promise<void> {
   }));
   // The moves onto Claude Code this host made, for their Undo (#1657).
   const claudeCodeMoves = new ClaudeCodeMoves();
+  /** For what only a gateway answers: on the engine, refused until the engine has it. */
+  const gateway = () => {
+    if (runtime === null || setup === null) throw new NotAvailable();
+    return { client: runtime.client, setup };
+  };
   // One bridge session per window, so a closed window releases its transcripts.
   const sessions = new Map<number, BridgeSession>();
   ipcMain.handle("clawtrate:command", async (event, raw: unknown) => {
     const contents = event.sender;
     let session = sessions.get(contents.id);
     if (!session) {
-      const created = createBridgeSession(client, policy);
+      const created = engine?.session(policy) ?? createBridgeSession(runtime!.client, policy);
       sessions.set(contents.id, created);
       contents.once("destroyed", () => {
         created.dispose();
@@ -909,17 +967,16 @@ async function main(): Promise<void> {
     // A phone code is a credential: only the app's own page asks for one, follows it or removes
     // the device it let in, only while that page is still there, and every outcome is a value
     // with a kind, never a rejection (F-506).
-    if (isPhoneCommand(command))
-      return answerPhoneCommand(command, { client, setup }, stillAppPage(event));
+    if (isPhoneCommand(command)) return answerPhoneCommand(command, gateway(), stillAppPage(event));
     // A pasted setup code is a credential too: the same guard, and only kinds come back (F-508).
     if (isSetupCodeCommand(command))
-      return answerSetupCodeCommand(command, setup, stillAppPage(event));
+      return answerSetupCodeCommand(command, gateway().setup, stillAppPage(event));
     // Claude Code on this Mac (#1657): asked, and a bot moved onto it or back, only here, only for
     // the app's own page and a gateway on this Mac; the moves kept here, for Undo.
     if (isClaudeCodeCommand(command))
       return answerClaudeCodeCommand(
         command,
-        { check: claudeCode, client, moves: claudeCodeMoves },
+        { check: claudeCode, client: gateway().client, moves: claudeCodeMoves },
         stillAppPage(event),
       );
     // Sign in to Claude Code (#1657): the same guard; the page sends only its stamp.
@@ -931,7 +988,7 @@ async function main(): Promise<void> {
           find: claudeFind,
           looks: claudeLooks,
           start: startClaudeSignIn,
-          client,
+          client: gateway().client,
           watch: (listener) => client.store.subscribe(listener),
         },
         stillAppPage(event),
@@ -944,7 +1001,7 @@ async function main(): Promise<void> {
         {
           find: claudeFind,
           looks: claudeLooks,
-          client,
+          client: gateway().client,
           lockUsable: () => lockUsable(claudeInstallLock),
           fetch: () => fetchInstaller(),
           installer: claudeInstaller,
@@ -1046,7 +1103,7 @@ async function main(): Promise<void> {
     focused: () => !!window && !window.isDestroyed() && window.isFocused(),
     current: () => client.state,
     now: () => Date.now(),
-    settling: (key) => client.outcomePending(key),
+    settling: (key) => runtime?.client.outcomePending(key) ?? false,
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
     changed(snapshot) {
@@ -1062,7 +1119,8 @@ async function main(): Promise<void> {
   });
   // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
   // Only a state a gateway event made notifies; what a read brought is taken in silently.
-  followEngine(notifications, client);
+  // On the engine, none yet: what notifies comes with its own events.
+  if (runtime) followEngine(notifications, runtime.client);
   app.on("quit", () => notifications.stop());
   serveNotifications(notifications, fromAppPage, {
     handle: (channel, answer) => ipcMain.handle(channel, answer),
@@ -1118,6 +1176,8 @@ const mayQuit = quitGate(
 let programsEnded = false;
 /** Set once this Mac's node has stopped and let go of what a bot held: quitting then goes ahead. */
 let thisMacClosed = false;
+/** Set once the engine has closed and its process has ended: quitting then goes ahead. */
+let engineStopped = false;
 app.on("before-quit", (event) => {
   quitting = true;
   if (!mayQuit(event)) return;
@@ -1152,6 +1212,15 @@ app.on("before-quit", (event) => {
     const bound = new Promise<void>((done) => setTimeout(done, 2_000));
     void Promise.race([runtime.client.thisMacClose(), bound]).finally(() => {
       thisMacClosed = true;
+      app.quit();
+    });
+    return;
+  }
+  // The engine stops with the app: asked first, its process ended only past the deadline.
+  if (!engineStopped && engineProcess) {
+    event.preventDefault();
+    void engineProcess.stop().finally(() => {
+      engineStopped = true;
       app.quit();
     });
     return;
