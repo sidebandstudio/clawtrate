@@ -557,6 +557,18 @@ describe("pair", () => {
     },
   );
 
+  it("fails serve on a settings file it cannot understand, and leaves it as it is", async () => {
+    const { personHome, home } = homes();
+    mkdirSync(home, { mode: 0o700 });
+    const file = join(home, SERVE_FILE);
+    const line = `The engine's settings file ${file} cannot be understood; it is left as it is.`;
+    for (const text of ["{port", "[]", '{"port":"4790"}', '{"port":70000}', '{"host":"a b"}']) {
+      writeFileSync(file, text);
+      await expect(serveIn(personHome, ["--home", home])).rejects.toThrow(new Error(line));
+      expect(readFileSync(file, "utf8")).toBe(text);
+    }
+  });
+
   it("status and sharing off print their lines", async () => {
     const { personHome, home } = homes();
     const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);

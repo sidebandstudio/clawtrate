@@ -45,16 +45,22 @@ function readKept(home: string): Kept {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw new Error(`The engine's settings file ${path} cannot be read.`, { cause: error });
   }
+  // A port the person's tunnel may point at is never dropped for a file that cannot be read.
+  const garbled = new Error(
+    `The engine's settings file ${path} cannot be understood; it is left as it is.`,
+  );
+  let kept: unknown;
   try {
-    const kept = JSON.parse(text) as Record<string, unknown>;
-    const host = hostName(kept.host);
-    return {
-      ...(validPort(kept.port) && { port: kept.port }),
-      ...(host !== undefined && { host }),
-    };
-  } catch {
-    return {};
+    kept = JSON.parse(text);
+  } catch (error) {
+    throw new Error(garbled.message, { cause: error });
   }
+  if (typeof kept !== "object" || kept === null || Array.isArray(kept)) throw garbled;
+  const { port, host } = kept as Record<string, unknown>;
+  if (port !== undefined && !validPort(port)) throw garbled;
+  const named = host === undefined ? undefined : hostName(host);
+  if (host !== undefined && named === undefined) throw garbled;
+  return { ...(port !== undefined && { port }), ...(named !== undefined && { host: named }) };
 }
 
 function keep(home: string, change: Kept): void {
