@@ -33,6 +33,7 @@ export function Avatar({
   animate = true,
   native = false,
   creatureOnly = false,
+  centred = false,
 }: {
   bot: Bot;
   size: number;
@@ -42,6 +43,8 @@ export function Avatar({
   animate?: boolean;
   native?: boolean;
   creatureOnly?: boolean;
+  /** Drawn large with no round crop: the creature's body on the centre line. */
+  centred?: boolean;
 }) {
   const { c } = useTheme();
   const { id, avatarUrl } = bot;
@@ -56,6 +59,7 @@ export function Avatar({
       state={state}
       animate={animate}
       native={native}
+      centred={centred}
     />
   );
 

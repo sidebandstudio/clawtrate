@@ -525,6 +525,14 @@ describe("touching and holding a task on iPhone", () => {
   it("F-424 F-670: the bot's own row offers only Copy link when listed", async () => {
     const { client } = await phone([{ key: MAIN, sessionId: "s-main", updatedAt: 5 }]);
     const drawn = await draw(client, { split: true });
+    // The page's creature is drawn large on the centre line; the main task row's stays as cropped.
+    const faces = drawn.renderer.root
+      .findAll((node) => (node.type as unknown) === "Avatar")
+      .map((node) => [node.props.size, node.props.centred === true]);
+    expect(faces).toEqual([
+      [64, true],
+      [22, false],
+    ]);
     expect(row(drawn, MAIN).props.accessibilityLabel).toBe("Otto");
     expect((await hold(drawn, MAIN))?.options.options).toEqual(["Copy link", "Cancel"]);
     expect(row(drawn, MAIN).props.accessibilityActions).toEqual([

@@ -187,6 +187,7 @@ function Tile({
         <Avatar
           bot={row.bot}
           size={featured ? 84 : S["avatar-pin"]}
+          centred={featured}
           native
           animate={animate}
           primary={row.primary}

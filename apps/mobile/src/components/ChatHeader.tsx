@@ -208,6 +208,7 @@ export function ChatHeader({
               <Avatar
                 bot={bot}
                 size={FACE_SIZE}
+                centred
                 state={reactionPose ?? pose}
                 animate={moving && !reactionPose}
               />

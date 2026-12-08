@@ -50,7 +50,7 @@ export function ProfileIdentity({
   const { redact } = useRuntime();
   const safeBot =
     bot.avatarUrl && redact(bot.avatarUrl) !== bot.avatarUrl ? { ...bot, avatarUrl: null } : bot;
-  const picture = <Avatar bot={safeBot} size={S["avatar-hero"]} primary={bot.isDefault} />;
+  const picture = <Avatar bot={safeBot} size={S["avatar-hero"]} primary={bot.isDefault} centred />;
   const open = (field: Field) => {
     if (shown) setOpened({ field, bot: safeBot, avatarBefore: bot.avatarUrl, name, shown });
   };
