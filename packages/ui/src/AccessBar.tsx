@@ -121,8 +121,9 @@ export function AccessBar({
     }
   }
 
-  // Asking needs the gateway: while the connection is down the bar only explains.
-  if (connection.status !== "connected") action = null;
+  // Asking needs the gateway: while the connection is down the bar only explains. The engine
+  // gives a device its access when it is let in, so nothing is asked there.
+  if (connection.status !== "connected" || connection.engine) action = null;
   const pending = !info.readOnly && upgrade.status === "pending";
   return (
     <footer className="composer" data-readonly="true">

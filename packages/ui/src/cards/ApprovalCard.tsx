@@ -540,7 +540,7 @@ function PendingApproval({
           <p className="request-ended">
             You can read this request but not answer it from this device.
           </p>
-          {!env.connection.fullPairing && (
+          {!env.connection.fullPairing && !env.connection.engine && (
             <div className="request-actions">
               <button
                 type="button"

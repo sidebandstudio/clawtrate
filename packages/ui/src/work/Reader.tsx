@@ -11,6 +11,7 @@ import {
   stepPatch,
   type CheckoutDiff,
   type ClawtrateBridge,
+  type ConnectionState,
   type FileRead,
   type FileSource,
   type TaskFileList,
@@ -47,6 +48,18 @@ const isMarkdown = (name: string) => /\.(md|markdown|mdx)$/i.test(name);
 const NOTE_MS = 4000;
 
 type Note = { text: string; tone: "quiet" | "working" } | null;
+
+/**
+ * Whether a task file's Changes compare it in the task's checkout. Never on the engine: its
+ * comparison is a gateway's read (`readCheckoutDiff`).
+ */
+export function checkoutCompared(
+  source: Pick<ReaderSource, "kind">,
+  list: Pick<TaskFileList, "gitCheckout"> | null,
+  connection: Pick<ConnectionState, "engine">,
+): boolean {
+  return source.kind === "task" && list?.gitCheckout === true && !connection.engine;
+}
 
 export function Reader({
   bridge,
@@ -217,7 +230,7 @@ export function Reader({
     () => (transcript && source.kind === "task" ? fileChanges(transcript, path) : []),
     [transcript, source.kind, path],
   );
-  const checkout = source.kind === "task" && list?.gitCheckout === true;
+  const checkout = checkoutCompared(source, list, bridge.getState().connection);
   const sourceStep = transcript && source.kind === "task" ? fileSource(transcript, path) : null;
 
   const kind = shown?.kind ?? null;

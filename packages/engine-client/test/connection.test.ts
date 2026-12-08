@@ -225,4 +225,26 @@ describe("the connection to the engine", () => {
       expect(me.client.state.connection.status).toBe("error");
     }
   });
+
+  it("names the connection by the engine's computer, and by nothing on another address until its welcome", async () => {
+    const named = await engine([], {
+      computer: { host: " Ada's Mac ", os: "macOS 26.1", arch: "arm64" },
+    });
+    const unnamed = await engine([]);
+    const me = await peer(named.address);
+    await connected(me.client);
+    expect(me.client.state.connection.gatewayName).toBe("Ada's Mac");
+
+    const connecting = me.client.connect({ url: unnamed.address });
+    expect(me.client.state.connection.gatewayName).toBeNull();
+    await connecting;
+    await until(me.client, (state) => state.connection.gatewayId === unnamed.engineId);
+    expect(me.client.state.connection.gatewayName).toBeNull();
+
+    void me.client.connect({ url: named.address });
+    expect(me.client.state.connection.gatewayName).toBeNull();
+    const name = await until(me.client, (state) => state.connection.gatewayName);
+    expect(name).toBe("Ada's Mac");
+    expect(me.client.state.connection.computer).toBe("this Mac");
+  });
 });

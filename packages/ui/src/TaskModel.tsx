@@ -23,6 +23,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
+import { isNotAvailable, notAvailable } from "./NotAvailable.tsx";
 import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
 import { levelWord, modelsOf } from "./bots/words.ts";
@@ -91,6 +92,19 @@ export function failedWords(error: unknown): string {
   return `Couldn't change the model: ${message}`;
 }
 
+/**
+ * The Details group's form: selects where the connection writes; else the task's model and effort
+ * as facts. `unavailable` is facts too, with the grey line, while the engine doesn't list a task's
+ * models: the selects that read fills are left out.
+ */
+export function modelForm(
+  interactive: boolean,
+  models: { status: string; failure?: unknown },
+): "selects" | "facts" | "unavailable" {
+  if (!interactive) return "facts";
+  return models.status === "error" && isNotAvailable(models.failure) ? "unavailable" : "selects";
+}
+
 export function TaskModel({
   bot,
   task,
@@ -117,7 +131,7 @@ export function TaskModel({
   // under another key is not this one's, and reads as loading.
   const [held, setHeld] = useState<{
     key: string;
-    answer: TaskModels | { status: "error" };
+    answer: TaskModels | { status: "error"; failure: unknown };
   } | null>(null);
   const target: TaskModelTarget = {
     key: task.key,
@@ -147,7 +161,8 @@ export function TaskModel({
     const stamp = { gatewayId: read.gatewayId, target: read.target };
     bridge.invoke({ type: "listTaskModels", task: target, stamp }).then(
       (answer) => n === reads.current && setHeld({ key, answer }),
-      () => n === reads.current && setHeld({ key, answer: { status: "error" } }),
+      (failure: unknown) =>
+        n === reads.current && setHeld({ key, answer: { status: "error", failure } }),
     );
     return () => {
       reads.current += 1;
@@ -266,7 +281,8 @@ export function TaskModel({
     </h3>
   );
 
-  if (!interactive)
+  const form = modelForm(interactive, models);
+  if (form !== "selects")
     return (
       <>
         {head}
@@ -281,11 +297,13 @@ export function TaskModel({
             <dd>{effortWord}</dd>
           </div>
         </dl>
-        {/* No model list is read here: the gateway's picker says whether the model takes it. */}
-        {fastSwitch(
-          modelsOf(accounts, ref.provider).find((m) => m.id === ref.model),
-          false,
-        )}
+        {form === "unavailable"
+          ? notAvailable("Choosing a model", models.status === "error" ? models.failure : null)
+          : // No model list is read here: the gateway's picker says whether the model takes it.
+            fastSwitch(
+              modelsOf(accounts, ref.provider).find((m) => m.id === ref.model),
+              false,
+            )}
       </>
     );
 
