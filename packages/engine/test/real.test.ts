@@ -20,18 +20,18 @@ describe("what a real engine is started with", () => {
 
   it("gives everything else a real engine is started with, and builds new adapters each call", () => {
     // Made up: nothing is read from it.
-    const env = { PATH: "/made/up/bin", HOME: "/made/up/home", EMPTY: undefined };
+    const env = { PATH: "/made/up/bin", HOME: "/made/up/person", EMPTY: undefined };
     const options = realEngineOptions(env);
     expect(Object.keys(options).toSorted()).toEqual(["agents", "computer", "env", "importFrom"]);
     expect([...options.agents.keys()].toSorted()).toEqual([...AGENTS].toSorted());
     for (const [kind, adapter] of options.agents) expect(adapter.kind).toBe(kind);
     // The installers' folders come after the PATH's own; nothing lets it install or sign in.
     expect(options.env).toEqual({
-      HOME: "/made/up/home",
+      HOME: "/made/up/person",
       PATH:
         process.platform === "win32"
           ? expect.stringMatching(/^\/made\/up\/bin;/u)
-          : "/made/up/bin:/made/up/home/.local/bin",
+          : "/made/up/bin:/made/up/person/.local/bin",
     });
     expect(options.importFrom.env).toEqual(env);
     expect(options.importFrom.env).not.toBe(env);
