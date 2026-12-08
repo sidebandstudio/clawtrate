@@ -798,8 +798,9 @@ describe("the calls' scopes", () => {
   it("lets a reader look and only a manager install or sign in", () => {
     expect(callScope("agents.look")).toBe("read");
     expect(callScope("agent.install")).toBe("manage");
-    expect(callScope("agent.sign-in")).toBe("manage");
-    expect(callScope("agent.sign-in.stop")).toBe("manage");
+    // A sign-in opens a browser on the engine's computer: the owner's own app only.
+    expect(callScope("agent.sign-in")).toBe("owner");
+    expect(callScope("agent.sign-in.stop")).toBe("owner");
   });
 });
 

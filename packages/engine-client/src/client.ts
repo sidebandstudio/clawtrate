@@ -14,12 +14,13 @@ import {
 } from "@clawtrate/core";
 import {
   ENGINE_PROTOCOL,
+  isDeviceName,
   type ClientFrame,
   type Payload,
   type ShellBot,
 } from "@clawtrate/engine/wire";
 import { retryWait, SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
-import { refusal, welcomed } from "./fold/connection.ts";
+import { DEVICE_NAME_ERROR, refusal, welcomed } from "./fold/connection.ts";
 import {
   applyEvents,
   applyLive,
@@ -36,10 +37,15 @@ import { OutcomeUnknownError } from "./errors.ts";
 import { createRequests, type Committed } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
 
-export interface EngineClientOptions {
+/** A device session's id and the token it says hello with: the app keeps them in its own safe store. */
+export interface PairedDevice {
+  id: string;
+  token: string;
+}
+
+export type EngineClientOptions = {
   /** A socket with the browser's shape, open on `url`. */
   open(url: string): EngineSocket;
-  credential: string;
   clock?: EngineClock;
   /**
    * False when the host reconnects it: after a drop nothing is dialled until the host calls
@@ -47,7 +53,16 @@ export interface EngineClientOptions {
    * the next welcome, as a reconnect of the client's own does.
    */
   reconnect?: boolean;
-}
+} & (
+  | { credential: string }
+  /**
+   * A one-time code the owner made and this device's name, exchanged for a device session at the
+   * first hello; `onPaired` is handed its id and token once, and later hellos say the token.
+   */
+  | { pair: { code: string; name: string }; onPaired(device: PairedDevice): void }
+  /** A device session paired before, as `onPaired` handed it over. */
+  | { device: PairedDevice }
+);
 
 export interface EngineClient extends HostClient {
   readonly store: Store<ClawtrateState>;
@@ -75,7 +90,15 @@ export interface EngineClient extends HostClient {
 
 export function createEngineClient(options: EngineClientOptions): EngineClient {
   const { open, clock = SYSTEM_CLOCK, reconnect = true } = options;
-  let credential = options.credential;
+  let credential =
+    "credential" in options
+      ? options.credential
+      : "device" in options
+        ? options.device.token
+        : null;
+  let pair = "pair" in options ? options.pair : null;
+  /** Whether this client speaks for a device session, not the owner. */
+  const device = !("credential" in options);
   const store = createStore<ClawtrateState>(initialState);
   const requests = createRequests(randomId());
   const follows = new Map<string, number>();
@@ -123,6 +146,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     if (frame === undefined) return;
     switch (frame.t) {
       case "welcome": {
+        if (pair !== null && frame.device !== undefined && "pair" in options) {
+          pair = null;
+          credential = frame.device.token;
+          options.onPaired({ ...frame.device });
+        }
         ready = true;
         attempt = 0;
         if (engineId !== null && frame.engineId !== engineId) forgetEngine();
@@ -135,10 +163,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         for (const taskId of follows.keys()) send(followFrame(taskId));
         return requests.resend(send);
       }
-      case "refused":
+      case "refused": {
         address = null;
-        connection({ status: "error", error: refusal(frame.reason), retryAt: null });
+        const as = pair !== null ? "pairing" : device ? "device" : "owner";
+        connection({ status: "error", error: refusal(frame.reason, as), retryAt: null });
         return failAll();
+      }
       case "result":
       case "answer":
         return requests.settle(frame);
@@ -194,7 +224,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     const opened = open(address);
     socket = opened;
     opened.onopen = () => {
-      if (opened === socket) send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      if (opened !== socket) return;
+      const protocol = ENGINE_PROTOCOL;
+      send(
+        pair === null
+          ? { t: "hello", protocol, credential: credential ?? "" }
+          : { t: "hello", protocol, pair },
+      );
     };
     opened.onmessage = (event: { data: unknown }) => {
       if (opened === socket) receive(event.data);
@@ -301,6 +337,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           retryAt: null,
         },
       }));
+      // A name the engine would refuse is never dialled with: the person changes it.
+      if (pair !== null && !isDeviceName(pair.name)) {
+        address = null;
+        return connection({ status: "error", error: DEVICE_NAME_ERROR, retryAt: null });
+      }
       openSocket();
     },
     suspend() {

@@ -36,8 +36,13 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
     strings(f, ["engineId", "startId", "version"]) &&
     numbers(f, ["protocol"]) &&
     Array.isArray(f.scopes) &&
-    f.scopes.every((scope) => typeof scope === "string"),
-  refused: (f) => f.reason === "protocol" || f.reason === "credential" || f.reason === "malformed",
+    f.scopes.every((scope) => typeof scope === "string") &&
+    (f.device === undefined || (isObject(f.device) && strings(f.device, ["id", "token"]))),
+  refused: (f) =>
+    f.reason === "protocol" ||
+    f.reason === "credential" ||
+    f.reason === "malformed" ||
+    f.reason === "revoked",
   result: (f) =>
     strings(f, ["id"]) &&
     (f.ok === true

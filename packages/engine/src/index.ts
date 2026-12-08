@@ -42,6 +42,14 @@ export {
   type StreamName,
 } from "./wire/protocol.ts";
 export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
+export {
+  DEVICE_SCOPES,
+  DEVICE_SESSION_TTL_MS,
+  LAST_SEEN_WRITE_MS,
+  MAX_LIVE_CODES,
+  PAIR_CODE_TTL_MS,
+  UNCLAIMED_SESSION_MS,
+} from "./devices/devices.ts";
 export { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/commands.ts";
 export { checkMainTasks, MAIN_TASK_STAYS } from "./tasks/main.ts";
 export {

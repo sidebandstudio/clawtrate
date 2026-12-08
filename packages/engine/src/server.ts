@@ -5,6 +5,7 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import engine from "../package.json" with { type: "json" };
 import type { AgentWork } from "./agents/setup.ts";
 import type { DirectRequest } from "./bots/work.ts";
+import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
@@ -118,6 +119,11 @@ interface Connection {
   refused: boolean;
   /** Undefined until a `hello` is accepted. */
   scopes: readonly Scope[] | undefined;
+  /** The device session it said hello with; undefined for the owner. */
+  deviceId: string | undefined;
+  /** The `Host` it came in by, and whether only a device session may use it. */
+  host: string;
+  deviceHost: boolean;
   shell: boolean;
   /** Each followed task, with the last sequence this connection has of it. */
   tasks: Map<string, number>;
@@ -189,9 +195,30 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
   // The record's own reads, then the caller's.
-  const readTable: Readonly<Record<string, DirectRequest>> = { ...record.readers(), ...readers };
+  /** The sockets of the sessions given, or of every device, are told and closed after what is being answered. */
+  const closeDevices = (which: (deviceId: string) => boolean): void =>
+    queueMicrotask(() => {
+      for (const connection of connections) {
+        const { deviceId, refused } = connection;
+        if (deviceId !== undefined && which(deviceId) && !refused) refuse(connection, "revoked");
+      }
+    });
+  const devices = createDevices({
+    rows: record.deviceRows(),
+    clock,
+    ended: (ids) => closeDevices((id) => ids.includes(id)),
+    sharingChanged: () => queueShell(),
+  });
+  const deviceConnected = (id: string): boolean =>
+    [...connections].some((connection) => connection.deviceId === id && !connection.refused);
+  const readTable: Readonly<Record<string, DirectRequest>> = {
+    ...record.readers(),
+    "devices.list": () => ({ value: devices.list(deviceConnected) }),
+    ...readers,
+  };
   const startId = randomUUID();
   const connections = new Set<Connection>();
+  const deviceCallTable = deviceCalls(devices, () => closeDevices(() => true));
   let closing: Promise<void> | undefined;
   let lastError: unknown;
 
@@ -216,6 +243,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     t: "shell",
     ...record.shell(clock.now()),
     ...(programs === undefined ? {} : { agents: programs.list() }),
+    sharing: devices.sharing(),
   });
 
   // One shell frame after a commit's events, however many there were.
@@ -265,11 +293,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     scopes: readonly Scope[],
     frame: ClientFrame & { t: "read" | "call" },
     gone: AbortSignal,
+    caller: Caller,
   ): ServerFrame | Promise<ServerFrame> => {
     const { id, kind, payload } = frame;
     const [needs, table] =
       frame.t === "read" ? [readScope(kind), readTable] : [callScope(kind), callers];
-    const answer = Object.hasOwn(table, kind) ? table[kind] : undefined;
+    const answer =
+      frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
+        ? (given: Payload) => deviceCallTable[kind]!(given, caller)
+        : Object.hasOwn(table, kind)
+          ? table[kind]
+          : undefined;
     if (needs === undefined || answer === undefined) {
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
     }
@@ -329,15 +363,40 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
 
   const hello = (connection: Connection, frame: ClientFrame): void => {
     if (frame.t !== "hello") return refuse(connection, "malformed");
-    // The credential first, so a caller without it cannot learn what answers here.
-    const given = credentialScopes(frame.credential, ownerSecret);
+    // The credential first, so a caller without it cannot learn what answers here. A wrong code
+    // is refused as a wrong credential is.
+    if ("pair" in frame) {
+      const via = { host: connection.host, deviceHost: connection.deviceHost };
+      const code = devices.findCode(frame.pair.code, via);
+      if (code === undefined) return refuse(connection, "credential");
+      if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
+      const { id, token, scopes } = devices.redeem(code, frame.pair.name);
+      return welcome(connection, scopes, id, { id, token });
+    }
+    // The owner comes in only by the hosts it was given.
+    const owned = connection.deviceHost
+      ? undefined
+      : credentialScopes(frame.credential, ownerSecret);
+    const via = { host: connection.host, deviceHost: connection.deviceHost };
+    const session = owned === undefined ? devices.authenticate(frame.credential, via) : undefined;
+    const given = owned ?? session?.scopes;
     if (given === undefined) return refuse(connection, "credential");
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
+    welcome(connection, given, session?.id);
+  };
+
+  const welcome = (
+    connection: Connection,
+    scopes: readonly Scope[],
+    deviceId: string | undefined,
+    device?: { id: string; token: string },
+  ): void => {
     raisePayloadLimit(connection.socket);
-    connection.scopes = given;
+    connection.scopes = scopes;
+    connection.deviceId = deviceId;
     const { engineId } = record;
-    const welcome = { protocol: ENGINE_PROTOCOL, engineId, startId, version: engine.version };
-    send(connection, { t: "welcome", ...welcome, scopes: [...given] });
+    const welcomed = { protocol: ENGINE_PROTOCOL, engineId, startId, version: engine.version };
+    send(connection, { t: "welcome", ...welcomed, scopes: [...scopes], ...(device && { device }) });
   };
 
   const receive = (connection: Connection, data: RawData, isBinary: boolean): void => {
@@ -351,8 +410,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     } catch {
       return refuse(connection, "malformed");
     }
-    const { scopes } = connection;
+    const { scopes, deviceId } = connection;
     if (scopes === undefined) return hello(connection, frame);
+    // A session that has ended, or is past its time, is served nothing more.
+    if (deviceId !== undefined && !devices.use(deviceId)) return refuse(connection, "revoked");
     switch (frame.t) {
       case "hello":
         return refuse(connection, "malformed");
@@ -365,7 +426,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
           send(connection, { t: "answer", id: frame.id, ok: false, reason: "too large" });
         };
-        const answer = direct(scopes, frame, connection.gone.signal);
+        const caller = { deviceId, host: connection.host };
+        const answer = direct(scopes, frame, connection.gone.signal, caller);
         if (answer instanceof Promise) return void answer.then(reply);
         return reply(answer);
       }
@@ -381,12 +443,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
-  const accept = (socket: WebSocket): void => {
+  const accept = (socket: WebSocket, host: string, deviceHost: boolean): void => {
     if (closing !== undefined) return void socket.terminate();
     const connection: Connection = {
       socket,
       refused: false,
       scopes: undefined,
+      deviceId: undefined,
+      host,
+      deviceHost,
       shell: false,
       tasks: new Map(),
       live: new Map(),
@@ -410,6 +475,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.gone.abort();
       for (const taskId of [...connection.live.keys()]) unfollowTask(connection, taskId);
       connections.delete(connection);
+      const { deviceId } = connection;
+      if (deviceId === undefined || deviceConnected(deviceId)) return;
+      try {
+        devices.flush(deviceId);
+      } catch {
+        // The record was closed first: what it last wrote stands.
+      }
     });
     // `ws` closes the socket after an error of its own (a frame past its limit, bad UTF-8).
     socket.on("error", () => {});
@@ -441,7 +513,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
 
   const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
-    if (!hostAllowed(request) || named(request, "origin") > 1) return answerAndClose(socket, 403);
+    const host = request.headers.host?.toLowerCase() ?? "";
+    const ownerHost = hostAllowed(request);
+    // A host a code or a session was given for lets in device sessions only.
+    const deviceHost = !ownerHost && named(request, "host") === 1 && devices.hosts().has(host);
+    if (!(ownerHost || deviceHost) || named(request, "origin") > 1) {
+      return answerAndClose(socket, 403);
+    }
     const path = pathOf(request);
     if (path === undefined) return answerAndClose(socket, 400);
     if (path !== "/ws") return answerAndClose(socket, 404);
@@ -450,7 +528,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       (connection) => connection.scopes === undefined && !connection.refused,
     );
     if (pending.length >= MAX_PENDING_SOCKETS) return answerAndClose(socket, 503);
-    sockets.handleUpgrade(request, socket, head, (ws) => accept(ws));
+    sockets.handleUpgrade(request, socket, head, (ws) => accept(ws, host, deviceHost));
   };
 
   /** The tools' requests: the same host check as an upgrade, and no browser page at all. */
@@ -535,6 +613,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const shutDown = async (): Promise<void> => {
     unsubscribe();
     unsubscribePrograms?.();
+    devices.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();
     const open = [...connections].map(({ socket }) => socket);
