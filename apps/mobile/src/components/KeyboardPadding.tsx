@@ -6,7 +6,7 @@
 // the keyboard, coming out only once the keyboard had stopped. Animated moves the padding itself,
 // over the keyboard event's duration, on the curve the keyboard follows.
 
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   Animated,
   Easing,
@@ -30,7 +30,7 @@ export function KeyboardPadding({ style, onLayout, ...props }: ViewProps) {
   const frame = useRef<LayoutRectangle | null>(null);
   const keyboard = useRef<KeyboardMetrics | null>(null);
   const shown = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const move = (event: KeyboardEvent, up: boolean) => {
       keyboard.current = up ? event.endCoordinates : null;
       const next = overlap(frame.current, keyboard.current);
