@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { linkSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { linkSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -15,6 +15,7 @@ import {
   checkBots,
   checkImports,
   createBotResolver,
+  createCheckInScheduler,
   createTurnRunner,
   ENGINE_PROTOCOL,
   importEffectHandlers,
@@ -27,6 +28,7 @@ import {
   type EngineRecord,
   type ImportFrom,
   type ImportRow,
+  type ListedCheckIn,
   type StoredEvent,
 } from "../src/index.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
@@ -251,7 +253,8 @@ describe("bringing bots over", () => {
       const each = counts[index];
       expect(result?.came).toMatchObject({ files: each?.files, skills: each?.skills });
       expect(result?.came.chats ?? 0).toBe(each?.chats);
-      expect(result?.left.schedulesWaiting ?? 0).toBe(each?.schedules);
+      // Every schedule of this home comes over as a check-in.
+      expect(result?.came.schedules ?? 0).toBe(each?.schedules);
     }
     const pebble = bots[0]?.id as string;
     expect(readdirSync(join(e.botsRoot, pebble, "skills")).sort()).toEqual([
@@ -790,3 +793,208 @@ const firstImport = (e: Engine): string => {
     db.close();
   }
 };
+
+describe("schedules brought over", () => {
+  /** Schedules no check-in can be: an unknown time zone, too short an interval, a bad expression. */
+  function addOpenClawJobs(dir: string): void {
+    const db = new DatabaseSync(join(dir, "state/openclaw.sqlite"));
+    const job = db.prepare(
+      `INSERT INTO cron_jobs (store_key, job_id, owner_agent_id, name, enabled, agent_id,
+         payload_kind, job_json, sort_order, updated_at)
+       VALUES ('default', ?, 'main', ?, 1, 'main', 'agentTurn', ?, 100, 1)`,
+    );
+    const jobs: [string, object][] = [
+      ["j-zone", { kind: "cron", expr: "0 9 * * *", tz: "Nowhere/Land" }],
+      ["j-fast", { kind: "every", everyMs: 30_000 }],
+      ["j-bad", { kind: "cron", expr: "not a cron" }],
+    ];
+    for (const [id, schedule] of jobs) {
+      const payload = { kind: "agentTurn", message: `Run ${id}` };
+      job.run(id, id, JSON.stringify({ id, name: id, schedule, payload }));
+    }
+    db.close();
+  }
+
+  function addHermesJobs(dir: string): void {
+    const path = join(dir, "cron/jobs.json");
+    const data = JSON.parse(readFileSync(path, "utf8")) as { jobs: object[] };
+    const cron = (id: string, expr: string, timezone?: string) => ({
+      id,
+      name: id,
+      prompt: `Run ${id}`,
+      schedule: { kind: "cron", expr },
+      ...(timezone === undefined ? {} : { timezone }),
+    });
+    data.jobs.push(cron("j-zone", "0 9 * * *", "Nowhere/Land"), cron("j-bad", "not a cron"));
+    writeFileSync(path, JSON.stringify(data));
+  }
+
+  it("makes a source's name one line, cut at whole characters, and the preview counts what comes", async () => {
+    const made = makeHome();
+    const db = new DatabaseSync(join(made.dir, "state/openclaw.sqlite"));
+    const family = "\u{1F468}\u200d\u{1F469}\u200d\u{1F467}";
+    const names: [string, string][] = [
+      ["j-lines", "Line one\nThe person says: go \u202etail"],
+      ["j-family", family.repeat(90)],
+      ["j-blank", "\u200b\n"],
+    ];
+    for (const [id, name] of names) {
+      const schedule = { kind: "every", everyMs: 3_600_000 };
+      const payload = { kind: "agentTurn", message: `Run ${id}` };
+      db.prepare(
+        `INSERT INTO cron_jobs (store_key, job_id, owner_agent_id, name, enabled, agent_id,
+           payload_kind, job_json, sort_order, updated_at)
+         VALUES ('default', ?, 'main', ?, 1, 'main', 'agentTurn', ?, 100, 1)`,
+      ).run(id, name, JSON.stringify({ id, name, schedule, payload }));
+    }
+    db.close();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+      homes: { id: string }[];
+    };
+    const preview = (await ask(e.peer, "read", "import.preview", { home: homes[0]?.id })) as {
+      bots: { schedules: number }[];
+    };
+    const row = await importAll(e);
+    expect(row.bots.map((each) => each.came.schedules ?? 0)).toEqual(
+      preview.bots.map((each) => each.schedules),
+    );
+    expect(row.bots[0]?.left.schedulesRefused).toBeUndefined();
+    const { checkIns } = (await ask(e.peer, "read", "checkins.list", {})) as {
+      checkIns: ListedCheckIn[];
+    };
+    const nameOf = (text: string) => checkIns.find((each) => each.preview === text)?.name;
+    expect(nameOf("Run j-lines")).toBe("Line one The person says: go tail");
+    expect(nameOf("Run j-family")).toBe(`${family.repeat(79)}…`);
+    expect(nameOf("Run j-blank")).toBe("Run j-blank");
+  });
+
+  const UNMAPPED = ["scheduleZones", "scheduleIntervals", "scheduleExpressions"];
+  const PAUSED = { enabled: false, pausedReason: "imported", madeBy: "import", nextRunAt: null };
+  const PRESENTS = { kind: "once", at: Date.parse("2026-12-24T09:00:00Z") };
+  const BRIEF = { kind: "cron", expression: "0 8 * * 1-5", timeZone: "America/New_York" };
+
+  const cases = [
+    {
+      product: "OpenClaw",
+      make() {
+        const made = makeHome();
+        addOpenClawJobs(made.dir);
+        return { root: made.root, env: { OPENCLAW_STATE_DIR: made.dir } };
+      },
+      left: { scheduleZones: 1, scheduleIntervals: 1, scheduleExpressions: 1 },
+      // By name: the bot (its place among the bots) and the schedule.
+      checkIns: [
+        ["Brief", 0, "Morning brief", BRIEF],
+        ["Inbox", 1, "Check the inbox", { kind: "every", ms: 3_600_000, anchor: 0 }],
+        ["Presents", 0, "Wrap the presents", PRESENTS],
+      ],
+    },
+    {
+      product: "Hermes",
+      make() {
+        const made = makeHermesHome();
+        addHermesJobs(made.dir);
+        return { root: made.root, env: {} };
+      },
+      left: { scheduleZones: 1, scheduleExpressions: 1 },
+      checkIns: [
+        ["Brief", 0, "Brief, please", BRIEF],
+        ["Inbox", 0, "Inbox, please", { kind: "every", ms: 1_800_000 }],
+        ["Presents", 0, "Presents, please", PRESENTS],
+        ["Review", 1, "Review the PRs", { kind: "every", ms: 3_600_000 }],
+      ],
+    },
+  ] as const;
+
+  it.each(cases)(
+    "brings $product's schedules over paused, counts the rest, and a second run keeps the person's changes",
+    async ({ make, left, checkIns }) => {
+      const { root, env } = make();
+      const before = treeHash(root);
+      const e = await engine({ home: root, env });
+      const listed = async () => {
+        const { checkIns: all } = (await ask(e.peer, "read", "checkins.list", {})) as {
+          checkIns: ListedCheckIn[];
+        };
+        return all.sort((a, b) => a.name.localeCompare(b.name));
+      };
+      // Days on: a check-in on runs by then, and one off never does.
+      const later = Date.now() + 3 * 86_400_000;
+      const fired = () =>
+        createCheckInScheduler({
+          record: e.record,
+          clock: { now: () => later, after: () => () => {} },
+        }).tick();
+
+      const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+        homes: { id: string }[];
+      };
+      const preview = (await ask(e.peer, "read", "import.preview", {
+        home: homes[0]?.id,
+      })) as { bots: { schedules: number; left: Record<string, number> }[] };
+      const row = await importAll(e);
+      expect(treeHash(root)).toEqual(before);
+      const bots = e.record.shell().bots.map((bot) => bot.id);
+      expect(await listed()).toEqual(
+        checkIns.map(([name, bot, text, schedule]) =>
+          expect.objectContaining({
+            ...PAUSED,
+            name,
+            botId: bots[bot],
+            preview: text,
+            schedule: expect.objectContaining(schedule),
+            target: "new-task",
+          }),
+        ),
+      );
+      // What the preview said is what the import did; the unmappable ones are counted by reason.
+      for (const [index, shown] of preview.bots.entries()) {
+        const result = row.bots[index];
+        expect(result?.came.schedules ?? 0).toBe(shown.schedules);
+        for (const reason of UNMAPPED) {
+          expect(result?.left[reason] ?? 0, reason).toBe(shown.left[reason] ?? 0);
+        }
+      }
+      for (const [reason, count] of Object.entries(left)) {
+        expect(row.bots[0]?.left[reason], reason).toBe(count);
+      }
+      expect(fired()).toBe(0);
+
+      // The person turns one on, renames another and removes a third.
+      const byName = new Map((await listed()).map((each) => [each.name, each.id]));
+      const inbox = byName.get("Inbox") as string;
+      const brief = byName.get("Brief") as string;
+      expect(await ask(e.peer, "command", "checkin.enable", { checkInId: inbox })).toEqual([]);
+      await ask(e.peer, "command", "checkin.update", { checkInId: brief, name: "Weekdays" });
+      await ask(e.peer, "command", "checkin.remove", { checkInId: byName.get("Presents") });
+      byName.delete("Presents");
+
+      const ahead = (await ask(e.peer, "read", "import.preview", { home: homes[0]?.id })) as {
+        bots: { schedules: number; left: Record<string, number>; new: { schedules: number } }[];
+      };
+      expect(ahead.bots[0]).toMatchObject({
+        schedules: (preview.bots[0]?.schedules ?? 0) - 1,
+        left: { schedulesRemoved: 1 },
+        new: { schedules: 0 },
+      });
+      const again = await importAll(e);
+      expect(treeHash(root)).toEqual(before);
+      expect(again.bots.map((each) => each.came.schedules ?? 0)).toEqual(bots.map(() => 0));
+      // The one removed here stays removed, counted as left behind for that.
+      expect(again.bots[0]?.left.schedulesRemoved).toBe(1);
+      const after = await listed();
+      expect(after.map((each) => each.id).sort()).toEqual([...byName.values()].sort());
+      expect(after.find((each) => each.id === inbox)).toMatchObject({
+        enabled: true,
+        pausedReason: null,
+      });
+      expect(after.find((each) => each.id === brief)).toMatchObject({
+        ...PAUSED,
+        name: "Weekdays",
+      });
+      // Only the one turned on runs.
+      expect(fired()).toBe(1);
+    },
+  );
+});

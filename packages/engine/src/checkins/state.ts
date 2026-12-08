@@ -5,7 +5,7 @@ import { nextRun, type Schedule } from "./schedule.ts";
 
 export type CheckInTarget = "new-task" | "one-task";
 export type PauseReason = "person" | "imported" | "bot-removed";
-export type RunStatus = "sent" | "skipped-missed" | "skipped-busy" | "failed";
+export type RunStatus = "sent" | "skipped-missed" | "skipped-busy" | "skipped-too-soon" | "failed";
 export type MadeBy = "person" | "bot" | "import";
 
 /** A message sent to a bot by itself at set times. */
@@ -30,6 +30,10 @@ export interface CheckIn {
   /** For an import: the id it had where it came from. */
   sourceId: string | null;
   createdAt: number;
+  /** For one a bot made: the task it was scheduled in, which the tasks its runs make start from. */
+  startedByTask: string | null;
+  /** How deep in a chain of started tasks the tasks its runs make are. */
+  chainDepth: number;
 }
 
 export interface CheckInRun {
@@ -71,6 +75,8 @@ export const toCheckIn = (row: Row): CheckIn => ({
   madeBy: String(row.made_by) as MadeBy,
   sourceId: orNull(row.source_id, String),
   createdAt: Number(row.created_at),
+  startedByTask: orNull(row.started_by_task, String),
+  chainDepth: Number(row.chain_depth ?? 0),
 });
 
 export const toRun = (row: Row): CheckInRun => ({
@@ -93,6 +99,10 @@ export interface CheckInView {
   lastRunWithTask(checkInId: string): CheckInRun | undefined;
   /** Whether the check-in has a run for that slot. */
   ranAt(checkInId: string, slot: number): boolean;
+  /** How many check-ins the bot has that it made itself. */
+  botMadeCheckIns(botId: string): number;
+  /** Whether the person removed the check-in an import made from `sourceId`. */
+  checkInSourceRemoved(sourceId: string): boolean;
 }
 
 export function checkInView(db: DatabaseSync): CheckInView {
@@ -116,6 +126,15 @@ export function checkInView(db: DatabaseSync): CheckInView {
       db
         .prepare("SELECT 1 FROM check_in_runs WHERE check_in_id = ? AND slot = ?")
         .get(checkInId, slot) !== undefined,
+    checkInSourceRemoved: (sourceId) =>
+      db.prepare("SELECT 1 FROM removed_check_in_sources WHERE source_id = ?").get(sourceId) !==
+      undefined,
+    botMadeCheckIns: (botId) =>
+      Number(
+        db
+          .prepare("SELECT COUNT(*) AS made FROM check_ins WHERE bot_id = ? AND made_by = 'bot'")
+          .get(botId)?.made ?? 0,
+      ),
   };
 }
 
@@ -223,8 +242,9 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     const made = event.payload.checkIn as Omit<CheckIn, "createdAt">;
     db.prepare(
       `INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
-         paused_reason, next_run_at, made_by, source_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         paused_reason, next_run_at, made_by, source_id, created_at, task_id, started_by_task,
+         chain_depth)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       made.id,
       made.botId,
@@ -238,6 +258,9 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       made.madeBy,
       made.sourceId,
       event.occurredAt,
+      made.taskId ?? null,
+      made.startedByTask ?? null,
+      made.chainDepth ?? 0,
     );
   },
   "checkin.changed"(db, event) {
@@ -245,6 +268,12 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
   },
   "checkin.removed"(db, event) {
     const id = idOf(event);
+    const { sourceId } = event.payload;
+    if (typeof sourceId === "string") {
+      db.prepare("INSERT OR IGNORE INTO removed_check_in_sources (source_id) VALUES (?)").run(
+        sourceId,
+      );
+    }
     db.prepare("DELETE FROM check_in_runs WHERE check_in_id = ?").run(id);
     db.prepare("DELETE FROM check_ins WHERE id = ?").run(id);
   },

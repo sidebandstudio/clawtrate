@@ -247,6 +247,57 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE UNIQUE INDEX tasks_one_main ON tasks (bot_id) WHERE main = 1;
     `,
   },
+  {
+    version: 10,
+    // A run of a check-in a bot made can be skipped as too soon: both tables are made again with
+    // that status allowed, the runs' table first, so no row ever names a check-in that is gone.
+    // A check-in a bot made keeps the task it was scheduled in, and how deep the tasks it makes are.
+    // An imported check-in the person removed is remembered by its source, so no import makes it again.
+    sql: `
+      CREATE TABLE check_ins_v12 (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL,
+        schedule_json TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ('new-task', 'one-task')),
+        task_id TEXT,
+        enabled INTEGER NOT NULL,
+        paused_reason TEXT CHECK (paused_reason IN ('person', 'imported', 'bot-removed')),
+        next_run_at INTEGER,
+        last_run_at INTEGER,
+        last_status TEXT CHECK (last_status IN
+          ('sent', 'skipped-missed', 'skipped-busy', 'skipped-too-soon', 'failed')),
+        last_error TEXT,
+        made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),
+        source_id TEXT UNIQUE,
+        created_at INTEGER NOT NULL,
+        started_by_task TEXT,
+        chain_depth INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT INTO check_ins_v12 (id, bot_id, name, text, schedule_json, target, task_id, enabled, paused_reason, next_run_at, last_run_at, last_status, last_error, made_by, source_id, created_at)
+        SELECT id, bot_id, name, text, schedule_json, target, task_id, enabled, paused_reason, next_run_at, last_run_at, last_status, last_error, made_by, source_id, created_at FROM check_ins;
+      CREATE TABLE check_in_runs_v12 (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL REFERENCES check_ins_v12 (id),
+        slot INTEGER NOT NULL,
+        fired_at INTEGER NOT NULL,
+        task_id TEXT,
+        turn_id TEXT,
+        status TEXT NOT NULL CHECK (status IN
+          ('sent', 'skipped-missed', 'skipped-busy', 'skipped-too-soon', 'failed')),
+        reason TEXT
+      );
+      INSERT INTO check_in_runs_v12 SELECT * FROM check_in_runs;
+      DROP TABLE check_in_runs;
+      DROP TABLE check_ins;
+      ALTER TABLE check_ins_v12 RENAME TO check_ins;
+      ALTER TABLE check_in_runs_v12 RENAME TO check_in_runs;
+      CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
+      CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
+      CREATE TABLE IF NOT EXISTS removed_check_in_sources (source_id TEXT PRIMARY KEY);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
