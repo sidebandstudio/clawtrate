@@ -1579,7 +1579,8 @@ export function Rail({
           : []),
       ],
     },
-    ...(forgetUrl
+    // The engine doesn't answer `nameGateway` yet.
+    ...(forgetUrl && !connection.engine
       ? [
           {
             kind: "item",

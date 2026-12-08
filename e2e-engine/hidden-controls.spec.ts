@@ -28,4 +28,5 @@ test("a task on the engine has no Computer tab and no gateway menu item", async 
   const menu = page.getByRole("menu");
   await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
   await expect(menu).not.toContainText("OpenClaw");
+  await expect(menu.getByRole("menuitem", { name: /gateway/ })).toHaveCount(0);
 });

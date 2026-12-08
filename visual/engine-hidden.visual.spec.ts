@@ -1,7 +1,7 @@
 // The main window and a task on the engine against approved baselines, dark, at 1440 and at phone
 // width: the Work pane with no Computer tab (a pane kept on Computer opens on Details), and the
-// rail's connection menu with nothing of OpenClaw. The fixture's connection is made the engine's
-// as its client folds it (packages/engine-client/src/fold/connection.ts).
+// rail's connection menu with nothing of OpenClaw and no naming of the connection. The fixture's
+// connection is made the engine's as its client folds it (packages/engine-client/src/fold/connection.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -47,6 +47,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const menu = page.getByRole("menu");
       await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
       await expect(menu).not.toContainText("OpenClaw");
+      await expect(menu.getByRole("menuitem", { name: /gateway/ })).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-connection-menu-dark-${size.name}.png`);
     });
