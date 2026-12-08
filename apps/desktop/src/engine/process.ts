@@ -75,9 +75,11 @@ const SYSTEM_CLOCK: EngineClock = {
 /** The engine didn't start: another program holds the port it keeps for its devices. */
 export class EnginePortTakenError extends Error {
   readonly code = "PORT_TAKEN";
-  constructor(readonly port: number) {
+  readonly port: number;
+  constructor(port: number) {
     super(`Port ${port} is in use by another program.`);
     this.name = "EnginePortTakenError";
+    this.port = port;
   }
 }
 
