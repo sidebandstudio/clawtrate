@@ -5,9 +5,10 @@
 // set the bot's model to an Anthropic one. The answers below are what a development gateway of
 // each version sent, up to the paste step; past it, they follow the source
 // (`setup-inference-credentials-*.mjs`, `setup-model-selection-*.mjs`).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { AccountsEngine } from "../src/accounts-engine.ts";
+import { HELP_READ_MS } from "../src/diagnostics.ts";
 import {
   initialAccountsState,
   setupTokenMethods,
@@ -17,7 +18,7 @@ import {
   type SignInState,
 } from "../src/accounts.ts";
 import { accountsClient, AccountsGateway } from "./accounts-fake.ts";
-import { until } from "./fake-gateway.ts";
+import { deferred, sleep, until } from "./fake-gateway.ts";
 
 type Json = Record<string, unknown>;
 
@@ -739,6 +740,60 @@ describe("a Claude plan's setup token (#932)", () => {
     await until(() => accounts().signIn?.result != null);
     expect(accounts().signIn?.stage).toBe("failed");
     expect(anthropic).toEqual([]);
+    client.stop();
+  });
+
+  it("#1738: a repair reconnect with a setup sign-in in progress sends nothing for it while the repair runs, then ends it and removes its saved token once Help's checks are done", async () => {
+    const { fake, anthropic } = setupGateway();
+    const { client, accounts } = await accountsClient({ setupTokenSignIn: true, gateway: fake });
+    const gateway = fake.gateway;
+    await client.startSignIn(SETUP_TOKEN_METHOD, null);
+    const id = accounts().signIn!.id;
+    // As if the token was taken and saved just before the repair reconnected.
+    anthropic.push({ id: SAVED, status: "static" });
+    const hang = deferred<unknown>();
+    const identity = gateway.handlers["gateway.identity.get"]!;
+    gateway.handlers["gateway.identity.get"] = () => hang.promise;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const first = client.checkHelp();
+      await vi.advanceTimersByTimeAsync(HELP_READ_MS);
+      await first;
+    } finally {
+      vi.useRealTimers();
+    }
+    // The repair's own read waits until the hello's has named the gateway and its upkeep ran, so
+    // a cancel sent from the hello would land while the repair is still running.
+    let reads = 0;
+    gateway.handlers["gateway.identity.get"] = async (params) => {
+      if (client.state.help?.status === "repairing" && ++reads === 2) {
+        await until(() => client.state.connection.gatewayId !== null);
+        await sleep(200);
+      }
+      return identity(params);
+    };
+    const during: string[] = [];
+    for (const method of [
+      "wizard.cancel",
+      "models.authStatus",
+      "models.list",
+      "models.authLogout",
+    ]) {
+      const handler = gateway.handlers[method]!;
+      gateway.handlers[method] = (params) => {
+        if (client.state.help?.status === "repairing") during.push(method);
+        return handler(params);
+      };
+    }
+    const connects = gateway.connects.length;
+    await client.repairHelp();
+    expect(client.state.help).toMatchObject({ repair: "restored" });
+    // The connection stays up: the setup session is cancelled and its token removed on it.
+    await until(() => accounts().signIn?.result !== null);
+    expect(gateway.calls("wizard.cancel")).toContainEqual({ sessionId: id });
+    expect(anthropic).toEqual([]);
+    expect(during).toEqual([]);
+    expect(gateway.connects.length).toBe(connects + 1);
     client.stop();
   });
 });

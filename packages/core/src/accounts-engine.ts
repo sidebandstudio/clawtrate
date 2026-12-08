@@ -5582,8 +5582,11 @@ export class AccountsEngine {
 
   // The connection -------------------------------------------------------------------------
 
-  /** After a hello: a sign-in from the last connection has ended with it; read again. */
-  /** `reload: false`: a reconnect made only to check again (Get help's repair) reads nothing. */
+  /**
+   * After a hello: a sign-in from the last connection has ended with it; read again.
+   * `reload: false`: a reconnect made only to check again (Get help's repair) ends any active
+   * sign-in locally and sends nothing. The repair calls `confirmEnded` once its checks are done.
+   */
   onHello({ reload = true }: { reload?: boolean } = {}): void {
     const signIn = this.ctx.get().signIn;
     if (signIn?.flow === "token" && !this.setupTokenEnabled()) {
@@ -5595,29 +5598,36 @@ export class AccountsEngine {
     } else if (signIn && isActive(signIn)) {
       this.setSignIn(signIn.id, { stage: "ended", step: null, cancelling: false, saving: false });
     }
-    // So is one that ended unsure (it stays failed) whose read the closed connection dropped.
+    if (!reload) return;
+    // Only once a screen has asked: the accounts are read for the screens that show them.
+    if (!this.confirmEnded() && this.ctx.get().status !== "idle") void this.load();
+  }
+
+  /**
+   * Confirm a sign-in that ended with the last connection, or one that ended unsure (it stays
+   * failed) whose read the closed connection dropped. False when there is none.
+   */
+  confirmEnded(): boolean {
     const ended = this.ctx.get().signIn;
     if (
-      (ended?.stage === "ended" || (ended?.stage === "failed" && ended.unsure)) &&
-      (ended.result === null || ended.result.readFailed)
-    ) {
-      // The gateway's setup session isn't bound to a connection (#932): it is ended here, then
-      // what it may have saved is removed; never on another gateway answering at the address.
-      const cancelled =
-        ended.result === null &&
-        this.setupTokenEnabled() &&
-        ended.flow === "token" &&
-        this.onSetupGateway(ended.id)
-          ? this.ctx
-              .request("wizard.cancel", { sessionId: ended.id })
-              .then(() => undefined)
-              .catch(() => undefined)
-          : Promise.resolve();
-      void cancelled.then(() => this.afterSignIn(ended.id, ended.known));
-    } else if (reload && this.ctx.get().status !== "idle") {
-      // Only once a screen has asked: the accounts are read for the screens that show them.
-      void this.load();
-    }
+      !(ended?.stage === "ended" || (ended?.stage === "failed" && ended.unsure)) ||
+      (ended.result !== null && !ended.result.readFailed)
+    )
+      return false;
+    // The gateway's setup session isn't bound to a connection (#932): it is ended here, then
+    // what it may have saved is removed; never on another gateway answering at the address.
+    const cancelled =
+      ended.result === null &&
+      this.setupTokenEnabled() &&
+      ended.flow === "token" &&
+      this.onSetupGateway(ended.id)
+        ? this.ctx
+            .request("wizard.cancel", { sessionId: ended.id })
+            .then(() => undefined)
+            .catch(() => undefined)
+        : Promise.resolve();
+    void cancelled.then(() => this.afterSignIn(ended.id, ended.known));
+    return true;
   }
 
   /** The connection went: what waits on it is let go. */

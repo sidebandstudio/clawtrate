@@ -15104,6 +15104,14 @@ export class ClawtrateClient {
       .then(() => {
         if (generation !== this.generation || epoch !== this.epoch) return;
         this.accounts.onHello({ reload: !forHelp });
+        // A sign-in the repair's reconnect ended is confirmed once Help's checks are done (#1738).
+        if (forHelp)
+          void (this.helpRepairing ?? Promise.resolve())
+            .catch(() => {})
+            .then(() => {
+              if (generation === this.generation && epoch === this.epoch)
+                this.accounts.confirmEnded();
+            });
         this.gatewaySettings.onHello();
         void this.t3.connected();
         // Every connect reads the list again: runs that started or ended while away are in it.
