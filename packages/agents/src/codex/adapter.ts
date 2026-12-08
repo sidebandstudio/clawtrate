@@ -3,9 +3,12 @@
 import type {
   AgentAdapter,
   AgentCapabilities,
+  AgentLook,
   AgentSession,
+  LookInput,
   NameTaskInput,
   OpenSessionInput,
+  ProgramLaunch,
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { ProgramNotFoundError } from "../find.ts";
@@ -14,12 +17,15 @@ import {
   codexLaunch,
   codexNameCall,
   codexToolServerList,
+  CODEX_SIGN_IN,
   CODEX_TOOL_SERVER_LIST_MS,
+  codexProgramLaunch,
   enabledToolServers,
   findCodex,
   refuseNul,
   type CodexLaunch,
 } from "./launch.ts";
+import { readCodexAccount } from "./account.ts";
 import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
 import { Secrets } from "./scrub.ts";
 import { CodexSession } from "./session.ts";
@@ -30,7 +36,7 @@ export interface CodexAdapterOptions {
   readonly version: string;
   /** Codex's program, when not the `codex` on the person's PATH. */
   readonly codexPath?: string;
-  /** Starts the program; tests give a recording's transport instead. */
+  /** Starts the program, a look's `codex app-server` too; tests give a recording's transport instead. */
   readonly start?: (launch: CodexLaunch) => CodexProcess;
   /** Times each request's deadline; tests give their own. */
   readonly clock?: Clock;
@@ -82,6 +88,44 @@ export class CodexAdapter implements AgentAdapter {
     const session = new CodexSession(process, input, this.#options.clock);
     await session.open(this.#options.version);
     return session;
+  }
+
+  /** The account of the `codex` a session would start, read over a short-lived `codex app-server`. */
+  async look(input: LookInput): Promise<AgentLook> {
+    const codex = await findCodex(input.env, this.#options.codexPath);
+    if (codex === undefined) return { found: false };
+    if (input.signal.aborted) return { found: true, signedIn: false };
+    const start = this.#options.start ?? spawnCodex;
+    let process: CodexProcess;
+    try {
+      process = start(codexProgramLaunch(codex, ["app-server"], input));
+    } catch {
+      return { found: true, signedIn: false };
+    }
+    const stopped = new Promise<null>((resolve) =>
+      input.signal.addEventListener("abort", () => resolve(null), { once: true }),
+    );
+    try {
+      const account = await Promise.race([
+        readCodexAccount(process.transport, this.#options.version).catch(() => null),
+        stopped,
+      ]);
+      if (account === null) return { found: true, signedIn: false };
+      const plan = account.account?.type === "chatgpt" ? account.account.planType : undefined;
+      return {
+        found: true,
+        signedIn: account.signedIn,
+        ...(plan === undefined || plan === "unknown" ? {} : { plan }),
+      };
+    } finally {
+      process.stop();
+    }
+  }
+
+  /** `codex login` of the `codex` a session would start. */
+  async signInLaunch(input: LookInput): Promise<ProgramLaunch | undefined> {
+    const codex = await findCodex(input.env, this.#options.codexPath);
+    return codex === undefined ? undefined : codexProgramLaunch(codex, CODEX_SIGN_IN, input);
   }
 
   /**

@@ -53,9 +53,13 @@ export async function findCodex(
   return programOnPath("codex", env);
 }
 
-/** Codex's own sign-in, `codex login` with no flags, of the `codex` found, on `home` when named. */
-export function codexSignInLaunch(
+/** Codex's own sign-in, with no flags. */
+export const CODEX_SIGN_IN: readonly string[] = ["login"];
+
+/** `codex` found by `findCodex` with these arguments, in `cwd`, on `home` when one is named. */
+export function codexProgramLaunch(
   codex: string,
+  args: readonly string[],
   input: {
     readonly env: Readonly<Record<string, string>>;
     readonly home?: string;
@@ -64,7 +68,6 @@ export function codexSignInLaunch(
   host: LaunchHost = THIS_HOST,
 ): CodexLaunch {
   const env = codexEnv(input.env, input.home);
-  const args = ["login"];
   if (host.platform !== "win32") return { command: codex, args, cwd: input.cwd, env };
   return { ...windowsCommand(codex, args, env), cwd: input.cwd, env };
 }

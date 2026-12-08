@@ -120,6 +120,22 @@ export {
   type SubscriptionOptions,
 } from "./subscriptions/record.ts";
 export type { LimitWindow, ShellSubscription, SubscriptionLimits } from "./wire/frames.ts";
+export type { AgentState, ShellAgent, SignInEnd } from "./wire/frames.ts";
+export {
+  INSTALL_LIMIT_MS,
+  LOOK_DEADLINE_MS,
+  SIGN_IN_LIMIT_MS,
+  SIGN_IN_LOOK_MS,
+  setUpStarter,
+  spawnSetUpProgram,
+  type AgentSetUp,
+  type InstallAnswer,
+  type SetUpChild,
+  type SignInAnswer,
+  type StartSetUpProgram,
+  type SubscriptionLook,
+} from "./agents/setup.ts";
+export { installLine, signInCommand, withInstallerFolders } from "./agents/installers.ts";
 export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
 export { HomeInUseError } from "./home.ts";
 export { ENGINE_RULES } from "./rules.ts";

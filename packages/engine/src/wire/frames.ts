@@ -223,6 +223,36 @@ export interface ShellSubscription {
   out: { until: number | null } | null;
 }
 
+/**
+ * An agent's program on the engine's computer, for its default subscription: `looking` until the
+ * engine's first look at it ends.
+ */
+export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found";
+
+/** How the last sign-in the engine started ended: signed in, or not by its end. */
+export type SignInEnd = "finished" | "not-finished";
+
+/** What the shell carries of an agent's program, and what the engine can do to get it ready. */
+export interface ShellAgent {
+  agent: BotAgent;
+  state: AgentState;
+  /** The plan's short name, with `ready`, when the program reports one. */
+  plan?: string;
+  /** When the last look at it ended; null before the first. */
+  lookedAt: number | null;
+  /** Whether this engine may run `installCommand` and start the sign-in here. */
+  canInstall: boolean;
+  canSignIn: boolean;
+  /** The one line an install runs on this computer, as text to show; null with none for it. */
+  installCommand: string | null;
+  /** The one command a person runs to sign in on this computer, as text to show. */
+  signInCommand: string | null;
+  installing: boolean;
+  signingIn: boolean;
+  /** How the last sign-in the engine started for it ended; null before one has. */
+  lastSignIn: SignInEnd | null;
+}
+
 /** A task as the list shows it. */
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
@@ -245,6 +275,8 @@ export interface Shell {
   import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */
   subscriptions: ShellSubscription[];
+  /** Each agent program a bot can run on, as last looked at; absent from an engine that cannot look. */
+  agents?: ShellAgent[];
 }
 
 /** A reply while it streams: its whole text so far. It is not stored; the whole message follows. */

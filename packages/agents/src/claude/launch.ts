@@ -119,6 +119,9 @@ export async function findClaude(
   );
 }
 
+/** Claude Code's own sign-in, with no flags. */
+export const CLAUDE_SIGN_IN: readonly string[] = ["auth", "login"];
+
 /** The variable Claude Code reads its configuration folder from: its settings and sign-in. */
 export const CLAUDE_HOME_VARIABLE = "CLAUDE_CONFIG_DIR";
 

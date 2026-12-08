@@ -67,6 +67,41 @@ export interface AgentAdapter {
    * signal aborts; the error never carries the environment or what the program printed.
    */
   nameTask?(input: NameTaskInput): Promise<string>;
+  /**
+   * Whether the agent's program is on this computer, found as a session finds it, and signed in,
+   * on `home` when one is given. Never rejects: a check that fails or is stopped is not signed in.
+   * Nothing the program printed is in the answer.
+   */
+  look?(input: LookInput): Promise<AgentLook>;
+  /**
+   * The agent program's own sign-in, with no flags, of the program a session would start, on
+   * `home` when one is given; undefined when there is no program. It starts nothing.
+   */
+  signInLaunch?(input: LookInput): Promise<ProgramLaunch | undefined>;
+}
+
+export interface LookInput {
+  readonly env: Readonly<Record<string, string>>;
+  /** A subscription's home, passed as a session is given it; the program's own when not given. */
+  readonly home?: string;
+  readonly cwd: string;
+  /** Ends the look's checks; the look then answers not signed in. */
+  readonly signal: AbortSignal;
+}
+
+export type AgentLook =
+  | { readonly found: false }
+  /** `plan` is the plan's short name, only when the program reports a known one. */
+  | { readonly found: true; readonly signedIn: boolean; readonly plan?: string };
+
+/** A program and how it is started. */
+export interface ProgramLaunch {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+  /** The arguments are already quoted for `cmd.exe`. */
+  readonly windowsVerbatimArguments?: true;
 }
 
 export interface TurnFile {

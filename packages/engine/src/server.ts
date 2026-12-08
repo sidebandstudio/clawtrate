@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import engine from "../package.json" with { type: "json" };
+import type { AgentWork } from "./agents/setup.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
@@ -92,6 +93,8 @@ export interface EngineServerOptions {
   live?: Live;
   /** The tools for agents, answered at `/mcp`; told the address once the server listens. */
   tools?: ToolEndpoint;
+  /** The agents' programs as last looked at, sent in the shell, which is sent again on a change. */
+  programs?: Pick<AgentWork, "list" | "subscribe">;
 }
 
 type Answered = { value: unknown } | { refused: string };
@@ -178,7 +181,7 @@ export function checkOwnerSecret(secret: unknown): void {
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
-  const { tools } = options;
+  const { tools, programs } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
@@ -206,7 +209,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.socket.close(1008);
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
   };
-  const shellFrame = (): ServerFrame => ({ t: "shell", ...record.shell(clock.now()) });
+  const shellFrame = (): ServerFrame => ({
+    t: "shell",
+    ...record.shell(clock.now()),
+    ...(programs === undefined ? {} : { agents: programs.list() }),
+  });
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
@@ -519,8 +526,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   });
 
+  const unsubscribePrograms = programs?.subscribe(queueShell);
+
   const shutDown = async (): Promise<void> => {
     unsubscribe();
+    unsubscribePrograms?.();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();
     const open = [...connections].map(({ socket }) => socket);

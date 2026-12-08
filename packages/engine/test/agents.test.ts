@@ -1,0 +1,532 @@
+// The engine's look at the agents' programs, their install and the start of their sign-in. No
+// program is ever started: each test gives its own stand-in starters, and the programs it finds
+// are files in temporary folders that nothing runs.
+import { EventEmitter } from "node:events";
+import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  ClaudeAdapter,
+  type AgentAdapter,
+  CodexAdapter,
+  type AgentTransport,
+  type ProgramCall,
+  type ProgramLaunch,
+  type StartProgram,
+} from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { createAgentWork, setUpStarter, type SetUpChild } from "../src/agents/setup.ts";
+import {
+  INSTALL_LIMIT_MS,
+  LOOK_DEADLINE_MS,
+  ownEnvironment,
+  SIGN_IN_LOOK_MS,
+  startEngine,
+  subscriptionDeciders,
+  type ShellAgent,
+} from "../src/index.ts";
+import { callScope } from "../src/wire/scopes.ts";
+import { recordPath, testRecord } from "./helpers.ts";
+import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
+
+/** Something a check printed that must never be passed on. */
+const PRINTED = "someone@example.com";
+const CLAUDE_LINE = "curl -fsSL https://claude.ai/install.sh | bash";
+const CODEX_LINE = "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh";
+
+type Signed = "yes" | "no" | "slow";
+
+/** A file named like the program, which nothing runs. */
+function placeProgram(folder: string, name: string): string {
+  const path = join(folder, name);
+  writeFileSync(path, "#!/bin/sh\nexit 3\n");
+  chmodSync(path, 0o755);
+  return path;
+}
+
+/** Claude Code's two checks, answered by a stand-in: `--version`, then `auth status --json`. */
+function claudeChecks() {
+  const state = { signed: "no" as Signed, calls: [] as ProgramCall[] };
+  const start: StartProgram = (call) => {
+    state.calls.push(call);
+    if (call.args[0] === "--version") {
+      return { ended: Promise.resolve({ code: 0, stdout: "2.1.326 (Claude Code)\n" }), stop() {} };
+    }
+    if (state.signed === "slow") return { ended: new Promise(() => {}), stop() {} };
+    const loggedIn = state.signed === "yes";
+    const stdout = JSON.stringify({
+      loggedIn,
+      authMethod: "claude.ai",
+      subscriptionType: "max",
+      email: PRINTED,
+    });
+    return { ended: Promise.resolve({ code: loggedIn ? 0 : 1, stdout }), stop() {} };
+  };
+  return { state, start };
+}
+
+/** `codex app-server`, answered by a stand-in transport: the handshake and the account. */
+function codexChecks() {
+  const state = { signed: "no" as Signed, launches: [] as unknown[], stops: 0 };
+  const start = (launch: unknown) => {
+    state.launches.push(launch);
+    const frames = new EventEmitter();
+    const answer = (id: unknown, method: unknown): unknown => {
+      if (method === "initialize") return {};
+      if (method === "account/rateLimits/read") return { rateLimits: null };
+      if (state.signed === "yes") {
+        const account = { type: "chatgpt", email: PRINTED, planType: "plus", workspaceName: null };
+        return { account, requiresOpenaiAuth: true };
+      }
+      return { account: null, requiresOpenaiAuth: true };
+    };
+    const transport: AgentTransport = {
+      send(frame) {
+        const { id, method } = frame as { id?: number; method?: string };
+        if (id === undefined || (state.signed === "slow" && method === "account/read")) return;
+        queueMicrotask(() => frames.emit("frame", { id, result: answer(id, method) }));
+      },
+      onFrame(listener) {
+        frames.on("frame", listener);
+        return () => frames.off("frame", listener);
+      },
+      onExit: () => () => {},
+    };
+    return { transport, stop: () => void state.stops++ };
+  };
+  return { state, start };
+}
+
+/** Stands in for the installer's and the sign-in's start; each child ends when the test says. */
+function setUpStand() {
+  const launches: ProgramLaunch[] = [];
+  const children: (SetUpChild & { exit(code: number | null): void; ends: number })[] = [];
+  const start = (launch: ProgramLaunch) => {
+    launches.push(launch);
+    let exit!: (code: number | null) => void;
+    const exited = new Promise<number | null>((resolve) => (exit = resolve));
+    const child = {
+      exited,
+      exit,
+      ends: 0,
+      end: async () => {
+        child.ends += 1;
+        exit(null);
+      },
+    };
+    children.push(child);
+    return child;
+  };
+  return { launches, children, start };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+const until = (check: () => void) => vi.waitFor(check, { timeout: 5_000, interval: 5 });
+
+function setUpWork(options: { setUp?: boolean; env?: Record<string, string> } = {}) {
+  const folder = tempDir("agents-path-");
+  const cwd = tempDir("engine-home-");
+  const record = testRecord(recordPath(), { deciders: subscriptionDeciders({ engineHome: cwd }) });
+  const claude = claudeChecks();
+  const codex = codexChecks();
+  const stand = setUpStand();
+  const clock = manualClock();
+  const env = options.env ?? { PATH: folder };
+  const work = createAgentWork({
+    record,
+    agents: new Map<string, AgentAdapter>([
+      ["claude", new ClaudeAdapter({ startProgram: claude.start })],
+      ["codex", new CodexAdapter({ version: "0.0.0", start: codex.start })],
+    ]),
+    env,
+    cwd,
+    clock,
+    ...(options.setUp === false ? {} : { setUp: { start: stand.start, platform: "darwin" } }),
+  });
+  onTestFinished(() => work.close());
+  const call = (kind: string, payload: Record<string, unknown> = {}) =>
+    work.callers[kind]!(payload, new AbortController().signal);
+  const entry = (agent: string) => work.list().find((each) => each.agent === agent)!;
+  const addSubscription = (agent: string) => {
+    const home = realpathSync(tempDir(`${agent}-home-`));
+    const { receipt } = record.commit({
+      id: `add-${agent}`,
+      kind: "subscription.add",
+      payload: { agent, name: "Work", home },
+      at: 1,
+    });
+    return { id: receipt.made[0] as string, home };
+  };
+  return { work, folder, cwd, env, claude, codex, stand, clock, call, entry, addSubscription };
+}
+
+describe("the look at the agents' programs", () => {
+  it("is looking until the first look ends, then says each agent's state", async () => {
+    const { work, folder, claude, codex, entry } = setUpWork();
+    expect(work.list().map(({ agent, state }) => ({ agent, state }))).toEqual([
+      { agent: "codex", state: "looking" },
+      { agent: "claude", state: "looking" },
+    ]);
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({ state: "not-found", lookedAt: 0 });
+    expect(entry("codex")).toMatchObject({ state: "not-found" });
+    expect(claude.state.calls).toEqual([]);
+    expect(codex.state.launches).toEqual([]);
+
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    await work.lookAll();
+    expect(entry("claude").state).toBe("not-signed-in");
+    expect(entry("codex").state).toBe("not-signed-in");
+
+    claude.state.signed = "yes";
+    codex.state.signed = "yes";
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({ state: "ready", plan: "max" });
+    expect(entry("codex")).toMatchObject({ state: "ready", plan: "plus" });
+    expect(codex.state.stops).toBe(2);
+    expect(JSON.stringify(work.list())).not.toContain(PRINTED);
+  });
+
+  it("asks each check of the program found, in the engine's folder, with the given environment", async () => {
+    const { work, folder, cwd, env, claude, codex } = setUpWork();
+    const claudePath = placeProgram(folder, "claude");
+    const codexPath = placeProgram(folder, "codex");
+    await work.lookAll();
+    expect(claude.state.calls.map(({ command, args }) => [command, ...args])).toEqual([
+      [claudePath, "--version"],
+      [claudePath, "auth", "status", "--json"],
+    ]);
+    expect(claude.state.calls[0]).toMatchObject({ cwd, env });
+    expect(codex.state.launches).toEqual([{ command: codexPath, args: ["app-server"], cwd, env }]);
+  });
+
+  it("ends a slow check at its deadline as not signed in", async () => {
+    const { work, folder, claude, codex, clock, entry } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    claude.state.signed = "slow";
+    codex.state.signed = "slow";
+    const looked = work.lookAll();
+    await until(() => expect(codex.state.launches).toHaveLength(1));
+    await until(() => expect(claude.state.calls).toHaveLength(2));
+    expect(entry("claude").state).toBe("looking");
+    clock.advance(LOOK_DEADLINE_MS);
+    await looked;
+    expect(entry("claude").state).toBe("not-signed-in");
+    expect(entry("codex").state).toBe("not-signed-in");
+  });
+
+  it("answers agents.look with the list, and nothing a check printed", async () => {
+    const { folder, claude, call } = setUpWork();
+    placeProgram(folder, "claude");
+    claude.state.signed = "yes";
+    const answer = await call("agents.look");
+    expect(answer).toMatchObject({
+      value: {
+        agents: [
+          {
+            agent: "codex",
+            state: "not-found",
+            canInstall: true,
+            canSignIn: true,
+            installCommand: CODEX_LINE,
+            signInCommand: "codex login",
+            installing: false,
+            signingIn: false,
+            lastSignIn: null,
+          },
+          {
+            agent: "claude",
+            state: "ready",
+            plan: "max",
+            installCommand: CLAUDE_LINE,
+            signInCommand: "claude auth login",
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(answer)).not.toContain(PRINTED);
+  });
+
+  it("looks at a named subscription on its own home, as a session is started", async () => {
+    const { folder, claude, codex, call, addSubscription } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    const claudeWork = addSubscription("claude");
+    const codexWork = addSubscription("codex");
+    claude.state.signed = "yes";
+    expect(await call("agents.look", { subscription: claudeWork.id })).toEqual({
+      value: {
+        subscription: claudeWork.id,
+        agent: "claude",
+        state: "ready",
+        plan: "max",
+        signingIn: false,
+        lastSignIn: null,
+      },
+    });
+    expect(claude.state.calls.at(-1)?.env).toEqual({
+      PATH: folder,
+      CLAUDE_CONFIG_DIR: claudeWork.home,
+    });
+    expect(await call("agents.look", { subscription: codexWork.id })).toMatchObject({
+      value: { state: "not-signed-in" },
+    });
+    expect(codex.state.launches.at(-1)).toMatchObject({
+      env: { PATH: folder, CODEX_HOME: codexWork.home },
+    });
+    expect(await call("agents.look", { subscription: "nobody" })).toEqual({
+      refused: "That subscription does not exist.",
+    });
+  });
+
+  it("finds a program put in an installer's folder after the engine started", async () => {
+    const home = tempDir("person-");
+    const env = ownEnvironment({ PATH: "", HOME: home }, "darwin", home);
+    const { work, entry } = setUpWork({ env });
+    await work.lookAll();
+    expect(entry("claude").state).toBe("not-found");
+    mkdirSync(env.PATH!, { recursive: true });
+    placeProgram(env.PATH!, "claude");
+    await work.lookAll();
+    expect(entry("claude").state).toBe("not-signed-in");
+  });
+});
+
+describe("an install", () => {
+  it("runs the maker's line with nothing but the given environment, then looks", async () => {
+    const { folder, cwd, env, stand, call, entry } = setUpWork();
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    expect(stand.launches).toEqual([{ command: "/bin/sh", args: ["-c", CLAUDE_LINE], cwd, env }]);
+    expect(entry("claude").installing).toBe(true);
+    placeProgram(folder, "claude");
+    stand.children[0]!.exit(0);
+    expect(await installing).toEqual({ value: { result: "installed" } });
+    expect(entry("claude")).toMatchObject({ installing: false, state: "not-signed-in" });
+  });
+
+  it("starts nothing for a program that is there", async () => {
+    const { folder, stand, call } = setUpWork();
+    placeProgram(folder, "codex");
+    expect(await call("agent.install", { agent: "codex" })).toEqual({
+      value: { result: "already" },
+    });
+    expect(stand.launches).toEqual([]);
+  });
+
+  it("gives a second call the first one's answer and starts nothing more", async () => {
+    const { folder, stand, call } = setUpWork();
+    const first = call("agent.install", { agent: "codex" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    const second = call("agent.install", { agent: "codex" });
+    placeProgram(folder, "codex");
+    stand.children[0]!.exit(0);
+    expect(await first).toEqual({ value: { result: "installed" } });
+    expect(await second).toEqual({ value: { result: "installed" } });
+    expect(stand.launches).toHaveLength(1);
+  });
+
+  it("says why it failed, with nothing the installer printed", async () => {
+    const { stand, clock, call } = setUpWork();
+    const errored = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    stand.children[0]!.exit(1);
+    expect(await errored).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+
+    const missing = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(2));
+    stand.children[1]!.exit(0);
+    expect(await missing).toEqual({ value: { result: "failed", reason: "still-not-found" } });
+
+    const late = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(3));
+    clock.advance(INSTALL_LIMIT_MS);
+    expect(await late).toEqual({ value: { result: "failed", reason: "timed-out" } });
+    // Only the child it started is ended, by its own handle.
+    expect(stand.children.map((child) => child.ends)).toEqual([0, 0, 1]);
+  });
+
+  it("is refused by an engine not started to set agents up", async () => {
+    const { stand, call, entry } = setUpWork({ setUp: false });
+    for (const kind of ["agent.install", "agent.sign-in", "agent.sign-in.stop"]) {
+      expect(await call(kind, { agent: "claude" })).toEqual({
+        refused: "This engine does not set agents up.",
+      });
+    }
+    expect(entry("claude")).toMatchObject({ canInstall: false, canSignIn: false });
+    expect(stand.launches).toEqual([]);
+  });
+});
+
+describe("a sign-in", () => {
+  it("starts each program's own sign-in with no flags, on a named subscription's home", async () => {
+    const { folder, cwd, env, stand, call, addSubscription } = setUpWork();
+    const claudePath = placeProgram(folder, "claude");
+    const codexPath = placeProgram(folder, "codex");
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+      value: { result: "started" },
+    });
+    expect(await call("agent.sign-in", { agent: "codex" })).toEqual({
+      value: { result: "started" },
+    });
+    const work = addSubscription("claude");
+    expect(await call("agent.sign-in", { subscription: work.id })).toEqual({
+      value: { result: "started" },
+    });
+    expect(stand.launches).toEqual([
+      { command: claudePath, args: ["auth", "login"], cwd, env },
+      { command: codexPath, args: ["login"], cwd, env },
+      {
+        command: claudePath,
+        args: ["auth", "login"],
+        cwd,
+        env: { ...env, CLAUDE_CONFIG_DIR: work.home },
+      },
+    ]);
+  });
+
+  it("looks again every few seconds until signed in, then stops", async () => {
+    const { folder, claude, stand, clock, call, entry } = setUpWork();
+    placeProgram(folder, "claude");
+    await call("agent.sign-in", { agent: "claude" });
+    expect(entry("claude")).toMatchObject({ signingIn: true, lastSignIn: null });
+    const looks = () => claude.state.calls.filter((each) => each.args[0] === "auth").length;
+    const before = looks();
+    clock.advance(SIGN_IN_LOOK_MS);
+    await until(() => expect(looks()).toBe(before + 1));
+    // Its answer is in once the entry has the time it was looked at; the next look is then due.
+    await until(() => expect(entry("claude").lookedAt).toBe(SIGN_IN_LOOK_MS));
+    expect(entry("claude").state).toBe("not-signed-in");
+    claude.state.signed = "yes";
+    clock.advance(SIGN_IN_LOOK_MS);
+    await until(() => expect(entry("claude").signingIn).toBe(false));
+    expect(entry("claude")).toMatchObject({
+      state: "ready",
+      signingIn: false,
+      lastSignIn: "finished",
+    });
+    expect(stand.children[0]!.ends).toBe(1);
+    const after = looks();
+    clock.advance(10 * SIGN_IN_LOOK_MS);
+    await settle();
+    expect(looks()).toBe(after);
+  });
+
+  it("refuses a second while one is under way, and starts nothing when signed in or missing", async () => {
+    const { folder, claude, stand, call } = setUpWork();
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "not-found" },
+    });
+    placeProgram(folder, "claude");
+    const first = call("agent.sign-in", { agent: "claude" });
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "signing-in" },
+    });
+    expect(await first).toEqual({ value: { result: "started" } });
+    await call("agent.sign-in.stop", { agent: "claude" });
+    claude.state.signed = "yes";
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+      value: { result: "already" },
+    });
+    expect(stand.launches).toHaveLength(1);
+  });
+
+  it("ends not finished when stopped, when its program ends, or at ten minutes", async () => {
+    const { folder, stand, clock, call, entry } = setUpWork();
+    placeProgram(folder, "codex");
+    await call("agent.sign-in", { agent: "codex" });
+    expect(await call("agent.sign-in.stop", { agent: "codex" })).toEqual({
+      value: { result: "stopped" },
+    });
+    expect(entry("codex")).toMatchObject({ signingIn: false, lastSignIn: "not-finished" });
+    expect(stand.children[0]!.ends).toBe(1);
+    expect(await call("agent.sign-in.stop", { agent: "codex" })).toEqual({
+      value: { result: "none" },
+    });
+
+    await call("agent.sign-in", { agent: "codex" });
+    stand.children[1]!.exit(0);
+    await until(() =>
+      expect(entry("codex")).toMatchObject({ signingIn: false, lastSignIn: "not-finished" }),
+    );
+
+    await call("agent.sign-in", { agent: "codex" });
+    expect(entry("codex").signingIn).toBe(true);
+    clock.advance(10 * 60_000);
+    await until(() => expect(entry("codex").signingIn).toBe(false));
+    expect(entry("codex").lastSignIn).toBe("not-finished");
+    expect(stand.children[2]!.ends).toBe(1);
+  });
+});
+
+describe("the set-up starter", () => {
+  it("starts a plain child with every stream ignored", () => {
+    const calls: unknown[][] = [];
+    const child = Object.assign(new EventEmitter(), { pid: 1, kill: () => true });
+    const spawn = ((...args: unknown[]) => {
+      calls.push(args);
+      return child;
+    }) as never;
+    const launch = { command: "/x/claude", args: ["auth", "login"], cwd: "/x", env: { A: "1" } };
+    setUpStarter(spawn)(launch);
+    expect(calls).toEqual([
+      [
+        "/x/claude",
+        ["auth", "login"],
+        {
+          cwd: "/x",
+          env: { A: "1" },
+          stdio: ["ignore", "ignore", "ignore"],
+          detached: false,
+          shell: false,
+        },
+      ],
+    ]);
+  });
+});
+
+describe("the calls' scopes", () => {
+  it("lets a reader look and only a manager install or sign in", () => {
+    expect(callScope("agents.look")).toBe("read");
+    expect(callScope("agent.install")).toBe("manage");
+    expect(callScope("agent.sign-in")).toBe("manage");
+    expect(callScope("agent.sign-in.stop")).toBe("manage");
+  });
+});
+
+describe("the shell's agents", () => {
+  it("carries the list after the start's look and after an install ends", async () => {
+    const folder = tempDir("agents-path-");
+    const stand = setUpStand();
+    const claude = claudeChecks();
+    const engine = await startEngine({
+      home: join(tempDir("engine-"), "home"),
+      ownerSecret: SECRET,
+      agents: new Map([["claude", new ClaudeAdapter({ startProgram: claude.start })]]),
+      env: { PATH: folder },
+      clock: manualClock(),
+      setUp: { start: stand.start, platform: "darwin" },
+    });
+    onTestFinished(() => engine.close());
+    const peer = await owner(engine.port);
+    peer.send({ t: "follow", stream: "shell" });
+    const agentsOf = (frame: Frame) => frame.agents as ShellAgent[];
+    const shellUntil = async (match: (agent: ShellAgent) => boolean) => {
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.t === "shell" && match(agentsOf(frame)[0]!)) return agentsOf(frame);
+      }
+    };
+    expect(await shellUntil((agent) => agent.state === "not-found")).toMatchObject([
+      { agent: "claude", canInstall: true, installing: false },
+    ]);
+    peer.send({ t: "call", id: "c1", kind: "agent.install", payload: { agent: "claude" } });
+    await shellUntil((agent) => agent.installing);
+    await until(() => expect(stand.children).toHaveLength(1));
+    placeProgram(folder, "claude");
+    stand.children[0]!.exit(0);
+    await shellUntil((agent) => agent.state === "not-signed-in" && !agent.installing);
+  });
+});

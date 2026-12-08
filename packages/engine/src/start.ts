@@ -1,5 +1,6 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
 import type { AgentAdapter } from "@clawtrate/agents";
+import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
 import {
   botCallers,
   botEffectHandlers,
@@ -53,6 +54,11 @@ export interface StartEngineOptions {
   clock?: TurnClock;
   /** The computer the engine runs on, which each bot is told; left out when unknown. */
   computer?: Computer;
+  /**
+   * Lets the engine install an agent's program and start its sign-in, for an engine started for
+   * the person at this computer. Without it, both are refused; nothing a client sends turns them on.
+   */
+  setUp?: AgentSetUp;
 }
 
 export interface Engine {
@@ -103,6 +109,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let server: EngineServer | undefined;
   let tools: ToolEndpoint | undefined;
   let scheduler: CheckInScheduler | undefined;
+  let programs: AgentWork | undefined;
 
   const shutDown = async (): Promise<void> => {
     try {
@@ -110,6 +117,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       scheduler?.stop();
       // Name calls end first and at once: none is waited on, and none touches the record after.
       namer?.close();
+      // Looks and sign-ins end with the engine; an install runs on to its end.
+      const programsClosed = programs?.close();
       // All begin at once, so nothing new starts once the close has begun.
       const serverClosed = server?.close();
       // Every token ends with the engine.
@@ -124,6 +133,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       });
       await serverClosed;
       await sessionsClosed;
+      await programsClosed;
       await Promise.race([stopped, giveUp]);
       cancel();
     } finally {
@@ -145,6 +155,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
     // The agents' tools, on the socket's listener; handed-over files are kept in the home.
     tools = createToolEndpoint({ record, botsRoot, home: folder, clock });
+    const { setUp } = options;
+    programs = createAgentWork({
+      record,
+      agents,
+      env: { ...env },
+      cwd: folder,
+      clock,
+      ...(setUp === undefined ? {} : { setUp }),
+    });
     server = await startEngineServer({
       record,
       ownerSecret,
@@ -159,10 +178,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ? IMPORT_UNAVAILABLE.readers
           : importReaders({ record, importFrom })),
       },
-      callers: { ...botCallers({ record, botsRoot }), ...namer.callers },
+      callers: { ...botCallers({ record, botsRoot }), ...namer.callers, ...programs.callers },
       clock,
       live,
       tools,
+      programs,
     });
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
@@ -197,6 +217,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // The check-ins that come due from now on.
     scheduler = createCheckInScheduler({ record, clock });
     scheduler.start();
+    // Once it listens, and never holding the start up.
+    void programs.lookAll();
   } catch (error) {
     await shutDown();
     throw error;

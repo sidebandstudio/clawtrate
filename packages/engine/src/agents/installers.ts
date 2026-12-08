@@ -32,6 +32,10 @@ export function installLine(agent: BotAgent, platform: NodeJS.Platform): string 
   return system === undefined ? undefined : INSTALLERS[agent][system];
 }
 
+/** The command a person runs to sign in to `agent`'s program on its own computer, as text. */
+export const signInCommand = (agent: BotAgent): string =>
+  agent === "claude" ? "claude auth login" : "codex login";
+
 /** The program and arguments that run `line`: no profile and no questions on Windows. */
 export function installCall(
   line: string,
