@@ -398,9 +398,11 @@ function errorFor(error: ConnectionError, url: string | null, redact: (text: str
 
 /** Forget the engine this phone joined, after one confirm: its session goes from this phone. */
 export function ForgetComputer({
+  computer,
   pill = false,
   disabled = false,
 }: {
+  computer: string;
   pill?: boolean;
   disabled?: boolean;
 }) {
@@ -436,7 +438,7 @@ export function ForgetComputer({
         showSheet(
           sheet.current,
           {
-            title: E.forgetTitle(engineSession.computer),
+            title: E.forgetTitle(computer),
             message: E.forgetMessage,
             options: [E.forgetChoice, "Cancel"],
             destructiveButtonIndex: 0,
@@ -474,7 +476,7 @@ export function SessionEnded({ computer, onScan }: { computer: string; onScan: (
         {E.endedWhy}
       </Txt>
       <Button label={C.scan} variant="primary" large onPress={onScan} testID="engine-ended-scan" />
-      <ForgetComputer />
+      <ForgetComputer computer={computer} />
     </Column>
   );
 }

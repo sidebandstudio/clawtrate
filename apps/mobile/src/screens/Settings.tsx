@@ -521,7 +521,13 @@ export function Settings({
                       }
                     />
                   )}
-                  {engine && forgetShown && <ForgetComputer pill disabled={busy} />}
+                  {engine && forgetShown && (
+                    <ForgetComputer
+                      computer={redact(settingsGatewayName(connection))}
+                      pill
+                      disabled={busy}
+                    />
+                  )}
                   {!engine && actions.forget && (
                     <UseAnotherGateway
                       gatewayUrl={connection.gatewayUrl}

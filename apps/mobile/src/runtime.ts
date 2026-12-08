@@ -69,7 +69,10 @@ export type Runtime = {
   generation: number;
   /** The app runs on an engine (`engine.ts`): what only a gateway answers isn't shown. */
   engine?: true;
-  /** The session this phone joined the engine by, with a code (`engine-join.ts`). */
+  /**
+   * The session this phone joined the engine by, with a code (`engine-join.ts`), and what the
+   * computer is called until the engine says its name: its host.
+   */
   engineSession?: { computer: string; forget(): Promise<void> };
   t3Return: () => T3ReturnNavigation | null;
   send: <C extends BridgeCommand>(

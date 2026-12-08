@@ -33,6 +33,8 @@ export function welcomed(
     hello: connection.hello + 1,
     paired: true,
     engine: true,
+    // The computer's name, for an app to say which computer it is connected to.
+    ...(frame.computer && { gatewayName: frame.computer.host }),
   };
 }
 

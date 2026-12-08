@@ -352,7 +352,10 @@ function Screens({
       // An ended session never reconnects by itself: a new code, or forgetting the computer.
       if (ended && !codeSource)
         return (
-          <SessionEnded computer={engineSession.computer} onScan={() => setCodeSource("scan")} />
+          <SessionEnded
+            computer={connection.gatewayName ?? engineSession.computer}
+            onScan={() => setCodeSource("scan")}
+          />
         );
       // Add gateway leaves the old connection in place until the person submits a new choice.
       const view =
