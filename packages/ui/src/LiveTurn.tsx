@@ -4,7 +4,7 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
-import { GetHelpButton } from "./GetHelp.tsx";
+import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";
 import {
   gatewayStamp,
   type ComputerUseChange,
@@ -208,6 +208,7 @@ export function RunEnding({
 }) {
   const bridge = useBridge();
   const announce = useAnnounce();
+  const openHelp = useOpenHelp();
   const { bots, connection, computerUseUndo } = useClawtrateState();
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
@@ -410,6 +411,7 @@ export function RunEnding({
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
   // like, and how the gateway ended this run, with the same repairs.
   const helpable =
+    Boolean(openHelp) &&
     !run.retryGatewayChanged &&
     (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout");
   const tryFirst = !repeated && (cause?.kind === "other" || cause?.kind === "computer-use-timeout");
@@ -426,6 +428,7 @@ export function RunEnding({
   );
   const requestId = run.requestId ?? null;
   const raw = run.error?.raw;
+  const showDetails = Boolean(requestId || raw || details);
   const showRaw = (open: boolean) => {
     setRawOpen(open);
     // Read when it is opened, as a step's raw is; it is not in the state.
@@ -558,11 +561,9 @@ export function RunEnding({
         </p>
       )}
       {(resend ||
-        requestId ||
-        raw ||
+        showDetails ||
         helpable ||
         connectAccount ||
-        details ||
         ways.length > 0 ||
         repair ||
         undo ||
@@ -686,22 +687,26 @@ export function RunEnding({
               Copy request ID
             </button>
           )}
-          {helpable && (
-            <GetHelpButton
-              subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
-              quiet={false}
-            />
-          )}
-          {(requestId || raw || details) && (
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              aria-expanded={rawOpen}
-              onClick={() => showRaw(!rawOpen)}
-            >
-              {details ? "Details" : "Raw"}
-            </button>
+          {(helpable || showDetails) && (
+            <span className="turn-error-actions-group">
+              {helpable && (
+                <GetHelpButton
+                  subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
+                  quiet={false}
+                />
+              )}
+              {showDetails && (
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  aria-expanded={rawOpen}
+                  onClick={() => showRaw(!rawOpen)}
+                >
+                  {details ? "Details" : "Raw"}
+                </button>
+              )}
+            </span>
           )}
         </div>
       )}
