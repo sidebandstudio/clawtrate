@@ -71,10 +71,14 @@ export function pictureOf(avatar: string | null): { bytes: string } | null {
 }
 
 /**
- * Resolves once `done` holds of what the client holds, checked at each shell and change of state.
+ * Resolves with the bot once the engine's shell shows `done` of it (undefined once it is gone).
  * The connection ending first leaves what happened unknown.
  */
-export function untilShell(client: EngineClient, done: () => boolean): Promise<void> {
+export function untilBot(
+  client: EngineClient,
+  botId: string,
+  done: (bot: ShellBot | undefined) => boolean,
+): Promise<ShellBot | undefined> {
   return new Promise((resolve, reject) => {
     const stop = () => {
       unshell();
@@ -85,25 +89,15 @@ export function untilShell(client: EngineClient, done: () => boolean): Promise<v
       if (status === "error" || status === "disconnected" || status === "idle") {
         stop();
         reject(new OutcomeUnknownError());
-      } else if (done()) {
+      } else if (done(client.bot(botId))) {
         stop();
-        resolve();
+        resolve(client.bot(botId));
       }
     };
     const unshell = client.onShell(check);
     const unstate = client.store.subscribe(check);
     check();
   });
-}
-
-/** Resolves with the bot once the engine's shell shows `done` of it (undefined once it is gone). */
-export async function untilBot(
-  client: EngineClient,
-  botId: string,
-  done: (bot: ShellBot | undefined) => boolean,
-): Promise<ShellBot | undefined> {
-  await untilShell(client, () => done(client.bot(botId)));
-  return client.bot(botId);
 }
 
 /** Resolves once the engine has made the bot, or rejects when it failed to. */

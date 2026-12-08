@@ -1,79 +1,43 @@
-// The subscriptions' limits as the screens read a gateway's providers' limits: one entry a
-// subscription, from the engine's latest shell.
-import {
-  MAX_LIMIT_PROVIDERS,
-  MAX_LIMIT_WINDOWS,
-  type LimitWindow,
-  type ProviderLimit,
-  type ProviderLimits,
-} from "@clawtrate/core";
+// The subscriptions' limits, read from the engine's latest shell.
 import type { ShellSubscription } from "@clawtrate/engine/wire";
-import { AGENT_NAMES } from "../fold/accounts.ts";
+import type { EngineClient } from "../client.ts";
+import { limitsOf, type SubscriptionLimits } from "../fold/usage.ts";
+import { NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
-import { heldTo, untilShell } from "./bots.ts";
+import { heldTo } from "./bots.ts";
 
-/** A window, with how long it is: what the engine has beyond what the screens read. */
-export type SubscriptionWindow = LimitWindow & { windowMinutes: number | null };
-
-/** A subscription's limits, with what the engine has beyond what the screens read. */
-export type SubscriptionLimit = ProviderLimit & {
-  windows: SubscriptionWindow[];
-  subscription: string;
-  plan: string | null;
-  seenAt: number | null;
-  /** Set while a turn on it last stopped on a usage limit; `until` when that limit resets. */
-  out: { until: number | null } | null;
-};
-
-/** A window's name from its length: "5-hour", "Weekly". */
-function labelOf(minutes: number | undefined): string {
-  if (minutes === undefined || minutes <= 0) return "Limit";
-  if (minutes === 1440) return "Daily";
-  if (minutes === 10080) return "Weekly";
-  if (minutes % 1440 === 0) return `${minutes / 1440}-day`;
-  if (minutes % 60 === 0) return `${minutes / 60}-hour`;
-  return `${minutes}-minute`;
-}
-
-function limitOf(subscription: ShellSubscription): SubscriptionLimit {
-  const { limits } = subscription;
-  const windows: SubscriptionWindow[] = [];
-  // A window is kept only with a percentage the agent gave.
-  for (const window of limits?.windows ?? []) {
-    if (window.usedPercent === undefined) continue;
-    const resetAt = window.resetsAt === undefined ? NaN : Date.parse(window.resetsAt);
-    windows.push({
-      label: labelOf(window.windowMinutes),
-      usedPercent: Math.max(0, Math.min(100, window.usedPercent)),
-      resetAt: Number.isFinite(resetAt) ? resetAt : null,
-      windowMinutes: window.windowMinutes ?? null,
-    });
-  }
-  return {
-    provider: subscription.agent,
-    displayName: subscription.isDefault ? AGENT_NAMES[subscription.agent] : subscription.name,
-    windows: windows.slice(0, MAX_LIMIT_WINDOWS),
-    error: null,
-    subscription: subscription.id,
-    plan: limits?.plan ?? null,
-    seenAt: limits?.seenAt ?? null,
-    out: subscription.out,
-  };
+/**
+ * The subscriptions once the engine's first shell has come. Only while connected: the shell is
+ * then on its way; in any other status, or when the connection leaves it, the read fails at once.
+ */
+function subscriptionsOf(client: EngineClient): Promise<readonly ShellSubscription[]> {
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      unshell();
+      unstate();
+    };
+    const check = () => {
+      const held = client.subscriptions();
+      if (client.state.connection.status !== "connected") {
+        stop();
+        reject(new Error(NOT_CONNECTED));
+      } else if (held !== null) {
+        stop();
+        resolve(held);
+      }
+    };
+    const unshell = client.onShell(check);
+    const unstate = client.store.subscribe(check);
+    check();
+  });
 }
 
 export const USAGE_COMMANDS = {
-  async readUsageLimits(command, { client }): Promise<ProviderLimits> {
+  async readUsageLimits(command, { client }): Promise<SubscriptionLimits> {
     heldTo(client, command.stamp);
-    // Before the engine's first shell there is nothing to say of its subscriptions: wait for it.
-    await untilShell(client, () => client.subscriptions() !== null);
-    const providers = client.subscriptions()!.slice(0, MAX_LIMIT_PROVIDERS).map(limitOf);
-    // The figures are as of the oldest time any of them was seen.
-    const seen = providers.flatMap((each) => (each.seenAt === null ? [] : [each.seenAt]));
-    return {
-      status: "ok",
-      updatedAt: seen.length === 0 ? null : Math.min(...seen),
-      providers,
-      refreshing: false,
-    };
+    const subscriptions = await subscriptionsOf(client);
+    // What came may be another engine's: the screen's stamp is checked again.
+    heldTo(client, command.stamp);
+    return limitsOf(subscriptions);
   },
 } satisfies Handlers;

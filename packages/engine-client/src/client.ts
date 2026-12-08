@@ -32,6 +32,7 @@ import {
 } from "./fold/record.ts";
 import { foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
+import { foldUsage } from "./fold/usage.ts";
 import { loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { OutcomeUnknownError } from "./errors.ts";
@@ -187,7 +188,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         }
         const { gatewayId, target, connectedAt } = store.get().connection;
         const read = { gatewayId, target, connectedAt };
-        update((state) => foldAccounts(foldShell(state, frame, read), frame, read, clock.now()));
+        update((state) =>
+          foldUsage(
+            foldAccounts(foldShell(state, frame, read), frame, read, clock.now()),
+            frame.subscriptions,
+          ),
+        );
         for (const listener of [...shellListeners]) listener();
         return;
       }
