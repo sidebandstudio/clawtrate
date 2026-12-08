@@ -5,8 +5,10 @@ import { ScriptedAgent } from "@clawtrate/agents";
 import type { BridgeCommand, ClawtrateState } from "@clawtrate/core";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
 import { EventEmitter } from "node:events";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:net";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { randomBytes } from "node:crypto";
 import { createEngineClient } from "@clawtrate/engine-client";
@@ -14,13 +16,16 @@ import { startEngine } from "@clawtrate/engine";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  EnginePortTakenError,
   KILL_WAIT_MS,
   startDesktopEngine,
   startEngineProcess,
+  startSayingWhy,
   STEADY_MS,
   STOP_WAIT_MS,
   type EngineChannelPort,
   type EngineChild,
+  type StartFailureDialog,
 } from "../src/engine/process.ts";
 import type { EngineHostRuntime } from "../src/host/runtime.ts";
 import type { ListeningEngine } from "../src/engine/process.ts";
@@ -330,6 +335,98 @@ describe("the engine's process, from the main process", () => {
     await expect(engine.ready).rejects.toThrow("The engine stopped before it listened.");
     expect(pending()).toEqual([]);
   });
+
+  it("fails its start with the port when the engine says its port is taken, and stops its process", async () => {
+    const { engine, children, channels } = supervised();
+    channels[0]!.port2.postMessage({ type: "failed", code: "PORT_TAKEN", port: 4100 });
+    await expect(engine.ready).rejects.toEqual(new EnginePortTakenError(4100));
+    await expect(engine.ready).rejects.toMatchObject({ code: "PORT_TAKEN", port: 4100 });
+    expect(channels[0]!.port1.sent).toEqual([{ type: "stop" }]);
+    children[0]!.emit("exit", 1);
+    expect(children).toHaveLength(1);
+  });
+});
+
+/** The app's log of a failed start, kept out of the test's output for this test. */
+function quietErrors() {
+  const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => spy.mockRestore());
+}
+
+/** Electron's dialog, answering each port-taken message with the next of `answers`. */
+function fakeDialog(answers: number[]) {
+  const boxes: Parameters<StartFailureDialog["showMessageBoxSync"]>[0][] = [];
+  const errors: [string, string][] = [];
+  const dialog: StartFailureDialog = {
+    showErrorBox: (title, content) => void errors.push([title, content]),
+    showMessageBoxSync: (options) => {
+      boxes.push(options);
+      return answers.shift()!;
+    },
+  };
+  return { dialog, boxes, errors };
+}
+
+const takenWords = (port: number) => ({
+  type: "error",
+  title: "Clawtrate couldn't start",
+  message: "Clawtrate couldn't start",
+  detail: `Another program is using port ${port}, which your phone and other apps connect through. Close it, then try again.`,
+  buttons: ["Try again"],
+  defaultId: 0,
+  cancelId: 1,
+});
+
+describe("what the app says when its engine can't start", () => {
+  it("says the taken port with one button, starts again on Try again, and says it again while it is taken", async () => {
+    quietErrors();
+    const { dialog, boxes, errors } = fakeDialog([0, 0]);
+    const start = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(new EnginePortTakenError(4100))
+      .mockRejectedValueOnce(new EnginePortTakenError(4100))
+      .mockResolvedValueOnce("runtime");
+    expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
+    expect(start).toHaveBeenCalledTimes(3);
+    expect(boxes).toEqual([takenWords(4100), takenWords(4100)]);
+    expect(errors).toEqual([]);
+  });
+
+  it("leaves when the message is closed", async () => {
+    quietErrors();
+    const { dialog, boxes } = fakeDialog([1]);
+    const start = vi.fn(() => Promise.reject(new EnginePortTakenError(4100)));
+    expect(await startSayingWhy(start, dialog, () => false)).toBeNull();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(boxes).toHaveLength(1);
+  });
+
+  it("keeps its words for any other failure, and says nothing once the app is leaving", async () => {
+    quietErrors();
+    for (const failure of [new Error("The engine stopped before it listened."), { code: "X" }]) {
+      const { dialog, boxes, errors } = fakeDialog([]);
+      expect(
+        await startSayingWhy(
+          () => Promise.reject(failure),
+          dialog,
+          () => false,
+        ),
+      ).toBeNull();
+      expect(errors).toEqual([["Clawtrate couldn't start", "Open Clawtrate again."]]);
+      expect(boxes).toEqual([]);
+    }
+    for (const failure of [new Error("stopped"), new EnginePortTakenError(4100)]) {
+      const { dialog, boxes, errors } = fakeDialog([]);
+      expect(
+        await startSayingWhy(
+          () => Promise.reject(failure),
+          dialog,
+          () => true,
+        ),
+      ).toBeNull();
+      expect([...boxes, ...errors]).toEqual([]);
+    }
+  });
 });
 
 // The desktop's whole path behind the fakes: the main process's side, the engine's process run in
@@ -514,6 +611,54 @@ describe("the desktop app on its engine", () => {
     expect(first).not.toBe(second);
     expect(await letsIn(newPort, first!)).toBe(false);
     expect(await letsIn(newPort, second!)).toBe(true);
+  });
+});
+
+describe("the desktop app on an engine whose kept port is taken", () => {
+  it("says so, and on Try again starts again in the same home with a new secret", async () => {
+    quietErrors();
+    // An engine that kept its port, as it does once a tunnel entry is on record.
+    const home = join(tempDir("engine-process-"), "home");
+    mkdirSync(home, { recursive: true });
+    const added = { httpsPort: 443, target: "http://127.0.0.1:1", confirmed: true, writtenAt: 0 };
+    writeFileSync(join(home, "tunnel.json"), JSON.stringify({ added: [added] }));
+    const kept = await startEngine({
+      home,
+      ownerSecret: randomBytes(32).toString("base64url"),
+      agents: new Map(),
+      env: {},
+    });
+    const { port } = kept;
+    await kept.close();
+    const holder: Server = createServer();
+    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+    let freed: Promise<void> | undefined;
+
+    const engine = inProcessEngine(home);
+    let desktop: ReturnType<typeof startDesktopEngine> | undefined;
+    onTestFinished(() => desktop?.stop());
+    const boxes: unknown[] = [];
+    const dialog: StartFailureDialog = {
+      showErrorBox: () => expect.unreachable(),
+      showMessageBoxSync(options) {
+        boxes.push(options);
+        // Taken at the first start and the second; the other program has closed by the third.
+        if (boxes.length === 2) freed = new Promise((resolve) => holder.close(() => resolve()));
+        return 0;
+      },
+    };
+    const runtime = await startSayingWhy(
+      async () => {
+        await freed;
+        return (desktop = startDesktopEngine(engine)).started;
+      },
+      dialog,
+      () => false,
+    );
+    expect(boxes).toEqual([takenWords(port), takenWords(port)]);
+    expect(runtime?.client.state.connection.gatewayUrl).toContain(`:${port}/`);
+    expect(engine.starts.map((start) => start.home)).toEqual([home, home, home]);
+    expect(new Set(engine.starts.map((start) => start.secret)).size).toBe(3);
   });
 });
 
