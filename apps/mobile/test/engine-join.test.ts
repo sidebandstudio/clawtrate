@@ -184,11 +184,11 @@ describe("an engine's link", () => {
       loopback: true,
     });
     expect(
-      parseEngineLink(`clawtrate://pair?host=Studio.example.ts.net:443#code=${code.toLowerCase()}`),
+      parseEngineLink(`clawtrate://pair?host=Studio.example.com:443#code=${code.toLowerCase()}`),
     ).toEqual({
-      host: "studio.example.ts.net:443",
+      host: "studio.example.com:443",
       code,
-      url: "wss://studio.example.ts.net:443/ws",
+      url: "wss://studio.example.com:443/ws",
       loopback: false,
     });
     for (const bad of [
