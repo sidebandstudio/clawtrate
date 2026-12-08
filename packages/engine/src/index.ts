@@ -69,6 +69,7 @@ export {
 } from "./tasks/state.ts";
 export {
   createTurnRunner,
+  FAILURE_TEXT_MAX_CHARS,
   FRESH_CONVERSATION_LINE,
   MODEL_REFUSED_LINE,
   SESSION_IDLE_MS,

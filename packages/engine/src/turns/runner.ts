@@ -12,7 +12,7 @@ import {
   type TurnChoice,
   type TurnFailure,
 } from "@clawtrate/agents";
-import { entryFor, type KeptModel } from "../agents/models.ts";
+import { cleanText, entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
@@ -33,6 +33,21 @@ export const SESSION_OPEN_WAIT_MS = 10_000;
 export const STREAM_WRITE_MS = 2000;
 export const FRESH_CONVERSATION_LINE =
   "The earlier conversation could not be continued, so this one starts fresh.";
+/** The most a failed turn keeps of the words of its failure, on one line. */
+export const FAILURE_TEXT_MAX_CHARS = 300;
+/** A path on this computer or another: from a root, a drive or a home folder, to its end. */
+const PATH = /(?:[A-Za-z]:[\\/]|~[\\/]|(?<![\w.])\/)[^\s"'`<>|,;]+/gu;
+
+/**
+ * What a failed turn keeps of its failure's words, which can be a program's own: a path in them
+ * named only as one, on one line, cut to `FAILURE_TEXT_MAX_CHARS`; null when nothing is left.
+ */
+function failureText(message: string | undefined): string | null {
+  if (message === undefined) return null;
+  const text = cleanText(message.replace(PATH, "[a path]"), FAILURE_TEXT_MAX_CHARS);
+  return text === "" ? null : text;
+}
+
 /** A turn's failure when the agent's program would not run its model, effort or speed. */
 export const MODEL_REFUSED_LINE =
   "The agent would not run this model or effort. Pick another one and send again.";
@@ -315,7 +330,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
-        failure.kind === "model_refused" ? MODEL_REFUSED_LINE : (failure.message ?? null),
+        failure.kind === "model_refused" ? MODEL_REFUSED_LINE : failureText(failure.message),
       resetsAt: Number.isFinite(resetsAt) ? resetsAt : null,
     };
     // Its open items and requests are settled in the same commit.

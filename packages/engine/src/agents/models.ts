@@ -14,14 +14,14 @@ import {
 const BREAKS = new RegExp(NOT_ONE_LINE.source, "gu");
 
 /**
- * Every text taken from a program, made one line and cut: to `MODEL_TEXT_MAX_CHARS` characters as
- * a person sees them, then to as many code points, since one character can hold any number of
- * marks. Empty when nothing of it is left.
+ * Every text taken from a program, made one line and cut: to `max` characters as a person sees
+ * them, then to as many code points, since one character can hold any number of marks. Empty when
+ * nothing of it is left.
  */
-function cleanText(value: string): string {
+export function cleanText(value: string, max = MODEL_TEXT_MAX_CHARS): string {
   const line = value.replace(BREAKS, " ").replace(/\s+/gu, " ").trim();
-  const seen = graphemes(line).slice(0, MODEL_TEXT_MAX_CHARS).join("");
-  return [...seen].slice(0, MODEL_TEXT_MAX_CHARS).join("").trim();
+  const seen = graphemes(line).slice(0, max).join("");
+  return [...seen].slice(0, max).join("").trim();
 }
 
 /** An id as the program takes it: text that cleaning leaves as it is. */

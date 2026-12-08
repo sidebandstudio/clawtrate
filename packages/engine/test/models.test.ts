@@ -7,6 +7,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { shellModels, type KeptModel } from "../src/agents/models.ts";
 import {
   createTurnRunner,
+  FAILURE_TEXT_MAX_CHARS,
   Live,
   MODEL_REFUSED_LINE,
   type BotSetup,
@@ -225,6 +226,26 @@ describe("what a turn runs on", () => {
       failureKind: "model-refused",
       failureMessage: MODEL_REFUSED_LINE,
     });
+  });
+});
+
+describe("what a failed turn keeps of the program's words", () => {
+  it("is one line, bounded, with no path in it, whatever the kind", async () => {
+    const said = [
+      "Unknown option at /srv/person/codex/config.toml, see C:\\Data\\person\\cfg.json",
+      "and ~/notes/x.md",
+      `${"word ".repeat(2_000)}a${"\u0301".repeat(5_000)}`,
+    ].join("\n");
+    const failing: ScriptStep[] = [
+      { type: "end", outcome: "failed", failure: { kind: "other", message: said } },
+    ];
+    const e = engine(new ScriptedAgent({ turns: [failing] }));
+    const ended = await e.turn();
+    const kept = String(ended.payload.failureMessage);
+    expect(kept.startsWith("Unknown option at [a path], see [a path] and [a path]")).toBe(true);
+    expect(kept).not.toMatch(/[\n\r]|srv|person|Data|notes/);
+    expect([...kept].length).toBeLessThanOrEqual(FAILURE_TEXT_MAX_CHARS);
+    expect(e.record.snapshot(e.taskId).turns[0]?.failureMessage).toBe(kept);
   });
 });
 
