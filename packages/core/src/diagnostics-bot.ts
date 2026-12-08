@@ -229,12 +229,12 @@ const statusForBot = (account: GatewayAccount, botId: string): string | null =>
 /**
  * The account(s) whose sign-in governs `binding`, from what the gateway reported: the bot's own
  * bound account, the default model's `@account` when it runs on the default, or the model
- * provider's accounts usable by this bot narrowed by an explicit `profileOrder` (unless a
- * provider-config binding outranks it). As OpenClaw resolves an explicit order, ids missing from
- * the bot's usable accounts are dropped, and an order whose ids are all missing falls back to the
- * stored usable accounts.
+ * provider's accounts usable by this bot narrowed by an explicit `profileOrder`. As OpenClaw
+ * resolves an explicit order, ids missing from the bot's usable accounts are dropped, and an order
+ * whose ids are all missing falls back to the stored usable accounts. Null when the gateway's
+ * config chooses the provider's credential, which can be a key no stored account holds.
  */
-function signInCandidates(facts: BotFacts, binding: BotBinding): GatewayAccount[] {
+function signInCandidates(facts: BotFacts, binding: BotBinding): GatewayAccount[] | null {
   const usable = (each: GatewayAccount) => isUsableBy(each, facts.botId);
   if (binding.mode === "account" && binding.account !== null) {
     return facts.accounts.accounts.filter((each) => each.id === binding.account && usable(each));
@@ -249,11 +249,9 @@ function signInCandidates(facts: BotFacts, binding: BotBinding): GatewayAccount[
   const ofProvider = facts.accounts.accounts.filter(
     (each) => each.provider === model.provider && usable(each),
   );
-  // A provider-config binding (`models.providers.<p>.apiKey`) outranks the automatic order.
-  const orderIds =
-    binding.order && binding.order.configured !== "provider-config"
-      ? [...new Set(binding.order.ids)]
-      : [];
+  // `models.providers.<p>.apiKey` outranks every stored account's order.
+  if (binding.order?.configured === "provider-config") return null;
+  const orderIds = binding.order ? [...new Set(binding.order.ids)] : [];
   if (orderIds.length > 0) {
     const ordered = orderIds
       .map((id) => ofProvider.find((each) => each.id === id))
@@ -292,6 +290,14 @@ export function signInCheck(facts: BotFacts): HelpCheck {
   if (!binding) return unread("sign-in");
   if (binding.mode === "waiting") return waitingBinding("sign-in");
   const accounts = signInCandidates(facts, binding);
+  if (accounts === null)
+    return check(
+      "sign-in",
+      "unknown",
+      "Clawtrate couldn't tell which account the gateway uses for this bot.",
+      "The gateway's configuration sets the key for this bot's provider.",
+      ACCOUNTS_SOURCE,
+    );
   if (accounts.length === 0)
     return check(
       "sign-in",

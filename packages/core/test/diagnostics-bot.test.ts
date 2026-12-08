@@ -507,7 +507,7 @@ describe("F-654: the bot's checks", () => {
       ),
     ).toMatchObject({ outcome: "ok", line: "The gateway confirmed the sign-in." });
 
-    // A provider-config binding outranks the automatic order, so order.ids does not narrow to ok.
+    // The gateway's config sets the provider's key, which may be none of the stored accounts.
     expect(
       signInCheck(
         facts({
@@ -537,7 +537,11 @@ describe("F-654: the bot's checks", () => {
           }),
         }),
       ),
-    ).toMatchObject({ outcome: "ok", line: "The gateway confirmed the sign-in." });
+    ).toMatchObject({
+      outcome: "unknown",
+      line: unknownLine,
+      reason: "The gateway's configuration sets the key for this bot's provider.",
+    });
   });
 
   it("F-654: a bot keeps its own saved copy of a profile id other bots also saved", () => {
