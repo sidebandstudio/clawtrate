@@ -8,8 +8,16 @@ import type {
   OpenSessionInput,
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
-import { runNameCall, spawnProgram, type StartProgram } from "../name.ts";
-import { codexLaunch, codexNameCall, refuseNul, type CodexLaunch } from "./launch.ts";
+import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
+import {
+  codexLaunch,
+  codexNameCall,
+  codexToolServerList,
+  CODEX_TOOL_SERVER_LIST_MS,
+  enabledToolServers,
+  refuseNul,
+  type CodexLaunch,
+} from "./launch.ts";
 import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
 import { Secrets } from "./scrub.ts";
 import { CodexSession } from "./session.ts";
@@ -68,14 +76,33 @@ export class CodexAdapter implements AgentAdapter {
     return session;
   }
 
-  /** Its last message on stdout is the name. */
+  /**
+   * Its last message on stdout is the name. The person's tool servers are listed first, so the
+   * call can turn each off; when they cannot be listed, it runs without that list.
+   */
   async nameTask(input: NameTaskInput): Promise<string> {
-    const call = codexNameCall(input, this.#options.codexPath);
-    refuseNul(call);
-    return runNameCall(this.#options.startProgram ?? spawnProgram, call, {
-      program: "Codex",
-      deadlineMs: input.deadlineMs,
-      read: (stdout) => stdout,
+    const program = "Codex";
+    const start = this.#options.startProgram ?? spawnProgram;
+    const { codexPath } = this.#options;
+    return withDeadline(program, input, async (signal) => {
+      const toolServers = await withDeadline(
+        program,
+        { deadlineMs: CODEX_TOOL_SERVER_LIST_MS, signal },
+        async (listing) => {
+          const call = codexToolServerList(input, codexPath);
+          refuseNul(call);
+          const listed = await runProgram(start, call, program, listing);
+          return listed.code === 0 ? enabledToolServers(listed.stdout) : [];
+        },
+      ).catch(() => []);
+      const call = codexNameCall(input, toolServers, codexPath);
+      refuseNul(call);
+      return nameOf(
+        await runProgram(start, call, program, signal),
+        program,
+        (out) => out,
+        input.maxChars,
+      );
     });
   }
 }

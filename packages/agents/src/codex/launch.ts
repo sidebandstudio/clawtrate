@@ -61,20 +61,86 @@ export function codexLaunch(
 
 /** A task's name is asked of the person's default model, at this reasoning effort. */
 export const CODEX_NAME_EFFORT = "low";
+/** How long listing the person's tool servers may take before the name call goes on without. */
+export const CODEX_TOOL_SERVER_LIST_MS = 10_000;
+
+/** Plugins, apps and connectors bring tool servers of their own; these keep them off. */
+const NO_PLUGINS = [
+  "-c",
+  "features.connectors=false",
+  "-c",
+  "features.plugins=false",
+  "-c",
+  "features.apps=false",
+];
+
+/** `codex` with `args`, from the person's PATH (or `codexPath`), as this host starts it. */
+function codexCall(
+  args: readonly string[],
+  input: NameTaskInput,
+  stdin: string,
+  codexPath: string | undefined,
+  host: LaunchHost,
+): ProgramCall {
+  const env = { ...input.env };
+  const command = codexPath ?? "codex";
+  if (host.platform !== "win32") return { command, args, cwd: input.cwd, env, stdin };
+  return {
+    ...windowsCommand(resolveOnWindows(command, env, host), args, env),
+    cwd: input.cwd,
+    env,
+    stdin,
+  };
+}
+
+/** `codex mcp list --json`: the tool servers the person has set up, read before a name call. */
+export function codexToolServerList(
+  input: NameTaskInput,
+  codexPath?: string,
+  host: LaunchHost = THIS_HOST,
+): ProgramCall {
+  return codexCall([...NO_PLUGINS, "mcp", "list", "--json"], input, "", codexPath, host);
+}
+
+/** The names of the enabled servers in that list; none when it cannot be read. */
+export function enabledToolServers(stdout: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((server: unknown) => {
+    if (typeof server !== "object" || server === null) return [];
+    const { name, enabled } = server as Record<string, unknown>;
+    return typeof name === "string" && name !== "" && enabled === true ? [name] : [];
+  });
+}
 
 /**
  * One `codex exec` that answers with a task's name, with the prompt on stdin and the answer as
  * its last message on stdout: from the same `codex` and environment a session uses, the person's
  * default model (a fixed small one may not run on their sign-in), nothing saved (`--ephemeral`), a
- * read-only sandbox, and no hooks, plugins, apps or connectors. No tool server is given to it.
+ * read-only sandbox, and no hooks, plugins, apps or connectors. No tool server is given to it, and
+ * each of the person's own, `toolServers`, is turned off by name for this call: in one table
+ * (which adds to theirs, never replaces it), and again one flag each for a name a flag can hold.
  */
 export function codexNameCall(
   input: NameTaskInput,
+  toolServers: readonly string[] = [],
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
 ): ProgramCall {
+  const table = toolServers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",");
   const args = [
     "exec",
+    ...(toolServers.length === 0 ? [] : ["-c", `mcp_servers={${table}}`]),
+    ...NO_PLUGINS,
+    // A flag's key is split at each dot and its first "=".
+    ...toolServers
+      .filter((name) => !name.includes(".") && !name.includes("="))
+      .flatMap((name) => ["-c", `mcp_servers.${name}.enabled=false`]),
     "--ephemeral",
     "--skip-git-repo-check",
     "-s",
@@ -85,24 +151,9 @@ export function codexNameCall(
     "features.codex_hooks=false",
     "-c",
     "features.hooks=false",
-    "-c",
-    "features.connectors=false",
-    "-c",
-    "features.plugins=false",
-    "-c",
-    "features.apps=false",
     "-",
   ];
-  const env = { ...input.env };
-  const stdin = namePrompt(input.text);
-  const command = codexPath ?? "codex";
-  if (host.platform !== "win32") return { command, args, cwd: input.cwd, env, stdin };
-  return {
-    ...windowsCommand(resolveOnWindows(command, env, host), args, env),
-    cwd: input.cwd,
-    env,
-    stdin,
-  };
+  return codexCall(args, input, namePrompt(input.text), codexPath, host);
 }
 
 /** Refuses a NUL byte, which the program could not be given, naming where it is but never it. */

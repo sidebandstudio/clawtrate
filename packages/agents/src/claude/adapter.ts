@@ -8,13 +8,15 @@ import type {
   NameTaskInput,
   OpenSessionInput,
 } from "../adapter.ts";
-import { runNameCall, spawnProgram, type StartProgram } from "../name.ts";
+import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
 import {
   CLAUDE_PERMISSION_MODES,
   claudeNameCall,
   claudeNameOf,
   findClaude,
+  hasManagedToolServers,
   loadQuery,
+  NO_SESSION_PERSISTENCE_REFUSED,
   type RunQuery,
 } from "./launch.ts";
 import { ClaudeSession } from "./session.ts";
@@ -30,6 +32,8 @@ export interface ClaudeAdapterOptions {
   readonly newUuid?: () => string;
   /** Starts the program a task's name is asked of; tests give a stand-in. */
   readonly startProgram?: StartProgram;
+  /** Where an administrator's tool-server file would be; tests give their own. */
+  readonly managedToolServersPath?: string;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -62,12 +66,23 @@ export class ClaudeAdapter implements AgentAdapter {
 
   /** Asks the `claude` a session would start, found the same way. */
   async nameTask(input: NameTaskInput): Promise<string> {
-    const executable = await findClaude(input.env, this.#options.claudePath);
+    const program = "Claude Code";
     const start = this.#options.startProgram ?? spawnProgram;
-    return runNameCall(start, claudeNameCall(input, executable), {
-      program: "Claude Code",
-      deadlineMs: input.deadlineMs,
-      read: claudeNameOf,
+    return withDeadline(program, input, async (signal) => {
+      const executable = await findClaude(input.env, this.#options.claudePath);
+      const managedToolServers = await hasManagedToolServers(this.#options.managedToolServersPath);
+      const run = (saveless: boolean) =>
+        runProgram(
+          start,
+          claudeNameCall(input, executable, { managedToolServers, saveless }),
+          program,
+          signal,
+        );
+      let result = await run(true);
+      if (result.code !== 0 && result.stderr?.includes(NO_SESSION_PERSISTENCE_REFUSED) === true) {
+        result = await run(false);
+      }
+      return nameOf(result, program, claudeNameOf, input.maxChars);
     });
   }
 }

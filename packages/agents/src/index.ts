@@ -5,7 +5,9 @@ export { OpenWork } from "./settle.ts";
 export {
   cleanName,
   NAME_DEADLINE_MS,
+  NAME_MAX_CHARS,
   type ProgramCall,
+  type ProgramResult,
   type StartedProgram,
   type StartProgram,
 } from "./name.ts";

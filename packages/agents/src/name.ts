@@ -19,10 +19,17 @@ export interface ProgramCall {
   readonly windowsVerbatimArguments?: true;
 }
 
+/** How a program ended; `stderr` is kept only to recognise a refusal and is never shown. */
+export interface ProgramResult {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr?: string;
+}
+
 export interface StartedProgram {
   /** Rejects when the program could not be started. */
-  readonly ended: Promise<{ readonly code: number | null; readonly stdout: string }>;
-  /** Ends the program if it is still running. */
+  readonly ended: Promise<ProgramResult>;
+  /** Ends the program if it is still running: that one child, nothing else. */
   stop(): void;
 }
 
@@ -33,20 +40,25 @@ export const spawnProgram: StartProgram = (call) => {
   const child = spawn(call.command, [...call.args], {
     cwd: call.cwd,
     env: call.env,
-    stdio: ["pipe", "pipe", "ignore"],
+    stdio: ["pipe", "pipe", "pipe"],
     ...(call.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   let stdout = "";
+  let stderr = "";
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk: string) => {
     if (stdout.length < MAX_OUTPUT_CHARS) stdout += chunk;
   });
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => {
+    if (stderr.length < MAX_OUTPUT_CHARS) stderr += chunk;
+  });
   // A write after the program ended fails here instead of throwing.
   child.stdin.on("error", () => {});
   child.stdin.end(call.stdin);
-  const ended = new Promise<{ code: number | null; stdout: string }>((resolve, reject) => {
+  const ended = new Promise<ProgramResult>((resolve, reject) => {
     child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout }));
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
   });
   return {
     ended,
@@ -112,21 +124,53 @@ export function cleanName(output: string, maxChars = NAME_MAX_CHARS): string | u
   return /[\p{L}\p{N}]/u.test(name) ? name : undefined;
 }
 
+/** What ends a name call early: its deadline, or the caller's signal. */
+class Cut extends Error {}
+
 /**
- * Runs `call` to its end or its deadline and gives the name `read` finds in what it printed. The
- * program is ended however the call ends. Errors name only the program and what went wrong.
+ * Runs `work` until its deadline (`NAME_DEADLINE_MS` when not given) or until `signal` aborts,
+ * whichever is first; `work` is given a signal that aborts at either. The timer never holds the
+ * process open. Errors name only the program and what went wrong.
  */
-export async function runNameCall(
+export async function withDeadline<T>(
+  program: string,
+  limits: { readonly deadlineMs?: number | undefined; readonly signal?: AbortSignal | undefined },
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const { signal } = limits;
+  if (signal?.aborted === true) throw new Error(`${program} was stopped`);
+  const cut = new AbortController();
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    cut.abort();
+  }, limits.deadlineMs ?? NAME_DEADLINE_MS);
+  timer.unref();
+  const stop = (): void => cut.abort();
+  signal?.addEventListener("abort", stop, { once: true });
+  try {
+    return await work(cut.signal);
+  } catch (error) {
+    if (!cut.signal.aborted) throw error;
+    // eslint-disable-next-line preserve-caught-error -- a cause could carry what the program printed.
+    throw new Error(late ? `${program} gave no name in time` : `${program} was stopped`);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+  }
+}
+
+/**
+ * Runs `call` to its end, or until `signal` aborts. The program is ended however the call ends.
+ * Errors name only the program and what went wrong.
+ */
+export async function runProgram(
   start: StartProgram,
   call: ProgramCall,
-  options: {
-    readonly program: string;
-    readonly deadlineMs: number | undefined;
-    readonly read: (stdout: string) => string | undefined;
-  },
-): Promise<string> {
-  const { program, read } = options;
-  const deadlineMs = options.deadlineMs ?? NAME_DEADLINE_MS;
+  program: string,
+  signal: AbortSignal,
+): Promise<ProgramResult> {
+  if (signal.aborted) throw new Cut();
   let started: StartedProgram;
   try {
     started = start(call);
@@ -134,18 +178,31 @@ export async function runNameCall(
     // The start's own error can quote the environment.
     throw new Error(`${program} could not be started`);
   }
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<"late">((resolve) => (timer = setTimeout(resolve, deadlineMs, "late")));
+  let stop = (): void => {};
+  const cut = new Promise<"cut">((resolve) => {
+    stop = () => resolve("cut");
+    signal.addEventListener("abort", stop, { once: true });
+  });
   try {
-    const ended = await Promise.race([started.ended.catch(() => "failed" as const), late]);
-    if (ended === "late") throw new Error(`${program} gave no name in time`);
+    const ended = await Promise.race([started.ended.catch(() => "failed" as const), cut]);
+    if (ended === "cut") throw new Cut();
     if (ended === "failed") throw new Error(`${program} could not be started`);
-    if (ended.code !== 0) throw new Error(`${program} ended with code ${String(ended.code)}`);
-    const name = cleanName(read(ended.stdout) ?? "");
-    if (name === undefined) throw new Error(`${program} gave no name`);
-    return name;
+    return ended;
   } finally {
-    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
     started.stop();
   }
+}
+
+/** The name `read` finds in what a call that ended well printed. */
+export function nameOf(
+  result: ProgramResult,
+  program: string,
+  read: (stdout: string) => string | undefined,
+  maxChars: number | undefined,
+): string {
+  if (result.code !== 0) throw new Error(`${program} ended with code ${String(result.code)}`);
+  const name = cleanName(read(result.stdout) ?? "", maxChars);
+  if (name === undefined) throw new Error(`${program} gave no name`);
+  return name;
 }

@@ -29,7 +29,9 @@
 // A task's name is asked of the same `claude` in one print-mode call (`claudeNameCall`), run
 // directly rather than through the SDK: the session's environment as given, the small model, no
 // tools (`--tools ""`), no hooks, no slash commands, no tool servers (`--strict-mcp-config` with
-// none given), nothing saved (`--no-session-persistence`), JSON output, the prompt on stdin.
+// none given, left out where a managed tool-server file already decides them and would make
+// Claude Code refuse it), nothing saved (`--no-session-persistence`, left out on a version that
+// refuses it), JSON output, the prompt on stdin.
 
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
@@ -186,8 +188,36 @@ export function queryOptions(
 /** The small model a task's name is asked of. */
 export const CLAUDE_NAME_MODEL = "claude-haiku-5-5";
 
-/** One print-mode call of `executable` that answers with a task's name. */
-export function claudeNameCall(input: NameTaskInput, executable: string): ProgramCall {
+/** Where an administrator's tool-server file for every Claude Code on this computer is kept. */
+export const MANAGED_TOOL_SERVERS_PATH =
+  process.platform === "darwin"
+    ? "/Library/Application Support/ClaudeCode/managed-mcp.json"
+    : process.platform === "win32"
+      ? "C:\\Program Files\\ClaudeCode\\managed-mcp.json"
+      : "/etc/claude-code/managed-mcp.json";
+
+/** Whether the file exists; it is never read. */
+export async function hasManagedToolServers(path = MANAGED_TOOL_SERVERS_PATH): Promise<boolean> {
+  return access(path).then(
+    () => true,
+    () => false,
+  );
+}
+
+export const NO_SESSION_PERSISTENCE = "--no-session-persistence";
+/** What a Claude Code too old for the flag prints on stderr; the call is made again without it. */
+export const NO_SESSION_PERSISTENCE_REFUSED = `error: unknown option '${NO_SESSION_PERSISTENCE}'`;
+
+/**
+ * One print-mode call of `executable` that answers with a task's name. `managedToolServers`: an
+ * administrator's file decides the tool servers, and Claude Code refuses `--strict-mcp-config`
+ * beside it. `saveless`: false for a version that refuses `--no-session-persistence`.
+ */
+export function claudeNameCall(
+  input: NameTaskInput,
+  executable: string,
+  options: { readonly managedToolServers: boolean; readonly saveless: boolean },
+): ProgramCall {
   return {
     command: executable,
     args: [
@@ -201,8 +231,8 @@ export function claudeNameCall(input: NameTaskInput, executable: string): Progra
       "--settings",
       JSON.stringify({ disableAllHooks: true }),
       "--disable-slash-commands",
-      "--no-session-persistence",
-      "--strict-mcp-config",
+      ...(options.saveless ? [NO_SESSION_PERSISTENCE] : []),
+      ...(options.managedToolServers ? [] : ["--strict-mcp-config"]),
       "--permission-mode",
       "dontAsk",
     ],

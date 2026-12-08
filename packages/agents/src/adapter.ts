@@ -44,6 +44,10 @@ export interface NameTaskInput {
   readonly cwd: string;
   /** How long the program has to answer; `NAME_DEADLINE_MS` when not given. */
   readonly deadlineMs?: number;
+  /** Ends the program the call started and rejects. */
+  readonly signal?: AbortSignal;
+  /** The name is cut to this many characters; `NAME_MAX_CHARS` when not given. */
+  readonly maxChars?: number;
 }
 
 export interface AgentAdapter {
@@ -52,8 +56,8 @@ export interface AgentAdapter {
   openSession(input: OpenSessionInput): Promise<AgentSession>;
   /**
    * One short call of the agent's own program, with no tools, nothing saved and no tool server,
-   * that resolves with a name for a task on one line. Rejects when it gives none in time; the
-   * error never carries the environment or what the program printed.
+   * that resolves with a name for a task on one line. Rejects when it gives none in time or its
+   * signal aborts; the error never carries the environment or what the program printed.
    */
   nameTask?(input: NameTaskInput): Promise<string>;
 }
