@@ -77,6 +77,8 @@ export interface EngineServerOptions {
   host?: string;
   /** 0, the default, lets the system pick. */
   port?: number;
+  /** The computer the engine runs on, said in every `welcome`; left out when unknown. */
+  computer?: { host: string; os: string; arch: string };
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
   /**
@@ -415,7 +417,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.deviceId = deviceId;
     const { engineId } = record;
     const welcomed = { protocol: ENGINE_PROTOCOL, engineId, startId, version: engine.version };
-    send(connection, { t: "welcome", ...welcomed, scopes: [...scopes], ...(device && { device }) });
+    const { computer } = options;
+    send(connection, {
+      t: "welcome",
+      ...welcomed,
+      scopes: [...scopes],
+      ...(device && { device }),
+      ...(computer && { computer: { host: computer.host, os: computer.os, arch: computer.arch } }),
+    });
   };
 
   const receive = (connection: Connection, data: RawData, isBinary: boolean): void => {
