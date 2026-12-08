@@ -12,6 +12,19 @@ import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, sequences, serve, type Frame } from "./socket.ts";
 
 describe("the engine's server", () => {
+  it("says which computer it runs on in its welcome, when it was told", async () => {
+    const computer = { host: "studio", os: "Testix 1.2", arch: "riscv64" };
+    const told = await serve(testRecord(), { computer });
+    const peer = await connect(told.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await peer.next()).toMatchObject({ t: "welcome", computer });
+
+    const untold = await serve(testRecord());
+    const other = await connect(untold.port);
+    other.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await other.next()).not.toHaveProperty("computer");
+  });
+
   it("refuses a first frame that is not hello, another protocol and a wrong secret, then closes", async () => {
     const { port } = await serve(testRecord());
     const cases: [Frame | string, string][] = [

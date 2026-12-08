@@ -171,6 +171,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.port === undefined ? {} : { port: options.port }),
       ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
+      ...(options.computer === undefined ? {} : { computer: options.computer }),
       readers: {
         ...botReaders({ record, botsRoot }),
         ...tools.readers(),
