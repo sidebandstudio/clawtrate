@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { OBSERVATION_FAILURES } from "./sampler.ts";
 import { isSettingsReadLine, settingsReadCounts, settingsReadLog } from "./settings-read-log.ts";
 import { PICTURE_SCREENS, REQUIRED_SCOPES, WITHHELD } from "./screens.ts";
-import { FORBIDDEN_KINDS, STEPS, verdict, type StepStatus } from "./verdict.ts";
+import { ENGINE_STEPS, FORBIDDEN_KINDS, STEPS, verdict, type StepStatus } from "./verdict.ts";
 
 /** The read whose second try failed, when the check lost its view of the app. */
 export const LOST_READS = ["window-read", "conversation-read"] as const;
@@ -23,6 +23,7 @@ export const OUTCOMES = [
   "picker-opened-automatically",
   "scripted-account-saved",
   "replied",
+  "opened-on-engine",
   "developer-tools-present",
   "openclaw-profile-present",
   "openclaw-on-path",
@@ -54,12 +55,15 @@ export const OUTCOMES = [
   "scopes-missing",
   "version-not-shown",
   "version-mismatch",
+  "connect-screen-on-engine",
+  "engine-not-running",
   "unexpected-error",
 ] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
 /** What the check was waiting for when a screen did not appear. */
 export const WAITS = [
+  "engine-workspace",
   "not-found-or-location",
   "not-found-card",
   "install-confirmation",
@@ -165,6 +169,8 @@ export type RawStep = {
 export type RawPicture = { file: string; screen: string | null; withheld: string | null };
 export type RawResult = {
   mode: "pull-request" | "push" | "release";
+  /** The app ran on its own engine, so the walk was `ENGINE_STEPS`. */
+  onEngine?: boolean;
   testedCommit: string | null;
   pullRequestHead: string | null;
   releaseVersion: string | null;
@@ -244,7 +250,9 @@ export function publicResult(raw: RawResult) {
       : [],
   );
   const published = new Set(pictures.flatMap(({ file, withheld }) => (withheld ? [] : [file])));
-  const steps = STEPS.map((step, index) => {
+  const onEngine = raw.onEngine === true;
+  const walked = onEngine ? ENGINE_STEPS : STEPS;
+  const steps = walked.map((step, index) => {
     const found = raw.steps[index];
     const status = found?.step === step ? found.status : "not-reached";
     return {
@@ -289,16 +297,23 @@ export function publicResult(raw: RawResult) {
     const ids = [...new Set(card.headings.map(headingId))];
     if (ids.join() === screens.at(-1)?.screens.join()) continue;
     screens.push({
-      step: pick(card.step, STEPS, STEPS[0]),
+      step: pick(card.step, walked, walked[0]),
       seconds: number(card.seconds) ?? 0,
       screens: ids,
     });
   }
   const d = raw.diagnostics;
-  const passed = verdict(steps) === "passed" && scopes.status === "verified" && reported !== null;
+  // On the engine there is no gateway to check: the walk's own steps are the verdict.
+  const passed = onEngine
+    ? verdict(steps, ENGINE_STEPS) === "passed"
+    : verdict(steps) === "passed" &&
+      scopes.status === "verified" &&
+      reported !== null &&
+      (expected === null || reported === expected);
   return {
-    verdict: passed && (expected === null || reported === expected) ? "passed" : "failed",
+    verdict: passed ? "passed" : "failed",
     failure,
+    onEngine,
     tested: {
       mode: pick(raw.mode, ["pull-request", "push", "release"] as const, "pull-request"),
       commit: shaped(raw.testedCommit, COMMIT),
@@ -369,7 +384,10 @@ export function publicResult(raw: RawResult) {
       failure: OBSERVATION_FAILURES.find((id) => id === raw.systemObservation?.failure) ?? null,
     },
     trace: raw.trace.flatMap((entry) => {
-      const base = { seconds: number(entry.seconds) ?? 0, step: pick(entry.step, STEPS, STEPS[0]) };
+      const base = {
+        seconds: number(entry.seconds) ?? 0,
+        step: pick(entry.step, walked, walked[0]),
+      };
       if (entry.kind === "press") {
         return [
           {
@@ -431,6 +449,7 @@ const ANYWHERE = new Set<string>([
   ...FIXTURE_NOTES,
   ...FORBIDDEN_KINDS,
   ...STEPS,
+  ...ENGINE_STEPS,
   ...FAILURES,
   ...REQUIRED_SCOPES,
   ...PICTURE_SCREENS,
