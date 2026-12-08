@@ -375,14 +375,15 @@ export function BotSettings({
   const onAccountPage = visible && view === "account";
   const connected = connection.status === "connected";
   useEffect(() => {
-    if (!onAccountPage || !connected) return;
+    // The engine keeps no account order: there is no lock to read.
+    if (!onAccountPage || !connected || engine) return;
     void bridge.send({ type: "checkLock", botId: bot.id }).catch(() => {});
     const timer = setInterval(
       () => void bridge.send({ type: "checkLock", botId: bot.id }).catch(() => {}),
       watching && word !== "locked" ? WATCH_MS : CHECK_MS,
     );
     return () => clearInterval(timer);
-  }, [onAccountPage, connected, watching, word, bot.id, bridge]);
+  }, [onAccountPage, connected, engine, watching, word, bot.id, bridge]);
 
   // A change of lock state is announced once; a background read never moves focus.
   const lastWord = useRef(word);
@@ -682,25 +683,35 @@ export function BotSettings({
               type="button"
               className="b-open"
               data-bs="account"
-              aria-label={`Account: ${label ? `${label}, ` : ""}${wordText}. Open.`}
+              aria-label={`Account: ${[label, engine ? null : wordText].filter(Boolean).join(", ")}. Open.`}
               onClick={() => go("account")}
             >
-              <span>Account</span>
+              {engine && account?.detail ? (
+                <span className="b-row-main">
+                  <span>Account</span>
+                  <small>{account.detail}</small>
+                </span>
+              ) : (
+                <span>Account</span>
+              )}
               <span className="b-open-value">
                 {label && (
                   <span className="b-ellipsis" title={label}>
                     {label}
                   </span>
                 )}
-                <span
-                  className="b-state"
-                  data-tone={word === "stale" || word === "no-account" ? "warn" : undefined}
-                  data-testid="account-word"
-                >
-                  {word === "locked" && <LockIcon />}
-                  {(word === "stale" || word === "no-account") && <WarnIcon />}
-                  {wordText}
-                </span>
+                {/* Bound or locked is the gateway's account binding: not said on the engine. */}
+                {!engine && (
+                  <span
+                    className="b-state"
+                    data-tone={word === "stale" || word === "no-account" ? "warn" : undefined}
+                    data-testid="account-word"
+                  >
+                    {word === "locked" && <LockIcon />}
+                    {(word === "stale" || word === "no-account") && <WarnIcon />}
+                    {wordText}
+                  </span>
+                )}
               </span>
               <ChevronIcon />
             </button>
@@ -734,11 +745,13 @@ export function BotSettings({
                 onEffort={(effort) => void saveEffort({ provider, model }, effort)}
               />
             </div>
-            <p className="b-hint" id="b-model-line">
-              {error ??
-                effortNote ??
-                `${who}'s models, as the gateway lists them. Which ones ${binding.mode === "account" ? "this account" : "an account"} may use is ${who}'s decision.`}
-            </p>
+            {(error ?? effortNote ?? !engine) && (
+              <p className="b-hint" id="b-model-line">
+                {error ??
+                  effortNote ??
+                  `${who}'s models, as the gateway lists them. Which ones ${binding.mode === "account" ? "this account" : "an account"} may use is ${who}'s decision.`}
+              </p>
+            )}
           </>
         )}
         {binding.mode === "default-model" && (
@@ -757,7 +770,7 @@ export function BotSettings({
           </>
         )}
         {/* A model the gateway confirms fast mode does nothing for shows no switch. */}
-        {rowFor(accounts, provider, model, mainModels)?.supportsFast !== false && (
+        {!engine && rowFor(accounts, provider, model, mainModels)?.supportsFast !== false && (
           <BotFastMode
             binding={binding}
             gatewayDefault={accounts.defaults?.fast ?? null}
@@ -930,8 +943,10 @@ export function BotSettings({
           gatewayLine={gatewayLine(accounts, binding.provider, binding.model, { bot: name })}
           now={now}
           keptToo
+          engine={engine ? { computer: connection.computer ?? "this computer" } : null}
         />
-        {admin && (
+        {/* Connecting one is the gateway's sign-in: the engine has none yet. */}
+        {admin && !engine && (
           <ul className="b-choices" style={{ marginTop: 12 }}>
             <li>
               <button
@@ -1640,6 +1655,18 @@ export function BotSettings({
         </Note>,
       );
     page.push(changeButton("Change account", false));
+    // The engine keeps no order, lock or fallbacks: the account, its line, and Change account.
+    if (engine)
+      page.splice(
+        1,
+        Infinity,
+        account.detail && (
+          <p className="b-hint" key="detail">
+            {account.detail}
+          </p>
+        ),
+        changeButton("Change account", false),
+      );
   }
 
   return (

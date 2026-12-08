@@ -235,15 +235,12 @@ export function AccountRow({
   bots,
   now,
   onOpen,
-  engine = false,
 }: {
   account: GatewayAccount;
   accounts: AccountsState;
   bots: readonly Bot[];
   now: number;
   onOpen: () => void;
-  /** On the engine, which keeps no binding: who uses it isn't known, so it isn't said. */
-  engine?: boolean;
 }) {
   const state = stateWord(account, now);
   const { label } = accountParts(account, accounts);
@@ -261,8 +258,16 @@ export function AccountRow({
   const name = `${providerName(account.provider)}${part ? ` · ${part}` : ""}`;
   // Said in full to a screen reader: its kind, its state and who uses it; the row shows less.
   const line = accountLine(account, accounts, bots, now);
-  const users = engine ? null : line.users;
-  const spoken = [name, line.kind, line.state?.word, users].filter(Boolean).join(", ");
+  // An account the engine names in its own words, its title and line, is drawn in them, as New
+  // bot draws it.
+  const own = account.title !== undefined;
+  const spoken = (
+    own
+      ? [account.title, account.detail, state.word]
+      : [name, line.kind, line.state?.word, line.users]
+  )
+    .filter(Boolean)
+    .join(", ");
   const logo = KNOWN_PROVIDERS.find((each) => each.providers.includes(account.provider))?.logo;
   return (
     <li>
@@ -279,11 +284,13 @@ export function AccountRow({
         {/* Its text and state on one line; where they don't fit, the state goes under the text. */}
         <span className="settings-account-main">
           <span className="b-choice-text">
-            <span className="b-choice-title" title={name}>
-              <span className="b-choice-name">{providerName(account.provider)}</span>
+            <span className="b-choice-title" title={own ? account.title : name}>
+              <span className="b-choice-name">
+                {own ? account.title : providerName(account.provider)}
+              </span>
             </span>
             <span className="b-choice-sub">
-              {part && users ? `${part} · ${users}` : (part ?? users)}
+              {own ? account.detail : part ? `${part} · ${line.users}` : line.users}
             </span>
           </span>
           <span className="settings-card-state">

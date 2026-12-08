@@ -1,10 +1,12 @@
-// A bot's Settings tab on the engine, which keeps no account binding: nothing waits for one, and
-// where the bot runs and its usage, both the gateway's, are gone. On a gateway the tab still waits
-// for the bot's binding, with both rows.
+// A bot's Settings tab on the engine: where the bot runs and its usage, both the gateway's, are
+// gone; with no account binding nothing waits for one, and once the engine's client fills one the
+// Account, model and "What it's for" rows show. On a gateway the tab still waits for the bot's
+// binding, with both rows.
 import {
   initialAccountsState,
   initialState,
   type Bot,
+  type BotBinding,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -40,9 +42,45 @@ const BOT: Bot = {
   isDefault: false,
 };
 
+/** A binding as the engine's client fills it: the bot's kind's account, and its default model. */
+const BINDING = {
+  botId: "ada",
+  primary: "codex/default",
+  provider: "codex",
+  model: "default",
+  account: "codex:codex",
+  mode: "account",
+  fallbacks: null,
+  suffixLost: false,
+  accountMissing: false,
+  effort: null,
+  order: null,
+  evidence: { status: "none", error: null, checkedAt: null, lastMatchAt: null, lostAt: null },
+  fallbacksUnwritten: false,
+} as unknown as BotBinding;
+
+const CODEX = {
+  id: "codex:codex",
+  provider: "codex",
+  label: "Default",
+  type: null,
+  status: "ok",
+  expiresAt: null,
+  kind: "subscription",
+  made: null,
+  keptBy: null,
+  logoutSupported: false,
+  title: "Your ChatGPT plan",
+  detail: "Through Codex on this Mac.",
+} as const;
+
 const info = { kind: "desktop", version: "1.0.0", readOnly: false } as HostInfo;
 
-function draw(engine: boolean, accountsStatus: "ready" | "error" = "ready"): string {
+function draw(
+  engine: boolean,
+  accountsStatus: "ready" | "error" = "ready",
+  bindings: BotBinding[] = [],
+): string {
   const connection: ConnectionState = {
     ...initialState.connection,
     status: "connected",
@@ -54,7 +92,22 @@ function draw(engine: boolean, accountsStatus: "ready" | "error" = "ready"): str
     canAdmin: true,
     ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
   };
-  const accounts = { ...initialAccountsState, status: accountsStatus };
+  const accounts = {
+    ...initialAccountsState,
+    status: accountsStatus,
+    bindings,
+    accounts: bindings.length > 0 ? [CODEX] : [],
+    models: [
+      {
+        provider: "codex",
+        id: "default",
+        name: "Codex's default",
+        available: true,
+        levels: [],
+        defaultLevel: null,
+      },
+    ],
+  };
   const state: ClawtrateState = { ...initialState, connection, accounts, bots: [BOT] };
   const bridge = {
     info,
@@ -82,7 +135,11 @@ function draw(engine: boolean, accountsStatus: "ready" | "error" = "ready"): str
   ).replaceAll("&#x27;", "'");
 }
 
-beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
+beforeAll(() => {
+  vi.stubGlobal("document", { activeElement: null });
+  // The model menu measures the window it opens in.
+  vi.stubGlobal("innerHeight", 900);
+});
 
 describe("a bot's Settings on the engine", () => {
   it("waits for no binding, and has no Runs on or Usage row", () => {
@@ -101,6 +158,29 @@ describe("a bot's Settings on the engine", () => {
       // What stays: the bot's instructions and its memory.
       expect(html).toContain('data-bs="instructions"');
       expect(html).toContain('data-bs="memory"');
+      // Nothing of the bot's account or model while there is no binding to draw them from.
+      expect(html).not.toContain('data-bs="account"');
     }
+  });
+
+  it("shows the Account, model and What it's for rows once the engine fills the bot's binding", () => {
+    const html = draw(true, "ready", [BINDING]);
+    expect(html).toContain('data-bs="account"');
+    expect(html).toContain('aria-label="Account: Your ChatGPT plan. Open."');
+    expect(html).not.toContain("codex:codex");
+    expect(html).not.toContain('data-testid="account-word"');
+    expect(html).toContain('data-testid="bot-job"');
+    expect(html).toContain("Codex's default");
+    expect(html).not.toContain("as the gateway lists them");
+    // The account in its own words, its line under the row's name; no fast mode, which the
+    // engine doesn't answer yet.
+    expect(html).toContain("<small>Through Codex on this Mac.</small>");
+    expect(html).not.toContain("Fast mode");
+    expect(html).not.toContain('data-testid="usage-row"');
+    expect(html).not.toContain('data-bs="runs-on"');
+    // On a gateway, the same binding keeps its line about the gateway's list.
+    const gateway = draw(false, "ready", [BINDING]);
+    expect(gateway).toContain("as the gateway lists them");
+    expect(gateway).toContain("Fast mode");
   });
 });

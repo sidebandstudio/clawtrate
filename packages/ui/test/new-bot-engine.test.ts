@@ -141,6 +141,12 @@ const radios = (html: string) =>
     disabled: tag.includes('aria-disabled="true"'),
   }));
 
+/** The waiting line, with its pulsing dot, as it is said. */
+const wait = (html: string) =>
+  /<p class="b-wait" role="status"><span[^>]*><\/span>([^<]*)<\/p>/
+    .exec(html)?.[1]
+    ?.replaceAll("&#x27;", "'") ?? null;
+
 const create = (html: string) => /<button[^>]*data-testid="create"[^>]*>/.exec(html)?.[0];
 
 /** The line under Create, said as it changes. */
@@ -165,7 +171,11 @@ const GATEWAY_LINES = [
 ];
 
 // The dialog keeps the control that opened it: none here.
-beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
+beforeAll(() => {
+  vi.stubGlobal("document", { activeElement: null });
+  // The window runs on a Mac.
+  vi.stubGlobal("navigator", { platform: "MacIntel" });
+});
 afterEach(() => {
   remember("new-bot", null);
   remember("first-bot", null);
@@ -232,6 +242,24 @@ describe("New bot on the engine", () => {
     expect(gateway[2]).toContain(lines[3]);
     for (const more of cases)
       for (const line of lines) expect(said(true, more)).not.toContain(line);
+  });
+
+  it("says on the waiting line why a bot can't be made here: no manage, or reconnecting", () => {
+    const said = (more: Parameters<typeof draw>[2]) =>
+      wait(draw({ engine: true }, undefined, more));
+    expect(said({ connection: { canAdmin: false } })).toBe(
+      "This Mac can't make bots on this Mac. To change that, add it again there with a new setup code.",
+    );
+    expect(said({ connection: { gatewayId: null } })).toBe(
+      "Reconnecting. This carries on by itself.",
+    );
+    expect(said({ connection: { status: "reconnecting", computer: "studio" } })).toBe(
+      "Reconnecting to studio. This carries on by itself.",
+    );
+    // On a gateway, none of the engine's lines.
+    expect(
+      wait(draw({ engine: false }, undefined, { connection: { canAdmin: false } })),
+    ).toBeNull();
   });
 
   it("is unchanged on a gateway: the gateway's choice and lines stay", () => {
@@ -310,6 +338,21 @@ describe("first-bot setup on the engine", () => {
       const html = draw({ engine: true, first: true }, undefined, more);
       for (const line of lines) expect(html).not.toContain(line);
     }
+  });
+
+  it("never shows an empty body: looking for the agents, no manage, or reconnecting", () => {
+    const said = (more: Parameters<typeof draw>[2]) =>
+      wait(draw({ engine: true, first: true }, undefined, more));
+    expect(said({ accounts: { status: "loading" } })).toBe("Looking for Claude Code and Codex…");
+    expect(said({ connection: { canAdmin: false, computer: "studio" } })).toBe(
+      "This Mac can't make bots on studio. To change that, add it again there with a new setup code.",
+    );
+    expect(said({ connection: { status: "reconnecting" } })).toBe(
+      "Reconnecting. This carries on by itself.",
+    );
+    expect(
+      wait(draw({ engine: false, first: true }, undefined, { accounts: { status: "loading" } })),
+    ).toBeNull();
   });
 
   it("asks the person to choose among several that can answer", () => {

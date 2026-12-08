@@ -1108,8 +1108,11 @@ export function Settings({
   const [chosenSection, setSectionState] = useState<Section>(
     () => initialSection ?? recall<Section>(SHOWN_LAST) ?? "accounts",
   );
-  // Computer is the gateway's machines and devices: the engine has none of it.
-  const section = engine && chosenSection === "computer" ? "accounts" : chosenSection;
+  // Computer is the gateway's machines and devices: on the engine, the computer is the section
+  // that stands in the Gateway's place, named Computer.
+  const section = engine && chosenSection === "computer" ? "gateway" : chosenSection;
+  const sectionName = (id: Section, name: string) =>
+    engine && id === "gateway" ? "Computer" : name;
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
   const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
@@ -1358,7 +1361,7 @@ export function Settings({
       type="button"
       className="icon-button b-back"
       data-variant="quiet"
-      aria-label={`Back to ${SETTINGS_SECTIONS.find(([id]) => id === section)![1]}`}
+      aria-label={`Back to ${sectionName(section, SETTINGS_SECTIONS.find(([id]) => id === section)![1])}`}
       onClick={closePage}
     >
       <BackIcon />
@@ -1368,6 +1371,15 @@ export function Settings({
   // its actions), a phone, the services it connects, and its own settings; a device asking and a
   // failed connection, which are tasks, under the first card.
   const gatewayName = gatewayRowName(connection);
+  // Connect a phone (F-506): only on a host that makes codes, for a device with admin.
+  const phoneCard = phoneOffered(info, connection) && (
+    <>
+      <h4 className="b-group">Phone</h4>
+      <div className="facts settings-card">
+        <ConnectPhoneButton />
+      </div>
+    </>
+  );
   const gatewayPane = (
     <div className="settings-cards">
       <h4 className="b-group">This gateway</h4>
@@ -1467,18 +1479,10 @@ export function Settings({
         </div>
       )}
       {/* Devices waiting for approval (setup-effortless.md §5). */}
-      {!engine && <DeviceRequestsList />}
-      {/* Connect a phone (F-506): only on a host that makes codes, for a device with admin. */}
-      {phoneOffered(info, connection) && (
-        <>
-          <h4 className="b-group">Phone</h4>
-          <div className="facts settings-card">
-            <ConnectPhoneButton />
-          </div>
-        </>
-      )}
+      <DeviceRequestsList />
+      {phoneCard}
       {/* T3 Code, which only the gateway talks to (bots.md section 16). */}
-      {!engine && t3Word !== null && (
+      {t3Word !== null && (
         <>
           <h4 className="b-group">Connected services</h4>
           <div className="facts settings-card">
@@ -1487,37 +1491,33 @@ export function Settings({
         </>
       )}
       {/* The OpenClaw Clawtrate set up on this Mac, by the host's record (F-514). */}
-      {!engine && <RemoveOpenClaw info={info} onRemoved={onClose} />}
-      {!engine && (
-        <>
-          <h4 className="b-group">Advanced</h4>
-          <div className="facts settings-card">
-            <div>
-              <button
-                type="button"
-                className="b-open settings-card-row"
-                data-page="openclaw"
-                aria-labelledby="openclaw-row-title"
-                aria-describedby="openclaw-row-line"
-                onClick={() => openPage("openclaw")}
-              >
-                <span className="settings-card-text">
-                  <span className="settings-card-title" id="openclaw-row-title">
-                    {OPENCLAW_SETTINGS_NAME}
-                  </span>
-                  <small id="openclaw-row-line">
-                    Everything the gateway has, for changes Clawtrate doesn&apos;t cover.
-                  </small>
-                </span>
-                <span className="settings-card-open" aria-hidden="true">
-                  Open
-                  <ChevronIcon />
-                </span>
-              </button>
-            </div>
-          </div>
-        </>
-      )}
+      <RemoveOpenClaw info={info} onRemoved={onClose} />
+      <h4 className="b-group">Advanced</h4>
+      <div className="facts settings-card">
+        <div>
+          <button
+            type="button"
+            className="b-open settings-card-row"
+            data-page="openclaw"
+            aria-labelledby="openclaw-row-title"
+            aria-describedby="openclaw-row-line"
+            onClick={() => openPage("openclaw")}
+          >
+            <span className="settings-card-text">
+              <span className="settings-card-title" id="openclaw-row-title">
+                {OPENCLAW_SETTINGS_NAME}
+              </span>
+              <small id="openclaw-row-line">
+                Everything the gateway has, for changes Clawtrate doesn&apos;t cover.
+              </small>
+            </span>
+            <span className="settings-card-open" aria-hidden="true">
+              Open
+              <ChevronIcon />
+            </span>
+          </button>
+        </div>
+      </div>
     </div>
   );
 
@@ -1551,7 +1551,7 @@ export function Settings({
               <dd data-testid="gateway-access">{access}</dd>
             </div>
           )}
-        {!engine && connection.serverVersion && (
+        {connection.serverVersion && (
           <div>
             <dt>Gateway</dt>
             <dd>
@@ -1562,7 +1562,7 @@ export function Settings({
         )}
       </dl>
       {/* A newer OpenClaw, or its update under way: the line, and where it is made (#590). */}
-      {!engine && updateLine && <UpdateOpenClawLink line={updateLine} where="gateway" />}
+      {updateLine && <UpdateOpenClawLink line={updateLine} where="gateway" />}
       {missing.length > 0 && (
         <p className="settings-note" data-testid="narrower-grant">
           {narrower}
@@ -1596,7 +1596,7 @@ export function Settings({
           )}
         </div>
       )}
-      {!engine && canRePair && (
+      {canRePair && (
         <div className="settings-repair-actions">
           <button
             type="button"
@@ -1608,7 +1608,7 @@ export function Settings({
           </button>
         </div>
       )}
-      {!engine && connection.gatewayUrl && (
+      {connection.gatewayUrl && (
         <p className="settings-note">
           {gatewayTitle(connection)} keeps this device's pairing while it is disconnected.{" "}
           {connection.fullPairing
@@ -1623,6 +1623,47 @@ export function Settings({
         </p>
       )}
     </>
+  );
+
+  // On the engine this section is the computer the bots run on: its state, Details with its
+  // version, and paired devices, which aren't read yet. A window can't connect or disconnect it.
+  const computer = connection.computer ?? "this computer";
+  const enginePane = (
+    <div className="settings-cards">
+      <div className="facts settings-card">
+        <div className="settings-card-row settings-gateway-row">
+          <span className="settings-card-text">
+            <span className="settings-card-title">{computer.replace(/^this /, "This ")}</span>
+            <small>Your bots run here.</small>
+          </span>
+          <span className="settings-state" data-testid="gateway-state">
+            <span className="status-dot" data-status={dot} aria-hidden="true" />
+            {connection.status === "connected" ? "Running" : rowState}
+          </span>
+          {connection.serverVersion && (
+            <button
+              type="button"
+              className="settings-card-open settings-card-more"
+              data-page="details"
+              onClick={() => openPage("details")}
+            >
+              Details
+              <ChevronIcon />
+            </button>
+          )}
+        </div>
+        <NotYetRow thing="Paired devices" />
+      </div>
+      {phoneCard}
+    </div>
+  );
+  const engineDetails = (
+    <dl className="facts" data-testid="gateway-facts">
+      <div>
+        <dt>Version</dt>
+        <dd>{connection.serverVersion}</dd>
+      </div>
+    </dl>
   );
 
   const sectionView = (): SectionView => {
@@ -1657,7 +1698,7 @@ export function Settings({
                         }
                       : page === "credits"
                         ? { body: <CreditsPane />, foot: null }
-                        : { body: detailsPane, foot: null };
+                        : { body: engine ? engineDetails : detailsPane, foot: null };
       return { title, back: pageBack, body: shown.body, foot: shown.foot };
     }
     switch (section) {
@@ -1665,7 +1706,8 @@ export function Settings({
         const view = accountsSection.view!;
         // The list ends with the default model, for new bots; an account's own page has only
         // that account.
-        if (view.back !== toNav) return view;
+        // The engine keeps no list of models: no default model to choose.
+        if (view.back !== toNav || engine) return view;
         return {
           ...view,
           body: (
@@ -1673,17 +1715,13 @@ export function Settings({
               {view.body}
               <h4 className="b-group">New bots</h4>
               <dl className="facts settings-card settings-new-bots">
-                {engine ? (
-                  <NotYetRow thing={SETTINGS_PAGES.models[1]} />
-                ) : (
-                  <OpenRow
-                    name={SETTINGS_PAGES.models[1]}
-                    value={defaultModelName(accounts)}
-                    line="A new bot starts on this unless you choose another."
-                    page="models"
-                    onOpen={() => openPage("models")}
-                  />
-                )}
+                <OpenRow
+                  name={SETTINGS_PAGES.models[1]}
+                  value={defaultModelName(accounts)}
+                  line="A new bot starts on this unless you choose another."
+                  page="models"
+                  onOpen={() => openPage("models")}
+                />
               </dl>
             </>
           ),
@@ -1776,7 +1814,9 @@ export function Settings({
           ),
         };
       case "gateway":
-        return { title: "Gateway", back: toNav, body: gatewayPane, foot: null };
+        return engine
+          ? { title: "Computer", back: toNav, body: enginePane, foot: null }
+          : { title: "Gateway", back: toNav, body: gatewayPane, foot: null };
     }
   };
   const connecting = section === "accounts" && page === null && accountsSection.connect !== null;
@@ -1825,7 +1865,7 @@ export function Settings({
                 aria-current={id === section ? "page" : undefined}
                 onClick={() => setSection(id)}
               >
-                {label}
+                {sectionName(id, label)}
                 <ChevronIcon />
               </button>
             ))}

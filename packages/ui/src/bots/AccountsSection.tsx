@@ -462,16 +462,15 @@ export function useAccountsSection({
   // The saved accounts couldn't be read: one line with Try again, and what still works below it.
   const failed = accounts.status === "error" && accounts.accounts.length === 0;
   // The page's one filled button, named by its row's title.
-  const connectRow =
+  const connectRow = engine ? (
+    <div className="settings-card-row">
+      <span className="settings-card-text">
+        <small>Adding another subscription isn&apos;t available yet.</small>
+      </span>
+    </div>
+  ) : (
     admin &&
-    (accounts.accounts.length > 0 || found.length > 0 || failed) &&
-    (engine ? (
-      <div className="settings-card-row">
-        <span className="settings-card-text">
-          <small>Connecting an account isn&apos;t available yet.</small>
-        </span>
-      </div>
-    ) : (
+    (accounts.accounts.length > 0 || found.length > 0 || failed) && (
       <div className="settings-card-row">
         <span className="settings-card-text">
           <span className="settings-card-title" id="connect-account-title">
@@ -490,7 +489,8 @@ export function useAccountsSection({
           Connect
         </button>
       </div>
-    ));
+    )
+  );
   // A bot on the person's Claude plan, through Claude Code on the gateway's Mac (#1657): its own
   // page one level down, shown also when there are no accounts.
   const moreRows = (
@@ -583,20 +583,19 @@ export function useAccountsSection({
                       bots={bots}
                       now={now}
                       onOpen={() => go({ page: "account", id: each.id })}
-                      engine={engine}
                     />
                   ))}
                 </ul>
               </div>
             ))
-          ) : found.length > 0 || failed ? null : (
+          ) : found.length > 0 || failed || engine ? null : (
             <div className="work-empty">
               <span className="empty-mark">
                 <LockIcon />
               </span>
               <h4>No accounts yet</h4>
               <p>Connect a subscription you already have, and choose it when you create a bot.</p>
-              {admin && !engine && (
+              {admin && (
                 <div style={{ marginTop: 12 }}>
                   <button
                     type="button"

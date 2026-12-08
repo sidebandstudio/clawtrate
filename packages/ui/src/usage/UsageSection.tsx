@@ -121,10 +121,11 @@ function Limits() {
         id: "limits-note",
         text: "The gateway doesn't say which of your accounts a limit is about, and a limit says nothing about what a run will do.",
       };
+  const name = state.connection.engine ? "Limits" : "Provider limits";
   if (!limits || limits.status === "unknown" || limits.status === "error")
     return (
       <>
-        <GroupHeading name="Provider limits" info={note} />
+        <GroupHeading name={name} info={note} />
         <p
           className="b-hint"
           role="status"
@@ -143,7 +144,7 @@ function Limits() {
   return (
     <>
       <GroupHeading
-        name="Provider limits"
+        name={name}
         when={limits.updatedAt === null || reporting.length === 0 ? null : asOf(limits.updatedAt)}
         info={note}
       />
