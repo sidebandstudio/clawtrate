@@ -6166,10 +6166,16 @@ describe("the iOS app", () => {
       const low = { id: "profile-effort-choice", text: "Low" };
       refuse = true;
       readsFrom = reads;
-      await steps("effort-refused", [
+      const patched = writes.length;
+      await steps("effort-low", [
         tap(change),
         { scrollUntilVisible: { element: low, direction: "DOWN", centerElement: true } },
         tap(low),
+      ]);
+      // The save reads the config before it patches, seconds on a slow runner. A scroll started
+      // before the refusal is drawn leaves it above the screen, out of a scroll down's reach (#2038).
+      await until("the phone's refused effort save", async () => writes.length > patched);
+      await steps("effort-refused", [
         scrollTo(refusal, "DOWN"),
         pull,
         pull,
