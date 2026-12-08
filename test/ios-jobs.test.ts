@@ -118,6 +118,7 @@ describe("the iOS job lists", () => {
         ...open,
         expect.stringMatching(/^F-622 F-668:/),
         expect.stringMatching(/^F-622:/),
+        expect.stringMatching(/^F-622 F-693:/),
         expect.stringMatching(/^F-622 F-665:/),
         sample,
         firstRun,

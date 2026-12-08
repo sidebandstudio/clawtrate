@@ -5,20 +5,24 @@ import {
   NEEDS_A_JOB,
   setupMessage,
   type ClawtrateBridge,
+  type GatewayStamp,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { JOB_ROW, JobRow } from "../src/bots/JobRow.tsx";
 import { JOB_FIELD, settlement } from "../src/bots/settings-request.ts";
 import {
   askWords,
   canChangeJob,
+  JOB_READ_RETRIES,
+  JOB_READ_RETRY_MS,
   jobLineShows,
   noJobWords,
   noteJobSaved,
   NOT_SET_YET,
+  readBotJob,
   requestSetupAsk,
   SET_JOB,
   setSetupAskHandler,
@@ -199,7 +203,7 @@ describe("F-627: the job in Settings, for every bot", () => {
 
   it("F-627: saving a job sends nothing; Ask hands one ask to the shell, on the row's read", () => {
     const taken: SetupAsk[] = [];
-    noteJobSaved("pip", JOB);
+    noteJobSaved("gateway:gateway-a", "pip", JOB);
     expect(taken).toEqual([]);
     const ask = setupAskFor("pip", JOB, STAMP)!;
     expect(requestSetupAsk(ask)).toBe(false);
@@ -211,6 +215,8 @@ describe("F-627: the job in Settings, for every bot", () => {
 });
 
 describe("F-627: the main conversation of a bot with no job", () => {
+  afterEach(() => void vi.useRealTimers());
+
   it("F-627: says so once its read has no job, and not after a job is saved", () => {
     expect(noJobWords("Pip")).toBe("Pip has no job yet.");
     expect(SET_JOB).toBe("Set what it's for");
@@ -218,5 +224,87 @@ describe("F-627: the main conversation of a bot with no job", () => {
     expect(jobLineShows(null, null)).toBe(true);
     expect(jobLineShows(JOB, null)).toBe(false);
     expect(jobLineShows(null, JOB)).toBe(false);
+  });
+
+  it("F-627: a failed readBotJob retries and shows the line once a later read answers no job", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const bridge = {
+      invoke: (command: { type: string; botId: string }) => {
+        expect(command).toEqual({ type: "readBotJob", botId: "pip" });
+        calls += 1;
+        if (calls === 1) return Promise.reject(new Error('unsafe workspace file "AGENTS.md"'));
+        return Promise.resolve({ job: null, stamp: STAMP });
+      },
+    } as unknown as Pick<ClawtrateBridge, "invoke">;
+    let read: { job: string | null; stamp: GatewayStamp; since: number } | undefined;
+    const stop = readBotJob(bridge, "pip", (next) => {
+      read = next;
+    });
+    await Promise.resolve();
+    expect(calls).toBe(1);
+    expect(jobLineShows(read?.job, null)).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(JOB_READ_RETRY_MS);
+    expect(calls).toBe(2);
+    expect(read?.job).toBeNull();
+    expect(read?.stamp).toEqual(STAMP);
+    expect(jobLineShows(read?.job, null)).toBe(true);
+
+    // No further retries once a read succeeds.
+    await vi.advanceTimersByTimeAsync(JOB_READ_RETRY_MS * 16);
+    expect(calls).toBe(2);
+    stop();
+  });
+
+  it("F-627: failed job reads stop at the retry bound and when the view leaves", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const failing = {
+      invoke: () => {
+        calls += 1;
+        return Promise.reject(new Error("unavailable"));
+      },
+    } as unknown as Pick<ClawtrateBridge, "invoke">;
+    let read: { job: string | null } | undefined;
+    const stopFailing = readBotJob(failing, "pip", (next) => {
+      read = next;
+    });
+    await vi.advanceTimersByTimeAsync(JOB_READ_RETRY_MS * 64);
+    expect(calls).toBe(1 + JOB_READ_RETRIES);
+    expect(read).toBeUndefined();
+    expect(jobLineShows(read?.job, null)).toBe(false);
+    stopFailing();
+
+    // Leaving cancels a pending retry and drops a late answer.
+    let lateCalls = 0;
+    let resolveLate!: (value: { job: string | null; stamp: typeof STAMP }) => void;
+    const leaving = {
+      invoke: () => {
+        lateCalls += 1;
+        if (lateCalls === 1) return Promise.reject(new Error("unavailable"));
+        return new Promise((resolve) => {
+          resolveLate = resolve;
+        });
+      },
+    } as unknown as Pick<ClawtrateBridge, "invoke">;
+    const stopBeforeRetry = readBotJob(leaving, "pip", (next) => {
+      read = next;
+    });
+    await Promise.resolve();
+    stopBeforeRetry();
+    await vi.advanceTimersByTimeAsync(JOB_READ_RETRY_MS * 8);
+    expect(lateCalls).toBe(1);
+
+    lateCalls = 0;
+    const stopInFlight = readBotJob(leaving, "pip", (next) => {
+      read = next;
+    });
+    await vi.advanceTimersByTimeAsync(JOB_READ_RETRY_MS);
+    expect(lateCalls).toBe(2);
+    stopInFlight();
+    resolveLate({ job: null, stamp: STAMP });
+    await Promise.resolve();
+    expect(read).toBeUndefined();
   });
 });

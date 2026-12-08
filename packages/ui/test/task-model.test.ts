@@ -261,7 +261,9 @@ describe("F-045: the task's model and effort in its Details", () => {
   it("for one that may not, shows facts and offers nothing", () => {
     const html = render(false);
     expect(html).not.toContain('<button class="b-select"');
-    expect(html).toContain("<dd>acme/dev-1</dd>");
+    // Its short name, as the menu shows it where it may change: no provider prefix (rule 18).
+    expect(html).toContain("<dd>dev-1</dd>");
+    expect(html).not.toContain("acme/dev-1");
     expect(html).toContain("<dd>Low</dd>");
     expect(render(false, without("effort"))).toContain("<dd>Otto&#x27;s own</dd>");
   });

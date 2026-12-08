@@ -19,6 +19,7 @@ import {
   interSessionStart,
   liveTextFromChatMessage,
   RUN_FAILED_BEFORE_REPLY,
+  storedTerminalError,
   type RawRecord,
 } from "./mapping.ts";
 import { filePathsOf } from "./file-paths.ts";
@@ -1213,6 +1214,14 @@ export const MAX_ATTEMPT_ERRORS = 5;
 
 export function capError(text: string): string {
   return text.length > MAX_ERROR_CHARS ? `${text.slice(0, MAX_ERROR_CHARS - 1)}…` : text;
+}
+
+/** OpenClaw escapes the provider's rejection for Markdown. A run's reason is plain text. */
+function runErrorWords(text: string): string {
+  const prefix = "LLM request rejected: ";
+  return text.startsWith(prefix)
+    ? prefix + text.slice(prefix.length).replace(/\\([!-/:-@[-`{-~])/g, "$1")
+    : text;
 }
 
 function capRunError(error: RunError | null, ctx: EngineContext): RunError | null {
@@ -2666,7 +2675,7 @@ function applyChatEventTo(
         const ended = { ...run, ending: endingOf(payload, run.ending) };
         const reason = failoverReasonOf(payload.errorDetail);
         const error: RunError = {
-          message: str(payload.errorMessage) ?? "The run failed.",
+          message: runErrorWords(str(payload.errorMessage) ?? "The run failed."),
           kind: str(payload.errorKind),
           ...(reason ? { reason } : {}),
           raw: rawEvent(ctx, run.id, "chat-event", payload),
@@ -2955,7 +2964,8 @@ export function isDefinitiveLifecycleError(data: RawRecord): boolean {
 
 /** A lifecycle event's error, sent as text or as `{ message }`: read the same whenever it arrives. */
 function lifecycleErrorText(data: RawRecord): string | null {
-  return str(data.error) ?? str(asRecord(data.error)?.message);
+  const text = str(data.error) ?? str(asRecord(data.error)?.message);
+  return text === null ? null : runErrorWords(text);
 }
 
 function terminalFromLifecycle(
@@ -3883,8 +3893,9 @@ export function runsFromHistory(
     }
     if (stopReason === "error") {
       // The gateway writes the failure as the run's last row; its text is the error itself.
-      const message =
-        str(last?.errorMessage) || liveTextFromChatMessage(last).trim() || "The run failed.";
+      const message = runErrorWords(
+        str(last?.errorMessage) || liveTextFromChatMessage(last).trim() || "The run failed.",
+      );
       const failedRun = finishRun(run, "failed", ctx, { message, kind: null }, run.endedAt);
       const content = last?.content;
       const textOnly =
@@ -3897,8 +3908,8 @@ export function runsFromHistory(
       const said =
         last !== undefined &&
         str(meta(last).id) !== null &&
-        str(last.errorMessage) !== null &&
-        failedRun.error?.message === liveTextFromChatMessage(last).trim();
+        (str(last.errorMessage) !== null || storedTerminalError(last, run.id)) &&
+        failedRun.error?.message === runErrorWords(liveTextFromChatMessage(last).trim());
       return textOnly && said
         ? { ...failedRun, errorItemId: lastAssistantItem.get(run.id)! }
         : failedRun;
@@ -4218,7 +4229,9 @@ export function mergeHistoryRuns(
     // The row history marks as the error is left out only while the card says its words: a live
     // error the merge kept can say something else, and a mark from an earlier read goes (#723).
     const { errorItemId: _earlier, ...unmarked } = run;
-    return fromRun.errorItemId !== undefined && run.error?.message === fromRun.error?.message
+    return fromRun.errorItemId !== undefined &&
+      (run.error?.message === fromRun.error?.message ||
+        runErrorWords(run.error?.message ?? "") === fromRun.error?.message)
       ? { ...unmarked, errorItemId: fromRun.errorItemId }
       : unmarked;
   });
@@ -4806,12 +4819,18 @@ export function endingPlace(
  */
 export function echoesError(item: TranscriptItem, run: Run): boolean {
   if (!cardSaysError(run)) return false;
-  // The row's text may escape punctuation for markdown ("fail\\."); the event's does not.
-  const plain = (text: string) => text.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, "$1").trim();
-  const error = plain(run.error?.message ?? "");
   const text = item.blocks
     .flatMap((block) => (block.kind === "text" && block.text.trim() ? [block.text] : []))
     .join("\n\n");
+  return echoesRunError(text, run);
+}
+
+/** A reply consisting of the gateway's failure, including escaped copies of the same words. */
+export function echoesRunError(text: string, run: Run): boolean {
+  if (run.state !== "failed") return false;
+  // The row's text may escape punctuation for markdown ("fail\\."); the event's does not.
+  const plain = (value: string) => value.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, "$1").trim();
+  const error = plain(run.error?.message ?? "");
   return error !== "" && plain(text) === error;
 }
 

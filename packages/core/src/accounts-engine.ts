@@ -126,7 +126,16 @@ import {
   type SignInState,
   type StoredOrder,
 } from "./accounts.ts";
-import { FIND_MS, readFound, SETUP_DETECT } from "./found-accounts.ts";
+import {
+  ACTIVATE_MS,
+  claudeCodeOn,
+  type ClaudeCodeSwitch,
+  FIND_MS,
+  readClaudeCode,
+  readFound,
+  SETUP_ACTIVATE,
+  SETUP_DETECT,
+} from "./found-accounts.ts";
 import {
   GatewayProtocolRequestError,
   GatewayProtocolRequestTimeoutError,
@@ -137,8 +146,11 @@ import {
   PICTURE_READ_MS,
   PICTURE_READS,
   PICTURE_REFUSED,
+  pictureRead,
   pictureRefusal,
+  type PictureSettingsRead,
 } from "./bot-picture.ts";
+import { entryPatch, settingsChanged } from "./bot-name-write.ts";
 import { answerLost } from "./task-actions.ts";
 import {
   allowAddition,
@@ -408,6 +420,27 @@ export const mayExistAlready = (name: string) =>
 const MODELS_GATEWAY_CHANGED = "The gateway changed while its models were looked for.";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Why the gateway's activation of Claude Code didn't switch the bot, from its `status`
+ * (`SetupInferenceFailureStatus`), never its own words, which tell the person to run a command.
+ */
+function activationProblem(status: unknown): string {
+  switch (status) {
+    case "auth":
+      return "Claude Code on the gateway's computer isn't signed in, or its sign-in has expired.";
+    case "rate_limit":
+    case "billing":
+      return "Claude Code's plan is at its limit for now.";
+    case "timeout":
+      return "Claude Code on the gateway's computer didn't answer in time.";
+    default:
+      return "Claude Code on the gateway's computer didn't answer the gateway's test.";
+  }
+}
+/** Where a bot's Edit picture read is kept: the gateway its stamp names, and the bot. */
+const pictureSlot = (binding: WriteBinding | undefined, botId: string) =>
+  `${binding?.gatewayId ?? ""}\u0000${botId.toLowerCase()}`;
 const entryOf = (config: RawRecord | null, botId: string) =>
   asRecord(asRecord(asRecord(asRecord(config?.config)?.agents)?.entries)?.[botId]);
 const providerOf = (entry: RawRecord | null) =>
@@ -450,6 +483,8 @@ export const DEFAULTS_NOT_SENT = "Nothing reached OpenClaw, so nothing changed. 
 export class AccountsEngine {
   /** How each account was made, from Clawtrate's own record of the sign-ins it started. */
   private readonly kinds = new Map<string, KindRecord>();
+  /** Each bot's settings as its Edit picture opened on them, on a gateway without the plugin. */
+  private readonly pictureReads = new Map<string, PictureSettingsRead>();
   /** What Clawtrate set for each bot it created or changed. */
   private readonly intents = new Map<string, BindingIntent>();
   /** Bots created here whose empty fallback list did not land. */
@@ -533,6 +568,8 @@ export class AccountsEngine {
    * millisecond. A number, not a collection.
    */
   private seq = 0;
+  /** The settings in the newest account read published: where that read began (`seq`), and on what. */
+  private settingsRead: { seq: number; on: ReadStamp; answer: RawRecord } | null = null;
   /** The one Unlock or Clear under way: its bot and provider. */
   private clearing: { botId: string; provider: string } | null = null;
   private loadAgain = false;
@@ -632,10 +669,120 @@ export class AccountsEngine {
       )
         return;
       const rows = readFound(answer);
-      ctx.update((a) => ({ ...a, found: { on: { ...now, gatewayId }, rows } }));
+      const claudeCode = ctx.offers(SETUP_ACTIVATE) ? readClaudeCode(answer) : null;
+      ctx.update((a) => ({ ...a, found: { on: { ...now, gatewayId }, rows, claudeCode } }));
     } catch {
       // Slow, refused or failed: nothing found, nothing said.
     }
+  }
+
+  /**
+   * Switch `botId` to Claude Code's sign-in on the gateway's computer (#934), through the gateway's
+   * own activation: it runs one test turn through Claude Code and sets the bot's model only when
+   * that answers. The bot's model is read before and after, so the screen says what changed.
+   * Nothing is kept to undo it: activation takes no config revision and its answer doesn't say what
+   * it replaced, so a model someone saved just before it can't be told from the one read here
+   * (docs/research/claude-code-sign-in.md). `shownOn`: the hello of the connection the offer was
+   * shown on.
+   */
+  async switchToClaudeCode(
+    botId: string,
+    shownOn: number | null,
+    beforeSend: (sent: boolean) => void,
+  ): Promise<ClaudeCodeSwitch> {
+    this.requireAdmin("Connecting an account");
+    const stamp = this.ctx.readStamp();
+    // Only on the connection whose find showed the offer: after a reconnect, the press sends nothing.
+    if (stamp.connectedAt !== shownOn)
+      throw new Error(
+        "The connection changed since the gateway found Claude Code. Nothing was sent.",
+      );
+    const model = claudeCodeOn(this.ctx.get().found, stamp);
+    if (!model || !this.ctx.offers(SETUP_ACTIVATE))
+      throw new Error("The gateway didn't find Claude Code on its computer.");
+    const { ctx, check } = this.checked(beforeSend);
+    const read = async () => asRecord(await ctx.request("config.get", {}));
+    const primaryIn = (answer: RawRecord | null) =>
+      readModelConfig(
+        asRecord(asRecord(asRecord(asRecord(answer?.config)?.agents)?.entries)?.[botId])?.model,
+      ).primary;
+    const was = primaryIn(await read());
+    let problem: string | null = null;
+    let switched: boolean | null = false;
+    // What activation sets unless its answer names another: the finder's model, on Anthropic.
+    let key = `${CLAUDE_PROVIDER}/${model.slice(model.indexOf("/") + 1)}`;
+    try {
+      const answer = asRecord(
+        await ctx.request(
+          SETUP_ACTIVATE,
+          { kind: "claude-cli", agentId: botId, modelRef: model },
+          { timeoutMs: ACTIVATE_MS },
+        ),
+      );
+      switched = answer?.ok === true;
+      if (switched && typeof answer?.modelRef === "string") key = answer.modelRef;
+      if (!switched) problem = activationProblem(answer?.status);
+    } catch (error) {
+      // Stopped before it went: a result, not a rejection, so no host's wording of it matters.
+      if (
+        error instanceof Error &&
+        (error.name === "NotSentError" || Object.hasOwn(error, NOT_SENT))
+      )
+        return {
+          switched: false,
+          problem: "Nothing reached the gateway, so nothing changed.",
+          modelChange: null,
+        };
+      if (isRefusal(error))
+        problem = isBusy(errorText(error))
+          ? "The gateway is busy with another setup. Try again when it finishes."
+          : "The gateway didn't finish switching the bot over.";
+      else {
+        switched = null;
+        problem = "The gateway didn't answer.";
+      }
+    }
+    // A refusal changed nothing: what the settings show now is someone else's doing.
+    if (switched === false) return { switched, problem, modelChange: null };
+    // Said only within the bound a model change on the screen has.
+    const change = (after: string | null) =>
+      [was, after].every((each) => (each?.length ?? 0) <= MAX_PUT_BACK_MODEL_CHARS)
+        ? { before: was, after }
+        : null;
+    try {
+      check();
+    } catch (error) {
+      // The gateway's own yes stands without the read after; without it, the switch is unknown.
+      return switched
+        ? { switched, problem, modelChange: change(key) }
+        : { switched, problem: errorText(error), modelChange: null };
+    }
+    const answered = this.seq;
+    await this.load();
+    // Read after the refresh, so an activation that lands while it runs still shows. Unread, the
+    // refresh's own settings stand, when it began after the answer on this connection.
+    const refreshed = this.settingsRead;
+    const after =
+      (await read().catch(() => null)) ??
+      (refreshed &&
+      refreshed.seq > answered &&
+      refreshed.on.target === stamp.target &&
+      refreshed.on.connectedAt === stamp.connectedAt
+        ? refreshed.answer
+        : null);
+    // Unread after, only the gateway's own yes says the bot has the model activation sets.
+    if (!after) return { switched, problem, modelChange: switched ? change(key) : null };
+    const now = primaryIn(after);
+    // The bot runs on Claude Code's sign-in only while its model is activation's, run by Claude Code.
+    const landed = now === key && routedThroughProgram(after, botId);
+    if (switched === true && !landed)
+      return {
+        switched,
+        problem:
+          "Claude Code answered the gateway's test, but the bot's settings have changed since.",
+        modelChange: change(now),
+      };
+    return { switched, problem, modelChange: landed ? change(key) : null };
   }
 
   private async readAll(): Promise<void> {
@@ -743,6 +890,7 @@ export class AccountsEngine {
       // Checked before the preferences are read: another gateway's must never refill the maps
       // the reset cleared.
       if (resets !== this.resets) return;
+      if (config) this.settingsRead = { seq, on: readOn, answer: config };
       this.readPrefs(prefs);
       const at = ctx.now();
       // Read before the gateway named itself on this connection, and named since: the read is its.
@@ -3623,12 +3771,13 @@ export class AccountsEngine {
     avatar: string,
     expected: string | null,
     binding?: WriteBinding,
+    read?: string | null,
   ): Promise<{ confirmed: boolean }> {
     let dispatched = false;
     try {
       return await this.boundTo(
         binding,
-        (ctx) => this.writePicture(ctx, botId, avatar, expected),
+        (ctx) => this.writePicture(ctx, botId, avatar, expected, pictureSlot(binding, botId), read),
         () => {
           dispatched = true;
         },
@@ -3639,17 +3788,63 @@ export class AccountsEngine {
     }
   }
 
+  /**
+   * Read the settings for Edit picture as it opens, on a gateway whose hello doesn't list the
+   * plugin's method: `read` is their hash, which its Save sends back to be written under. Null
+   * where the plugin saves, or without admin, where nothing is saved.
+   */
+  async readBotPicture(botId: string, binding?: WriteBinding): Promise<{ read: string | null }> {
+    const slot = pictureSlot(binding, botId);
+    this.pictureReads.delete(slot);
+    if (this.ctx.offers(PICTURE_METHOD) || !this.ctx.admin()) return { read: null };
+    return this.boundTo(binding, async (ctx) => {
+      const read = pictureRead(await ctx.request("config.get", {}), botId);
+      if (read === null) return { read: null };
+      this.remember(this.pictureReads, slot, read, MAX_ACCOUNTS);
+      return { read: read.hash };
+    });
+  }
+
   private async writePicture(
     ctx: AccountsContext,
     botId: string,
     avatar: string,
     expected: string | null,
+    slot: string,
+    read: string | null | undefined,
   ): Promise<{ confirmed: boolean }> {
     this.requireAdmin("Changing a bot's picture");
     if (!isKeepablePicture(avatar)) throw new Error("That picture can't be kept.");
+    const refused = (reason: keyof typeof PICTURE_REFUSED, cause?: unknown) =>
+      new PictureSaveRefused(new Error(PICTURE_REFUSED[reason], { cause }));
+    // No plugin: the settings write, held to the read Edit picture opened on (`readBotPicture`).
+    const held = ctx.offers(PICTURE_METHOD) ? undefined : this.pictureReads.get(slot);
+    if (!ctx.offers(PICTURE_METHOD)) {
+      // A caller that opens on no settings read (the iPhone) is told, as before, and sends nothing.
+      if (read === undefined) throw refused("missing");
+      if (held === undefined || read === null || held.hash !== read)
+        throw refused("config-changed");
+      if (held.key === null) throw refused("bot");
+      if (!held.uploads) throw refused("uploads-disabled");
+      if (held.elsewhere) throw refused("picture-elsewhere");
+      if (held.picture !== expected) {
+        // The list read again, so the pane shows the picture it was changed to.
+        await ctx.refreshBots().catch(() => null);
+        throw refused("picture-changed");
+      }
+    }
     try {
-      await ctx.request(PICTURE_METHOD, { bot: botId, expected, avatar });
+      if (held === undefined) await ctx.request(PICTURE_METHOD, { bot: botId, expected, avatar });
+      else
+        await ctx.request("config.patch", {
+          raw: entryPatch(held.key!, { identity: { avatar } }),
+          baseHash: held.hash,
+        });
     } catch (error) {
+      if (held !== undefined && settingsChanged(error)) {
+        this.pictureReads.delete(slot);
+        throw refused("config-changed", error);
+      }
       // Each of these is a refusal before anything is written: the plugin's own (its reason said
       // in the person's words), a gateway without the method, a missing scope, or never sent.
       const said = pictureRefusal(error);
@@ -3668,6 +3863,8 @@ export class AccountsEngine {
       // Sent and unanswered: it may be saved, so the list read below says whether it shows it.
       if (error instanceof WriteRetired || !answerLost(error)) throw error;
     }
+    // Written under that hash: the read is spent, and the next Edit picture reads again.
+    this.pictureReads.delete(slot);
     // The gateway took the picture. A list that can't be read now leaves it unconfirmed, not unsaved.
     // Each OpenClaw after 2026.10.6 applies its written settings up to a second or two later, so
     // a list that doesn't show the picture yet is read again a few times before it is unconfirmed.
@@ -5385,8 +5582,11 @@ export class AccountsEngine {
 
   // The connection -------------------------------------------------------------------------
 
-  /** After a hello: a sign-in from the last connection has ended with it; read again. */
-  /** `reload: false`: a reconnect made only to check again (Get help's repair) reads nothing. */
+  /**
+   * After a hello: a sign-in from the last connection has ended with it; read again.
+   * `reload: false`: a reconnect made only to check again (Get help's repair) ends any active
+   * sign-in locally and sends nothing. The repair calls `confirmEnded` once its checks are done.
+   */
   onHello({ reload = true }: { reload?: boolean } = {}): void {
     const signIn = this.ctx.get().signIn;
     if (signIn?.flow === "token" && !this.setupTokenEnabled()) {
@@ -5398,29 +5598,36 @@ export class AccountsEngine {
     } else if (signIn && isActive(signIn)) {
       this.setSignIn(signIn.id, { stage: "ended", step: null, cancelling: false, saving: false });
     }
-    // So is one that ended unsure (it stays failed) whose read the closed connection dropped.
+    if (!reload) return;
+    // Only once a screen has asked: the accounts are read for the screens that show them.
+    if (!this.confirmEnded() && this.ctx.get().status !== "idle") void this.load();
+  }
+
+  /**
+   * Confirm a sign-in that ended with the last connection, or one that ended unsure (it stays
+   * failed) whose read the closed connection dropped. False when there is none.
+   */
+  confirmEnded(): boolean {
     const ended = this.ctx.get().signIn;
     if (
-      (ended?.stage === "ended" || (ended?.stage === "failed" && ended.unsure)) &&
-      (ended.result === null || ended.result.readFailed)
-    ) {
-      // The gateway's setup session isn't bound to a connection (#932): it is ended here, then
-      // what it may have saved is removed; never on another gateway answering at the address.
-      const cancelled =
-        ended.result === null &&
-        this.setupTokenEnabled() &&
-        ended.flow === "token" &&
-        this.onSetupGateway(ended.id)
-          ? this.ctx
-              .request("wizard.cancel", { sessionId: ended.id })
-              .then(() => undefined)
-              .catch(() => undefined)
-          : Promise.resolve();
-      void cancelled.then(() => this.afterSignIn(ended.id, ended.known));
-    } else if (reload && this.ctx.get().status !== "idle") {
-      // Only once a screen has asked: the accounts are read for the screens that show them.
-      void this.load();
-    }
+      !(ended?.stage === "ended" || (ended?.stage === "failed" && ended.unsure)) ||
+      (ended.result !== null && !ended.result.readFailed)
+    )
+      return false;
+    // The gateway's setup session isn't bound to a connection (#932): it is ended here, then
+    // what it may have saved is removed; never on another gateway answering at the address.
+    const cancelled =
+      ended.result === null &&
+      this.setupTokenEnabled() &&
+      ended.flow === "token" &&
+      this.onSetupGateway(ended.id)
+        ? this.ctx
+            .request("wizard.cancel", { sessionId: ended.id })
+            .then(() => undefined)
+            .catch(() => undefined)
+        : Promise.resolve();
+    void cancelled.then(() => this.afterSignIn(ended.id, ended.known));
+    return true;
   }
 
   /** The connection went: what waits on it is let go. */
@@ -5460,6 +5667,7 @@ export class AccountsEngine {
     this.pickerRead = null;
     this.unwritten.clear();
     this.bindingRevisions.clear();
+    this.pictureReads.clear();
     if (this.slowTimer) clearTimeout(this.slowTimer);
     this.slowTimer = null;
   }
@@ -5714,7 +5922,7 @@ export function identityFile(name: string, picture: boolean): string {
       ? "Your name and picture were chosen in Clawtrate when you were made. Keep both. Don't make or save another picture unless the person asks for one."
       : "Your name was chosen in Clawtrate when you were made. Keep it unless the person asks for another.",
     "",
-    "When the person gives you a new name, write it on the `- Name:` line above. Clawtrate shows it as your name after your turn, when it can.",
+    "When the person gives you a new name, change only the `- Name:` line above. Clawtrate shows it as your name after your turn; there is nothing for the person to confirm. Don't change the gateway's settings for it.",
     "",
   ].join("\n");
 }

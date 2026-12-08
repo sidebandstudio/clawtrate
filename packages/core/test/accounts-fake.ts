@@ -130,6 +130,8 @@ export class AccountsGateway {
   failPatch: string | null = null;
   /** Take a picture but list the bot without it, as a gateway that dropped it. */
   keepNoPicture = false;
+  /** What the hello's `features.methods` lists: none unless a test names some. */
+  methods: string[] = [];
   /** The gateway's identity (`gateway.identity.get`); empty for a gateway that names none. */
   identity = "gateway-a";
   /** An answer to `gateway.identity.get` the test settles when it chooses. */
@@ -229,7 +231,11 @@ export class AccountsGateway {
     g.connectReply = (params) => {
       const { scopes, auth } = params as { scopes: string[]; auth?: { deviceToken?: string } };
       this.admin = scopes.includes("operator.admin");
-      return { ok: true, payload: helloOk(scopes, auth?.deviceToken ?? "device-token") };
+      const hello = helloOk(scopes, auth?.deviceToken ?? "device-token");
+      return {
+        ok: true,
+        payload: { ...hello, features: { ...hello.features, methods: [...this.methods] } },
+      };
     };
     g.handlers["question.list"] = () => ({ questions: [] });
     for (const method of ["exec.approval.list", "plugin.approval.list", "openclaw.approval.list"])
@@ -322,9 +328,18 @@ export class AccountsGateway {
         throw new GatewayError({ code: "INVALID_REQUEST", message });
       }
       if (baseHash !== `h${this.revision}`)
-        throw new GatewayError({ code: "INVALID_REQUEST", message: "config changed" });
+        throw new GatewayError({
+          code: "INVALID_REQUEST",
+          message: "config changed since last load; re-run config.get and retry",
+        });
       this.config = mergePatch(this.config, JSON.parse(raw)) as Json;
       this.revision += 1;
+      // As the gateway lists a bot once its settings apply: the picture its entry holds.
+      const entries = (this.config.agents as Json).entries as Record<string, Json>;
+      for (const bot of this.bots) {
+        const avatar = (entries[bot.id]?.identity as Json | undefined)?.avatar;
+        if (typeof avatar === "string" && !this.keepNoPicture) bot.avatar = avatar;
+      }
       return { ok: true };
     };
     g.handlers["users.prefs.get"] = () => ({

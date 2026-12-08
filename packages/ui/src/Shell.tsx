@@ -4,6 +4,7 @@ import {
   isActive,
   listedTasks as listedTasksOf,
   mapSessionRow,
+  MAX_BOTS,
   NOT_OPEN_IN_VIEW,
   type BridgeCommand,
   type ClawtrateState,
@@ -86,7 +87,13 @@ import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
-import { askAnswered, askGoing } from "./bots/setup-offers.ts";
+import {
+  askAnswered,
+  askGoing,
+  dropTakenOffers,
+  keepSetupOffers,
+  offerScope,
+} from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
 import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
@@ -421,17 +428,30 @@ export function Shell({
     // Once per ask: a second call for the same one, or one already going, sends nothing.
     if (setupTaken.current === ask || ask.state === "sending") return;
     setupTaken.current = ask;
-    const sending: SetupAsk = { ...ask, state: "sending" };
+    // An offer already answered, here or in another window, sends nothing.
+    const going = askGoing(ask);
+    if (!going) return setSetupAsk(null);
+    const sending: SetupAsk = { ...going, state: "sending" };
     setSetupAsk(sending);
-    askGoing(ask);
-    void sendSetup(ask, key, gatewayStamp(state.connection), (command) =>
+    void sendSetup(going, key, gatewayStamp(state.connection), (command) =>
       setupBridge.invoke(command),
     ).then((next) => {
       // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
-      const kept = askAnswered(ask, next);
+      const kept = askAnswered(going, next);
       setSetupAsk((now) => (now === sending ? kept : now));
     });
   };
+  // An offer stands only for a bot the gateway still lists, as it made it. A list cut at its bound
+  // doesn't say a bot past it is gone.
+  const botsRead = state.discovery.botsRead;
+  useEffect(() => {
+    const scope = offerScope(botsRead);
+    if (scope && state.bots.length < MAX_BOTS) keepSetupOffers(scope, state.bots);
+  }, [botsRead, state.bots]);
+  const offersOn = offerScope(state.connection);
+  useEffect(() => {
+    if (offersOn) dropTakenOffers(offersOn, state.transcripts);
+  }, [offersOn, state.transcripts]);
   const {
     target: firstTarget,
     connectedAt: firstHello,
@@ -1336,6 +1356,20 @@ export function Shell({
     artifactRequest !== null && artifactBelongs(artifactRequest, state.connection, taskKey);
   if (artifactRequest !== null && !artifactHere) setArtifactRequest(null);
 
+  // A question sent from the reading view lands in its conversation: the file beside it, or,
+  // where Work is a drawer over the conversation and nothing stands beside it, the conversation
+  // alone, its composer keeping focus. The file is one press away on the message's own card.
+  const onWorkWide = useCallback(
+    (next: boolean, asked = false) => {
+      if (asked && drawerOpen) {
+        keepFocus.current = true;
+        setPanel(false);
+        return;
+      }
+      setWorkWide(next);
+    },
+    [drawerOpen, setPanel],
+  );
   // The whole window is the pane's only while it shows a handed-over file in Files.
   const wideShown = workWide && panelOpen && !routines && workTab === "files";
   const reading = readerOpen && workTab === "files";
@@ -1358,6 +1392,9 @@ export function Shell({
     if (!wideShown) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      // An Escape an input method took (ending its composition), or one held down, is not a press
+      // to give the window back: the composer floats over the view, and leaves those alone too.
+      if (event.isComposing || event.keyCode === 229 || event.repeat) return;
       event.preventDefault();
       setWorkWide(false);
     };
@@ -1550,7 +1587,7 @@ export function Shell({
                   onShowInChat={showInChat}
                   onShowArtifact={showArtifact}
                   wide={wideShown}
-                  onWide={setWorkWide}
+                  onWide={onWorkWide}
                   onFilePath={setOpenFilePath}
                   computer={state.computer}
                   connection={state.connection}

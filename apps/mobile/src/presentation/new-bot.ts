@@ -19,6 +19,10 @@ import {
 
 export const STARTER = firstChoice("clawling", "blue");
 export const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
+export const NO_ACCOUNTS_POINTER =
+  "Connect an account in Clawtrate's Settings › Accounts on a computer connected to this gateway.";
+export const READ_ACCOUNTS_AGAIN = "Read again";
+export const READING_ACCOUNTS = "Reading…";
 
 export type NewBotDraft = {
   step: "look" | "account";

@@ -147,6 +147,42 @@ textarea {
   background: color-mix(in srgb, var(--bg-bubble) 76%, var(--text));
 }
 
+/* Words that unfold more in place (standard, rule 8): muted words with a small chevron that
+   turns, as "2 actions" and "Show full request" are. Never a button's fill. */
+.unfold {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.unfold:hover {
+  color: var(--text);
+}
+
+.unfold:disabled {
+  cursor: default;
+}
+
+.unfold .unfold-chevron {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--text-faint);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.unfold[aria-expanded="true"] .unfold-chevron {
+  transform: rotate(90deg);
+}
+
 /* The primary action is neutral and high contrast, never the accent. */
 .button[data-variant="primary"] {
   background: var(--bg-inverse);
@@ -859,13 +895,15 @@ textarea {
 }
 
 /* new: who you are talking to, and about what. A small floating identifier,
-   never a toolbar: the bot's name, a middle dot, the task, at most 240px. */
+   never a toolbar: the bot's name, a middle dot, the task, as wide as its words up
+   to 480px. The bot's name never shrinks; the title is cut with an ellipsis at
+   480px, or sooner when the pane is narrow. */
 .title-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
-  max-width: 240px;
+  max-width: 480px;
   height: 36px;
   padding: 0 14px 0 7px;
   border: 0;
@@ -1183,7 +1221,8 @@ button.thread-link:hover {
   height: 14px;
 }
 
-/* Short of room, the title gives way and the words saying why it can't open stay whole. */
+/* Short of room, the words saying why it can't open give way first; the title keeps its room
+   and is cut only once they are gone. */
 .thread-link b {
   min-width: 0;
   overflow: hidden;
@@ -1193,8 +1232,11 @@ button.thread-link:hover {
 }
 
 .thread-link span {
-  flex: none;
+  flex: 0 100000 auto;
+  min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--text-muted);
 }
 
@@ -1277,6 +1319,13 @@ button.thread-link:hover {
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Where the composer stands in the conversation, and its own element, which moves into the
+   reading view and back (`Conversation`): neither is a box of its own. */
+.composer-place,
+.composer-host {
+  display: contents;
 }
 
 /* Composer: one pill. new */
@@ -3109,17 +3158,6 @@ button.thread-link:hover {
   padding: 14px 18px;
 }
 
-/* The default model's value is shown whole: it wraps, beside its line, rather than being cut. */
-.b-settings .settings-new-bots .b-open-value {
-  max-width: 50%;
-  text-align: right;
-}
-
-.b-settings .settings-new-bots .b-open-value > span {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
 .settings-account-main {
   display: flex;
   flex: 1;
@@ -4062,10 +4100,17 @@ button.settings-card-open:hover {
   outline: none;
 }
 
+/* The devices asking: one card, a row a device (rule 12). */
 .device-requests ul {
   margin: 0 0 var(--space-3);
-  padding: 0;
+  padding: 0 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
   list-style: none;
+}
+
+.device-requests li + li {
+  border-top: 1px solid var(--border);
 }
 
 .device-requests .button {
@@ -4073,6 +4118,9 @@ button.settings-card-open:hover {
   justify-content: space-between;
   gap: var(--space-3);
   width: 100%;
+  min-height: 48px;
+  padding-inline: 0;
+  border-radius: 0;
   text-align: start;
 }
 
@@ -4470,6 +4518,7 @@ button.settings-card-open:hover {
   margin: 0 0 var(--space-2);
 }
 
+.help-causes,
 .help-source,
 .help-words {
   color: var(--text-muted);
@@ -4484,6 +4533,38 @@ button.settings-card-open:hover {
   min-height: 1.4em;
   margin: var(--space-4) 0 0;
   font-size: var(--text-sm);
+}
+
+/* The recent failed attempts to connect (GetHelp.tsx, F-688): how each failed, its time at the
+   right, and its stage and codes in a grey line under it. */
+.b-disclosure.help-attempts {
+  margin-top: var(--space-4);
+}
+
+.help-attempt-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.help-attempt {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.help-attempt time {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.help-attempt-details {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 /* The AI prompt (GetHelp.tsx, F-677): the exact text Copy prompt copies, scrolling in place. */

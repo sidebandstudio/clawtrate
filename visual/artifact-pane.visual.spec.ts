@@ -168,8 +168,11 @@ test.describe("artifact pane behaviour", () => {
     // Nothing behind it takes focus or clicks while it covers them.
     expect(await page.locator(".rail").getAttribute("inert")).not.toBeNull();
     await expect(page.getByRole("separator", { name: "Sidebar width" })).toHaveCount(0);
-    const back = reader(page).getByRole("button", { name: "Show beside the conversation" });
-    await back.focus();
+    // Escape is the reading view's one way out, with Close; there is no shrink button.
+    await expect(
+      reader(page).getByRole("button", { name: "Show beside the conversation" }),
+    ).toHaveCount(0);
+    await reader(page).locator(".pdf-scroll").focus();
     await page.keyboard.press("Escape");
     await expect(page.locator(".shell")).not.toHaveAttribute("data-wide", "true");
     await expect(

@@ -5,8 +5,12 @@
 // as evidence. No address, name or id of the gateway, this device or a bot reaches it.
 
 import {
+  connectAttemptCode,
   gatewayWords,
   shownVersion,
+  type ConnectAttempt,
+  type ConnectFailureKind,
+  type ConnectStage,
   type ConnectionState,
   type HelpCheck,
   type HelpRepair,
@@ -33,6 +37,35 @@ export const REPAIR_WORDS: Record<HelpRepair, string> = {
   disconnected:
     "You disconnected from this gateway, so Help didn't reconnect. Choose Reconnect in Settings to connect again.",
 };
+
+/** How a failed attempt to connect is said in Get help's list of them, and in the prompt. */
+export const ATTEMPT_WORDS: Record<ConnectFailureKind, string> = {
+  "not-listening": "Nothing listening at the address",
+  "no-answer": "No answer in time",
+  name: "The name didn't lead to an address",
+  secure: "The secure connection failed",
+  credentials: "Credentials refused",
+  approval: "Waiting for approval",
+  refused: "Refused by the gateway",
+  unknown: "Cause not reported",
+};
+
+/** How far a failed attempt got, as the list and the prompt say it. */
+export const STAGE_WORDS: Record<ConnectStage, string> = {
+  socket: "Opening the connection",
+  open: "Connection open, before asking to connect",
+  asked: "Asked to connect",
+};
+
+/** An attempt's technical details, one level down: how far it got, its code and close code. */
+export function attemptDetails(attempt: ConnectAttempt): string {
+  const code = connectAttemptCode(attempt.code);
+  return [
+    STAGE_WORDS[attempt.stage],
+    ...(code ? [code] : []),
+    ...(Number.isInteger(attempt.close) ? [`close ${attempt.close}`] : []),
+  ].join(" · ");
+}
 
 export const DOCS_URL = "https://clawtrate.dev/docs/";
 export const TROUBLESHOOTING_URL = "https://clawtrate.dev/docs/#troubleshooting";
@@ -199,9 +232,11 @@ export function helpPrompt(facts: HelpPromptFacts): string {
   if (hint) evidence.push("The gateway's hint with that error:", `> ${hint}`);
 
   const subject = help.subject
-    ? help.subject.routine
-      ? "Get help was opened from one bot's failed routine run. The bot isn't named here."
-      : "Get help was opened from one bot's message the gateway couldn't run. The bot isn't named here."
+    ? help.subject.desktop
+      ? "Get help was opened from one bot's computer action the gateway refused. The bot isn't named here."
+      : help.subject.routine
+        ? "Get help was opened from one bot's failed routine run. The bot isn't named here."
+        : "Get help was opened from one bot's message the gateway couldn't run. The bot isn't named here."
     : "Get help was opened from a connection or setup screen, or from the gateway menu.";
 
   return [
@@ -230,6 +265,16 @@ export function helpPrompt(facts: HelpPromptFacts): string {
     ...(checks.length ? checks : ["- None ran."]),
     help.checkedAt ? `Checked at ${new Date(help.checkedAt).toISOString()}.` : "",
     "",
+    ...(help.attempts.length
+      ? [
+          "## Recent failed attempts to connect, newest first",
+          ...help.attempts.map(
+            (each) =>
+              `- ${Number.isFinite(each.at) ? new Date(each.at).toISOString() : NOT_KNOWN}: ${ATTEMPT_WORDS[each.kind] ?? ATTEMPT_WORDS.unknown} (${attemptDetails(each)})`,
+          ),
+          "",
+        ]
+      : []),
     "## Repair tried",
     help.repair
       ? `Get help's repair (reconnect on the address already chosen, then read again) ended: ${REPAIR_WORDS[help.repair]}`

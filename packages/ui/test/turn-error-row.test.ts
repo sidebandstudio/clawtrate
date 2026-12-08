@@ -27,6 +27,12 @@ import { endPlaces } from "../../../apps/mobile/src/presentation/endings.ts";
 import { drawnHere } from "../../../apps/mobile/src/presentation/search.ts";
 import { openingOutcome } from "../src/search/rules.ts";
 
+// The server renderer can't draw Conversation's composer portal (#2011): draw it in place.
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: unknown) => children,
+}));
+
 // Markup renders have no browser storage or external-store subscriptions: defaults for device switches.
 vi.mock("../src/preferences.ts", async (original) => ({
   ...(await original<Record<string, unknown>>()),
@@ -113,7 +119,8 @@ function renderConversation(transcript: Transcript): string {
     send: async () => {},
     invoke: () => Promise.reject(new Error("not in this test")),
   } as unknown as ClawtrateBridge;
-  vi.stubGlobal("document", { documentElement: { dataset: {} } });
+  // Conversation makes its composer host element on first render (#2011).
+  vi.stubGlobal("document", { documentElement: { dataset: {} }, createElement: () => ({}) });
   try {
     return renderToStaticMarkup(
       createElement(BridgeProvider, {
@@ -215,6 +222,34 @@ describe("#723: a failed turn's stored error, once", () => {
     ]);
     expect(transcript.runs[0]).toMatchObject({ state: "failed", anchorItemId: null });
     expect(replies(transcript)).toEqual(["a-2:1"]);
+  });
+
+  it("F-102: a stored terminal error keeps the previous text and call out of the card", () => {
+    const transcript = reloaded([
+      user("u-1", 1, "run-a:user"),
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Checking the disk." },
+          { type: "toolCall", id: "c1", name: "read", arguments: { path: "notes.md" } },
+        ],
+        stopReason: "toolUse",
+        __openclaw: { id: "a-2", seq: 2, runId: "run-a" },
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "LLM request rejected: Format invalid\\." }],
+        stopReason: "error",
+        idempotencyKey: "run-a:terminal-error",
+        __openclaw: { id: "a-3", seq: 3, runId: "run-a" },
+      },
+    ]);
+    expect(transcript.runs[0]?.error?.message).toBe("LLM request rejected: Format invalid.");
+    expect(replies(transcript)).toEqual(["a-2:1"]);
+    expect(withoutSaidErrors(transcript).items.at(-1)?.blocks).toMatchObject([
+      { kind: "text", text: "Checking the disk." },
+      { kind: "tool-call", callId: "c1" },
+    ]);
   });
 
   it("F-102: the gateway's time limit card has words of its own, so the error row stays", () => {
@@ -352,7 +387,9 @@ describe("#723: a failed turn's stored error, once", () => {
       const html = renderConversation(reloaded(rows));
       expect(html.match(/data-testid="turn-error"/g)).toHaveLength(1);
       expect(html).not.toContain('data-item="a-2:1"');
-      expect(html.match(/provider down/g)).toHaveLength(1);
+      // The card sums the failure up and keeps the gateway's words behind Details (#1943).
+      expect(html.match(/The model&#x27;s provider refused the request\./g)).toHaveLength(1);
+      expect(html).not.toContain("provider down");
     }
 
     const timedOutHtml = renderConversation(

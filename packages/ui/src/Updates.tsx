@@ -88,6 +88,8 @@ function updateRow(
 ): {
   line: string;
   action?: UpdateAction | undefined;
+  /** The row says the check failed: it carries the small triangle. */
+  checkFailed?: boolean;
 } {
   const { state } = s;
   const source = sourceFor(s);
@@ -176,7 +178,7 @@ function updateRow(
           line: "The update source has no file for this system.",
           action: "Check for Updates",
         };
-      return { line: "Couldn't check for updates.", action: "Try again" };
+      return { line: "Couldn't check for updates.", action: "Try again", checkFailed: true };
   }
 }
 
@@ -383,7 +385,7 @@ export function Updates({
       </div>
     );
 
-  const { line, action } = updateRow(s, pending);
+  const { line, action, checkFailed } = updateRow(s, pending);
   const source = sourceFor(s);
   const state = s.state;
   const downloading = !pending && state.kind === "downloading" && state.received < state.expected;
@@ -513,6 +515,9 @@ export function Updates({
                 : "Clawtrate"}
             </span>
             <small className="update-status-line" data-testid="update-line">
+              {/* A check that failed: a small triangle before its sentence, never tinted, on a
+                  signed and an unsigned build alike. */}
+              {checkFailed && <WarnIcon className="update-failed-mark" aria-hidden="true" />}
               {line}
             </small>
             {downloading && (

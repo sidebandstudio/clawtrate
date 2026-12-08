@@ -237,7 +237,7 @@ async function sentOwn(client: ClawtrateClient, gateway: FakeGateway, t: () => T
 }
 
 /** A message of this device's, whose run did a command that failed, began a reply, and failed. */
-async function failedOwn(reason = REASON, first: Frame[] = []) {
+async function failedOwn(reason = REASON, first: Frame[] = [], failoverReason?: string) {
   const task = await opened();
   const id = await sentOwn(task.client, task.gateway, task.transcript);
   frames(task.gateway, id, [
@@ -245,7 +245,7 @@ async function failedOwn(reason = REASON, first: Frame[] = []) {
     ...first,
     ...failedCall("c1"),
     ...said(PARTIAL),
-    ...failedAt(13_000, reason),
+    ...(failoverReason ? [] : failedAt(13_000, reason)),
   ]);
   task.gateway.emit("chat", {
     runId: id,
@@ -253,6 +253,7 @@ async function failedOwn(reason = REASON, first: Frame[] = []) {
     seq: 9,
     state: "error",
     errorMessage: reason,
+    ...(failoverReason ? { errorDetail: { failoverReason } } : {}),
   });
   await until(() => task.transcript().runs[0]?.state === "failed");
   return { ...task, id };
@@ -506,7 +507,8 @@ describe("#55: how a run ended, in the chat's rows", () => {
       await until(() => transcript().runs[0]?.state === "failed");
       expect(rowOf(transcript(), "turn-error")).toMatchObject({
         title: "Otto couldn't finish an earlier turn",
-        reason: quiet,
+        reason: "No answer was returned.",
+        details: quiet,
         tryAgain: null,
       });
     } finally {
@@ -1141,14 +1143,69 @@ describe("#55: the failed turn's card, pressed", () => {
     }
   });
 
-  it("F-102: the reason is scrubbed of a credential before it is cut, so no piece of it is shown", async () => {
+  it.each([
+    ["auth", "The provider refused the last attempt's sign-in."],
+    ["billing", "The provider refused the last attempt for billing."],
+    ["rate_limit", "The provider limited the last attempt's requests."],
+    ["timeout", "The last attempt timed out."],
+    [null, "The connection to the model's provider dropped."],
+  ])("F-102: the failed turn uses the shared words for %s", async (kind, expected) => {
+    const raw = kind === null ? "The connection dropped unexpectedly." : "The request failed.";
+    const { client, transcript } = await failedOwn(raw, [], kind ?? undefined);
+    try {
+      expect(rowOf(transcript(), "turn-error")).toMatchObject({ reason: expected, details: raw });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-102: the rejected turn shows the gateway's sentence only behind Details", async () => {
+    const reason = "LLM request rejected: The scripted model was asked to fail.";
+    const escaped = reason.replace(/\.$/, "\\.");
+    const { client, gateway, transcript, id } = await failedOwn(escaped);
+    try {
+      gateway.handlers["chat.history"] = () => ({
+        messages: [
+          person("u-1", 1, ASK, `${id}:user`),
+          reply("a-2", 2, id, [words(PARTIAL), call("c1")], "toolUse"),
+          { role: "toolResult", toolCallId: "c1", content: "Disk notes" },
+          {
+            ...reply("a-4", 4, id, [words(escaped)], "error"),
+            idempotencyKey: `${id}:terminal-error`,
+          },
+        ],
+        hasMore: false,
+      });
+      gateway.emit("session.message", { sessionKey: KEY });
+      await until(() => transcript().items.length === 3 && transcript().outbox.length === 0);
+      expect(shown(transcript()).filter((row) => row.kind === "bot")).toHaveLength(1);
+      const drawn = await draw(client);
+      const chat = one(drawn, "transcript");
+      expect(textOf(chat)).toContain(PARTIAL);
+      expect(textOf(chat)).not.toContain("LLM request rejected");
+      expect(textOf(one(drawn, "turn-error-reason"))).toBe(
+        "The model's provider refused the request.",
+      );
+      expect(all(drawn, "turn-error-details")).toHaveLength(0);
+      const details = one(drawn, "turn-error-raw-toggle");
+      expect(textOf(details)).toBe("Details");
+      await press(details);
+      expect(textOf(one(drawn, "turn-error-details"))).toBe(reason);
+      expect(textOf(chat).split("LLM request rejected")).toHaveLength(2);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-102: the failure details are scrubbed of a credential before they are cut", async () => {
     // Quotes take two characters each in the JSON text the cut counts, so the credential lands
     // across the cut.
     const long = `${'"'.repeat(1_020)}${SECRET} and more after it.`;
     const { client } = await failedOwn(long);
     try {
       const drawn = await draw(client);
-      const shownReason = textOf(one(drawn, "turn-error-reason"));
+      await press(one(drawn, "turn-error-raw-toggle"));
+      const shownReason = textOf(one(drawn, "turn-error-details"));
       expect(shownReason).toContain(REDACTED);
       expect(shownReason).not.toContain(SECRET.slice(0, 6));
     } finally {
@@ -1180,6 +1237,8 @@ describe("#55: the failed turn's card, pressed", () => {
       expect(native.copied).toEqual([transcript().runs[0]!.requestId]);
       expect(native.announced).toContain("Copied request ID");
       await press(one(drawn, "turn-error-raw-toggle"));
+      expect(of(drawn, "readRunRaw")).toHaveLength(0);
+      await press(one(drawn, "turn-error-payload-toggle"));
       expect(of(drawn, "readRunRaw")).toHaveLength(1);
       await act(() => until(() => all(drawn, "run-raw").length === 1));
       expect(textOf(one(drawn, "request-id"))).toBe(native.copied[0]);
@@ -1198,7 +1257,8 @@ describe("#55: the failed turn's card, pressed", () => {
     });
     try {
       const drawn = await draw(client);
-      const toggle = () => press(one(drawn, "turn-error-raw-toggle"));
+      await press(one(drawn, "turn-error-raw-toggle"));
+      const toggle = () => press(one(drawn, "turn-error-payload-toggle"));
       await toggle();
       expect(textOf(one(drawn, "run-raw-error"))).toBe("Couldn't read Raw.");
       await toggle();

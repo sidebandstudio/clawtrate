@@ -227,6 +227,11 @@ export type Bot = {
    * first bot, which is the person's like any other, not the gateway's own (F-562).
    */
   ownerless?: boolean;
+  /**
+   * When the gateway made the bot (`agents.list` `createdAt`), absent where it keeps no record: a
+   * bot remade under the same id has another.
+   */
+  createdAt?: number;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -867,7 +872,11 @@ export type NameLine = {
   run: string;
   whose: NameWhose;
   source: NameSource;
-  status: "renaming" | "renamed" | "undoing" | "undone" | "not-done" | "failed";
+  /**
+   * `found`: after a run the bot's identity file names it `to`, but nothing shows the run wrote
+   * it; the line offers the rename by hand (`renameBot`).
+   */
+  status: "renaming" | "renamed" | "undoing" | "undone" | "not-done" | "failed" | "found";
   /**
    * Why a rename wasn't made: a name another bot has, a name before that another bot has too (so
    * Undo couldn't put it back), the day's limit, no room, no admin, no record.

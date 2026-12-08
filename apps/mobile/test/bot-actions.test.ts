@@ -33,6 +33,7 @@ import {
   botSheet,
   changeFor,
   hiddenToggleWords,
+  homeSheetGateway,
   shownArrangement,
   spokenBotWords,
   stillPending,
@@ -337,6 +338,43 @@ describe("Home's arrangement", () => {
     expect(next.list.map((each) => each.id)).toEqual(["pip"]);
     expect(next.sections[0]?.bots.map((each) => each.id)).toEqual(["marlow", "otto"]);
     expect(changed.sections).toEqual(prefs.sections);
+  });
+});
+
+describe("when a Home sheet closes on a gateway change", () => {
+  it("F-266 F-624: keeps the sheet across a same-gateway reconnect and on first connect", () => {
+    const first = homeSheetGateway({ gatewayId: null, target: 1 }, A);
+    expect(first).toEqual({ close: false, seen: A });
+
+    const unnamed = homeSheetGateway(first.seen, { gatewayId: null, target: 1 });
+    expect(unnamed).toEqual({ close: false, seen: A });
+
+    const returned = homeSheetGateway(unnamed.seen, A);
+    expect(returned).toEqual({ close: false, seen: A });
+  });
+
+  it("F-266 F-624: closes when another gateway answers or the target changes", () => {
+    const otherOnSameTarget: GatewayStamp = { gatewayId: "gateway-b", target: 1 };
+    expect(homeSheetGateway(A, otherOnSameTarget)).toEqual({
+      close: true,
+      seen: otherOnSameTarget,
+    });
+
+    const unnamed = homeSheetGateway(A, { gatewayId: null, target: 1 });
+    expect(homeSheetGateway(unnamed.seen, otherOnSameTarget)).toEqual({
+      close: true,
+      seen: otherOnSameTarget,
+    });
+
+    expect(homeSheetGateway(A, B)).toEqual({ close: true, seen: B });
+    expect(homeSheetGateway(A, { gatewayId: "gateway-a", target: 2 })).toEqual({
+      close: true,
+      seen: { gatewayId: "gateway-a", target: 2 },
+    });
+    expect(homeSheetGateway(A, { gatewayId: null, target: 2 })).toEqual({
+      close: true,
+      seen: { gatewayId: null, target: 2 },
+    });
   });
 });
 

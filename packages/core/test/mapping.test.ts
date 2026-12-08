@@ -35,6 +35,14 @@ describe("mapAgents", () => {
     expect(bare).toMatchObject({ name: "bare", avatarUrl: null, emoji: null, model: null });
   });
 
+  it("F-627: keeps the gateway's creation record of a bot, where it gives a whole one (#1750)", () => {
+    const made = (createdAt: unknown) =>
+      mapAgents({ defaultId: "pip", agents: [{ id: "pip", createdAt }] })[0]?.createdAt;
+    expect(made(1_700_000_000_000)).toBe(1_700_000_000_000);
+    for (const bad of [undefined, -1, 1.5, "1700000000000", Number.MAX_SAFE_INTEGER + 2])
+      expect(made(bad)).toBeUndefined();
+  });
+
   it("tolerates malformed input", () => {
     expect(mapAgents(null)).toEqual([]);
     expect(mapAgents({ agents: [null, 4, { id: "" }, { name: "no id" }] })).toEqual([]);

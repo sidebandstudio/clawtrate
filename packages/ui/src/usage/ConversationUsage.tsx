@@ -10,7 +10,7 @@ import { useClawtrateState } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
 import { requestUsagePage } from "./navigation.ts";
 import { useNow } from "./parts.tsx";
-import { asOf, budgetOf, reachedLine, stillClosed, warnedLine } from "./words.ts";
+import { asOf, budgetOf, limitNoteWords, reachedLine, stillClosed, warnedLine } from "./words.ts";
 import "./usage.css";
 
 /** Between 80 and 100 percent of the bot's budget: one grey line at the end of its open task (F-396). */
@@ -70,12 +70,13 @@ export function UsageNotes({ bot, canSet }: { bot: Bot; canSet: boolean }) {
   const notes = near
     .map(({ provider: each, window }) => {
       const key = windowKey(each.provider, window.label, window.resetAt);
-      const kind = window.label.toLowerCase();
-      const at = asOf(limits?.updatedAt ?? null);
-      const words =
-        window.usedPercent >= 100
-          ? `${each.displayName} reports a ${kind} limit reached, ${at}.${window.resetAt ? ` It resets ${day(window.resetAt)}.` : ""}`
-          : `${each.displayName} reports ${Math.round(window.usedPercent)}% of a ${kind} limit used, ${at}. It doesn't say which of your ${each.displayName} accounts.`;
+      // The window in the app's words ("its weekly limit"), never the gateway's label.
+      const words = limitNoteWords(
+        each.displayName,
+        window,
+        asOf(limits?.updatedAt ?? null),
+        window.resetAt ? day(window.resetAt) : null,
+      );
       return { key, percent: window.usedPercent, words };
     })
     .filter((note) => kept.get(note.key) !== note.percent);

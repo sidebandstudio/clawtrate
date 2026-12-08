@@ -35,6 +35,11 @@ export function useVerticalBar(active = true): boolean {
   return barHoldsItems(host?.shape ?? null, inScope && active);
 }
 
+export function useFoldedVerticalBar(active = true): boolean {
+  const shape = useContext(VerticalBarHost)?.shape;
+  return useVerticalBar(active && shape?.hasHinge === true && shape.sizeClass === "compact");
+}
+
 export function VerticalBar({
   actions,
   focusItem,

@@ -476,7 +476,6 @@ function UpdateLine({
           type="button"
           className="button"
           data-size="sm"
-          data-variant="quiet"
           onClick={() => void send({ type: "dismissOpenClawUpdate" }).catch(() => {})}
         >
           Dismiss

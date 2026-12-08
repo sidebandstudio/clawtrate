@@ -13,6 +13,17 @@ const PHONE = SIZES.find((size) => size.phone)!;
 const bot = (page: Page, name: string) =>
   page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
 
+test.describe("the title pill", () => {
+  test.use(contextFor(WIDE, "light"));
+
+  test("grows with its pane: with room, the task's title shows whole", async ({ page }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+    const task = page.locator(".title-pill-task");
+    await expect(task).toHaveText("Disk almost full on the media box");
+    expect(await task.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(false);
+  });
+});
+
 test.describe("the rail", () => {
   test.use(contextFor(WIDE, "light"));
 

@@ -36,6 +36,8 @@ import {
   runningRunId,
   questionPending,
   saidErrorRows,
+  ATTEMPT_FAILURE_WORDS,
+  reasonFromWords,
   type OutgoingMessage,
   type Run,
   type Transcript,
@@ -800,6 +802,18 @@ export type TurnErrorEnding = Exclude<
   { kind: "stopped" | "stop-unknown" | "finished-before-stop" }
 >;
 
+/** The summary a failed turn shows on both clients. The gateway's words are in Details. */
+function failedTurnReason(run: Run, reason: string): string {
+  const known = run.error?.reason ?? reasonFromWords(reason);
+  if (known) return ATTEMPT_FAILURE_WORDS[known];
+  if (reason.startsWith("No answer was returned.")) return "No answer was returned.";
+  if (/^The model provider is overloaded\./.test(reason))
+    return "The model provider is overloaded.";
+  if (/^(?:The connection dropped\b|Connection error\b)/i.test(reason))
+    return "The connection to the model's provider dropped.";
+  return "The model's provider refused the request.";
+}
+
 /** What Try again sends: the message again, the copy the host holds, or its words. */
 export type Resend = Extract<NonNullable<RetryPlan>, { kind: "again" | "retained" | "text" }>;
 
@@ -858,14 +872,28 @@ export function turnErrorOf(
       : ending.kind === "gateway-timeout"
         ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
         : ending.kind === "failed"
-          ? ending.reason
+          ? failedTurnReason(run, ending.reason)
           : null;
+  const details =
+    cause?.words ?? (ending.kind === "failed" && run.error?.message ? run.error.message : null);
   // The message is on its way again, or its send is recorded and speaks for itself: the
   // conversation shows that send, and no card (`resentCopies`).
   const resentAway = sentAgain?.away === true;
   // A not-run retry that left and has not settled as a failure.
   const sending = sentAgain?.sending === true;
-  return { earlier, notRun, repeated, cause, title, retry, resend, sending, reason, resentAway };
+  return {
+    earlier,
+    notRun,
+    repeated,
+    cause,
+    title,
+    retry,
+    resend,
+    sending,
+    reason,
+    details,
+    resentAway,
+  };
 }
 
 /**

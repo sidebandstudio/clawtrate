@@ -135,7 +135,8 @@ export function ModelAllowedLine({
             {reason && " "}
             <button
               type="button"
-              className="link-button"
+              className="button"
+              data-size="sm"
               aria-label={`Allow ${modelWords(refused)} for ${botName}'s tasks`}
               disabled={busy}
               onClick={() => void press("allow")}

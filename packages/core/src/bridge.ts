@@ -35,6 +35,7 @@ import {
 import { hostLimit, MAX_MESSAGE_CHARS, type ClawtrateClient } from "./client.ts";
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
 import type { HandedFileList } from "./handed-files.ts";
+import type { ClaudeCodeSwitch } from "./found-accounts.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import { PictureSaveRefused, type CreatedBot } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
@@ -243,6 +244,7 @@ export type BridgeCommand =
    * are added (`diagnostics-bot.ts`).
    */
   | { type: "helpCheck"; subject?: HelpSubject }
+  | { type: "helpReadAgain" }
   | { type: "helpRepair" }
   | { type: "helpClose" }
   | { type: "openSession"; key: string }
@@ -561,6 +563,17 @@ export type BridgeCommand =
    */
   | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp; shown: ClaudeCodeShown }
   /**
+   * Switch one bot to Claude Code's sign-in on the gateway's computer, through the gateway's own
+   * activation (#934), on the gateway `stamp` names. `connectedAt`: the hello of the connection the
+   * offer was shown on; on any other the press sends nothing. Any host.
+   */
+  | {
+      type: "switchToClaudeCode";
+      botId: string;
+      stamp: GatewayStamp;
+      connectedAt: number | null;
+    }
+  /**
    * The moves of this host's making that stand on the gateway `stamp` names, the latest for each
    * bot: the page draws Undo from this answer alone. None from every other host.
    */
@@ -655,7 +668,14 @@ export type BridgeCommand =
    * New bot's first message, in the new bot's open main conversation: sent only while the host
    * still has the gateway and target `stamp` names, and the connection may write.
    */
-  | { type: "sendSetupMessage"; key: string; text: string; stamp: GatewayStamp }
+  | {
+      type: "sendSetupMessage";
+      key: string;
+      text: string;
+      stamp: GatewayStamp;
+      /** An offer's ask (#1750): its own message id, the same for every press of that offer. */
+      id?: string;
+    }
   /** Undo of a bot the Main Bot made (`bot-requests.ts`): only that bot, only while unwritten to. */
   | { type: "undoNewBot"; run: string; stamp: GatewayStamp }
   /** Close a Made line on this device. */
@@ -815,7 +835,11 @@ export type BridgeCommand =
       expected: string | null;
       /** Where Edit picture was read (`GatewayStamp`); nothing is written anywhere else. */
       stamp: GatewayStamp;
+      /** `readBotPicture`'s answer as Edit picture opened: the settings it writes under, if any. */
+      read?: string | null;
     }
+  /** The settings Edit picture opens on, where the gateway has no bots plugin (reads only). */
+  | { type: "readBotPicture"; botId: string; stamp: GatewayStamp }
   // Check-ins (`check-ins.ts`). Saving needs admin.
   | { type: "refreshCheckIns"; botId?: string }
   /** The draft as `CheckInDraft` says. The outcome is `checkIns.save`. */
@@ -1102,6 +1126,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   suspend: void;
   retry: void;
   helpCheck: void;
+  helpReadAgain: void;
   helpRepair: void;
   helpClose: void;
   openSession: void;
@@ -1183,6 +1208,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   checkClaudeCode: ClaudeCodeCheck;
   useClaudeCode: ClaudeCodeMove;
   undoClaudeCode: ClaudeCodeUndo;
+  switchToClaudeCode: ClaudeCodeSwitch;
   claudeCodeMoves: ClaudeCodeMove[];
   createClaudeCodeBot: ClaudeCodeMade;
   signInClaudeCode: ClaudeCodeSignInEnd;
@@ -1204,7 +1230,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   disconnectAccount: void;
   createBot: CreatedBot;
   dismissBotCreation: void;
-  sendSetupMessage: { messageId: string };
+  sendSetupMessage: { messageId: string; sent?: false };
   undoNewBot: void;
   dismissNewBot: void;
   readBotJob: { job: string | null; stamp: GatewayStamp };
@@ -1237,6 +1263,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   checkOpenClawUpdate: void;
   releaseOpenClawUpdateHold: void;
   setBotPicture: { confirmed: boolean };
+  readBotPicture: { read: string | null };
   /** One bot's check-ins only when the command names the bot. */
   refreshCheckIns: C extends { type: "refreshCheckIns" }
     ? C extends { botId: string }
@@ -1541,7 +1568,7 @@ function settingValueOf(value: unknown): SettingValue {
   throw new Error("invalid setting value");
 }
 
-/** A Get help subject: a bot's id, and a run's task and id or a routine's id, nothing else. */
+/** A Get help subject: a bot's id, a run's task and id or a routine's id, and the desktop flag. */
 function helpSubjectOf(value: unknown): HelpSubject {
   const subject = asRecord(value);
   if (!subject) throw new Error("invalid help subject");
@@ -1551,6 +1578,7 @@ function helpSubjectOf(value: unknown): HelpSubject {
     botId: id(subject.botId, "bot id"),
     ...(run ? { run: { key: sessionKey(run.key), runId: id(run.runId, "run id") } } : {}),
     ...(subject.routine === undefined ? {} : { routine: id(subject.routine, "routine id") }),
+    ...(subject.desktop === true || subject.desktop === "node" ? { desktop: subject.desktop } : {}),
   };
 }
 
@@ -2181,6 +2209,20 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
         shown: claudeCodeShownOf(command.shown),
       };
+    case "switchToClaudeCode": {
+      const connectedAt: unknown = command.connectedAt;
+      if (
+        connectedAt !== null &&
+        !(typeof connectedAt === "number" && Number.isSafeInteger(connectedAt))
+      )
+        throw new Error("invalid connection");
+      return {
+        type: "switchToClaudeCode",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+        connectedAt,
+      };
+    }
     case "undoClaudeCode":
       return {
         type: "undoClaudeCode",
@@ -2490,6 +2532,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         text: messageText(command.text),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.id === undefined ? {} : { id: id(command.id, "message id") }),
       };
     case "readBotJob":
       return { type: "readBotJob", botId: botId(command.botId) };
@@ -2521,12 +2564,25 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         (typeof command.expected !== "string" || !/^[a-f0-9]{64}$/.test(command.expected))
       )
         throw new Error("invalid picture digest");
+      if (
+        command.read !== undefined &&
+        command.read !== null &&
+        (typeof command.read !== "string" || !/^[A-Za-z0-9:_=+/-]{1,128}$/.test(command.read))
+      )
+        throw new Error("invalid settings read");
       return {
         type: "setBotPicture",
         stamp: gatewayStampOf(command.stamp),
         botId: botId(command.botId),
         avatar: shortText(command.avatar, 32_768, "picture"),
         expected: command.expected,
+        ...(command.read !== undefined && { read: command.read }),
+      };
+    case "readBotPicture":
+      return {
+        type: "readBotPicture",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
       };
     case "changeBotAccount":
       return {
@@ -2592,6 +2648,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         deviceId: id(command.deviceId, "device id"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "helpReadAgain":
+      return { type: "helpReadAgain" };
     case "helpCheck":
       return command.subject === undefined
         ? { type: "helpCheck" }
@@ -3737,6 +3795,8 @@ class ViewerSession implements BridgeSession {
         return client.retryNow(command.stamp);
       case "helpCheck":
         return client.checkHelp(command.subject);
+      case "helpReadAgain":
+        return client.readHelpAgain();
       case "helpRepair":
         return client.repairHelp();
       case "helpClose":
@@ -3883,7 +3943,12 @@ class ViewerSession implements BridgeSession {
           command.stamp,
         );
       case "sendSetupMessage":
-        return client.sendSetupMessage(this.mine(command.key), command.text, command.stamp);
+        return client.sendSetupMessage(
+          this.mine(command.key),
+          command.text,
+          command.stamp,
+          command.id,
+        );
       case "readBotJob":
         return client.readBotJob(command.botId);
       case "undoNewBot":
@@ -3964,6 +4029,8 @@ class ViewerSession implements BridgeSession {
           command.value,
           command.stamp,
         );
+      case "switchToClaudeCode":
+        return client.switchToClaudeCode(command.botId, command.stamp, command.connectedAt);
       case "putBackModel":
         return client.putBackModel(command.botId, command.before, command.after, command.stamp);
       case "setBotEffort":
@@ -4019,7 +4086,15 @@ class ViewerSession implements BridgeSession {
       case "releaseOpenClawUpdateHold":
         return client.releaseOpenClawUpdateHold();
       case "setBotPicture":
-        return client.setBotPicture(command.botId, command.avatar, command.expected, command.stamp);
+        return client.setBotPicture(
+          command.botId,
+          command.avatar,
+          command.expected,
+          command.stamp,
+          command.read,
+        );
+      case "readBotPicture":
+        return client.readBotPicture(command.botId, command.stamp);
       case "undoSkillChange":
         return client.undoSkillChange(command.agentId, command.reviewId, command.stamp, owner);
       case "refreshCheckIns":

@@ -5,6 +5,9 @@
 // their fields are cleared as they are sent.
 
 import {
+  claudeCodeOn,
+  CONNECTION_CHANGED_AFTER_SEND,
+  HostReplyLost,
   isSignInActive,
   labelProblem,
   normalizeLabel,
@@ -13,6 +16,7 @@ import {
   signInTeamBilled,
   type AccountsState,
   type Bot,
+  type ClaudeCodeSwitch,
   type ConnectionState,
   type GatewayAccount,
   type HostInfo,
@@ -31,11 +35,18 @@ import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { copyText } from "../clipboard.ts";
 import { ChevronIcon, CopyIcon, LockIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { recall, remember } from "./memory.ts";
 import { AdminBar, CodeBlock, Note, Result, Wait } from "./parts.tsx";
 import { CardWait, ConnectCard } from "./connect-card.tsx";
 import { AccountTitle } from "./AccountChoices.tsx";
-import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
+import {
+  foundChoices,
+  foundPlace,
+  FoundRows,
+  useFindAccounts,
+  type FoundPath,
+} from "./FoundAccounts.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
 import {
   CLAUDE_PLAN_TILE,
@@ -97,6 +108,11 @@ type Where =
   | { view: "provider"; tile: string }
   /** The person's Claude plan through Claude Code, from its tile (the offer draws the card). */
   | { view: "claude-plan" }
+  /**
+   * Switching the bot to Claude Code's sign-in on the gateway's computer, from Claude's tile (#934).
+   * `shownOn`: the hello of the connection whose find showed the offer; Use sends it.
+   */
+  | { view: "claude-code"; shownOn: number | null }
   /** `tile`: the provider whose methods it was chosen from, where Back goes. */
   | { view: "flow"; method: string; tile?: string }
   /** `foreign`: another screen's sign-in added it; first setup doesn't choose it for the person. */
@@ -285,6 +301,8 @@ export function useConnect({
     status: "saving" | "done" | "failed";
     change: { before: string | null; after: string | null };
   } | null>(null);
+  // Switching the bot to Claude Code's sign-in on the gateway's computer (#934).
+  const [codeSwitch, setCodeSwitch] = useState<ClaudeCodeSwitch | "working" | null>(null);
 
   // A sign-in that finished moves on to its label; one that found no new account says so.
   const stage = signIn?.stage ?? null;
@@ -360,9 +378,10 @@ export function useConnect({
     await begin(id);
   };
   // A new view or stage moves focus on purpose: to its field, or else to its title.
+  const codeStage = codeSwitch === null ? "" : codeSwitch === "working" ? "working" : "ended";
   const shownView = waitingForGateway
     ? "reconnecting"
-    : `${where.view}:${where.view === "flow" ? (stage ?? "") : ""}`;
+    : `${where.view}:${where.view === "flow" ? (stage ?? "") : where.view === "claude-code" ? codeStage : ""}`;
   useEffect(() => {
     requestAnimationFrame(() => {
       const dialogs = document.querySelectorAll<HTMLElement>("dialog[open]");
@@ -424,7 +443,42 @@ export function useConnect({
   }, [keyAgain]);
 
   // --- Choosing how -------------------------------------------------------------
-  const tiles = providerTiles(accounts.methods, accounts.accounts, accounts.keyProviders);
+  // Offered for a bot only: the gateway's activation switches that bot.
+  const claudeCode = admin && forBot !== null ? claudeCodeOn(accounts.found, connection) : null;
+  const tiles = providerTiles(
+    accounts.methods,
+    accounts.accounts,
+    accounts.keyProviders,
+    claudeCode !== null,
+  );
+  const switchToClaudeCode = async (shownOn: number | null) => {
+    // One switch at a time: coming back while it runs shows it, and sends nothing more.
+    if (codeSwitch === "working" || forBot === null) return;
+    setCodeSwitch("working");
+    let ended: ClaudeCodeSwitch;
+    try {
+      ended = await bridge.invoke({
+        type: "switchToClaudeCode",
+        botId: forBot,
+        stamp: await screenStamp(bridge, openedOn),
+        connectedAt: shownOn,
+      });
+    } catch (error) {
+      // Core answers once activation is sent, so a refusal here sent nothing. A reply lost with
+      // the host link may follow a switch the host sent, so whether it happened isn't known.
+      ended =
+        error instanceof HostReplyLost
+          ? { switched: null, problem: CONNECTION_CHANGED_AFTER_SEND, modelChange: null }
+          : {
+              switched: false,
+              problem: error instanceof Error ? error.message : String(error),
+              modelChange: null,
+            };
+    }
+    if (!mounted.current) return;
+    setCodeSwitch(ended);
+    if (ended.switched) announce("Switched to Claude Code");
+  };
   // A provider by name: Clawtrate's name for one it knows, the gateway's own (`providerLabel`) for
   // one it doesn't, never a method's label.
   const shownName = (provider: string) =>
@@ -473,7 +527,8 @@ export function useConnect({
     // A plan's tile: its listed ways first, every other behind "Show more", as on the first
     // screen. Any other tile shows all its ways.
     const ways = tile?.methods ?? [];
-    const planWays = tile?.plan ? ways.filter((each) => each.method.billing === "plan") : ways;
+    const plans = ways.filter((each) => each.method.billing === "plan");
+    const planWays = tile?.plan && plans.length > 0 ? plans : ways;
     const hiddenWays =
       ways.length - planWays.length + (tile?.keyProvider && planWays !== ways ? 1 : 0);
     const showWays = hiddenWays === 0 || moreWays === where.tile;
@@ -492,6 +547,22 @@ export function useConnect({
         <>
           <p className="b-lead">Choose how to sign in.</p>
           <ul className="b-choices" aria-label={`Ways to sign in to ${tile?.name ?? ""}`}>
+            {where.tile === "claude" && claudeCode && (
+              <li>
+                <button
+                  type="button"
+                  className="b-choice"
+                  data-method="claude-code"
+                  onClick={() => setWhere({ view: "claude-code", shownOn: connection.connectedAt })}
+                >
+                  <span className="b-choice-text">
+                    <span className="b-choice-title">Use Claude Code's sign-in</span>
+                    <span className="b-choice-sub">Found on {foundPlace(connection)}</span>
+                  </span>
+                  <ChevronIcon />
+                </button>
+              </li>
+            )}
             {listedWays.map(({ method: m, name }, index) => (
               <li key={m.id}>
                 <button
@@ -578,9 +649,11 @@ export function useConnect({
       if (!admin && !hasPlan(tile)) return;
       setLeftTile(tile.key);
       if (!admin) return setWhere({ view: "provider", tile: tile.key });
-      const only = tile.methods.length === 1 && !tile.keyProvider ? tile.methods[0]! : null;
+      const code = tile.key === "claude" && claudeCode !== null;
+      const only =
+        tile.methods.length === 1 && !tile.keyProvider && !code ? tile.methods[0]! : null;
       // A tile that takes only a key (it says so) opens the key's fields with its provider chosen.
-      if (tile.keyProvider && tile.methods.length === 0) void toKey(tile.keyProvider);
+      if (tile.keyProvider && tile.methods.length === 0 && !code) void toKey(tile.keyProvider);
       else if (only) void start(only.method.id);
       else setWhere({ view: "provider", tile: tile.key });
     };
@@ -740,7 +813,17 @@ export function useConnect({
               <p className="b-hint" style={{ marginTop: 4 }}>
                 With an API key, the provider bills each request by the tokens it uses, apart from
                 any subscription you have. Most people don't need one.
+                {keyProvider === "anthropic" && (
+                  <InfoTip id="b-claude-plan-note" about="a Claude plan" />
+                )}
               </p>
+              {keyProvider === "anthropic" && (
+                <InfoCard id="b-claude-plan-note">
+                  A Claude plan needs no key when Claude Code is signed in to it on the computer
+                  that runs your gateway. A bot's Connect an account then offers Claude Code's
+                  sign-in on the Claude tile.
+                </InfoCard>
+              )}
               <label className="b-field">
                 <span>Provider</span>
                 <select
@@ -876,6 +959,119 @@ export function useConnect({
     )?.name;
     return named ?? parsed?.model ?? ref;
   };
+
+  // --- Claude Code's sign-in on the gateway's computer --------------------------------
+  if (where.view === "claude-code") {
+    const ended = codeSwitch === "working" ? null : codeSwitch;
+    const bot = bots.find((each) => each.id === forBot)?.name ?? "The bot";
+    const place = foundPlace(connection);
+    const change = ended?.modelChange ?? null;
+    const named = (ref: string | null) => (ref ? modelWords(ref) : "the gateway's default model");
+    const back = () => {
+      if (codeSwitch !== "working") setCodeSwitch(null);
+      setWhere({ view: "provider", tile: "claude" });
+    };
+    const use = (label: string, size: "sm" | "lg") => (
+      <button
+        type="button"
+        className="button"
+        data-variant="primary"
+        data-size={size}
+        onClick={() => void switchToClaudeCode(where.shownOn)}
+      >
+        {label}
+      </button>
+    );
+    let body: ReactNode;
+    if (codeSwitch === null)
+      body = (
+        <>
+          <p className="b-hint">Runs Claude Code on the computer that runs your gateway.</p>
+          <Note icon={false} testId="claude-code-offer">
+            <p>The gateway found Claude Code on {place}.</p>
+            <p className="b-hint">
+              It has Claude Code answer a test first, and switches {bot} only if it answers.
+            </p>
+            <div className="b-actions">{use("Use", "sm")}</div>
+          </Note>
+        </>
+      );
+    else if (!ended)
+      body = (
+        <Wait>
+          The gateway is asking Claude Code on {place} to answer a test, which can take a minute.
+        </Wait>
+      );
+    else
+      body = (
+        <>
+          {ended.switched && ended.problem ? (
+            <Result tone="warn" mark="warning" title={`${bot}'s settings changed since`}>
+              Claude Code on {place} answered the gateway's test, but {bot}'s settings have changed
+              since the switch.
+            </Result>
+          ) : ended.switched ? (
+            <Result tone="ok" mark="check" title="Switched to Claude Code">
+              Claude Code on {place} answered the gateway's test, so {bot} now runs on its sign-in.
+            </Result>
+          ) : ended.switched === null ? (
+            <Result tone="warn" mark="warning" title="Switch not confirmed">
+              {change
+                ? `The gateway didn't answer, but its settings show ${bot} on ${named(change.after)}.`
+                : ended.problem}
+            </Result>
+          ) : (
+            <Result tone="warn" mark="warning" title={`${bot} wasn't switched`}>
+              {ended.problem}
+            </Result>
+          )}
+          {change && (
+            <p
+              className="b-hint"
+              role="status"
+              style={{ textAlign: "center" }}
+              data-testid="model-change"
+            >
+              {bot} now uses {named(change.after)}.
+              {change.before !== change.after &&
+                ` Before the switch, Clawtrate last saw ${bot} on ${named(change.before)}.`}
+            </p>
+          )}
+        </>
+      );
+    return {
+      title: "Claude Code's sign-in",
+      backLabel: "Back to sign-in methods",
+      body,
+      // An unanswered switch the settings show made is done, never a second switch. An offer found
+      // on an earlier connection is found again before another press.
+      foot: !ended ? null : change || ended.switched ? (
+        // Not `finish`: this page started no sign-in, so it dismisses none.
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          data-size="lg"
+          onClick={() => onDone(null)}
+        >
+          Done
+        </button>
+      ) : where.shownOn !== connection.connectedAt ? (
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          data-size="lg"
+          onClick={back}
+        >
+          Choose again
+        </button>
+      ) : (
+        use("Try again", "lg")
+      ),
+      onBack: back,
+    };
+  }
 
   // --- Naming the account -------------------------------------------------------
   if (where.view === "label" || where.view === "same") {
@@ -1027,7 +1223,6 @@ export function useConnect({
                 <button
                   type="button"
                   className="button"
-                  data-variant="quiet"
                   data-size="sm"
                   disabled={putStatus === "saving"}
                   onClick={() => void putModelBack(change)}
@@ -1143,7 +1338,7 @@ export function useConnect({
     <button
       type="button"
       className="button"
-      data-variant="quiet"
+      data-size="sm"
       disabled={current.saving || current.cancelling}
       onClick={() => void bridge.send({ type: "cancelSignIn" }).catch(() => {})}
     >
