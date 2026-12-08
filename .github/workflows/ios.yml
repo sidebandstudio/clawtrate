@@ -50,6 +50,10 @@ on:
         description: "Run only the check whose title starts with this, in one Simulator job. It must start exactly one check's title, in letters, digits, spaces and ' , - . / : ; alone."
         type: string
         default: ""
+      duo:
+        description: Run the named check on iPhone Duo, folded, for its pictures there. Checks whose title starts with F-622 always do.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -139,7 +143,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Select iPhone Duo on iOS 27.1
-        if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622')
+        if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)
         run: |
           echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo" >> "$GITHUB_ENV"
           echo "CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1" >> "$GITHUB_ENV"

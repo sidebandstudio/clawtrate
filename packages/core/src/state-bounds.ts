@@ -33,6 +33,7 @@ import {
   type HelpState,
 } from "./diagnostics.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import { MAX_CONNECT_ATTEMPTS, type ConnectAttempt } from "./connect-errors.ts";
 import { MAX_OPEN_QUESTIONS, type OpenQuestion } from "./open-questions.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import {
@@ -946,6 +947,7 @@ const upgrade = object<ScopeUpgradeState>()({
   approveCommand: text(MAX_MESSAGE_LINE_CHARS),
   approveNote: text(MAX_MESSAGE_LINE_CHARS),
   error: text(MAX_MESSAGE_LINE_CHARS),
+  stopped: FLAG,
 });
 const connection = object<ConnectionState>()({
   status: ENUM,
@@ -1501,6 +1503,7 @@ const account = object<GatewayAccount>()({
   kind: ENUM,
   made: ENUM,
   keptBy: ID,
+  keptStatuses: map(MAX_BOTS, MAX_ID_CHARS, ENUM),
   logoutSupported: FLAG,
 });
 const signInMethod = object<SignInMethod>()({
@@ -1734,6 +1737,7 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
       MAX_FOUND,
       object<FoundAccount>()({ kind: ID, provider: ID, where: ENUM, model: ID, label: NAME }),
     ),
+    claudeCode: ID,
   }),
 });
 
@@ -1902,6 +1906,7 @@ export const HELP: Bound = object<HelpState>()({
       source: text(MAX_HELP_LINE_CHARS),
       words: text(MAX_HELP_WORDS_CHARS),
       fix: ENUM,
+      causes: text(MAX_HELP_LINE_CHARS),
     }),
   ),
   repair: ENUM,
@@ -1910,7 +1915,12 @@ export const HELP: Bound = object<HelpState>()({
     botId: ID,
     run: object<NonNullable<HelpSubject["run"]>>()({ key: ID, runId: ID }),
     routine: ID,
+    desktop: ENUM,
   }),
+  attempts: list(
+    MAX_CONNECT_ATTEMPTS,
+    object<ConnectAttempt>()({ at: NUMBER, stage: ENUM, kind: ENUM, code: NAME, close: NUMBER }),
+  ),
 });
 
 /**

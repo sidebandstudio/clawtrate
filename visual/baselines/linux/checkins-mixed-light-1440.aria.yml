@@ -15,39 +15,19 @@
     - button "Back to General"
     - heading "Check-ins" [level=3]
     - paragraph: A bot that checks in gets a turn on a schedule to look for anything that needs you. The gateway can skip a scheduled attempt.
-    - button "Refresh"
-    - region "main":
-      - heading "main" [level=4]
-      - text: No check-ins
-      - button "Change main's check-ins": Change
-      - paragraph: main doesn't check in. Once any bot has a check-in setting of its own, only those bots check in.
-    - region "Juniper":
-      - heading "Juniper" [level=4]
-      - text: Checks in every 30 minutes
-      - button "Change Juniper's check-ins": Change
-      - paragraph: Every 30 minutes, Juniper looks for anything that needs you. Its prompt asks it to stay quiet when nothing does.
-      - paragraph: Next scheduled attempt 6:00 PM
-    - region "Marlow":
-      - heading "Marlow" [level=4]
-      - text: No check-ins
-      - button "Change Marlow's check-ins": Change
-      - paragraph: Marlow doesn't check in. Once any bot has a check-in setting of its own, only those bots check in.
-    - region "Otto":
-      - heading "Otto" [level=4]
-      - text: Checks in every 2 hours
-      - button "Change Otto's check-ins": Change
-      - paragraph: Every 2 hours, Otto checks in with a prompt of its own.
-      - paragraph: Next scheduled attempt 6:00 PM
-    - region "Pip":
-      - heading "Pip" [level=4]
-      - text: No check-ins
-      - button "Change Pip's check-ins": Change
-      - paragraph: Pip doesn't check in. Once any bot has a check-in setting of its own, only those bots check in.
-    - region "Quartermaster of the Family Calendar and Errands":
-      - heading "Quartermaster of the Family Calendar and Errands" [level=4]
-      - text: No check-ins
-      - button "Change Quartermaster of the Family Calendar and Errands's check-ins": Change
-      - paragraph: Quartermaster of the Family Calendar and Errands doesn't check in. Once any bot has a check-in setting of its own, only those bots check in.
+    - list:
+      - listitem:
+        - button "Change main's check-ins": main Off
+      - listitem:
+        - button "Change Juniper's check-ins": Juniper Every 30 minutes
+      - listitem:
+        - button "Change Marlow's check-ins": Marlow Off
+      - listitem:
+        - button "Change Otto's check-ins": Otto Every 2 hours
+      - listitem:
+        - button "Change Pip's check-ins": Pip Off
+      - listitem:
+        - button "Change Quartermaster of the Family Calendar and Errands's check-ins": Quartermaster of the Family Calendar and Errands Off
   - status
 - navigation "Bots":
   - button "Routines"

@@ -7,10 +7,12 @@ import { StepFileLinks } from "../work/links.tsx";
 import {
   actionsLineOf,
   actionWords,
+  botIdFromSessionKey,
   foldLineOf,
   isOpenOutcome,
   lineOf,
   readableOf,
+  screenControlRefusal,
   tookOf,
   type ActionCall,
   type ActionLine,
@@ -43,6 +45,7 @@ import {
 import { RAW_WORDS } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
 import { useStepHandover } from "../cards/context.tsx";
+import { GetHelpButton } from "../GetHelp.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { KindIcon } from "./icons.tsx";
@@ -199,8 +202,19 @@ function LineSummary({
 function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const view = readableOf(call, env.ctx);
   const truncated = env.stepOf(call.id)?.step.truncated ? "text" : undefined;
+  // The line says the gateway can't control a screen (#1780); Help checks what it has that could.
+  const refused = screenControlRefusal(call);
+  const botId = refused ? botIdFromSessionKey(env.sessionKey) : null;
   return (
     <>
+      {botId && (
+        <p className="action-help">
+          <GetHelpButton
+            subject={{ botId, desktop: refused === "node" ? "node" : true }}
+            quiet={false}
+          />
+        </p>
+      )}
       <Fields
         rows={view.rows.map((row) => ({
           label: row.label,

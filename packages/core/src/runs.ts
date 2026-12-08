@@ -19,11 +19,13 @@ import {
   interSessionStart,
   liveTextFromChatMessage,
   RUN_FAILED_BEFORE_REPLY,
+  storedTerminalError,
   type RawRecord,
 } from "./mapping.ts";
 import { filePathsOf } from "./file-paths.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
-import type { TranscriptItem } from "./types.ts";
+import { steersInto } from "./no-reply.ts";
+import type { Transcript, TranscriptItem } from "./types.ts";
 import { capId, digestOf, extendDigest, jsonLength, sameDigest, type Digest } from "./bounds.ts";
 import {
   MAX_CLOSED_CARDS_PER_RUN,
@@ -1212,6 +1214,14 @@ export const MAX_ATTEMPT_ERRORS = 5;
 
 export function capError(text: string): string {
   return text.length > MAX_ERROR_CHARS ? `${text.slice(0, MAX_ERROR_CHARS - 1)}…` : text;
+}
+
+/** OpenClaw escapes the provider's rejection for Markdown. A run's reason is plain text. */
+function runErrorWords(text: string): string {
+  const prefix = "LLM request rejected: ";
+  return text.startsWith(prefix)
+    ? prefix + text.slice(prefix.length).replace(/\\([!-/:-@[-`{-~])/g, "$1")
+    : text;
 }
 
 function capRunError(error: RunError | null, ctx: EngineContext): RunError | null {
@@ -2665,7 +2675,7 @@ function applyChatEventTo(
         const ended = { ...run, ending: endingOf(payload, run.ending) };
         const reason = failoverReasonOf(payload.errorDetail);
         const error: RunError = {
-          message: str(payload.errorMessage) ?? "The run failed.",
+          message: runErrorWords(str(payload.errorMessage) ?? "The run failed."),
           kind: str(payload.errorKind),
           ...(reason ? { reason } : {}),
           raw: rawEvent(ctx, run.id, "chat-event", payload),
@@ -2954,7 +2964,8 @@ export function isDefinitiveLifecycleError(data: RawRecord): boolean {
 
 /** A lifecycle event's error, sent as text or as `{ message }`: read the same whenever it arrives. */
 function lifecycleErrorText(data: RawRecord): string | null {
-  return str(data.error) ?? str(asRecord(data.error)?.message);
+  const text = str(data.error) ?? str(asRecord(data.error)?.message);
+  return text === null ? null : runErrorWords(text);
 }
 
 function terminalFromLifecycle(
@@ -3882,19 +3893,23 @@ export function runsFromHistory(
     }
     if (stopReason === "error") {
       // The gateway writes the failure as the run's last row; its text is the error itself.
-      const message =
-        str(last?.errorMessage) || liveTextFromChatMessage(last).trim() || "The run failed.";
+      const message = runErrorWords(
+        str(last?.errorMessage) || liveTextFromChatMessage(last).trim() || "The run failed.",
+      );
       const failedRun = finishRun(run, "failed", ctx, { message, kind: null }, run.endedAt);
       const content = last?.content;
       const textOnly =
         typeof content === "string" ||
         (Array.isArray(content) && content.every((part) => asRecord(part)?.type === "text"));
-      // Left to the row unless the card says its whole text in the gateway's own error message:
-      // an error the card cuts, a message where the row holds other words, or a row with no
-      // message whose text may be the model's partial reply, keeps the row.
+      // Left to the row unless the card says its whole text in the gateway's own error message,
+      // and only for a row with the gateway's own id (never a positional id on the page, #1277):
+      // an error the card cuts, a message where the row holds other words, a row with no
+      // message whose text may be the model's partial reply, or an ID-less row keeps the row.
       const said =
-        str(last?.errorMessage) !== null &&
-        failedRun.error?.message === liveTextFromChatMessage(last).trim();
+        last !== undefined &&
+        str(meta(last).id) !== null &&
+        (str(last.errorMessage) !== null || storedTerminalError(last, run.id)) &&
+        failedRun.error?.message === runErrorWords(liveTextFromChatMessage(last).trim());
       return textOnly && said
         ? { ...failedRun, errorItemId: lastAssistantItem.get(run.id)! }
         : failedRun;
@@ -4214,7 +4229,9 @@ export function mergeHistoryRuns(
     // The row history marks as the error is left out only while the card says its words: a live
     // error the merge kept can say something else, and a mark from an earlier read goes (#723).
     const { errorItemId: _earlier, ...unmarked } = run;
-    return fromRun.errorItemId !== undefined && run.error?.message === fromRun.error?.message
+    return fromRun.errorItemId !== undefined &&
+      (run.error?.message === fromRun.error?.message ||
+        runErrorWords(run.error?.message ?? "") === fromRun.error?.message)
       ? { ...unmarked, errorItemId: fromRun.errorItemId }
       : unmarked;
   });
@@ -4741,4 +4758,134 @@ export function markUnconfirmed(activity: TaskActivity): TaskActivity {
     return { ...message, status: "unconfirmed" as const, error: UNCONFIRMED_ERROR };
   });
   return changed ? { ...activity, outbox } : activity;
+}
+
+/**
+ * Whether a failed run's card shows `run.error.message` as its reason: a plain failure, not
+ * a message the gateway couldn't run, a gateway time limit, or a refused send (which draws no card).
+ */
+export function cardSaysError(run: Run): boolean {
+  return (
+    run.state === "failed" &&
+    run.error?.kind !== "not-started" &&
+    Boolean(run.error?.message?.trim()) &&
+    !neverRan(run) &&
+    !run.ending?.timeoutPhase
+  );
+}
+
+/**
+ * The history item a failed run's card says word for word (#723, #1277): the card stands in for
+ * it, so the conversation, replies, activity and search leave the row out. A card with words of
+ * its own, such as the gateway's time limit, leaves its row drawn.
+ */
+export function saidErrorRow(run: Run): string | undefined {
+  return cardSaysError(run) ? run.errorItemId : undefined;
+}
+
+/**
+ * The person's message that comes after a run's anchor, under which the run's ending is drawn: by
+ * where the anchor stands in the transcript, since the anchor may be another session's message,
+ * an assistant row (#645). An anchor the transcript doesn't show keeps the earlier rule (the user
+ * message after it among the person's own). Null: the ending goes last.
+ */
+export function userMessageAfter(
+  items: ReadonlyArray<{ id: string; role: string }>,
+  anchor: string,
+): string | null {
+  const at = items.findIndex((item) => item.id === anchor);
+  if (at < 0) {
+    const users = items.filter((item) => item.role === "user").map((item) => item.id);
+    return users[users.indexOf(anchor) + 1] ?? null;
+  }
+  return items.slice(at + 1).find((item) => item.role === "user")?.id ?? null;
+}
+
+/**
+ * Where a finished run that history holds draws its ending and its line: before the person's
+ * next message after every message sent into it, its steers included (#1244), or last (null).
+ */
+export function endingPlace(
+  run: Run,
+  transcript: Pick<Transcript, "items" | "runs" | "steerAliases" | "queueAliases">,
+): string | null {
+  const last = steersInto(run, transcript).at(-1)?.id ?? run.anchorItemId;
+  return last === null ? null : userMessageAfter(transcript.items, last);
+}
+
+/**
+ * A history item whose visible text is exactly a failed run's error, when the card shown
+ * says those words: a gateway time limit or not-run card has words of its own (#1277).
+ */
+export function echoesError(item: TranscriptItem, run: Run): boolean {
+  if (!cardSaysError(run)) return false;
+  const text = item.blocks
+    .flatMap((block) => (block.kind === "text" && block.text.trim() ? [block.text] : []))
+    .join("\n\n");
+  return echoesRunError(text, run);
+}
+
+/** A reply consisting of the gateway's failure, including escaped copies of the same words. */
+export function echoesRunError(text: string, run: Run): boolean {
+  if (run.state !== "failed") return false;
+  // The row's text may escape punctuation for markdown ("fail\\."); the event's does not.
+  const plain = (value: string) => value.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, "$1").trim();
+  const error = plain(run.error?.message ?? "");
+  return error !== "" && plain(text) === error;
+}
+
+/**
+ * The row of a stopped or failed run that history holds, between its message and `at`, that its
+ * ending speaks for: its last text, when the gateway wrote the failure as that row (`echo`, the
+ * card says it once), or a reply the gateway had not reported complete (`incomplete`).
+ */
+export function cutRow(
+  run: Run,
+  items: readonly TranscriptItem[],
+  at: string | null,
+): { kind: "echo" | "incomplete"; itemId: string } | null {
+  if (run.state !== "stopped" && run.state !== "failed") return null;
+  const group = items.slice(
+    items.findIndex((item) => item.id === run.anchorItemId) + 1,
+    at === null ? undefined : items.findIndex((item) => item.id === at),
+  );
+  const last = [...group]
+    .reverse()
+    .find(
+      (item) =>
+        item.role === "assistant" &&
+        item.runless !== true &&
+        item.blocks.some((block) => block.kind === "text" && block.text.trim()),
+    );
+  if (!last) return null;
+  if (run.state === "failed" && echoesError(last, run))
+    return last.blocks.every((block) => block.kind === "text")
+      ? { kind: "echo", itemId: last.id }
+      : null;
+  return run.textComplete ? null : { kind: "incomplete", itemId: last.id };
+}
+
+const saidRows = new WeakMap<object, ReadonlySet<string>>();
+
+/**
+ * The history item ids that a transcript's failed-turn cards stand in for: the row the gateway's
+ * id ties to its run (`saidErrorRow`), and an anchored run's last row that only repeats its error
+ * (`cutRow`), the only way a row with no gateway id is known (#1277). Read once per transcript:
+ * every reply link of a conversation asks.
+ */
+export function saidErrorRows(
+  transcript: Pick<Transcript, "items" | "runs" | "steerAliases" | "queueAliases">,
+): ReadonlySet<string> {
+  const kept = saidRows.get(transcript);
+  if (kept) return kept;
+  const ids = new Set<string>();
+  for (const run of transcript.runs ?? []) {
+    const id = saidErrorRow(run);
+    if (id !== undefined) ids.add(id);
+    if (run.anchorItemId === null) continue;
+    const cut = cutRow(run, transcript.items, endingPlace(run, transcript));
+    if (cut?.kind === "echo") ids.add(cut.itemId);
+  }
+  saidRows.set(transcript, ids);
+  return ids;
 }

@@ -81,7 +81,10 @@ async function atReadingLine(target: Locator) {
           await new Promise<void>((resolve) =>
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
           );
-          return Math.abs(scroller.scrollTop - desired());
+          // Near its end the transcript follows to the end (a scroll within a few pixels of it
+          // does): then the end is where the line rests, the same every time.
+          const end = scroller.scrollHeight - scroller.clientHeight;
+          return scroller.scrollTop >= end - 1 ? 0 : Math.abs(scroller.scrollTop - desired());
         }),
       { message: "place the opened summary at the reading line for the screenshot" },
     )

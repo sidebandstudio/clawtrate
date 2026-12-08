@@ -14,10 +14,10 @@ import {
   mapHistory,
   RawTable,
   runsFromHistory,
+  saidErrorRow,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { rowTime } from "../../../packages/ui/src/format.ts";
-import { saidErrorRow } from "../../../packages/ui/src/live.ts";
 import {
   dayAndTime,
   openingOutcome,

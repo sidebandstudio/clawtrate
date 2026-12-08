@@ -918,6 +918,16 @@ function meta(message: RawRecord): RawRecord {
   return asRecord(message.__openclaw) ?? {};
 }
 
+/** OpenClaw stores a turn's terminal error under its own key, even without `errorMessage`. */
+export function storedTerminalError(message: RawRecord, runId: string | null): boolean {
+  return (
+    runId !== null &&
+    message.role === "assistant" &&
+    message.stopReason === "error" &&
+    rowIdempotencyKey(message) === `${runId}:terminal-error`
+  );
+}
+
 /**
  * The run a message from another session started, when the row is that message: `provenance.kind:
  * "inter_session"` on a row that isn't a user row and, like a user row, the key `${runId}:user` of
@@ -1249,7 +1259,12 @@ export function mapHistory(
         precedingRun = runId;
         const previous = items.at(-1);
         let item: TranscriptItem;
-        if (previous?.role === "assistant" && runId !== null && runId === currentRun) {
+        if (
+          previous?.role === "assistant" &&
+          runId !== null &&
+          runId === currentRun &&
+          !storedTerminalError(message, runId)
+        ) {
           previous.blocks.push(...blocks);
           item = previous;
         } else {

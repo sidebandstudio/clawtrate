@@ -44,8 +44,8 @@ import {
   CHECKS_ENV,
   checksSetting,
   deviceSetting,
+  localeCommands,
   pinDiffers,
-  pinLocale,
   SIMULATOR_ENV,
 } from "./pin.ts";
 import { findDeveloperDir } from "./xcode.ts";
@@ -282,16 +282,21 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
         timeout: limitMs,
         killSignal: "SIGKILL",
       });
-    bootDevice(record.device, ["ui", record.device, "appearance", "light"], within);
-    // Before the app is installed: the device's locale, then both sides' zone and locale compared.
-    pinLocale(record.device, within);
+    // Appearance and locale writes run inside the boot's recovery so a device that stops being
+    // booted before the locale is written still gets the one boot more (#2043).
+    bootDevice(
+      record.device,
+      [["ui", record.device, "appearance", "light"], ...localeCommands(record.device)],
+      within,
+    );
+    // Before the app is installed: compare both sides' time zone and locale.
     const checks = checksSetting({ ...env, ...CHECKS_ENV });
     const differs = pinDiffers(checks, deviceSetting(record.device, within));
     if (differs) throw new Error(differs);
     console.log(
       `Time zone and locale, on the checks and the Simulator: ${checks.zone}, ${checks.locale}`,
     );
-    // Timed apart from the appearance command, which `bootDevice` times, so CI shows each.
+    // Timed apart from the boot's commands, which `bootDevice` times, so CI shows each.
     installApp(record.device, APP_PATH, within);
     if (stopping) return 130;
 

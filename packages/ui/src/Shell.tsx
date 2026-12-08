@@ -1356,6 +1356,20 @@ export function Shell({
     artifactRequest !== null && artifactBelongs(artifactRequest, state.connection, taskKey);
   if (artifactRequest !== null && !artifactHere) setArtifactRequest(null);
 
+  // A question sent from the reading view lands in its conversation: the file beside it, or,
+  // where Work is a drawer over the conversation and nothing stands beside it, the conversation
+  // alone, its composer keeping focus. The file is one press away on the message's own card.
+  const onWorkWide = useCallback(
+    (next: boolean, asked = false) => {
+      if (asked && drawerOpen) {
+        keepFocus.current = true;
+        setPanel(false);
+        return;
+      }
+      setWorkWide(next);
+    },
+    [drawerOpen, setPanel],
+  );
   // The whole window is the pane's only while it shows a handed-over file in Files.
   const wideShown = workWide && panelOpen && !routines && workTab === "files";
   const reading = readerOpen && workTab === "files";
@@ -1378,6 +1392,9 @@ export function Shell({
     if (!wideShown) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      // An Escape an input method took (ending its composition), or one held down, is not a press
+      // to give the window back: the composer floats over the view, and leaves those alone too.
+      if (event.isComposing || event.keyCode === 229 || event.repeat) return;
       event.preventDefault();
       setWorkWide(false);
     };
@@ -1570,7 +1587,7 @@ export function Shell({
                   onShowInChat={showInChat}
                   onShowArtifact={showArtifact}
                   wide={wideShown}
-                  onWide={setWorkWide}
+                  onWide={onWorkWide}
                   onFilePath={setOpenFilePath}
                   computer={state.computer}
                   connection={state.connection}

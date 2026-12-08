@@ -35,6 +35,7 @@ import {
   botMove,
   botSheet,
   changeFor,
+  homeSheetGateway,
   isMove,
   mainTaskForCopy,
   placeOf,
@@ -47,7 +48,7 @@ import {
   type PendingChange,
 } from "../presentation/bot-actions.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
-import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
+import { stillOn, TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { useTheme } from "../theme/index.ts";
@@ -104,25 +105,34 @@ export function useBotActions({
     groups: OrderGroup[];
     offer: Offer;
   } | null>(null);
+  // Keep open while a same-gateway reconnect reads `gateway.identity.get` (`gatewayId` is briefly null).
+  const editingPlace = editing
+    ? arrangementPlace(state.sidebar, writes, stamp.gatewayId ?? editing.offer.at.gatewayId)
+    : place;
   if (
     editing &&
     (!writes ||
-      !place.editable ||
-      !sameStamp(editing.offer.at, stamp) ||
-      editing.offer.synced !== place.synced)
+      !editingPlace.editable ||
+      !stillOn(editing.offer.at, stamp) ||
+      editing.offer.synced !== editingPlace.synced)
   )
     setEditing(null);
   const [moving, setMoving] = useState<{ bot: Bot; offer: Offer } | null>(null);
+  const movingPlace = moving
+    ? arrangementPlace(state.sidebar, writes, stamp.gatewayId ?? moving.offer.at.gatewayId)
+    : place;
   if (
     moving &&
-    (!sameStamp(moving.offer.at, stamp) ||
-      moving.offer.synced !== place.synced ||
+    (!stillOn(moving.offer.at, stamp) ||
+      moving.offer.synced !== movingPlace.synced ||
+      !movingPlace.editable ||
       !state.bots.some((bot) => bot.id === moving.bot.id) ||
-      !botActions({
-        writes,
-        editable: place.editable,
-        ...placeOf(arrangement, moving.bot.id),
-      }).includes("section"))
+      (stamp.gatewayId !== null &&
+        !botActions({
+          writes,
+          editable: place.editable,
+          ...placeOf(arrangement, moving.bot.id),
+        }).includes("section")))
   )
     setMoving(null);
   const [notice, setNotice] = useState<{ text: string; tone: "danger" } | null>(null);
@@ -142,8 +152,14 @@ export function useBotActions({
       dismiss();
     };
   }, []);
-  // Home is no longer on the gateway a sheet was opened on: the sheet goes.
-  useEffect(() => dismiss, [stamp.gatewayId, stamp.target]);
+  // A reconnect to the same target clears gatewayId until identity returns; keep the sheet until
+  // the target changes or a different gateway answers.
+  const seenGateway = useRef(stamp);
+  useEffect(() => {
+    const step = homeSheetGateway(seenGateway.current, { gatewayId, target: stamp.target });
+    seenGateway.current = step.seen;
+    if (step.close) dismiss();
+  }, [gatewayId, stamp.target]);
   // The newest sheet: an older one's choice acts on nothing.
   const asked = useRef(0);
   // How many times Home has scrolled: a hold it scrolled during opens nothing.
@@ -318,6 +334,17 @@ export function useBotActions({
     setEditing(null);
     if (!groups.length) return;
     const save = async () => {
+      // Done while a same-gateway reconnect asks who it is saves once it answers (#2015).
+      await new Promise<void>((resolve) => {
+        const named = () => {
+          const now = client.store.get().connection;
+          if (now.gatewayId === null && stillOn(offer.at, now)) return;
+          off();
+          resolve();
+        };
+        const off = client.store.subscribe(named);
+        named();
+      });
       const { at, local, layout } = orderContext(offer);
       for (const { section, from } of groups) {
         const bots =

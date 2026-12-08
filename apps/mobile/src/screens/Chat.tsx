@@ -76,7 +76,6 @@ import {
   Animated,
   findNodeHandle,
   Keyboard,
-  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   useWindowDimensions,
@@ -94,6 +93,7 @@ import {
 import { BotFiles } from "../components/BotFiles.tsx";
 import { Composer } from "../components/Composer.tsx";
 import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
+import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { useReduceMotion } from "../components/motion.ts";
 import { ChatHeader } from "../components/ChatHeader.tsx";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
@@ -1162,6 +1162,8 @@ export function Chat({
     rows.some((row) =>
       ["bot", "outgoing", "question", "late-question", "asked"].includes(row.kind),
     );
+  const hasMessages =
+    items > 0 || shownRows.some((row) => row.kind === "bot" || row.kind === "outgoing");
   const runningRow = rows.find(
     (row) => row.kind === "running" || (row.kind === "activity" && row.running),
   );
@@ -2023,7 +2025,7 @@ export function Chat({
             </Empty>
           )}
         </ScrollView>
-        {!atEnd && contentHeight > viewHeight && (
+        {hasMessages && !atEnd && contentHeight > viewHeight && (
           <JumpToLatest
             phrase={running?.kind === "running" ? running.text : null}
             onPress={toEnd}
@@ -2031,7 +2033,7 @@ export function Chat({
           />
         )}
       </View>
-      <KeyboardAvoidingView behavior="padding">
+      <KeyboardPadding>
         {actions.copying && (
           <Txt
             testID="copy-reading"
@@ -2072,7 +2074,7 @@ export function Chat({
             }}
           />
         )}
-      </KeyboardAvoidingView>
+      </KeyboardPadding>
       {!hasComposer && (
         <ScrollView
           testID="read-only-scroll"

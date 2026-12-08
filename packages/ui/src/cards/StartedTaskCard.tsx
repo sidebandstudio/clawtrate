@@ -68,7 +68,8 @@ export function StartedTaskCardView({ card, read }: { card: StartedTaskCard; rea
         {open && task && (
           <button
             type="button"
-            className="link-button"
+            className="button"
+            data-size="sm"
             aria-label={`Open ${title}`}
             data-testid="open-started-task"
             onClick={() => open(task.botId, task.key)}
@@ -79,7 +80,8 @@ export function StartedTaskCardView({ card, read }: { card: StartedTaskCard; rea
         {card.reportedBack && (
           <button
             type="button"
-            className="link-button"
+            className="button"
+            data-size="sm"
             aria-label={`Show ${starter.name}'s report on ${title}`}
             onClick={(event) => showReply(card.reportedBack!, event.currentTarget)}
           >

@@ -3,6 +3,7 @@
 // fine; and "Get help" beside a connection failure's Try again.
 import {
   botChecks,
+  createBridgeSession,
   helpChecks,
   initialAccountsState,
   initialState,
@@ -15,6 +16,8 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { accountsClient } from "../../core/test/accounts-fake.ts";
+import { deferred } from "../../core/test/fake-gateway.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ConnectScreen } from "../src/ConnectScreen.tsx";
 import { HelpProvider, HelpSheet, repairOffered } from "../src/GetHelp.tsx";
@@ -46,6 +49,7 @@ const helpFor = (connection: ConnectionState, answered: boolean): HelpState => (
   repair: null,
   checkedAt: 1,
   subject: null,
+  attempts: [],
 });
 
 /** The markup of `element` under a bridge whose state holds `help`. */
@@ -60,6 +64,60 @@ function render(element: ReturnType<typeof createElement>, help: HelpState | nul
   } as unknown as ClawtrateBridge;
   return renderToStaticMarkup(createElement(BridgeProvider, { bridge, children: element }));
 }
+
+describe("F-688: how the last attempt failed, and the recent attempts", () => {
+  it("F-688: the kind is the line, its causes are said apart behind the information button, and the attempts with their codes are one step away", () => {
+    const attempts = [
+      {
+        at: 3,
+        stage: "socket" as const,
+        kind: "not-listening" as const,
+        code: "ECONNREFUSED",
+        close: 1006,
+      },
+      {
+        at: 2,
+        stage: "asked" as const,
+        kind: "credentials" as const,
+        code: "AUTH_TOKEN_MISMATCH",
+        close: 1000,
+      },
+    ];
+    const help: HelpState = {
+      ...helpFor(down, false),
+      checks: helpChecks({
+        connection: down,
+        origin: ORIGIN,
+        read: { kind: "not-sent" },
+        setup: undefined,
+        lastConnectFailure: "not-listening",
+      }),
+      attempts,
+    };
+    const html = render(createElement(HelpSheet, { onClose: () => {} }), help);
+    expect(html).toContain("Nothing is listening at your gateway&#x27;s address.");
+    const card =
+      /<div class="info-tip-card" id="help-connection-why" role="note" hidden="">(.*?)<\/div>/.exec(
+        html,
+      );
+    expect(card?.[1]).toContain("<p>This device&#x27;s last attempt to connect was refused");
+    expect(card?.[1]).toContain(
+      "Possible causes, not confirmed: OpenClaw may not be running there",
+    );
+    // The codes are inside the closed disclosure, never on a check's line.
+    const list = /<details class="b-disclosure help-attempts"[^>]*>(.*?)<\/details>/.exec(
+      html,
+    )?.[1];
+    expect(list).toContain("Recent attempts to connect");
+    expect(list).toContain("Nothing listening at the address");
+    expect(list).toContain("Opening the connection · ECONNREFUSED · close 1006");
+    expect(list).toContain("Asked to connect · AUTH_TOKEN_MISMATCH · close 1000");
+    expect(html.split("ECONNREFUSED ·").length).toBe(2);
+    // No attempts kept: no disclosure.
+    const none = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(down, false));
+    expect(none).not.toContain("help-attempts");
+  });
+});
 
 describe("F-653: the Get help panel", () => {
   it("F-653: each check is one line, and its reason, its source and the gateway's words are behind its information button only", () => {
@@ -182,5 +240,46 @@ describe("F-654: Get help on a bot's failure", () => {
     const html = render(createElement(HelpSheet, { onClose: () => {} }), menu);
     expect(html).not.toContain('data-testid="help-sign-in-fix"');
     expect(html).toContain("They use no bot and no account");
+  });
+
+  it("#1761: closing Get help before Read again's accounts read ends leaves Help closed, so the next failure's panel has its own subject", async () => {
+    const { client, fake } = await accountsClient({ read: true });
+    try {
+      const session = createBridgeSession(client);
+      await session.apply({ type: "helpCheck", subject: { botId: "otto" } });
+      expect(client.state.help?.subject).toEqual({ botId: "otto" });
+      const hold = deferred<void>();
+      const answer = fake.gateway.handlers["models.authStatus"]!;
+      fake.gateway.handlers["models.authStatus"] = async (params) => {
+        await hold.promise;
+        return answer(params);
+      };
+      const reading = session.apply({ type: "helpReadAgain" });
+      await session.apply({ type: "helpClose" });
+      hold.resolve();
+      await reading;
+      expect(client.state.help).toBeNull();
+      fake.gateway.handlers["models.authStatus"] = answer;
+      await session.apply({ type: "helpCheck", subject: { botId: "fern" } });
+      expect(client.state.help?.subject).toEqual({ botId: "fern" });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1761: Read again while Help stays open reads the accounts and checks again, about the same bot", async () => {
+    const { client, fake } = await accountsClient({ read: true });
+    try {
+      const session = createBridgeSession(client);
+      await session.apply({ type: "helpCheck", subject: { botId: "otto" } });
+      const before = fake.gateway.requests.length;
+      await session.apply({ type: "helpReadAgain" });
+      const sent = fake.gateway.requests.slice(before).map((each) => each.method);
+      expect(sent).toContain("models.authStatus");
+      expect(sent).toContain("gateway.identity.get");
+      expect(client.state.help).toMatchObject({ status: "ready", subject: { botId: "otto" } });
+    } finally {
+      client.stop();
+    }
   });
 });

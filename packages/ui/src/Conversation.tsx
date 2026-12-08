@@ -11,6 +11,8 @@ import type {
 } from "@clawtrate/core";
 import {
   browserUse,
+  cutRow,
+  echoesError,
   gatewayStamp,
   isActive,
   isSteerRow,
@@ -18,9 +20,11 @@ import {
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
   noReplyWords,
+  saidErrorRows,
   unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
+  userMessageAfter,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
 import {
@@ -44,7 +48,9 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { AccessBar } from "./AccessBar.tsx";
+import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
 import { NewBotLines } from "./bots/NewBotLine.tsx";
@@ -63,18 +69,14 @@ import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx"
 import { takeCardArrival } from "./notify.ts";
 import {
   currentRun,
-  cutRow,
-  echoesError,
   heldByEngine,
   earlierPlace,
   historyEnding,
   lifecycleWords,
   outgoingBubbles,
   resentCopies,
-  saidErrorRow,
   statusLineFor,
   steersOutside,
-  userMessageAfter,
   type StatusLineView,
 } from "./live.ts";
 import { IncompleteCaption, OutgoingBubble, RunEnding, RunReply } from "./LiveTurn.tsx";
@@ -511,9 +513,8 @@ function TranscriptView({
   // its identity, never a count: a row pushed off the top of a full page, even a merged turn's
   // first row, and the "Show commands" switch are not new activity.
   const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}`;
-  // A skill note, folded or not, is not new activity: it is not what the bot said (F-560).
-  const lastSaid = lastSaidItem(items);
-  const activity = `${lastSaid?.messageId ?? itemIdentity(lastSaid?.id)}:${live.signature}`;
+  // A skill note, folded or not, and a failed run's hidden error row are not new activity (F-560, #1277).
+  const activity = `${activitySignature(items, live.echoes, live.signature)}`;
   const [atEnd, setAtEnd] = useState(true);
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
@@ -665,6 +666,15 @@ function TranscriptView({
     setAtEnd(true);
     setSeenActivity(activity);
   }, [activity, toEnd]);
+
+  // A question asked from the reading view lands here: the latest message, the question in view.
+  useEffect(
+    () =>
+      onReadingSent((key) => {
+        if (key === task.key) jumpToLatest();
+      }),
+    [task.key, jumpToLatest],
+  );
 
   // Follow new output while the reader is at the end.
   useLayoutEffect(() => {
@@ -878,6 +888,16 @@ function itemIdentity(itemId: string | undefined): string {
   return itemId?.replace(/:\d+$/, "") ?? "";
 }
 
+/** What "Jump to latest" watches for new activity: the last drawn message and the live parts. */
+export function activitySignature(
+  items: readonly TranscriptItem[],
+  echoes: ReadonlySet<string>,
+  signature: string,
+): string {
+  const lastSaid = lastSaidItem(items, echoes);
+  return `${lastSaid?.messageId ?? itemIdentity(lastSaid?.id)}:${signature}`;
+}
+
 /** Under the person's message a run took and never answered: one quiet line (#1244). */
 function NoReplyLine({ bot }: { bot: Bot }) {
   return (
@@ -947,7 +967,8 @@ export function buildLive(
   const placed = new Set<string>();
   const endingsBefore = new Map<string | null, ReactNode[]>();
   const incomplete = new Set<string>();
-  const echoes = new Set<string>();
+  // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
+  const echoes = new Set(saidErrorRows(transcript));
   const drawsCards = new Set<string>();
   const folded = new Set<string>();
   const itemIndex = (id: string | null) =>
@@ -983,15 +1004,11 @@ export function buildLive(
   // A finished run with a steer history doesn't hold yet draws its ending in the foot, under it.
   const afterSteers: Run[] = [];
   for (const run of transcript.runs) {
-    // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
-    const said = saidErrorRow(run);
-    if (said) echoes.add(said);
     if (footRuns.includes(run) || run.anchorItemId === null || resent.runs.has(run.id)) continue;
     // A finished run that history holds: its ending sits under its turn, after every message
     // sent into it (#1244).
     const { at, foot: outside, cut } = historyEnding(run, transcript);
-    if (cut?.kind === "echo") echoes.add(cut.itemId);
-    else if (cut?.kind === "incomplete") incomplete.add(cut.itemId);
+    if (cut?.kind === "incomplete") incomplete.add(cut.itemId);
     if (outside.length > 0) {
       afterSteers.push(run);
       continue;
@@ -1130,12 +1147,7 @@ export function buildLive(
           <span className="glyph" data-state="blocked" aria-hidden="true" />
           <p>
             {bot.name} is waiting for an approval or an answer. This device can't see it on a
-            read-only connection.{" "}
-            {options.onRequestAccess && (
-              <button type="button" className="link-button" onClick={options.onRequestAccess}>
-                Request access
-              </button>
-            )}
+            read-only connection.
           </p>
         </div>,
       );
@@ -1278,7 +1290,42 @@ export function Conversation({
   // The computer button: once the task used the browser tool; its dot while a call runs (F-139).
   const computerUse = browserUse(transcript);
   const sectionRef = useRef<HTMLElement>(null);
+  // A file of this task in the reading view: its composer floats over the view (rule 6). The
+  // composer is drawn once, into an element of its own that moves between its place here and the
+  // view's slot, so it is never rebuilt: its files, chips, menu and focus stay as they were.
+  const readingSlot = useReadingAsk(connection.gatewayId, task?.key ?? "")?.slot ?? null;
+  const [composerHost] = useState(() => {
+    const host = document.createElement("div");
+    host.className = "composer-host";
+    return host;
+  });
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const composerPlace = useRef<HTMLDivElement>(null);
+  // After a question from the view, the composer has focus once it is back in its place here.
+  const focusAfterAsk = useRef(false);
+  useEffect(
+    () =>
+      onReadingSent((key) => {
+        if (key === task?.key) focusAfterAsk.current = true;
+      }),
+    [task?.key],
+  );
+  useLayoutEffect(() => {
+    const into = readingSlot ?? composerPlace.current;
+    if (!into) return;
+    if (composerHost.parentElement !== into) {
+      const focused = composerHost.contains(document.activeElement)
+        ? (document.activeElement as HTMLElement)
+        : null;
+      into.appendChild(composerHost);
+      // Moving an element takes focus from it: what had it has it again.
+      focused?.focus({ preventScroll: true });
+    }
+    if (focusAfterAsk.current && !readingSlot) {
+      focusAfterAsk.current = false;
+      fieldRef.current?.focus({ preventScroll: true });
+    }
+  });
   // Each notice belongs to the task it was raised in, and shows only there.
   const [notices, setNotices] = useState<Array<Notice & { task: string }>>([]);
   const [dismissedStops, setDismissedStops] = useState<Set<string>>(() => new Set());
@@ -1702,43 +1749,52 @@ export function Conversation({
       )}
       {task?.isMain === true && !firstRun && bot && <NewBotLines bot={bot} />}
       {task && !firstRun && bot && interactive && (
-        <Composer
-          key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
-          bot={bot}
-          gateway={connection.gatewayUrl}
-          gatewayId={connection.gatewayId}
-          taskKey={task.key}
-          transcript={transcript}
-          connected={online}
-          limits={connection.sendLimits}
-          notices={[
-            ...stopNotices.map((notice) => ({
-              ...notice,
-              retry: () => {
-                const run = transcript?.runs.find((each) => notice.id.startsWith(`${each.id}:`));
-                if (run && task) void send({ type: "stopRun", key: task.key, runId: run.id });
-              },
-            })),
-            ...notices.filter((notice) => notice.task === task.key),
-          ]}
-          needsYou={needsYouOf(bot, transcript, { canApprove, canAnswer })}
-          onReview={review}
-          onNotice={addNotice}
-          onDismissNotice={(id) => {
-            setNotices((current) => current.filter((notice) => notice.id !== id));
-            setDismissedStops((current) => new Set(current).add(id));
-          }}
-          onClearNotices={() => {
-            setNotices((current) => current.filter((notice) => notice.task !== task.key));
-            setDismissedStops((current) => {
-              const next = new Set(current);
-              for (const notice of stopNotices) next.add(notice.id);
-              return next;
-            });
-          }}
-          onAnnounce={onAnnounce}
-          focusRef={fieldRef}
-        />
+        <>
+          {/* Where the composer stands in the conversation, when the reading view hasn't it. */}
+          <div className="composer-place" ref={composerPlace} />
+          {createPortal(
+            <Composer
+              key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
+              bot={bot}
+              gateway={connection.gatewayUrl}
+              gatewayId={connection.gatewayId}
+              taskKey={task.key}
+              transcript={transcript}
+              connected={online}
+              limits={connection.sendLimits}
+              notices={[
+                ...stopNotices.map((notice) => ({
+                  ...notice,
+                  retry: () => {
+                    const run = transcript?.runs.find((each) =>
+                      notice.id.startsWith(`${each.id}:`),
+                    );
+                    if (run && task) void send({ type: "stopRun", key: task.key, runId: run.id });
+                  },
+                })),
+                ...notices.filter((notice) => notice.task === task.key),
+              ]}
+              needsYou={needsYouOf(bot, transcript, { canApprove, canAnswer })}
+              onReview={review}
+              onNotice={addNotice}
+              onDismissNotice={(id) => {
+                setNotices((current) => current.filter((notice) => notice.id !== id));
+                setDismissedStops((current) => new Set(current).add(id));
+              }}
+              onClearNotices={() => {
+                setNotices((current) => current.filter((notice) => notice.task !== task.key));
+                setDismissedStops((current) => {
+                  const next = new Set(current);
+                  for (const notice of stopNotices) next.add(notice.id);
+                  return next;
+                });
+              }}
+              onAnnounce={onAnnounce}
+              focusRef={fieldRef}
+            />,
+            composerHost,
+          )}
+        </>
       )}
       {task && !firstRun && bot && !interactive && (
         <AccessBar bot={bot.name} connection={connection} info={info} />

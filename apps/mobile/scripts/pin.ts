@@ -36,16 +36,23 @@ function output(args: string[], result: SimctlResult): string {
 }
 
 /**
- * The device's locale and language, in its global domain, which an app reads as it starts. Written
- * once the device has booted and before the app is installed.
+ * Commands that write the device's locale and language in its global domain, which an app reads as
+ * it starts. Run once the device has booted and before the app is installed.
  */
-export function pinLocale(udid: string, run: SimctlRun): void {
-  const write = (...rest: string[]) => {
-    const args = ["spawn", udid, "defaults", "write", "-globalDomain", ...rest];
-    output(args, run(args, LIMIT_MS));
-  };
-  write("AppleLocale", "-string", PIN.locale);
-  write("AppleLanguages", "-array", PIN.locale.replace("_", "-"));
+export function localeCommands(udid: string): string[][] {
+  return [
+    ["spawn", udid, "defaults", "write", "-globalDomain", "AppleLocale", "-string", PIN.locale],
+    [
+      "spawn",
+      udid,
+      "defaults",
+      "write",
+      "-globalDomain",
+      "AppleLanguages",
+      "-array",
+      PIN.locale.replace("_", "-"),
+    ],
+  ];
 }
 
 /** A side's time zone and locale (BCP 47), each null when it has none. */

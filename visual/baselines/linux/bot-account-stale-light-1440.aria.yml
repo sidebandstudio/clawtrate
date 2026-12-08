@@ -128,16 +128,8 @@
     - definition: Subscription
     - term: State
     - definition: Connected
-    - paragraph: The lock is out of date. Otto runs on OpenAI · Home first, but the gateway's order for Otto still lists only OpenAI · Work, so when OpenAI · Home fails the gateway tries OpenAI · Work.
-    - heading "Lock to OpenAI · Home" [level=4]
-    - paragraph: "Run this on the gateway's machine:"
-    - code: openclaw models auth order set --provider openai --agent otto openai:home
-    - button "Copy lock command"
-    - status
-    - status: Checked with the gateway at 5:40 PM.
-    - button "Check now"
-    - button "Unlock…"
-    - group: What a lock doesn't cover
+    - paragraph: If this account fails, the gateway may use another OpenAI account for that run.
+    - 'button "Only this account: Out of date. Open."': Only this account Out of date
     - button "Change account"
   - status
 - status

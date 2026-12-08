@@ -70,10 +70,9 @@ export function DraftCard({ draft }: { draft: Draft }) {
     <Button
       label={W.bringBack}
       testID="draft-bring-back"
-      variant="quiet"
+      small
       disabled={controls?.busy ?? false}
       onPress={() => change(true)}
-      style={{ minHeight: TOUCH.taskRow, paddingHorizontal: S["space-2"] }}
     />
   );
   const frame: ViewStyle = {

@@ -8,7 +8,7 @@ import { useBotActions } from "../components/BotActions.tsx";
 import { PlusIcon, SearchIcon } from "../components/icons.tsx";
 import { PriorityRow, TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
-import { Button, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
+import { Button, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { homeArrangement } from "../lists.ts";
 import { createConversationRows, type ConversationRow } from "../presentation/conversation-list.ts";
 import { useRuntime } from "../runtime.ts";
@@ -29,9 +29,9 @@ const ConversationCell = memo(function ConversationCell({
   const { redact } = useRuntime();
   const title = redact(item.title);
   const name = (
-    <Txt size={TOUCH.bodyText} weight="strong" numberOfLines={stack ? undefined : 1}>
+    <Name size={TOUCH.bodyText} weight="strong" numberOfLines={stack ? undefined : 1}>
       {title}
-    </Txt>
+    </Name>
   );
   const time = item.time ? (
     <Txt

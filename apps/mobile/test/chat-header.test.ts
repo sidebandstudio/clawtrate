@@ -95,6 +95,14 @@ it("F-646: enabling Reduce Motion stops a reply reaction and does not replay it"
   expect(face().animate).toBe(true);
 });
 
+it("the header tile draws its creature large on the centre line", async () => {
+  await act(async () => {
+    renderer = create(createElement(ChatHeader, props));
+  });
+  const face = renderer!.root.find((node) => String(node.type) === "CreatureAvatar").props;
+  expect(face).toMatchObject({ size: 76, centred: true });
+});
+
 const run = newRun(
   "run-1",
   {
