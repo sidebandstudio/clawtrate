@@ -976,6 +976,7 @@ const connection = object<ConnectionState>()({
   target: NUMBER,
   paired: FLAG,
   engine: FLAG,
+  computer: NAME,
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,
     fileBytes: NUMBER,
@@ -1505,6 +1506,8 @@ const account = object<GatewayAccount>()({
   keptBy: ID,
   keptStatuses: map(MAX_BOTS, MAX_ID_CHARS, ENUM),
   logoutSupported: FLAG,
+  title: NAME,
+  detail: NAME,
 });
 const signInMethod = object<SignInMethod>()({
   id: ID,

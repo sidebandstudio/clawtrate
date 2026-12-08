@@ -41,6 +41,12 @@ export function engineAgents(
   return only === undefined ? "scripted" : { only };
 }
 
+/**
+ * Whether the engine reaches the person's own home folder: imports from it, and installs and signs
+ * in to an agent's program there. Only a person's own launch; `CLAWTRATE_REAL_AGENTS` never does.
+ */
+export const engineReachesHome = (launch: SetupLaunch["kind"]): boolean => launch === "production";
+
 /** The agents `choice` gives: each builder runs only when the choice needs what it makes. */
 export function agentsFor<Adapter>(
   choice: EngineAgents,

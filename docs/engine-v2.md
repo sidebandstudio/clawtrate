@@ -109,6 +109,7 @@ It prints one line once it listens, then stops when its standard input ends:
 - `--home <folder>`: the engine's folder, made when missing. It holds `record.sqlite` and `bots/`. The engine sets the folders to `0700` and the record to `0600`. One engine at a time runs in a home: a second one is refused with `Another engine is running in <home>.`
 - `--secret-fd <n>`: a descriptor the parent passes, usually a pipe, 3 or more (0 to 2 are the engine's own). The engine reads the owner's secret up to its first line break, then closes it. A terminal is refused. The secret is at most 1024 bytes, at least 32 characters, and has at least 16 different characters.
 - It stops when its standard input ends, or on `SIGTERM` or `SIGINT`. It closes every agent session it started. On a bad argument or secret it prints the reason on standard error and exits with 1.
+- While a paired device or a tunnel entry points at it, the engine keeps its port and asks for the same one at its next start. When another program holds that port, it prints one line on standard error and exits with 3 (`PORT_TAKEN_EXIT` in `bin.ts`). It never moves to another port. A program that starts the engine can tell this exit from any other failure. Once no device and no tunnel entry points at it, the engine forgets the port.
 
 The `3< <(…)` form is bash. A parent program passes the pipe as a fourth entry of the child's standard streams instead.
 
@@ -122,6 +123,37 @@ A program that runs the engine in its own process calls `startEngine` (`start.ts
 - Optional: `host` (default `127.0.0.1`), `port` (0, the default, lets the system pick), `allowedHosts`, `allowedOrigins`, `importFrom` (without it, importing is not available), `clock`, and `computer` (what each bot is told of the computer it runs on).
 
 It resolves with `{ port, engineId, close() }` once the socket listens.
+
+### With no app: `serve` and `pair`
+
+On a computer nobody sits at, these commands run the engine and let the first device in. They work on macOS and Linux; on Windows they say they are not available yet.
+
+```sh
+node packages/engine/src/bin.ts serve [--home <folder>] [--port <n>]
+node packages/engine/src/bin.ts pair [--home <folder>] [--host <name[:port]> | --tailscale]
+node packages/engine/src/bin.ts status [--home <folder>]
+node packages/engine/src/bin.ts sharing off [--home <folder>]
+node packages/engine/src/bin.ts tunnel off [--home <folder>]
+```
+
+- `serve` runs the engine in the foreground until `SIGTERM` or `SIGINT`, with the person's real agents and with agent set-up on, so a paired device may install an agent. It prints the home, the port, and that `pair` lets a device in.
+- `serve` also lets the engine use Tailscale on that computer, through its tunnel (`src/tunnel/`, the calls `tunnel.on`, `tunnel.off` and `tunnel.look`). The engine changes what Tailscale serves only when the person asks: `pair --tailscale` adds its entry, and `tunnel off` removes it. `pair` with no address only looks.
+- Nobody holds the owner's secret under `serve`, so no app can start an agent's sign-in there. An agent installed from a paired app is signed in by running its own sign-in command in a terminal on that computer. The agent's entry in the shell shows that command as `signInCommand` (`codex login` or `claude auth login`).
+- Its home is `--home`, else `~/.clawtrate-engine`, apart from the app's own engine. Besides the record and `bots/`, it keeps `serve.json` (`0600`: the host `pair` was last given) and, while it runs, `control.sock`. A `serve.json` that cannot be read or understood fails `serve`, and the file is left as it is.
+- Its port is `--port`, else the last one, else 4790. The engine keeps it in its record whether or not anything points at it, because a person's own tunnel may. A port in use fails the start, and so does one that anything answers on at `127.0.0.1` or `::1`, such as a program listening on every address. Either way `serve` prints the engine's one line and exits with 3. It never moves to another port.
+- No owner's secret is kept or asked for. `serve` makes one at random for the run, in memory only, and nothing uses it.
+- `control.sock` is how `pair` reaches a running engine. The home is `0700` and the socket `0600`, so being able to open it is the proof: the same user on the same computer, with no secret.
+- That proof reaches further than `pair`. A code can be asked for this computer itself (`"host": null`), so any program running as that user, a bot's agent included, can let itself in as a device, with everything a paired device may do, across every bot. A bot whose agent already has the run of the computer gains nothing it did not have. An engine started by the app has no such socket.
+- The socket takes one line of JSON and answers one, then closes. Each request is done as the owner:
+  - `{"request":"code","host":…}` makes a code. With no `host`, the code carries the host the engine's tunnel serves it at; with none, the answer is `no-address` and no code is made.
+  - `{"request":"status"}` answers the port, the engine's id, sharing, and the tunnel as the shell shows it, or `null` for an engine without one.
+  - `{"request":"sharing-off"}` turns every device out.
+  - `{"request":"tunnel-on"}` and `{"request":"tunnel-off"}` answer what `tunnel.on` and `tunnel.off` answer.
+- Anything else is refused. A request is at most 1024 bytes and must come within 5 seconds. A connection keeps its place while its answer is made, and gives it back once the answer is written or the connection closes; one that closes first is written nothing. What it sends after its answer is read and dropped until it closes, for a second at most, so the answer is never lost to a reset. At most 4 connections hold a place at once; one more is answered `busy`. A socket file left by an engine that died is removed once the home's lock is held; a link or a file at that path is refused. An engine started with `--secret-fd` opens no socket.
+- `pair` prints a code, when it expires, the address, and a link a phone opens (`clawtrate://pair?host=<host>&code=<code>`). The address is `--host` (kept for next time), else the kept one, else the host the engine's own look finds serving its port on Tailscale, whether the engine added that entry or a person did by hand. A host is kept as a client sends it: lower case, and without `:443`. With none, no code is made and `pair` says what to pass.
+- `pair --tailscale` turns the engine's entry on first and makes a code that carries its host. When Tailscale can't serve the engine, `pair` names the reason and the command to run by hand, and makes no code.
+- `tunnel off` removes the entry the engine added. It leaves an entry it did not add, and one it added for an earlier port, and prints the command that removes each by hand.
+- `status` prints the port, the engine's id and whether sharing is on; `sharing off` turns every device out.
 
 ## The record
 
@@ -158,7 +190,7 @@ A client opens `ws://127.0.0.1:<port>/ws`. The `Host` header must be a loopback 
 
 ### Devices
 
-- `device.code.create` `{ host? }` (call, `manage`) answers `{ code, expiresAt, host }`: 20 characters of base32, good once for 5 minutes, kept only as a hash in memory, at most 5 alive. Making one turns sharing on. A device's code is for the host its own socket came in by; the owner may name any host or none.
+- `device.code.create` `{ host? }` (call, `manage`) answers `{ code, expiresAt, host }`: 20 characters of base32, good once for 5 minutes, kept only as a hash in memory, at most 5 alive. Making one turns sharing on. A device's code is for the host its own socket came in by; the owner may name any host or none. A host is kept as a client sends it in `Host`: lower case, and without `:443`.
 - A `host` is answered for device sessions only, while a live code or a session holds it. The owner's secret is refused through it. A code that names a host is redeemed only through it, and its session is let in only through it; a code with none, and its session, only through the owner's hosts.
 - `hello` with `pair` exchanges a code for a session; its token is in that `welcome` only, and kept only as a hash. Later hellos say the token as `credential`. A wrong, used or expired code is refused as a wrong credential is.
 - A session no device takes up (by a hello with its token, or any frame on the socket that paired) ends 10 minutes after it was made. A session is refused 30 days after its last use, and ends then even with a socket open. `devices.list` (read, `manage`), `device.rename` and `device.revoke` (calls, `manage`); a revoked session's sockets get `refused` with `revoked` and close.

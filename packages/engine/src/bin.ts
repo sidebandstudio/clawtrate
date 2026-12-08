@@ -2,18 +2,33 @@
 // `clawtrate-engine --home <folder> --secret-fd <n>`: runs the engine for the app that starts it.
 // Standard output carries one line, `{"port":…,"engineId":…}`, once it listens; the engine closes
 // when its standard input ends or it is asked to stop.
+// `clawtrate-engine serve`, `pair`, `status`, `sharing off` and `tunnel off`: the engine with no app
+// (`serve.ts`).
 import { createReadStream } from "node:fs";
+import { homedir } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
+import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
 import { realEngineOptions } from "./real.ts";
+import {
+  personCommandUnavailable,
+  runPair,
+  runServe,
+  runSharingOff,
+  runStatus,
+  runTunnelOff,
+} from "./serve.ts";
 import type { Computer } from "./situation.ts";
-import { startEngine, type Engine } from "./start.ts";
+import { tailscaleStarter } from "./tunnel/tunnel.ts";
+import { PortTakenError, startEngine, type Engine } from "./start.ts";
 
 /** The owner's secret is refused past this many bytes. */
 export const MAX_SECRET_BYTES = 1024;
+/** The exit code when the port the engine kept is held by another program; any other failure exits with 1. */
+export const PORT_TAKEN_EXIT = 3;
 
 export interface EngineArgs {
   home: string;
@@ -121,11 +136,58 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
   return { engine, closed };
 }
 
+/** The exit code for a failure: `PORT_TAKEN_EXIT` for a taken port, 1 for anything else. */
+export const exitCodeOf = (error: unknown): number =>
+  error instanceof PortTakenError ? PORT_TAKEN_EXIT : 1;
+
+const fail = (error: unknown): never => {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(exitCodeOf(error));
+};
+
+/** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
+async function personCommand(command: string, argv: readonly string[]): Promise<void> {
+  const { platform } = process;
+  const unavailable = personCommandUnavailable(command, platform);
+  if (unavailable !== undefined) return fail(new Error(unavailable));
+  const personHome = homedir();
+  const { stdout } = process;
+  if (command === "serve") {
+    const stop = new AbortController();
+    process.once("SIGTERM", () => stop.abort());
+    process.once("SIGINT", () => stop.abort());
+    const real = realEngineOptions(process.env);
+    const { closed } = await runServe({
+      argv,
+      ...real,
+      // The person's own tunnel program, looked at and changed only when they ask.
+      tunnel: tailscaleStarter(real.env),
+      personHome,
+      platform,
+      setUp: { start: spawnSetUpProgram, home: personHome },
+      stdout,
+      stop: stop.signal,
+    }).catch(fail);
+    await closed.catch(fail);
+  } else if (command === "pair") {
+    await runPair({ argv, personHome, platform, stdout }).catch(fail);
+  } else if (command === "status") {
+    await runStatus({ argv, personHome, platform, stdout }).catch(fail);
+  } else if (argv[0] !== "off") {
+    fail(new Error(`Use: clawtrate-engine ${command} off [--home <folder>]`));
+  } else if (command === "tunnel") {
+    await runTunnelOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+  } else {
+    await runSharingOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+  }
+  process.exit(0);
+}
+
+const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel"]);
+
 async function main(): Promise<void> {
-  const fail = (error: unknown): never => {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    process.exit(1);
-  };
+  const [command, ...rest] = process.argv.slice(2);
+  if (command !== undefined && PERSON_COMMANDS.has(command)) return personCommand(command, rest);
   const started: { running?: Promise<RunningEngine> } = {};
   // First, so a stop asked for while the engine starts still closes what it started.
   const stop = (): void =>

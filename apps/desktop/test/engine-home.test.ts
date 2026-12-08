@@ -7,9 +7,14 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { agentsFor, engineAgents, engineHome } from "../src/engine/mode.ts";
-import { startDesktopEngine } from "../src/engine/process.ts";
-import { serveEngine, type EngineStart, type ParentPort } from "../src/engine/utility.ts";
+import { agentsFor, engineAgents, engineHome, engineReachesHome } from "../src/engine/mode.ts";
+import { startDesktopEngine, startEngineProcess } from "../src/engine/process.ts";
+import {
+  fromThisComputer,
+  serveEngine,
+  type EngineStart,
+  type ParentPort,
+} from "../src/engine/utility.ts";
 import { resolveSetupLaunch } from "../src/setup/sandbox.ts";
 import { desktopStartup } from "../src/setup/startup.ts";
 
@@ -195,6 +200,113 @@ describe("the engine's agents", () => {
       await closed;
       expect(real).toHaveBeenCalledTimes(made ? 1 : 0);
       expect(scripted).toHaveBeenCalledTimes(1);
+    }
+  });
+});
+
+describe("what the engine gets of the person's computer", () => {
+  const computer = { host: "a-host", os: "macOS (Darwin 25.0.0)", arch: "arm64" };
+  const fakes = () => ({
+    // Stands in for the part of the real options that names the person's home folder.
+    realEngineOptions: vi.fn(() => ({
+      agents: new Map(),
+      env: {},
+      importFrom: { home: "/the-person", env: {} },
+      computer,
+    })),
+    setUpStarter: vi.fn(() => vi.fn()),
+    thisComputer: vi.fn(() => computer),
+  });
+
+  it("is what the computer is, and nothing of the person's home, for a launch that isn't a person's own", () => {
+    for (const kind of ["refused", "windows", "sandbox"] as const)
+      for (const env of [
+        {},
+        { CLAWTRATE_REAL_AGENTS: "claude" },
+        { CLAWTRATE_REAL_AGENTS: "codex" },
+      ]) {
+        const real = fakes();
+        const given = fromThisComputer(engineReachesHome(kind), env, real);
+        expect(given).toEqual({ computer });
+        expect(given).not.toHaveProperty("importFrom");
+        expect(given).not.toHaveProperty("setUp");
+        expect(real.realEngineOptions).not.toHaveBeenCalled();
+        expect(real.setUpStarter).not.toHaveBeenCalled();
+      }
+  });
+
+  it("is the person's home to import from, and installs and sign-ins there, for a person's own launch", () => {
+    const real = fakes();
+    const env = { HOME: "/the-person" };
+    const given = fromThisComputer(engineReachesHome("production"), env, real);
+    expect(real.realEngineOptions).toHaveBeenCalledWith(env);
+    expect(given).toEqual({
+      computer,
+      importFrom: { home: "/the-person", env: {} },
+      setUp: { home: "/the-person", start: real.setUpStarter.mock.results[0]!.value },
+    });
+  });
+
+  it("reaches the person's home in the engine's process only when the start says so", async () => {
+    for (const [reachesHome, reaches] of [
+      [true, true],
+      [false, false],
+      [undefined, false],
+      ["yes", false],
+    ] as const) {
+      const machine = vi.fn(() => ({ computer }));
+      const parent = new EventEmitter();
+      const main = Object.assign(new EventEmitter(), {
+        postMessage: (ready: unknown) => main.emit("ready", ready),
+        start() {},
+      });
+      const closed = serveEngine(
+        parent as unknown as ParentPort,
+        () => new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+        () => ({}),
+        machine,
+      );
+      const start = {
+        home: join(tempDir("engine-home-"), "home"),
+        secret: "s".repeat(16) + "0123456789abcdefghijklmnop",
+        ...(reachesHome === undefined ? {} : { reachesHome }),
+      };
+      parent.emit("message", { data: start, ports: [main] });
+      await new Promise((resolve) => main.once("ready", resolve));
+      main.emit("close");
+      await closed;
+      expect(machine.mock.calls).toEqual([[reaches]]);
+    }
+  });
+
+  it("is sent from the main process as the launch decided", async () => {
+    for (const reachesHome of [undefined, false, true]) {
+      const sent: EngineStart[] = [];
+      const child = Object.assign(new EventEmitter(), {
+        postMessage: (message: EngineStart) => sent.push(message),
+        kill: () => true,
+      });
+      const engine = startEngineProcess({
+        home: "/data/engine",
+        agents: "scripted",
+        ...(reachesHome === undefined ? {} : { reachesHome }),
+        fork: () => child,
+        channel: () => ({
+          // A stop on it ends the process at once.
+          port1: Object.assign(new EventEmitter(), {
+            postMessage: () => child.emit("exit"),
+            start() {},
+            close() {},
+          }),
+          port2: {},
+        }),
+        listening() {},
+        down() {},
+      });
+      const ready = expect(engine.ready).rejects.toThrow();
+      expect(sent.map((start) => start.reachesHome)).toEqual([reachesHome === true]);
+      await engine.stop();
+      await ready;
     }
   });
 });

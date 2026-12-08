@@ -32,18 +32,22 @@ const TOKEN_BYTES = 32;
 
 const digest = (text: string): Buffer => createHash("sha256").update(text).digest();
 
-/** A name and an optional port the engine may be reached by, lowercase; undefined for anything else. */
+/**
+ * A name and an optional port the engine may be reached by, as a client sends it in `Host`: lower
+ * case, and without `:443`, which a secure socket leaves out. Undefined for anything else.
+ */
 export function hostName(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 300) return undefined;
   const match = /^(\[[^\]]+\]|[^:[\]]+)(?::([1-9]\d{0,4}))?$/.exec(value);
   if (match === null) return undefined;
   const [, name = "", port] = match;
   if (port !== undefined && Number(port) > 65_535) return undefined;
-  if (name.startsWith("[")) return isIP(name.slice(1, -1)) === 6 ? value.toLowerCase() : undefined;
-  if (/^[\d.]+$/.test(name)) return isIP(name) === 4 ? value.toLowerCase() : undefined;
+  const sent = (port === "443" ? name : value).toLowerCase();
+  if (name.startsWith("[")) return isIP(name.slice(1, -1)) === 6 ? sent : undefined;
+  if (/^[\d.]+$/.test(name)) return isIP(name) === 4 ? sent : undefined;
   const label = "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?";
   const named = new RegExp(`^(?=.{1,253}$)${label}(\\.${label})*$`, "i").test(name);
-  return named ? value.toLowerCase() : undefined;
+  return named ? sent : undefined;
 }
 
 interface Code {
@@ -331,14 +335,19 @@ export interface Caller {
 }
 
 type Answered = ReturnType<DirectRequest>;
-export type DeviceCall = (payload: Payload, caller: Caller) => Answered;
+export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promise<Answered>;
 
 const NO_SUCH_DEVICE = "No such device.";
 
-/** The calls on devices. `closeAll` closes every socket of a device, whether or not its session is held. */
+/**
+ * The calls on devices. `closeAll` closes every socket of a device, whether or not its session is
+ * held; `ownHost` is the host a code the owner makes without naming one carries, when there is
+ * one: a `host` of null names none.
+ */
 export function deviceCalls(
   devices: Devices,
   closeAll: () => void,
+  ownHost?: () => Promise<string | undefined>,
 ): Readonly<Record<string, DeviceCall>> {
   const deviceId = (payload: Payload): string | undefined =>
     typeof payload.deviceId === "string" ? payload.deviceId : undefined;
@@ -346,6 +355,11 @@ export function deviceCalls(
     "device.code.create"(payload, caller) {
       const keys = Object.keys(payload);
       if (keys.some((key) => key !== "host")) return { refused: "Only a host may be given." };
+      const make = (host: string | null): Answered => ({
+        value: { ...devices.makeCode(host), host },
+      });
+      // The owner's code for this computer itself.
+      if (payload.host === null && caller.deviceId === undefined) return make(null);
       let host: string | null = null;
       if (payload.host !== undefined) {
         host = hostName(payload.host) ?? null;
@@ -356,9 +370,12 @@ export function deviceCalls(
         if (host !== null && host !== caller.host) {
           return { refused: "A device can only name the host it came in by." };
         }
-        host = caller.host;
+        return make(caller.host);
       }
-      return { value: { ...devices.makeCode(host), host } };
+      if (payload.host === undefined && ownHost !== undefined) {
+        return ownHost().then((own) => make(own ?? null));
+      }
+      return make(host);
     },
     "device.revoke"(payload) {
       const id = deviceId(payload);

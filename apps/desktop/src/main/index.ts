@@ -121,7 +121,7 @@ import {
   type EngineHostRuntime,
   type HostRuntime,
 } from "../host/runtime.ts";
-import { engineAgents, engineHome, ON_ENGINE } from "../engine/mode.ts";
+import { engineAgents, engineHome, engineReachesHome, ON_ENGINE } from "../engine/mode.ts";
 import { startDesktopEngine, type DesktopEngine } from "../engine/process.ts";
 import { computerHost, PILL_FADE, PILL_STOP, PILL_WINDOW } from "./computer.ts";
 import {
@@ -750,6 +750,8 @@ async function startOnEngine(): Promise<boolean> {
       // An automated launch's own data folder, never a person's (`engineHome`).
       home: engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData")),
       agents,
+      // Imports from the person's home and installs and signs in there: a person's own launch alone.
+      reachesHome: engineReachesHome(SETUP.kind),
       // The engine's entry, built beside the app's (electron.vite.config.ts).
       fork: () =>
         utilityProcess.fork(join(import.meta.dirname, "engine.js"), [], {

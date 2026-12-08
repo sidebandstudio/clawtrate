@@ -10,6 +10,7 @@ import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
+import type { Tunnel } from "./tunnel/tunnel.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
 import {
   decodeClientFrame,
@@ -20,6 +21,7 @@ import {
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
+import type { Sharing, ShellTunnel } from "./wire/frames.ts";
 import {
   callScope,
   commandScope,
@@ -76,6 +78,8 @@ export interface EngineServerOptions {
   host?: string;
   /** 0, the default, lets the system pick. */
   port?: number;
+  /** The computer the engine runs on, said in every `welcome`; left out when unknown. */
+  computer?: { host: string; os: string; arch: string };
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
   /**
@@ -99,6 +103,14 @@ export interface EngineServerOptions {
    * when a client follows the shell, which is when they are first looked at.
    */
   programs?: Pick<AgentWork, "list" | "subscribe" | "followed">;
+  /**
+   * Tailscale as last looked at, sent in the shell as `programs` is. While its entry serves the
+   * engine, its host lets in device sessions as a code's host does, and a code the owner makes
+   * without a host carries it.
+   */
+  tunnel?: Pick<Tunnel, "shell" | "subscribe" | "followed" | "host" | "freshHost">;
+  /** A device session has been made or has ended. */
+  sessionsChanged?: () => void;
 }
 
 type Answered = { value: unknown } | { refused: string };
@@ -111,7 +123,22 @@ export interface EngineServer {
   close(): Promise<void>;
   /** The last error a command threw; a client is told only that it failed. */
   readonly lastError: unknown;
+  /** The calls the owner makes on devices and the tunnel, and what the shell says of both. */
+  readonly owner: ServerOwner;
 }
+
+/** What the person at this computer may do without a socket of the server's own. */
+export interface ServerOwner {
+  /** Answered when its work ends; `signal` aborts when whoever asked has gone. */
+  call(kind: OwnerCall, payload: Payload, signal: AbortSignal): Promise<Answered>;
+  sharing(): Sharing;
+  /** The tunnel as last looked at; undefined for an engine without one. */
+  tunnel(): ShellTunnel | undefined;
+  /** The host the tunnel serves the engine at, after a look when the last one is old. */
+  tunnelHost(): Promise<string | undefined>;
+}
+
+export type OwnerCall = "device.code.create" | "sharing.off" | "tunnel.on" | "tunnel.off";
 
 interface Connection {
   socket: WebSocket;
@@ -190,7 +217,7 @@ export function checkOwnerSecret(secret: unknown): void {
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
-  const { tools, programs } = options;
+  const { tools, programs, tunnel, sessionsChanged } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
@@ -206,7 +233,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const devices = createDevices({
     rows: record.deviceRows(),
     clock,
-    ended: (ids) => closeDevices((id) => ids.includes(id)),
+    ended: (ids) => {
+      closeDevices((id) => ids.includes(id));
+      sessionsChanged?.();
+    },
     sharingChanged: () => queueShell(),
   });
   const deviceConnected = (id: string): boolean =>
@@ -218,7 +248,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   const startId = randomUUID();
   const connections = new Set<Connection>();
-  const deviceCallTable = deviceCalls(devices, () => closeDevices(() => true));
+  const deviceCallTable = deviceCalls(
+    devices,
+    () => closeDevices(() => true),
+    tunnel === undefined ? undefined : () => tunnel.freshHost(),
+  );
   let closing: Promise<void> | undefined;
   let lastError: unknown;
 
@@ -244,6 +278,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     ...record.shell(clock.now()),
     ...(programs === undefined ? {} : { agents: programs.list() }),
     sharing: devices.sharing(),
+    ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
   });
 
   // One shell frame after a commit's events, however many there were.
@@ -328,6 +363,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (frame.stream === "shell") {
       connection.shell = true;
       send(connection, shellFrame());
+      tunnel?.followed();
       return programs?.followed();
     }
     const { taskId } = frame;
@@ -371,6 +407,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (code === undefined) return refuse(connection, "credential");
       if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
       const { id, token, scopes } = devices.redeem(code, frame.pair.name);
+      sessionsChanged?.();
       return welcome(connection, scopes, id, { id, token });
     }
     // The owner comes in only by the hosts it was given.
@@ -396,7 +433,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.deviceId = deviceId;
     const { engineId } = record;
     const welcomed = { protocol: ENGINE_PROTOCOL, engineId, startId, version: engine.version };
-    send(connection, { t: "welcome", ...welcomed, scopes: [...scopes], ...(device && { device }) });
+    const { computer } = options;
+    send(connection, {
+      t: "welcome",
+      ...welcomed,
+      scopes: [...scopes],
+      ...(device && { device }),
+      ...(computer && { computer: { host: computer.host, os: computer.os, arch: computer.arch } }),
+    });
   };
 
   const receive = (connection: Connection, data: RawData, isBinary: boolean): void => {
@@ -516,7 +560,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const host = request.headers.host?.toLowerCase() ?? "";
     const ownerHost = hostAllowed(request);
     // A host a code or a session was given for lets in device sessions only.
-    const deviceHost = !ownerHost && named(request, "host") === 1 && devices.hosts().has(host);
+    const deviceHost =
+      !ownerHost &&
+      named(request, "host") === 1 &&
+      (devices.hosts().has(host) || tunnel?.host() === host);
     if (!(ownerHost || deviceHost) || named(request, "origin") > 1) {
       return answerAndClose(socket, 403);
     }
@@ -609,10 +656,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   });
 
   const unsubscribePrograms = programs?.subscribe(queueShell);
+  const unsubscribeTunnel = tunnel?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
     unsubscribePrograms?.();
+    unsubscribeTunnel?.();
     devices.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();
@@ -639,6 +688,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     close: () => (closing ??= shutDown()),
     get lastError() {
       return lastError;
+    },
+    owner: {
+      async call(kind, payload, signal) {
+        if (Object.hasOwn(deviceCallTable, kind)) {
+          return deviceCallTable[kind]!(payload, { deviceId: undefined, host: local });
+        }
+        const caller = Object.hasOwn(callers, kind) ? callers[kind] : undefined;
+        return caller === undefined ? { refused: "unknown call" } : caller(payload, signal);
+      },
+      sharing: () => devices.sharing(),
+      tunnel: () => tunnel?.shell(),
+      tunnelHost: async () => tunnel?.freshHost(),
     },
   };
 }

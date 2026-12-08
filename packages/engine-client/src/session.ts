@@ -11,10 +11,12 @@ import {
   type BridgeSession,
 } from "@clawtrate/core";
 import type { EngineClient } from "./client.ts";
+import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
+import { USAGE_COMMANDS } from "./commands/usage.ts";
 import { NotAvailable } from "./errors.ts";
 
 const BUSY = "Too many requests are waiting; try again when they finish.";
@@ -41,10 +43,12 @@ export type Handlers = {
 
 /** Every command this slice answers. */
 export const ANSWERED: Handlers = {
+  ...USAGE_COMMANDS,
   ...TASK_COMMANDS,
   ...TASK_LIST_COMMANDS,
   ...BOT_COMMANDS,
   ...BOT_ADMIN_COMMANDS,
+  ...ACCOUNT_COMMANDS,
 };
 
 export function createEngineSession(
