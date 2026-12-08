@@ -12,7 +12,14 @@ type Send = <C extends BridgeCommand>(
   command: C,
   current?: () => boolean,
 ) => Promise<BridgeResultFor<C>>;
-type Request = { stamp: GatewayStamp; botId: string | null; period: UsagePeriod; timeZone: string };
+type Request = {
+  stamp: GatewayStamp;
+  botId: string | null;
+  period: UsagePeriod;
+  timeZone: string;
+  /** False on an engine, which keeps no counts: only the limits are read. */
+  counts?: boolean;
+};
 export type UsageResult<T> =
   | { status: "ready"; value: T }
   | { status: "unavailable" }
@@ -71,7 +78,7 @@ export function createUsageReader() {
   let keptLimits: { key: string; result: UsageResult<ProviderLimits> } | undefined;
   return (
     send: Send,
-    { stamp, botId, period, timeZone }: Request,
+    { stamp, botId, period, timeZone, counts = true }: Request,
     current: () => boolean,
     safeError: (error: unknown) => string,
     limitsKey?: string,
@@ -86,6 +93,7 @@ export function createUsageReader() {
           : null;
       if (limits && limitsKey !== undefined) keptLimits = { key: limitsKey, result: limits };
       if (!current()) return null;
+      if (!counts) return { limits, report: { status: "unavailable" } };
       const report = await result(
         () =>
           send(

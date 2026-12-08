@@ -62,6 +62,8 @@ export type Runtime = {
   gateways: Gateways;
   session: BridgeSession;
   devGateway: DevGatewayHint | null;
+  /** The app runs on an engine (`engine.ts`): what only a gateway answers isn't shown. */
+  engine?: true;
   t3Return: () => T3ReturnNavigation | null;
   send: <C extends BridgeCommand>(
     command: C,
@@ -238,6 +240,7 @@ export function startRuntime(): Runtime {
     gateways,
     session,
     devGateway,
+    ...(devEngine && { engine: true as const }),
     t3Return: t3Return.navigation,
     send,
     handOver: holds.handOver,
