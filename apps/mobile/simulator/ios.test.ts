@@ -11105,7 +11105,6 @@ describe("the iOS app", () => {
         for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
           const tag = size === "large" ? "default" : "ax5";
           textSize(size);
-          const link = await engineLink(engine.url, engine.credential);
           // No owner credential and no development gateway: only the code lets it in.
           launch({ fresh: true, engine: "joined" });
           await steps(`engine-join-welcome-${tag}`, [
@@ -11114,6 +11113,8 @@ describe("the iOS app", () => {
             scrollTo({ text: lit(SETUP_CODE_WORDS.hint) }, "DOWN"),
           ]);
           await shoot(`engine-join-welcome-${tag}`, "dark");
+          // Made just before it is pasted: a code lasts five minutes, and a first launch is slow.
+          const link = await engineLink(engine.url, engine.credential);
           await withSetupCode(`engine-join-review-${tag}`, link, () =>
             steps(`engine-join-review-${tag}`, [
               scrollTo({ id: "paste-setup-code" }, "UP"),
