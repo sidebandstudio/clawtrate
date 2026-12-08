@@ -150,9 +150,14 @@ export function botTime(tasks: Task[], summary: BotSummary, now: number): string
   return tasks.some((task) => task.status === "running") ? "now" : rowTime(summary.latestAt, now);
 }
 
-/** A bot's line two: what it waits for, else its latest task's line, else why there is none. */
+/**
+ * A bot's line two: what it waits for, else its latest task's line, else why there is none. The
+ * bot's main conversation is titled with the bot's name, so with nothing said in it yet it gives
+ * no line at all: the row would read its name twice.
+ */
 export function botPreview(tasks: Task[], summary: BotSummary, loading: boolean): string {
   const latest = summary.latest;
+  if (latest?.isMain && latest.preview === null) return waitingWords(tasks) ?? "";
   return (
     waitingWords(tasks) ??
     (latest ? (latest.preview ?? latest.title) : loading ? TASK_WORDS.loading : TASK_WORDS.none)
