@@ -14,42 +14,58 @@ import type { SetupCodeProblem, SetupCodes } from "./setup-code.ts";
 
 /** A code lasts five minutes from when the computer made it: one held longer has surely expired. */
 export const ENGINE_CODE_MS = 5 * 60_000;
-/** How long Forget waits for the engine to take the revoke before it lets go anyway. */
+/** How long a join waits for the hello to go, and then for the engine's welcome. */
+export const JOIN_WAIT_MS = 20_000;
+/** How long Forget waits for the engine, to be let in and to take the revoke, before it lets go. */
 export const REVOKE_WAIT_MS = 5_000;
 
 export type EngineJoin = {
   open: (url: string) => EngineSocket;
-  /** The device's own name, as iOS gives it. */
-  deviceName: () => Promise<string | null>;
+  /** The model's machine identifier, as iOS gives it. */
+  deviceModel: () => string | null;
   /** On a device, loopback is the phone's own: only the Simulator reaches its computer there. */
   loopback: boolean;
-  /** Keeps the session the engine handed over, and moves the app onto it. */
-  joined: (host: string, device: PairedDevice) => Promise<void>;
+  /** Keeps the session the engine handed over, with the name it was given, and moves onto it. */
+  joined: (host: string, device: PairedDevice, name: string) => Promise<void>;
+  /** A code read from a link, to be scrubbed wherever it could show. */
+  learn: (code: string) => void;
   now?: () => number;
+  waitMs?: number;
 };
 
 type Outcome = SetupCodeProblem | "paired" | void;
 
 /**
  * Setup codes that take an engine's link, told apart by its form, and hand anything else to the
- * gateway's own (`gateway`), or refuse it where there is none.
+ * gateway's own (`gateway`), or refuse it where there is none. Cancelling a join whose code went
+ * says so on the page (`true`): the code is used up.
  */
 export function engineCodes(join: EngineJoin, gateway?: SetupCodes): SetupCodes {
   const now = join.now ?? Date.now;
-  let cancel: (() => void) | null = null;
+  const waitMs = join.waitMs ?? JOIN_WAIT_MS;
+  let cancel: (() => boolean) | null = null;
 
   const pair = (url: string, host: string, code: string, name: string) =>
     new Promise<Outcome>((resolve) => {
       let sent = false;
       let paired: PairedDevice | null = null;
       let done = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      // Until the hello goes, then until the welcome comes.
+      const limit = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => end(sent ? "join-dropped" : "unreachable"), waitMs);
+      };
       const client = createEngineClient({
         open: (address) => {
           const socket = join.open(address);
           const send = socket.send.bind(socket);
           // The hello carries the code: once it went, the code may be used up.
           socket.send = (data) => {
-            sent = true;
+            if (!sent) {
+              sent = true;
+              limit();
+            }
             send(data);
           };
           return socket;
@@ -63,18 +79,23 @@ export function engineCodes(join: EngineJoin, gateway?: SetupCodes): SetupCodes 
       const end = (outcome: Outcome | Promise<Outcome>) => {
         if (done) return;
         done = true;
+        clearTimeout(timer);
         stop();
         client.stop();
         cancel = null;
         resolve(outcome);
       };
-      cancel = () => end(undefined);
+      cancel = () => {
+        const went = sent;
+        end(went ? "join-dropped" : undefined);
+        return went;
+      };
       const stop = client.store.subscribe(() => {
         const { status, error } = client.state.connection;
         if (status === "connected" && paired) {
           const device = paired;
           end(
-            join.joined(host, device).then(
+            join.joined(host, device, name).then(
               () => "paired" as const,
               () => "failed" as const,
             ),
@@ -84,6 +105,7 @@ export function engineCodes(join: EngineJoin, gateway?: SetupCodes): SetupCodes 
         // Not dialled again: a code works once, so a lost welcome means a new one.
         else if (status === "reconnecting") end(sent ? "join-dropped" : "unreachable");
       });
+      limit();
       void client.connect({ url }).catch(() => end("failed"));
     });
 
@@ -92,6 +114,7 @@ export function engineCodes(join: EngineJoin, gateway?: SetupCodes): SetupCodes 
       if (!isEngineLink(value)) return gateway ? gateway.inspect(value) : { problem: "invalid" };
       const link = parseEngineLink(value);
       if (!link) return { problem: "invalid" };
+      join.learn(link.code);
       if (link.loopback && !join.loopback) return { problem: "unsafe-address" };
       return {
         review: {
@@ -100,37 +123,56 @@ export function engineCodes(join: EngineJoin, gateway?: SetupCodes): SetupCodes 
           expiresAtMs: now() + ENGINE_CODE_MS,
           redeem: async () => {
             if (cancel) return "code-refused";
-            const name = deviceNameFor(await join.deviceName().catch(() => null));
+            const name = deviceNameFor(join.deviceModel());
             return pair(link.url, link.host, link.code, name);
           },
         },
       };
     },
     async cancel() {
-      cancel?.();
+      const stay = cancel?.() ?? false;
       await gateway?.cancel();
+      return stay;
     },
   };
 }
 
+/** How many more times the engine's client may dial; null for as often as it reconnects. */
+export type DialGate = (dials: number | null) => void;
+
 /**
- * Forget the engine: the session goes from the Keychain whatever else happens (`drop`), then the
- * engine is told to revoke it, when it can be reached, without waiting on its answer to move on.
+ * Let go of a session: what the phone keeps goes first, whatever else happens (`drop`). Then the
+ * engine is told to revoke it, if it can be reached: at once when connected, or once the dial
+ * under way or one more lets it in, within `wait`. Nothing is dialled after that, and the client
+ * stops. Nothing waits on the engine's answer.
  */
 export async function forgetEngine(
-  engine: Pick<EngineClient, "state" | "call" | "stop">,
+  engine: Pick<EngineClient, "state" | "store" | "call" | "retry" | "stop">,
   deviceId: string,
   drop: () => Promise<void>,
+  dials: DialGate,
   wait = REVOKE_WAIT_MS,
 ): Promise<void> {
-  const connected = engine.state.connection.status === "connected";
+  const { status } = engine.state.connection;
+  // No reconnect of the client's own from here: at most the one dial a revoke needs.
+  dials(status === "reconnecting" ? 1 : 0);
   await drop();
-  if (!connected) return engine.stop();
+  if (status !== "connected" && status !== "connecting" && status !== "reconnecting")
+    return engine.stop();
+  if (status === "reconnecting") engine.retry();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  void Promise.race([
-    engine.call("device.revoke", { deviceId }),
-    new Promise<void>((resolve) => (timer = setTimeout(resolve, wait))),
-  ])
+  const gone = new Promise<void>((resolve) => (timer = setTimeout(resolve, wait)));
+  const connected = new Promise<void>((resolve) => {
+    const check = () => {
+      if (engine.state.connection.status !== "connected") return;
+      stop();
+      resolve();
+    };
+    const stop = engine.store.subscribe(check);
+    check();
+    void gone.then(stop);
+  });
+  void Promise.race([connected.then(() => engine.call("device.revoke", { deviceId })), gone])
     .catch(() => {})
     .finally(() => {
       clearTimeout(timer);

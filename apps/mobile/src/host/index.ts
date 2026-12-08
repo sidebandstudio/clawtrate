@@ -59,8 +59,8 @@ export type IosHost = {
   devEngine: DevEngineHint | null;
   /** The engine session this phone joined by a code, in the Keychain. */
   engineSessions: EngineSessions;
-  /** The device's own name, as iOS gives it. */
-  deviceName: () => Promise<string | null>;
+  /** The model's machine identifier, such as "iPhone18,3". */
+  deviceModel: () => string | null;
   /** The app runs in the iOS Simulator, which shares its computer's loopback. */
   simulator: boolean;
   secrets: Secrets;
@@ -137,14 +137,14 @@ export function createIosHost(): IosHost {
   const pickers = createPickers(camera);
   pickers.sweep();
   const fetch = requireNativeModule<
-    NativeFetch & NativeSetupSocket & SimulatorCheck & { deviceName(): Promise<string> }
+    NativeFetch & NativeSetupSocket & SimulatorCheck & { deviceModel(): string }
   >("ClawtrateFetch");
   return {
     createSetupSocket: createSetupSocketFactory(fetch),
     devGateway,
     devEngine: devEngineHint(fetch),
     engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn),
-    deviceName: () => fetch.deviceName(),
+    deviceModel: () => fetch.deviceModel(),
     simulator: fetch.isSimulator(),
     gateways,
     secrets,

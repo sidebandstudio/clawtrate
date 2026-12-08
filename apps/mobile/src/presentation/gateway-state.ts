@@ -74,6 +74,9 @@ export const SETTINGS_WORDS = {
   gateway: "Gateway",
   /** The card's heading on the engine, where the phone is joined to a computer. */
   computer: "Computer",
+  computers: "Computers",
+  version: "Version",
+  access: "Access",
   address: "Address",
   noAddress: "None yet",
   state: "State",
@@ -134,6 +137,18 @@ export function gatewayActions(connection: ConnectionState): {
 export function serverWords(connection: ConnectionState): string | null {
   if (!connection.serverVersion) return null;
   return `OpenClaw ${connection.serverVersion}${connection.protocol !== null ? ` · protocol ${connection.protocol}` : ""}`;
+}
+
+/** The engine's version, as the Computer page says it. */
+export const engineVersionWords = (version: string): string => `Clawtrate ${version}`;
+
+/** What an engine session may do, in plain words, while connected. */
+export function accessWords(connection: ConnectionState): string {
+  if (connection.status !== "connected") return SETTINGS_WORDS.noScopes;
+  const { scopes } = connection;
+  if (scopes.includes("manage")) return "Everything";
+  if (scopes.includes("operate")) return "Read and send";
+  return scopes.includes("read") ? "Read only" : SETTINGS_WORDS.noneGranted;
 }
 
 /** The scopes the gateway granted, while connected. */

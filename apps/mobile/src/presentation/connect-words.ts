@@ -6,7 +6,7 @@ import { GATEWAY_LIMIT } from "../host/gateways.ts";
 import { gatewayLabel, gatewayTitle } from "../../../../packages/ui/src/format.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
-export const SLOGAN = "Your OpenClaw agents, orchestrated.";
+export const SLOGAN = "Your agents, orchestrated.";
 
 export const CONNECT_WORDS = {
   /** The address form's submit, as on the desktop. */
@@ -53,6 +53,9 @@ export const SETUP_CODE_WORDS = {
   scan: "Scan a setup code",
   paste: "Paste a setup code",
   hint: "Make a setup code in Clawtrate on your computer, under Connect a phone.",
+  /** Add a gateway's hint: that screen is the gateway's alone. */
+  gatewayHint: "Get a setup code from the gateway's owner, made on the gateway's computer.",
+  sampleNote: "Made-up bots to look around with. Nothing to connect.",
   advanced: "Advanced",
   field: "Setup code",
   review: "Review code",
@@ -65,6 +68,8 @@ export const SETUP_CODE_WORDS = {
   cameraFailed: "Could not open the camera. Paste a setup code instead.",
   connect: "Connect",
   address: (address: string) => `This code leads to ${address}, over an encrypted connection.`,
+  /** The review's line for an address that is this device's own. */
+  addressHere: (address: string) => `This code leads to ${address}, on this device.`,
   connectTo: (host: string) => `Connect to ${host}?`,
   expires: (time: string) => `Expires at ${time}.`,
   approval: "Ask the gateway's owner to approve this iPhone. Its device code is:",

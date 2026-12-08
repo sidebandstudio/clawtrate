@@ -1,10 +1,17 @@
 // Joining an engine by its link: the real engine in this process, its agent scripted, reached over
-// a socket as the phone reaches it. The code is made by the engine's owner, as the computer's
-// Clawtrate makes it; the phone keeps the session it is handed, starts on it again after a launch,
-// shows the ended session without dialling again, and forgets it even when the revoke can't go.
+// a socket as the phone reaches it. The code is made by the engine's owner and the link written by
+// the engine's own `pairLink`, as the computer's Clawtrate shows it; the phone keeps the session it
+// is handed and starts on it again after a launch, lets go of it once the engine ends it, revokes a
+// session it replaces, and forgets it even when the revoke can't go.
 import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { ClawtrateState, KeyValueStore, WebSocketLike } from "@clawtrate/core";
+import {
+  createStore,
+  initialState,
+  type ClawtrateState,
+  type KeyValueStore,
+  type WebSocketLike,
+} from "@clawtrate/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { ScriptedAgent } from "../../../packages/agents/src/index.ts";
@@ -15,12 +22,13 @@ import {
   type EngineSocket,
 } from "../../../packages/engine-client/src/index.ts";
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
+import { pairLink } from "../../../packages/engine/src/serve.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_CODE_MS, engineCodes, forgetEngine, type EngineJoin } from "../src/engine-join.ts";
 import { deviceNameFor, isEngineLink, parseEngineLink } from "../src/engine-link.ts";
 import { createGatewayStore } from "../src/host/gateways.ts";
 import { createEngineSessions, type EngineSession } from "../src/host/engine-session.ts";
-import { createSecrets } from "../src/host/secrets.ts";
+import { createSecrets, ENGINE_CODE } from "../src/host/secrets.ts";
 import type { IosHost } from "../src/host/index.ts";
 import { codeProblemWords, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import type { Runtime } from "../src/runtime.ts";
@@ -65,9 +73,13 @@ vi.mock("../src/host/index.ts", () => {
         host.session = null;
       },
     },
-    deviceName: async () => "Robin's iPhone",
+    deviceModel: () => "iPhone18,3",
     simulator: true,
-    secrets: { redact: (text) => text, excerpt: (text) => text } as IosHost["secrets"],
+    secrets: {
+      redact: (text) => text,
+      excerpt: (text) => text,
+      learn: () => {},
+    } as unknown as IosHost["secrets"],
     installedBefore: false,
     markInstalled: () => {},
   };
@@ -76,6 +88,8 @@ vi.mock("../src/host/index.ts", () => {
 
 // Forgetting the computer starts the app on a gateway again, as a development build would not.
 (globalThis as { __DEV__?: boolean }).__DEV__ = false;
+
+const CODE = "ABCDEFGHIJKLMNOPQRST";
 
 let engine: Engine;
 let ownerSecret: string;
@@ -99,8 +113,11 @@ async function asOwner<T>(work: (owner: EngineClient) => Promise<T>): Promise<T>
 const newLink = () =>
   asOwner(async (owner) => {
     const { code } = (await owner.call("device.code.create", { host: at })) as { code: string };
-    return `clawtrate://pair?host=${at}#code=${code}`;
+    return pairLink(at, code);
   });
+
+const devices = () =>
+  asOwner((owner) => owner.read("devices.list", {})) as Promise<{ id: string; name: string }[]>;
 
 function whenState<T>(
   store: { get(): ClawtrateState; subscribe(listener: () => void): () => void },
@@ -120,31 +137,38 @@ function whenState<T>(
 
 /** Engine codes whose joins are recorded, not moved onto. */
 function codes(overrides: Partial<EngineJoin> = {}, gateway?: SetupCodes) {
-  const joined: { host: string; id: string; token: string }[] = [];
+  const joined: EngineSession[] = [];
+  const learned: string[] = [];
   const setup = engineCodes(
     {
       open,
-      deviceName: async () => "Robin's iPhone",
+      deviceModel: () => "iPhone18,3",
       loopback: true,
-      joined: async (host, device) => void joined.push({ host, ...device }),
+      joined: async (host, device, name) => void joined.push({ host, ...device, name }),
+      learn: (code) => void learned.push(code),
       ...overrides,
     },
     gateway,
   );
-  return { setup, joined };
+  return { setup, joined, learned };
 }
 
-async function redeem(setup: SetupCodes, link: string) {
+function review(setup: SetupCodes, link: string) {
   const found = setup.inspect(link);
   if (!("review" in found)) throw new Error(`not a review: ${found.problem}`);
-  return found.review.redeem();
+  return found.review;
 }
 
-/** A socket that opens, takes the hello, and drops before any answer. */
-function droppingSocket(opens: boolean): EngineSocket {
+const redeem = (setup: SetupCodes, link: string) => review(setup, link).redeem();
+
+/** A socket that opens or not, and then drops on the hello, or never answers it. */
+function fakeSocket(opens: boolean, then: "drop" | "silent" = "drop"): EngineSocket {
   const socket: EngineSocket = {
     readyState: 0,
-    send: () => void queueMicrotask(() => socket.onclose?.({ code: 1006, reason: "" } as never)),
+    send: () => {
+      if (then === "drop")
+        queueMicrotask(() => socket.onclose?.({ code: 1006, reason: "" } as never));
+    },
     close: () => {},
     onopen: null,
     onmessage: null,
@@ -152,7 +176,10 @@ function droppingSocket(opens: boolean): EngineSocket {
     onerror: null,
   };
   queueMicrotask(() => {
-    if (!opens) return socket.onclose?.({ code: 1006, reason: "" } as never);
+    if (!opens) {
+      if (then === "drop") socket.onclose?.({ code: 1006, reason: "" } as never);
+      return;
+    }
     (socket as { readyState: number }).readyState = 1;
     socket.onopen?.({} as never);
   });
@@ -175,31 +202,34 @@ afterAll(async () => {
 });
 
 describe("an engine's link", () => {
-  it("is told from a gateway's setup code by its form, and read only whole", () => {
-    const code = "ABCDEFGHIJKLMNOPQRST";
-    expect(parseEngineLink(`clawtrate://pair?host=127.0.0.1:4410#code=${code}`)).toEqual({
+  it("is read in the form pairLink writes, and in no other", () => {
+    expect(parseEngineLink(pairLink("127.0.0.1:4410", CODE))).toEqual({
       host: "127.0.0.1:4410",
-      code,
+      code: CODE,
       url: "ws://127.0.0.1:4410/ws",
       loopback: true,
     });
-    expect(
-      parseEngineLink(`clawtrate://pair?host=Studio.example.com:443#code=${code.toLowerCase()}`),
-    ).toEqual({
+    expect(parseEngineLink(pairLink("Studio.example.com:443", CODE.toLowerCase()))).toEqual({
       host: "studio.example.com:443",
-      code,
+      code: CODE,
       url: "wss://studio.example.com:443/ws",
       loopback: false,
     });
+    expect(parseEngineLink(pairLink("[::1]:4410", CODE))?.url).toBe("ws://[::1]:4410/ws");
     for (const bad of [
-      `clawtrate://pair?host=127.0.0.1:4410&code=${code}`, // no hash
-      `clawtrate://pair?host=127.0.0.1:4410#code=`,
-      `clawtrate://pair?host=127.0.0.1:4410#code=ABC`,
-      `clawtrate://pair?host=127.0.0.1#code=${code}`, // no port
-      `clawtrate://pair?host=127.0.0.1:99999#code=${code}`,
-      `clawtrate://pair?host=evil.example/ws?x=:443#code=${code}`,
-      `clawtrate://pair?host=a.example:443&host=b.example:443#code=${code}`,
-      `clawtrate://pair#code=${code}`,
+      "clawtrate://pair?host=127.0.0.1:4410#code=" + CODE, // the code in the hash
+      `${pairLink("127.0.0.1:4410", CODE)}#x`,
+      pairLink("127.0.0.1:4410", ""),
+      pairLink("127.0.0.1:4410", "ABC"),
+      pairLink("127.0.0.1", CODE), // no port
+      pairLink("127.0.0.1:99999", CODE),
+      pairLink("evil.example/ws?x=:443", CODE),
+      pairLink("me@studio.example.com:443", CODE),
+      `${pairLink("a.example.com:443", CODE)}&host=b.example.com%3A443`,
+      `${pairLink("a.example.com:443", CODE)}&code=${CODE}`,
+      `clawtrate://pair?code=${CODE}`,
+      "clawtrate://pair/x?" + pairLink("a.example.com:443", CODE).split("?")[1],
+      "clawtrate://me@pair?" + pairLink("a.example.com:443", CODE).split("?")[1],
     ])
       expect(parseEngineLink(bad), bad).toBeNull();
     expect(isEngineLink("  CLAWTRATE://pair?host=x")).toBe(true);
@@ -214,64 +244,104 @@ describe("an engine's link", () => {
     expect(codes().setup.inspect("eyJ1cmwiOiJ3c3M6Ly9nYXRld2F5In0")).toEqual({
       problem: "invalid",
     });
-    expect(codes().setup.inspect("clawtrate://pair?host=x.example#code=A")).toEqual({
-      problem: "invalid",
-    });
+    expect(codes().setup.inspect(pairLink("x.example.com", CODE))).toEqual({ problem: "invalid" });
     // On a device, loopback is the phone itself.
-    expect(
-      codes({ loopback: false }).setup.inspect(
-        `clawtrate://pair?host=${"127.0.0.1:1"}#code=${"A".repeat(20)}`,
-      ),
-    ).toEqual({ problem: "unsafe-address" });
+    expect(codes({ loopback: false }).setup.inspect(pairLink("127.0.0.1:1", CODE))).toEqual({
+      problem: "unsafe-address",
+    });
   });
 
-  it("gives the engine the device's own name on one line, or iPhone", () => {
-    expect(deviceNameFor("Robin's iPhone")).toBe("Robin's iPhone");
-    expect(deviceNameFor("Robin's\niPhone")).toBe("Robin's iPhone");
-    expect(deviceNameFor("x".repeat(70))).toBe("x".repeat(60));
-    expect(deviceNameFor("")).toBe("iPhone");
-    expect(deviceNameFor(" ​ ")).toBe("iPhone");
+  it("scrubs the code it read wherever it could show", () => {
+    const { setup, learned } = codes();
+    setup.inspect(pairLink("127.0.0.1:4410", CODE));
+    expect(learned).toEqual([CODE]);
+    const secrets = createSecrets();
+    secrets.learn(ENGINE_CODE, CODE);
+    expect(secrets.redact(`refused ${CODE}`)).toBe("refused •••");
+  });
+
+  it("gives the engine its model's name, and iPhone for a model it doesn't know", () => {
+    expect(deviceNameFor("iPhone18,1")).toBe("iPhone 17 Pro");
+    expect(deviceNameFor("iPhone17,3")).toBe("iPhone 16");
+    expect(deviceNameFor("iPhone99,9")).toBe("iPhone");
+    expect(deviceNameFor("x86_64")).toBe("iPhone");
+    expect(deviceNameFor("toString")).toBe("iPhone");
     expect(deviceNameFor(null)).toBe("iPhone");
   });
 });
 
 describe("joining an engine by its link", () => {
-  it("keeps the session it is handed, and after a launch is let in by it at the same host", async () => {
+  it("keeps its session, is let in by it after a launch, and lets go of it once the engine ends it", async () => {
     const link = await newLink();
     const { setup, joined } = codes();
     expect(await redeem(setup, link)).toBe("paired");
-    expect(joined).toEqual([{ host: at, id: expect.any(String), token: expect.any(String) }]);
+    expect(joined).toEqual([
+      { host: at, id: expect.any(String), token: expect.any(String), name: "iPhone 17" },
+    ]);
     host.session = joined[0]!;
 
     const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
     const runtime: Runtime = startRuntime();
     try {
       expect(runtime.engine).toBe(true);
-      expect(runtime.engineSession?.computer).toBe("127.0.0.1");
+      expect(runtime.engineSession).toMatchObject({ computer: "127.0.0.1", host: at });
+      expect(runtime.engineSession?.name).toBe("iPhone 17");
       await whenState(runtime.client.store, (state) => state.connection.status === "connected");
       expect(host.opened).toEqual([`ws://${at}/ws`]);
-      const devices = await asOwner((owner) => owner.read("devices.list", {}));
-      expect(devices).toEqual([
-        expect.objectContaining({ id: joined[0]!.id, name: "Robin's iPhone" }),
+      expect(await devices()).toEqual([
+        expect.objectContaining({ id: joined[0]!.id, name: "iPhone 17" }),
       ]);
 
-      // The owner removes it: the phone says so once and dials no more.
+      // The owner removes it: the phone says so once, dials no more, and keeps nothing of it.
       await asOwner((owner) => owner.call("device.revoke", { deviceId: joined[0]!.id }));
       const ended = await whenState(runtime.client.store, (state) => state.connection.error);
       expect(ended.code).toBe(DEVICE_SESSION_ENDED);
+      await vi.waitFor(() => expect(host.session).toBeNull());
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       expect(host.opened).toHaveLength(1);
       expect(runtime.client.state.connection.status).toBe("error");
 
-      // Forget lets go of it with the engine out of reach.
+      // The next launch starts on a gateway: no hello goes with the old token.
+      vi.resetModules();
+      const relaunched = (await import("../src/runtime.ts")).startRuntime();
+      expect(relaunched.engine).toBeUndefined();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(host.opened).toHaveLength(1);
+      relaunched.client.stop();
+
+      // Forget, with the engine out of reach, leaves the ended screen for a gateway.
       await runtime.engineSession!.forget();
-      expect(host.session).toBeNull();
       const after = shownRuntime.get();
       expect(after).not.toBe(runtime);
       expect(after.engine).toBeUndefined();
       after.client.stop();
     } finally {
       runtime.client.stop();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("revokes the session a second link replaces, and keeps the new one", async () => {
+    const first = codes();
+    expect(await redeem(first.setup, await newLink())).toBe("paired");
+    host.session = first.joined[0]!;
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const runtime = startRuntime();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      expect(await review(runtime.setupCodes!, await newLink()).redeem()).toBe("paired");
+      const next = shownRuntime.get();
+      expect(next).not.toBe(runtime);
+      expect(host.session?.id).not.toBe(first.joined[0]!.id);
+      await vi.waitFor(async () =>
+        expect((await devices()).map((device) => device.id)).toEqual([host.session!.id]),
+      );
+      next.client.stop();
+    } finally {
+      runtime.client.stop();
+      host.opened = [];
+      vi.resetModules();
     }
   });
 
@@ -284,10 +354,8 @@ describe("joining an engine by its link", () => {
       "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
     );
 
-    const found = codes().setup.inspect(await newLink());
-    if (!("review" in found)) throw new Error("not a review");
     const selection = setupCodeSelection();
-    selection.choose(found.review);
+    selection.choose(review(codes().setup, await newLink()));
     expect(selection.take(Date.now() + ENGINE_CODE_MS + 1)).toEqual({ problem: "expired" });
     expect(codeProblemWords("expired", at)).toBe(
       "This code has expired. Make a new one in Clawtrate on your computer.",
@@ -295,14 +363,14 @@ describe("joining an engine by its link", () => {
   });
 
   it("says a code went and the connection dropped, or the engine wasn't reached, without dialling again", async () => {
-    const link = `clawtrate://pair?host=${at}#code=${"A".repeat(20)}`;
+    const link = pairLink(at, CODE);
     let dials = 0;
-    const dropped = codes({ open: () => (dials++, droppingSocket(true)) });
+    const dropped = codes({ open: () => (dials++, fakeSocket(true)) });
     expect(await redeem(dropped.setup, link)).toBe("join-dropped");
     expect(codeProblemWords("join-dropped", at)).toBe(
       "The connection dropped while joining, and a code works only once. Make a new one in Clawtrate on your computer.",
     );
-    const unreached = codes({ open: () => (dials++, droppingSocket(false)) });
+    const unreached = codes({ open: () => (dials++, fakeSocket(false)) });
     expect(await redeem(unreached.setup, link)).toBe("unreachable");
     expect(codeProblemWords("unreachable", at)).toBe(`Could not reach ${at} from your iPhone.`);
     await new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -310,6 +378,29 @@ describe("joining an engine by its link", () => {
     // A gateway's setup code keeps its own words.
     expect(codeProblemWords("unreachable")).toBe(SETUP_CODE_WORDS.problems.unreachable);
     expect(dropped.joined).toEqual([]);
+  });
+
+  it("waits only so long for the hello to go and the welcome to come", async () => {
+    const link = pairLink(at, CODE);
+    const silent = codes({ open: () => fakeSocket(true, "silent"), waitMs: 100 });
+    expect(await redeem(silent.setup, link)).toBe("join-dropped");
+    const hung = codes({ open: () => fakeSocket(false, "silent"), waitMs: 100 });
+    expect(await redeem(hung.setup, link)).toBe("unreachable");
+  });
+
+  it("stays to say the code is used up when Back cuts a join short after the hello", async () => {
+    const link = pairLink(at, CODE);
+    const went = codes({ open: () => fakeSocket(true, "silent") });
+    const joining = redeem(went.setup, link);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await went.setup.cancel()).toBe(true);
+    expect(await joining).toBe("join-dropped");
+
+    const before = codes({ open: () => fakeSocket(false, "silent") });
+    const dialling = redeem(before.setup, link);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await before.setup.cancel()).toBe(false);
+    expect(await dialling).toBeUndefined();
   });
 });
 
@@ -324,7 +415,12 @@ describe("the session in the Keychain", () => {
     const secrets = createSecrets();
     const sessions = createEngineSessions(keychain, 7, secrets.learn);
     expect(sessions.read()).toBeNull();
-    const session = { host: at, id: "device-1", token: randomBytes(32).toString("base64url") };
+    const session = {
+      host: at,
+      id: "device-1",
+      token: randomBytes(32).toString("base64url"),
+      name: "iPhone 17",
+    };
     await sessions.save(session);
     expect([...items.keys()]).toHaveLength(1);
     expect(sessions.read()).toEqual(session);
@@ -336,34 +432,72 @@ describe("the session in the Keychain", () => {
   });
 });
 
-describe("forgetting the computer", () => {
-  it("drops the session even when the revoke fails", async () => {
-    const stopped = vi.fn();
-    let dropped = 0;
-    await forgetEngine(
-      {
-        state: { connection: { status: "connected" } } as ClawtrateState,
-        call: async () => {
-          throw new Error("No such device.");
-        },
-        stop: stopped,
+describe("letting go of a session", () => {
+  /** An engine client as Forget sees it, at `status`. */
+  function client(status: ClawtrateState["connection"]["status"], call = vi.fn(async () => null)) {
+    const store = createStore<ClawtrateState>({
+      ...initialState,
+      connection: { ...initialState.connection, status },
+    });
+    const engine = {
+      store,
+      get state() {
+        return store.get();
       },
-      "device-1",
-      async () => void (dropped += 1),
+      call,
+      retry: vi.fn(),
+      stop: vi.fn(),
+    };
+    const dials = vi.fn();
+    return { engine, dials, call };
+  }
+  const connect = (store: ReturnType<typeof client>["engine"]["store"]) =>
+    store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "connected" },
+    }));
+
+  it("drops what it keeps first, even when the revoke fails, and dials no more", async () => {
+    const { engine, dials } = client(
+      "connected",
+      vi.fn(async () => {
+        throw new Error("No such device.");
+      }),
     );
-    expect(dropped).toBe(1);
-    await vi.waitFor(() => expect(stopped).toHaveBeenCalledTimes(1));
+    const order: string[] = [];
+    dials.mockImplementation((left) => order.push(`dials ${left}`));
+    await forgetEngine(engine, "device-1", async () => void order.push("drop"), dials);
+    expect(order).toEqual(["dials 0", "drop"]);
+    await vi.waitFor(() => expect(engine.stop).toHaveBeenCalledTimes(1));
   });
 
-  it("asks the engine to revoke its own id when it can reach it", async () => {
-    const call = vi.fn(async () => null);
-    const stopped = vi.fn();
-    await forgetEngine(
-      { state: { connection: { status: "connected" } } as ClawtrateState, call, stop: stopped },
-      "device-1",
-      async () => {},
-    );
+  it("asks the engine to revoke its own id when it is connected", async () => {
+    const { engine, dials, call } = client("connected");
+    await forgetEngine(engine, "device-1", async () => {}, dials);
+    await vi.waitFor(() => expect(engine.stop).toHaveBeenCalledTimes(1));
     expect(call).toHaveBeenCalledWith("device.revoke", { deviceId: "device-1" });
-    await vi.waitFor(() => expect(stopped).toHaveBeenCalledTimes(1));
+  });
+
+  it("dials once more to revoke while reconnecting, and gives up after its wait", async () => {
+    const reached = client("reconnecting");
+    await forgetEngine(reached.engine, "device-1", async () => {}, reached.dials, 1_000);
+    expect(reached.dials).toHaveBeenCalledWith(1);
+    expect(reached.engine.retry).toHaveBeenCalledTimes(1);
+    connect(reached.engine.store);
+    await vi.waitFor(() => expect(reached.engine.stop).toHaveBeenCalledTimes(1));
+    expect(reached.call).toHaveBeenCalledWith("device.revoke", { deviceId: "device-1" });
+
+    const lost = client("connecting");
+    await forgetEngine(lost.engine, "device-1", async () => {}, lost.dials, 50);
+    expect(lost.dials).toHaveBeenCalledWith(0);
+    await vi.waitFor(() => expect(lost.engine.stop).toHaveBeenCalledTimes(1));
+    expect(lost.call).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing for a session that already ended", async () => {
+    const { engine, dials, call } = client("error");
+    await forgetEngine(engine, "device-1", async () => {}, dials);
+    expect(engine.stop).toHaveBeenCalledTimes(1);
+    expect(call).not.toHaveBeenCalled();
   });
 });

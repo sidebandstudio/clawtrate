@@ -28,6 +28,8 @@ import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
 import { engineClient, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin } from "./engine-join.ts";
+import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
+import { ENGINE_CODE } from "./host/secrets.ts";
 import { computerOf, engineUrl } from "./engine-link.ts";
 import type { EngineSession } from "./host/engine-session.ts";
 import { manageGateways, type Gateways } from "./gateways.ts";
@@ -73,7 +75,7 @@ export type Runtime = {
    * The session this phone joined the engine by, with a code (`engine-join.ts`), and what the
    * computer is called until the engine says its name: its host.
    */
-  engineSession?: { computer: string; forget(): Promise<void> };
+  engineSession?: { computer: string; host: string; name: string; forget(): Promise<void> };
   t3Return: () => T3ReturnNavigation | null;
   send: <C extends BridgeCommand>(
     command: C,
@@ -200,22 +202,48 @@ function createRuntime(
         catchT3Return: t3Return.catchReturn,
         readQuietTail: (gatewayId, key) => hasRead(READS_STORE, gatewayId, key),
       });
-  const { client, session, engine } = gateway
-    ? { client: gateway, session: createBridgeSession(gateway, { attachments }), engine: null }
+  const { client, session, engine, dials } = gateway
+    ? {
+        client: gateway,
+        session: createBridgeSession(gateway, { attachments }),
+        engine: null,
+        dials: null,
+      }
     : engineClient(
         host.createWebSocket,
         engineAt!,
-        devEngine ? { credential: devEngine.credential } : { device: joined! },
+        devEngine
+          ? { credential: devEngine.credential }
+          : { device: { id: joined!.id, token: joined!.token } },
       );
+  // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
+  let ended = false;
+  /** This runtime's client goes, after `drop`; a session it joined is revoked where it can be. */
+  const letGo = async (drop: () => Promise<void>) => {
+    ended = true;
+    if (engine && dials && joined) return forgetEngine(engine, joined.id, drop, dials);
+    await drop();
+    client.stop();
+  };
+  // A session the engine ended goes from the Keychain at once: no launch dials with it again.
+  if (engine && dials && joined)
+    client.store.subscribe(() => {
+      if (ended || client.state.connection.error?.code !== DEVICE_SESSION_ENDED) return;
+      ended = true;
+      dials(0);
+      void ios.engineSessions.forget().catch(() => {});
+    });
   // A code read on either moves the app onto the engine session it is redeemed for.
   const join: EngineJoin = {
     open: host.createWebSocket,
-    deviceName: ios.deviceName,
+    deviceModel: ios.deviceModel,
     loopback: ios.simulator,
-    joined: async (at, device) => {
-      await ios.engineSessions.save({ host: at, ...device });
-      client.stop();
-      show(createRuntime(ios, { joined: { host: at, ...device } }));
+    learn: (code) => secrets.learn(ENGINE_CODE, code),
+    joined: async (at, device, name) => {
+      const next = { host: at, ...device, name };
+      // The session this one replaces is revoked as Forget revokes it; the new one is kept.
+      await letGo(() => ios.engineSessions.save(next));
+      show(createRuntime(ios, { joined: next }));
     },
   };
   // On an engine, nothing is kept in the Keychain or marks the install.
@@ -301,8 +329,10 @@ function createRuntime(
       joined && {
         engineSession: {
           computer: computerOf(joined.host),
+          host: joined.host,
+          name: joined.name,
           forget: () =>
-            forgetEngine(engine, joined.id, async () => {
+            letGo(async () => {
               await ios.engineSessions.forget();
               show(createRuntime(ios, null));
             }),

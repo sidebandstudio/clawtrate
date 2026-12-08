@@ -9,6 +9,7 @@ import { initialState } from "@clawtrate/core";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { SessionEnded, SetupCodeEntry, Welcome } from "../src/screens/Connect.tsx";
 import { ENGINE_CODE_WORDS, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
+import { accessWords, engineVersionWords } from "../src/presentation/gateway-state.ts";
 import type { SetupCodeProblem, SetupCodes } from "../src/setup-code.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
@@ -67,7 +68,8 @@ vi.mock("../src/host/index.ts", () => ({
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const HOST = "127.0.0.1:4410";
-const LINK = `clawtrate://pair?host=${HOST}#code=ABCDEFGHIJKLMNOPQRST`;
+// As the engine's `pairLink` writes it (packages/engine/src/serve.ts).
+const LINK = `clawtrate://pair?${new URLSearchParams({ host: HOST, code: "ABCDEFGHIJKLMNOPQRST" })}`;
 const drawn: ReactTestRenderer[] = [];
 
 afterEach(() => {
@@ -103,22 +105,25 @@ const press = (renderer: ReactTestRenderer, id: string) =>
       .props.onPress({ nativeEvent: {} }),
   );
 
-/** Engine codes whose one review redeems to `outcome`. */
-function engineCodes(outcome: SetupCodeProblem | "paired"): SetupCodes {
+/** Engine codes whose one review, leading to `url`, redeems to `outcome`. */
+function engineCodes(outcome: SetupCodeProblem | "paired", url = `ws://${HOST}/ws`): SetupCodes {
   return {
     inspect: () => ({
-      review: {
-        url: `ws://${HOST}/ws`,
-        engine: true,
-        expiresAtMs: Date.now() + 60_000,
-        redeem: async () => outcome,
-      },
+      review: { url, engine: true, expiresAtMs: Date.now() + 60_000, redeem: async () => outcome },
     }),
     cancel: async () => {},
   };
 }
 
-async function pasteAndConnect(outcome: SetupCodeProblem | "paired", onConnect = vi.fn()) {
+/** The paste page, on an engine or on a gateway, with the link pasted and reviewed. */
+async function pasteAndReview(
+  outcome: SetupCodeProblem | "paired",
+  {
+    engine = true,
+    url,
+    onConnect = vi.fn(),
+  }: { engine?: boolean; url?: string; onConnect?: () => void } = {},
+) {
   const renderer = await draw(
     createElement(SetupCodeEntry, {
       source: "paste",
@@ -127,69 +132,111 @@ async function pasteAndConnect(outcome: SetupCodeProblem | "paired", onConnect =
       onConnect,
       onFailure: () => {},
     }),
-    { setupCodes: engineCodes(outcome), engine: true },
+    { setupCodes: engineCodes(outcome, url), ...(engine && { engine: true as const }) },
   );
+  const ids = buttons(renderer).map((button) => button.props.testID);
   const field = renderer.root.find(
     (node) => (node.type as unknown) === "TextInput" && node.props.testID === "setup-code-field",
   );
   await act(async () => field.props.onChangeText(LINK));
   await press(renderer, "review-setup-code");
-  return renderer;
+  return { renderer, pasteButtons: ids };
 }
 
+const ids = (renderer: ReactTestRenderer) => buttons(renderer).map((button) => button.props.testID);
+
 describe("joining an engine, on screen", () => {
-  it("asks to connect to your computer, on both paths", async () => {
-    const renderer = await draw(
+  it("asks to connect to your computer on the first screen, and Add a gateway keeps its own hint", async () => {
+    const first = await draw(
       createElement(Welcome, {
         connection: initialState.connection,
         onCode: () => {},
         onConnect: () => {},
+        onSample: () => {},
       }),
       {},
     );
-    expect(texts(renderer)).toEqual(
+    expect(texts(first)).toEqual(
       expect.arrayContaining([
+        "Your agents, orchestrated.",
         "Connect to your computer",
         "Make a setup code in Clawtrate on your computer, under Connect a phone.",
+        "Made-up bots to look around with. Nothing to connect.",
       ]),
     );
+    const adding = await draw(
+      createElement(Welcome, {
+        connection: initialState.connection,
+        onCode: () => {},
+        onConnect: () => {},
+        onBack: () => {},
+      }),
+      {},
+    );
+    expect(texts(adding)).toEqual(
+      expect.arrayContaining([
+        "Add a gateway",
+        "Get a setup code from the gateway's owner, made on the gateway's computer.",
+      ]),
+    );
+    expect(texts(adding)).not.toContain("Connect to your computer");
   });
 
-  it("reviews an engine's code with no time, connects with no approval, and keeps Advanced away", async () => {
+  it("offers Advanced on the paste page on a gateway only", async () => {
+    expect((await pasteAndReview("paired", { engine: false })).pasteButtons).toContain(
+      "setup-code-advanced",
+    );
+    expect((await pasteAndReview("paired")).pasteButtons).not.toContain("setup-code-advanced");
+  });
+
+  it("reviews an engine's code with no time and a true line, and connects with no approval", async () => {
     const onConnect = vi.fn();
-    const renderer = await pasteAndConnect("paired", onConnect);
+    const { renderer } = await pasteAndReview("paired", { onConnect });
     expect(texts(renderer)).toEqual(
       expect.arrayContaining([
         `Connect to ${HOST}?`,
-        `This code leads to ${HOST}, over an encrypted connection.`,
+        `This code leads to ${HOST}, on this device.`,
       ]),
     );
+    expect(texts(renderer).some((text) => text.includes("encrypted"))).toBe(false);
     expect(texts(renderer).some((text) => text.startsWith("Expires at"))).toBe(false);
-    expect(buttons(renderer).map((button) => button.props.testID)).toEqual([
-      "setup-code-back",
-      "connect-setup-code",
-      "cancel-setup-code",
-    ]);
+    expect(ids(renderer)).toEqual(["setup-code-back", "connect-setup-code", "cancel-setup-code"]);
     await press(renderer, "connect-setup-code");
     // No gateway setup is followed: the app moves onto the engine's session.
     expect(onConnect).not.toHaveBeenCalled();
+
+    const away = await pasteAndReview("paired", { url: "wss://studio.example.com:443/ws" });
+    expect(texts(away.renderer)).toContain(
+      "This code leads to studio.example.com, over an encrypted connection.",
+    );
   });
 
   it.each([
     ["code-refused", ENGINE_CODE_WORDS["code-refused"]],
     ["join-dropped", SETUP_CODE_WORDS.problems["join-dropped"]],
     ["unreachable", `Could not reach ${HOST} from your iPhone.`],
-  ] as const)("says %s in the engine's words", async (problem, words) => {
-    const renderer = await pasteAndConnect(problem);
+  ] as const)("says %s in the engine's words, with no Advanced", async (problem, words) => {
+    const { renderer } = await pasteAndReview(problem);
     await press(renderer, "connect-setup-code");
     expect(
       renderer.root.find(
         (node) => (node.type as unknown) === "Text" && node.props.testID === "setup-code-problem",
       ).children,
     ).toEqual([words]);
-    expect(buttons(renderer).map((button) => button.props.testID)).not.toContain(
-      "connect-a-gateway",
-    );
+    expect(ids(renderer)).toContain("review-setup-code");
+    expect(ids(renderer)).not.toContain("setup-code-advanced");
+  });
+
+  it("says what an engine session may do in plain words, and its version", () => {
+    const at = (scopes: string[]) => ({
+      ...initialState.connection,
+      status: "connected" as const,
+      scopes,
+    });
+    expect(accessWords(at(["read", "operate", "manage"]))).toBe("Everything");
+    expect(accessWords(at(["read", "operate"]))).toBe("Read and send");
+    expect(accessWords(at(["read"]))).toBe("Read only");
+    expect(engineVersionWords("0.4.0")).toBe("Clawtrate 0.4.0");
   });
 
   it("shows an ended session with Scan and Forget, and forgets after one confirm", async () => {
@@ -197,7 +244,12 @@ describe("joining an engine, on screen", () => {
     const onScan = vi.fn();
     const renderer = await draw(createElement(SessionEnded, { computer: "Garden Mac", onScan }), {
       engine: true,
-      engineSession: { computer: "Garden Mac", forget },
+      engineSession: {
+        computer: "Garden Mac",
+        host: "garden.example.com:443",
+        name: "iPhone 17",
+        forget,
+      },
     });
     expect(texts(renderer)).toEqual(
       expect.arrayContaining([

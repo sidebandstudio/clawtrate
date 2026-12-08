@@ -39,16 +39,44 @@ const refuse = (): never => {
 };
 const refuseRead = async (): Promise<never> => refuse();
 
+/** A socket that never reaches the network: it closes as soon as it is made. */
+function closedSocket(): EngineSocket {
+  const socket: EngineSocket = {
+    readyState: 3,
+    send: () => {},
+    close: () => {},
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+  };
+  setTimeout(() => socket.onclose?.({ code: 1006, reason: "" } as never), 0);
+  return socket;
+}
+
 /**
  * The engine at `url` alone hears the credential, the owner's or a device session's: a connect to
- * any other address, typed or saved, is refused before the engine's client sees it.
+ * any other address, typed or saved, is refused before the engine's client sees it. `dials` limits
+ * how many more times the client may dial, from when a session is let go (`forgetEngine`).
  */
 export function engineClient(
   open: (url: string) => EngineSocket,
   url: string,
   as: { credential: string } | { device: PairedDevice },
-): { client: PhoneClient; session: BridgeSession; engine: EngineClient } {
-  const engine = createEngineClient({ open, ...as });
+): {
+  client: PhoneClient;
+  session: BridgeSession;
+  engine: EngineClient;
+  dials: (left: number | null) => void;
+} {
+  let left: number | null = null;
+  const gated = (address: string) => {
+    if (left === null) return open(address);
+    if (left <= 0) return closedSocket();
+    left -= 1;
+    return open(address);
+  };
+  const engine = createEngineClient({ open: gated, ...as });
   const engineSession = createEngineSession(engine);
   const elsewhere = (command: BridgeCommand) => command.type === "connect" && command.url !== url;
   const session: BridgeSession = {
@@ -94,5 +122,12 @@ export function engineClient(
     peekTakeBack: refuse,
     requireNoPendingGatewayMessages: refuse,
   };
-  return { client, session, engine };
+  return {
+    client,
+    session,
+    engine,
+    dials: (dials) => {
+      left = dials;
+    },
+  };
 }

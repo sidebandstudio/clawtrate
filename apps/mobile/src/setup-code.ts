@@ -33,8 +33,11 @@ export type SetupCodeReview = {
 type Inspection = { review: SetupCodeReview } | { problem: SetupCodeProblem };
 export type SetupCodes = {
   inspect(value: string): Inspection;
-  /** End only the temporary setup connection. Keep previously saved gateways and drafts. */
-  cancel(): Promise<void>;
+  /**
+   * End only the temporary setup connection. Keep previously saved gateways and drafts. True when
+   * the code page stays to say why: an engine's code went before the join was cut short.
+   */
+  cancel(): Promise<boolean | void>;
 };
 
 /** Keep parser failures independent of the input. */

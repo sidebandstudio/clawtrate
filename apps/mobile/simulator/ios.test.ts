@@ -9989,7 +9989,7 @@ describe("the iOS app", () => {
 
   it("F-675: try sample bots, send one message offline and return to the welcome screen", async () => {
     const entry = { id: "try-sample-bots", text: "Try sample bots" };
-    const hint = lit("Made-up bots to look around with. No gateway needed.");
+    const hint = lit(SETUP_CODE_WORDS.sampleNote);
     const sent = "Could you check the fan?";
     const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
     const pictures = await shoot();

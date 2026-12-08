@@ -226,7 +226,10 @@ function Screens({
     [state, keptBot, client, selectTask, split, route],
   );
   const endCode = useCallback(() => {
-    void setupCodes?.cancel().then(leaveCode, () => {});
+    void setupCodes?.cancel().then(
+      (stay) => stay || leaveCode(),
+      () => {},
+    );
   }, [setupCodes, leaveCode]);
   useEffect(() => {
     if (!codeSource) return;

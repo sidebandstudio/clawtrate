@@ -70,6 +70,7 @@ import {
 } from "../setup-code.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { useRuntime } from "../runtime.ts";
+import { isLoopback } from "../engine-link.ts";
 import {
   ClockRow,
   ScreenContent,
@@ -400,10 +401,13 @@ function errorFor(error: ConnectionError, url: string | null, redact: (text: str
 export function ForgetComputer({
   computer,
   pill = false,
+  row = false,
   disabled = false,
 }: {
   computer: string;
   pill?: boolean;
+  /** As the red row at the foot of the Computer page. */
+  row?: boolean;
   disabled?: boolean;
 }) {
   const { engineSession } = useRuntime();
@@ -424,32 +428,36 @@ export function ForgetComputer({
       setForgetting(false);
     }
   };
+  const confirm = () =>
+    showSheet(
+      sheet.current,
+      {
+        title: E.forgetTitle(computer),
+        message: E.forgetMessage,
+        options: [E.forgetChoice, "Cancel"],
+        destructiveButtonIndex: 0,
+        cancelButtonIndex: 1,
+        userInterfaceStyle: scheme,
+      },
+      (choice) => {
+        if (choice === 0) void forget();
+      },
+    );
+  const action = {
+    label: forgetting ? E.forgetting : E.forget,
+    busy: forgetting,
+    disabled: disabled || forgetting,
+    testID: "forget-computer",
+    onPress: confirm,
+  };
+  if (row) return <SettingsRow {...action} tone="danger" />;
   return (
     <Button
-      label={forgetting ? E.forgetting : E.forget}
-      busy={forgetting}
-      disabled={disabled || forgetting}
+      {...action}
       variant={pill ? "default" : "quiet"}
       large={!pill}
       small={pill}
       style={pill && { flex: 1, alignSelf: "stretch" }}
-      testID="forget-computer"
-      onPress={() =>
-        showSheet(
-          sheet.current,
-          {
-            title: E.forgetTitle(computer),
-            message: E.forgetMessage,
-            options: [E.forgetChoice, "Cancel"],
-            destructiveButtonIndex: 0,
-            cancelButtonIndex: 1,
-            userInterfaceStyle: scheme,
-          },
-          (choice) => {
-            if (choice === 0) void forget();
-          },
-        )
-      }
     />
   );
 }
@@ -523,7 +531,7 @@ export function Welcome({
       />
       <Button label={C.paste} large onPress={() => onCode("paste")} testID="paste-setup-code" />
       <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
-        {C.hint}
+        {onBack ? C.gatewayHint : C.hint}
       </Txt>
       {onBack && !engine && advanced}
       {saved && (
@@ -542,7 +550,7 @@ export function Welcome({
         <View style={{ gap: S["space-1"] }}>
           <Button label="Try sample bots" large onPress={onSample} testID="try-sample-bots" />
           <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
-            Made-up bots to look around with. No gateway needed.
+            {C.sampleNote}
           </Txt>
         </View>
       )}
@@ -619,8 +627,8 @@ function EndCodeAttempt({
     ending.current = true;
     setStatus("ending");
     try {
-      await setupCodes.cancel();
-      onEnded();
+      // A join whose code went stays, to say the code is used up (`engine-join.ts`).
+      if (!(await setupCodes.cancel())) onEnded();
     } catch {
       setStatus("failed");
     } finally {
@@ -904,13 +912,21 @@ export function SetupCodeEntry({
             <Button label={W.tryAgain} large onPress={restart} />
           )}
           {!engine && (
-            <Button label={C.advanced} variant="quiet" large onPress={() => leave(onAdvanced)} />
+            <Button
+              label={C.advanced}
+              variant="quiet"
+              large
+              onPress={() => leave(onAdvanced)}
+              testID="setup-code-advanced"
+            />
           )}
         </>
       )}
       {page.name === "review" && address && (
         <>
-          <Txt testID="setup-code-address">{C.address(address)}</Txt>
+          <Txt testID="setup-code-address">
+            {isLoopback(address) ? C.addressHere(address) : C.address(address)}
+          </Txt>
           {/* An engine's link says only where it leads: when its code was made, the phone can't tell. */}
           {!page.engine && (
             <Txt testID="setup-code-expiry" color="text-muted">

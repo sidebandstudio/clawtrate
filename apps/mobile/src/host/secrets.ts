@@ -29,7 +29,11 @@ export type Secrets = {
   excerpt(text: string): string;
 };
 
+/** The key a one-time code from an engine's link is learned under: the value is the code. */
+export const ENGINE_CODE = "engine-code";
+
 function tokensIn(key: string, value: string): string[] {
+  if (key === ENGINE_CODE) return [value];
   let parsed: unknown;
   try {
     parsed = JSON.parse(value);
