@@ -459,6 +459,15 @@ it("F-017: the bot name leads its preview and time on Home", async () => {
   expect(row.props.accessibilityLabel).toContain(words);
 });
 
+it("Home draws its main bot's creature on the centre line, and a row's as cropped", async () => {
+  const { client } = await phone({ extras: ["clawtrate-main-bot"] });
+  const drawn = await draw(client);
+  const face = (id: string) =>
+    one(drawn, id).find((node) => (node.type as unknown) === "Avatar").props;
+  expect(face("main-bot-face")).toMatchObject({ size: 84, centred: true });
+  expect(face("bot-otto").centred).toBeFalsy();
+});
+
 describe("copying a main task from Home", () => {
   it("F-670: Home copies the bot's listed main task on read access and leaves out unused conversations", async () => {
     const made = await phone({ main: true, read: true, prefs: { pins: [] } });

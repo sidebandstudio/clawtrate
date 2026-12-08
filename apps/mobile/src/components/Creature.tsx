@@ -132,6 +132,7 @@ export function Creature({
   state = "idle",
   animate = true,
   native = false,
+  centred = false,
   svgRef,
 }: {
   choice: AvatarChoice;
@@ -140,14 +141,16 @@ export function Creature({
   state?: string;
   animate?: boolean;
   native?: boolean;
+  /** Drawn large with no round crop: the body on the centre line (`AvatarSceneOptions`). */
+  centred?: boolean;
   svgRef?: Ref<Svg>;
 }) {
   const clipId = `av${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const front = useInFront(animate);
   const reduce = useReduceMotion(front);
   const scene = useMemo(
-    () => avatarScene(choice, avatarPose(state), variation),
-    [choice, state, variation],
+    () => avatarScene(choice, avatarPose(state), variation, { centred }),
+    [choice, state, variation, centred],
   );
   const moving = front && !reduce && !native;
   const options = useMemo(
@@ -155,8 +158,17 @@ export function Creature({
     [size, clipId, scene.muted, moving],
   );
 
+  const unit = size / 40;
+  // A centred creature's drawing is wider by its overhang on both sides; its box and centre stay.
+  const over = scene.overhang ?? 0;
   const svg = (id: string, closedEyes = false) => (
-    <Svg ref={closedEyes ? undefined : svgRef} width={size} height={size} viewBox="0 0 40 40">
+    <Svg
+      ref={closedEyes ? undefined : svgRef}
+      width={size + 2 * over * unit}
+      height={size}
+      viewBox={`${-over} 0 ${40 + 2 * over} 40`}
+      {...(over > 0 && { style: { marginHorizontal: -over * unit } })}
+    >
       <Defs>
         {Object.entries(AVATAR_EYE_CLIP).map(([name, r]) => (
           <ClipPath key={name} id={`${id}-${name}`}>
@@ -192,7 +204,6 @@ export function Creature({
       picture
     );
   if (!body) return layered;
-  const unit = size / 40;
   const [x, y] = scene.root.origin ?? [20, 20];
   const origin: [number, number, number] = [
     (20 + (x - 20) * scene.fit + scene.shift[0]) * unit,

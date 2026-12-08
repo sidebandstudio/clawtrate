@@ -136,6 +136,7 @@ async function profile(avatarUrl: string | null = null, throughScreen = false) {
     press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
     type: (value: string) => act(async () => host("profile-name-field").props.onChangeText(value)),
     text: () => JSON.stringify(view.toJSON()),
+    avatars: () => view.root.findAll((n) => (n.type as unknown) === "Avatar").map((n) => n.props),
     change: (patch: Partial<ClawtrateState>) => {
       state = { ...state, ...patch };
     },
@@ -255,6 +256,8 @@ it.each([
 
 it("F-038: Edit, Name, Done validates the name and carries only the seen name and its gateway; a refused rename keeps the draft", async () => {
   const ui = await profile("https://example.org/picture.png");
+  // The bot's page draws its creature large on the centre line.
+  expect(ui.avatars()).toEqual([expect.objectContaining({ size: 64, centred: true })]);
   await ui.press("profile-edit");
   expect(ui.host("profile-name-field").props.value).toBe("Meadow");
   await ui.type(" ");

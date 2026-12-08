@@ -977,6 +977,12 @@ export type AvatarScene = {
   fit: number;
   /** Then moved by this much, in grid units, so the creature sits in the circle's middle. */
   shift: [number, number];
+  /**
+   * Only on a `centred` scene: the sideways shift it no longer takes, in grid
+   * units. A part can reach this far past either side of the 40-unit square,
+   * so the renderer widens the drawing by it on both sides, about the same centre.
+   */
+  overhang?: number;
   /** Where this pose wears its accessories; the scene already draws what the choice wears there. */
   sockets: AvatarSockets;
 };
@@ -2871,10 +2877,18 @@ function fitOf(choice: AvatarChoice): { fit: number; shift: [number, number] } {
   return { fit, shift: [dx, dy] };
 }
 
+/**
+ * `centred`: for a creature drawn large with no round crop. Its body sits on
+ * the centre line: the scene keeps its fit and its up-and-down shift, drops
+ * the sideways one and says how far a part can then overhang the square.
+ */
+export type AvatarSceneOptions = { centred?: boolean };
+
 export function avatarScene(
   choice: AvatarChoice,
   state: AvatarState,
   variation: AvatarVariation,
+  { centred = false }: AvatarSceneOptions = {},
 ): AvatarScene {
   const built =
     choice.family === "clawling"
@@ -2893,7 +2907,9 @@ export function avatarScene(
     fit = round2(fit * EDGE_FIT);
     shift = [round2(shift[0] * EDGE_FIT), round2(shift[1] * EDGE_FIT)];
   }
-  return { choice, state, muted: state === "blocked", root, fit, shift, sockets };
+  const muted = state === "blocked";
+  const scene: AvatarScene = { choice, state, muted, root, fit, shift, sockets };
+  return centred ? { ...scene, shift: [0, shift[1]], overhang: Math.abs(shift[0]) } : scene;
 }
 
 /** How much wider than the shape it follows an edge is, in grid units: half of it shows outside. */

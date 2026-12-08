@@ -141,7 +141,7 @@ export function BotTasks({
               backgroundColor: pressed ? c["bg-hover"] : "transparent",
             })}
           >
-            <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} />
+            <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} centred />
             <Name size={TOUCH.bodyText} weight="medium" style={{ textAlign: "center" }}>
               {redact(bot.name)}
             </Name>

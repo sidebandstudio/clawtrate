@@ -375,7 +375,7 @@ function NewBot({
                 {onAccount ? (
                   <PictureForCapture choice={picture} size={56} svg={svg} />
                 ) : (
-                  <Creature choice={picture} variation={PICKER_VARIATION} size={104} />
+                  <Creature choice={picture} variation={PICKER_VARIATION} size={104} centred />
                 )}
               </View>
             )}
