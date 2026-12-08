@@ -143,10 +143,20 @@ describe("the main window and a task on the engine", () => {
     expect(html).toMatch(/id="work-tab-details"[^>]*aria-selected="true"/);
   });
 
-  it("names the rail's connection without the gateway's menu", () => {
+  it("names the rail's connection by the computer the bots run on, and that it runs", () => {
     const html = draw(true);
-    expect(html).toContain('class="gateway-pill"');
-    expect(html).not.toContain("Open the gateway menu.");
+    expect(html).toContain(
+      '<button type="button" class="gateway-pill" aria-haspopup="menu" aria-expanded="false" aria-label="This Mac, running.">',
+    );
+    expect(html).toContain("<strong>This Mac</strong><span>Running</span>");
+    expect(html).not.toContain("127.0.0.1");
+    // A paired app is told the computer's name.
+    const paired = draw(true, undefined, (state) => ({
+      ...state,
+      connection: { ...state.connection, computer: "studio-mini" },
+    }));
+    expect(paired).toContain('aria-label="studio-mini, running."');
+    expect(paired).toContain("<strong>studio-mini</strong><span>Running</span>");
   });
 
   it("draws no full-control offer", () => {
@@ -202,7 +212,8 @@ describe("the same on a gateway", () => {
   });
 
   it("keeps the rail's gateway menu, the offer and Request access", () => {
-    expect(draw(false)).toContain("Open the gateway menu.");
+    expect(draw(false)).toContain('aria-label="127.0.0.1:1, connected. Open the gateway menu."');
+    expect(draw(false)).toContain("<strong>127.0.0.1:1</strong><span>Connected</span>");
     expect(draw(false)).toContain("full control");
     expect(draw(false, { write: false })).toContain("Request access");
   });

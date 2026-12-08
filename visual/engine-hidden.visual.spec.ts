@@ -36,18 +36,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`engine-work-pane-dark-${size.name}.png`);
     });
 
-    test("the rail's connection menu says nothing of OpenClaw", async ({ page }) => {
+    test("the rail's connection menu names the computer, with nothing of the gateway", async ({
+      page,
+    }) => {
       await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
       await onEngine(page);
       // On a phone the rail is the list of bots, one step back from the task.
       if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
       const connection = page.locator(".rail-footer .gateway-pill").last();
-      await expect(connection).not.toHaveAccessibleName(/gateway menu/);
+      await expect(connection).toHaveAccessibleName("This Mac, running.");
       await connection.click();
-      const menu = page.getByRole("menu");
+      const menu = page.getByRole("menu", { name: "Computer and settings" });
       await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
-      await expect(menu).not.toContainText("OpenClaw");
-      await expect(menu.getByRole("menuitem", { name: /gateway/ })).toHaveCount(0);
+      for (const said of ["This Mac", "Running"])
+        await expect(menu.getByText(said, { exact: true })).toBeVisible();
+      for (const gone of [/gateway/, /^Disconnect$/, /^Get help/])
+        await expect(menu.getByRole("menuitem", { name: gone })).toHaveCount(0);
+      await expect(menu).not.toContainText(/OpenClaw|127\.0\.0\.1/);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-connection-menu-dark-${size.name}.png`);
     });

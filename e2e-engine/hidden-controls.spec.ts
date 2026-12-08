@@ -22,11 +22,13 @@ test("a task on the engine has no Computer tab and no gateway menu item", async 
   await expect(tabs.getByRole("tab")).toHaveText(["Details", "Files", "Settings"]);
   await expect(pane.getByRole("tab", { name: /Computer/ })).toHaveCount(0);
 
+  // The computer the engine runs on, and that it runs: no address.
   const connection = page.locator(".rail-footer .gateway-pill");
-  await expect(connection).not.toHaveAccessibleName(/gateway menu/);
+  await expect(connection).toHaveAccessibleName(/^This (Mac|PC|computer), running\.$/);
   await connection.click();
-  const menu = page.getByRole("menu");
+  const menu = page.getByRole("menu", { name: "Computer and settings" });
   await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
-  await expect(menu).not.toContainText("OpenClaw");
-  await expect(menu.getByRole("menuitem", { name: /gateway/ })).toHaveCount(0);
+  for (const gone of [/gateway/, /^Disconnect$/, /^Get help/])
+    await expect(menu.getByRole("menuitem", { name: gone })).toHaveCount(0);
+  await expect(menu).not.toContainText(/OpenClaw|127\.0\.0\.1/);
 });
