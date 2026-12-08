@@ -46,7 +46,8 @@ describe("news from the engine", () => {
     const reader = await peer(address);
     const seen = published(reader);
     const transcript = (state: ClawtrateState) => state.transcripts[key];
-    const row = (state: ClawtrateState) => state.tasksByBot[botId]?.find((task) => task.key === key);
+    const row = (state: ClawtrateState) =>
+      state.tasksByBot[botId]?.find((task) => task.key === key);
 
     // The snapshot a follow brings.
     let from = seen.length;
