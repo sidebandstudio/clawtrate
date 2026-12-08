@@ -591,6 +591,88 @@ describe("a Claude plan's setup token (#932)", () => {
     client.stop();
   });
 
+  it("#2045: dismissed while the connection is down, the next greeting still ends its setup session and removes its saved token", async () => {
+    const { fake, anthropic } = setupGateway();
+    const { client, accounts } = await accountsClient({ setupTokenSignIn: true, gateway: fake });
+    await client.startSignIn(SETUP_TOKEN_METHOD, null);
+    const id = accounts().signIn!.id;
+    anthropic.push({ id: SAVED, status: "static" });
+    fake.gateway.refuseConnections = true;
+    fake.gateway.dropAll();
+    await until(() => accounts().signIn?.stage === "ended");
+    expect(await client.dismissSignIn()).toEqual({ dismissed: true });
+    fake.gateway.refuseConnections = false;
+    await until(() => fake.gateway.calls("models.authLogout").length > 0);
+    expect(fake.gateway.calls("wizard.cancel")).toContainEqual({ sessionId: id });
+    expect(fake.gateway.calls("models.authLogout")).toEqual([
+      { provider: "anthropic", profileIds: [SAVED], agentId: "main" },
+    ]);
+    expect(anthropic).toEqual([]);
+    expect(accounts().signIn).toBeNull();
+    client.stop();
+  });
+
+  /** A sign-in whose connection went, and the reconnect's read that confirms its end, held. */
+  async function endedOnReconnect() {
+    const setup = setupGateway();
+    const { fake, anthropic } = setup;
+    const { client, accounts } = await accountsClient({ setupTokenSignIn: true, gateway: fake });
+    await client.startSignIn(SETUP_TOKEN_METHOD, null);
+    const id = accounts().signIn!.id;
+    anthropic.push({ id: SAVED, status: "static" });
+    const held = deferred<void>();
+    const status = fake.gateway.handlers["models.authStatus"]!;
+    let holding = true;
+    fake.gateway.handlers["models.authStatus"] = async (params) => {
+      if (holding) await held.promise;
+      return status(params);
+    };
+    const reads = fake.gateway.calls("models.authStatus").length;
+    fake.gateway.dropAll();
+    await until(() => fake.gateway.calls("models.authStatus").length > reads);
+    expect(fake.gateway.calls("wizard.cancel")).toContainEqual({ sessionId: id });
+    expect(accounts().signIn?.result).toBeNull();
+    const release = () => {
+      holding = false;
+      held.resolve();
+    };
+    return { ...setup, client, accounts, id, release };
+  }
+
+  it("#2045: dismissed while its end is being confirmed, its saved token is still removed", async () => {
+    const { fake, anthropic, client, accounts, release } = await endedOnReconnect();
+    expect(await client.dismissSignIn()).toEqual({ dismissed: true });
+    release();
+    await until(() => fake.gateway.calls("models.authLogout").length > 0);
+    expect(fake.gateway.calls("models.authLogout")).toEqual([
+      { provider: "anthropic", profileIds: [SAVED], agentId: "main" },
+    ]);
+    expect(anthropic).toEqual([]);
+    expect(accounts().signIn).toBeNull();
+    client.stop();
+  });
+
+  it("#2045: Start again while its end is being confirmed removes its saved token before the new setup session opens", async () => {
+    const { fake, anthropic, started, client, accounts, id, release } = await endedOnReconnect();
+    const starting = client.startSignIn(SETUP_TOKEN_METHOD, null);
+    const next = accounts().signIn!.id;
+    expect(next).not.toBe(id);
+    release();
+    await starting;
+    await until(() => accounts().signIn?.stage === "entering");
+    expect(fake.gateway.calls("models.authLogout")).toEqual([
+      { provider: "anthropic", profileIds: [SAVED], agentId: "main" },
+    ]);
+    expect(anthropic).toEqual([]);
+    const order = fake.gateway.requests.map((r) => r.method);
+    expect(order.lastIndexOf("models.authLogout")).toBeLessThan(
+      order.lastIndexOf(SETUP_AUTH_START),
+    );
+    expect(started.map((each) => each.sessionId)).toEqual([id, next]);
+    expect(accounts().signIn?.id).toBe(next);
+    client.stop();
+  });
+
   it("a lost answer after activation leaves the bot's connected account alone", async () => {
     const { fake, anthropic } = setupGateway();
     const { client, accounts } = await accountsClient({ setupTokenSignIn: true, gateway: fake });
@@ -673,15 +755,28 @@ describe("a Claude plan's setup token (#932)", () => {
     [
       "another gateway answering at the same address: its sessions and sign-ins are left alone",
       "gateway-b",
+      false,
     ],
     [
       "the same gateway after a reconnect: the session is ended and the saved token removed",
       "gateway-a",
+      false,
     ],
-  ] as const)("%s", async (_, next) => {
+    [
+      "#2045: dismissed while the connection is down, then another gateway at the address: nothing is sent to it",
+      "gateway-b",
+      true,
+    ],
+    [
+      "#2045: dismissed while the connection is down, then the same gateway: the session is ended and the saved token removed",
+      "gateway-a",
+      true,
+    ],
+  ] as const)("%s", async (_, next, dismissed) => {
     const { fake, anthropic } = setupGateway();
     const g = fake.gateway;
     let gateway = "gateway-a";
+    let up = true;
     let state: AccountsState = initialAccountsState;
     const sent: string[] = [];
     const engine = new AccountsEngine({
@@ -696,7 +791,7 @@ describe("a Claude plan's setup token (#932)", () => {
         state = change(state);
       },
       bots: () => [{ id: "main", name: "main", isDefault: true, avatarUrl: null }],
-      connected: () => true,
+      connected: () => up,
       admin: () => true,
       offers: (method) => method === SETUP_AUTH_START,
       setupTokenSignIn: () => true,
@@ -717,10 +812,19 @@ describe("a Claude plan's setup token (#932)", () => {
     anthropic.push({ id: SAVED, status: "static" });
     // The connection goes, and the next hello at that address is `next`'s.
     engine.onClose();
+    up = false;
+    if (dismissed) expect(await engine.dismissSignIn()).toEqual({ dismissed: true });
     gateway = next;
+    up = true;
     sent.length = 0;
     engine.onHello();
-    await until(() => state.signIn?.result != null);
+    if (dismissed) {
+      await until(() =>
+        next === "gateway-b" ? sent.length > 0 : sent.includes("models.authLogout"),
+      );
+      await sleep(50);
+      expect(state.signIn).toBeNull();
+    } else await until(() => state.signIn?.result != null);
     if (next === "gateway-b") {
       expect(sent).not.toContain("wizard.cancel");
       expect(sent).not.toContain("models.authLogout");

@@ -598,6 +598,13 @@ export class AccountsEngine {
    * gateway it was started on: only that gateway's session is ended and its saved token removed.
    */
   private modelBefore: { id: string; model: string | null; gateway: string | null } | null = null;
+  /**
+   * A setup sign-in forgotten or replaced before its end was confirmed, kept until its session is
+   * ended and its saved token removed, on the gateway it ran on (#2045). Its removal under way is
+   * `leftoverDrop`: a new setup session opens after it.
+   */
+  private leftover: { id: string; botId: string; known: string[]; gateway: string } | null = null;
+  private leftoverDrop: Promise<void> = Promise.resolve();
   /** A cancel during setup admission waits for this request, then cancels that session. */
   private setupStarting: { id: string; reply: Promise<unknown> } | null = null;
   /**
@@ -2075,6 +2082,7 @@ export class AccountsEngine {
   ): Promise<void> {
     const { ctx } = this;
     this.endConfirmation();
+    this.letGo(ctx.get().signIn);
     const named = cancelId && cancelId.length <= MAX_SIGNIN_CANCEL_ID_CHARS ? cancelId : null;
     // A cancel sent for an earlier attempt can arrive after this one starts: a reused ID names
     // neither, so it never ends the replacement.
@@ -2122,6 +2130,8 @@ export class AccountsEngine {
 
   private async startSetupSignIn(signIn: SignInState): Promise<boolean> {
     const { ctx } = this;
+    // A token the earlier sign-in saved is told from this one's only before this one can save.
+    await this.leftoverDrop;
     const opened = ctx.readStamp();
     const config = asRecord(asRecord(await ctx.request("config.get", {}))?.config);
     const current = ctx.get().signIn;
@@ -2537,6 +2547,7 @@ export class AccountsEngine {
       return { dismissed: false };
     if (confirming) this.endConfirmation();
     if (this.ctx.get().signIn?.id !== signIn?.id) return { dismissed: false };
+    this.letGo(this.ctx.get().signIn);
     if (this.modelBefore?.id === signIn?.id) this.modelBefore = null;
     this.signInCancel = null;
     this.forgetSecrets();
@@ -2837,7 +2848,11 @@ export class AccountsEngine {
     let overtaken = false;
     try {
       if (ended.flow === "token" && stage !== "connected") {
-        const removed = await this.dropSetupLeftovers(id, ended.forBot, result.added);
+        const removed = await this.dropSetupLeftovers(
+          () => this.onSetupGateway(id) && ctx.get().signIn?.id === id,
+          ended.forBot,
+          result.added,
+        );
         // A Check again begun while the leftovers were removed is newer: it publishes, not this.
         if (ctx.get().signIn?.id !== id || turn !== this.signInReads) {
           overtaken = true;
@@ -2867,8 +2882,12 @@ export class AccountsEngine {
    * A setup sign-in that did not connect may leave its saved token behind, inactive (OpenClaw
    * saves it before checking it). Removed again, so nothing of it stays on the gateway.
    */
-  private async dropSetupLeftovers(id: string, botId: string, added: string[]): Promise<string[]> {
-    if (!this.setupTokenEnabled() || !this.onSetupGateway(id)) return [];
+  private async dropSetupLeftovers(
+    owned: () => boolean,
+    botId: string,
+    added: string[],
+  ): Promise<string[]> {
+    if (!this.setupTokenEnabled() || !owned()) return [];
     const candidates = added.filter((profile) => profile.startsWith("anthropic:setup-"));
     if (candidates.length === 0) return [];
 
@@ -2880,13 +2899,7 @@ export class AccountsEngine {
       const snapshot = asRecord(await ctx.request("config.get", {}));
       const config = asRecord(snapshot?.config);
       const now = ctx.readStamp();
-      if (
-        !config ||
-        !this.onSetupGateway(id) ||
-        !sameStamp(stamp, now) ||
-        stamp.connectedAt !== now.connectedAt ||
-        ctx.get().signIn?.id !== id
-      )
+      if (!config || !owned() || !sameStamp(stamp, now) || stamp.connectedAt !== now.connectedAt)
         return [];
       const profiles = asRecord(asRecord(config.auth)?.profiles) ?? {};
       const entries = asRecord(asRecord(config.agents)?.entries);
@@ -2914,6 +2927,64 @@ export class AccountsEngine {
     return (
       started?.id === id && started.gateway !== null && started.gateway === this.ctx.gatewayNow()
     );
+  }
+
+  /**
+   * A sign-in about to be forgotten or replaced. One from setup that ended with its connection,
+   * its end not confirmed, may still hold the gateway's session and a saved token: kept until
+   * they are ended, now when connected, otherwise at the next greeting.
+   */
+  private letGo(signIn: SignInState | null): void {
+    const started = this.modelBefore;
+    if (
+      !signIn ||
+      signIn.flow !== "token" ||
+      signIn.result !== null ||
+      !(signIn.stage === "ended" || (signIn.stage === "failed" && signIn.unsure)) ||
+      started?.id !== signIn.id ||
+      started.gateway === null
+    )
+      return;
+    this.leftover = {
+      id: signIn.id,
+      botId: signIn.forBot,
+      known: signIn.known,
+      gateway: started.gateway,
+    };
+    if (this.ctx.connected()) this.dropLeftover();
+  }
+
+  /** The kept setup sign-in's session is ended and its saved token removed, on its own gateway. */
+  private dropLeftover(): void {
+    const { ctx } = this;
+    const kept = this.leftover;
+    if (!kept || !this.setupTokenEnabled() || kept.gateway !== ctx.gatewayNow()) return;
+    this.leftover = null;
+    const owned = () => ctx.connected() && ctx.gatewayNow() === kept.gateway;
+    this.leftoverDrop = (async () => {
+      try {
+        await ctx.request("wizard.cancel", { sessionId: kept.id }).catch(() => undefined);
+        if (!owned()) return;
+        const view = readBotView(
+          await ctx.request("models.authStatus", {
+            ...(ctx.bots().length > 0 ? { agentId: kept.botId } : {}),
+            refresh: true,
+          }),
+          "anthropic",
+        );
+        const known = new Set(kept.known);
+        const added = view.profiles
+          .filter((p) => p.provider === "anthropic" && !known.has(p.id))
+          .map((p) => p.id);
+        const removed = await this.dropSetupLeftovers(owned, kept.botId, added);
+        if (removed.length > 0 && ctx.get().status !== "idle") await this.load();
+      } catch {
+        this.log("a setup sign-in's saved token was not removed");
+      } finally {
+        // Cut off by its connection's end: tried again at the next greeting from its gateway.
+        if (!owned()) this.leftover ??= kept;
+      }
+    })();
   }
 
   /** The bot's own model, as read after the sign-in, beside what it was before it. */
@@ -5605,9 +5676,11 @@ export class AccountsEngine {
 
   /**
    * Confirm a sign-in that ended with the last connection, or one that ended unsure (it stays
-   * failed) whose read the closed connection dropped. False when there is none.
+   * failed) whose read the closed connection dropped. False when there is none. A setup sign-in
+   * let go before its end was confirmed is ended here too.
    */
   confirmEnded(): boolean {
+    this.dropLeftover();
     const ended = this.ctx.get().signIn;
     if (
       !(ended?.stage === "ended" || (ended?.stage === "failed" && ended.unsure)) ||
