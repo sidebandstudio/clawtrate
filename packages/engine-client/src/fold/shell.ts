@@ -76,10 +76,12 @@ function keep<T extends object>(held: readonly T[] | undefined, next: T[], id: (
   return unchanged ? (held as T[]) : rows;
 }
 
+/** A bot is shown once its folder is made, and until it is removed. */
+export const shownBots = (shell: Shell): ShellBot[] =>
+  shell.bots.filter((bot) => bot.status === "ready" || bot.status === "failed");
+
 export function foldShell(state: ClawtrateState, shell: Shell, read: ReadStamp): ClawtrateState {
-  // A bot is shown once its folder is made, and until it is removed.
-  const shown = shell.bots.filter((bot) => bot.status === "ready" || bot.status === "failed");
-  const bots = keep(state.bots, shown.map(botOf), (bot) => bot.id);
+  const bots = keep(state.bots, shownBots(shell).map(botOf), (bot) => bot.id);
   const grouped: Record<string, Task[]> = {};
   for (const bot of bots) grouped[bot.id] = [];
   for (const task of shell.tasks) grouped[task.botId]?.push(taskOf(task));
