@@ -34,16 +34,23 @@ function nameOf(value: unknown, fallback: string): string {
   return name === "" ? fallback : name;
 }
 
-/** The program's list as the shell shows it; null when the program gave none. */
-export function shellModels(given: readonly AgentModel[] | undefined): ShellModel[] | null {
+/**
+ * A model as the record keeps it: as the shell shows it, and, for a model that can run fast, what
+ * its program takes for that mode, which a turn sends and the shell does not show.
+ */
+export type KeptModel = ShellModel & { fastTier?: string };
+
+/** The program's list as the record keeps it; null when the program gave none. */
+export function shellModels(given: readonly AgentModel[] | undefined): KeptModel[] | null {
   if (!Array.isArray(given)) return null;
-  const models: ShellModel[] = [];
+  const models: KeptModel[] = [];
   const seen = new Set<string>();
   let hasDefault = false;
   for (const model of given as readonly unknown[]) {
     if (models.length === MODELS_MAX) break;
     if (typeof model !== "object" || model === null) continue;
-    const { id, name, isDefault, efforts, defaultEffort, fast } = model as Partial<AgentModel>;
+    const { id, name, isDefault, efforts, defaultEffort, fast, fastTier } =
+      model as Partial<AgentModel>;
     if (!isId(id) || seen.has(id)) continue;
     seen.add(id);
     const listed = [...new Set(Array.isArray(efforts) ? efforts.filter(isId) : [])].slice(
@@ -59,16 +66,19 @@ export function shellModels(given: readonly AgentModel[] | undefined): ShellMode
       efforts: listed,
       defaultEffort: isId(defaultEffort) && listed.includes(defaultEffort) ? defaultEffort : null,
       fast: fast === true,
+      ...(fast === true && isId(fastTier) ? { fastTier } : {}),
     });
   }
   return models;
 }
 
+/** The list as the shell shows it: without what only a turn sends. */
+export const shownModels = (models: readonly KeptModel[]): ShellModel[] =>
+  models.map(({ fastTier: _fastTier, ...shown }) => shown);
+
 /**
- * Whether the list says `model` can run fast: the model named, or the list's default when none is.
- * A model the list does not have cannot be said to.
+ * The list's entry for `model`, or its default when none is named; undefined when it has none, so
+ * a model the list does not have cannot be said to run fast.
  */
-export function canRunFast(models: readonly ShellModel[] | null, model: string | undefined) {
-  const entry = models?.find((each) => (model === undefined ? each.isDefault : each.id === model));
-  return entry?.fast === true;
-}
+export const entryFor = (models: readonly KeptModel[] | null, model: string | undefined) =>
+  models?.find((each) => (model === undefined ? each.isDefault : each.id === model));

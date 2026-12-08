@@ -406,6 +406,10 @@ describe("the models a look finds", () => {
       modelsListed: true,
     });
     expect(claude.state.queries).toBe(1);
+    // What a fast turn sends is kept for it, and not shown.
+    expect(entry("codex").models[0]).not.toHaveProperty("fastTier");
+    const kept = record.view((state) => state.subscriptionState("codex")?.models);
+    expect(JSON.parse(kept ?? "[]")[0]).toMatchObject({ id: "gpt-a", fastTier: "priority" });
 
     // A later start of the engine shows the list kept, before any look of its own.
     const later = createAgentWork({

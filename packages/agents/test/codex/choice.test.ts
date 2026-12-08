@@ -155,14 +155,14 @@ describe("a turn's model, effort and speed, as Codex is sent them", () => {
     await turn(session, "t2", { fast: false });
     await turn(session, "t3", { model: "gpt-a", fast: false });
     await turn(session, "t4", { model: "gpt-a", effort: "high", fast: false });
-    await turn(session, "t5", { model: "gpt-a", effort: "high", fast: true });
+    await turn(session, "t5", { model: "gpt-a", effort: "high", fast: true, fastTier: "priority" });
     await turn(session, "t6", { model: "gpt-b", effort: "low", fast: false });
     expect(turnStarts().map(choiceOf)).toEqual([
       { model: undefined, effort: undefined, serviceTier: "default" },
       { model: undefined, effort: undefined, serviceTier: "default" },
       { model: "gpt-a", effort: undefined, serviceTier: "default" },
       { model: "gpt-a", effort: "high", serviceTier: "default" },
-      { model: "gpt-a", effort: "high", serviceTier: "fast" },
+      { model: "gpt-a", effort: "high", serviceTier: "priority" },
       { model: "gpt-b", effort: "low", serviceTier: "default" },
     ]);
     // A change between turns goes with the turn: one conversation throughout.
@@ -226,6 +226,7 @@ describe("Codex's models, as a look reports them", () => {
           efforts: ["low", "high"],
           defaultEffort: "high",
           fast: true,
+          fastTier: "priority",
         },
         {
           id: "gpt-b",
@@ -268,6 +269,25 @@ describe("Codex's models, as a look reports them", () => {
       isDefault: false,
       efforts: [],
       fast: true,
+      fastTier: "fast",
     });
+  });
+
+  it("is fast only with Codex's fast tier, whatever other tiers it lists, and names that model's id for it", () => {
+    const tier = (id: string) => ({ id, name: id, description: "" });
+    const fastOf = (more: Partial<Model>) => {
+      const { fast, fastTier } = codexModel(model("m", more));
+      return { fast, fastTier };
+    };
+    expect(fastOf({ serviceTiers: [tier("flex")] })).toEqual({ fast: false, fastTier: undefined });
+    expect(fastOf({ additionalSpeedTiers: ["flex", "ultraslow"] })).toEqual({
+      fast: false,
+      fastTier: undefined,
+    });
+    expect(fastOf({ serviceTiers: [tier("flex"), tier("priority")] })).toEqual({
+      fast: true,
+      fastTier: "priority",
+    });
+    expect(fastOf({ additionalSpeedTiers: ["fast"] })).toEqual({ fast: true, fastTier: "fast" });
   });
 });

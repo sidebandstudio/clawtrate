@@ -11,8 +11,13 @@ export const CODEX_MODEL_PAGES = 5;
 
 /** What a turn sends for standard speed, as the protocol names it. */
 export const CODEX_STANDARD_TIER = "default";
-/** What a turn sends for the faster tier: Codex's own name for it. */
+/** What a turn sends for the faster tier when the model's list names none: Codex's own name. */
 export const CODEX_FAST_TIER = "fast";
+/**
+ * The ids Codex takes for its faster tier, by its source at rust-v0.171.0
+ * (`ServiceTier::from_request_value`: "fast" or "priority"); the protocol's types give none.
+ */
+export const CODEX_FAST_TIERS: readonly string[] = ["fast", "priority"];
 
 /** One model as the adapter reports it. */
 export function codexModel(model: Model): AgentModel {
@@ -20,14 +25,20 @@ export function codexModel(model: Model): AgentModel {
   const defaultEffort = efforts.includes(model.defaultReasoningEffort)
     ? model.defaultReasoningEffort
     : undefined;
-  const tiers = (model.serviceTiers ?? []).length + (model.additionalSpeedTiers ?? []).length;
+  // A slower or other tier is not the faster one: only Codex's fast tier makes a model fast.
+  const tiers = [
+    ...(model.serviceTiers ?? []).map((tier) => tier.id),
+    ...(model.additionalSpeedTiers ?? []),
+  ];
+  const fastTier = tiers.find((id) => CODEX_FAST_TIERS.includes(id));
   return {
     id: model.model,
     name: model.displayName || model.model,
     isDefault: model.isDefault === true,
     efforts,
     ...(defaultEffort === undefined ? {} : { defaultEffort }),
-    fast: tiers > 0,
+    fast: fastTier !== undefined,
+    ...(fastTier === undefined ? {} : { fastTier }),
   };
 }
 
@@ -54,6 +65,6 @@ export function codexTurnChoice(choice: TurnChoice): Record<string, string> {
   return {
     ...(choice.model ? { model: choice.model } : {}),
     ...(choice.effort ? { effort: choice.effort } : {}),
-    serviceTier: choice.fast ? CODEX_FAST_TIER : CODEX_STANDARD_TIER,
+    serviceTier: choice.fast ? (choice.fastTier ?? CODEX_FAST_TIER) : CODEX_STANDARD_TIER,
   };
 }

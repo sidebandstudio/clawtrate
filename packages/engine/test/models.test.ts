@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentModel, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { shellModels } from "../src/agents/models.ts";
+import { shellModels, type KeptModel } from "../src/agents/models.ts";
 import {
   createTurnRunner,
   Live,
@@ -61,7 +61,7 @@ function engine(agent: ScriptedAgent, bot: () => BotSetup = () => BOT) {
   const command = (kind: string, payload: Record<string, unknown>) =>
     record.commit({ id: `person-${++commands}`, kind, payload, at: 5000 });
   /** What a look would keep for Codex's default subscription. */
-  const listed = (models: ShellModel[] | null) =>
+  const listed = (models: KeptModel[] | null) =>
     record.commit({
       id: `${REPORT_ID_PREFIX}models-${++commands}`,
       kind: "subscription.models",
@@ -102,14 +102,23 @@ describe("what a turn runs on", () => {
   it("is the task's choice over the bot's, field by field, fast only where the list says it can", async () => {
     const agent = new ScriptedAgent({ turns: [say("1"), say("2"), say("3"), say("4")] });
     const e = engine(agent);
-    e.listed([model("bot-model"), model("task-model", { fast: true })]);
+    e.listed([
+      model("bot-model"),
+      { ...model("task-model", { fast: true }), fastTier: "priority" },
+    ]);
 
     await e.turn();
     expect(agent.started[0]?.choice).toEqual({ model: "bot-model", effort: "low", fast: false });
 
     e.command("task.model.set", { taskId: e.taskId, model: "task-model", fast: true });
     await e.turn();
-    expect(agent.started[1]?.choice).toEqual({ model: "task-model", effort: "low", fast: true });
+    // Fast goes with the model's own name for it, from the list.
+    expect(agent.started[1]?.choice).toEqual({
+      model: "task-model",
+      effort: "low",
+      fast: true,
+      fastTier: "priority",
+    });
     expect(e.record.snapshot(e.taskId).task?.fastUnavailable).toBe(false);
 
     // The bot's model offers no fast mode: the turn runs at standard, and the task says so.

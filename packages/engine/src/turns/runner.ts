@@ -12,12 +12,11 @@ import {
   type TurnChoice,
   type TurnFailure,
 } from "@clawtrate/agents";
-import { canRunFast } from "../agents/models.ts";
+import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task } from "../types.ts";
-import type { ShellModel } from "../wire/frames.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import type { TaskFiles } from "./files.ts";
@@ -130,17 +129,19 @@ const FAILURE_KINDS: Record<TurnFailure["kind"], FailureKind> = {
 function choiceFor(
   task: Task,
   bot: BotSetup,
-  models: readonly ShellModel[] | null,
+  models: readonly KeptModel[] | null,
 ): { choice: TurnChoice; fastUnavailable: boolean } {
   const model = task.model ?? bot.model;
   const effort = task.effort ?? bot.effort;
   const asked = task.fast ?? bot.fast ?? false;
-  const fast = asked && canRunFast(models, model);
+  const entry = entryFor(models, model);
+  const fast = asked && entry?.fast === true;
   return {
     choice: {
       ...(model === undefined ? {} : { model }),
       ...(effort === undefined ? {} : { effort }),
       fast,
+      ...(fast && entry?.fastTier !== undefined ? { fastTier: entry.fastTier } : {}),
     },
     fastUnavailable: asked && !fast,
   };
@@ -537,7 +538,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         state.subscriptionState(subscription)?.models ??
         state.subscriptionState(bot.agent)?.models ??
         null;
-      return stored === null ? null : (JSON.parse(stored) as ShellModel[]);
+      return stored === null ? null : (JSON.parse(stored) as KeptModel[]);
     });
     const { choice, fastUnavailable } = choiceFor(task, bot, models);
     const begun = mustCommit(turn.taskId, `${turn.id}:${++turn.count}`, "turn.begin", {

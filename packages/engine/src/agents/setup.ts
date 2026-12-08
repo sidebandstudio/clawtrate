@@ -26,10 +26,9 @@ import {
   type AgentState,
   type BotAgent,
   type ShellAgent,
-  type ShellModel,
   type SignInEnd,
 } from "../wire/frames.ts";
-import { shellModels } from "./models.ts";
+import { shellModels, shownModels, type KeptModel } from "./models.ts";
 import {
   canRun,
   fetchInstaller,
@@ -255,7 +254,7 @@ interface Looked {
 interface LookResult extends Looked {
   finished: boolean;
   /** The program's models, cleaned; null when it listed none. */
-  models?: ShellModel[] | null;
+  models?: KeptModel[] | null;
 }
 
 /** What the engine last saw of an agent's default subscription. */
@@ -362,9 +361,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** The models a look last kept for a subscription, and when it first saw them. */
   const storedModels = (subscription: string) => {
     const state = record.view((view) => view.subscriptionState(subscription));
-    const listed = state?.models == null ? null : (JSON.parse(state.models) as ShellModel[]);
+    const listed = state?.models == null ? null : (JSON.parse(state.models) as KeptModel[]);
     return {
-      models: listed ?? [],
+      models: shownModels(listed ?? []),
       modelsListed: listed !== null,
       modelsAt: state?.modelsAt ?? null,
     };
@@ -479,7 +478,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return looking;
   };
 
-  const keepModels = (subscriptionId: string, models: ShellModel[] | null): void => {
+  const keepModels = (subscriptionId: string, models: KeptModel[] | null): void => {
     try {
       record.commit({
         id: `${REPORT_ID_PREFIX}models:${subscriptionId}:${randomUUID()}`,

@@ -117,6 +117,8 @@ export interface AgentModel {
   readonly defaultEffort?: string;
   /** The program says this model can run in its faster, costlier mode. */
   readonly fast: boolean;
+  /** What the program takes to run this model in that mode, when it names it per model. */
+  readonly fastTier?: string;
 }
 
 /**
@@ -127,6 +129,8 @@ export interface TurnChoice {
   readonly model?: string;
   readonly effort?: string;
   readonly fast: boolean;
+  /** With `fast`, the model's own name for that mode from the program's list, when it has one. */
+  readonly fastTier?: string;
 }
 
 /** A program and how it is started. */
