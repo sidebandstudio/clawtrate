@@ -573,6 +573,38 @@ describe("a message that carries files", () => {
     });
   });
 
+  it("shows a message of files alone in the task list, and a search finds a file's name", async () => {
+    // Each turn waits, so the person's message stays its task's last.
+    const { port, release } = await started({ turns: [HOLD] });
+    const peer = await owner(port);
+    const { botId, taskId } = await botAndTask(peer);
+    const files = [
+      await putFile(peer, taskId, "Quarterly plan.pdf", TEXT),
+      await putFile(peer, taskId, "map.png", PICTURE),
+    ];
+    await command(peer, "message.send", { taskId, files });
+    const other = await newTask(peer, botId);
+    await command(peer, "message.send", {
+      taskId: other,
+      files: [await putFile(peer, other, "notes.txt", TEXT)],
+    });
+    peer.send({ t: "follow", stream: "shell" });
+    const shell = await until(
+      peer,
+      (frame) =>
+        frame.t === "shell" &&
+        (frame.tasks as Frame[]).some((task) => task.id === other && task.preview !== ""),
+    );
+    peer.send({ t: "unfollow", stream: "shell" });
+    expect((shell.tasks as Frame[]).find((task) => task.id === other)?.preview).toBe("notes.txt");
+    const found = await ask(peer, "read", "messages.search", { text: "quarterly" });
+    expect(found).toMatchObject({
+      ok: true,
+      value: { hits: [{ taskId, role: "person", excerpt: "Quarterly plan.pdf, map.png" }] },
+    });
+    release();
+  });
+
   it("refuses a file that does not exist, is another task's, or was sent", async () => {
     const { port } = await started();
     const peer = await owner(port);
