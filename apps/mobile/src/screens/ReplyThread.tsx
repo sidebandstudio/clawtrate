@@ -6,7 +6,6 @@ import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { CloseIcon } from "../components/icons.tsx";
-import { useSheetAnimation } from "../components/motion.ts";
 import { Button, RoundButton, Txt } from "../components/ui.tsx";
 import { shownSource } from "../markdown.ts";
 import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
@@ -112,7 +111,6 @@ export function ReplyThread({
   const busy = useSyncExternalStore(threadReads.subscribe, () =>
     threadReads.get().includes(taskReadKey),
   );
-  const sheet = useSheetAnimation();
   const author = (row: ThreadRow) => (row.item.role === "user" ? "You" : redact(botName));
   const [expanded, setExpanded] = useState<{
     key: string;
@@ -187,7 +185,9 @@ export function ReplyThread({
       visible
       presentationStyle="pageSheet"
       allowSwipeDismissal
-      animationType={sheet}
+      // Fades with Reduce Motion on or off, as it always has: a slide here waits until the swipe
+      // that closes it is proven on a slide.
+      animationType="fade"
       onRequestClose={onClose}
     >
       <ScreenFrame
