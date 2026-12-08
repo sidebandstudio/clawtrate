@@ -5,6 +5,7 @@ import { win32 } from "node:path";
 import type { NameTaskInput, OpenSessionInput } from "../adapter.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
+import type { PlanType } from "./protocol/PlanType.ts";
 
 /** The variable that carries the tool server's token to Codex, so it never sits on a command line. */
 export const TOOL_SERVER_TOKEN_VARIABLE = "CLAWTRATE_TOOL_SERVER_TOKEN";
@@ -52,6 +53,29 @@ export async function findCodex(
   if (codexPath !== undefined) return (await isProgram(codexPath)) ? codexPath : undefined;
   return programOnPath("codex", env);
 }
+
+/** The plans' short names the protocol names (its `PlanType`), less `unknown`: any other is not passed on. */
+export const CODEX_PLANS: readonly string[] = [
+  "free",
+  "go",
+  "plus",
+  "pro",
+  "prolite",
+  "promax",
+  "team",
+  "self_serve_business_prolite",
+  "self_serve_business_usage_based",
+  "business",
+  "ent26",
+  "enterprise_cbp_automation",
+  "enterprise_cbp_usage_based",
+  "enterprise",
+  "edu",
+  "edu_plus",
+  "edu_pro",
+  "sci",
+  "sci_plus",
+] satisfies Exclude<PlanType, "unknown">[];
 
 /** Codex's own sign-in, with no flags. */
 export const CODEX_SIGN_IN: readonly string[] = ["login"];

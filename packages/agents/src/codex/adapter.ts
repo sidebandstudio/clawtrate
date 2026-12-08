@@ -17,6 +17,7 @@ import {
   codexLaunch,
   codexNameCall,
   codexToolServerList,
+  CODEX_PLANS,
   CODEX_SIGN_IN,
   CODEX_TOOL_SERVER_LIST_MS,
   codexProgramLaunch,
@@ -111,11 +112,14 @@ export class CodexAdapter implements AgentAdapter {
         stopped,
       ]);
       if (account === null) return { found: true, signedIn: false };
-      const plan = account.account?.type === "chatgpt" ? account.account.planType : undefined;
+      const given: unknown =
+        account.account?.type === "chatgpt" ? account.account.planType : undefined;
+      // A name from the protocol's own list, or none: never an object, never other text.
+      const plan = typeof given === "string" && CODEX_PLANS.includes(given) ? given : undefined;
       return {
         found: true,
         signedIn: account.signedIn,
-        ...(plan === undefined || plan === "unknown" ? {} : { plan }),
+        ...(plan === undefined ? {} : { plan }),
       };
     } finally {
       process.stop();
