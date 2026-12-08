@@ -112,8 +112,6 @@ It prints one line once it listens, then stops when its standard input ends:
 
 The `3< <(…)` form is bash. A parent program passes the pipe as a fourth entry of the child's standard streams instead.
 
-`clawtrate-engine code --port <n> --secret-fd <n> [--host <name[:port]>]` asks the engine already running on `127.0.0.1` at that port for a one-time code (see [Devices](#devices)), with the owner's secret read the same way. It prints `{"code":…,"expiresAt":…,"host":…}` on one line and exits with 0, or prints the reason on standard error and exits with 1. It never opens the home.
-
 An empty home has no bots, so the run above starts no agent program. Once a bot exists and gets a message, the program uses `realAgents()`, which starts the person's own `codex` or `claude`. That needs the program installed and signed in on your computer.
 
 A program that runs the engine in its own process calls `startEngine` (`start.ts`) instead:
