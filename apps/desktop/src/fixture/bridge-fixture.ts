@@ -1141,6 +1141,7 @@ export function createFixtureBridge(
   };
   // Each bot's job as New bot or Settings wrote it, by bot id (a plain record: replaced whole).
   let jobs: Record<string, string> = {};
+  let jobReads = 0;
   let state =
     fileParams.state === null
       ? initial
@@ -1466,6 +1467,7 @@ export function createFixtureBridge(
     // A bot's job (#1444): kept here as the host keeps it in the bot's instructions.
     if (command.type === "readBotJob") {
       sent.push(command);
+      if (jobReads++ < accountParams.jobfail) throw new Error("The bot's job couldn't be read.");
       return {
         job:
           jobs[command.botId] ??
@@ -1857,8 +1859,10 @@ export function createFixtureBridge(
         return;
       // Get help (#1649): the checks of core, from this fixture's made-up connection. A connected
       // fixture's read answers with the gateway's own identity; otherwise nothing is sent.
+      case "helpReadAgain":
       case "helpCheck":
       case "helpRepair": {
+        if (command.type === "helpReadAgain" && !state.help) return;
         const origin = state.help?.origin ?? {
           gatewayId: state.connection.gatewayId,
           target: state.connection.target,

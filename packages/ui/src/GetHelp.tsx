@@ -199,10 +199,7 @@ export function HelpSheet({
   const onFix = (fix: HelpFix) => {
     if (busy) return;
     if (fix === "read-again") {
-      void send({ type: "refreshAccounts" })
-        .catch(() => {})
-        .then(() => send({ type: "helpCheck" }))
-        .catch(() => {});
+      void send({ type: "helpReadAgain" }).catch(() => {});
       return;
     }
     if (botId === null) return;

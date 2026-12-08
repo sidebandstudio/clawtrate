@@ -114,7 +114,7 @@ import {
   type OrderClear,
   parseModelRef,
 } from "./accounts.ts";
-import { SETUP_DETECT } from "./found-accounts.ts";
+import { SETUP_ACTIVATE, SETUP_DETECT, type ClaudeCodeSwitch } from "./found-accounts.ts";
 import {
   dismissCheckInSave,
   loadCheckIns,
@@ -2606,6 +2606,7 @@ export class ClawtrateClient {
     offers: (method) =>
       (method === SETUP_AUTH_START && this.setupAuthAdvertised) ||
       (method === SETUP_DETECT && this.setupDetectAdvertised) ||
+      (method === SETUP_ACTIVATE && this.setupActivateAdvertised) ||
       (method === PICTURE_METHOD && this.pictureAdvertised),
     setupTokenSignIn: () => this.options.setupTokenSignIn ?? SETUP_TOKEN_SIGN_IN_ENABLED,
     request: (method, params, options) => {
@@ -2939,6 +2940,8 @@ export class ClawtrateClient {
   private setupAuthAdvertised = false;
   /** Whether the latest hello's `features.methods` lists the gateway's account finder. */
   private setupDetectAdvertised = false;
+  /** Whether the latest hello's `features.methods` lists the activation of what the finder found (#934). */
+  private setupActivateAdvertised = false;
   /** Whether the latest hello's `features.methods` lists the bots plugin's picture write. */
   private pictureAdvertised = false;
   private readonly computer: ComputerViews = new ComputerViews({
@@ -3882,7 +3885,11 @@ export class ClawtrateClient {
           // Open, but not answering: the same route, opened again.
           this.quietReconnect = true;
           this.reopen();
-        } else await this.retryNow();
+        } else {
+          // Stamped with Help's target: a Disconnect or Connect queued ahead of it moves the
+          // target, so this retry clears no suspension and opens nothing (#1738).
+          await this.retryNow({ target: origin.target, gatewayId: null });
+        }
         await this.helpGreeting(before, origin.target);
       }
     } catch {
@@ -3902,12 +3909,14 @@ export class ClawtrateClient {
     this.showHelpChecks(
       origin,
       read,
-      repairOutcome({
-        connection: this.state.connection,
-        origin,
-        read,
-        setup: this.state.setup,
-      }),
+      this.settings?.suspended
+        ? "disconnected"
+        : repairOutcome({
+            connection: this.state.connection,
+            origin,
+            read,
+            setup: this.state.setup,
+          }),
       desktop,
       attempts,
     );
@@ -3966,6 +3975,18 @@ export class ClawtrateClient {
   closeHelp(): void {
     this.helpEpoch += 1;
     this.setHelp(null);
+  }
+
+  /**
+   * Read again: the accounts, then the checks, on the panel still open. One closed or replaced
+   * while the accounts were read is left alone: a check then would open Help with no subject, and
+   * the next failure's panel would keep that (#1761).
+   */
+  async readHelpAgain(): Promise<void> {
+    if (!this.state.help) return;
+    const epoch = this.helpEpoch;
+    await this.refreshAccounts().catch(() => {});
+    if (epoch === this.helpEpoch && this.state.help) await this.checkHelp();
   }
 
   /**
@@ -10700,6 +10721,19 @@ export class ClawtrateClient {
     return this.accounts.putBackDefaults(this.sameConnection(stamp), changeId, restart);
   }
 
+  /**
+   * Switch a bot to Claude Code's sign-in on the gateway's computer (#934), on `stamp`'s gateway and
+   * only on the connection `connectedAt` names, whose find showed the offer.
+   */
+  async switchToClaudeCode(
+    botId: string,
+    stamp: GatewayStamp,
+    connectedAt: number | null,
+  ): Promise<ClaudeCodeSwitch> {
+    await this.requireSameGateway(stamp);
+    return this.accounts.switchToClaudeCode(botId, connectedAt, this.sameConnection(stamp));
+  }
+
   /** Put back the model a setup sign-in gave a bot, on the gateway `stamp` names (#932). */
   async putBackModel(
     botId: string,
@@ -15067,6 +15101,7 @@ export class ClawtrateClient {
       listed === null ? null : listed.includes("models.list") && listed.includes("sessions.patch");
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
     this.setupDetectAdvertised = listed?.includes(SETUP_DETECT) ?? false;
+    this.setupActivateAdvertised = listed?.includes(SETUP_ACTIVATE) ?? false;
     // Without it (or without a list) a picture is written through the settings (`bot-picture.ts`).
     this.pictureAdvertised = listed?.includes(PICTURE_METHOD) ?? false;
     this.titleAdvertised = listed === null ? null : listed.includes("sessions.title.prepare");
@@ -15087,6 +15122,14 @@ export class ClawtrateClient {
       .then(() => {
         if (generation !== this.generation || epoch !== this.epoch) return;
         this.accounts.onHello({ reload: !forHelp });
+        // A sign-in the repair's reconnect ended is confirmed once Help's checks are done (#1738).
+        if (forHelp)
+          void (this.helpRepairing ?? Promise.resolve())
+            .catch(() => {})
+            .then(() => {
+              if (generation === this.generation && epoch === this.epoch)
+                this.accounts.confirmEnded();
+            });
         this.gatewaySettings.onHello();
         void this.t3.connected();
         // Every connect reads the list again: runs that started or ended while away are in it.

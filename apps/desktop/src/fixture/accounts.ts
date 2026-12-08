@@ -71,6 +71,14 @@
 //                             Anthropic key in its environment, Codex with a credential saved
 //                             and Ollama running (made up); found=slow: it answers on
 //                             releaseFound() only
+//   claudecode=1              the finder also lists Claude Code on the gateway's computer, and a
+//                             bot's Connect offers its sign-in on Claude's tile (#934); the switch
+//                             answers that the bot moved to it, and the catalog names both models;
+//                             claudecode=auth: that Claude Code isn't signed in; claudecode=lost:
+//                             no answer, though the settings show the bot moved; since: it moved,
+//                             and another device set GPT-5.5 mini before the read after; dropped:
+//                             the connection closed after the switch was sent; hostlost: the
+//                             host's reply to it was lost with the link
 //   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
 //                             fail: it fails before it is sent, and the change stays held
 //   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
@@ -81,6 +89,8 @@ import { isUpdateRunScene, type UpdateRunScene } from "./openclaw-update.ts";
 import { GATEWAY_ID } from "./bridge-fixture.ts";
 import {
   ADMIN_SCOPES,
+  CONNECTION_CHANGED_AFTER_SEND,
+  HostReplyLost,
   INTERACTIVE_SCOPES,
   gatewayStamp,
   initialAccountsState,
@@ -137,6 +147,8 @@ export type AccountParams = {
   job: string | null;
   /** Every bot has no job, as one made before #1444 has none. */
   nojob: boolean;
+  /** How many of the first job reads fail, as a gateway that drops the read would (#1996). */
+  jobfail: number;
   /**
    * Juniper's main conversation after a request for a new bot (F-628): `made` (Wren made, with
    * Open and Undo), `written` (made, and written to since), or `refused` (from a routine's run).
@@ -221,6 +233,8 @@ export type AccountParams = {
   modelsFail: boolean;
   /** What the gateway's finder answers, and when. */
   found: "1" | "slow" | null;
+  /** The finder lists Claude Code, and how switching a bot to it ends. */
+  claudeCode: "1" | "auth" | "lost" | "since" | "dropped" | "hostlost" | null;
   /**
    * The open bot's model and its model list (#799): `refused`, the list doesn't allow the bot's
    * own model; `added`, Clawtrate has just added it, with Undo.
@@ -253,6 +267,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
     starter: params.get("starter"),
     job: params.get("job"),
     nojob: params.get("nojob") === "1",
+    jobfail: Number(params.get("jobfail") ?? 0),
     newbot: params.get("newbot"),
     firstmsg: params.get("firstmsg"),
     claude: params.get("claude"),
@@ -324,6 +339,10 @@ export function accountParams(params: URLSearchParams): AccountParams {
       params.get("found") === "1" || params.get("found") === "slow"
         ? (params.get("found") as "1" | "slow")
         : null,
+    claudeCode:
+      (["1", "auth", "lost", "since", "dropped", "hostlost"] as const).find(
+        (each) => each === params.get("claudecode"),
+      ) ?? null,
   };
 }
 
@@ -366,6 +385,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   starter: null,
   job: null,
   nojob: false,
+  jobfail: 0,
   newbot: null,
   firstmsg: null,
   claude: null,
@@ -398,6 +418,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   modelsHold: false,
   modelsFail: false,
   found: null,
+  claudeCode: null,
   modellist: null,
   undo: null,
 };
@@ -817,10 +838,22 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
       { provider: "openrouter", hasKey: false, method: null },
     ],
     models: [
+      ...(params.claudeCode
+        ? [
+            {
+              provider: "anthropic",
+              id: "claude-opus-5-5",
+              name: "Claude Opus 5.5",
+              available: true,
+              levels: ["off", "low", "medium", "high"],
+              defaultLevel: "medium",
+            },
+          ]
+        : []),
       {
         provider: "openai",
         id: "gpt-5.5",
-        name: null,
+        name: params.claudeCode ? "GPT-5.5" : null,
         available: true,
         levels: ["off", "low", "medium", "high"],
         defaultLevel: "medium",
@@ -1509,12 +1542,16 @@ export function accountCommand(
     case "refreshModels":
       return refreshCatalog(command, params, accounts, put, later);
     case "findAccounts": {
-      if (!params.found) return Promise.resolve();
+      if (!params.found && !params.claudeCode) return Promise.resolve();
       const { gatewayId, target, connectedAt } = get().connection;
       const answer = () =>
         put((a) => ({
           ...a,
-          found: { on: { gatewayId, target, connectedAt }, rows: FOUND_ROWS },
+          found: {
+            on: { gatewayId, target, connectedAt },
+            rows: params.found ? FOUND_ROWS : [],
+            claudeCode: params.claudeCode ? "claude-cli/claude-opus-5-5" : null,
+          },
         }));
       if (params.found === "slow")
         (globalThis as unknown as { releaseFound: () => void }).releaseFound = answer;
@@ -2181,6 +2218,57 @@ export function accountCommand(
     case "dismissBotCreation":
       put((a) => ({ ...a, creation: null }));
       return Promise.resolve();
+    case "switchToClaudeCode": {
+      const { botId } = command;
+      const before = accounts().bindings.find((b) => b.botId === botId)?.primary ?? null;
+      const ending = params.claudeCode;
+      // As the client does: only on the connection whose find showed the offer.
+      if (command.connectedAt !== get().connection.connectedAt)
+        return Promise.reject(
+          new Error(
+            "The connection changed since the gateway found Claude Code. Nothing was sent.",
+          ),
+        );
+      // As activation writes it, then, for `since`, another device's model over it.
+      const after = ending === "since" ? "openai/gpt-5.5-mini" : "anthropic/claude-opus-5-5";
+      return new Promise((resolve, reject) =>
+        later(800, () => {
+          if (ending === "hostlost") return reject(new HostReplyLost());
+          if (ending === "auth")
+            return resolve({
+              switched: false,
+              problem:
+                "Claude Code on the gateway's computer isn't signed in, or its sign-in has expired.",
+              modelChange: null,
+            });
+          if (ending === "dropped")
+            return resolve({
+              switched: null,
+              problem: CONNECTION_CHANGED_AFTER_SEND,
+              modelChange: null,
+            });
+          const [provider, model] = after.split("/") as [string, string];
+          put((a) => ({
+            ...a,
+            bindings: a.bindings.map((b) =>
+              b.botId === botId
+                ? { ...b, primary: after, provider, model, account: null, mode: "gateway" }
+                : b,
+            ),
+          }));
+          resolve({
+            switched: ending === "lost" ? null : true,
+            problem:
+              ending === "lost"
+                ? "The gateway didn't answer."
+                : ending === "since"
+                  ? "Claude Code answered the gateway's test, but the bot's settings have changed since."
+                  : null,
+            modelChange: { before, after },
+          });
+        }),
+      );
+    }
     case "putBackModel": {
       // The model the setup sign-in gave the bot, put back; the line then says so.
       put((a) => ({

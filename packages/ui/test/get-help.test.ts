@@ -3,6 +3,7 @@
 // fine; and "Get help" beside a connection failure's Try again.
 import {
   botChecks,
+  createBridgeSession,
   helpChecks,
   initialAccountsState,
   initialState,
@@ -15,6 +16,8 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { accountsClient } from "../../core/test/accounts-fake.ts";
+import { deferred } from "../../core/test/fake-gateway.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ConnectScreen } from "../src/ConnectScreen.tsx";
 import { HelpProvider, HelpSheet, repairOffered } from "../src/GetHelp.tsx";
@@ -264,5 +267,46 @@ describe("F-654: Get help on a bot's failure", () => {
     expect(html).toContain("A different gateway answered here.");
     expect(html).not.toContain("Reconnect and check again");
     expect(html).not.toContain("-fix");
+  });
+
+  it("#1761: closing Get help before Read again's accounts read ends leaves Help closed, so the next failure's panel has its own subject", async () => {
+    const { client, fake } = await accountsClient({ read: true });
+    try {
+      const session = createBridgeSession(client);
+      await session.apply({ type: "helpCheck", subject: { botId: "otto" } });
+      expect(client.state.help?.subject).toEqual({ botId: "otto" });
+      const hold = deferred<void>();
+      const answer = fake.gateway.handlers["models.authStatus"]!;
+      fake.gateway.handlers["models.authStatus"] = async (params) => {
+        await hold.promise;
+        return answer(params);
+      };
+      const reading = session.apply({ type: "helpReadAgain" });
+      await session.apply({ type: "helpClose" });
+      hold.resolve();
+      await reading;
+      expect(client.state.help).toBeNull();
+      fake.gateway.handlers["models.authStatus"] = answer;
+      await session.apply({ type: "helpCheck", subject: { botId: "fern" } });
+      expect(client.state.help?.subject).toEqual({ botId: "fern" });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1761: Read again while Help stays open reads the accounts and checks again, about the same bot", async () => {
+    const { client, fake } = await accountsClient({ read: true });
+    try {
+      const session = createBridgeSession(client);
+      await session.apply({ type: "helpCheck", subject: { botId: "otto" } });
+      const before = fake.gateway.requests.length;
+      await session.apply({ type: "helpReadAgain" });
+      const sent = fake.gateway.requests.slice(before).map((each) => each.method);
+      expect(sent).toContain("models.authStatus");
+      expect(sent).toContain("gateway.identity.get");
+      expect(client.state.help).toMatchObject({ status: "ready", subject: { botId: "otto" } });
+    } finally {
+      client.stop();
+    }
   });
 });
