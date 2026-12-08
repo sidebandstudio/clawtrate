@@ -400,7 +400,7 @@ describe("a code's host", () => {
 
   it("is a host name or an address, with an optional port, and nothing else", async () => {
     const { me } = await setUp();
-    for (const host of ["studio", "127.0.0.1:4100", "[fd7a:115c::1]:443", "a-b.c.example"]) {
+    for (const host of ["studio", "127.0.0.1:4100", "[2001:db8::1]:443", "a-b.c.example"]) {
       expect(await makeCode(me, { host })).toMatchObject({ host });
     }
     const bad = ["", "a b", "x:0", "x:65536", "http://x", "[::1", "x:1:2", "x/y", "-x", "1.2.3", 5];
