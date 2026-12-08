@@ -984,6 +984,12 @@ const AVATAR_MOTIONS                                         = {
 
 
 
+
+
+
+
+
+
 /**
  * Where in the drawing order an accessory goes: after the body, on a
  * Shellfolk's shell before the opening it hides in, on top of everything, just
@@ -2874,10 +2880,18 @@ function fitOf(choice              )                                           {
   return { fit, shift: [dx, dy] };
 }
 
+/**
+ * `centred`: for a creature drawn large with no round crop. Its body sits on
+ * the centre line: the scene keeps its fit and its up-and-down shift, drops
+ * the sideways one and says how far a part can then overhang the square.
+ */
+
+
 function avatarScene(
   choice              ,
   state             ,
   variation                 ,
+  { centred = false }                     = {},
 )              {
   const built =
     choice.family === "clawling"
@@ -2896,7 +2910,9 @@ function avatarScene(
     fit = round2(fit * EDGE_FIT);
     shift = [round2(shift[0] * EDGE_FIT), round2(shift[1] * EDGE_FIT)];
   }
-  return { choice, state, muted: state === "blocked", root, fit, shift, sockets };
+  const muted = state === "blocked";
+  const scene              = { choice, state, muted, root, fit, shift, sockets };
+  return centred ? { ...scene, shift: [0, shift[1]], overhang: Math.abs(shift[0]) } : scene;
 }
 
 /** How much wider than the shape it follows an edge is, in grid units: half of it shows outside. */
