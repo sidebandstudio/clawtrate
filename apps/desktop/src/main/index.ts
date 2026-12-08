@@ -743,12 +743,15 @@ function privateDataDir(): string {
 
 /** The engine in its own process, in the app's own folder; false when the app is leaving. */
 async function startOnEngine(): Promise<boolean> {
+  // A person's own launch, their real agents; any other the scripted one, or the one kind a run names.
+  const agents = engineAgents(SETUP.kind, process.env);
+  // Which, in the app's log: never a path or a secret.
+  console.warn(`[engine agents] ${typeof agents === "string" ? agents : `only:${agents.only}`}`);
   try {
     engineProcess = startDesktopEngine({
       // An automated launch's own data folder, never a person's (`engineHome`).
       home: engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData")),
-      // A person's own launch, their own agents; any other only the one kind a run names.
-      agents: engineAgents(SETUP.kind, process.env),
+      agents,
       // The engine's entry, built beside the app's (electron.vite.config.ts).
       fork: () =>
         utilityProcess.fork(join(import.meta.dirname, "engine.js"), [], {
