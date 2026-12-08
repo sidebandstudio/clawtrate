@@ -59,15 +59,14 @@ export function codexLaunch(
   };
 }
 
-/** The small model a task's name is asked of, and its reasoning effort. */
-export const CODEX_NAME_MODEL = "gpt-6-luna";
+/** A task's name is asked of the person's default model, at this reasoning effort. */
 export const CODEX_NAME_EFFORT = "low";
 
 /**
  * One `codex exec` that answers with a task's name, with the prompt on stdin and the answer as
- * its last message on stdout: from the same `codex` and environment a session uses, nothing saved
- * (`--ephemeral`), a read-only sandbox, and no hooks, plugins, apps or connectors. No tool server
- * is given to it.
+ * its last message on stdout: from the same `codex` and environment a session uses, the person's
+ * default model (a fixed small one may not run on their sign-in), nothing saved (`--ephemeral`), a
+ * read-only sandbox, and no hooks, plugins, apps or connectors. No tool server is given to it.
  */
 export function codexNameCall(
   input: NameTaskInput,
@@ -80,8 +79,6 @@ export function codexNameCall(
     "--skip-git-repo-check",
     "-s",
     "read-only",
-    "--model",
-    CODEX_NAME_MODEL,
     "-c",
     `model_reasoning_effort="${CODEX_NAME_EFFORT}"`,
     "-c",

@@ -2,7 +2,6 @@
 // for the function that starts a program and looks at what it was asked to start.
 import { afterAll, describe, expect, it } from "vitest";
 import { CLAUDE_NAME_MODEL } from "../src/claude/launch.ts";
-import { CODEX_NAME_MODEL } from "../src/codex/launch.ts";
 import { ClaudeAdapter, CodexAdapter, type ProgramCall, type StartProgram } from "../src/index.ts";
 import { claude } from "./claude/harness.ts";
 
@@ -97,8 +96,6 @@ describe("a task's name from the Codex program", () => {
       "--skip-git-repo-check",
       "-s",
       "read-only",
-      "--model",
-      CODEX_NAME_MODEL,
       "-c",
       'model_reasoning_effort="low"',
       "-c",
@@ -114,6 +111,8 @@ describe("a task's name from the Codex program", () => {
       "-",
     ]);
     expect(call?.args.join(" ")).not.toContain("mcp_servers");
+    // The person's default model: a fixed one may not run on their sign-in.
+    expect(call?.args).not.toContain("--model");
     expect(call?.stdin).toContain("Person: why does login fail?");
     expect(stops).toEqual([0]);
   });
