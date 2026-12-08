@@ -130,4 +130,10 @@ export {
   type StartedBy,
   type Told,
 } from "./situation.ts";
-export { ownEnvironment, realAgents } from "./real.ts";
+export {
+  ownEnvironment,
+  realAgents,
+  realEngineOptions,
+  thisComputer,
+  type RealEngineOptions,
+} from "./real.ts";

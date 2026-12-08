@@ -3,8 +3,7 @@
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { thisComputer } from "../src/bin.ts";
-import { ownEnvironment, realAgents, startEngine } from "../src/index.ts";
+import { ownEnvironment, realAgents, startEngine, thisComputer } from "../src/index.ts";
 import { owner, SECRET, type Frame } from "./socket.ts";
 
 const KIND = process.env.CLAWTRATE_REAL_AGENTS ?? "";
