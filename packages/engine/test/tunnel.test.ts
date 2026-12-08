@@ -31,7 +31,7 @@ import {
   type TunnelStarter,
 } from "../src/index.ts";
 import { PORT_TAKEN_EXIT } from "../src/bin.ts";
-import { createTunnel, readTunnelRecord } from "../src/tunnel/tunnel.ts";
+import { createTunnel, readTunnelRecord, TUNNEL_REQUEST_MS } from "../src/tunnel/tunnel.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 /** Printed by every answer of the stand-in: none of it may be found anywhere after. */
@@ -711,6 +711,81 @@ describe("only what is certainly the engine's own", () => {
     expect(await call("tunnel.off")).toEqual({ result: "off", removed: true });
   });
 });
+
+describe("a turn on or off as a whole", () => {
+  /** A tunnel whose every command answers `each` ms of its clock after it starts. */
+  function slowly(state: Stand, each: number) {
+    const clock = manualClock();
+    const home = tempDir("tunnel-");
+    const starter: TunnelStarter = {
+      platform: "darwin",
+      run: (args, signal) =>
+        new Promise((resolve) => clock.after(each, () => resolve(state.starter.run(args, signal)))),
+    };
+    const tunnel = createTunnel({ starter, home, clock, keepPort: vi.fn(), released: vi.fn() });
+    tunnel.listening(ENGINE_PORT);
+    onTestFinished(() => tunnel.close());
+    const press = (kind: "tunnel.on" | "tunnel.off", signal = new AbortController().signal) =>
+      tunnel.callers[kind]!({}, signal);
+    return { tunnel, clock, home, press };
+  }
+
+  it("is cut at its limit and says so, and one still waiting for its turn is answered then", async () => {
+    const state = stand();
+    // Each command well inside its own time; eight of them are not.
+    const { clock, home, press } = slowly(state, TUNNEL_COMMAND_MS - 1000);
+    const first = press("tunnel.on");
+    const second = press("tunnel.on");
+    for (let at = 0; at < TUNNEL_REQUEST_MS; at += TUNNEL_COMMAND_MS - 1000) {
+      clock.advance(TUNNEL_COMMAND_MS - 1000);
+      await settle();
+    }
+    // The first had run its add: it may yet show, so it stays on record and is pending.
+    expect(await first).toEqual({ value: { result: "failed", reason: "pending" } });
+    expect(await second).toEqual({ value: { result: "failed", reason: "slow" } });
+    const calls = state.calls.length;
+    expect(state.changes()).toHaveLength(1);
+    expect(readTunnelRecord(join(home, TUNNEL_RECORD))).toMatchObject([{ confirmed: false }]);
+    clock.advance(TUNNEL_REQUEST_MS);
+    await settle();
+    expect(state.calls).toHaveLength(calls);
+
+    // Turned off as slowly, its remove runs and the look after it is cut: slow, since what was
+    // removed is not known.
+    const off = press("tunnel.off");
+    for (let at = 0; at < TUNNEL_REQUEST_MS; at += TUNNEL_COMMAND_MS - 1000) {
+      clock.advance(TUNNEL_COMMAND_MS - 1000);
+      await settle();
+    }
+    expect(await off).toEqual({ value: { result: "failed", reason: "slow" } });
+    expect(state.changes().at(-1)).toContain("off");
+  });
+
+  it("is not done when its caller has gone before its turn came", async () => {
+    const state = stand();
+    const looked = gateOf<TunnelRun>();
+    state.answer = (args) => (args[0] === "status" ? looked.promise : undefined);
+    const { tunnel, call } = tunnelWith(state);
+    tunnel.followed();
+    await vi.waitFor(() => expect(state.calls).toHaveLength(2));
+    const caller = new AbortController();
+    const pressed = tunnel.callers["tunnel.on"]!({}, caller.signal);
+    caller.abort();
+    state.answer = undefined;
+    looked.resolve(await state.starter.run(["status", "--json"], caller.signal));
+    expect(await pressed).toEqual({ refused: "The caller has gone." });
+    expect(state.changes()).toEqual([]);
+    // Another that stays is done.
+    expect(await call("tunnel.on")).toMatchObject({ result: "on" });
+  });
+});
+
+/** A promise a test settles by hand. */
+function gateOf<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => (resolve = done));
+  return { promise, resolve };
+}
 
 describe("a code for this computer itself", () => {
   it("has no host when asked with host null, with the tunnel on", async () => {
