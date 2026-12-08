@@ -1,7 +1,9 @@
 // The account choices (bots.md sections 4 and 11): one radio group, in
 // blocks, subscriptions first, and last, set apart, "Let the gateway choose".
 // One tab stop: the chosen row, or the first when none is; arrows move and
-// choose; Home and End go to the ends; Space or Enter chooses.
+// choose; Home and End go to the ends; Space or Enter chooses. On the engine
+// there is no gateway to choose, and an account that can't answer says why
+// and can't be chosen.
 
 import { labelKey, type AccountsState, type Bot, type GatewayAccount } from "@clawtrate/core";
 import { useRef, type KeyboardEvent } from "react";
@@ -13,6 +15,7 @@ import {
   accountLine,
   accountName,
   accountParts,
+  engineState,
   GATEWAY_CHOICE,
   providerName,
   stateWord,
@@ -54,19 +57,23 @@ function AccountText({
   const line = accountLine(account, accounts, bots, now);
   return (
     <span className="b-choice-text">
-      <span className="b-choice-title" title={accountName(account, accounts)}>
-        <AccountTitle account={account} accounts={accounts} />
+      <span className="b-choice-title" title={account.title ?? accountName(account, accounts)}>
+        {account.title ?? <AccountTitle account={account} accounts={accounts} />}
       </span>
       <span className="b-choice-sub">
-        {line.kind}
-        {line.state && (
+        {account.detail ?? (
           <>
+            {line.kind}
+            {line.state && (
+              <>
+                {" · "}
+                <span data-tone={line.state.tone ?? undefined}>{line.state.word}</span>
+              </>
+            )}
             {" · "}
-            <span data-tone={line.state.tone ?? undefined}>{line.state.word}</span>
+            {line.users}
           </>
         )}
-        {" · "}
-        {line.users}
       </span>
     </span>
   );
@@ -83,6 +90,7 @@ export function AccountChoices({
   gatewayLine,
   now,
   keptToo = false,
+  engine = null,
 }: {
   label: string;
   list: readonly GatewayAccount[];
@@ -95,11 +103,23 @@ export function AccountChoices({
   gatewayLine: string;
   now: number;
   keptToo?: boolean;
+  /** On the engine: the computer its bots run on, named in an account's state. Null on a gateway. */
+  engine?: { computer: string } | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const groups = accountGroups(list, keptToo);
-  const values = [...groups.flatMap((group) => group.accounts.map((a) => a.id)), GATEWAY_CHOICE];
-  const stop = chosen && values.includes(chosen) ? chosen : values[0];
+  // Why an account on the engine can't answer; null for one that can, and on a gateway.
+  const unready = (account: GatewayAccount) =>
+    engine ? engineState(account, engine.computer) : null;
+  const values = [
+    ...groups.flatMap((group) =>
+      group.accounts.filter((a) => unready(a) === null).map((a) => a.id),
+    ),
+    ...(engine ? [] : [GATEWAY_CHOICE]),
+  ];
+  // With no row that can be chosen, the first still takes the tab stop, so its state can be read.
+  const stop =
+    chosen && values.includes(chosen) ? chosen : (values[0] ?? groups[0]?.accounts[0]?.id);
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = values.indexOf(
@@ -119,19 +139,30 @@ export function AccountChoices({
     if (!disabled) onChoose(value);
   };
 
-  const radio = (value: string, content: React.ReactNode, name: string) => (
+  const radio = (value: string, content: React.ReactNode, name: string, state: string | null) => (
     <button
       type="button"
       className="b-choice"
       role="radio"
       aria-checked={chosen === value}
-      aria-disabled={disabled || undefined}
+      aria-disabled={disabled || state !== null || undefined}
       aria-label={name}
       tabIndex={value === stop ? 0 : -1}
       data-value={value}
-      onClick={() => !disabled && onChoose(value)}
+      data-state={state === null ? undefined : "unready"}
+      onClick={() => !disabled && state === null && onChoose(value)}
     >
-      {content}
+      {state === null ? (
+        content
+      ) : (
+        <span className="settings-account-main">
+          {content}
+          <span className="settings-card-state">
+            <span className="settings-card-dot" aria-hidden="true" />
+            <span title={state}>{state}</span>
+          </span>
+        </span>
+      )}
       <CheckIcon className="b-tick" />
     </button>
   );
@@ -150,7 +181,12 @@ export function AccountChoices({
           <ul className="b-choices">
             {group.accounts.map((account) => {
               const line = accountLine(account, accounts, bots, now);
-              const name = [accountName(account, accounts), line.kind, line.state?.word, line.users]
+              const state = unready(account);
+              const name = (
+                account.title !== undefined
+                  ? [account.title, account.detail, state]
+                  : [accountName(account, accounts), line.kind, line.state?.word, line.users]
+              )
                 .filter(Boolean)
                 .join(", ");
               return (
@@ -159,6 +195,7 @@ export function AccountChoices({
                     account.id,
                     <AccountText account={account} accounts={accounts} bots={bots} now={now} />,
                     name,
+                    state,
                   )}
                 </li>
               );
@@ -172,18 +209,21 @@ export function AccountChoices({
           label it.
         </p>
       )}
-      <ul className="b-choices b-gw">
-        <li>
-          {radio(
-            GATEWAY_CHOICE,
-            <span className="b-choice-text">
-              <span className="b-choice-title">Let the gateway choose</span>
-              <span className="b-choice-sub b-wrap">{gatewayLine}</span>
-            </span>,
-            `Let the gateway choose. ${gatewayLine}`,
-          )}
-        </li>
-      </ul>
+      {!engine && (
+        <ul className="b-choices b-gw">
+          <li>
+            {radio(
+              GATEWAY_CHOICE,
+              <span className="b-choice-text">
+                <span className="b-choice-title">Let the gateway choose</span>
+                <span className="b-choice-sub b-wrap">{gatewayLine}</span>
+              </span>,
+              `Let the gateway choose. ${gatewayLine}`,
+              null,
+            )}
+          </li>
+        </ul>
+      )}
     </div>
   );
 }

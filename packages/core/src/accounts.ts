@@ -146,7 +146,10 @@ export type GatewayAccount = {
   label: string | null;
   /** The storage type: `oauth`, `token` or `api_key`. Not how it is billed. */
   type: string | null;
-  /** `ok`, `expiring`, `expired`, `missing` or `static`. */
+  /**
+   * `ok`, `expiring`, `expired`, `missing` or `static`; on the engine also `not-found`, its
+   * agent's program not on the computer, where `missing` is signed out.
+   */
   status: string | null;
   expiresAt: number | null;
   kind: AccountKind;
@@ -162,6 +165,10 @@ export type GatewayAccount = {
    */
   keptBy: string | null;
   logoutSupported: boolean;
+  /** The row's title, where the host names the account itself; else its provider and label. */
+  title?: string;
+  /** The row's grey line, with `title`; else its kind and who uses it. */
+  detail?: string;
 };
 
 /** What the person does in a sign-in, predicted from the method; the steps decide. */

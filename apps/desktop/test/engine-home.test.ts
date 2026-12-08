@@ -215,8 +215,12 @@ describe("what the engine gets of the person's computer", () => {
       computer,
     })),
     setUpStarter: vi.fn(() => vi.fn()),
+    // Stands in for the builder of the starter that runs the person's tunnel program.
+    tailscaleStarter: vi.fn(() => ({ run: vi.fn() })),
     thisComputer: vi.fn(() => computer),
   });
+  /** The environment the engine's programs get, the login shell's PATH in it. */
+  const programs = { PATH: "/login/bin:/usr/bin" };
 
   it("is what the computer is, and nothing of the person's home, for a launch that isn't a person's own", () => {
     for (const kind of ["refused", "windows", "sandbox"] as const)
@@ -226,24 +230,28 @@ describe("what the engine gets of the person's computer", () => {
         { CLAWTRATE_REAL_AGENTS: "codex" },
       ]) {
         const real = fakes();
-        const given = fromThisComputer(engineReachesHome(kind), env, real);
+        const given = fromThisComputer(engineReachesHome(kind), env, programs, real);
         expect(given).toEqual({ computer });
         expect(given).not.toHaveProperty("importFrom");
         expect(given).not.toHaveProperty("setUp");
+        expect(given).not.toHaveProperty("tunnel");
         expect(real.realEngineOptions).not.toHaveBeenCalled();
         expect(real.setUpStarter).not.toHaveBeenCalled();
+        expect(real.tailscaleStarter).not.toHaveBeenCalled();
       }
   });
 
-  it("is the person's home to import from, and installs and sign-ins there, for a person's own launch", () => {
+  it("is the person's home to import from, installs and sign-ins there, and their tunnel program, for a person's own launch", () => {
     const real = fakes();
     const env = { HOME: "/the-person" };
-    const given = fromThisComputer(engineReachesHome("production"), env, real);
+    const given = fromThisComputer(engineReachesHome("production"), env, programs, real);
     expect(real.realEngineOptions).toHaveBeenCalledWith(env);
+    expect(real.tailscaleStarter.mock.calls).toEqual([[programs]]);
     expect(given).toEqual({
       computer,
       importFrom: { home: "/the-person", env: {} },
       setUp: { home: "/the-person", start: real.setUpStarter.mock.results[0]!.value },
+      tunnel: real.tailscaleStarter.mock.results[0]!.value,
     });
   });
 
@@ -263,7 +271,7 @@ describe("what the engine gets of the person's computer", () => {
       const closed = serveEngine(
         parent as unknown as ParentPort,
         () => new Map([["codex", new ScriptedAgent({ turns: [] })]]),
-        () => ({}),
+        () => programs,
         machine,
       );
       const start = {
@@ -275,7 +283,7 @@ describe("what the engine gets of the person's computer", () => {
       await new Promise((resolve) => main.once("ready", resolve));
       main.emit("close");
       await closed;
-      expect(machine.mock.calls).toEqual([[reaches]]);
+      expect(machine.mock.calls).toEqual([[reaches, programs]]);
     }
   });
 

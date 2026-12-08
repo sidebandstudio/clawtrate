@@ -2495,7 +2495,8 @@ export function Rail({
               </li>
             ) : (
               <li className="rail-empty">
-                <strong>No bots</strong>Bots appear here once the gateway has one.
+                <strong>No bots</strong>
+                {!connection.engine && "Bots appear here once the gateway has one."}
               </li>
             ))}
           {matches ? (
