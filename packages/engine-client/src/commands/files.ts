@@ -10,16 +10,18 @@ import {
   type SentPictureRead,
 } from "@clawtrate/core";
 import type { EngineClient } from "../client.ts";
+import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
+import { heldTo } from "./bots.ts";
 
 /** The words a screen already shows for a file this host cannot send. */
 export const NO_FILES = "This host does not take files.";
 /** The words a screen already shows for a message of more files than it may carry. */
 export const TOO_MANY_FILES = "Too many files for one message.";
-/** A file the engine stopped taking before it was all there: its upload is gone. */
-export const FILE_STOPPED = "A file stopped before it was all sent. Send it again.";
-export const fileTooLarge = (name: string) => `${name} is larger than 32 MB.`;
+export const fileTooLarge = (name: string) => `${name} is too large. Files can be up to 32 MB.`;
+/** A file whose upload ended before it was all there: the engine no longer has it. */
+export const fileStopped = (name: string) => `${name} stopped part way. Send the message again.`;
 
 /** The most files the engine takes on one message. */
 const MAX_MESSAGE_FILES = 10;
@@ -27,11 +29,15 @@ const MAX_MESSAGE_FILES = 10;
 const PIECE_BYTES = 1_048_575;
 const PIECE_CHARS = (PIECE_BYTES / 3) * 4;
 
-/** The engine's refusal of one file, in words that name it where it says only "a file". */
+/**
+ * Why one file didn't go up, in words that name it: the engine's own, except its size limit and an
+ * upload that ended part way, by the engine or by a dropped connection.
+ */
 function refusalOf(error: unknown, name: string): unknown {
+  if (error instanceof OutcomeUnknownError) return new Error(fileStopped(name));
   if (!(error instanceof EngineRefusal)) return error;
   if (error.reason === "A file is at most 32 MB.") return new Error(fileTooLarge(name));
-  if (error.reason === "That upload is not open.") return new Error(FILE_STOPPED);
+  if (error.reason === "That upload is not open.") return new Error(fileStopped(name));
   return error;
 }
 
@@ -60,9 +66,13 @@ async function put(client: EngineClient, taskId: string, file: OutgoingAttachmen
   }
 }
 
-/** Files put and not sent, removed; one already gone or sent stays as it is. */
-const drop = (client: EngineClient, fileIds: readonly string[]) =>
-  Promise.all(fileIds.map((fileId) => client.call("file.drop", { fileId }).catch(() => {})));
+/**
+ * Files put and not sent, removed; one already gone or sent stays as it is. Never waited on: after
+ * a drop they go once the connection is back, and the engine removes any left after an hour.
+ */
+const drop = (client: EngineClient, fileIds: readonly string[]) => {
+  for (const fileId of fileIds) client.call("file.drop", { fileId }).catch(() => {});
+};
 
 /**
  * A message with the files the host holds for it, in one write: every file is put first, and if
@@ -91,7 +101,7 @@ export async function sendWithFiles(
     store.release(ids);
     return made[0]!;
   } catch (error) {
-    await drop(client, fileIds);
+    drop(client, fileIds);
     throw error;
   } finally {
     for (const id of ids) held.delete(id);
@@ -120,12 +130,20 @@ export const FILE_COMMANDS = {
     policy.attachments?.release(command.attachmentIds);
     const fileIds = command.attachmentIds.flatMap((id) => held.get(id) ?? []);
     for (const id of command.attachmentIds) held.delete(id);
-    await drop(client, fileIds);
+    drop(client, fileIds);
   },
   /** A picture you sent, by its message and its place among the message's files. */
   async readSentPicture(command, viewer): Promise<SentPictureRead> {
     const { client, transfers, policy } = viewer;
     const key = viewer.mine(command.key);
+    // Drawn on an earlier connection: never read on this one.
+    if (command.stamp !== undefined) {
+      try {
+        heldTo(client, command.stamp);
+      } catch {
+        return { status: "gone" };
+      }
+    }
     const message = client.record(key)?.messages.find((each) => each.id === command.messageKey);
     const file = message?.files[command.index];
     if (file === undefined) return { status: "gone" };

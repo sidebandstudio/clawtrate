@@ -8,9 +8,9 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { FILE_STOPPED, fileTooLarge } from "../src/commands/files.ts";
+import { fileStopped, fileTooLarge } from "../src/commands/files.ts";
 import { createEngineSession } from "../src/index.ts";
-import { bot, engine, peer, until, type Peer } from "./engine.ts";
+import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
@@ -43,7 +43,7 @@ async function task(rewrite?: (frame: Record<string, unknown>) => void) {
   const session = createEngineSession(me.client, { attachments: store });
   const { key } = await session.apply({ type: "newTask", botId, label: null });
   await session.apply({ type: "openSession", key });
-  return { me, store, session, key };
+  return { me, store, session, key, address };
 }
 
 const send = (session: BridgeSession, key: string, text: string, attachmentIds: string[]) =>
@@ -146,7 +146,7 @@ describe("files on a message, on the engine", () => {
     const { me, store, session, key } = await task();
     const id = hold(store, "film.mov", "video/quicktime", Buffer.alloc(32 * MB + 1));
     await expect(send(session, key, "Look", [id])).rejects.toThrow(fileTooLarge("film.mov"));
-    expect(fileTooLarge("film.mov")).toBe("film.mov is larger than 32 MB.");
+    expect(fileTooLarge("film.mov")).toBe("film.mov is too large. Files can be up to 32 MB.");
     expect(sentFrames(me, "file.put.piece")).toEqual([]);
     expect(sentFrames(me, "message.send")).toEqual([]);
     expect(persons(me, key)).toEqual([]);
@@ -211,7 +211,40 @@ describe("files on a message, on the engine", () => {
       if (frame.kind === "file.put.piece") (frame.payload as Payload).uploadId = "gone";
     });
     const id = hold(store, "notes.txt", "text/plain", Buffer.from("notes"));
-    await expect(send(session, key, "Notes", [id])).rejects.toThrow(FILE_STOPPED);
+    await expect(send(session, key, "Notes", [id])).rejects.toThrow(
+      "notes.txt stopped part way. Send the message again.",
+    );
+  });
+
+  it("says which file stopped when the connection drops while it goes up, and sends nothing", async () => {
+    const { me, store, session, key } = await task();
+    const ids = [
+      hold(store, "notes.txt", "text/plain", Buffer.from("notes")),
+      hold(store, "plan.bin", "application/octet-stream", Buffer.alloc(2 * MB)),
+    ];
+    me.cut.after = (frame) =>
+      frame.kind === "file.put.piece" && (frame.payload as Payload).offset === 1_048_575;
+    await expect(send(session, key, "Both", ids)).rejects.toThrow(fileStopped("plan.bin"));
+    expect(sentFrames(me, "message.send")).toEqual([]);
+    expect(persons(me, key)).toEqual([]);
+    expect(store.get(ids)).toHaveLength(2);
+  });
+
+  it("reads a sent picture only on the connection its message was drawn on", async () => {
+    const { me, store, session, key, address } = await task();
+    const { messageId } = await send(session, key, "", [hold(store, "bed.png", "image/png", PNG)]);
+    await sentItem(me, key);
+    const drawn = stamp(me.client);
+    const read = { type: "readSentPicture", key, messageKey: messageId, index: 0 } as const;
+    expect(await session.apply({ ...read, stamp: drawn })).toMatchObject({ status: "content" });
+
+    await me.client.connect({ url: address });
+    await connected(me.client);
+    const reads = sentFrames(me, "task.file").length;
+    expect(await session.apply({ ...read, stamp: drawn })).toEqual({ status: "gone" });
+    expect(sentFrames(me, "task.file")).toHaveLength(reads);
+    const now = await session.apply({ ...read, stamp: stamp(me.client) });
+    expect(now).toMatchObject({ status: "content", mimeType: "image/png" });
   });
 });
 
