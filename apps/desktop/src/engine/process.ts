@@ -4,6 +4,7 @@
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
 import { randomBytes } from "node:crypto";
 import { startHostRuntime, type EngineHostRuntime } from "../host/runtime.ts";
+import type { EngineAgents } from "./mode.ts";
 import type { EngineReady, EngineStart, EngineStop } from "./utility.ts";
 
 /** What is used of Electron's utility process, `Port` being the port it is handed. */
@@ -24,6 +25,8 @@ export interface EngineChannelPort {
 export interface EngineProcessOptions<Port> {
   /** The engine's folder, the same at every start. */
   home: string;
+  /** Which agents the engine gets, the same at every start (`engineAgents`). */
+  agents: EngineAgents;
   /** Starts the utility process, with no arguments of ours. */
   fork(): EngineChild<Port>;
   /** A new channel: the first port stays here, the second goes to the engine. */
@@ -129,9 +132,15 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     });
     port1.start();
     // The secret goes over this port alone: never in arguments, the environment or a file.
-    forked.postMessage({ home: options.home, secret, ...(port === undefined ? {} : { port }) }, [
-      port2,
-    ]);
+    forked.postMessage(
+      {
+        home: options.home,
+        secret,
+        ...(port === undefined ? {} : { port }),
+        agents: options.agents,
+      },
+      [port2],
+    );
   };
 
   start();

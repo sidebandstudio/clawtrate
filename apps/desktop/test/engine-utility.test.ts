@@ -38,7 +38,7 @@ class FakeMainPort extends EventEmitter implements MainPort {
 function serve(start: object) {
   const parent = new EventEmitter();
   const main = new FakeMainPort();
-  const closed = serveEngine(parent as unknown as ParentPort, agents(), () => ({}));
+  const closed = serveEngine(parent as unknown as ParentPort, agents, () => ({}));
   parent.emit("message", { data: start, ports: [main] });
   return { main, closed };
 }
@@ -154,7 +154,7 @@ describe("the engine's process", () => {
       [{ home: home(), secret: secret() }, []],
     ] as const) {
       const parent = new EventEmitter();
-      const closed = serveEngine(parent as unknown as ParentPort, agents(), () => ({}));
+      const closed = serveEngine(parent as unknown as ParentPort, agents, () => ({}));
       parent.emit("message", { data, ports });
       await expect(closed).rejects.toThrow("The engine was started without its start.");
     }

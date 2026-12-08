@@ -5,6 +5,7 @@
 import type { AgentAdapter } from "@clawtrate/agents";
 import { ownEnvironment, realAgents, startEngine, type Engine } from "@clawtrate/engine";
 import { withLoginPath } from "./login-path.ts";
+import { agentsFor, type EngineAgents } from "./mode.ts";
 
 /** What the main process sends first: the engine's home, the owner's secret, the port it had. */
 export interface EngineStart {
@@ -12,6 +13,8 @@ export interface EngineStart {
   secret: string;
   /** The port it listened on before a restart, so the app's client finds it where it was. */
   port?: number;
+  /** Which agents it gets, as the main process decided from the launch (`engineAgents`). */
+  agents: EngineAgents;
 }
 
 /** Where it listens, sent back once the engine has started. */
@@ -42,11 +45,25 @@ export interface EngineStop {
   type: "stop";
 }
 
+/** The agents a start names, or none: anything else gets no agent. */
+function readAgents(agents: unknown): EngineAgents {
+  if (agents === "real") return "real";
+  const only = (agents as { only?: unknown } | null)?.only;
+  return only === "codex" || only === "claude" ? { only } : "none";
+}
+
 function readStart(data: unknown): EngineStart | null {
-  const { home, secret, port } = (data ?? {}) as Partial<Record<keyof EngineStart, unknown>>;
+  const { home, secret, port, agents } = (data ?? {}) as Partial<
+    Record<keyof EngineStart, unknown>
+  >;
   if (typeof home !== "string" || home === "" || typeof secret !== "string") return null;
   if (port !== undefined && !(Number.isInteger(port) && (port as number) > 0)) return null;
-  return { home, secret, ...(port === undefined ? {} : { port: port as number }) };
+  return {
+    home,
+    secret,
+    ...(port === undefined ? {} : { port: port as number }),
+    agents: readAgents(agents),
+  };
 }
 
 function listen(
@@ -70,7 +87,8 @@ function listen(
  */
 export function serveEngine(
   parent: ParentPort,
-  agents: ReadonlyMap<string, AgentAdapter>,
+  /** The agents for the start's choice; the real ones are made only when it names them. */
+  agents: (choice: EngineAgents) => ReadonlyMap<string, AgentAdapter>,
   env: () => Readonly<Record<string, string>>,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -80,7 +98,7 @@ export function serveEngine(
       if (start === null || main === undefined)
         return reject(new Error("The engine was started without its start."));
       let stopped = false;
-      const engine = listen(start, agents, env());
+      const engine = listen(start, agents(start.agents), env());
       // A stop during start-up waits for the start, then closes what it started.
       const stop = () => {
         if (stopped) return;
@@ -108,8 +126,10 @@ export function serveEngine(
 // Only in the utility process Electron started; a test calls `serveEngine` itself.
 const parentPort = (process as { parentPort?: ParentPort }).parentPort;
 if (parentPort !== undefined) {
-  serveEngine(parentPort, realAgents(), () =>
-    ownEnvironment(withLoginPath(process.env, process.platform)),
+  serveEngine(
+    parentPort,
+    (choice) => agentsFor(choice, realAgents),
+    () => ownEnvironment(withLoginPath(process.env, process.platform)),
   ).then(
     () => process.exit(0),
     (error: unknown) => {

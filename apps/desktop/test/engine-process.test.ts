@@ -105,6 +105,7 @@ function supervised() {
   let downs = 0;
   const engine = startEngineProcess({
     home: "/data/engine",
+    agents: "none",
     fork: (...args: unknown[]) => {
       forkArgs.push(args);
       const child = new FakeChild();
@@ -135,7 +136,7 @@ describe("the engine's process, from the main process", () => {
     expect(JSON.stringify(process.env)).not.toContain(secret);
     // One message, with the port the rest goes over.
     expect(children[0]!.posted).toEqual([
-      { message: { home: "/data/engine", secret }, transfer: [channels[0]!.port2] },
+      { message: { home: "/data/engine", secret, agents: "none" }, transfer: [channels[0]!.port2] },
     ]);
     expect(engine.running()).toBeNull();
     children[0]!.listening(4100);
@@ -219,7 +220,12 @@ describe("the engine's process, from the main process", () => {
       // The same home and the port it had, and a secret of its own.
       const { message } = children.at(-1)!.posted[0]!;
       expect(children.at(-1)!.posted).toHaveLength(1);
-      expect(message).toEqual({ home: "/data/engine", secret: expect.any(String), port: 4100 });
+      expect(message).toEqual({
+        home: "/data/engine",
+        secret: expect.any(String),
+        port: 4100,
+        agents: "none",
+      });
       expect(secrets.has(message.secret)).toBe(false);
       secrets.add(message.secret);
     }
@@ -292,6 +298,7 @@ describe("the engine's process, from the main process", () => {
     const channels: ReturnType<typeof fakeChannel>[] = [];
     const desktop = startDesktopEngine({
       home: "/data/engine",
+      agents: "none",
       fork: () => {
         const child = new FakeChild();
         children.push(child);
@@ -339,7 +346,11 @@ function inProcessEngine(home: string) {
       kill: () => true,
     });
     const agents = new Map([["codex", new ScriptedAgent({ turns: [] })]]);
-    void serveEngine(parent as unknown as ParentPort, agents, () => ({})).then(
+    void serveEngine(
+      parent as unknown as ParentPort,
+      () => agents,
+      () => ({}),
+    ).then(
       () => child.emit("exit", 0),
       () => child.emit("exit", 1),
     );
@@ -349,7 +360,7 @@ function inProcessEngine(home: string) {
     const { port1, port2 } = fakeChannel();
     return { port1: port1 as EngineChannelPort, port2: port2 as FakePort & MainPort };
   };
-  return { home, fork, channel, ports, starts };
+  return { home, agents: "none" as const, fork, channel, ports, starts };
 }
 
 /** Listens on `port` as soon as it is free: a program of someone else's, waiting for it. */

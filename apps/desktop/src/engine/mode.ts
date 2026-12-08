@@ -21,3 +21,33 @@ export function engineHome(
     throw new Error("An automated launch runs its engine only in a data folder of its own.");
   return join(launchData, "engine");
 }
+
+/** The agent kinds a launch that isn't a person's own may be given for real, by name. */
+const REAL_KINDS = ["codex", "claude"] as const;
+
+/**
+ * Which agents the engine gets: a person's own launch, the person's real ones; any other only the
+ * one kind `CLAWTRATE_REAL_AGENTS` names, as the engine's own real-run test reads it, else none.
+ */
+export type EngineAgents = "real" | "none" | { only: (typeof REAL_KINDS)[number] };
+
+export function engineAgents(
+  launch: SetupLaunch["kind"],
+  env: Readonly<Record<string, string | undefined>>,
+): EngineAgents {
+  if (launch === "production") return "real";
+  const only = REAL_KINDS.find((kind) => kind === env.CLAWTRATE_REAL_AGENTS);
+  return only === undefined ? "none" : { only };
+}
+
+/** The agents `choice` gives, from `real`, which is built only when the choice says so. */
+export function agentsFor<Adapter>(
+  choice: EngineAgents,
+  real: () => ReadonlyMap<string, Adapter>,
+): Map<string, Adapter> {
+  if (choice === "none") return new Map();
+  const all = real();
+  if (choice === "real") return new Map(all);
+  const adapter = all.get(choice.only);
+  return new Map(adapter === undefined ? [] : [[choice.only, adapter]]);
+}
