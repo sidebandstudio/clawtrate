@@ -316,10 +316,12 @@ describe("the control socket", () => {
       await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
       const path = join(home, CONTROL_SOCKET);
       const silent = Array.from({ length: MAX_CONTROL_CONNECTIONS }, () => raw(path));
-      // Past the limit, one is closed as it comes, with nothing said.
+      // Past the limit, one is told the engine is busy.
       await new Promise((resolve) => setTimeout(resolve, 200));
       const began = Date.now();
-      expect(await raw(path, '{"request":"status"}\n')).toBe("");
+      expect(await raw(path, '{"request":"status"}\n')).toBe(
+        `${JSON.stringify({ ok: false, reason: "busy" })}\n`,
+      );
       expect(Date.now() - began).toBeLessThan(CONTROL_DEADLINE_MS / 2);
       expect(await Promise.all(silent)).toEqual(silent.map(() => ""));
       expect(Date.now() - began).toBeGreaterThan(CONTROL_DEADLINE_MS / 2);
@@ -327,6 +329,47 @@ describe("the control socket", () => {
     },
     CONTROL_DEADLINE_MS * 4,
   );
+
+  it("cuts a connection once it has its answer, and says when it is busy", async () => {
+    const { personHome, home } = homes();
+    await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const path = join(home, CONTROL_SOCKET);
+    // Clients that read their answer and never close their side: each place is given back.
+    for (let round = 0; round < 2; round++) {
+      const answers = await Promise.all(
+        Array.from(
+          { length: MAX_CONTROL_CONNECTIONS },
+          () =>
+            new Promise<string>((resolve, reject) => {
+              const socket = connectSocket({ path, allowHalfOpen: true }, () =>
+                socket.write('{"request":"status"}\n'),
+              );
+              onTestFinished(() => void socket.destroy());
+              let got = "";
+              socket.on("data", (data) => (got += String(data)));
+              socket.once("end", () => resolve(got));
+              socket.once("error", reject);
+            }),
+        ),
+      );
+      for (const answer of answers) expect(answer).toContain('"ok":true');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await askControl(home, { request: "status" })).toMatchObject({ ok: true });
+
+    // At the limit, one more is told the engine is busy, and the command says so plainly.
+    const silent = Array.from({ length: MAX_CONTROL_CONNECTIONS }, () => {
+      const socket = connectSocket(path);
+      onTestFinished(() => void socket.destroy());
+      return new Promise<void>((resolve) => socket.once("connect", () => resolve()));
+    });
+    await Promise.all(silent);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const out = output();
+    await expect(
+      runStatus({ argv: ["--home", home], personHome, stdout: out.stream }),
+    ).rejects.toThrow(/^The engine is busy; try again in a moment\.$/);
+  });
 
   it("is this user's alone, and gone once the engine closes", async () => {
     const { personHome, home } = homes();

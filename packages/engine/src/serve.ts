@@ -198,6 +198,9 @@ async function ask(
     }
     throw error;
   }
+  if (!answer.ok && answer.reason === "busy") {
+    throw new Error("The engine is busy; try again in a moment.");
+  }
   if (!answer.ok) throw new Error(`The engine refused: ${answer.reason}.`);
   return answer;
 }

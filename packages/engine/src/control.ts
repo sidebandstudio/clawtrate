@@ -12,7 +12,7 @@ export const CONTROL_SOCKET = "control.sock";
 export const MAX_CONTROL_REQUEST_BYTES = 1024;
 /** A connection that has not sent its request by then is cut. */
 export const CONTROL_DEADLINE_MS = 5000;
-/** At most this many connections at once; another is closed as it comes. */
+/** At most this many connections at once; another is told the engine is busy. */
 export const MAX_CONTROL_CONNECTIONS = 4;
 
 /** The longest socket path the system takes, its closing zero byte included. */
@@ -109,20 +109,24 @@ export async function startControlSocket(
   }
 
   const open = new Set<Socket>();
+  /** The one answer a connection gets: once it is written, the connection is cut. */
+  const reply = (socket: Socket, answer: ControlAnswer): void => {
+    socket.removeAllListeners("data");
+    socket.end(`${JSON.stringify(answer)}\n`, () => socket.destroy());
+  };
   const serve = (socket: Socket): void => {
+    socket.on("error", () => socket.destroy());
+    if (open.size >= MAX_CONTROL_CONNECTIONS) return reply(socket, { ok: false, reason: "busy" });
     open.add(socket);
     const chunks: Buffer[] = [];
     let size = 0;
-    const answer = (reply: ControlAnswer): void => {
-      socket.removeAllListeners("data");
-      socket.end(`${JSON.stringify(reply)}\n`);
-    };
+    const answer = (given: ControlAnswer): void => reply(socket, given);
+    // Until the connection is gone, whether or not it has its answer.
     const deadline = setTimeout(() => socket.destroy(), CONTROL_DEADLINE_MS);
     socket.on("close", () => {
       clearTimeout(deadline);
       open.delete(socket);
     });
-    socket.on("error", () => socket.destroy());
     socket.on("data", (chunk: Buffer) => {
       const end = chunk.indexOf(0x0a);
       const part = end === -1 ? chunk : chunk.subarray(0, end);
@@ -130,7 +134,6 @@ export async function startControlSocket(
       size += part.length;
       if (size > MAX_CONTROL_REQUEST_BYTES) return answer({ ok: false, reason: "too large" });
       if (end === -1) return;
-      clearTimeout(deadline);
       try {
         answer(answerControl(engine, Buffer.concat(chunks).toString("utf8")));
       } catch {
@@ -141,7 +144,6 @@ export async function startControlSocket(
   };
 
   const server: Server = createServer(serve);
-  server.maxConnections = MAX_CONTROL_CONNECTIONS;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(path, () => {
