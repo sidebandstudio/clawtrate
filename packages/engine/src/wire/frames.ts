@@ -102,9 +102,11 @@ export interface TaskLine {
  * lists, newest change first. Its bytes are read with `task.files.file`.
  */
 export interface TaskChangedFile {
-  /** Its path in the bot's folder, its parts joined by `/`; its name alone when `outside`. */
+  /** Its exact path in the bot's folder, its parts joined by `/`, as the read takes it; never shown. Its name alone when `outside`. */
   path: string;
-  /** Outside the bot's folder: only its name is known here and its bytes are never read. */
+  /** What is shown of `path`: each control or format character as U+FFFD, cut when long. */
+  name: string;
+  /** Outside the bot's folder, or reached through a link: only its name is given and its bytes are never read. */
   outside: boolean;
   change: "made" | "changed" | "removed";
   /** When, in milliseconds since the epoch, and in which turn. */
@@ -117,8 +119,10 @@ export interface TaskChangedFile {
 
 /** One entry of a folder in a bot's folder, as `bot.workspace` lists it. A link is never followed. */
 export interface FolderEntry {
-  /** Its name, each control character in it shown as U+FFFD. */
+  /** What is shown of its name: each control or format character as U+FFFD, cut when long. */
   name: string;
+  /** Its exact path in the bot's folder, as `bot.workspace` and `bot.workspace.file` take it; never shown. */
+  path: string;
   kind: "file" | "folder" | "link" | "other";
   size: number;
   /** When it last changed, in milliseconds since the epoch. */
@@ -338,6 +342,8 @@ export interface ShellTask extends Task {
   preview: string;
   /** How many files `task.files` lists; absent from an engine before that read. */
   changedFiles?: number;
+  /** Goes up whenever that list changes, a file changed again or removed included: read it again. */
+  filesRev?: number;
 }
 
 /**

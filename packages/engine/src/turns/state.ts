@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-import { recordChanges } from "./changes.ts";
+import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
 import type {
   AgentRequest,
   FailureKind,
@@ -293,6 +293,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       JSON.stringify(event.payload.detail ?? null),
       turnId,
     );
+    if (event.payload.status === "completed") {
+      recordChanges(db, event, Number(event.payload.changesTotal) > ITEM_CHANGES_MAX);
+    }
+  },
+  /** More of a completed item's changes than its `item.changed` event carries. */
+  "item.files"(db, event) {
     recordChanges(db, event);
   },
   "request.changed"(db, event) {

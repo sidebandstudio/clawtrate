@@ -1,6 +1,6 @@
 import { titleEvents } from "../tasks/commands.ts";
 import { messageFiles } from "../tools/put.ts";
-import { checkedChanges } from "./changes.ts";
+import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import type {
   AgentRequest,
   Command,
@@ -325,6 +325,14 @@ const RUNNER: Record<string, Decider> = {
     if (turn?.status !== "running") return NOTHING;
     const { itemId, kind, status, title, detail } = command.payload;
     const changes = checkedChanges(command.payload.changes);
+    const total = Number(command.payload.changesTotal ?? changes?.length ?? 0);
+    const carried =
+      changes === undefined
+        ? {}
+        : {
+            changes: changes.slice(0, EVENT_CHANGES_MAX),
+            changesTotal: Math.max(total, changes.length),
+          };
     const payload = {
       turnId: turn.id,
       itemId,
@@ -332,9 +340,24 @@ const RUNNER: Record<string, Decider> = {
       status,
       title,
       detail: detail ?? null,
-      ...(changes === undefined ? {} : { changes }),
+      ...carried,
     };
-    return { events: [{ kind: "item.changed", taskId: turn.taskId, payload }], effects: [] };
+    const item: NewEvent = { kind: "item.changed", taskId: turn.taskId, payload };
+    // The rest of a completed item's changes go to its task's list in events of the same size.
+    const rest: NewEvent[] = [];
+    for (
+      let at = EVENT_CHANGES_MAX;
+      status === "completed" && at < (changes?.length ?? 0);
+      at += EVENT_CHANGES_MAX
+    ) {
+      const piece = changes?.slice(at, at + EVENT_CHANGES_MAX);
+      rest.push({
+        kind: "item.files",
+        taskId: turn.taskId,
+        payload: { turnId: turn.id, itemId, changes: piece },
+      });
+    }
+    return { events: [item, ...rest], effects: [] };
   },
 
   "turn.request"(state, command) {

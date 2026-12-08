@@ -15,22 +15,31 @@ import {
   type AgentAdapter,
   type ChangedFile,
   type ScriptStep,
+  type WorkItemStatus,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { ENGINE_PROTOCOL, FOLDER_FILE_MAX_BYTES, FOLDER_PAGE, startEngine } from "../src/index.ts";
+import {
+  ENGINE_PROTOCOL,
+  FOLDER_FILE_MAX_BYTES,
+  FOLDER_PAGE,
+  startEngine,
+  STILL_READING,
+} from "../src/index.ts";
+import { EVENT_CHANGES_MAX, ITEM_CHANGES_MAX } from "../src/turns/changes.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
-// A caller without `read`, for the one test that needs one.
-const scopes = vi.hoisted(() => ({ withoutRead: false }));
+// A caller given only some scopes, for the tests that need one.
+const scopes = vi.hoisted(() => ({ only: null as string[] | null }));
 vi.mock("../src/wire/scopes.ts", async (importOriginal) => {
   const original = await importOriginal<typeof Scopes>();
   return {
     ...original,
     credentialScopes(credential: string, ownerSecret: string) {
       const given = original.credentialScopes(credential, ownerSecret);
-      return scopes.withoutRead ? given?.filter((scope) => scope !== "read") : given;
+      const { only } = scopes;
+      return only === null ? given : given?.filter((scope) => only.includes(scope));
     },
   };
 });
@@ -137,6 +146,25 @@ async function turn(peer: Peer, taskId: string, count: number): Promise<string[]
   }
 }
 
+/** Reads sent together on one connection, their answers taken by id whatever their order. */
+async function readTogether(peer: Peer, asked: [string, Frame][]): Promise<Frame[]> {
+  const sent = asked.map(([kind, payload]) => {
+    const id = `r-${++ids}`;
+    peer.send({ t: "read", id, kind, payload });
+    return id;
+  });
+  const answers = new Map<string, Frame>();
+  while (answers.size < sent.length) {
+    const frame = await peer.next();
+    if (frame.t === "answer" && sent.includes(String(frame.id)))
+      answers.set(String(frame.id), frame);
+  }
+  return sent.map((id) => {
+    const answer = answers.get(id) as Frame;
+    return answer.ok === true ? (answer.value as Frame) : { refused: answer.reason };
+  });
+}
+
 const files = async (peer: Peer, taskId: string) =>
   (await read(peer, "task.files", { taskId })).files as Frame[];
 
@@ -194,6 +222,7 @@ describe("a task's files", () => {
     expect(await files(e.peer, taskId)).toEqual([
       {
         path: "elsewhere.txt",
+        name: "elsewhere.txt",
         outside: true,
         change: "changed",
         at: expect.any(Number),
@@ -203,6 +232,7 @@ describe("a task's files", () => {
       },
       {
         path: "old.txt",
+        name: "old.txt",
         outside: false,
         change: "removed",
         at: expect.any(Number),
@@ -212,6 +242,7 @@ describe("a task's files", () => {
       },
       {
         path: "out/report.txt",
+        name: "out/report.txt",
         outside: false,
         change: "changed",
         at: expect.any(Number),
@@ -221,6 +252,7 @@ describe("a task's files", () => {
       },
       {
         path: "notes.md",
+        name: "notes.md",
         outside: false,
         change: "made",
         at: expect.any(Number),
@@ -249,7 +281,11 @@ describe("a task's files", () => {
     const quiet = await newTask(e.peer, botId);
     e.plan(() => [SAY]);
     await turn(e.peer, quiet, 1);
-    expect(await read(e.peer, "task.files", { taskId: quiet })).toEqual({ files: [], next: null });
+    expect(await read(e.peer, "task.files", { taskId: quiet })).toEqual({
+      files: [],
+      next: null,
+      complete: true,
+    });
     const counted = await shell(e.peer, () => true);
     const countOf = (id: string) =>
       (counted.tasks as Frame[]).find((task) => task.id === id)?.changedFiles;
@@ -307,16 +343,21 @@ describe("a task's files", () => {
       ],
     ]);
     await turn(e.peer, taskId, 1);
+    // A file reached through a link in the bot's folder is outside it: its name alone is given.
     const present = Object.fromEntries(
-      (await files(e.peer, taskId)).map((file) => [file.path, [file.present, file.size]]),
+      (await files(e.peer, taskId)).map((file) => [
+        file.path,
+        [file.outside, file.present, file.size],
+      ]),
     );
     expect(present).toMatchObject({
-      "notes.md": [true, NOTES.length],
-      "link.txt": [false, null],
-      "linked/secret.txt": [false, null],
-      out: [false, null],
-      "big.bin": [true, FOLDER_FILE_MAX_BYTES + 1],
+      "notes.md": [false, true, NOTES.length],
+      "link.txt": [true, false, null],
+      "secret.txt": [true, false, null],
+      out: [false, false, null],
+      "big.bin": [false, true, FOLDER_FILE_MAX_BYTES + 1],
     });
+    expect(present["linked/secret.txt"]).toBeUndefined();
 
     const whole = await readAll(e.peer, taskId, "notes.md", 3);
     expect(whole).toMatchObject({ name: "notes.md", type: "text/plain", size: NOTES.length });
@@ -384,24 +425,228 @@ describe("a task's files", () => {
     expect(await read(e.peer, "task.files", { taskId })).toEqual({ refused: "No such task." });
   });
 
-  it("is read only by a caller that may read", async () => {
+  it("gives its list to a caller that may read, and the bot's folder only to one that may operate", async () => {
     const e = await engine();
-    const { botId } = await newBot(e);
+    const { botId, folder } = await newBot(e);
     const taskId = await newTask(e.peer, botId);
-    scopes.withoutRead = true;
-    onTestFinished(() => void (scopes.withoutRead = false));
-    const peer = await connect(e.started.port);
-    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
-    expect(await peer.next()).toMatchObject({ t: "welcome" });
+    writeFileSync(join(folder, "notes.md"), NOTES);
+    e.plan(() => [[changed("w1", [{ path: "notes.md", kind: "made" }])]]);
+    await turn(e.peer, taskId, 1);
+    onTestFinished(() => void (scopes.only = null));
     const asked: [string, Frame][] = [
       ["task.files", { taskId }],
       ["task.files.file", { taskId, path: "notes.md" }],
       ["bot.workspace", { botId }],
-      ["bot.workspace.file", { botId, path: "AGENTS.md" }],
+      ["bot.workspace.file", { botId, path: "notes.md" }],
     ];
-    for (const [kind, payload] of asked) {
-      expect(await read(peer, kind, payload)).toEqual({ refused: "not allowed" });
+    const answers = async (given: string[]) => {
+      scopes.only = given;
+      const peer = await connect(e.started.port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+      expect(await peer.next()).toMatchObject({ t: "welcome", scopes: given });
+      const answered: Frame[] = [];
+      for (const [kind, payload] of asked) answered.push(await read(peer, kind, payload));
+      return answered;
+    };
+    const [list, ...opened] = await answers(["read"]);
+    // The list is names and what happened to each: no bytes and no path outside the bot's folder.
+    expect(list).toEqual({
+      files: [
+        {
+          path: "notes.md",
+          name: "notes.md",
+          outside: false,
+          change: "made",
+          at: expect.any(Number),
+          turnId: expect.any(String),
+          present: true,
+          size: NOTES.length,
+        },
+      ],
+      next: null,
+      complete: true,
+    });
+    expect(opened).toEqual([
+      { refused: "not allowed" },
+      { refused: "not allowed" },
+      { refused: "not allowed" },
+    ]);
+    const all = await answers(["read", "operate"]);
+    expect(all.map((answer) => answer.refused)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("names a changed file only by its shown name in the bot's folder, whatever the agent called it", async () => {
+    const e = await engine();
+    const logged: string[] = [];
+    for (const method of ["log", "info", "warn", "error"] as const) {
+      vi.spyOn(console, method).mockImplementation((...args) => void logged.push(args.join(" ")));
     }
+    const { botId } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    // A made-up person's home, outside the engine's.
+    const person = join("/", "home", "someone", "notes.md");
+    const step = (
+      id: string,
+      title: string,
+      status: WorkItemStatus,
+      changes?: ChangedFile[],
+      detail?: string,
+    ): ScriptStep => ({
+      type: "work",
+      id,
+      kind: "file_change",
+      title,
+      status,
+      ...(changes && { changes }),
+      ...(detail !== undefined && { detail }),
+    });
+    e.plan((cwd) => [
+      [
+        // As one agent reports: a write that failed, an edit held for review, a path elsewhere.
+        step("c1", join(cwd, "draft.md"), "running", [
+          { path: join(cwd, "draft.md"), kind: "changed" },
+        ]),
+        step(
+          "c1",
+          join(cwd, "draft.md"),
+          "failed",
+          [{ path: join(cwd, "draft.md"), kind: "changed", applied: false }],
+          `File has not been read yet: ${join(cwd, "draft.md")}`,
+        ),
+        step("c2", join(cwd, "held.md"), "completed", [
+          { path: join(cwd, "held.md"), kind: "changed", applied: false },
+        ]),
+        step("c3", person, "completed", [{ path: person, kind: "changed" }]),
+        // Names with a control character and invisible ones are kept, and shown cleaned.
+        step("c4", join(cwd, "bell\u0007.md"), "completed", [
+          { path: join(cwd, "bell\u0007.md"), kind: "made" },
+          { path: join(cwd, "a\u200bb\ufeff\u2060\u00ad\u{e0041}.md"), kind: "made" },
+        ]),
+        // Every path dropped, and no changes at all: a plain title.
+        step("c5", join(cwd, "x\u0000y"), "completed", [
+          { path: join(cwd, "x\u0000y"), kind: "made" },
+        ]),
+        step("c6", join(cwd, "raw.md"), "completed"),
+        // As the other agent reports: one declined patch over two files.
+        step("x1", `${join(cwd, "a.md")}, ${person}`, "failed", [
+          { path: join(cwd, "a.md"), kind: "made", applied: false },
+          { path: person, kind: "changed", applied: false },
+        ]),
+      ],
+    ]);
+    await turn(e.peer, taskId, 1);
+    e.peer.send({ t: "follow", stream: "task", taskId });
+    const shown = await until(e.peer, (each) => each.t === "task.snapshot");
+    e.peer.send({ t: "unfollow", stream: "task", taskId });
+    const items = (shown.items as Frame[]).filter((item) => item.kind === "file_change");
+    expect(items.map((item) => [item.id, item.status, item.title])).toEqual([
+      ["c1", "failed", "draft.md"],
+      ["c2", "completed", "held.md"],
+      ["c3", "completed", "notes.md"],
+      ["c4", "completed", "bell\ufffd.md, a\ufffdb\ufffd\ufffd\ufffd\ufffd.md"],
+      ["c5", "completed", "File change"],
+      ["c6", "completed", "File change"],
+      ["x1", "failed", "a.md, notes.md"],
+    ]);
+    expect(items[0]?.detail).toBe("File has not been read yet: draft.md");
+    for (const item of items)
+      expect(`${item.title}${item.detail ?? ""}`).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+    // Only what happened is listed; each with its exact path, and a name to show.
+    expect(
+      (await files(e.peer, taskId)).map((file) => [file.path, file.name, file.outside]),
+    ).toEqual([
+      ["a\u200bb\ufeff\u2060\u00ad\u{e0041}.md", "a\ufffdb\ufffd\ufffd\ufffd\ufffd.md", false],
+      ["bell\u0007.md", "bell\ufffd.md", false],
+      ["notes.md", "notes.md", true],
+    ]);
+    await e.started.close();
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    const rows = [
+      ...db.prepare("SELECT payload_json AS text FROM events").all(),
+      ...db.prepare("SELECT COALESCE(error, '') || made_json AS text FROM receipts").all(),
+      ...db.prepare("SELECT title || detail_json AS text FROM items").all(),
+    ].map((row) => String(row.text));
+    db.close();
+    for (const text of [...rows, ...logged]) {
+      for (const path of [e.home, realpathSync(e.home), join("/", "home", "someone")]) {
+        expect(text).not.toContain(path);
+      }
+    }
+  });
+
+  it("keeps an item's title and events small, and says when a list is cut short", async () => {
+    const e = await engine();
+    const { botId } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const many = ITEM_CHANGES_MAX + 50;
+    const long = "n".repeat(1000);
+    e.plan(() => [
+      [
+        changed(
+          "w1",
+          Array.from({ length: many }, (_, n) => ({ path: `${long}/${n}.txt`, kind: "made" })),
+        ),
+      ],
+    ]);
+    await turn(e.peer, taskId, 1);
+    e.peer.send({ t: "follow", stream: "task", taskId });
+    const shown = await until(e.peer, (each) => each.t === "task.snapshot");
+    e.peer.send({ t: "unfollow", stream: "task", taskId });
+    const title = String((shown.items as Frame[])[0]?.title);
+    expect(title).toMatch(new RegExp(` and ${many - 3} more$`));
+    expect(title.length).toBeLessThan(400);
+    let listed = 0;
+    let page = await read(e.peer, "task.files", { taskId });
+    for (;;) {
+      listed += (page.files as Frame[]).length;
+      if (page.next === null) break;
+      page = await read(e.peer, "task.files", { taskId, after: page.next });
+    }
+    expect([listed, page.complete]).toEqual([ITEM_CHANGES_MAX, false]);
+    await e.started.close();
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    const events = db
+      .prepare("SELECT kind, payload_json FROM events WHERE kind IN ('item.changed', 'item.files')")
+      .all()
+      .map((row) => JSON.parse(String(row.payload_json)) as Frame);
+    db.close();
+    expect(Math.max(...events.map((event) => (event.changes as unknown[]).length))).toBe(
+      EVENT_CHANGES_MAX,
+    );
+    expect(events.filter((event) => event.changesTotal === many).length).toBeGreaterThan(0);
+    expect(Math.max(...events.map((event) => JSON.stringify(event).length))).toBeLessThan(250_000);
+  });
+
+  it("keeps on the task's row how many files it lists and a revision that moves at each change", async () => {
+    const e = await engine();
+    const { botId } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    e.plan(() => [
+      [
+        changed("w1", [
+          { path: "a.md", kind: "made" },
+          { path: "b.md", kind: "made" },
+        ]),
+      ],
+      [changed("w2", [{ path: "a.md", kind: "changed" }])],
+      [changed("w3", [{ path: "b.md", kind: "removed" }])],
+    ]);
+    const row = async () => {
+      const found = await shell(e.peer, () => true);
+      const task = (found.tasks as Frame[]).find((each) => each.id === taskId);
+      return [task?.changedFiles, task?.filesRev];
+    };
+    await turn(e.peer, taskId, 1);
+    expect(await row()).toEqual([2, 1]);
+    await turn(e.peer, taskId, 2);
+    expect(await row()).toEqual([2, 2]);
+    await turn(e.peer, taskId, 3);
+    expect(await row()).toEqual([2, 3]);
   });
 });
 
@@ -416,13 +661,27 @@ describe("a bot's folder", () => {
     symlinkSync(away, join(folder, "linked"));
     writeFileSync(join(folder, "bell\u0007.txt"), "");
     writeFileSync(join(folder, "\u202eevil.txt"), "");
+    for (const hidden of ["a\u200bb", "\ufeffc", "d\u2060", "e\u00ad", "f\u{e0041}"]) {
+      writeFileSync(join(folder, hidden), "");
+    }
     const top = await read(e.peer, "bot.workspace", { botId });
     const entries = top.entries as Frame[];
     const names = entries.map((entry) => entry.name as string);
-    expect(names).toEqual([...names].sort());
+    const paths = entries.map((entry) => entry.path as string);
+    expect(paths).toEqual([...paths].sort());
     expect(names).toContain("bell\ufffd.txt");
     expect(names).toContain("\ufffdevil.txt");
-    expect(names.some((name) => /[\p{Cc}\u202e]/u.test(name))).toBe(false);
+    expect(names.some((name) => /[\p{Cc}\p{Cf}]/u.test(name))).toBe(false);
+    // What is shown is cleaned; what is used is exact, and reads the file back.
+    const bell = entries.find((entry) => entry.name === "bell\ufffd.txt");
+    expect(bell?.path).toBe("bell\u0007.txt");
+    expect(await read(e.peer, "bot.workspace.file", { botId, path: bell?.path })).toMatchObject({
+      size: 0,
+      done: true,
+    });
+    for (const hidden of ["a\u200bb", "\ufeffc", "d\u2060", "e\u00ad", "f\u{e0041}"]) {
+      expect(names).toContain(hidden.replace(/[\p{Cf}]/gu, "\ufffd"));
+    }
     const byName = Object.fromEntries(entries.map((entry) => [entry.name, entry]));
     expect(byName["bot.json"]).toMatchObject({ kind: "file", engine: true });
     expect(byName["CLAUDE.md"]).toMatchObject({ kind: "file", engine: true });
@@ -433,7 +692,14 @@ describe("a bot's folder", () => {
 
     expect(await read(e.peer, "bot.workspace", { botId, path: "out" })).toEqual({
       entries: [
-        { name: "report.txt", kind: "file", size: 6, changedAt: expect.any(Number), engine: false },
+        {
+          name: "report.txt",
+          path: "out/report.txt",
+          kind: "file",
+          size: 6,
+          changedAt: expect.any(Number),
+          engine: false,
+        },
       ],
       next: null,
     });
@@ -469,8 +735,10 @@ describe("a bot's folder", () => {
       writeFileSync(join(folder, "many", `${String(n).padStart(4, "0")}.txt`), "");
     }
     const first = await read(e.peer, "bot.workspace", { botId, path: "many", limit: 10_000 });
-    expect((first.entries as Frame[]).length).toBe(FOLDER_PAGE);
-    expect(first.next).toBe(`${String(FOLDER_PAGE - 1).padStart(4, "0")}.txt`);
+    expect((first?.entries as Frame[]).length).toBe(FOLDER_PAGE);
+    // The mark is opaque: the last exact name, encoded.
+    const last = `${String(FOLDER_PAGE - 1).padStart(4, "0")}.txt`;
+    expect(first.next).toBe(Buffer.from(last).toString("base64url"));
     const rest = await read(e.peer, "bot.workspace", { botId, path: "many", after: first.next });
     expect((rest.entries as Frame[]).map((entry) => entry.name)).toEqual([
       `0${FOLDER_PAGE}.txt`,
@@ -479,6 +747,47 @@ describe("a bot's folder", () => {
     ]);
     expect(rest.next).toBeNull();
     const two = await read(e.peer, "bot.workspace", { botId, path: "many", limit: 2 });
-    expect([(two.entries as Frame[]).length, two.next]).toEqual([2, "0001.txt"]);
+    expect([(two.entries as Frame[]).length, two.next]).toEqual([
+      2,
+      Buffer.from("0001.txt").toString("base64url"),
+    ]);
+  });
+
+  it("orders and pages by exact names, even ones shown alike", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    mkdirSync(join(folder, "alike"));
+    for (const name of ["x\u0001", "x\u0002", "y"]) writeFileSync(join(folder, "alike", name), "");
+    const seen: string[] = [];
+    let after: unknown = null;
+    do {
+      const page = await read(e.peer, "bot.workspace", { botId, path: "alike", limit: 1, after });
+      seen.push(...(page.entries as Frame[]).map((entry) => String(entry.path)));
+      after = page.next;
+    } while (after !== null);
+    expect(seen).toEqual(["alike/x\u0001", "alike/x\u0002", "alike/y"]);
+  });
+
+  it("reads one folder at a time a connection, without holding the engine", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    mkdirSync(join(folder, "many"));
+    for (let n = 0; n < 5000; n++) writeFileSync(join(folder, "many", `${n}.txt`), "");
+    const [first, second] = await readTogether(e.peer, [
+      ["bot.workspace", { botId, path: "many" }],
+      ["bot.workspace", { botId, path: "many" }],
+    ]);
+    expect(second).toEqual({ refused: STILL_READING });
+    expect((first?.entries as Frame[]).length).toBe(FOLDER_PAGE);
+    // Another connection is not held back by this one.
+    const other = await owner(e.started.port);
+    const [mine, theirs] = await Promise.all([
+      read(e.peer, "bot.workspace", { botId, path: "many" }),
+      read(other, "bot.workspace", { botId, path: "many" }),
+    ]);
+    expect([(mine.entries as Frame[]).length, (theirs.entries as Frame[]).length]).toEqual([
+      FOLDER_PAGE,
+      FOLDER_PAGE,
+    ]);
   });
 });

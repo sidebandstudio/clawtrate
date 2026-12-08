@@ -57,8 +57,7 @@ const shown = (row: string): string =>
 export function shellTasks(db: DatabaseSync): ShellTask[] {
   return db
     .prepare(
-      `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
-         (SELECT COUNT(*) FROM task_changes WHERE task_id = tasks.id) AS changed_files
+      `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
        WHERE tasks.archived_at IS NULL
@@ -72,6 +71,7 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
       preview:
         row.last_text === null ? "" : cutAtWord(oneLine(String(row.last_text)), PREVIEW_MAX_CHARS),
       changedFiles: Number(row.changed_files),
+      filesRev: Number(row.files_rev),
     }));
 }
 

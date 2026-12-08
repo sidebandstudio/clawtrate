@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import type { EngineRecord } from "../record.ts";
+import type { DirectCall } from "../server.ts";
 import type { BotSetup } from "../turns/runner.ts";
 import { typeOf } from "../tools/send-file.ts";
 import type { Payload } from "../types.ts";
@@ -17,7 +18,7 @@ import {
   FOLDER_FILE_MAX_BYTES,
   FOLDER_PAGE,
   FOLDER_PIECE_BYTES,
-  botFileSizes,
+  botPathFacts,
   listBotFiles,
   listBotFolder,
   listBots,
@@ -30,6 +31,7 @@ import {
   removeBot,
   restoreBot,
   setPicture,
+  shownName,
   turnText,
   updateBot,
   writeBotFile,
@@ -212,11 +214,19 @@ function aboutReadyBot(
       if (!isReady(record, botId)) return { refused: NO_SUCH_BOT };
       return { value: answer(botId, payload) };
     } catch (error) {
-      if (!(error instanceof BotError)) throw error;
-      return { refused: error.code === "changed" ? "stale" : sentence(error.message) };
+      return refusalOf(error);
     }
   };
 }
+
+/** Why the file work refused, as a request's answer; any other failure is thrown again. */
+function refusalOf(error: unknown): { refused: string } {
+  if (!(error instanceof BotError)) throw error;
+  return { refused: error.code === "changed" ? "stale" : sentence(error.message) };
+}
+
+/** Why a second `bot.workspace` of one connection is refused while its first still reads. */
+export const STILL_READING = "Another folder is still being read.";
 
 const BAD_READ = "Bad read.";
 
@@ -268,23 +278,53 @@ export function folderFile(
 export function botReaders(options: {
   record: EngineRecord;
   botsRoot: string;
-}): Record<string, DirectRequest> {
+}): Record<string, DirectRequest | DirectCall> {
   const { record, botsRoot } = options;
+  /** The connections, by their signal, with a folder being read. */
+  const reading = new WeakSet<AbortSignal>();
+  /** What the folder's page asks for, checked before anything is read. */
+  const folderPage = aboutReadyBot(record, (botId, payload) => {
+    const { path = "", after = null } = payload;
+    if (typeof path !== "string" || (after !== null && typeof after !== "string")) {
+      throw new BotError("invalid", "bad read");
+    }
+    // The mark is the last exact name given, encoded: it is never compared as it is shown.
+    const mark = after === null ? null : Buffer.from(after, "base64url").toString();
+    if (mark !== null && Buffer.from(mark).toString("base64url") !== after) {
+      throw new BotError("invalid", "bad read");
+    }
+    const limit = Math.min(wholeNumber(payload, "limit", 1, FOLDER_PAGE), FOLDER_PAGE);
+    return { botId, path, mark, limit };
+  });
   return {
     "bot.files": aboutReadyBot(record, (botId) => ({ files: listBotFiles(botsRoot, botId) })),
     "bot.file": aboutReadyBot(record, (botId, payload) =>
       readBotFile(botsRoot, botId, payloadText(payload, "name")),
     ),
     // One folder of the bot's folder a level at a time, and a piece of a file in it.
-    "bot.workspace": aboutReadyBot(record, (botId, payload) => {
-      const { path = "", after = null } = payload;
-      if (typeof path !== "string" || (after !== null && typeof after !== "string")) {
-        throw new BotError("invalid", "bad read");
+    // One read of a folder at a time a connection: a second is refused while the first reads.
+    async "bot.workspace"(payload: Payload, signal: AbortSignal) {
+      if (reading.has(signal)) return { refused: STILL_READING };
+      const asked = folderPage(payload);
+      if ("refused" in asked) return asked;
+      const { botId, path, mark, limit } = asked.value as {
+        botId: string;
+        path: string;
+        mark: string | null;
+        limit: number;
+      };
+      reading.add(signal);
+      try {
+        const { entries, next } = await listBotFolder(botsRoot, botId, path, mark, limit);
+        const after = next === null ? null : Buffer.from(next).toString("base64url");
+        return { value: { entries, next: after } };
+      } catch (error) {
+        return refusalOf(error);
+      } finally {
+        reading.delete(signal);
       }
-      const limit = Math.min(wholeNumber(payload, "limit", 1, FOLDER_PAGE), FOLDER_PAGE);
-      return listBotFolder(botsRoot, botId, path, after, limit);
-    }),
-    "bot.workspace.file": (payload) =>
+    },
+    "bot.workspace.file": (payload: Payload) =>
       typeof payload.botId === "string"
         ? folderFile(record, botsRoot, payload.botId, payload)
         : { refused: BAD_READ },
@@ -338,7 +378,12 @@ export function taskFileReaders(options: {
       if (typeof taskId !== "string") return { refused: BAD_READ };
       if (after !== null && !Number.isSafeInteger(after)) return { refused: BAD_READ };
       if (!Number.isSafeInteger(limit) || (limit as number) < 1) return { refused: BAD_READ };
-      const page = valueOf<{ botId: string; rows: Payload[]; next: number | null }>(
+      const page = valueOf<{
+        botId: string;
+        complete: boolean;
+        rows: Payload[];
+        next: number | null;
+      }>(
         record.readers()["task.changes"]?.({
           taskId,
           after,
@@ -346,16 +391,20 @@ export function taskFileReaders(options: {
         }),
       );
       if ("refused" in page) return page;
+      // Each row inside is walked as a file read walks it: one reached through a link is outside.
       const inside = page.rows.filter((row) => row.outside === 0).map((row) => String(row.path));
-      const sizes = isReady(record, page.botId)
-        ? botFileSizes(botsRoot, page.botId, inside)
-        : inside.map(() => null);
-      const sizeOf = new Map(inside.map((path, index) => [path, sizes[index] ?? null]));
+      const facts = isReady(record, page.botId)
+        ? botPathFacts(botsRoot, page.botId, inside)
+        : inside.map(() => ({ size: null, linked: false }));
+      const factsOf = new Map(inside.map((path, index) => [path, facts[index]]));
       const files = page.rows.map((row): TaskChangedFile => {
-        const outside = row.outside === 1;
-        const size = outside ? null : (sizeOf.get(String(row.path)) ?? null);
+        const fact = row.outside === 1 ? undefined : factsOf.get(String(row.path));
+        const outside = fact === undefined || fact.linked;
+        const path = outside ? (String(row.path).split("/").at(-1) as string) : String(row.path);
+        const size = outside ? null : fact.size;
         return {
-          path: String(row.path),
+          path,
+          name: shownName(path),
           outside,
           change: String(row.change) as TaskChangedFile["change"],
           at: Number(row.changed_at),
@@ -364,7 +413,7 @@ export function taskFileReaders(options: {
           size,
         };
       });
-      return { value: { files, next: page.next } };
+      return { value: { files, next: page.next, complete: page.complete } };
     },
     "task.files.file"(payload) {
       const { taskId, path } = payload;

@@ -58,11 +58,12 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.get": "read",
   "checkin.runs": "read",
   "devices.list": "manage",
-  // What a task's agent made, changed or removed, and the bot's folder, a level at a time.
+  // The list of what a task's agent made, changed or removed: names and what happened to each.
   "task.files": "read",
-  "task.files.file": "read",
-  "bot.workspace": "read",
-  "bot.workspace.file": "read",
+  // A file's bytes and the bot's folder: opening the bot's folder needs operate.
+  "task.files.file": "operate",
+  "bot.workspace": "operate",
+  "bot.workspace.file": "operate",
 };
 
 /**

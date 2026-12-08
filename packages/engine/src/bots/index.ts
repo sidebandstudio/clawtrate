@@ -14,6 +14,7 @@ import {
   type BigIntStats,
   type Stats,
 } from "node:fs";
+import { opendir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AGENTS,
@@ -42,7 +43,6 @@ import {
   hashText,
   isDeviceName,
   confirmFolders,
-  namesIn,
   readBytes,
   readFile,
   readPiece,
@@ -705,39 +705,59 @@ export function readBotPiece(
   });
 }
 
+/** What is at a path in a bot's folder, looked at without following a link. */
+export interface PathFacts {
+  /** The plain file's size; null when no plain file is reached. */
+  size: number | null;
+  /** A link at some part of the way, the last included: the file is not inside the folder. */
+  linked: boolean;
+}
+
 /**
- * The size of the plain file at each path in the bot's folder, or null where none is: nothing
- * there, a link on the way or at the end, a folder, or a bot that is not there.
+ * What is at each path in the bot's folder, each part looked at in turn and no link followed;
+ * nothing for a path that is not one inside the folder, or a bot that is not there.
  */
-export function botFileSizes(
-  root: string,
-  id: string,
-  paths: readonly string[],
-): (number | null)[] {
+export function botPathFacts(root: string, id: string, paths: readonly string[]): PathFacts[] {
+  const none: PathFacts = { size: null, linked: false };
   let folder: string;
   try {
     folder = openBot(root, id).folder;
   } catch {
-    return paths.map(() => null);
+    return paths.map(() => none);
   }
-  return paths.map((path) => {
+  return paths.map((path): PathFacts => {
     try {
       const parts = partsInside(path);
-      const folders = walk(folder, parts.slice(0, -1), false);
-      const entry = folders && entryAt(join(folders.at(-1)?.path ?? folder, parts.at(-1) ?? ""));
-      return entry?.isFile() === true ? entry.size : null;
+      let at = folder;
+      for (const [index, part] of parts.entries()) {
+        at = join(at, part);
+        const entry = entryAt(at);
+        if (entry === undefined) return none;
+        if (entry.isSymbolicLink()) return { size: null, linked: true };
+        if (index === parts.length - 1)
+          return { size: entry.isFile() ? entry.size : null, linked: false };
+        if (!entry.isDirectory()) return none;
+      }
+      return none;
     } catch {
-      return null;
+      return none;
     }
   });
 }
 
-/** Control characters, line and paragraph separators, and the marks that turn text around. */
-const CONTROL = /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u;
-/** Whether the text holds a control character or a mark that turns text around. */
-export const hasControl = (text: string): boolean => CONTROL.test(text);
-/** The name with each of those shown as U+FFFD. */
-const cleaned = (name: string): string => name.replace(new RegExp(CONTROL, "gu"), "\ufffd");
+/** Control and format characters (zero-width, joiners, marks that turn text, tags) and line breaks. */
+const UNSHOWN = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
+/** A name is shown with at most this many characters. */
+export const SHOWN_NAME_CHARS = 512;
+
+/**
+ * A name as it is shown, never as it is used: each control or format character as U+FFFD, and at
+ * most `max` characters, the last of them "…" when it was cut.
+ */
+export function shownName(name: string, max = SHOWN_NAME_CHARS): string {
+  const chars = [...name.replace(UNSHOWN, "\ufffd")];
+  return chars.length <= max ? chars.join("") : `${chars.slice(0, max - 1).join("")}…`;
+}
 
 const kindOf = (entry: Stats): FolderEntry["kind"] =>
   entry.isSymbolicLink()
@@ -748,38 +768,59 @@ const kindOf = (entry: Stats): FolderEntry["kind"] =>
         ? "file"
         : "other";
 
+/** Names read from a folder at a time; the event loop is free between them. */
+const FOLDER_READ_BATCH = 256;
+
 /**
- * One folder of the bot's folder (its top for ""), a page of `limit` entries in name order after
- * the name `after`: each as it is, a link as a link, never followed. `next` is the name the next
- * page starts after, null on the last page.
+ * One folder of the bot's folder (its top for ""), a page of `limit` entries in the order of
+ * their exact names after the exact name `after`: each as it is, a link as a link, never followed.
+ * The folder is read a batch at a time and only the page's worth of names is kept. `next` is the
+ * exact name the next page starts after, null on the last page.
  */
-export function listBotFolder(
+export async function listBotFolder(
   root: string,
   id: string,
   path: string,
   after: string | null,
   limit: number,
-): { entries: FolderEntry[]; next: string | null } {
-  return guard(label(id), () => {
+): Promise<{ entries: FolderEntry[]; next: string | null }> {
+  const { parts, folders } = guard(label(id), () => {
     const parts = path === "" ? [] : partsInside(path);
     const folders = walk(openBot(root, id).folder, parts, false);
     if (folders === undefined) throw new BotError("not-found", "no such folder");
-    const at = folders.at(-1)?.path as string;
-    const names = namesIn(folders)
-      .map((name) => ({ name, shown: cleaned(name) }))
-      .filter(({ shown }) => after === null || shown > after)
-      .sort((a, b) => (a.shown < b.shown ? -1 : a.shown > b.shown ? 1 : 0));
-    const entries: FolderEntry[] = [];
-    let next: string | null = null;
-    for (const { name, shown } of names) {
-      if (entries.length === limit) {
-        next = entries.at(-1)?.name ?? null;
-        break;
+    return { parts, folders };
+  });
+  const at = folders.at(-1)?.path as string;
+  // The smallest names after the mark, in order, one more than a page to tell there are more.
+  const kept: string[] = [];
+  try {
+    const folder = await opendir(at, { bufferSize: FOLDER_READ_BATCH });
+    for await (const { name } of folder) {
+      if (after !== null && name <= after) continue;
+      if (kept.length > limit && name >= (kept.at(-1) as string)) continue;
+      let low = 0;
+      for (let high = kept.length; low < high;) {
+        const middle = (low + high) >> 1;
+        if ((kept[middle] as string) < name) low = middle + 1;
+        else high = middle;
       }
+      kept.splice(low, 0, name);
+      if (kept.length > limit + 1) kept.pop();
+    }
+  } catch (error) {
+    guard(label(id), () => {
+      throw error;
+    });
+  }
+  return guard(label(id), () => {
+    confirmFolders(folders);
+    const entries: FolderEntry[] = [];
+    for (const name of kept.slice(0, limit)) {
       const entry = entryAt(join(at, name));
       if (entry === undefined) continue; // Gone since the folder was read.
       entries.push({
-        name: shown,
+        name: shownName(name),
+        path: [...parts, name].join("/"),
         kind: kindOf(entry),
         size: entry.size,
         changedAt: Math.floor(entry.mtimeMs),
@@ -787,7 +828,7 @@ export function listBotFolder(
       });
     }
     confirmFolders(folders);
-    return { entries, next };
+    return { entries, next: kept.length > limit ? (kept[limit - 1] as string) : null };
   });
 }
 

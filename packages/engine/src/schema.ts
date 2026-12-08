@@ -398,7 +398,8 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: 15,
     // What a task's agent made, changed or removed, one row a file with what happened to it last.
-    // A change takes a new id, so the newest change has the highest.
+    // A change takes a new id, so the newest change has the highest. The task's row counts the
+    // files, goes up a revision at each change of its list, and notes a list cut short.
     sql: `
       CREATE TABLE IF NOT EXISTS task_changes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -411,6 +412,9 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         UNIQUE (task_id, outside, path)
       );
       CREATE INDEX IF NOT EXISTS task_changes_by_task ON task_changes (task_id, id);
+      ALTER TABLE tasks ADD COLUMN changed_files INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN files_rev INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN files_cut INTEGER NOT NULL DEFAULT 0;
     `,
   },
 ];

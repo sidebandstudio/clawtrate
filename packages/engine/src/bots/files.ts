@@ -32,7 +32,6 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readdirSync,
   readSync,
   renameSync,
   rmdirSync,
@@ -99,13 +98,6 @@ function confirm(folders: readonly Folder[]): void {
       throw new BotError("invalid", "a folder changed while it was in use");
     }
   }
-}
-
-/** The names in the last of `folders`, checked afterwards to have come from that very folder. */
-export function namesIn(folders: readonly Folder[]): string[] {
-  const names = readdirSync(lastOf(folders).path);
-  confirm(folders);
-  return names;
 }
 
 /** Throws unless every folder is still the real folder first seen at its path. */

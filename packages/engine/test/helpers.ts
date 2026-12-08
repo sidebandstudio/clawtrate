@@ -4,8 +4,16 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Takes the task changes' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_TASK_CHANGES = `
+  DROP TABLE task_changes;
+  ALTER TABLE tasks DROP COLUMN changed_files;
+  ALTER TABLE tasks DROP COLUMN files_rev;
+  ALTER TABLE tasks DROP COLUMN files_cut;
+`;
+
 /** Takes the message files' migration back out, for a test that stands in for a record from before it. */
-export const BEFORE_MESSAGE_FILES = "ALTER TABLE messages DROP COLUMN files_json;";
+export const BEFORE_MESSAGE_FILES = `${BEFORE_TASK_CHANGES} ALTER TABLE messages DROP COLUMN files_json;`;
 
 /** Takes the subscriptions' migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_SUBSCRIPTIONS = `
