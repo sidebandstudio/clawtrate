@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import {
@@ -555,8 +563,7 @@ describe("the agent's files", () => {
     const notes = await putFile(peer, taskId, "notes.txt", TEXT);
     await command(peer, "message.send", { taskId, text: "Look", files: [picture, notes] });
     const shown = await ended(peer, taskId, 1);
-    const turnId = String((shown.turns as Frame[])[0]?.id);
-    const folder = join(home, "turn-files", turnId);
+    const folder = join(home, "task-files", taskId);
     expect(given).toEqual([
       {
         text: "Look",
@@ -576,8 +583,8 @@ describe("the agent's files", () => {
         ],
       },
     ]);
-    // The copies go with the turn; the stored message is the person's words and the files' facts.
-    expect(existsSync(folder)).toBe(false);
+    // The copies stay for later turns; the stored message is the person's words and the files' facts.
+    expect(existsSync(join(folder, picture, "photo.png"))).toBe(true);
     const person = messagesOf(shown).find((each) => each.role === "person");
     expect(person?.text).toBe("Look");
     expect(JSON.stringify(person)).not.toContain(home);
@@ -612,7 +619,7 @@ describe("the agent's files", () => {
       [names[2], "file.txt", TEXT.toString("base64")],
       [names[3], "env", TEXT.toString("base64")],
     ]);
-    for (const file of files) expect(file.path.startsWith(join(home, "turn-files"))).toBe(true);
+    for (const file of files) expect(file.path.startsWith(join(home, "task-files"))).toBe(true);
   });
 
   it("fails a turn whose files cannot be copied with one plain sentence", async () => {
@@ -634,6 +641,50 @@ describe("the agent's files", () => {
       "The files sent with this message could not be made ready for the bot.",
     );
     expect(JSON.stringify(await snapshot(peer, taskId))).not.toContain(home);
+  });
+
+  it("keeps a task's copies for later turns, until the task goes, never following a link", async () => {
+    const { home, port, given, release } = await started({ turns: [SAY, HOLD, SAY, SAY] });
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const notes = await putFile(peer, taskId, "notes.txt", TEXT);
+    await command(peer, "message.send", { taskId, text: "Read", files: [notes] });
+    await ended(peer, taskId, 1);
+    const copy = given[0]?.files[0]?.path ?? "";
+    // A later turn about the file can still read what the first one named.
+    await command(peer, "message.send", { taskId, text: "Again" });
+    await vi.waitFor(() => expect(given).toHaveLength(2));
+    expect(readFileSync(copy)).toEqual(TEXT);
+    // A message cancelled before its turn is never copied.
+    const cancelled = await putFile(peer, taskId, "never.txt", TEXT);
+    const third = await command(peer, "message.send", { taskId, text: "No", files: [cancelled] });
+    await command(peer, "queued.cancel", { messageId: sentId(third) });
+    release();
+    await ended(peer, taskId, 2);
+    expect(listed(join(home, "task-files", taskId))).toEqual([notes]);
+    // A link the agent left in the folder is removed, not followed.
+    const outside = join(tempDir("engine-outside-"), "kept.txt");
+    writeFileSync(outside, TEXT);
+    symlinkSync(join(outside, ".."), join(home, "task-files", taskId, "link"));
+    expect(await command(peer, "task.delete", { taskId })).toMatchObject({ ok: true });
+    expect(existsSync(join(home, "task-files", taskId))).toBe(false);
+    expect(readFileSync(outside)).toEqual(TEXT);
+  });
+
+  it("removes at start a task folder that belongs to no task", async () => {
+    const home = join(tempDir("engine-files-"), "home");
+    const first = await engine({ home });
+    const peer = await owner(first.engine.port);
+    const { taskId } = await botAndTask(peer);
+    await command(peer, "message.send", {
+      taskId,
+      files: [await putFile(peer, taskId, "a.txt", TEXT)],
+    });
+    await ended(peer, taskId, 1);
+    await first.engine.close();
+    mkdirSync(join(home, "task-files", "no-such-task", "f1"), { recursive: true });
+    await engine({ home });
+    expect(listed(join(home, "task-files"))).toEqual([taskId]);
   });
 
   it("runs a queued message with its files, and a cancelled one's files are gone", async () => {
@@ -729,7 +780,7 @@ describe("the agent's files", () => {
     expect(kept.length).toBeGreaterThan(0);
     for (const text of kept) {
       expect(text).not.toContain(home);
-      expect(text).not.toContain("turn-files");
+      expect(text).not.toContain("task-files");
       expect(text).not.toContain("made-up line");
       expect(text).not.toContain(unique.toString("base64").slice(0, 24));
     }

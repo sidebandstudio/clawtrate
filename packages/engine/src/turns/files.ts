@@ -1,9 +1,19 @@
-// What an agent is handed of a person's files: a copy of each in a folder of the turn's own,
-// `<home>/turn-files/<turnId>/<fileId>/<safe name>`. The copy's name is the engine's own making, so
-// every disk takes it; the person's name goes beside the path in what the agent is told. What the
-// agent writes there never reaches the store. The folder goes when the turn ends, and at the next
-// start if a run died. No error of this module says a path or the system's own words.
-import { constants, copyFileSync, mkdirSync, rmSync } from "node:fs";
+// What an agent is handed of a person's files: a copy of each in a folder of the task's own,
+// `<home>/task-files/<taskId>/<fileId>/<safe name>`, made when a turn first carries the file and
+// kept while the task is, so a later turn can still read what an earlier one named. The copy's
+// name is the engine's own making, so every disk takes it; the person's name goes beside the path
+// in what the agent is told. What the agent writes there never reaches the store. A task's folder
+// goes when the task is deleted or its bot purged, and at start when it belongs to no task. No
+// error of this module says a path or the system's own words.
+import {
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { TurnFile } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
@@ -17,6 +27,7 @@ export const FILES_NOT_READY =
 const STEM_CHARS = 40;
 /** Names some systems keep for devices, with or without an ending. */
 const RESERVED = /^(?:con|prn|aux|nul|com\d|lpt\d)$/i;
+const ID = /^[\w-]+$/;
 
 /**
  * A name every disk takes for a copy of the file the person named `name`: the plain letters,
@@ -34,25 +45,45 @@ export function safeName(name: string): string {
   return `${stem === "" || RESERVED.test(stem) ? "file" : stem}${kept}`;
 }
 
-export interface TurnFiles {
+export interface TaskFiles {
   /**
-   * Copies of the task's files into the turn's folder: their paths, names and types, in order.
-   * Throws `FILES_NOT_READY` when one cannot be copied.
+   * The task's files as its agent is handed them, each copied the first time: their paths, names
+   * and types, in order. Throws `FILES_NOT_READY` when one cannot be copied.
    */
-  give(turnId: string, taskId: string, fileIds: readonly string[]): TurnFile[];
-  /** Removes the turn's folder. */
-  remove(turnId: string): void;
+  give(taskId: string, fileIds: readonly string[]): TurnFile[];
+  /** Stops removing folders as tasks go. */
+  close(): void;
 }
 
-export function createTurnFiles(home: string, record: EngineRecord, store: FileStore): TurnFiles {
-  const folder = join(home, "turn-files");
-  rmSync(folder, { recursive: true, force: true });
-  const turnFolder = (turnId: string): string => {
-    if (!/^[\w-]+$/.test(turnId)) throw new Error(FILES_NOT_READY);
-    return join(folder, turnId);
+export function createTaskFiles(home: string, record: EngineRecord, store: FileStore): TaskFiles {
+  const folder = join(home, "task-files");
+  const taskFolder = (taskId: string): string => {
+    if (!ID.test(taskId)) throw new Error(FILES_NOT_READY);
+    return join(folder, taskId);
   };
+  /** Removes, without following a link, each task's folder whose task is gone. */
+  const sweep = (): void => {
+    let names: string[];
+    try {
+      names = readdirSync(folder);
+    } catch {
+      return; // Nothing was ever copied.
+    }
+    for (const name of names) {
+      if (record.view((state) => state.task(name)) !== undefined) continue;
+      try {
+        rmSync(join(folder, name), { recursive: true, force: true });
+      } catch {
+        // Tried again at the next start.
+      }
+    }
+  };
+  sweep();
+  const unsubscribe = record.subscribe((event) => {
+    if (event.kind === "task.deleted" || event.kind === "bot.purged") sweep();
+  });
   return {
-    give(turnId, taskId, fileIds) {
+    give(taskId, fileIds) {
       const files: TurnFile[] = [];
       for (const fileId of fileIds) {
         const found = record.readers()["file.stored"]?.({ taskId, fileId });
@@ -61,11 +92,16 @@ export function createTurnFiles(home: string, record: EngineRecord, store: FileS
         if (row === null) continue;
         const name = String(row.name);
         try {
-          if (!/^[\w-]+$/.test(fileId)) throw new Error("Not a file's id.");
-          const own = join(turnFolder(turnId), fileId);
-          mkdirSync(own, { recursive: true, mode: 0o700 });
+          if (!ID.test(fileId)) throw new Error("Not a file's id.");
+          const own = join(taskFolder(taskId), fileId);
           const path = join(own, safeName(name));
-          copyFileSync(store.path(String(row.hash)), path, constants.COPYFILE_FICLONE);
+          if (!existsSync(path)) {
+            mkdirSync(own, { recursive: true, mode: 0o700 });
+            // Whole or not at all: a copy cut short is never handed over later.
+            const part = `${path}.part`;
+            copyFileSync(store.path(String(row.hash)), part, constants.COPYFILE_FICLONE);
+            renameSync(part, path);
+          }
           files.push({ path, name, mimeType: String(row.type) });
         } catch {
           throw new Error(FILES_NOT_READY);
@@ -73,12 +109,6 @@ export function createTurnFiles(home: string, record: EngineRecord, store: FileS
       }
       return files;
     },
-    remove(turnId) {
-      try {
-        rmSync(turnFolder(turnId), { recursive: true, force: true });
-      } catch {
-        // What is left goes at the next start.
-      }
-    },
+    close: unsubscribe,
   };
 }

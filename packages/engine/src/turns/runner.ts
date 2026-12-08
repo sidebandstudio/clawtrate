@@ -17,7 +17,7 @@ import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
-import type { TurnFiles } from "./files.ts";
+import type { TaskFiles } from "./files.ts";
 import type { Live } from "./live.ts";
 
 /** A task's agent session is closed after this long without a turn. */
@@ -75,7 +75,7 @@ export interface TurnRunnerOptions {
   /** The engine's tools for agents; without it a session is opened with none. */
   tools?: ToolGrants;
   /** Hands the agent the files a person's message carries; without it, a turn gets none. */
-  files?: TurnFiles;
+  files?: TaskFiles;
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -287,7 +287,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
     if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
-    files?.remove(turn.id);
     const held = turn.session;
     if (held !== undefined && sessions.get(turn.taskId) === held) {
       held.closeIdle = clock.after(SESSION_IDLE_MS, () => void closeSession(turn.taskId, held));
@@ -311,7 +310,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     files === undefined || message.files.length === 0
       ? []
       : files.give(
-          turn.id,
           turn.taskId,
           message.files.map((file) => file.id),
         );

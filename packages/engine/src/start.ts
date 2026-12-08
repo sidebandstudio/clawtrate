@@ -29,7 +29,7 @@ import { TOOLS_RULES } from "./tools/index.ts";
 import { createFileStore, sweepUnused } from "./tools/files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
-import { createTurnFiles } from "./turns/files.ts";
+import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
 import {
   createTunnel,
@@ -152,6 +152,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let worker: Worker | undefined;
   let server: EngineServer | undefined;
   let tools: ToolEndpoint | undefined;
+  let taskFiles: TaskFiles | undefined;
   let uploads: Uploads | undefined;
   let scheduler: CheckInScheduler | undefined;
   let programs: AgentWork | undefined;
@@ -172,6 +173,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       // Every token ends with the engine, and every unfinished upload.
       tools?.close();
       uploads?.close();
+      taskFiles?.close();
       tunnel?.close();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
@@ -316,7 +318,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       env: { ...env },
       situation,
       tools,
-      files: createTurnFiles(folder, record, files),
+      files: (taskFiles = createTaskFiles(folder, record, files)),
     });
     const turns = runner;
     worker = record.startWorker({
