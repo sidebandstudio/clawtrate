@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { sep } from "node:path";
 import {
   ProgramNotFoundError,
   type AgentAdapter,
@@ -17,6 +19,7 @@ import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
+import { namedChange } from "./changes.ts";
 import type { TaskFiles } from "./files.ts";
 import type { Live } from "./live.ts";
 
@@ -117,6 +120,25 @@ const FAILURE_KINDS: Record<TurnFailure["kind"], FailureKind> = {
 const zonedTime = (text: string | undefined): number =>
   text !== undefined && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text) ? Date.parse(text) : NaN;
 
+/** The folder with its links resolved, or undefined when that cannot be told. */
+function realFolderOf(folder: string): string | undefined {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A title that starts with the session's folder, from inside it. */
+function inFolder(held: Pick<Held, "folder" | "realFolder">, title: string): string {
+  for (const folder of [held.folder, held.realFolder]) {
+    if (folder !== undefined && title.startsWith(`${folder}${sep}`)) {
+      return title.slice(folder.length + 1);
+    }
+  }
+  return title;
+}
+
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** A turn that could not run: its agent's program is not on this computer, or the error's words. */
@@ -131,6 +153,9 @@ interface Held {
   /** The bot's setup it was opened with; a change opens a new one. */
   readonly key: string;
   readonly botId: string;
+  /** The bot's folder it runs in, and that folder with its links resolved, as a program may name it. */
+  readonly folder: string;
+  readonly realFolder: string | undefined;
   /** The subscription it was opened under, which what it reports is about. */
   readonly subscription: string;
   /** Opened fresh because its task's conversation was made under another subscription. */
@@ -382,8 +407,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return onMessage(turn, event);
       case "work_item": {
         markAnswered(turn);
-        const { id: itemId, kind, status, title, detail } = event;
-        report(turn, "turn.item", { itemId, kind, status, title, detail: detail ?? null });
+        const { id: itemId, kind, status, detail } = event;
+        // Named in the bot's folder, so no full path is written; the item is titled by them too.
+        const changes = event.changes?.flatMap((change) => {
+          const named = namedChange(held.folder, held.realFolder, change);
+          return named === undefined ? [] : [named];
+        });
+        const named = changes?.map((change) => change.path).join(", ");
+        const title = named || inFolder(held, event.title);
+        const changed = changes === undefined ? {} : { changes };
+        report(turn, "turn.item", {
+          itemId,
+          kind,
+          status,
+          title,
+          detail: detail ?? null,
+          ...changed,
+        });
         return;
       }
       case "request": {
@@ -449,7 +489,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           return session.close().catch(() => {});
         }
         const sessionId = moved ? null : task.agentSessionId;
-        const kept: Held = { session, key, botId: task.botId, subscription, moved, sessionId };
+        const kept: Held = {
+          session,
+          key,
+          botId: task.botId,
+          folder: bot.folder,
+          realFolder: realFolderOf(bot.folder),
+          subscription,
+          moved,
+          sessionId,
+        };
         if (granted !== undefined) kept.revoke = granted.revoke;
         // A resumed conversation keeps what it was told when it began: it is told everything again.
         if (!resume) kept.told = start?.told;

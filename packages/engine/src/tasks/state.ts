@@ -57,7 +57,8 @@ const shown = (row: string): string =>
 export function shellTasks(db: DatabaseSync): ShellTask[] {
   return db
     .prepare(
-      `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text
+      `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
+         (SELECT COUNT(*) FROM task_changes WHERE task_id = tasks.id) AS changed_files
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
        WHERE tasks.archived_at IS NULL
@@ -70,6 +71,7 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
       lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
       preview:
         row.last_text === null ? "" : cutAtWord(oneLine(String(row.last_text)), PREVIEW_MAX_CHARS),
+      changedFiles: Number(row.changed_files),
     }));
 }
 
@@ -124,7 +126,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
    */
   "task.deleted"(db, event) {
     const taskId = String(event.taskId);
-    for (const table of ["files", "items", "requests", "turns", "messages"]) {
+    for (const table of ["files", "task_changes", "items", "requests", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }
     cancelTaskEffects(db, "?", taskId, event.occurredAt, "The task was deleted.");

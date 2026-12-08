@@ -97,6 +97,50 @@ export interface TaskLine {
   at: number;
 }
 
+/**
+ * A file a task's agent made, changed or removed, with what happened to it last: what `task.files`
+ * lists, newest change first. Its bytes are read with `task.files.file`.
+ */
+export interface TaskChangedFile {
+  /** Its path in the bot's folder, its parts joined by `/`; its name alone when `outside`. */
+  path: string;
+  /** Outside the bot's folder: only its name is known here and its bytes are never read. */
+  outside: boolean;
+  change: "made" | "changed" | "removed";
+  /** When, in milliseconds since the epoch, and in which turn. */
+  at: number;
+  turnId: string;
+  /** Whether a plain file is at its path now, and then its size; never for one outside. */
+  present: boolean;
+  size: number | null;
+}
+
+/** One entry of a folder in a bot's folder, as `bot.workspace` lists it. A link is never followed. */
+export interface FolderEntry {
+  /** Its name, each control character in it shown as U+FFFD. */
+  name: string;
+  kind: "file" | "folder" | "link" | "other";
+  size: number;
+  /** When it last changed, in milliseconds since the epoch. */
+  changedAt: number;
+  /** One of the engine's own files, which a person does not edit: `bot.json` and `CLAUDE.md`. */
+  engine: boolean;
+}
+
+/**
+ * A piece of a plain file in a bot's folder, as `task.files.file` and `bot.workspace.file` answer:
+ * `bytes` in base64 from `offset`, or null for a file past the whole-file limit.
+ */
+export interface FolderFilePiece {
+  name: string;
+  type: string;
+  size: number;
+  changedAt: number;
+  offset: number;
+  bytes: string | null;
+  done: boolean;
+}
+
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 export type FailureKind =
@@ -292,6 +336,8 @@ export interface ShellTask extends Task {
   lastMessageAt: number | null;
   /** Its last message on one line, cut. */
   preview: string;
+  /** How many files `task.files` lists; absent from an engine before that read. */
+  changedFiles?: number;
 }
 
 /**

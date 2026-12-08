@@ -395,6 +395,24 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX files_by_message ON files (message_id);
     `,
   },
+  {
+    version: 15,
+    // What a task's agent made, changed or removed, one row a file with what happened to it last.
+    // A change takes a new id, so the newest change has the highest.
+    sql: `
+      CREATE TABLE IF NOT EXISTS task_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        path TEXT NOT NULL,
+        outside INTEGER NOT NULL,
+        change TEXT NOT NULL CHECK (change IN ('made', 'changed', 'removed')),
+        turn_id TEXT NOT NULL,
+        changed_at INTEGER NOT NULL,
+        UNIQUE (task_id, outside, path)
+      );
+      CREATE INDEX IF NOT EXISTS task_changes_by_task ON task_changes (task_id, id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

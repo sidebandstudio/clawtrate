@@ -2,22 +2,31 @@
 // start, what a turn needs to know of a bot, and the direct requests an app makes of a bot's own
 // files, which are answered at once and never stored in the record.
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { EngineRecord } from "../record.ts";
 import type { BotSetup } from "../turns/runner.ts";
+import { typeOf } from "../tools/send-file.ts";
 import type { Payload } from "../types.ts";
+import { TASK_FILES_PAGE } from "../turns/changes.ts";
+import type { FolderFilePiece, TaskChangedFile } from "../wire/frames.ts";
 import type { EffectHandler, EffectReport } from "../worker.ts";
 import type { Bot, BotChange } from "./index.ts";
 import {
   clearUnfinishedCreate,
   createBot,
+  FOLDER_FILE_MAX_BYTES,
+  FOLDER_PAGE,
+  FOLDER_PIECE_BYTES,
+  botFileSizes,
   listBotFiles,
+  listBotFolder,
   listBots,
   moveBot,
   purgeRemovedBot,
   readBot,
   readBotFile,
   readBotPicture,
+  readBotPiece,
   removeBot,
   restoreBot,
   setPicture,
@@ -177,7 +186,7 @@ export function createBotResolver(options: {
   };
 }
 
-const isReady = (record: EngineRecord, botId: string): boolean =>
+export const isReady = (record: EngineRecord, botId: string): boolean =>
   record.shell().bots.some((bot) => bot.id === botId && bot.status === "ready");
 
 /** Answers one direct request, a read or a call, at once: its value, or why it was refused. */
@@ -209,6 +218,52 @@ function aboutReadyBot(
   };
 }
 
+const BAD_READ = "Bad read.";
+
+/** A whole number from `payload[key]`, at least `least`; `fallback` when it is not given. */
+function wholeNumber(payload: Payload, key: string, least: number, fallback: number): number {
+  const value = payload[key] ?? fallback;
+  if (!Number.isSafeInteger(value) || (value as number) < least) {
+    throw new BotError("invalid", `the read's ${key} is a whole number`);
+  }
+  return value as number;
+}
+
+/**
+ * A piece of the plain file at `payload.path` in the ready bot's folder: at most
+ * `FOLDER_PIECE_BYTES` from `payload.offset`, never through a link at any part of the path, with
+ * its type decided as `task.file` decides it. A file past `FOLDER_FILE_MAX_BYTES` gives its facts
+ * and no bytes. `task.files.file` and `bot.workspace.file` both answer with it.
+ */
+export function folderFile(
+  record: EngineRecord,
+  botsRoot: string,
+  botId: string,
+  payload: Payload,
+): { value: FolderFilePiece } | { refused: string } {
+  const read = aboutReadyBot(record, (id, asked): FolderFilePiece => {
+    const path = payloadText(asked, "path");
+    const offset = wholeNumber(asked, "offset", 0, 0);
+    const length = Math.min(
+      wholeNumber(asked, "length", 1, FOLDER_PIECE_BYTES),
+      FOLDER_PIECE_BYTES,
+    );
+    const piece = readBotPiece(botsRoot, id, path, offset, length, FOLDER_FILE_MAX_BYTES);
+    const name = basename(path);
+    const from = Math.min(offset, piece.size);
+    return {
+      name,
+      type: typeOf(piece.head, name),
+      size: piece.size,
+      changedAt: piece.changedAt,
+      offset: from,
+      bytes: piece.bytes === undefined ? null : Buffer.from(piece.bytes).toString("base64"),
+      done: piece.bytes === undefined || from + piece.bytes.byteLength >= piece.size,
+    };
+  });
+  return read({ ...payload, botId }) as { value: FolderFilePiece } | { refused: string };
+}
+
 /** The reads of a ready bot's own files. A read writes nothing. */
 export function botReaders(options: {
   record: EngineRecord;
@@ -220,6 +275,19 @@ export function botReaders(options: {
     "bot.file": aboutReadyBot(record, (botId, payload) =>
       readBotFile(botsRoot, botId, payloadText(payload, "name")),
     ),
+    // One folder of the bot's folder a level at a time, and a piece of a file in it.
+    "bot.workspace": aboutReadyBot(record, (botId, payload) => {
+      const { path = "", after = null } = payload;
+      if (typeof path !== "string" || (after !== null && typeof after !== "string")) {
+        throw new BotError("invalid", "bad read");
+      }
+      const limit = Math.min(wholeNumber(payload, "limit", 1, FOLDER_PAGE), FOLDER_PAGE);
+      return listBotFolder(botsRoot, botId, path, after, limit);
+    }),
+    "bot.workspace.file": (payload) =>
+      typeof payload.botId === "string"
+        ? folderFile(record, botsRoot, payload.botId, payload)
+        : { refused: BAD_READ },
     "bot.picture": aboutReadyBot(record, (botId) => {
       const picture = readBotPicture(botsRoot, botId);
       if (picture === undefined) return null;
@@ -246,5 +314,67 @@ export function botCallers(options: {
       const name = payloadText(payload, "name");
       return { hash: writeBotFile(botsRoot, botId, name, payloadText(payload, "text"), hash) };
     }),
+  };
+}
+
+const valueOf = <T>(
+  answer: { value: unknown } | { refused: string } | undefined,
+): T | { refused: string } =>
+  answer === undefined ? { refused: BAD_READ } : "refused" in answer ? answer : (answer.value as T);
+
+/**
+ * `task.files`: a page of what the task's agent made, changed or removed, newest change first,
+ * each with whether a plain file is at its path in its ready bot's folder now and its size.
+ * `task.files.file`: a piece of one of them inside the bot's folder, read as `bot.workspace.file`.
+ */
+export function taskFileReaders(options: {
+  record: EngineRecord;
+  botsRoot: string;
+}): Record<string, DirectRequest> {
+  const { record, botsRoot } = options;
+  return {
+    "task.files"(payload) {
+      const { taskId, after = null, limit = TASK_FILES_PAGE } = payload;
+      if (typeof taskId !== "string") return { refused: BAD_READ };
+      if (after !== null && !Number.isSafeInteger(after)) return { refused: BAD_READ };
+      if (!Number.isSafeInteger(limit) || (limit as number) < 1) return { refused: BAD_READ };
+      const page = valueOf<{ botId: string; rows: Payload[]; next: number | null }>(
+        record.readers()["task.changes"]?.({
+          taskId,
+          after,
+          limit: Math.min(limit as number, TASK_FILES_PAGE),
+        }),
+      );
+      if ("refused" in page) return page;
+      const inside = page.rows.filter((row) => row.outside === 0).map((row) => String(row.path));
+      const sizes = isReady(record, page.botId)
+        ? botFileSizes(botsRoot, page.botId, inside)
+        : inside.map(() => null);
+      const sizeOf = new Map(inside.map((path, index) => [path, sizes[index] ?? null]));
+      const files = page.rows.map((row): TaskChangedFile => {
+        const outside = row.outside === 1;
+        const size = outside ? null : (sizeOf.get(String(row.path)) ?? null);
+        return {
+          path: String(row.path),
+          outside,
+          change: String(row.change) as TaskChangedFile["change"],
+          at: Number(row.changed_at),
+          turnId: String(row.turn_id),
+          present: size !== null,
+          size,
+        };
+      });
+      return { value: { files, next: page.next } };
+    },
+    "task.files.file"(payload) {
+      const { taskId, path } = payload;
+      if (typeof taskId !== "string" || typeof path !== "string") return { refused: BAD_READ };
+      const found = valueOf<{ botId: string; listed: boolean }>(
+        record.readers()["task.change"]?.({ taskId, path }),
+      );
+      if ("refused" in found) return found;
+      if (!found.listed) return { refused: "That file is not one the task changed." };
+      return folderFile(record, botsRoot, found.botId, payload);
+    },
   };
 }

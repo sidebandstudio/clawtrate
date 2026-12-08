@@ -1,5 +1,6 @@
 import { titleEvents } from "../tasks/commands.ts";
 import { messageFiles } from "../tools/put.ts";
+import { checkedChanges } from "./changes.ts";
 import type {
   AgentRequest,
   Command,
@@ -323,7 +324,16 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { itemId, kind, status, title, detail } = command.payload;
-    const payload = { turnId: turn.id, itemId, kind, status, title, detail: detail ?? null };
+    const changes = checkedChanges(command.payload.changes);
+    const payload = {
+      turnId: turn.id,
+      itemId,
+      kind,
+      status,
+      title,
+      detail: detail ?? null,
+      ...(changes === undefined ? {} : { changes }),
+    };
     return { events: [{ kind: "item.changed", taskId: turn.taskId, payload }], effects: [] };
   },
 

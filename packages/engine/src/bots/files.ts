@@ -32,6 +32,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readSync,
   renameSync,
   rmdirSync,
@@ -99,6 +100,16 @@ function confirm(folders: readonly Folder[]): void {
     }
   }
 }
+
+/** The names in the last of `folders`, checked afterwards to have come from that very folder. */
+export function namesIn(folders: readonly Folder[]): string[] {
+  const names = readdirSync(lastOf(folders).path);
+  confirm(folders);
+  return names;
+}
+
+/** Throws unless every folder is still the real folder first seen at its path. */
+export const confirmFolders = (folders: readonly Folder[]): void => confirm(folders);
 
 const randomName = (name: string): string => `.${name}.${randomUUID()}.tmp`;
 
@@ -171,13 +182,15 @@ export interface ReadResult {
   cut: boolean;
 }
 
-/** As `readFile`, the bytes as they are. */
-export function readBytes(
+/**
+ * Opens the plain file `name` in the last of `folders` and runs `use` on it, or answers undefined
+ * when it is not there. A link, a device, a pipe or a file with another name elsewhere is refused.
+ */
+function withPlainFile<T>(
   folders: readonly Folder[],
   name: string,
-  max: number,
-  cut = false,
-): { bytes: Uint8Array; cut: boolean } | undefined {
+  use: (fd: number, opened: Stats) => T,
+): T | undefined {
   const path = join(lastOf(folders).path, name);
   const entry = entryAt(path);
   if (entry === undefined) return undefined;
@@ -195,18 +208,72 @@ export function readBytes(
     if (!opened.isFile() || opened.nlink !== 1) throw new BotError("invalid", "not a plain file");
     confirm(folders);
     if (!same(opened, entryAt(path))) throw new BotError("invalid", "the file changed");
-    if (opened.size > max && !cut) throw new BotError("too-large", "the file is too large");
-    const bytes = new Uint8Array(Math.min(opened.size, max));
-    let length = 0;
-    while (length < bytes.length) {
-      const read = readSync(fd, bytes, length, bytes.length - length, length);
-      if (read === 0) break;
-      length += read;
-    }
-    return { bytes: bytes.subarray(0, length), cut: opened.size > length };
+    return use(fd, opened);
   } finally {
     closeSync(fd);
   }
+}
+
+/** Up to `length` bytes of the open file from `offset`. */
+function readAt(fd: number, offset: number, length: number): Uint8Array {
+  const bytes = new Uint8Array(length);
+  let done = 0;
+  while (done < length) {
+    const read = readSync(fd, bytes, done, length - done, offset + done);
+    if (read === 0) break;
+    done += read;
+  }
+  return bytes.subarray(0, done);
+}
+
+/** As `readFile`, the bytes as they are. */
+export function readBytes(
+  folders: readonly Folder[],
+  name: string,
+  max: number,
+  cut = false,
+): { bytes: Uint8Array; cut: boolean } | undefined {
+  return withPlainFile(folders, name, (fd, opened) => {
+    if (opened.size > max && !cut) throw new BotError("too-large", "the file is too large");
+    const bytes = readAt(fd, 0, Math.min(opened.size, max));
+    return { bytes, cut: opened.size > bytes.length };
+  });
+}
+
+export interface FilePiece {
+  size: number;
+  /** When the file last changed, in milliseconds since the epoch. */
+  changedAt: number;
+  /** Its first bytes, which say a picture's type. */
+  head: Uint8Array;
+  /** Up to `length` bytes from `offset`; undefined for a file over `max` bytes. */
+  bytes: Uint8Array | undefined;
+}
+
+/** How many of a file's first bytes `FilePiece.head` holds. */
+const HEAD_BYTES = 16;
+
+/**
+ * A piece of the plain file `name` in the last of `folders`, checked as `readBytes` checks it, or
+ * undefined when it is not there. A file over `max` bytes gives its facts and no bytes.
+ */
+export function readPiece(
+  folders: readonly Folder[],
+  name: string,
+  offset: number,
+  length: number,
+  max: number,
+): FilePiece | undefined {
+  return withPlainFile(folders, name, (fd, opened) => {
+    const { size, mtimeMs } = opened;
+    const from = Math.min(offset, size);
+    return {
+      size,
+      changedAt: Math.floor(mtimeMs),
+      head: readAt(fd, 0, Math.min(HEAD_BYTES, size)),
+      bytes: size > max ? undefined : readAt(fd, from, Math.min(length, size - from)),
+    };
+  });
 }
 
 /**

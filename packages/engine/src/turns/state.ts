@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { recordChanges } from "./changes.ts";
 import type {
   AgentRequest,
   FailureKind,
@@ -292,6 +293,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       JSON.stringify(event.payload.detail ?? null),
       turnId,
     );
+    recordChanges(db, event);
   },
   "request.changed"(db, event) {
     const key = [value(event, "turnId"), value(event, "requestId")];
