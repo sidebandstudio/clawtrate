@@ -1,6 +1,18 @@
 // A bot's folder is renamed into place onto the empty folder that holds its name. Windows refuses
-// a folder renamed onto a folder that is there; these tests give the rename one that does.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
+// a folder renamed onto a folder that is there, and a folder whose file a scanner holds for a
+// moment; these tests give the rename one that does.
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -8,14 +20,33 @@ import { BotError, createBot, listBots, moveBot, type Rename } from "../../src/i
 
 const failed = (code: string): Error => Object.assign(new Error(code), { code });
 
-/** Renames as Windows does: a folder onto a folder that is there is refused with EPERM. */
-const windows =
-  (calls: string[][] = [], before?: (to: string, call: number) => void): Rename =>
-  (from, to) => {
+/**
+ * Renames as Windows does: a folder onto a folder that is there is refused with EPERM, and a call
+ * `held` names is refused with EBUSY, as while a file in the folder is held. `before` runs first.
+ */
+const windows = (
+  options: {
+    calls?: string[][];
+    before?: (to: string, call: number) => void;
+    held?: (call: number) => boolean;
+  } = {},
+): Rename => {
+  const calls = options.calls ?? [];
+  return (from, to) => {
     calls.push([from, to]);
-    before?.(to, calls.length);
+    options.before?.(to, calls.length);
+    if (options.held?.(calls.length) === true) throw failed("EBUSY");
     if (existsSync(to) && statSync(from).isDirectory()) throw failed("EPERM");
     renameSync(from, to);
+  };
+};
+
+/** A rename that always fails with `code`, counting its calls. */
+const always =
+  (code: string, calls: string[][] = []): Rename =>
+  (from, to) => {
+    calls.push([from, to]);
+    throw failed(code);
   };
 
 const refusal = (run: () => unknown): { code: string; message: string } => {
@@ -34,7 +65,7 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
   it("makes the bot, and a second of the name gets the next name", () => {
     const root = tempDir("bots-");
     const calls: string[][] = [];
-    const first = createBot(root, ada, windows(calls));
+    const first = createBot(root, ada, windows({ calls }));
     // The rename onto the claim was refused, then made once the claim was removed.
     expect(calls.map(([, to]) => to)).toEqual([join(root, "ada"), join(root, "ada")]);
     const second = createBot(root, ada, windows());
@@ -47,27 +78,102 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
 
   it("fails as unavailable when the name is taken between the remove and the rename, and leaves nothing of its own", () => {
     const root = tempDir("bots-");
-    const rename = windows([], (to, call) => {
-      if (call === 2) mkdirSync(to);
-    });
+    const rename = windows({ before: (to, call) => call === 2 && mkdirSync(to) });
 
-    expect(refusal(() => createBot(root, ada, rename)).code).toBe("unavailable");
+    expect(refusal(() => createBot(root, ada, rename))).toEqual({
+      code: "unavailable",
+      message: "the name was taken",
+    });
     // What took the name stays as it was; no half-made bot is left.
     expect(readdirSync(root)).toEqual(["ada"]);
     expect(readdirSync(join(root, "ada"))).toEqual([]);
   });
 
-  it("does not fall back on any other rename error, and removes its claim and its temporary folder", () => {
+  it.each([
+    ["another empty folder", (to: string) => mkdirSync(to)],
+    ["a link to a folder", (to: string) => symlinkSync(tempDir("elsewhere-"), to, "dir")],
+    ["a file", (to: string) => writeFileSync(to, "not a bot")],
+  ])("leaves the name alone when its claim was replaced by %s", (_, replace) => {
+    const root = tempDir("bots-");
+    let replaced: ReturnType<typeof lstatSync> | undefined;
+    const rename = windows({
+      before: (to, call) => {
+        if (call !== 1) return;
+        rmdirSync(to);
+        replace(to);
+        replaced = lstatSync(to);
+      },
+    });
+
+    expect(refusal(() => createBot(root, ada, rename))).toEqual({
+      code: "unavailable",
+      message: "the name was taken",
+    });
+    expect(readdirSync(root)).toEqual(["ada"]);
+    const there = lstatSync(join(root, "ada"));
+    expect([there.ino, there.isSymbolicLink(), there.isFile()]).toEqual([
+      replaced?.ino,
+      replaced?.isSymbolicLink(),
+      replaced?.isFile(),
+    ]);
+  });
+
+  it("tries again while the folder is held, on the first rename and after the claim is removed", () => {
     const root = tempDir("bots-");
     const calls: string[][] = [];
-    const rename: Rename = (from, to) => {
-      calls.push([from, to]);
-      throw failed("EACCES");
+    // Held, then onto the claim, then held again, then made.
+    const bot = createBot(root, ada, windows({ calls, held: (call) => call === 1 || call === 3 }));
+
+    expect(calls).toHaveLength(4);
+    expect(readdirSync(root)).toEqual(["ada"]);
+    expect(listBots(root).bots).toEqual([bot]);
+  });
+
+  it("fails with the rename's own error when the folder stays held, and leaves nothing", () => {
+    const root = tempDir("bots-");
+    const calls: string[][] = [];
+
+    expect(refusal(() => createBot(root, ada, always("EBUSY", calls)))).toEqual({
+      code: "unavailable",
+      message: "creating a bot: EBUSY",
+    });
+    expect(calls.length).toBeGreaterThan(1);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("does not try again on any other rename error, and removes its claim and its temporary folder", () => {
+    const root = tempDir("bots-");
+    const calls: string[][] = [];
+
+    expect(refusal(() => createBot(root, ada, always("EIO", calls)))).toEqual({
+      code: "unavailable",
+      message: "creating a bot: EIO",
+    });
+    expect(calls).toHaveLength(1);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("reports a folder that cannot be moved as the rename's own error, not as a name taken", () => {
+    const root = tempDir("bots-");
+
+    expect(refusal(() => createBot(root, ada, always("EPERM")))).toEqual({
+      code: "unavailable",
+      message: "creating a bot: EPERM",
+    });
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("reports the rename's own error when its claim was gone before it", () => {
+    const root = tempDir("bots-");
+    const rename: Rename = (_, to) => {
+      if (existsSync(to)) rmdirSync(to);
+      throw failed("EPERM");
     };
 
-    const { code, message } = refusal(() => createBot(root, ada, rename));
-    expect([code, message]).toEqual(["unavailable", "creating a bot: EACCES"]);
-    expect(calls).toHaveLength(1);
+    expect(refusal(() => createBot(root, ada, rename))).toEqual({
+      code: "unavailable",
+      message: "creating a bot: EPERM",
+    });
     expect(readdirSync(root)).toEqual([]);
   });
 
@@ -83,9 +189,7 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
   it("leaves a bot where it was when its new folder is taken between the remove and the rename", () => {
     const root = tempDir("bots-");
     const bot = createBot(root, ada);
-    const rename = windows([], (to, call) => {
-      if (call === 2) mkdirSync(to);
-    });
+    const rename = windows({ before: (to, call) => call === 2 && mkdirSync(to) });
 
     expect(refusal(() => moveBot(root, bot.id, "news", rename)).code).toBe("unavailable");
     expect(readdirSync(root).sort()).toEqual(["ada", "news"]);
@@ -93,19 +197,18 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
     expect(listBots(root).bots).toEqual([bot]);
   });
 
-  it("does not fall back on any other error of a move, and removes its claim", () => {
-    const root = tempDir("bots-");
-    const bot = createBot(root, ada);
-    const calls: string[][] = [];
-    const rename: Rename = (from, to) => {
-      calls.push([from, to]);
-      throw failed("EACCES");
-    };
+  it.each(["EIO", "EPERM"])(
+    "leaves a bot where it was when its move fails with %s, and removes its claim",
+    (code) => {
+      const root = tempDir("bots-");
+      const bot = createBot(root, ada);
 
-    const { code, message } = refusal(() => moveBot(root, bot.id, "news", rename));
-    expect([code, message]).toEqual(["unavailable", "bot ada: EACCES"]);
-    expect(calls).toHaveLength(1);
-    expect(readdirSync(root)).toEqual(["ada"]);
-    expect(listBots(root).bots).toEqual([bot]);
-  });
+      expect(refusal(() => moveBot(root, bot.id, "news", always(code)))).toEqual({
+        code: "unavailable",
+        message: `bot ada: ${code}`,
+      });
+      expect(readdirSync(root)).toEqual(["ada"]);
+      expect(listBots(root).bots).toEqual([bot]);
+    },
+  );
 });

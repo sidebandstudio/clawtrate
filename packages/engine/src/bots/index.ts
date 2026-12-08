@@ -160,15 +160,26 @@ function removedIds(root: string): Set<string> {
   return new Set(readdirSync(removed).flatMap((entry) => REMOVED_ENTRY.exec(entry)?.[1] ?? []));
 }
 
+/** The empty folder that holds a bot's name, as it was seen when it was taken. */
+interface Claim extends Folder {
+  id: string;
+}
+
+const claimed = (root: string, id: string): Claim => {
+  const folder = seeFolder(join(root, id));
+  if (folder === undefined) throw new BotError("unavailable", "the name was taken");
+  return { ...folder, id };
+};
+
 /** Takes the first free folder name by making it empty; a name another create took is skipped. */
-function claimFolder(root: string, base: string): string {
+function claimFolder(root: string, base: string): Claim {
   const removed = removedIds(root);
   for (let n = 1; ; n++) {
     const id = n === 1 ? base : `${base}-${n}`;
     if (removed.has(id) || isDeviceName(id)) continue;
     try {
       mkdirSync(join(root, id));
-      return id;
+      return claimed(root, id);
     } catch (error) {
       if (codeOf(error) !== "EEXIST") throw error;
     }
@@ -181,16 +192,16 @@ function isEmptyFolder(path: string): boolean {
 }
 
 /** Takes exactly the folder `id` by making it empty, or by taking over an empty one a claim left. */
-function claimExact(root: string, id: string): string {
+function claimExact(root: string, id: string): Claim {
   if (!BOT_FOLDER.test(id) || isDeviceName(id)) throw new BotError("invalid", "not a bot's id");
   const taken = () => new BotError("exists", "another folder has the bot's name");
   if (removedIds(root).has(id)) throw taken();
   try {
     mkdirSync(join(root, id));
-    return id;
+    return claimed(root, id);
   } catch (error) {
     if (codeOf(error) !== "EEXIST") throw error;
-    if (isEmptyFolder(join(root, id))) return id;
+    if (isEmptyFolder(join(root, id))) return claimed(root, id);
     throw taken();
   }
 }
@@ -211,33 +222,63 @@ export type Rename = (from: string, to: string) => void;
 
 /** What Windows answers when a folder is renamed onto a folder that is there. */
 const ONTO_FOLDER = new Set<unknown>(["EPERM", "EEXIST", "ENOTEMPTY"]);
+/** What Windows answers while a file in the folder is held open for a moment, as by a scanner. */
+const HELD = new Set<unknown>(["EBUSY", "EACCES", "EPERM"]);
+/** How often a held folder's rename is tried again, and how long it waits before each. */
+const HELD_RETRIES = 5;
+const HELD_WAIT_MS = 100;
 
 /**
- * Renames the folder `from` onto `claim`, the empty folder that holds its name, and on failure
- * removes the claim while it is still the empty one made. POSIX replaces the claim. Where a folder
- * cannot be renamed onto another (Windows), the claim is removed and the rename made at once; a
- * name taken in between fails as unavailable, and what took it stays.
+ * Waits on this thread: the bots' file work is synchronous, so a held rename blocks the engine
+ * for at most `HELD_RETRIES * HELD_WAIT_MS`.
  */
-function renameOntoClaim(from: string, claim: string, rename: Rename): void {
+const pause = (ms: number): void => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+/** Whether what is at the claim's path is still the real folder the claim made. */
+const isClaim = (claim: Claim, entry = entryAt(claim.path)): boolean =>
+  entry?.isDirectory() === true && entry.dev === claim.dev && entry.ino === claim.ino;
+
+/** Removes the claim while it is still the folder made; anything else there stays. */
+function releaseClaim(claim: Claim): void {
   try {
-    rename(from, claim);
-    return;
-  } catch (error) {
-    if (!ONTO_FOLDER.has(codeOf(error))) {
-      try {
-        rmdirSync(claim);
-      } catch {
-        // Not our empty claim any more.
-      }
-      throw error;
-    }
+    if (isClaim(claim)) rmdirSync(claim.path);
+  } catch {
+    // The failure that brought us here is the one to report.
   }
-  rmdirSync(claim);
-  try {
-    rename(from, claim);
-  } catch (error) {
-    if (ONTO_FOLDER.has(codeOf(error))) throw new BotError("unavailable", "the name was taken");
-    throw error;
+}
+
+/**
+ * Renames the folder `from` onto `claim`, the empty folder that holds its name. POSIX replaces the
+ * claim. Where a folder cannot be renamed onto another (Windows), the claim is removed and the
+ * rename made at once. A rename refused while the folder may be held is tried again a few times.
+ * Something other than the claim at the name fails as unavailable and stays; any other failure is
+ * the rename's own, and the claim is removed while it is still the folder made.
+ */
+function renameOntoClaim(from: string, claim: Claim, rename: Rename): void {
+  let ours = true;
+  for (let retries = 0; ;) {
+    try {
+      rename(from, claim.path);
+      return;
+    } catch (error) {
+      const code = codeOf(error);
+      const entry = entryAt(claim.path);
+      if (entry !== undefined && !(ours && isClaim(claim, entry))) {
+        throw new BotError("unavailable", "the name was taken");
+      }
+      if (entry !== undefined && ONTO_FOLDER.has(code)) {
+        rmdirSync(claim.path);
+        ours = false;
+      } else if (HELD.has(code) && retries < HELD_RETRIES) {
+        retries += 1;
+        pause(HELD_WAIT_MS);
+      } else {
+        if (ours) releaseClaim(claim);
+        throw error;
+      }
+    }
   }
 }
 
@@ -245,8 +286,7 @@ function renameOntoClaim(from: string, claim: string, rename: Rename): void {
 export function moveBot(root: string, from: string, to: string, rename: Rename = renameSync): Bot {
   return guard(label(from), () => {
     const { folder, bot } = openBot(root, from);
-    claimExact(root, to);
-    renameOntoClaim(folder, join(root, to), rename);
+    renameOntoClaim(folder, claimExact(root, to), rename);
     const moved = { ...bot, id: to };
     writeFile(walk(join(root, to), [], false) as Folder[], "bot.json", botJson(moved));
     flushFolder(root);
@@ -288,7 +328,7 @@ export function createBot(root: string, input: NewBot, rename: Rename = renameSy
     removeStaleCreates(root);
     const temp = join(root, `${CREATING}${randomUUID()}`);
     mkdirSync(temp);
-    let claim: string | undefined;
+    let claim: Claim | undefined;
     try {
       writeNewFile(temp, "AGENTS.md", "");
       writeNewFile(temp, "SOUL.md", job === "" ? "" : `${job}\n`);
@@ -297,10 +337,9 @@ export function createBot(root: string, input: NewBot, rename: Rename = renameSy
         writeNewFile(temp, picture.picture as string, picture.bytes);
       }
       writeNewFile(temp, "CLAUDE.md", CLAUDE_MD);
-      const id =
+      claim =
         input.id === undefined ? claimFolder(root, folderFor(name)) : claimExact(root, input.id);
-      claim = join(root, id);
-      const bot: Bot = { id, ...fields };
+      const bot: Bot = { id: claim.id, ...fields };
       writeNewFile(temp, "bot.json", botJson(bot));
       flushFolder(temp);
       const into = claim;
@@ -310,13 +349,7 @@ export function createBot(root: string, input: NewBot, rename: Rename = renameSy
       return bot;
     } catch (error) {
       rmSync(temp, { recursive: true, force: true });
-      if (claim !== undefined) {
-        try {
-          rmdirSync(claim);
-        } catch {
-          // Not our empty claim any more.
-        }
-      }
+      if (claim !== undefined) releaseClaim(claim);
       throw error;
     }
   });

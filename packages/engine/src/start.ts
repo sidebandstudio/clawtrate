@@ -181,11 +181,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       situation,
       tools,
     });
+    const turns = runner;
     worker = record.startWorker({
       handlers: {
         ...runner.handlers,
         ...namer.handlers,
-        ...botEffectHandlers(botsRoot),
+        ...botEffectHandlers(botsRoot, (botId) => turns.closeBot(botId)),
         ...(importFrom === undefined
           ? {}
           : importEffectHandlers({ record, botsRoot, importFrom, now: clock.now })),

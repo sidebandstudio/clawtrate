@@ -93,6 +93,11 @@ export interface TurnRunner {
    * `SESSION_OPEN_WAIT_MS`.
    */
   close(): Promise<void>;
+  /**
+   * Closes the bot's open sessions, whose programs run in its folder; resolves once they have
+   * closed. Windows refuses to move a folder a program is running in.
+   */
+  closeBot(botId: string): Promise<void>;
 }
 
 const FAILURE_KINDS: Record<TurnFailure["kind"], FailureKind> = {
@@ -239,6 +244,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     ending.add(ended);
     void ended.finally(() => ending.delete(ended));
     return ended;
+  };
+
+  const closeBot = async (botId: string): Promise<void> => {
+    const closed = [...sessions].filter(([, held]) => held.botId === botId);
+    await Promise.all(closed.map(([taskId, held]) => closeSession(taskId, held)));
   };
 
   const finish = (
@@ -582,9 +592,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (event.kind === "bot.purged") {
       const botId = String(event.payload.botId);
       purged.add(botId);
-      for (const [taskId, held] of [...sessions]) {
-        if (held.botId === botId) void closeSession(taskId, held);
-      }
+      void closeBot(botId);
       return;
     }
     if (event.kind !== "task.deleted" || event.taskId === null) return;
@@ -605,6 +613,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   return {
     handlers,
+    closeBot,
     async close() {
       closing = true;
       unsubscribe();
