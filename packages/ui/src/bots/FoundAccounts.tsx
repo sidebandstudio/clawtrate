@@ -65,6 +65,12 @@ export function foundChoices(
   return out;
 }
 
+/** The computer the gateway's finder looked at, by the gateway's name, as a row says it. */
+export function foundPlace(connection: ConnectionState): string {
+  const name = gatewayRowName(connection);
+  return name === "This computer" ? "this computer" : name;
+}
+
 /** The rows, under the name of the gateway whose computer was looked at. */
 export function FoundRows({
   choices,
@@ -76,8 +82,7 @@ export function FoundRows({
   onChoose: (path: FoundPath) => void;
 }) {
   if (choices.length === 0) return null;
-  const name = gatewayRowName(connection);
-  const where = `Found on ${name === "This computer" ? "this computer" : name}`;
+  const where = `Found on ${foundPlace(connection)}`;
   return (
     <div className="b-found">
       <h4 className="b-group">{where}</h4>

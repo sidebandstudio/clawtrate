@@ -256,13 +256,37 @@ describe("F-654: the bot's checks", () => {
     // A summary of every model failing names its reason in brackets at its end, whatever its words.
     for (const [suffix, reason] of [
       ["(auth)", "auth"],
+      ["(auth_permanent)", "auth"],
       ["(billing)", "billing"],
       ["(rate_limit)", "rate-limit"],
+      ["(overloaded)", "rate-limit"],
       ["(timeout)", "timeout"],
-    ] as const)
-      expect(reasonFromWords(`All models failed (1): acme/dev-1: it stopped ${suffix}`)).toBe(
-        reason,
-      );
+    ] as const) {
+      expect(
+        reasonFromWords(`All models failed (1): acme/dev-1: it stopped ${suffix}`),
+        suffix,
+      ).toBe(reason);
+      expect(
+        reasonFromWords(
+          `Your request couldn't be completed: All models failed (2): acme/dev-1: failed (unknown) | beta/dev-2: it stopped ${suffix}`,
+        ),
+        `prefixed ${suffix}`,
+      ).toBe(reason);
+      expect(reasonFromWords(`Run stopped locally ${suffix}`), `unanchored ${suffix}`).toBeNull();
+    }
+    expect(
+      reasonFromWords(
+        "All models failed (2): acme/dev-1: 401 (auth) | acme/dev-2: 401 (auth). Re-authenticate with: openclaw models auth login --provider 'acme' --force",
+      ),
+    ).toBe("auth");
+    expect(
+      reasonFromWords(
+        "All models failed (1): acme/dev-1: it stopped\nRun stopped locally (billing)",
+      ),
+    ).toBeNull();
+    expect(
+      attemptCheck(attempt({ state: "stopped", words: "Run stopped locally (billing)" })).line,
+    ).toBe("The last attempt was stopped.");
     // The typed reason, as the gateway sends it on a run's end.
     expect(failoverReasonOf({ failoverReason: "auth" })).toBe("auth");
     expect(failoverReasonOf({ failoverReason: "auth_permanent" })).toBe("auth");

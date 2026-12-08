@@ -118,32 +118,35 @@ export type ProviderTile = {
 /**
  * One tile per provider, from the methods the gateway can start (those that take a typed key stay
  * in the API key path): the known providers in the table's order, then the others in the
- * gateway's order.
+ * gateway's order. `claudeCode`: the gateway found Claude Code on its computer and can switch the
+ * bot to it (#934), so Claude's tile is a plan's, whatever else it offers.
  */
 export function providerTiles(
   methods: readonly SignInMethod[],
   accounts: readonly GatewayAccount[],
   keyProviders: readonly KeyProvider[] = [],
+  claudeCode = false,
 ): ProviderTile[] {
   const startable = methods.filter((m) => m.flow !== "key");
   const known: ProviderTile[] = [];
   for (const entry of KNOWN_PROVIDERS) {
     const own = startable.filter((m) => entry.providers.includes(m.provider));
     const connected = accounts.some((a) => entry.providers.includes(a.provider));
+    const code = claudeCode && entry.key === "claude";
     if (own.length === 0) {
       const byKey = entry.byKey
         ? keyProviders.find((each) => entry.providers.includes(each.provider))
         : undefined;
-      if (byKey)
+      if (byKey || code)
         known.push({
           key: entry.key,
           name: entry.name,
           logo: entry.logo,
           methods: [],
           connected,
-          perToken: true,
-          plan: false,
-          keyProvider: byKey.provider,
+          perToken: !code,
+          plan: code,
+          keyProvider: byKey?.provider ?? null,
         });
       continue;
     }
@@ -160,8 +163,8 @@ export function providerTiles(
         .sort((a, b) => rank(a) - rank(b))
         .map((m) => ({ method: m, name: entry.methods[rank(m)]?.name ?? m.label })),
       connected,
-      perToken: own.every((m) => m.billing === "per-token"),
-      plan: own.some((m) => m.billing === "plan"),
+      perToken: !code && own.every((m) => m.billing === "per-token"),
+      plan: code || own.some((m) => m.billing === "plan"),
       keyProvider: entry.byKey
         ? (keyProviders.find((each) => entry.providers.includes(each.provider))?.provider ?? null)
         : null,
