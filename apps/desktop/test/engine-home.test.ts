@@ -90,7 +90,7 @@ describe("the engine's home", () => {
       });
       const home = engineHome(launch.kind, startup.userData, () => ordinary);
       expect(home).toBe(join(run, "private", "engine"));
-      const desktop = startDesktopEngine({ home, agents: "none", ...inProcess() });
+      const desktop = startDesktopEngine({ home, agents: "scripted", ...inProcess() });
       try {
         await desktop.started;
       } finally {
@@ -104,63 +104,82 @@ describe("the engine's home", () => {
 });
 
 describe("the engine's agents", () => {
-  const real = () =>
-    vi.fn(
+  const builders = () => ({
+    real: vi.fn(
       () =>
         new Map([
           ["codex", "the real codex"],
           ["claude", "the real claude"],
         ]),
-    );
-
-  it("are the person's real ones only for a person's own launch", () => {
-    expect(engineAgents("production", {})).toBe("real");
-    const builder = real();
-    expect(agentsFor(engineAgents("production", {}), builder)).toEqual(
-      new Map([
-        ["codex", "the real codex"],
-        ["claude", "the real claude"],
-      ]),
-    );
-    expect(builder).toHaveBeenCalledTimes(1);
+    ),
+    scripted: vi.fn(
+      () =>
+        new Map([
+          ["codex", "scripted"],
+          ["claude", "scripted"],
+        ]),
+    ),
   });
 
-  it("are none for any other launch, whose real ones are never made", () => {
-    for (const kind of ["refused", "windows", "sandbox"] as const)
-      for (const env of [{}, { CLAWTRATE_REAL_AGENTS: "" }, { CLAWTRATE_REAL_AGENTS: "gemini" }]) {
-        expect(engineAgents(kind, env)).toBe("none");
-        const builder = real();
-        expect(agentsFor(engineAgents(kind, env), builder)).toEqual(new Map());
-        expect(builder).not.toHaveBeenCalled();
-      }
-  });
-
-  it("are only the kind CLAWTRATE_REAL_AGENTS names, for a launch that isn't a person's own", () => {
-    for (const kind of ["codex", "claude"] as const) {
-      const choice = engineAgents("refused", { CLAWTRATE_REAL_AGENTS: kind });
-      expect(choice).toEqual({ only: kind });
-      expect([...agentsFor(choice, real()).keys()]).toEqual([kind]);
+  it("are the person's real ones, and never the scripted one, only for a person's own launch", () => {
+    for (const env of [{}, { CLAWTRATE_REAL_AGENTS: "claude" }]) {
+      expect(engineAgents("production", env)).toBe("real");
+      const { real, scripted } = builders();
+      expect(agentsFor(engineAgents("production", env), real, scripted)).toEqual(
+        new Map([
+          ["codex", "the real codex"],
+          ["claude", "the real claude"],
+        ]),
+      );
+      expect(scripted).not.toHaveBeenCalled();
     }
   });
 
-  it("are made in the engine's process from the start's choice, and none for a start that names none", async () => {
+  it("are the scripted one for any other launch, whose real ones are never made", () => {
+    for (const kind of ["refused", "windows", "sandbox"] as const)
+      for (const env of [{}, { CLAWTRATE_REAL_AGENTS: "" }, { CLAWTRATE_REAL_AGENTS: "gemini" }]) {
+        expect(engineAgents(kind, env)).toBe("scripted");
+        const { real, scripted } = builders();
+        expect(agentsFor(engineAgents(kind, env), real, scripted)).toEqual(
+          new Map([
+            ["codex", "scripted"],
+            ["claude", "scripted"],
+          ]),
+        );
+        expect(real).not.toHaveBeenCalled();
+      }
+  });
+
+  it("swap in only the real kind CLAWTRATE_REAL_AGENTS names, for a launch that isn't a person's own", () => {
+    const { real, scripted } = builders();
+    const choice = engineAgents("refused", { CLAWTRATE_REAL_AGENTS: "claude" });
+    expect(choice).toEqual({ only: "claude" });
+    expect(agentsFor(choice, real, scripted)).toEqual(
+      new Map([
+        ["codex", "scripted"],
+        ["claude", "the real claude"],
+      ]),
+    );
+  });
+
+  it("are made in the engine's process from the start's choice, the real ones only when it says so", async () => {
     for (const [agents, made] of [
-      ["none", false],
+      ["scripted", false],
       [undefined, false],
+      ["anything else", false],
       [{ only: "claude" }, true],
     ] as const) {
-      const builder = real();
+      const { real, scripted } = builders();
       const parent = new EventEmitter();
       const main = Object.assign(new EventEmitter(), {
         postMessage: (ready: unknown) => main.emit("ready", ready),
         start() {},
       });
-      const given: string[][] = [];
       const closed = serveEngine(
         parent as unknown as ParentPort,
         (choice) => {
+          agentsFor(choice, real, scripted);
           // The scripted agent stands in for whatever the choice made: no real program starts.
-          given.push([...agentsFor(choice, builder).keys()]);
           return new Map([["codex", new ScriptedAgent({ turns: [] })]]);
         },
         () => ({}),
@@ -174,8 +193,8 @@ describe("the engine's agents", () => {
       await new Promise((resolve) => main.once("ready", resolve));
       main.emit("close");
       await closed;
-      expect(builder).toHaveBeenCalledTimes(made ? 1 : 0);
-      expect(given).toEqual([made ? ["claude"] : []]);
+      expect(real).toHaveBeenCalledTimes(made ? 1 : 0);
+      expect(scripted).toHaveBeenCalledTimes(1);
     }
   });
 });

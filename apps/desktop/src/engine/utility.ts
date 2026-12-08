@@ -6,6 +6,7 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import { ownEnvironment, realAgents, startEngine, type Engine } from "@clawtrate/engine";
 import { withLoginPath } from "./login-path.ts";
 import { agentsFor, type EngineAgents } from "./mode.ts";
+import { scriptedAgents } from "../web-host/scripted-agents.ts";
 
 /** What the main process sends first: the engine's home, the owner's secret, the port it had. */
 export interface EngineStart {
@@ -45,11 +46,11 @@ export interface EngineStop {
   type: "stop";
 }
 
-/** The agents a start names, or none: anything else gets no agent. */
+/** The agents a start names; a start that names none, or something else, gets the scripted one. */
 function readAgents(agents: unknown): EngineAgents {
   if (agents === "real") return "real";
   const only = (agents as { only?: unknown } | null)?.only;
-  return only === "codex" || only === "claude" ? { only } : "none";
+  return only === "codex" || only === "claude" ? { only } : "scripted";
 }
 
 function readStart(data: unknown): EngineStart | null {
@@ -128,7 +129,7 @@ const parentPort = (process as { parentPort?: ParentPort }).parentPort;
 if (parentPort !== undefined) {
   serveEngine(
     parentPort,
-    (choice) => agentsFor(choice, realAgents),
+    (choice) => agentsFor(choice, realAgents, scriptedAgents),
     () => ownEnvironment(withLoginPath(process.env, process.platform)),
   ).then(
     () => process.exit(0),

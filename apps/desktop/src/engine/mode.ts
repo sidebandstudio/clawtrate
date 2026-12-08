@@ -26,10 +26,11 @@ export function engineHome(
 const REAL_KINDS = ["codex", "claude"] as const;
 
 /**
- * Which agents the engine gets: a person's own launch, the person's real ones; any other only the
- * one kind `CLAWTRATE_REAL_AGENTS` names, as the engine's own real-run test reads it, else none.
+ * Which agents the engine gets: a person's own launch, the person's real ones; any other the
+ * scripted one, with the one kind `CLAWTRATE_REAL_AGENTS` names swapped for its real one, as the
+ * engine's own real-run test reads it.
  */
-export type EngineAgents = "real" | "none" | { only: (typeof REAL_KINDS)[number] };
+export type EngineAgents = "real" | "scripted" | { only: (typeof REAL_KINDS)[number] };
 
 export function engineAgents(
   launch: SetupLaunch["kind"],
@@ -37,17 +38,19 @@ export function engineAgents(
 ): EngineAgents {
   if (launch === "production") return "real";
   const only = REAL_KINDS.find((kind) => kind === env.CLAWTRATE_REAL_AGENTS);
-  return only === undefined ? "none" : { only };
+  return only === undefined ? "scripted" : { only };
 }
 
-/** The agents `choice` gives, from `real`, which is built only when the choice says so. */
+/** The agents `choice` gives: each builder runs only when the choice needs what it makes. */
 export function agentsFor<Adapter>(
   choice: EngineAgents,
   real: () => ReadonlyMap<string, Adapter>,
+  scripted: () => ReadonlyMap<string, Adapter>,
 ): Map<string, Adapter> {
-  if (choice === "none") return new Map();
-  const all = real();
-  if (choice === "real") return new Map(all);
-  const adapter = all.get(choice.only);
-  return new Map(adapter === undefined ? [] : [[choice.only, adapter]]);
+  if (choice === "real") return new Map(real());
+  const agents = new Map(scripted());
+  if (choice === "scripted") return agents;
+  const adapter = real().get(choice.only);
+  if (adapter !== undefined) agents.set(choice.only, adapter);
+  return agents;
 }

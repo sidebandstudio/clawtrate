@@ -305,8 +305,9 @@ test("looks on this computer only in the sandbox the launch check gave it", asyn
   await expect(page.getByPlaceholder("Gateway address")).toBeVisible();
 });
 
-test("makes a bot and a task on its engine, from its window", async () => {
-  // As New bot and the New menu send them, over the window's own bridge.
+test("makes a bot, gets its reply and makes a task on its engine, from its window", async () => {
+  // A launch check isn't a person's own launch: its engine has the scripted agent, never a real
+  // one. The bot is made as New bot sends it, over the window's own bridge.
   const send = (command: object) =>
     page.evaluate(
       (sent) =>
@@ -327,9 +328,25 @@ test("makes a bot and a task on its engine, from its window", async () => {
     job: "Keeps the launch check company.",
     stamp: { gatewayId, target },
   })) as { botId: string };
+  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper\b/ });
+  await expect(bot).toBeVisible({ timeout: 20_000 });
+  // A whole turn: a message typed into its main task, and the scripted agent's reply.
+  await bot.click();
+  const transcript = page.getByTestId("transcript");
   await expect(
-    page.getByTestId("bot-list").getByRole("button", { name: /^Juniper\b/ }),
+    transcript.getByRole("heading", {
+      level: 1,
+      name: /^(Send a message to start|Nothing here yet)$/,
+    }),
   ).toBeVisible({ timeout: 20_000 });
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Say hello");
+  await composer.press("Enter");
+  await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toHaveCount(
+    1,
+    { timeout: 30_000 },
+  );
+  // And a task, as the New menu makes one.
   const { key } = (await send({ type: "newTask", botId, label: "Launch check" })) as {
     key: string;
   };
