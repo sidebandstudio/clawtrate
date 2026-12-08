@@ -66,7 +66,7 @@ const PERSON_TURN_EVENTS = [
   "turn.stopping",
   "turn.cancelled",
   "message.steered",
-  "turns.requeued",
+  "turn.moved-first",
   "request.answered",
   "request.skipped",
 ];

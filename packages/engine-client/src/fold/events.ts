@@ -180,12 +180,11 @@ export const PROJECT: Record<string, Projector> = {
       ),
     };
   },
-  "turns.requeued"(record, event) {
-    const requeued = (event.payload.requeued ?? []) as Payload[];
-    return requeued.reduce((next, each) => {
-      const turns = next.turns.filter((turn) => turn.id !== text(each, "turnId"));
-      return queue({ ...next, turns }, event, text(each, "newTurnId"), text(each, "messageId"));
-    }, record);
+  "turn.moved-first"(record, event) {
+    const behind = (event.payload.behind ?? []) as string[];
+    const moved = behind.flatMap((id) => record.turns.filter((turn) => turn.id === id));
+    const kept = record.turns.filter((turn) => !behind.includes(turn.id));
+    return { ...record, turns: [...kept, ...moved] };
   },
   "bot.message"(record, event) {
     const { payload } = event;

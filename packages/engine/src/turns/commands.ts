@@ -26,13 +26,20 @@ const text = (command: Command, key: string): string | undefined => {
 const nextOrdinal = (state: StateView, taskId: string): number =>
   (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1;
 
+/** What starts a queued turn, in its task's lane. A turn runs inside the agent process, so it cannot outlive it. */
+const startOf = (taskId: string, turnId: string, messageId: string): NewEffect => ({
+  kind: "turn.start",
+  taskId,
+  payload: { turnId, messageId },
+  diesWithAgent: true,
+});
+
 /** A turn for the message, waiting in its task's lane. */
 function queueTurn(taskId: string, messageId: string, newId: () => string): Decided {
   const turnId = newId();
   return {
     events: [{ kind: "turn.queued", taskId, payload: { turnId, messageId } }],
-    // A turn runs inside the agent process, so it cannot outlive it.
-    effects: [{ kind: "turn.start", taskId, payload: { turnId, messageId }, diesWithAgent: true }],
+    effects: [startOf(taskId, turnId, messageId)],
   };
 }
 
@@ -186,7 +193,7 @@ const PERSON: Record<string, Decider> = {
    * A queued message of the person's own, sent ahead of its turn: to the running turn when it can
    * take it, or, with none running, as the next turn to start.
    */
-  "queued.send-now"(state, command, newId) {
+  "queued.send-now"(state, command) {
     const turn = state.turnOfMessage(text(command, "messageId") ?? "");
     const message = turn === undefined ? undefined : state.message(turn.messageId);
     if (turn?.status !== "queued" || message === undefined) {
@@ -212,21 +219,17 @@ const PERSON: Record<string, Decider> = {
         ],
       };
     }
-    // A task's turns start in the order they were queued: each other waiting turn is queued
-    // again, behind this one, under a new id. What was to start the old one finds it gone.
-    const others = state.activeTurns(taskId).filter((each) => each.status === "queued");
-    if (others[0]?.id === turn.id) return NOTHING;
-    const requeued: { turnId: string; newTurnId: unknown; messageId: string }[] = [];
-    const effects: NewEffect[] = [];
-    for (const other of others) {
-      if (other.id === turn.id) continue;
-      const queued = queueTurn(taskId, other.messageId, newId);
-      const newTurnId = queued.events[0]?.payload.turnId;
-      requeued.push({ turnId: other.id, newTurnId, messageId: other.messageId });
-      effects.push(...queued.effects);
-    }
-    // One event, so a follower never sees the turns half reordered.
-    return { events: [{ kind: "turns.requeued", taskId, payload: { requeued } }], effects };
+    // A task's turns start in the order their starts were queued: each other waiting turn keeps
+    // its id and its order, and gets a new start behind this one's. One event, so a follower
+    // never sees the turns half reordered.
+    const queued = state.activeTurns(taskId).filter((each) => each.status === "queued");
+    if (queued[0]?.id === turn.id) return NOTHING;
+    const behind = queued.filter((each) => each.id !== turn.id);
+    const payload = { turnId: turn.id, behind: behind.map((each) => each.id) };
+    return {
+      events: [{ kind: "turn.moved-first", taskId, payload }],
+      effects: behind.map((each) => startOf(taskId, each.id, each.messageId)),
+    };
   },
 
   "request.answer"(state, command, newId) {

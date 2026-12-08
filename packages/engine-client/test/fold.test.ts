@@ -105,12 +105,12 @@ describe("the task record", () => {
     expect(record.messages[1]).toMatchObject({ id: "m2", status: "steered", turnId: "u1" });
     record = applyEvents(record, [
       event("turn.ended", { turnId: "u1", status: "finished" }),
-      event("turns.requeued", { requeued: [{ turnId: "u3", newTurnId: "u5", messageId: "m3" }] }),
+      event("turn.moved-first", { turnId: "u4", behind: ["u3"] }),
     ]);
     expect(record.turns.map((turn) => [turn.id, turn.messageId, turn.status])).toEqual([
       ["u1", "m1", "finished"],
       ["u4", "m4", "queued"],
-      ["u5", "m3", "queued"],
+      ["u3", "m3", "queued"],
     ]);
     expect(record.messages.map((message) => message.id)).toEqual(["m1", "m2", "m3", "m4"]);
   });

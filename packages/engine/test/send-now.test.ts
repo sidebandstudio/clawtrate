@@ -122,18 +122,18 @@ describe("queued.send-now", () => {
     const { result, events } = await pressFollowing(e, third.messageId);
     expect(result).toMatchObject({ ok: true, committed: true });
     expect(events).toHaveLength(1);
-    const [requeued] = events[0]?.events as StoredEvent[];
-    expect(requeued?.kind).toBe("turns.requeued");
-    const moved = requeued?.payload.requeued as { messageId: string }[];
-    expect(moved.map((each) => each.messageId)).toEqual([first.messageId, second.messageId]);
-    // Waiting in the order they will start; each message keeps its place.
+    const [moved] = events[0]?.events as StoredEvent[];
+    expect(moved).toMatchObject({
+      kind: "turn.moved-first",
+      payload: { turnId: third.turnId, behind: [first.turnId, second.turnId] },
+    });
+    // Waiting in the order they will start, each turn under its own id; each message keeps its place.
     const { messages, turns } = e.record.snapshot(e.taskId);
-    expect(turns.map((turn) => [turn.messageId, turn.status])).toEqual([
-      [third.messageId, "queued"],
-      [first.messageId, "queued"],
-      [second.messageId, "queued"],
+    expect(turns.map((turn) => [turn.id, turn.messageId, turn.status])).toEqual([
+      [third.turnId, third.messageId, "queued"],
+      [first.turnId, first.messageId, "queued"],
+      [second.turnId, second.messageId, "queued"],
     ]);
-    expect(turns[0]?.id).toBe(third.turnId);
     expect(messages.map((message) => message.text)).toEqual(["One", "Two", "Three"]);
 
     const started: string[] = [];
@@ -166,6 +166,41 @@ describe("queued.send-now", () => {
     });
     e.release();
     await worker.drain();
+  });
+
+  it("keeps a check-in's queued turn its own, so its next run still finds it busy", () => {
+    const { record } = engine({ canSteer: true });
+    const created = command(record, "checkin.create", {
+      botId: "bot-1",
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 10_000_000 },
+      target: "one-task",
+    });
+    const checkInId = (created.events[0]?.payload.checkIn as { id: string }).id;
+    const ran = command(record, "checkin.run", { checkInId });
+    const taskId = String(ran.events.find((event) => event.kind === "message.sent")?.taskId);
+    const sent = command(record, "message.send", { taskId, text: "Before that, one thing" });
+    const messageId = sent.events[0]?.payload.messageId;
+    const pressed = command(record, "queued.send-now", { messageId });
+    expect(pressed.receipt.status).toBe("accepted");
+
+    const runs = () => {
+      const answer = record.readers()["checkin.runs"]?.({ checkInId });
+      return (answer as { value: { runs: { status: string; turnId: string | null }[] } }).value
+        .runs;
+    };
+    const turnId = runs().find((run) => run.status === "sent")?.turnId;
+    expect(record.snapshot(taskId).turns.map((turn) => turn.id)).toEqual([
+      sent.events[0]?.payload.startsTurn,
+      turnId,
+    ]);
+    command(record, "checkin.run", { checkInId });
+    expect(
+      runs()
+        .map((run) => run.status)
+        .sort(),
+    ).toEqual(["sent", "skipped-busy"]);
   });
 
   it("refuses a check-in's queued message", () => {
