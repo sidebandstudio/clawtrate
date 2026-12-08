@@ -10,7 +10,9 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { servedType } from "../src/tools/send-file.ts";
 import {
+  FILE_TYPES,
   MAX_CONNECTION_UPLOADS,
   MAX_FILE_NAME_BYTES,
   MAX_MESSAGE_FILES,
@@ -258,6 +260,29 @@ describe("putting a file", () => {
       expect(listed(join(home, "uploads"))).toEqual([]);
     }
     expect(listed(join(home, "files"))).toEqual([]);
+  });
+
+  it("never gives a type a browser would run, nor a picture from a name", async () => {
+    const { port } = await started();
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const files: [string, Buffer, string][] = [
+      ["page.html", Buffer.from("<html><script>alert(1)</script></html>"), "text/plain"],
+      ["drawing.svg", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), "text/plain"],
+      ["data.json", Buffer.from("{}"), "text/plain"],
+      ["photo.png", Buffer.from("not a picture"), "application/octet-stream"],
+      ["report.pdf", Buffer.from("%PDF-1.7 made up"), "application/pdf"],
+      ["tool.exe", Buffer.from("MZ made up"), "application/octet-stream"],
+    ];
+    for (const [name, bytes, type] of files) {
+      const ended = await put(peer, taskId, name, bytes, { type: "text/html" });
+      expect(ended, name).toMatchObject({ ok: true, value: { type } });
+      const fileId = (ended.value as { fileId: string }).fileId;
+      expect(await readAll(peer, taskId, fileId), name).toMatchObject({ type });
+      expect(FILE_TYPES).toContain(type);
+    }
+    expect(servedType("text/html")).toBe("text/plain");
+    expect(servedType("image/svg+xml")).toBe("application/octet-stream");
   });
 
   it("refuses an upload past a limit, and leaves nothing", async () => {

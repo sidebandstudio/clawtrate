@@ -16,6 +16,7 @@ import {
 import { join } from "node:path";
 import type { DirectRequest } from "../bots/work.ts";
 import type { EngineRecord } from "../record.ts";
+import { servedType } from "./send-file.ts";
 
 /** A `task.file` read answers at most this many bytes of the file. */
 export const TASK_FILE_CHUNK_BYTES = 512 * 1024;
@@ -148,7 +149,7 @@ export function taskFileReader(record: EngineRecord, store: FileStore): DirectRe
     return {
       value: {
         name: row.name,
-        type: row.type,
+        type: servedType(String(row.type)),
         size,
         offset: from,
         bytes: Buffer.from(bytes).toString("base64"),

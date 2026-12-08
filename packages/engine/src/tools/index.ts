@@ -13,7 +13,7 @@ export { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 export { READ_TASK_MESSAGE_CHARS, READ_TASK_MESSAGES } from "./read-task.ts";
 
 export { MAX_BOT_CHECKINS, MAX_TASK_CHAIN, MAX_TASK_FILE_BYTES } from "./record.ts";
-export { MAX_SENT_FILE_BYTES } from "./send-file.ts";
+export { FILE_TYPES, MAX_SENT_FILE_BYTES } from "./send-file.ts";
 export { MAX_REPLY_CHARS, MAX_WAITING_CALLS } from "./message-bot.ts";
 export { TASK_FILE_CHUNK_BYTES } from "./files.ts";
 export {
