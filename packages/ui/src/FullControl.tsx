@@ -7,6 +7,7 @@ import {
   gatewayStamp,
   PAIRING_SCOPE,
   scopeSatisfied,
+  UPGRADE_STOPPED,
   type ConnectionState,
   type GatewayStamp,
 } from "@clawtrate/core";
@@ -132,7 +133,7 @@ function fullRequestNote(connection: ConnectionState): string | null {
     case "expired":
       return "The request expired before it was decided. This device keeps its current access. You can ask again from Settings, Gateway, Details.";
     case "error":
-      return `Couldn't ask for full control. ${upgrade.error ?? ""}`.trim();
+      return `${upgrade.stopped ? UPGRADE_STOPPED : "Couldn't ask for full control."} ${upgrade.error ?? ""}`.trim();
     default:
       return null;
   }

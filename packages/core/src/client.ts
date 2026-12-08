@@ -5308,6 +5308,27 @@ export class ClawtrateClient {
     return this.loads.get(key)?.done ?? Promise.resolve();
   }
 
+  /**
+   * End a request still waiting when the connection stops for good: no answer can reach it now.
+   * An approval already received stays: its token is saved, and the next connection uses it.
+   */
+  private stoppedUpgrade(refused: boolean): Partial<ConnectionState> {
+    const { upgrade } = this.state.connection;
+    if (upgrade.status !== "requesting" && upgrade.status !== "pending") return {};
+    return {
+      upgrade: {
+        ...upgrade,
+        status: "error",
+        requestId: null,
+        approveCommand: null,
+        approveNote: null,
+        // Fixed words, as on every screen: the stop's own reason is the connection's to show.
+        error: refused ? "Pair this device again." : null,
+        stopped: true,
+      },
+    };
+  }
+
   /** Reject every operation waiting for access, without changing what is being asked for. */
   private rejectAccessWaiters(error: Error): void {
     this.upgradeWanted = false;
@@ -13688,6 +13709,8 @@ export class ClawtrateClient {
     keepPendingAnswer?: boolean;
     newTarget?: boolean;
   }): Promise<void> {
+    // A request the last stop ended goes with that stop (#2006): its words aren't this attempt's.
+    if (this.state.connection.upgrade.stopped) this.setConnection({ upgrade: initialScopeUpgrade });
     this.close({ keepPendingAnswer: options?.keepPendingAnswer === true });
     if (options?.newTarget) {
       // A subscriber told of the new target may stop the client: then this open ends here.
@@ -14666,12 +14689,16 @@ export class ClawtrateClient {
           this.setConnection({
             status: "error",
             retryAt: null,
+            ...this.stoppedUpgrade(false),
             error: {
               code: "STOPPED",
               message: gatewayWords(error.message, this.secrets()) ?? "The connection stopped.",
               hint: null,
             },
           });
+        } else {
+          const stopped = this.stoppedUpgrade(false);
+          if (stopped.upgrade) this.setConnection(stopped);
         }
       },
       onConnectError: (error) => {
@@ -14995,7 +15022,7 @@ export class ClawtrateClient {
       pairing: null,
       error: { code, message, hint },
       ...(refused ? { paired: false } : {}),
-      ...(pause ? { restart: null } : {}),
+      ...(pause ? { restart: null, ...this.stoppedUpgrade(refused) } : {}),
     });
     // The gateway stopped accepting this device: work waiting for access will not get it on this connection.
     if (pause) {

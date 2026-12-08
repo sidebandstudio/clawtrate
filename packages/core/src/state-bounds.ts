@@ -947,6 +947,7 @@ const upgrade = object<ScopeUpgradeState>()({
   approveCommand: text(MAX_MESSAGE_LINE_CHARS),
   approveNote: text(MAX_MESSAGE_LINE_CHARS),
   error: text(MAX_MESSAGE_LINE_CHARS),
+  stopped: FLAG,
 });
 const connection = object<ConnectionState>()({
   status: ENUM,
