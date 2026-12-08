@@ -154,7 +154,7 @@ describe("what the finder found", () => {
 
   it("shows rows only on the connection they were found on", () => {
     const on = { gatewayId: "gateway-a", target: 7, connectedAt: 100 };
-    const found = { on, rows: readFound(detected(CANDIDATES_10_6)) };
+    const found = { on, rows: readFound(detected(CANDIDATES_10_6)), claudeCode: null };
     expect(foundOn(found, on)).toHaveLength(3);
     expect(foundOn(found, { ...on, connectedAt: 200 })).toEqual([]);
     expect(foundOn(found, { ...on, gatewayId: "gateway-b" })).toEqual([]);

@@ -16,9 +16,9 @@ import {
   canAsk,
   canChangeJob,
   jobLineShows,
-  jobSaves,
   noJobWords,
   notAskedWords,
+  readBotJob,
   requestSetupAsk,
   SET_JOB,
   setupAskFor,
@@ -54,15 +54,9 @@ export function JobLine({
   const [closed, setClosed] = useState(() => recall<string[]>(CLOSED) ?? []);
   useEffect(() => {
     if (!online) return;
-    let live = true;
-    const since = jobSaves();
-    bridge.invoke({ type: "readBotJob", botId: bot.id }).then(
-      ({ job, stamp }) => live && setRead({ botId: bot.id, at, job, stamp, since }),
-      () => {},
+    return readBotJob(bridge, bot.id, ({ job, stamp, since }) =>
+      setRead({ botId: bot.id, at, job, stamp, since }),
     );
-    return () => {
-      live = false;
-    };
   }, [bridge, bot.id, at, online]);
   const shown = read?.botId === bot.id && read.at === at ? read : undefined;
   const job = shown?.job;
