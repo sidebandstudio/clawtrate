@@ -21,6 +21,7 @@ const task = {
   unread: false,
   archivedAt: null,
   startedBy: null,
+  isMain: false,
   createdAt: 1,
   updatedAt: 2,
   lastSequence: 3,

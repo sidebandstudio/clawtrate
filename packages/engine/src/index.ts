@@ -43,6 +43,7 @@ export {
 } from "./wire/protocol.ts";
 export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
 export { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/commands.ts";
+export { checkMainTasks, MAIN_TASK_STAYS } from "./tasks/main.ts";
 export {
   createNamer,
   NAME_CALLS_AT_ONCE,
@@ -113,4 +114,20 @@ export * from "./checkins/index.ts";
 export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
 export { HomeInUseError } from "./home.ts";
 export { ENGINE_RULES } from "./rules.ts";
+export {
+  buildSituation,
+  buildTurnNote,
+  guardMark,
+  NOTE_CLOSE,
+  NOTE_OPEN,
+  OTHER_BOT_MAX_BYTES,
+  OTHERS_SHOWN,
+  SITUATION_MAX_BYTES,
+  VALUE_MAX_BYTES,
+  type Computer,
+  type OtherBot,
+  type SituationFacts,
+  type StartedBy,
+  type Told,
+} from "./situation.ts";
 export { ownEnvironment, realAgents } from "./real.ts";

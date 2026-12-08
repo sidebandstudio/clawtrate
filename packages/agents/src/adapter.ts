@@ -71,6 +71,8 @@ export interface TurnInput {
   readonly turnId: string;
   readonly text: string;
   readonly files: readonly TurnFile[];
+  /** The application's note for this turn, not the person's words: it reaches the agent ahead of them. */
+  readonly context?: string;
 }
 
 export type RequestAnswer = { readonly optionId: string } | { readonly text: string };

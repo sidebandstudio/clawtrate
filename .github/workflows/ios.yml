@@ -24,6 +24,7 @@ on:
       - "tools/dev-gateway/**"
       - "tools/brand/src/png.ts"
       - "apps/desktop/src/host/runtime.ts"
+      - "apps/desktop/src/host/engine-runtime.ts"
       - "apps/desktop/packaging/carried-plugins.ts"
       - "apps/desktop/packaging/plugin-npm.ts"
       - "apps/desktop/src/main/carried-plugins.ts"

@@ -10,6 +10,7 @@ import type {
   TurnInput,
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
+import { withContext } from "../context.ts";
 import { OpenWork } from "../settle.ts";
 import type { ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
@@ -86,12 +87,11 @@ export class CodexSession implements AgentSession {
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
     const turn = newTurn(input.turnId);
     this.#turn = turn;
-    this.#emit({ type: "turn_started", turnId: turn.id });
     const { cwd, model, effort, permissionMode } = this.#input;
     try {
       const response = await this.#rpc.request<TurnStartResponse>("turn/start", {
         threadId: this.#threadId,
-        input: turnInput(input.text, input.files),
+        input: turnInput(withContext(input), input.files),
         cwd,
         ...permissionPolicy(permissionMode),
         approvalsReviewer: "user",
@@ -100,6 +100,7 @@ export class CodexSession implements AgentSession {
         ...(effort ? { effort } : {}),
       });
       turn.learn(response.turn.id);
+      this.#announce(turn);
     } catch (error) {
       // When the process ended, its ending already ended the turn.
       const { message } = this.#error(error);
@@ -178,6 +179,7 @@ export class CodexSession implements AgentSession {
       for (const event of this.#asks.dismiss(effect.resolvedRequest)) this.#emit(event);
     }
     if (!turn) return;
+    if (effect.started) this.#announce(turn);
     for (const event of effect.events ?? []) this.#emit(event);
     if (effect.started && turn.stopWanted) {
       turn.stopWanted = false;
@@ -192,6 +194,13 @@ export class CodexSession implements AgentSession {
       else if (status === "interrupted") this.#end(turn, { outcome: "stopped" });
       else this.#end(turn, { failure: turnFailure(error ?? turn.lastError, this.#limits) });
     }
+  }
+
+  /** Says the turn started, once, when Codex first has it: never before, so a start it refused never shows as one. */
+  #announce(turn: Turn) {
+    if (turn.announced || this.#turn !== turn) return;
+    turn.announced = true;
+    this.#emit({ type: "turn_started", turnId: turn.id });
   }
 
   #onRequest(rpcId: RpcId, method: string, params: unknown) {

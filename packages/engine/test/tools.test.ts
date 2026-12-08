@@ -654,7 +654,8 @@ describe("tools for agents", () => {
     const waiting = Array.from({ length: MAX_WAITING_CALLS }, (_, i) =>
       call("message_bot", { bot: "Bo", message: `Wait ${i}`, wait: true }),
     );
-    const bo = () => e.record.shell().tasks.filter((task) => task.botId === "bo");
+    // Bo's own main task aside: only what the calls started.
+    const bo = () => e.record.shell().tasks.filter((task) => task.botId === "bo" && !task.isMain);
     await vi.waitFor(() => expect(bo()).toHaveLength(MAX_WAITING_CALLS));
     const past = await call("message_bot", { bot: "Bo", message: "No wait", wait: true });
     expect(past.error).toBe(false);
