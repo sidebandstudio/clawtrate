@@ -209,9 +209,6 @@ export const personCommandUnavailable = (
 ): string | undefined =>
   platform === "win32" ? `clawtrate-engine ${command} is not available on Windows yet.` : undefined;
 
-/** Reads what the tunnel serves; resolves with its status as JSON text. */
-export type TunnelStatus = () => Promise<string>;
-
 export interface ControlCommandOptions {
   /** The arguments after the command. */
   argv: readonly string[];
@@ -219,11 +216,6 @@ export interface ControlCommandOptions {
   /** This computer's system: the control socket's path is measured for it. */
   platform: NodeJS.Platform;
   stdout: Writable;
-}
-
-export interface RunPairOptions extends ControlCommandOptions {
-  /** Asks the person's tunnel program what it serves; it never changes the tunnel. */
-  tunnelStatus: TunnelStatus;
 }
 
 const parseControlArgs = (argv: readonly string[], forPair: boolean) =>
@@ -262,6 +254,7 @@ const homeFlag = (given: string | undefined): string =>
 async function ask(
   { home, given, platform }: { home: string; given: string | undefined; platform: NodeJS.Platform },
   request: ControlRequest,
+  refused: (reason: string) => Error | undefined = () => undefined,
 ): Promise<ControlAnswer & { ok: true }> {
   let answer: ControlAnswer;
   try {
@@ -278,51 +271,13 @@ async function ask(
   if (!answer.ok && answer.reason === "busy") {
     throw new Error("The engine is busy; try again in a moment.");
   }
-  if (!answer.ok) throw new Error(`The engine refused: ${answer.reason}.`);
+  if (!answer.ok)
+    throw refused(answer.reason) ?? new Error(`The engine refused: ${answer.reason}.`);
   return answer;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/**
- * The address the person's tunnel serves `port` at over HTTPS, from its status: a site whose
- * root is passed to this computer's `port`. Undefined when it serves none.
- */
-export function tunnelHost(status: string, port: number): string | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(status);
-  } catch {
-    return undefined;
-  }
-  if (!isRecord(parsed)) return undefined;
-  const local = new Set(
-    ["127.0.0.1", "localhost"].flatMap((name) => [`http://${name}:${port}`, `${name}:${port}`]),
-  );
-  const configs = [
-    parsed,
-    ...(isRecord(parsed.Foreground) ? Object.values(parsed.Foreground) : []),
-  ];
-  for (const config of configs) {
-    if (!isRecord(config) || !isRecord(config.Web)) continue;
-    const tcp = isRecord(config.TCP) ? config.TCP : {};
-    for (const [site, web] of Object.entries(config.Web)) {
-      const root = isRecord(web) && isRecord(web.Handlers) ? web.Handlers["/"] : undefined;
-      if (!isRecord(root) || typeof root.Proxy !== "string") continue;
-      if (!local.has(root.Proxy.replace(/\/$/, ""))) continue;
-      const sitePort = /:(\d+)$/.exec(site)?.[1];
-      const served = sitePort === undefined ? undefined : tcp[sitePort];
-      if (!isRecord(served) || served.HTTPS !== true) continue;
-      const host = hostName(site);
-      if (host !== undefined) return host;
-    }
-  }
-  return undefined;
-}
-
 /** Makes a code and prints it with the address and the link a phone opens. */
-export async function runPair(options: RunPairOptions): Promise<void> {
+export async function runPair(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, true);
   const home = homeOf(values.home, options.personHome);
   const { platform } = options;
@@ -350,21 +305,22 @@ export async function runPair(options: RunPairOptions): Promise<void> {
       throw new Error(`${tunnelReason(on.reason)}${byHand}`);
     }
     host = on.host as string;
-  } else if (host === undefined) {
-    const read = await options.tunnelStatus().catch(() => undefined);
-    host = read === undefined ? undefined : tunnelHost(read, port);
-  }
-  if (host === undefined) {
-    throw new Error(
-      `This engine can only be reached from this computer. Give the address a tunnel serves port ${port} at: clawtrate-engine pair${homeFlag(values.home)} --host <name>`,
-    );
   }
   if (given !== undefined) keep(home, { host: given });
+  // With no host, the engine gives the one its tunnel serves it at, and makes no code without one.
+  const noAddress = (reason: string) =>
+    reason === "no-address"
+      ? new Error(
+          `This engine can only be reached from this computer. Give the address a tunnel serves port ${port} at, with: clawtrate-engine pair${homeFlag(values.home)} --host <name>; or let the engine add one on Tailscale, with: clawtrate-engine pair${homeFlag(values.home)} --tailscale`,
+        )
+      : undefined;
   const answer = await ask(
-    { home, given: values.home, platform: options.platform },
-    { request: "code", host },
+    { home, given: values.home, platform },
+    host === undefined ? { request: "code" } : { request: "code", host },
+    noAddress,
   );
   const code = answer.code as string;
+  host = answer.host as string;
   const expires = new Date(answer.expiresAt as number).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",

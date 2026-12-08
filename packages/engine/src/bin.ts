@@ -4,7 +4,6 @@
 // when its standard input ends or it is asked to stop.
 // `clawtrate-engine serve`, `pair`, `status`, `sharing off` and `tunnel off`: the engine with no app
 // (`serve.ts`).
-import { execFile } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { homedir } from "node:os";
 import type { Readable, Writable } from "node:stream";
@@ -21,7 +20,6 @@ import {
   runSharingOff,
   runStatus,
   runTunnelOff,
-  type TunnelStatus,
 } from "./serve.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
@@ -138,14 +136,6 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
   return { engine, closed };
 }
 
-/** The person's tunnel program, asked what it serves: read-only, it changes nothing. */
-const readTunnel: TunnelStatus = () =>
-  new Promise((resolve, reject) => {
-    execFile("tailscale", ["serve", "status", "--json"], { timeout: 10_000 }, (error, stdout) =>
-      error === null ? resolve(stdout) : reject(error),
-    );
-  });
-
 const fail = (error: unknown): never => {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exit(error instanceof PortTakenError ? PORT_TAKEN_EXIT : 1);
@@ -176,7 +166,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     }).catch(fail);
     await closed.catch(fail);
   } else if (command === "pair") {
-    await runPair({ argv, personHome, platform, stdout, tunnelStatus: readTunnel }).catch(fail);
+    await runPair({ argv, personHome, platform, stdout }).catch(fail);
   } else if (command === "status") {
     await runStatus({ argv, personHome, platform, stdout }).catch(fail);
   } else if (argv[0] !== "off") {

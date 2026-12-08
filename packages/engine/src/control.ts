@@ -71,7 +71,14 @@ export async function answerControl(
   const keys = Object.keys(rest);
   const owner = engine.owner;
   if (kind === "code" && keys.every((key) => key === "host")) {
-    const answered = await owner.call("device.code.create", rest, signal);
+    let payload = rest;
+    if (rest.host === undefined) {
+      // The address the engine's own tunnel serves it at: a code no device could reach is never made.
+      const host = await owner.tunnelHost();
+      if (host === undefined) return { ok: false, reason: "no-address" };
+      payload = { host };
+    }
+    const answered = await owner.call("device.code.create", payload, signal);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     const { code, expiresAt, host } = answered.value as Record<string, unknown>;
     return { ok: true, code, expiresAt, host };

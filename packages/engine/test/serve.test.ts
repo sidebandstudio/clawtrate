@@ -39,7 +39,6 @@ import {
   runStatus,
   runTunnelOff,
   SERVE_FILE,
-  tunnelHost,
 } from "../src/serve.ts";
 import { startEngine } from "../src/start.ts";
 import type { TunnelRun, TunnelStarter } from "../src/tunnel/tunnel.ts";
@@ -93,7 +92,7 @@ function tunnelStand(options: { hold?: Promise<void>; found?: boolean } = {}) {
     tcp[String(port)] = { HTTPS: true };
     web[`${HOST}:${port}`] = { Handlers: { "/": { Proxy: target } } };
   };
-  return { starter, calls, byHand };
+  return { starter, calls, byHand, tcp, web };
 }
 
 /** A gate a test opens by hand. */
@@ -210,21 +209,9 @@ function filesUnder(folder: string): Buffer[] {
     .map((entry) => readFileSync(join(entry.parentPath, entry.name)));
 }
 
-const tunnelServing = (port: number, site = `${HOST}:443`) =>
-  JSON.stringify({
-    TCP: { [site.split(":")[1] ?? "443"]: { HTTPS: true } },
-    Web: { [site]: { Handlers: { "/": { Proxy: `http://127.0.0.1:${port}` } } } },
-  });
-
-const noTunnel = () => Promise.reject(new Error("no tunnel program"));
-
-async function pairIn(
-  personHome: string,
-  argv: string[],
-  tunnelStatus: () => Promise<string> = noTunnel,
-) {
+async function pairIn(personHome: string, argv: string[]) {
   const out = output();
-  await runPair({ argv, personHome, platform: process.platform, stdout: out.stream, tunnelStatus });
+  await runPair({ argv, personHome, platform: process.platform, stdout: out.stream });
   return out.text;
 }
 
@@ -825,7 +812,6 @@ describe("pair --tailscale and tunnel off", () => {
         personHome,
         platform: process.platform,
         stdout: out.stream,
-        tunnelStatus: noTunnel,
       }),
     ).rejects.toThrow(
       new Error(
@@ -870,7 +856,12 @@ describe("pair --tailscale and tunnel off", () => {
 describe("pair", () => {
   it("prints a code, its address and its link, and remembers the host given", async () => {
     const { personHome, home } = homes();
-    const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const stand = tunnelStand();
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+    );
     const text = await pairIn(personHome, ["--home", home, "--host", HOST]);
     const code = codeOf(text);
     expect(text).toMatch(new RegExp(`^Code: ${code}\nGood once, until .+\\.\nAddress: ${HOST}\n`));
@@ -885,11 +876,11 @@ describe("pair", () => {
       device: { token: expect.any(String) },
     });
 
-    // Next time the remembered host is used, before the tunnel.
-    let asked = 0;
-    const tunnel = async () => (asked++, tunnelServing(serving.engine.port, "other.example:443"));
-    expect(await pairIn(personHome, ["--home", home], tunnel)).toContain(`Address: ${HOST}\n`);
-    expect(asked).toBe(0);
+    // Next time the remembered host is used, and the tunnel is not looked at.
+    stand.byHand(8443, `http://127.0.0.1:${serving.engine.port}`);
+    const before = stand.calls.length;
+    expect(await pairIn(personHome, ["--home", home])).toContain(`Address: ${HOST}\n`);
+    expect(stand.calls.length).toBe(before);
   });
 
   it("keeps a host given with :443 as a device sends it, and pairs through it", async () => {
@@ -924,35 +915,54 @@ describe("pair", () => {
     });
   });
 
-  it("takes the address the tunnel serves this engine's port at", async () => {
+  it("takes the address the tunnel serves this engine's port at, from the engine's look", async () => {
     const { personHome, home } = homes();
-    const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
-    const { port } = serving.engine;
-    const atPort = await pairIn(personHome, ["--home", home], async () =>
-      tunnelServing(port, `${HOST}:8443`),
+    const stand = tunnelStand();
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
     );
-    expect(atPort).toContain(`Address: ${HOST}:8443\n`);
-    const text = await pairIn(personHome, ["--home", home], async () => tunnelServing(port));
-    expect(text).toContain(`Address: ${HOST}\n`);
+    const { port } = serving.engine;
+    // An entry made by hand.
+    stand.byHand(8443, `http://127.0.0.1:${port}`);
+    const byHand = await pairIn(personHome, ["--home", home]);
+    expect(byHand).toContain(`Address: ${HOST}:8443\n`);
+    const peer = await connect(port, { host: `${HOST}:8443` });
+    peer.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      pair: { code: codeOf(byHand), name: "Phone" },
+    });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
     // Nothing found by the tunnel is remembered.
-    expect(JSON.parse(readFileSync(join(home, SERVE_FILE), "utf8"))).toEqual({ port });
+    expect(
+      existsSync(join(home, SERVE_FILE)) && readFileSync(join(home, SERVE_FILE), "utf8"),
+    ).not.toContain("host");
   });
 
   it("with no address makes no code and prints no link", async () => {
-    const { personHome, home } = homes();
-    const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
-    const { port } = serving.engine;
-    // A tunnel that serves another port, and one that serves this port over plain HTTP.
-    const others = [
-      noTunnel,
-      async () => tunnelServing(port + 1),
-      async () =>
-        JSON.stringify({
-          TCP: { "80": { HTTP: true } },
-          Web: { [`${HOST}:80`]: { Handlers: { "/": { Proxy: `http://127.0.0.1:${port}` } } } },
-        }),
+    // No tunnel at all; no tunnel program; a tunnel that serves another port; one that serves
+    // this port over plain HTTP.
+    const setUps: ((port: number) => TunnelStarter | undefined)[] = [
+      () => undefined,
+      () => tunnelStand({ found: false }).starter,
+      (port) => {
+        const stand = tunnelStand();
+        stand.byHand(443, `http://127.0.0.1:${port + 1}`);
+        return stand.starter;
+      },
+      (port) => {
+        const stand = tunnelStand();
+        stand.tcp["80"] = { HTTP: true };
+        stand.web[`${HOST}:80`] = { Handlers: { "/": { Proxy: `http://127.0.0.1:${port}` } } };
+        return stand.starter;
+      },
     ];
-    for (const tunnel of others) {
+    for (const setUp of setUps) {
+      const { personHome, home } = homes();
+      const port = await freePort();
+      await serveIn(personHome, ["--home", home, "--port", String(port)], setUp(port));
       const out = output();
       await expect(
         runPair({
@@ -960,16 +970,17 @@ describe("pair", () => {
           personHome,
           platform: process.platform,
           stdout: out.stream,
-          tunnelStatus: tunnel,
         }),
       ).rejects.toThrow(
-        `This engine can only be reached from this computer. Give the address a tunnel serves port ${port} at: clawtrate-engine pair --home ${home} --host <name>`,
+        new Error(
+          `This engine can only be reached from this computer. Give the address a tunnel serves port ${port} at, with: clawtrate-engine pair --home ${home} --host <name>; or let the engine add one on Tailscale, with: clawtrate-engine pair --home ${home} --tailscale`,
+        ),
       );
       expect(out.text).toBe("");
+      expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+        sharing: false,
+      });
     }
-    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
-      sharing: false,
-    });
   });
 
   it("says to run serve when no engine runs in the home", async () => {
@@ -1072,18 +1083,5 @@ describe("on Windows", () => {
     );
     expect(personCommandUnavailable("serve", "darwin")).toBeUndefined();
     expect(personCommandUnavailable("pair", "linux")).toBeUndefined();
-  });
-});
-
-describe("tunnelHost", () => {
-  it("finds a site whose root goes to the port, in the foreground's too", () => {
-    const foreground = JSON.stringify({ Foreground: { s1: JSON.parse(tunnelServing(4790)) } });
-    expect(tunnelHost(foreground, 4790)).toBe(HOST);
-    expect(tunnelHost("{", 4790)).toBeUndefined();
-    const elsewhere = JSON.stringify({
-      TCP: { "443": { HTTPS: true } },
-      Web: { [`${HOST}:443`]: { Handlers: { "/app": { Proxy: "http://127.0.0.1:4790" } } } },
-    });
-    expect(tunnelHost(elsewhere, 4790)).toBeUndefined();
   });
 });
