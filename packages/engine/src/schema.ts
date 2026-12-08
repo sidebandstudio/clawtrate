@@ -248,7 +248,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     `,
   },
   {
-    version: 12,
+    version: 10,
     // A run of a check-in a bot made can be skipped as too soon: both tables are made again with
     // that status allowed, the runs' table first, so no row ever names a check-in that is gone.
     // A check-in a bot made keeps the task it was scheduled in, and how deep the tasks it makes are.
