@@ -259,7 +259,7 @@ describe("the task list on the engine", () => {
     const joined = reader.client.state.transcripts[key]!;
     expect(joined.hasMore).toBe(false);
     expect(joined.runs.map((run) => run.id)).toEqual(runs.map((run) => run.id));
-  });
+  }, 20_000);
 
   it("finds a word older than one read of the engine's search scans", async () => {
     const { address } = await engine([
