@@ -40,6 +40,8 @@
     "test/messaged.test.ts",
     "test/swipe-back.test.ts",
     "test/swipe-back-native.ts",
-    "test/engine.test.ts"
+    "test/engine.test.ts",
+    "test/engine-join.test.ts",
+    "test/engine-join-screens.test.ts"
   ]
 }
