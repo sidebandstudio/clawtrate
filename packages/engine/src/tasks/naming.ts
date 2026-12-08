@@ -8,6 +8,9 @@ import type { Message, Payload } from "../types.ts";
 import { REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { cutAtWord, TITLE_MAX_CHARS } from "./commands.ts";
 
+/** At most this many name calls run at once, in a pool of their own; the rest wait in order. */
+export const NAME_CALLS_AT_ONCE = 2;
+
 /** The person's first message and the bot's first reply are each cut to this many characters. */
 export const NAME_FROM_CHARS = 2000;
 
@@ -28,6 +31,8 @@ export interface NamerOptions {
 export interface Namer {
   /** `task.name`, which the first-message name queues. */
   readonly handlers: Record<string, EffectHandler>;
+  /** The worker's pool for `task.name`, so slow calls never take a lane from anything else. */
+  readonly pools: Readonly<Record<string, number>>;
   /** `task.name.again`, answered when its call ends; the signal ends it with nothing committed. */
   readonly callers: Record<string, (payload: Payload, signal?: AbortSignal) => Promise<NameAnswer>>;
   /** Ends every name call at once, without waiting; none touches the record after. */
@@ -177,6 +182,7 @@ export function createNamer(options: NamerOptions): Namer {
   };
 
   return {
+    pools: { "task.name": NAME_CALLS_AT_ONCE },
     handlers: {
       // Whatever the outcome, nothing is shown: a failure leaves the first-message name.
       async "task.name"(effect) {

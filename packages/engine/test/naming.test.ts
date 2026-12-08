@@ -6,6 +6,8 @@ import {
   createNamer,
   createTurnRunner,
   Live,
+  MAX_TASKLESS_LANES,
+  NAME_CALLS_AT_ONCE,
   type BotSetup,
   type EngineRecord,
   type StoredEvent,
@@ -35,7 +37,7 @@ function engine(nameTask?: NameTask, options: { path?: string; later?: boolean }
   const runner = createTurnRunner({ record, agents, resolveBot, live: new Live(), clock });
   const namer = createNamer({ record, agents, resolveBot, env: ENV, now: clock.now });
   const handlers = { ...runner.handlers, ...namer.handlers };
-  const startWorker = () => record.startWorker({ handlers, now: clock.now });
+  const startWorker = () => record.startWorker({ handlers, now: clock.now, pools: namer.pools });
   const worker = options.later === true ? undefined : startWorker();
   onTestFinished(async () => {
     namer.close();
@@ -270,6 +272,71 @@ describe("a name call is ended", () => {
       title: "plan the release",
       source: "first-message",
     });
+  });
+});
+
+describe("slow name calls", () => {
+  it("run a few at a time, in order, and never keep a stop, a steer or an answer waiting", async () => {
+    const name = heldNames();
+    const record = testRecord(recordPath(), { newId: randomUUID });
+    const clock = manualClock();
+    clock.advance(10_000);
+    const ask = (id: string) => ({
+      type: "ask" as const,
+      id,
+      kind: "question" as const,
+      prompt: id,
+    });
+    const agent = new ScriptedAgent({
+      turns: [[ask("q1"), ask("q2")]],
+      capabilities: { canSteer: true },
+      nameTask: name.nameTask,
+    });
+    const agents = new Map([["scripted", agent]]);
+    const resolveBot = async () => BOT;
+    const runner = createTurnRunner({ record, agents, resolveBot, live: new Live(), clock });
+    const namer = createNamer({ record, agents, resolveBot, env: ENV, now: clock.now });
+    const handlers = { ...runner.handlers, ...namer.handlers };
+    const worker = record.startWorker({ handlers, now: clock.now, pools: namer.pools });
+    onTestFinished(async () => {
+      namer.close();
+      await runner.close();
+      await worker.stop();
+    });
+    const openRequest = (taskId: string, id: string) =>
+      record.snapshot(taskId).requests.find((each) => each.id === id && each.status === "open");
+
+    // A task named already, so it asks for no name; its turn waits on a question.
+    const other = taskIdOf(createTask(record));
+    send(record, other, "Plan the release");
+    await expect.poll(() => openRequest(other, "q1")).toBeDefined();
+    const turnId = openRequest(other, "q1")!.turnId;
+
+    // More slow name calls than the lanes of effects with no task.
+    const named = Array.from({ length: MAX_TASKLESS_LANES + 2 }, (_each, index) => {
+      const taskId = newTask(record);
+      send(record, taskId, `name me ${index}`);
+      return taskId;
+    });
+    await name.called(NAME_CALLS_AT_ONCE);
+
+    send(record, other, "Also check the changelog");
+    await expect.poll(() => agent.steered).toEqual(["Also check the changelog"]);
+    command(record, "request.answer", { turnId, requestId: "q1", answer: { text: "Yes" } });
+    await expect.poll(() => openRequest(other, "q2")).toBeDefined();
+    command(record, "turn.stop", { turnId });
+    await expect
+      .poll(() => record.snapshot(other).turns.find((each) => each.id === turnId)?.status)
+      .toBe("stopped");
+
+    // The rest wait their turn, and are asked in the order they were queued.
+    expect(name.asked).toHaveLength(NAME_CALLS_AT_ONCE);
+    for (let index = 0; index < named.length; index++) {
+      await name.called(Math.min(index + NAME_CALLS_AT_ONCE, named.length));
+      expect(name.asked[index]?.input.text).toContain(`name me ${index}`);
+      name.asked[index]?.answer(`Task ${index}`);
+    }
+    await expect.poll(() => titleOf(record, named.at(-1)!).title).toBe(`Task ${named.length - 1}`);
   });
 });
 

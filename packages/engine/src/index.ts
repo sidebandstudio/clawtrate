@@ -45,6 +45,7 @@ export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/s
 export { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/commands.ts";
 export {
   createNamer,
+  NAME_CALLS_AT_ONCE,
   NAME_FROM_CHARS,
   type NameFailure,
   type Namer,

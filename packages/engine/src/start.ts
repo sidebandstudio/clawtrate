@@ -169,6 +169,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       now: clock.now,
       wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
+      pools: namer.pools,
     });
   } catch (error) {
     await shutDown();
