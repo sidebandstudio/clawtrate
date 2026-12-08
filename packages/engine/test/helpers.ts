@@ -4,6 +4,14 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Takes the subscriptions' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_SUBSCRIPTIONS = `
+  DROP TABLE subscriptions;
+  DROP TABLE subscription_state;
+  ALTER TABLE bots DROP COLUMN subscription;
+  ALTER TABLE tasks DROP COLUMN agent_subscription;
+`;
+
 /** A path for a new record in a folder this test owns. */
 export const recordPath = (): string => join(tempDir("engine-"), "record.sqlite");
 

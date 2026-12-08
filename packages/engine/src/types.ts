@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BotView } from "./bots/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ImportView } from "./import/record.ts";
+import type { SubscriptionView } from "./subscriptions/record.ts";
 import type {
   AgentRequest,
   Message,
@@ -77,7 +78,7 @@ export interface Receipt {
 }
 
 /** What a decider may read. */
-export interface StateView extends BotView, CheckInView, ImportView {
+export interface StateView extends BotView, CheckInView, ImportView, SubscriptionView {
   task(id: string): Task | undefined;
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;

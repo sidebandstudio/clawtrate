@@ -15,7 +15,7 @@ import { OpenWork } from "../settle.ts";
 import type { ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
 import { openConversation } from "./conversation.ts";
-import { mergeLimits, turnFailure } from "./failure.ts";
+import { codexLimits, mergeLimits, turnFailure } from "./failure.ts";
 import { textInput, turnInput } from "./items.ts";
 import { permissionPolicy } from "./permissions.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
@@ -40,6 +40,8 @@ export class CodexSession implements AgentSession {
   #threadId: string | null = null;
   #turn: Turn | null = null;
   #limits: RateLimitSnapshot | null = null;
+  /** The limits last reported, so an update that changes nothing reports nothing. */
+  #shownLimits = "";
 
   constructor(process: CodexProcess, input: OpenSessionInput, clock?: Clock) {
     this.#process = process;
@@ -78,6 +80,9 @@ export class CodexSession implements AgentSession {
   subscribe(listener: (event: AgentEvent) => void): () => void {
     this.#listeners.add(listener);
     listener(this.#state);
+    // What Codex has said of its limits so far, sent before anyone was listening included.
+    const known = this.#limits && codexLimits(this.#limits);
+    if (known) listener({ type: "limits", limits: known });
     return () => this.#listeners.delete(listener);
   }
 
@@ -173,7 +178,16 @@ export class CodexSession implements AgentSession {
       hide: (text) => this.#secrets.text(text),
     });
     if (!effect) return;
-    if (effect.limits) this.#limits = mergeLimits(this.#limits, effect.limits);
+    if (effect.limits) {
+      this.#limits = mergeLimits(this.#limits, effect.limits);
+      // What this update said, and nothing it left out: the engine keeps the rest.
+      const limits = codexLimits(effect.limits);
+      const shown = JSON.stringify(limits);
+      if (limits && shown !== this.#shownLimits) {
+        this.#shownLimits = shown;
+        this.#emit({ type: "limits", limits });
+      }
+    }
     const turn = this.#turn;
     if (effect.resolvedRequest !== undefined) {
       for (const event of this.#asks.dismiss(effect.resolvedRequest)) this.#emit(event);

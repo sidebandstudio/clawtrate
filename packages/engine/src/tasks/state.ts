@@ -23,6 +23,7 @@ export const toTask = (row: Row): Task => ({
   status: String(row.status),
   waitingFor: row.waiting_for === null ? null : String(row.waiting_for),
   agentSessionId: row.agent_session_id === null ? null : String(row.agent_session_id),
+  agentSubscription: row.agent_subscription == null ? null : String(row.agent_subscription),
   titleSource: row.title_source === null ? null : String(row.title_source),
   pinned: row.pinned === 1,
   unread: row.unread === 1,

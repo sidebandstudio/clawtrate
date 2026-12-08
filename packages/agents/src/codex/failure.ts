@@ -1,6 +1,6 @@
 // How a failed Codex turn is told: a usage limit with its reset time, not being signed in, or the rest.
 
-import type { TurnFailure } from "../adapter.ts";
+import type { AgentLimits, LimitWindow, TurnFailure } from "../adapter.ts";
 import type { CodexErrorInfo } from "./protocol/v2/CodexErrorInfo.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import type { TurnError } from "./protocol/v2/TurnError.ts";
@@ -28,6 +28,35 @@ export function mergeLimits(
   if (!known) return update;
   const kept = Object.entries(update).filter(([, value]) => value !== null);
   return { ...known, ...Object.fromEntries(kept) };
+}
+
+/** A time in seconds since the epoch as ISO 8601; undefined for what is not a time. */
+export function isoFromSeconds(value: unknown): string | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  const time = new Date(value * 1000);
+  return Number.isNaN(time.getTime()) ? undefined : time.toISOString();
+}
+
+/**
+ * Codex's limits as the session reports them: its two windows and its plan, as it gave them;
+ * undefined when it gave none of them.
+ */
+export function codexLimits(limits: RateLimitSnapshot): AgentLimits | undefined {
+  const windows: LimitWindow[] = [];
+  for (const id of ["primary", "secondary"] as const) {
+    const window = limits[id];
+    if (window == null) continue;
+    const { usedPercent, windowDurationMins: windowMinutes } = window;
+    const resetsAt = isoFromSeconds(window.resetsAt);
+    windows.push({
+      id,
+      ...(Number.isFinite(usedPercent) ? { usedPercent } : {}),
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      ...(windowMinutes == null ? {} : { windowMinutes }),
+    });
+  }
+  if (windows.length === 0 && limits.planType == null) return undefined;
+  return { windows, ...(limits.planType == null ? {} : { plan: limits.planType }) };
 }
 
 /** When every exhausted window resets, the latest of them; unknown if one gives no time. */

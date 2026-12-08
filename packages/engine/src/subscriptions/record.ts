@@ -1,0 +1,370 @@
+// The person's subscriptions of each agent program: each is the program with a home folder of its
+// own, signed in by the person outside the app. The engine only starts the program with that home;
+// it never signs anything in and never reads inside one. Each agent kind also has its default
+// subscription, the program on its own default home, which is not a row and is always listed.
+import { realpathSync, statSync, type Stats } from "node:fs";
+import { isAbsolute, resolve, sep } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { AGENTS, type BotAgent } from "../bots/bot.ts";
+import type { Command, Decider, Decision, Payload, Projector } from "../types.ts";
+import type { LimitWindow, ShellSubscription, SubscriptionLimits } from "../wire/frames.ts";
+
+export const DEFAULT_SUBSCRIPTION_NAME = "Default";
+/** Why a turn on a subscription could not start: its home is no longer the folder it was. */
+export const SUBSCRIPTION_HOME_CHANGED = "This subscription's folder has moved or changed.";
+export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
+
+export interface Subscription {
+  /** The agent kind for a default one. */
+  id: string;
+  agent: BotAgent;
+  name: string;
+  /** Null for a default one: the program uses its own. */
+  home: string | null;
+  isDefault: boolean;
+}
+
+export interface SubscriptionState {
+  limits: string | null;
+  outAt: number | null;
+}
+
+export interface SubscriptionView {
+  /** A default one too. */
+  subscription(id: string): Subscription | undefined;
+  /** Defaults first, then the rest, oldest first. */
+  subscriptions(): Subscription[];
+  subscriptionState(id: string): SubscriptionState | undefined;
+}
+
+type Row = Record<string, unknown>;
+
+const DEFAULTS: Subscription[] = AGENTS.map((agent) => ({
+  id: agent,
+  agent,
+  name: DEFAULT_SUBSCRIPTION_NAME,
+  home: null,
+  isDefault: true,
+}));
+
+const toSubscription = (row: Row): Subscription => ({
+  id: String(row.id),
+  agent: String(row.agent) as BotAgent,
+  name: String(row.name),
+  home: String(row.home),
+  isDefault: false,
+});
+
+function listSubscriptions(db: DatabaseSync): Subscription[] {
+  const rows = db.prepare("SELECT * FROM subscriptions ORDER BY created_at, id").all();
+  return [...DEFAULTS, ...rows.map(toSubscription)];
+}
+
+export function subscriptionView(db: DatabaseSync): SubscriptionView {
+  return {
+    subscription(id) {
+      const found = DEFAULTS.find((each) => each.id === id);
+      if (found !== undefined) return found;
+      const row = db.prepare("SELECT * FROM subscriptions WHERE id = ?").get(id);
+      return row === undefined ? undefined : toSubscription(row);
+    },
+    subscriptions: () => listSubscriptions(db),
+    subscriptionState(id) {
+      const row = db.prepare("SELECT * FROM subscription_state WHERE subscription_id = ?").get(id);
+      if (row === undefined) return undefined;
+      return {
+        limits: row.limits_json === null ? null : String(row.limits_json),
+        outAt: row.out_at === null ? null : Number(row.out_at),
+      };
+    },
+  };
+}
+
+/** Every subscription as the shell shows it at `at`: a usage limit whose reset has passed is not shown. */
+export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscription[] {
+  const states = new Map(
+    db
+      .prepare("SELECT * FROM subscription_state")
+      .all()
+      .map((row) => [String(row.subscription_id), row]),
+  );
+  return listSubscriptions(db).map(({ id, agent, name, home, isDefault }) => {
+    const state = states.get(id);
+    const seen =
+      state?.limits_json == null ? null : (JSON.parse(String(state.limits_json)) as Payload);
+    const until = state?.out_until == null ? null : Number(state.out_until);
+    const out = state?.out_at != null && (until === null || until > at) ? { until } : null;
+    return {
+      id,
+      agent,
+      name,
+      ...(home === null ? {} : { home }),
+      isDefault,
+      limits:
+        seen === null
+          ? null
+          : ({ ...seen, seenAt: Number(state!.limits_seen_at) } as SubscriptionLimits),
+      out,
+    };
+  });
+}
+
+// Control characters, line breaks included.
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+class Refusal extends Error {}
+
+function nameOf(value: unknown): string {
+  const name = typeof value === "string" ? value.trim() : "";
+  if (name === "" || name.length > SUBSCRIPTION_NAME_MAX_CHARS || CONTROL.test(name)) {
+    throw new Refusal(
+      `A subscription's name is one line of 1 to ${SUBSCRIPTION_NAME_MAX_CHARS} characters.`,
+    );
+  }
+  return name;
+}
+
+/** Refuses a name another subscription of the agent has, whatever its case. */
+function checkFreeName(
+  all: readonly Subscription[],
+  agent: BotAgent,
+  name: string,
+  self?: string,
+): void {
+  const taken = all.some(
+    (each) =>
+      each.agent === agent && each.id !== self && each.name.toLowerCase() === name.toLowerCase(),
+  );
+  if (taken) throw new Refusal("Another subscription of that agent has that name.");
+}
+
+/** A subscription a person may change: one that exists and is not a default. */
+function ownSubscription(state: Parameters<Decider>[0], command: Command): Subscription {
+  const { subscriptionId } = command.payload;
+  const found = typeof subscriptionId === "string" ? state.subscription(subscriptionId) : undefined;
+  if (found === undefined) throw new Refusal("That subscription does not exist.");
+  if (found.isDefault) throw new Refusal("The default subscription cannot be changed.");
+  return found;
+}
+
+function decide(run: () => Decision): Decision {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof Refusal) return { refused: error.message };
+    throw error;
+  }
+}
+
+const NOTHING: Decision = { events: [], effects: [] };
+
+const isInside = (path: string, folder: string): boolean =>
+  path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
+
+/**
+ * The folder at `path` as the system names it, every link followed and in its true case, when it
+ * is a folder still named so: undefined otherwise.
+ */
+export function ownFolder(path: string): string | undefined {
+  try {
+    const real = realpathSync.native(path);
+    return real === path && statSync(real).isDirectory() ? real : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The folder a home names, as the system resolves it, or why it cannot be one. */
+function resolvedFolder(home: string): string {
+  let real: string;
+  let found: Stats;
+  try {
+    real = realpathSync.native(home);
+    found = statSync(real);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const missing = code === "ENOENT" || code === "ENOTDIR";
+    throw new Refusal(missing ? "That folder does not exist." : "That folder cannot be opened.");
+  }
+  if (!found.isDirectory()) throw new Refusal("That is not a folder.");
+  return real;
+}
+
+/** The engine's own home as the system names it; as given when it cannot be resolved. */
+function realOrGiven(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+type StoredLimits = Omit<SubscriptionLimits, "seenAt">;
+
+const finite = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+/** A window as reported, with only the fields a window has, in one order; undefined if it is none. */
+function windowOf(value: unknown): LimitWindow | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { id, usedPercent, resetsAt, windowMinutes } = value as Payload;
+  if (typeof id !== "string" || id === "") return undefined;
+  return {
+    id,
+    ...(finite(usedPercent) ? { usedPercent } : {}),
+    ...(typeof resetsAt === "string" ? { resetsAt } : {}),
+    ...(finite(windowMinutes) ? { windowMinutes } : {}),
+  };
+}
+
+/**
+ * The stored limits with a report folded in: a window reported replaces the stored one of its id,
+ * one not reported stays, and the plan stays unless reported. Windows are kept in order of id.
+ */
+function mergeLimits(stored: StoredLimits | null, reported: Payload): StoredLimits {
+  const windows = new Map((stored?.windows ?? []).map((each) => [each.id, each]));
+  const listed = Array.isArray(reported.windows) ? reported.windows : [];
+  for (const each of listed.map(windowOf)) if (each !== undefined) windows.set(each.id, each);
+  const plan = typeof reported.plan === "string" ? reported.plan : stored?.plan;
+  const sorted = [...windows.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { windows: sorted, ...(plan === undefined ? {} : { plan }) };
+}
+
+export interface SubscriptionOptions {
+  /** The engine's own home: no subscription's home may be it or inside it. */
+  engineHome?: string;
+}
+
+/**
+ * The subscription commands. `subscription.add` resolves the home as the system does and looks at
+ * what it names, the one thing here that reads outside the record; it opens nothing inside the
+ * folder. Every check is on that resolved folder, which is what is stored.
+ */
+export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<string, Decider> {
+  const { engineHome } = options;
+  return {
+    "subscription.add": (state, command, newId) =>
+      decide(() => {
+        const { agent, home } = command.payload;
+        if (!AGENTS.includes(agent as BotAgent)) {
+          throw new Refusal(`The agent is one of ${AGENTS.join(", ")}.`);
+        }
+        const name = nameOf(command.payload.name);
+        const all = state.subscriptions();
+        checkFreeName(all, agent as BotAgent, name);
+        if (typeof home !== "string" || !isAbsolute(home) || CONTROL.test(home)) {
+          throw new Refusal("The home is the full path of a folder.");
+        }
+        const folder = resolvedFolder(home);
+        if (engineHome !== undefined && isInside(folder, realOrGiven(engineHome))) {
+          throw new Refusal("The home cannot be in the app's own folder.");
+        }
+        if (all.some((each) => each.agent === agent && each.home === folder)) {
+          throw new Refusal("Another subscription of that agent has that home.");
+        }
+        const subscription = { id: newId(), agent, name, home: folder, createdAt: command.at };
+        return { events: [{ kind: "subscription.added", payload: { subscription } }], effects: [] };
+      }),
+
+    "subscription.rename": (state, command) =>
+      decide(() => {
+        const found = ownSubscription(state, command);
+        const name = nameOf(command.payload.name);
+        checkFreeName(state.subscriptions(), found.agent, name, found.id);
+        const payload = { subscriptionId: found.id, name };
+        return { events: [{ kind: "subscription.renamed", payload }], effects: [] };
+      }),
+
+    /** Refused while a bot not yet deleted for good runs on it, a removed one included. */
+    "subscription.remove": (state, command) =>
+      decide(() => {
+        const found = ownSubscription(state, command);
+        const bots = state.bots().filter((bot) => bot.subscription === found.id);
+        if (bots.length > 0) {
+          const names = bots.map((bot) => bot.name).join(", ");
+          throw new Refusal(`These bots run on it: ${names}. Move them first.`);
+        }
+        const payload = { subscriptionId: found.id };
+        return { events: [{ kind: "subscription.removed", payload }], effects: [] };
+      }),
+
+    /**
+     * What the turn runner reports: the limits a session on it said, merged into those stored;
+     * nothing when the merge changes nothing.
+     */
+    "subscription.limits"(state, command) {
+      const { subscriptionId, limits: reported } = command.payload;
+      if (typeof subscriptionId !== "string" || state.subscription(subscriptionId) === undefined) {
+        return NOTHING;
+      }
+      if (typeof reported !== "object" || reported === null) return NOTHING;
+      const stored = state.subscriptionState(subscriptionId)?.limits ?? null;
+      const before = stored === null ? null : (JSON.parse(stored) as StoredLimits);
+      const limits = mergeLimits(before, reported as Payload);
+      if (stored === JSON.stringify(limits)) return NOTHING;
+      const payload = { subscriptionId, limits };
+      return { events: [{ kind: "subscription.limits.seen", payload }], effects: [] };
+    },
+
+    /** A turn on it stopped on a usage limit; `until` when it resets, if the agent said. */
+    "subscription.out"(state, command) {
+      const { subscriptionId, until } = command.payload;
+      if (typeof subscriptionId !== "string" || state.subscription(subscriptionId) === undefined) {
+        return NOTHING;
+      }
+      const payload = { subscriptionId, until: typeof until === "number" ? until : null };
+      return { events: [{ kind: "subscription.out", payload }], effects: [] };
+    },
+
+    /** A turn on it got an answer: a usage limit it was marked with is over. */
+    "subscription.back"(state, command) {
+      const { subscriptionId } = command.payload;
+      if (typeof subscriptionId !== "string") return NOTHING;
+      if (state.subscriptionState(subscriptionId)?.outAt == null) return NOTHING;
+      return { events: [{ kind: "subscription.back", payload: { subscriptionId } }], effects: [] };
+    },
+  };
+}
+
+const idOf = (payload: Payload): string => String(payload.subscriptionId);
+
+export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
+  "subscription.added"(db, event) {
+    const { id, agent, name, home, createdAt } = event.payload.subscription as Row;
+    db.prepare(
+      "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES (?, ?, ?, ?, ?)",
+    ).run(String(id), String(agent), String(name), String(home), Number(createdAt));
+  },
+  "subscription.renamed"(db, event) {
+    db.prepare("UPDATE subscriptions SET name = ? WHERE id = ?").run(
+      String(event.payload.name),
+      idOf(event.payload),
+    );
+  },
+  "subscription.removed"(db, event) {
+    const id = idOf(event.payload);
+    db.prepare("DELETE FROM subscription_state WHERE subscription_id = ?").run(id);
+    db.prepare("DELETE FROM subscriptions WHERE id = ?").run(id);
+  },
+  "subscription.limits.seen"(db, event) {
+    db.prepare(
+      `INSERT INTO subscription_state (subscription_id, limits_json, limits_seen_at) VALUES (?, ?, ?)
+       ON CONFLICT (subscription_id) DO UPDATE SET limits_json = excluded.limits_json,
+         limits_seen_at = excluded.limits_seen_at`,
+    ).run(idOf(event.payload), JSON.stringify(event.payload.limits), event.occurredAt);
+  },
+  "subscription.out"(db, event) {
+    const until = event.payload.until;
+    db.prepare(
+      `INSERT INTO subscription_state (subscription_id, out_at, out_until) VALUES (?, ?, ?)
+       ON CONFLICT (subscription_id) DO UPDATE SET out_at = excluded.out_at,
+         out_until = excluded.out_until`,
+    ).run(idOf(event.payload), event.occurredAt, typeof until === "number" ? until : null);
+  },
+  "subscription.back"(db, event) {
+    db.prepare(
+      "UPDATE subscription_state SET out_at = NULL, out_until = NULL WHERE subscription_id = ?",
+    ).run(idOf(event.payload));
+  },
+};

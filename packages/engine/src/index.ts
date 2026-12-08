@@ -112,6 +112,15 @@ export type {
 } from "./import/record.ts";
 export * from "./tools/index.ts";
 export * from "./checkins/index.ts";
+export {
+  DEFAULT_SUBSCRIPTION_NAME,
+  SUBSCRIPTION_HOME_CHANGED,
+  SUBSCRIPTION_NAME_MAX_CHARS,
+  subscriptionDeciders,
+  type Subscription,
+  type SubscriptionOptions,
+} from "./subscriptions/record.ts";
+export type { LimitWindow, ShellSubscription, SubscriptionLimits } from "./wire/frames.ts";
 export { startEngine, type Engine, type StartEngineOptions } from "./start.ts";
 export { HomeInUseError } from "./home.ts";
 export { ENGINE_RULES } from "./rules.ts";

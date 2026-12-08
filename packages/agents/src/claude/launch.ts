@@ -8,8 +8,9 @@
 // - cwd: the bot's folder, where Claude Code works.
 // - env: the environment the session was opened with, plus CLAUDE_CODE_STARTUP_FAILURE_RESULTS,
 //   which makes Claude Code report a failed start (such as a conversation to resume that is gone)
-//   as a result message rather than only on standard error. No CLAUDE_CONFIG_DIR is added: Claude
-//   Code runs on the person's own settings and sign-in, and nothing here opens them.
+//   as a result message rather than only on standard error. CLAUDE_CONFIG_DIR is set only when the
+//   session names a home: then Claude Code runs on that folder's settings and sign-in, otherwise
+//   on the person's own. Nothing here opens either.
 // - systemPrompt: Claude Code's own instructions, with the bot's instructions appended.
 // - settingSources: the person's, the project's and the local settings, written out rather than
 //   left to the SDK's default, so the person's tool servers, skills and plugins load. Know that
@@ -133,6 +134,17 @@ async function isProgram(path: string): Promise<boolean> {
   }
 }
 
+/** The variable Claude Code reads its configuration folder from: its settings and sign-in. */
+export const CLAUDE_HOME_VARIABLE = "CLAUDE_CONFIG_DIR";
+
+/** The environment with Claude Code's folder set to `home`, when there is one; every start uses it. */
+export function claudeEnv(
+  env: Readonly<Record<string, string>>,
+  home: string | undefined,
+): Record<string, string> {
+  return home === undefined ? { ...env } : { ...env, [CLAUDE_HOME_VARIABLE]: home };
+}
+
 /** The name Claude Code knows the bot's tool server by. */
 export const TOOL_SERVER_NAME = "clawtrate";
 
@@ -155,7 +167,7 @@ export function queryOptions(
   return {
     pathToClaudeCodeExecutable: executable,
     cwd: input.cwd,
-    env: { ...input.env, CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1" },
+    env: { ...claudeEnv(input.env, input.home), CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1" },
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
@@ -237,7 +249,7 @@ export function claudeNameCall(
       "dontAsk",
     ],
     cwd: input.cwd,
-    env: input.env,
+    env: claudeEnv(input.env, input.home),
     stdin: namePrompt(input.text),
   };
 }

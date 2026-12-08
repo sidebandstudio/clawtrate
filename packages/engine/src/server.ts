@@ -206,7 +206,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.socket.close(1008);
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
   };
-  const shellFrame = (): ServerFrame => ({ t: "shell", ...record.shell() });
+  const shellFrame = (): ServerFrame => ({ t: "shell", ...record.shell(clock.now()) });
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
