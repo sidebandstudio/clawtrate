@@ -166,7 +166,6 @@ beforeAll(async () => {
     ownerSecret,
     agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
     env: {},
-    computer: { host: "Garden Mac", os: "macOS 27.0", arch: "arm64" },
   });
   at = `127.0.0.1:${engine.port}`;
 });
@@ -250,8 +249,6 @@ describe("joining an engine by its link", () => {
       expect(runtime.engine).toBe(true);
       expect(runtime.engineSession?.computer).toBe("127.0.0.1");
       await whenState(runtime.client.store, (state) => state.connection.status === "connected");
-      // The engine says its computer's name; the host stands in for it until then.
-      expect(runtime.client.state.connection.gatewayName).toBe("Garden Mac");
       expect(host.opened).toEqual([`ws://${at}/ws`]);
       const devices = await asOwner((owner) => owner.read("devices.list", {}));
       expect(devices).toEqual([

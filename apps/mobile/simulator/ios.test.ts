@@ -258,7 +258,6 @@ import {
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
 import {
-  ENGINE_COMPUTER,
   ENGINE_REPLY,
   ENGINE_WORKING,
   engineBots,
@@ -11092,7 +11091,7 @@ describe("the iOS app", () => {
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
       const host = new URL(engine.url).host;
-      const computer = ENGINE_COMPUTER;
+      const computer = new URL(engine.url).hostname;
       // The link goes in from the pasteboard. At the largest text size the keyboard covers the
       // field and its edit menu, so it is typed there instead, checked to its last character.
       const enter = (tag: string, link: string): Step[] => [

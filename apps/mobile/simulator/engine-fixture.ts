@@ -16,8 +16,6 @@ import {
 } from "../../../packages/engine-client/src/index.ts";
 import { startEngine } from "../../../packages/engine/src/index.ts";
 
-/** The name the engine says its computer has, as the phone shows it. */
-export const ENGINE_COMPUTER = "Garden Mac";
 /** What a bot says to the first message of a chat. */
 export const ENGINE_REPLY = "The beds are watered.";
 /** What it starts to say to the second, before it waits until it is stopped. */
@@ -49,7 +47,6 @@ export async function serveEngine() {
       ownerSecret: credential,
       agents: new Map([["codex", agent]]),
       env: {},
-      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
     });
     return {
       url: `ws://127.0.0.1:${engine.port}/ws`,
