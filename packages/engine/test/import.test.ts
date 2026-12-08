@@ -1508,4 +1508,20 @@ describe("a bot's main chat", () => {
     expect(e.record.snapshot(main).turns.find((turn) => turn.status === "failed")).toBeDefined();
     expect(e.record.view((state) => state.task(main))?.status).toBe("failed");
   });
+
+  it("leaves the line out of a search: it is no hit and takes no place of one", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    await importAll(e);
+    type Hits = { hits: { excerpt: string }[] };
+    const search = async (payload: object) =>
+      ((await ask(e.peer, "read", "messages.search", payload)) as Hits).hits.map(
+        (hit) => hit.excerpt,
+      );
+    expect(await search({ text: "brought over" })).toEqual([]);
+    // The line is the newest message with an "a" in it; the first hit is still a message.
+    const [first] = await search({ text: "a", limit: 1 });
+    expect(first).not.toContain("brought over");
+    expect(first).toBeDefined();
+  });
 });
