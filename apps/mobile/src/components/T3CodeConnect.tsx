@@ -34,7 +34,7 @@ import { T3ApprovalBrowser } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
-import { useReduceMotion } from "./motion.ts";
+import { useSheetAnimation } from "./motion.ts";
 import { CloseIcon } from "./icons.tsx";
 import { SettingsRow } from "./SettingsRows.tsx";
 import { Button, RoundButton, Txt } from "./ui.tsx";
@@ -76,7 +76,7 @@ export function T3CodeConnect({
   const { client, send, t3Return } = useRuntime();
   const { fontScale } = useWindowDimensions();
   const { c, scheme } = useTheme();
-  const reduceMotion = useReduceMotion(true);
+  const sheetMotion = useSheetAnimation();
   const { gatewayId, target, connectedAt, canAdmin } = connection;
   const { view, waiting, ended, tried, away, readFailed } = state;
   const [readOn, setReadOn] = useState<ShownStamp | null>(null);
@@ -375,7 +375,7 @@ export function T3CodeConnect({
       <Modal
         visible={setup || openSheet !== null}
         presentationStyle="pageSheet"
-        animationType={reduceMotion ? "none" : "slide"}
+        animationType={sheetMotion}
         onRequestClose={openSheet ? cancel : closeSetup}
       >
         {openSheet ? (

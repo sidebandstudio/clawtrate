@@ -71,6 +71,7 @@ vi.mock("react-native", async () => {
       createElement("TextInput", { ...props, ref }),
     ),
     KeyboardAvoidingView: "KeyboardAvoidingView",
+    Keyboard: { addListener: () => ({ remove: () => {} }) },
     Linking: {
       openURL: async (url: string) => {
         native.opened.push(url);
