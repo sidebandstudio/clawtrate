@@ -211,7 +211,7 @@ describe("what the engine gets of the person's computer", () => {
     realEngineOptions: vi.fn(() => ({
       agents: new Map(),
       env: {},
-      importFrom: { home: "/Users/person", env: {} },
+      importFrom: { home: "/the-person", env: {} },
       computer,
     })),
     setUpStarter: vi.fn(() => vi.fn()),
@@ -237,13 +237,13 @@ describe("what the engine gets of the person's computer", () => {
 
   it("is the person's home to import from, and installs and sign-ins there, for a person's own launch", () => {
     const real = fakes();
-    const env = { HOME: "/Users/person" };
+    const env = { HOME: "/the-person" };
     const given = fromThisComputer(engineReachesHome("production"), env, real);
     expect(real.realEngineOptions).toHaveBeenCalledWith(env);
     expect(given).toEqual({
       computer,
-      importFrom: { home: "/Users/person", env: {} },
-      setUp: { home: "/Users/person", start: real.setUpStarter.mock.results[0]!.value },
+      importFrom: { home: "/the-person", env: {} },
+      setUp: { home: "/the-person", start: real.setUpStarter.mock.results[0]!.value },
     });
   });
 
