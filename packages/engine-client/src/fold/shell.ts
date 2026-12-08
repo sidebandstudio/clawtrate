@@ -42,7 +42,7 @@ export function taskOf(task: ShellTask): Task {
   return {
     key: task.id,
     botId: task.botId,
-    sessionId: null,
+    sessionId: task.id,
     title: titleOf(task.title),
     preview: task.preview === "" ? null : task.preview,
     // The list goes by a task's last message, as the engine orders it.

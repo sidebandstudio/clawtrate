@@ -140,7 +140,7 @@ export function TaskModel({
   };
   // The row on screen, where it was read: the stamp every read and change from here carries. A
   // row with no session id can't be written with its session's guard, so it is not offered.
-  const read = paneRead(target, discovery.tasksRead, connection);
+  const read = connection.engine ? null : paneRead(target, discovery.tasksRead, connection);
   const scope = scopeOf(target, read);
   // A pending choice and its status belong to their scope: drawn only there, and an answer that
   // comes back after it changed marks nothing.

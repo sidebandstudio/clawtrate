@@ -17,7 +17,7 @@ import {
 export const THIS_MAC_NODE_KEY = `deviceToken:${encodeURIComponent("this-mac")}:node:key`;
 import { createNodeHost, storedKeySigner, type SecretBox } from "@clawtrate/core/node";
 import type { AgentAdapter } from "@clawtrate/agents";
-import type { HostClient } from "@clawtrate/engine-client";
+import type { EngineClient, HostClient } from "@clawtrate/engine-client";
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -151,7 +151,7 @@ export type EngineRuntimeOptions = {
 
 /** A runtime on the engine: its client, and a session of the engine for each viewer. */
 export type EngineHostRuntime = {
-  client: HostClient;
+  client: HostClient & Pick<EngineClient, "handlingEvent">;
   info: HostInfo;
   policy: BridgePolicy;
   session(policy: BridgePolicy): BridgeSession;
