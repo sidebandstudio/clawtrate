@@ -9,6 +9,8 @@ import { View, type StyleProp, type ViewStyle } from "react-native";
 import {
   ACCESS_WORDS as W,
   accessWords,
+  ENGINE_READ_ONLY,
+  engineReadOnly,
   phoneAccess,
   shownCommand,
   type Need,
@@ -55,10 +57,15 @@ export function Access({
   adminSummary?: string;
 }) {
   const { c } = useTheme();
-  const { send, redact } = useRuntime();
-  const described = accessWords(connection, botName, need, adminFor);
+  const { send, redact, engine } = useRuntime();
+  // On an engine nothing is asked for: the line shows only while its scopes are read only.
+  const described = engine
+    ? need !== "admin" && engineReadOnly(connection)
+      ? ENGINE_READ_ONLY
+      : null
+    : accessWords(connection, botName, need, adminFor);
   const words =
-    briefReadOnly && described && need === "write" && phoneAccess(connection) === "reads"
+    !engine && briefReadOnly && described && need === "write" && phoneAccess(connection) === "reads"
       ? { ...described, lead: "Read-only", rest: "" }
       : adminSummary && described && need === "admin" && phoneAccess(connection, need) === "reads"
         ? { ...described, lead: `${W.adminNeeded}.`, rest: ` ${adminSummary}` }
@@ -68,8 +75,9 @@ export function Access({
   const showStatus = !compact || phoneAccess(connection, need) !== "reads";
   const status = `${words.lead}${compact ? "" : words.rest}`;
   // Offline, the request may be asked again when it connects: nothing promises how it ends.
-  const waiting = phoneAccess(connection, need) === "waiting" && connection.status === "connected";
-  const command = shownCommand(connection, redact, need);
+  const waiting =
+    !engine && phoneAccess(connection, need) === "waiting" && connection.status === "connected";
+  const command = engine ? null : shownCommand(connection, redact, need);
   return (
     <View style={[{ gap: S["space-2"] }, style]}>
       {showStatus && (

@@ -14,7 +14,12 @@ import { scan, scanText } from "./owner-scan.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 /** The engine, and the hosts that hold its bridge. */
-const SCANNED = ["packages/core/src", "apps/desktop/src/web-host", "apps/desktop/src/main"];
+const SCANNED = [
+  "packages/core/src",
+  "apps/desktop/src/web-host",
+  "apps/desktop/src/main",
+  "apps/desktop/src/engine",
+];
 
 /** Collections kept outside the registry's fields: why each one is bounded. */
 const ALLOWED: Record<string, string> = {
@@ -358,8 +363,11 @@ const ALLOWED: Record<string, string> = {
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
   "apps/desktop/src/web-host/server.ts:startWebHost>ownOrigins":
     "a private host's own origins, set once when it listens: at most three",
-  "apps/desktop/src/web-host/scripted-agents.ts:openSession>turns":
+  "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":
     "the engine mode's scripted agent: one session's scripts, one a turn it starts, gone with the session",
+  "apps/desktop/src/engine/login-path.ts:NAMES": "static, the four names read from a login shell",
+  "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
+  "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
   // The SSH transport of "Another computer".
   "apps/desktop/src/main/ssh/forward.ts:BACKOFF_MS": "static, five delays",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",

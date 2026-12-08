@@ -41,7 +41,7 @@ import {
 import { createAccessToken, startWebHost } from "./server.ts";
 import { listenChoice, loadAccessSecret, type PrivateAccess } from "./access.ts";
 import { setupLookChoice } from "./setup-look.ts";
-import { scriptedAgents } from "./scripted-agents.ts";
+import { scriptedAgents } from "../engine/scripted-agents.ts";
 import { webStartup } from "../setup/startup.ts";
 import { SetupController } from "../setup/controller.ts";
 import { ProgramRunner } from "../setup/programs.ts";

@@ -89,6 +89,17 @@ vi.mock("../src/host/runtime.ts", async () => {
   };
 });
 
+// The engine's process isn't what this test is about: its start is the runtime above.
+vi.mock("../src/engine/process.ts", async () => {
+  const { startHostRuntime } = await import("../src/host/runtime.ts");
+  return {
+    startDesktopEngine: () => ({
+      started: (startHostRuntime as unknown as () => Promise<unknown>)(),
+      stop: async () => {},
+    }),
+  };
+});
+
 const real: SaveFs = { readFile, writeFile, rename, rm, stat };
 const dirs: string[] = [];
 const folder = () => {

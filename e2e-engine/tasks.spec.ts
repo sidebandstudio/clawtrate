@@ -1,5 +1,5 @@
 // A bot's tasks on the engine, through the screens as they are: the web host runs the engine with a
-// scripted agent, which plays the script its message picks (apps/desktop/src/web-host/scripted-agents.ts).
+// scripted agent, which plays the script its message picks (apps/desktop/src/engine/scripted-agents.ts).
 // Each check makes a bot of its own through the engine before its page opens.
 
 import { expect, test, type Page } from "@playwright/test";

@@ -167,10 +167,12 @@ function settings(
   shape: WindowShape | null = null,
   onClose = () => {},
   store: ReadsStore = { get: () => null, set: () => {} },
+  engine = false,
 ) {
   const redact = (text: string) => text;
   const status = createStore({ busy: false });
   const runtime = {
+    ...(engine && { engine: true }),
     send,
     redact,
     gateways: { status: status.get, subscribe: status.subscribe },
@@ -826,6 +828,7 @@ async function usageSettings(
   handle = async (command: BridgeCommand) => readUsage(command),
   token = "fixture-secret",
   onClose = () => {},
+  engine = false,
 ) {
   const send = vi.fn(handle);
   let state: ClawtrateState = {
@@ -859,6 +862,7 @@ async function usageSettings(
     redactExcerpt: secrets.excerpt,
     client: { store: { get: () => state } },
     saves: createSwitchSaves(send, secrets.redact),
+    ...(engine && { engine: true }),
   } as unknown as Runtime;
   const tree = () =>
     createElement(
@@ -1534,4 +1538,115 @@ it("F-526: the saved gateway menu names only the address shown, including with V
   } finally {
     await act(async () => renderer.unmount());
   }
+});
+
+describe("iPhone Settings on the engine", () => {
+  const connected = {
+    ...initialState.connection,
+    status: "connected" as const,
+    gatewayName: "Studio",
+    gatewayUrl: "ws://127.0.0.1:4100/ws",
+    scopes: ["read", "operate"],
+  };
+  const rows = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll(
+        (node) =>
+          (node.type as string) === "Pressable" &&
+          node.props.accessibilityRole === "button" &&
+          !hidden(node),
+      )
+      .map((node) => node.props.testID);
+
+  it("has no T3 Code row and no Home and chats page, and keeps Usage; a gateway still has them", () => {
+    const store = { get: () => null, set: () => {} };
+    const gateway = settings(vi.fn(), connected).renderer;
+    expect(rows(gateway)).toEqual(expect.arrayContaining(["t3-code-status", "conversation-open"]));
+    expect(byRole(gateway, "header", "Chats")).toHaveLength(1);
+    const engine = settings(vi.fn(), connected, null, () => {}, store, true).renderer;
+    expect(rows(engine)).not.toContain("t3-code-status");
+    expect(rows(engine)).not.toContain("conversation-open");
+    expect(rows(engine)).toContain("usage-open");
+    expect(byRole(engine, "header", "Chats")).toEqual([]);
+    expect(byRole(engine, "header", "Tools")).toHaveLength(1);
+  });
+
+  function accessLine(
+    connection: typeof initialState.connection,
+    need?: "write" | "answer" | "admin",
+    engine = true,
+  ) {
+    const runtime = {
+      ...(engine && { engine: true }),
+      send: vi.fn(() => Promise.resolve()),
+      redact: (text: string) => text,
+    };
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        createElement(
+          RuntimeContext.Provider,
+          { value: runtime as unknown as Runtime },
+          createElement(Access, {
+            connection,
+            testID: "read-only",
+            ...(need && { need }),
+            briefReadOnly: true,
+          }),
+        ),
+      );
+    });
+    return renderer;
+  }
+  const engineReads = { ...connected, scopes: ["read"] };
+
+  it("says only that a read-only phone is added again from the computer, from its scopes, and asks for nothing", () => {
+    const renderer = accessLine(engineReads);
+    expect(textOf(renderer.root)).toBe(
+      "Read-only. To send from this phone, add it again from Clawtrate on your computer.",
+    );
+    expect(renderer.root.findAll((node) => node.props.testID === "read-only-ask")).toEqual([]);
+    expect(accessLine(connected).toJSON()).toBeNull();
+    expect(accessLine({ ...engineReads, status: "reconnecting" }).toJSON()).toBeNull();
+    expect(accessLine(engineReads, "admin").toJSON()).toBeNull();
+    // Every asking state is the gateway's.
+    const waiting = {
+      ...engineReads,
+      upgrade: { ...initialState.connection.upgrade, status: "pending" as const },
+    };
+    expect(textOf(accessLine(waiting).root)).toBe(textOf(renderer.root));
+    // A gateway still offers its request.
+    const gateway = accessLine(
+      { ...connected, scopes: ["operator.read"], requestedScopes: ["operator.read"] },
+      "write",
+      false,
+    );
+    expect(gateway.root.findAll((node) => node.props.testID === "read-only-ask")).not.toEqual([]);
+  });
+
+  it("Usage reads only the limits, with no period or counts; a gateway still reads and shows its counts", async () => {
+    const engine = await usageSettings(undefined, undefined, undefined, true);
+    try {
+      await engine.button("usage-open");
+      expect(engine.send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits"]);
+      expect(engine.text()).toContain("Provider limits");
+      expect(engine.text()).toContain("Example provider");
+      expect(() => engine.byId("usage-period-week")).toThrow();
+      expect(() => engine.byId("usage-all-total")).toThrow();
+    } finally {
+      engine.dispose();
+    }
+    const gateway = await usageSettings();
+    try {
+      await gateway.button("usage-open");
+      expect(gateway.send.mock.calls.map(([call]) => call.type)).toEqual([
+        "readUsageLimits",
+        "readUsage",
+      ]);
+      expect(gateway.byId("usage-period-week")).toBeDefined();
+      expect(gateway.byId("usage-all-total")).toBeDefined();
+    } finally {
+      gateway.dispose();
+    }
+  });
 });

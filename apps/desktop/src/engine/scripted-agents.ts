@@ -1,6 +1,6 @@
-// The only agents the web host's engine mode has: scripted ones, so no agent program runs. Each turn
-// plays the script its message picks, so the end-to-end specs choose what the bot does by what
-// they send.
+// Scripted agents, so no agent program runs: the only ones the web host's engine mode has, and the
+// desktop's engine for any launch that isn't a person's own (`engineAgents`). Each turn plays the
+// script its message picks, so the end-to-end specs choose what the bot does by what they send.
 
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { AGENTS } from "@clawtrate/engine/wire";

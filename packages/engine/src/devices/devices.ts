@@ -1,0 +1,380 @@
+// Who besides the owner may connect: one-time codes the owner (or a device) makes, exchanged for a
+// device session. Codes live only in memory, as hashes; sessions are rows holding their token's hash.
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
+import type { DirectRequest } from "../bots/work.ts";
+import type { Payload } from "../types.ts";
+import { isDeviceName, type DeviceSummary, type Scope, type Sharing } from "../wire/frames.ts";
+import type { DeviceRows } from "./rows.ts";
+
+/** A code is good this long after it is made. */
+export const PAIR_CODE_TTL_MS = 5 * 60_000;
+/** At most this many codes are alive at once; making another drops the oldest. */
+export const MAX_LIVE_CODES = 5;
+/** A device session is refused this long after its last use. */
+export const DEVICE_SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
+/**
+ * A session no device has taken up (its `welcome` was lost) ends this long after it was made. A
+ * device takes it up by saying hello with its token, or by any frame on the socket that paired.
+ */
+export const UNCLAIMED_SESSION_MS = 10 * 60_000;
+/** A session's `lastSeenAt` is written at most once in this long. */
+export const LAST_SEEN_WRITE_MS = 60 * 60_000;
+/** What every device session has, for now. Never `owner`. */
+export const DEVICE_SCOPES: readonly Scope[] = ["read", "operate", "manage"];
+
+/** RFC 4648 base32: safe in a link, and a QR picture's compact alphanumeric mode. */
+const CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+/** Five bits each: 100 bits. */
+const CODE_CHARS = 20;
+/** 256 bits. */
+const TOKEN_BYTES = 32;
+
+const digest = (text: string): Buffer => createHash("sha256").update(text).digest();
+
+/** A name and an optional port the engine may be reached by, lowercase; undefined for anything else. */
+export function hostName(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 300) return undefined;
+  const match = /^(\[[^\]]+\]|[^:[\]]+)(?::([1-9]\d{0,4}))?$/.exec(value);
+  if (match === null) return undefined;
+  const [, name = "", port] = match;
+  if (port !== undefined && Number(port) > 65_535) return undefined;
+  if (name.startsWith("[")) return isIP(name.slice(1, -1)) === 6 ? value.toLowerCase() : undefined;
+  if (/^[\d.]+$/.test(name)) return isIP(name) === 4 ? value.toLowerCase() : undefined;
+  const label = "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?";
+  const named = new RegExp(`^(?=.{1,253}$)${label}(\\.${label})*$`, "i").test(name);
+  return named ? value.toLowerCase() : undefined;
+}
+
+interface Code {
+  hash: Buffer;
+  expiresAt: number;
+  host: string | null;
+}
+
+interface Session {
+  id: string;
+  name: string;
+  scopes: Scope[];
+  hash: Buffer;
+  host: string | null;
+  createdAt: number;
+  /** As written in the record. */
+  lastSeenAt: number;
+  /** The last use this process saw, which may be later. */
+  lastUse: number;
+  claimed: boolean;
+}
+
+/** The time and the timers devices use: the server's own. */
+export interface DevicesClock {
+  now(): number;
+  after(ms: number, fn: () => void): () => void;
+}
+
+export interface DevicesOptions {
+  rows: DeviceRows;
+  clock: DevicesClock;
+  /** The sessions given have ended, whatever ended them: their sockets are told and closed. */
+  ended(ids: readonly string[]): void;
+  /** What `sharing()` says has changed. */
+  sharingChanged(): void;
+}
+
+/** The host a socket came in by, and whether only a device session may use it. */
+export interface Via {
+  host: string;
+  deviceHost: boolean;
+}
+
+export interface Devices {
+  /** A new code, good once, for `PAIR_CODE_TTL_MS`. Sharing is on from now. */
+  makeCode(host: string | null): { code: string; expiresAt: number };
+  /** The live code `given` is, when it may be redeemed through `via`, or undefined. */
+  findCode(given: string, via: Via): Code | undefined;
+  /** Uses `code` up and opens a session for the device that gave it. */
+  redeem(code: Code, name: string): { id: string; token: string; scopes: Scope[] };
+  /**
+   * The session `token` belongs to, while sharing is on, it has not expired and `via` is its
+   * host; a use of it.
+   */
+  authenticate(token: string, via: Via): { id: string; scopes: Scope[] } | undefined;
+  /**
+   * A frame from the session's socket: whether it may be served. One past its time is ended
+   * here, before its last use moves.
+   */
+  use(id: string): boolean;
+  /** Writes the session's last use, when it is later than the one written: its last socket closed. */
+  flush(id: string): void;
+  revoke(id: string): boolean;
+  rename(id: string, name: string): boolean;
+  list(connected: (id: string) => boolean): DeviceSummary[];
+  /** Ends every session and drops every code. */
+  off(): void;
+  /** The hosts answered for device sessions: those of live sessions and live codes. */
+  hosts(): Set<string>;
+  sharing(): Sharing;
+  /** Writes every session's last use and stops the expiry timer. */
+  close(): void;
+}
+
+/** `setTimeout` takes no longer wait; a later expiry is waited for in turns. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+export function createDevices(options: DevicesOptions): Devices {
+  const { rows, clock, ended, sharingChanged } = options;
+  const now = (): number => clock.now();
+  const sessions = new Map<string, Session>(
+    rows.all().map((row) => [
+      row.id,
+      {
+        ...row,
+        scopes: row.scopes.filter((scope) => scope !== "owner"),
+        hash: Buffer.from(row.tokenHash, "hex"),
+        lastUse: row.lastSeenAt,
+      },
+    ]),
+  );
+  let sharing = rows.sharing();
+  // No count of failed pairings is kept: a 100-bit code cannot be guessed, and dropping codes
+  // after failures would let any program on the network keep the owner from pairing at all.
+  let codes: Code[] = [];
+
+  const state = (): Sharing => ({ on: sharing, devices: sessions.size });
+  let told = JSON.stringify(state());
+  /** The shell is told only when what it carries changed. */
+  const tell = (): void => {
+    const current = JSON.stringify(state());
+    if (current === told) return;
+    told = current;
+    sharingChanged();
+  };
+
+  const liveCodes = (): Code[] => {
+    const at = now();
+    codes = codes.filter((code) => code.expiresAt > at);
+    return codes;
+  };
+  /** The last moment the session is good. */
+  const endsAt = (session: Session): number =>
+    session.claimed
+      ? Math.max(session.lastSeenAt, session.lastUse) + DEVICE_SESSION_TTL_MS
+      : session.createdAt + UNCLAIMED_SESSION_MS;
+  const expired = (session: Session): boolean => now() > endsAt(session);
+
+  /** The one way a session ends: its row goes, its sockets are closed, the shell is told. */
+  const end = (ids: readonly string[]): void => {
+    const gone = ids.filter((id) => sessions.delete(id));
+    for (const id of gone) rows.remove(id);
+    if (gone.length > 0) ended(gone);
+    tell();
+  };
+  /** Ends the sessions past their time and returns the rest. */
+  const live = (): Session[] => {
+    end([...sessions.values()].filter(expired).map((session) => session.id));
+    return [...sessions.values()];
+  };
+
+  // One timer, for the earliest end; it ends what is due and waits for the next.
+  let timer: { at: number; cancel: () => void } | undefined;
+  const schedule = (): void => {
+    const next = Math.min(...[...sessions.values()].map(endsAt));
+    if (!Number.isFinite(next)) {
+      timer?.cancel();
+      timer = undefined;
+      return;
+    }
+    if (timer !== undefined && timer.at <= next) return;
+    timer?.cancel();
+    const wait = Math.min(Math.max(next - now() + 1, 0), MAX_TIMER_MS);
+    timer = {
+      at: next,
+      cancel: clock.after(wait, () => {
+        timer = undefined;
+        live();
+        schedule();
+      }),
+    };
+  };
+  schedule();
+
+  const flush = (session: Session): void => {
+    if (session.lastUse <= session.lastSeenAt) return;
+    session.lastSeenAt = session.lastUse;
+    rows.seen(session.id, session.lastSeenAt);
+  };
+
+  /**
+   * A code or a session is for the host it names, or with none for the owner's own hosts: a
+   * device paired through one host is never let in through another.
+   */
+  const fits = (host: string | null, via: Via): boolean =>
+    host === null ? !via.deviceHost : host === via.host;
+
+  /** A use of a live session: its last use moves, and is written once in a while. */
+  const touch = (session: Session): void => {
+    if (!session.claimed) {
+      session.claimed = true;
+      rows.claim(session.id);
+    }
+    session.lastUse = now();
+    if (session.lastUse - session.lastSeenAt < LAST_SEEN_WRITE_MS) return;
+    session.lastSeenAt = session.lastUse;
+    rows.seen(session.id, session.lastSeenAt);
+  };
+
+  return {
+    makeCode(host) {
+      const bytes = randomBytes(CODE_CHARS);
+      const code = [...bytes].map((byte) => CODE_ALPHABET[byte & 31]).join("");
+      const expiresAt = now() + PAIR_CODE_TTL_MS;
+      codes = [...liveCodes(), { hash: digest(code), expiresAt, host }].slice(-MAX_LIVE_CODES);
+      if (!sharing) rows.setSharing((sharing = true));
+      tell();
+      return { code, expiresAt };
+    },
+    findCode(given, via) {
+      const hash = digest(given.toUpperCase());
+      // Every live code is compared, in constant time, whichever matches.
+      let found: Code | undefined;
+      for (const code of liveCodes()) if (timingSafeEqual(code.hash, hash)) found = code;
+      return found !== undefined && fits(found.host, via) ? found : undefined;
+    },
+    redeem(code, name) {
+      codes = codes.filter((each) => each !== code);
+      const token = randomBytes(TOKEN_BYTES).toString("base64url");
+      const at = now();
+      const session: Session = {
+        id: randomUUID(),
+        name,
+        scopes: [...DEVICE_SCOPES],
+        hash: digest(token),
+        host: code.host,
+        createdAt: at,
+        lastSeenAt: at,
+        lastUse: at,
+        claimed: false,
+      };
+      rows.insert({ ...session, tokenHash: session.hash.toString("hex") });
+      sessions.set(session.id, session);
+      schedule();
+      tell();
+      return { id: session.id, token, scopes: [...session.scopes] };
+    },
+    authenticate(token, via) {
+      if (!sharing) return undefined;
+      const hash = digest(token);
+      // As for codes: every session is compared and none ends the loop early.
+      let found: Session | undefined;
+      for (const session of live()) if (timingSafeEqual(session.hash, hash)) found = session;
+      if (found === undefined || !fits(found.host, via)) return undefined;
+      touch(found);
+      return { id: found.id, scopes: [...found.scopes] };
+    },
+    use(id) {
+      const session = sessions.get(id);
+      if (session === undefined) return false;
+      if (expired(session)) {
+        end([id]);
+        return false;
+      }
+      touch(session);
+      return true;
+    },
+    flush(id) {
+      const session = sessions.get(id);
+      if (session !== undefined) flush(session);
+    },
+    revoke(id) {
+      if (!sessions.has(id)) return false;
+      end([id]);
+      return true;
+    },
+    rename(id, name) {
+      const session = live().find((each) => each.id === id);
+      if (session === undefined) return false;
+      session.name = name;
+      rows.rename(id, name);
+      return true;
+    },
+    list: (connected) =>
+      live().map((session) => ({
+        id: session.id,
+        name: session.name,
+        createdAt: session.createdAt,
+        lastSeenAt: Math.max(session.lastSeenAt, session.lastUse),
+        connected: connected(session.id),
+      })),
+    off() {
+      const all = [...sessions.keys()];
+      codes = [];
+      rows.setSharing((sharing = false));
+      end(all);
+    },
+    hosts() {
+      const hosts = [...live(), ...liveCodes()].map((each) => each.host);
+      return new Set(hosts.filter((host) => host !== null));
+    },
+    sharing: state,
+    close() {
+      for (const session of sessions.values()) flush(session);
+      timer?.cancel();
+      timer = undefined;
+    },
+  };
+}
+
+/** Who sent a call: a device session's id, or none for the owner, and the host it came in by. */
+export interface Caller {
+  deviceId: string | undefined;
+  host: string;
+}
+
+type Answered = ReturnType<DirectRequest>;
+export type DeviceCall = (payload: Payload, caller: Caller) => Answered;
+
+const NO_SUCH_DEVICE = "No such device.";
+
+/** The calls on devices. `closeAll` closes every socket of a device, whether or not its session is held. */
+export function deviceCalls(
+  devices: Devices,
+  closeAll: () => void,
+): Readonly<Record<string, DeviceCall>> {
+  const deviceId = (payload: Payload): string | undefined =>
+    typeof payload.deviceId === "string" ? payload.deviceId : undefined;
+  return {
+    "device.code.create"(payload, caller) {
+      const keys = Object.keys(payload);
+      if (keys.some((key) => key !== "host")) return { refused: "Only a host may be given." };
+      let host: string | null = null;
+      if (payload.host !== undefined) {
+        host = hostName(payload.host) ?? null;
+        if (host === null) return { refused: "The host is not a name or address with a port." };
+      }
+      // A device lets others in only by the host it came in by itself.
+      if (caller.deviceId !== undefined) {
+        if (host !== null && host !== caller.host) {
+          return { refused: "A device can only name the host it came in by." };
+        }
+        host = caller.host;
+      }
+      return { value: { ...devices.makeCode(host), host } };
+    },
+    "device.revoke"(payload) {
+      const id = deviceId(payload);
+      if (id === undefined || !devices.revoke(id)) return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
+    "device.rename"(payload) {
+      const id = deviceId(payload);
+      if (!isDeviceName(payload.name)) return { refused: "That name can't be used." };
+      if (id === undefined || !devices.rename(id, payload.name)) return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
+    "sharing.off"() {
+      devices.off();
+      closeAll();
+      return { value: null };
+    },
+  };
+}

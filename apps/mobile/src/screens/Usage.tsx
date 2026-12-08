@@ -313,7 +313,7 @@ export function Usage({
   preview?: UsageSnapshot;
 }) {
   const { c } = useTheme();
-  const { client, send, redact, redactExcerpt } = useRuntime();
+  const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { connection } = state;
   const opened = useOpenedOn(connection);
   const foreground = useInFront(preview === undefined);
@@ -367,7 +367,7 @@ export function Usage({
     };
     void readUsage(
       send,
-      { stamp: opened, botId, period, timeZone },
+      { stamp: opened, botId, period, timeZone, ...(engine && { counts: false }) },
       current,
       (error) => safeUsageError(error, gatewayUrl, redact),
       limitsKey,
@@ -382,6 +382,7 @@ export function Usage({
     botId,
     client,
     connectedAt,
+    engine,
     gatewayUrl,
     key,
     limitsKey,
@@ -462,44 +463,46 @@ export function Usage({
       ) : (
         name !== null && <Heading>{name}</Heading>
       )}
-      <View
-        accessibilityRole="radiogroup"
-        accessibilityLabel="Period"
-        style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-1"] }}
-      >
-        {PERIODS.map(([value, label]) => {
-          const selected = value === period;
-          return (
-            <Pressable
-              key={value}
-              testID={`usage-period-${value}`}
-              accessibilityRole="radio"
-              ref={selected ? selectedPeriod : undefined}
-              accessibilityState={{ checked: selected }}
-              onPress={() => onPeriod(value)}
-              style={{
-                minHeight: TOUCH.taskRow,
-                paddingHorizontal: S["space-3"],
-                paddingVertical: S["space-2"],
-                justifyContent: "center",
-                borderRadius: S["radius-md"],
-                backgroundColor: selected ? c["bg-inverse"] : c["bg-bubble"],
-              }}
-            >
-              <Txt
-                weight={selected ? "strong" : "regular"}
-                color={selected ? "text-inverse" : "text"}
+      {!engine && (
+        <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Period"
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-1"] }}
+        >
+          {PERIODS.map(([value, label]) => {
+            const selected = value === period;
+            return (
+              <Pressable
+                key={value}
+                testID={`usage-period-${value}`}
+                accessibilityRole="radio"
+                ref={selected ? selectedPeriod : undefined}
+                accessibilityState={{ checked: selected }}
+                onPress={() => onPeriod(value)}
+                style={{
+                  minHeight: TOUCH.taskRow,
+                  paddingHorizontal: S["space-3"],
+                  paddingVertical: S["space-2"],
+                  justifyContent: "center",
+                  borderRadius: S["radius-md"],
+                  backgroundColor: selected ? c["bg-inverse"] : c["bg-bubble"],
+                }}
               >
-                {label}
-              </Txt>
-            </Pressable>
-          );
-        })}
-      </View>
+                <Txt
+                  weight={selected ? "strong" : "regular"}
+                  color={selected ? "text-inverse" : "text"}
+                >
+                  {label}
+                </Txt>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
       {problem ? (
         <Note>{problem}</Note>
       ) : (
-        <ReportNotice name={name} result={fresh?.report} onRetry={() => retry()} />
+        !engine && <ReportNotice name={name} result={fresh?.report} onRetry={() => retry()} />
       )}
       {((report && stillCounted(report)) ||
         (fresh?.limits?.status === "ready" && fresh.limits.value.refreshing)) && (

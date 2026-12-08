@@ -64,6 +64,7 @@ import {
   settingsReadLog,
 } from "../e2e-packaged/first-run/settings-read-log.ts";
 import {
+  ENGINE_STEPS,
   forbiddenKind,
   forbiddenScreen,
   STEPS,
@@ -378,6 +379,42 @@ describe("Packaged first run public result", () => {
       raw.accessibility.lostRead = value;
       expect(assertPublic(publicResult(raw)).accessibility.lostRead).toBeNull();
     }
+  });
+
+  it("on the engine, passes on its two steps alone, with no gateway to check", () => {
+    const raw = rawResult();
+    raw.onEngine = true;
+    raw.scopes = { inspected: false, seen: [] };
+    raw.gatewayVersion = { reported: null, expected: "2026.11.10" };
+    raw.steps = ENGINE_STEPS.map((step, index) => ({
+      step,
+      status: "passed",
+      seconds: 1,
+      outcome: index === 0 ? "clean" : "opened-on-engine",
+      screenshot: null,
+    }));
+    const result = assertPublic(publicResult(raw));
+    expect(result).toMatchObject({ verdict: "passed", failure: null, onEngine: true });
+    expect(result.steps.map(({ step }) => step)).toEqual(["clean-mac", "opens-on-engine"]);
+    // Its step that found a connect screen, or no engine running, fails the walk.
+    for (const outcome of ["connect-screen-on-engine", "engine-not-running"]) {
+      raw.steps[1] = {
+        ...raw.steps[1]!,
+        status: "failed",
+        outcome,
+        waitingFor: "engine-workspace",
+      };
+      expect(assertPublic(publicResult(raw))).toMatchObject({
+        verdict: "failed",
+        failure: "step-failed",
+        steps: [
+          { status: "passed" },
+          { status: "failed", outcome, waitingFor: "engine-workspace" },
+        ],
+      });
+    }
+    // A gateway's walk is still judged as one.
+    expect(verdict(raw.steps)).toBe("failed");
   });
 
   it("passes a full walk and records the version against the build's pin", () => {
@@ -957,7 +994,7 @@ describe("Packaged first run on a slow runner (#1316)", () => {
       /catch \(error\) \{\n\s+throw new Stop\("system-observation-failed", show\(error\)\);\n\s+\}/,
     );
     expect(sample.slice(0, sample.indexOf("\n}\n"))).toMatch(
-      /system\.sample\(active\.step as \(typeof STEPS\)\[number\], child\?\.pid, atStep\)/,
+      /system\.sample\(active\.step as Step, child\?\.pid, atStep\)/,
     );
     const observation = readFileSync("e2e-packaged/first-run/system-observation.ts", "utf8");
     const observed = observation.slice(observation.indexOf("  async function sample("));

@@ -124,15 +124,29 @@ export type HostRuntime = {
 export type EngineRuntimeOptions = {
   kind: HostInfo["kind"];
   displayName: string;
-  /** Runs the engine in this process instead of connecting to a gateway. */
-  engine: {
-    /** The engine's folder. Required: there is no default. */
-    home: string;
-    /** The adapter for each agent kind a bot can run on. */
-    agents: ReadonlyMap<string, AgentAdapter>;
-    /** The whole environment the agents' programs get: nothing else of this process reaches them. */
-    env: Readonly<Record<string, string>>;
-  };
+  /**
+   * Runs the engine in this process instead of connecting to a gateway, or connects to one the
+   * host started in a process of its own and that already listens.
+   */
+  engine:
+    | {
+        /** The engine's folder. Required: there is no default. */
+        home: string;
+        /** The adapter for each agent kind a bot can run on. */
+        agents: ReadonlyMap<string, AgentAdapter>;
+        /** The whole environment the agents' programs get: nothing else of this process reaches them. */
+        env: Readonly<Record<string, string>>;
+      }
+    | {
+        /** The loopback port it listens on. */
+        port: number;
+        /** The owner's secret the host gave this start of it. */
+        ownerSecret: string;
+        /** The id it said it has: a welcome from any other engine is refused. */
+        engineId: string;
+        /** The client's socket to it closed: the client dials nothing more by itself. */
+        dropped(): void;
+      };
 };
 
 /** A runtime on the engine: its client, and a session of the engine for each viewer. */
@@ -141,7 +155,15 @@ export type EngineHostRuntime = {
   info: HostInfo;
   policy: BridgePolicy;
   session(policy: BridgePolicy): BridgeSession;
-  /** Stops the client and closes the engine. */
+  /**
+   * The engine listens again, after its process restarted: the client goes there now, with the
+   * secret of its new start, and is let in only by that engine. Rejects, the client let go, when
+   * another engine answers, the engine refuses it or the socket closes first.
+   */
+  reattach(engine: { port: number; ownerSecret: string; engineId: string }): Promise<void>;
+  /** The engine is down: the client lets go and dials nothing until `reattach`. */
+  detach(): void;
+  /** Stops the client, and closes the engine when it runs in this process. */
   stop(): Promise<void>;
 };
 

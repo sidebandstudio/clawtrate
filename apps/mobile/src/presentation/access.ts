@@ -130,6 +130,17 @@ export function shownCommand(
 
 export type AccessWords = { lead: string; rest: string; action: string | null };
 
+/** On an engine, the line for a connection that may only read, which asks for nothing. */
+export const ENGINE_READ_ONLY: AccessWords = {
+  lead: "Read-only.",
+  rest: " To send from this phone, add it again from Clawtrate on your computer.",
+  action: null,
+};
+
+/** Connected to an engine that granted reading but not `operate`, from its scopes. */
+export const engineReadOnly = (connection: ConnectionState) =>
+  connection.status === "connected" && !connection.scopes.includes("operate");
+
 /**
  * What the read-only line says, and the request it offers: only while connected, since asking
  * needs the gateway. `botName` names whose work can be followed; Settings names none.
