@@ -28,6 +28,7 @@ import {
   type Transcript,
   type TranscriptBlock,
   type TranscriptItem,
+  withoutHeld,
 } from "@clawtrate/core";
 import { OPEN_TASK } from "./data.ts";
 
@@ -84,6 +85,7 @@ export const LIVE_SCENES = [
   "message-thread-failed",
   "message-long",
   "message-long-failed",
+  "message-held-token",
   "run-stopped-with",
   "run-stopped-follow-up",
   "run-stopped-timeouts",
@@ -104,6 +106,8 @@ export const FAILED_EVENT = {
 };
 
 const SECOND = 1000;
+/** Made up: the token the held-token scene's device holds for its gateway. */
+const HELD_TOKEN = "qX7pZm-test-token-0000";
 const REQUEST_ID = "7c41d09e-52b3-4e8a-9f10-3d6b2a7e9c41";
 
 const withTranscript = (state: ClawtrateState, change: (t: Transcript) => Transcript) => ({
@@ -608,6 +612,25 @@ export function liveScene(
         initial: withTranscript(interactive(withMessages(base)), (transcript) => {
           const at = (transcript.items.at(-1)?.timestamp ?? now) + 60 * SECOND;
           return { ...transcript, items: [...transcript.items, ...longItems(at, true)] };
+        }),
+        steps: [],
+      };
+    case "message-held-token":
+      // A bot that repeats this device's token, whole and as the gateway's redaction shortens it
+      // (#1944), drawn as core gives every viewer the message (#1955).
+      return {
+        initial: withTranscript(interactive(withMessages(base)), (transcript) => {
+          const at = (transcript.items.at(-1)?.timestamp ?? now) + 60 * SECOND;
+          const text = `I connected with the setup token ${HELD_TOKEN}. The gateway's log shows it as ${HELD_TOKEN.slice(0, 12)}…${HELD_TOKEN.slice(-4)}.`;
+          const item: TranscriptItem = {
+            id: "row-held:100",
+            role: "assistant",
+            timestamp: at,
+            blocks: [{ kind: "text", text, messageId: "row-held" }],
+            model: null,
+            messageId: "row-held",
+          };
+          return withoutHeld({ ...transcript, items: [...transcript.items, item] }, [HELD_TOKEN]);
         }),
         steps: [],
       };

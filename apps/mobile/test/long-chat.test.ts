@@ -196,7 +196,7 @@ async function kept(refs: WeakRef<object>[]): Promise<number> {
 }
 
 /** A credential this device learns only after the chat has drawn the rows that carry it. */
-const TOKEN = "device-token-4b8e1d07";
+const TOKEN = "held-token-4b8e1d07";
 const AT = 1_800_000_000_000;
 const RUN = "run-live";
 const BOT = {
