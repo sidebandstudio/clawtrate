@@ -1412,7 +1412,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // the third in reach, and Create uses it.
       const account = dialog.getByRole("combobox", { name: "Account" });
       await expect(account.locator("option")).toHaveText([
-        "OpenAI openai:second",
+        "OpenAI",
         "OpenAI · Work",
         "OpenAI · API key",
       ]);
@@ -1651,7 +1651,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await providers(page);
       await listed(page, ["openai:other"]);
       await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
-      await expect(dialog.getByText("Uses OpenAI openai:other.")).toBeVisible();
+      await expect(dialog.getByText("Uses OpenAI.", { exact: true })).toBeVisible();
       await dialog.getByRole("button", { name: "Create bot" }).click();
       await expect(page.getByTestId("composer-input")).toBeFocused();
       expect(await createdWith(page)).toEqual(["openai:other"]);

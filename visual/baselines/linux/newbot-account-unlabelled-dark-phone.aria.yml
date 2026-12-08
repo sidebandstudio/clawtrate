@@ -84,7 +84,7 @@
       - listitem:
         - radio "xAI · Personal, Subscription, Not used yet": xAI · Personal Subscription · Not used yet
       - listitem:
-        - radio "GitHub Copilot github-copilot:github, Subscription, Expires in 3 days, Not used yet": GitHub Copilot github-copilot:github Subscription · Expires in 3 days · Not used yet
+        - radio "GitHub Copilot, Subscription, Expires in 3 days, Not used yet": GitHub Copilot Subscription · Expires in 3 days · Not used yet
     - heading "API keys" [level=4]
     - list:
       - listitem:

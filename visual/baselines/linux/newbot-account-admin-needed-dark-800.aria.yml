@@ -121,13 +121,13 @@
       - listitem:
         - radio "OpenAI openai:home, Subscription, Pip" [disabled]: OpenAI openai:home Subscription · Pip
       - listitem:
-        - radio "xAI xai:personal, Subscription, Not used yet" [disabled]: xAI xai:personal Subscription · Not used yet
+        - radio "xAI, Subscription, Not used yet" [disabled]: xAI Subscription · Not used yet
       - listitem:
-        - radio "GitHub Copilot github-copilot:github, Subscription, Expires in 3 days, Not used yet" [disabled]: GitHub Copilot github-copilot:github Subscription · Expires in 3 days · Not used yet
+        - radio "GitHub Copilot, Subscription, Expires in 3 days, Not used yet" [disabled]: GitHub Copilot Subscription · Expires in 3 days · Not used yet
     - heading "API keys" [level=4]
     - list:
       - listitem:
-        - radio "Anthropic anthropic:manual, API key, Not used yet" [disabled]: Anthropic anthropic:manual API key · Not used yet
+        - radio "Anthropic, API key, Not used yet" [disabled]: Anthropic API key · Not used yet
     - list:
       - listitem:
         - radio "Let the gateway choose. No fixed account. The gateway picks one of OpenAI's accounts for each run, as its account order allows, with its default model, gpt-5.5." [disabled]: Let the gateway choose No fixed account. The gateway picks one of OpenAI's accounts for each run, as its account order allows, with its default model, gpt-5.5.

@@ -15,7 +15,7 @@
     - /placeholder: Juniper
     - text: Juniper
   - paragraph:
-    - text: Uses OpenAI openai:second.
+    - text: Uses OpenAI.
     - button "About checking this account"
   - group "Add starter bots too":
     - heading "Add starter bots too" [level=3]
@@ -35,7 +35,7 @@
   - paragraph: This account can’t run a model here.
   - text: Account
   - combobox "Account":
-    - option "OpenAI openai:second" [selected]
+    - option "OpenAI" [selected]
     - option "OpenAI · Work"
     - option "OpenAI · API key"
   - contentinfo:
