@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { CheckIn } from "../checkins/state.ts";
-import { BOT_MIN_EVERY_MS, MAX_BOT_CHECKINS } from "./record.ts";
+import { BOT_MIN_EVERY_MS } from "../checkins/schedule.ts";
+import { MAX_BOT_CHECKINS } from "./record.ts";
 import { defineTool, refuse } from "./tool.ts";
 
 /** A time with its offset from UTC, or `Z`: never one read in this computer's own zone. */

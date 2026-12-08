@@ -8,7 +8,7 @@ import type {
   Payload,
   StateView,
 } from "../types.ts";
-import { nextRun, parseSchedule, slotToFire, type Schedule } from "./schedule.ts";
+import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, slotToFire, type Schedule } from "./schedule.ts";
 import type { CheckIn, CheckInRun, CheckInTarget, RunStatus } from "./state.ts";
 
 /** A check-in's name is at most this many characters. */
@@ -72,6 +72,7 @@ function run(
   due: number,
   newId: () => string,
   next?: number | null,
+  tooSoon = false,
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
@@ -108,6 +109,9 @@ function run(
       const payload = { messageId: newId(), ...line, ordinal, checkInId: checkIn.id };
       events.push({ kind: "message.sent", taskId: at, payload });
     }
+  } else if (tooSoon) {
+    status = "skipped-too-soon";
+    reason = `It ran less than ${BOT_MIN_EVERY_MS / 60_000} minutes before.`;
   } else if (lastTurn?.status === "queued" || lastTurn?.status === "running") {
     status = "skipped-busy";
     reason = "Its last run has not finished.";
@@ -283,7 +287,11 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const { schedule } = checkIn;
     if (schedule.kind === "once" && due !== schedule.at) return NOTHING;
     const slot = slotToFire(schedule, due, command.at);
-    return run(state, checkIn, slot, due, newId, afterFiring(checkIn, command.at));
+    // One a bot made fires no sooner than the bot's minimum after its last fire, whatever its
+    // schedule or a change of the clock says.
+    const last = checkIn.madeBy === "bot" ? state.lastSentRun(checkIn.id) : undefined;
+    const tooSoon = last !== undefined && command.at - last.firedAt < BOT_MIN_EVERY_MS;
+    return run(state, checkIn, slot, due, newId, afterFiring(checkIn, command.at), tooSoon);
   },
 
   /**

@@ -5,7 +5,7 @@ import { nextRun, type Schedule } from "./schedule.ts";
 
 export type CheckInTarget = "new-task" | "one-task";
 export type PauseReason = "person" | "imported" | "bot-removed";
-export type RunStatus = "sent" | "skipped-missed" | "skipped-busy" | "failed";
+export type RunStatus = "sent" | "skipped-missed" | "skipped-busy" | "skipped-too-soon" | "failed";
 export type MadeBy = "person" | "bot" | "import";
 
 /** A message sent to a bot by itself at set times. */

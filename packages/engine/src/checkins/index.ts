@@ -4,7 +4,13 @@ export {
   CHECKIN_TEXT_MAX_BYTES,
   missedLine,
 } from "./commands.ts";
-export { MIN_EVERY_MS, MISSED_GRACE_MS, nextRun, type Schedule } from "./schedule.ts";
+export {
+  BOT_MIN_EVERY_MS,
+  MIN_EVERY_MS,
+  MISSED_GRACE_MS,
+  nextRun,
+  type Schedule,
+} from "./schedule.ts";
 export {
   createCheckInScheduler,
   fireCommandId,

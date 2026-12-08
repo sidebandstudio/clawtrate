@@ -2,7 +2,7 @@
 // client can send one; the tool endpoint commits them for the bot its token stands for.
 import type { DatabaseSync } from "node:sqlite";
 import { CHECKIN_DECIDERS, clockTime, lineZone } from "../checkins/commands.ts";
-import { nextRun, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import type { CheckIn } from "../checkins/state.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import { sendToTask } from "../turns/commands.ts";
@@ -18,24 +18,44 @@ export const MAX_TASK_FILE_BYTES = 256 * 1024 * 1024;
 
 /** A bot holds at most this many check-ins it scheduled itself. */
 export const MAX_BOT_CHECKINS = 10;
-/** The shortest time between two runs of a check-in a bot schedules. */
-export const BOT_MIN_EVERY_MS = 10 * 60_000;
-/** A cron schedule's gaps are checked over this many of its next runs. */
-const CRON_RUNS_CHECKED = 10;
+/**
+ * The values a cron field of numbers (minute or hour) takes, from 0 to `max`. A part it cannot read
+ * is taken as every value, so the gap it gives is never longer than the real one.
+ */
+function fieldValues(field: string, max: number): number[] {
+  const values = new Set<number>();
+  for (const part of field.split(",")) {
+    const match = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
+    if (match === null) return Array.from({ length: max + 1 }, (_, value) => value);
+    const step = Number(match[4] ?? 1);
+    const from = match[2] === undefined ? 0 : Number(match[2]);
+    const to =
+      match[3] !== undefined ? Number(match[3]) : match[2] === undefined || match[4] ? max : from;
+    for (let value = from; value <= Math.min(to, max); value += Math.max(step, 1))
+      values.add(value);
+  }
+  return [...values].sort((a, b) => a - b);
+}
 
-/** The shortest gap between the schedule's next runs after `at`, or undefined for one run or none. */
-function shortestGap(schedule: Schedule, at: number): number | undefined {
+/**
+ * The shortest gap between two runs of the schedule on the clock, in any year: from its minute and
+ * hour fields for a cron (a change of the clock is left to the check at each fire).
+ */
+function shortestGap(schedule: Schedule): number | undefined {
   if (schedule.kind === "once") return undefined;
   if (schedule.kind === "every") return schedule.ms;
-  let gap: number | undefined;
-  let last = nextRun(schedule, at);
-  for (let runs = 1; runs < CRON_RUNS_CHECKED && last !== null; runs++) {
-    const next = nextRun(schedule, last);
-    if (next === null) break;
-    gap = Math.min(gap ?? Infinity, next - last);
-    last = next;
+  const [minuteField = "*", hourField = "*"] = schedule.expression.split(" ");
+  const minutes = fieldValues(minuteField, 59);
+  const hours = new Set(fieldValues(hourField, 23));
+  const first = minutes[0] ?? 0;
+  const last = minutes.at(-1) ?? 0;
+  let gap = Infinity;
+  for (let index = 1; index < minutes.length; index++) {
+    gap = Math.min(gap, (minutes[index] as number) - (minutes[index - 1] as number));
   }
-  return gap;
+  // From the last minute of an hour to the first of the next, across midnight too.
+  for (const hour of hours) if (hours.has((hour + 1) % 24)) gap = Math.min(gap, 60 - last + first);
+  return gap === Infinity ? undefined : gap * 60_000;
 }
 
 /** How a line says when a check-in runs. */
@@ -159,7 +179,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     }
     const schedule = parseSchedule(given);
     if ("refused" in schedule) return schedule;
-    const gap = shortestGap(schedule, command.at);
+    const gap = shortestGap(schedule);
     if (gap !== undefined && gap < BOT_MIN_EVERY_MS) {
       return {
         refused: `A check-in you schedule runs at most every ${BOT_MIN_EVERY_MS / 60_000} minutes.`,

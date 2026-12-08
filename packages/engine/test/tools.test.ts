@@ -520,7 +520,18 @@ describe("tools for agents", () => {
     const tooOften = `A check-in you schedule runs at most every ${BOT_MIN_EVERY_MS / 60_000} minutes.`;
     expect(await refused({ every_minutes: 5 })).toBe(tooOften);
     expect(await refused({ cron: "*/5 * * * *", time_zone: "UTC" })).toBe(tooOften);
-    expect(await refused({ cron: "every day", time_zone: "UTC" })).toBe(
+    // A minute apart at the turn of each hour from 10 to 23, though never in the next ten runs.
+    expect(await refused({ cron: "0,59 0,2,4,6,8,10,11-23 * * *", time_zone: "UTC" })).toBe(
+      tooOften,
+    );
+    expect(await refused({ cron: "59 23 * * *,0 0 * * *", time_zone: "UTC" })).toMatch(
+      /five fields/,
+    );
+    expect(await refused({ cron: "0 0 8 * * *", time_zone: "UTC" })).toMatch(/five fields/);
+    expect(await refused({ cron: "2026-12-24T09:00:00Z", time_zone: "UTC" })).toMatch(
+      /five fields/,
+    );
+    expect(await refused({ cron: "61 * * * *", time_zone: "UTC" })).toBe(
       "That cron schedule cannot be read.",
     );
     expect(await refused({ cron: "0 8 * * *", time_zone: "Mars/Olympus" })).toBe(

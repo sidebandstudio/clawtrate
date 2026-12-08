@@ -247,6 +247,51 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE UNIQUE INDEX tasks_one_main ON tasks (bot_id) WHERE main = 1;
     `,
   },
+  {
+    version: 12,
+    // A run of a check-in a bot made can be skipped as too soon: both tables are made again with
+    // that status allowed, the runs' table first, so no row ever names a check-in that is gone.
+    sql: `
+      CREATE TABLE check_ins_v12 (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL,
+        schedule_json TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ('new-task', 'one-task')),
+        task_id TEXT,
+        enabled INTEGER NOT NULL,
+        paused_reason TEXT CHECK (paused_reason IN ('person', 'imported', 'bot-removed')),
+        next_run_at INTEGER,
+        last_run_at INTEGER,
+        last_status TEXT CHECK (last_status IN
+          ('sent', 'skipped-missed', 'skipped-busy', 'skipped-too-soon', 'failed')),
+        last_error TEXT,
+        made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),
+        source_id TEXT UNIQUE,
+        created_at INTEGER NOT NULL
+      );
+      INSERT INTO check_ins_v12 SELECT * FROM check_ins;
+      CREATE TABLE check_in_runs_v12 (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL REFERENCES check_ins_v12 (id),
+        slot INTEGER NOT NULL,
+        fired_at INTEGER NOT NULL,
+        task_id TEXT,
+        turn_id TEXT,
+        status TEXT NOT NULL CHECK (status IN
+          ('sent', 'skipped-missed', 'skipped-busy', 'skipped-too-soon', 'failed')),
+        reason TEXT
+      );
+      INSERT INTO check_in_runs_v12 SELECT * FROM check_in_runs;
+      DROP TABLE check_in_runs;
+      DROP TABLE check_ins;
+      ALTER TABLE check_ins_v12 RENAME TO check_ins;
+      ALTER TABLE check_in_runs_v12 RENAME TO check_in_runs;
+      CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
+      CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
