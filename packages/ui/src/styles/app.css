@@ -2038,8 +2038,12 @@ button.thread-link:hover {
   display: none;
 }
 
-.form-error strong {
+.form-error strong,
+.form-error-line {
   display: block;
+}
+
+.form-error strong {
   font-weight: var(--weight-medium);
 }
 

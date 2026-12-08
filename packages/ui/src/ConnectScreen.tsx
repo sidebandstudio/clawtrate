@@ -1,6 +1,7 @@
 import { GetHelpButton } from "./GetHelp.tsx";
 import type {
   AvatarChoice,
+  ConnectErrorSurface,
   ConnectionError,
   ConnectionState,
   DiscoveryState,
@@ -9,6 +10,7 @@ import type {
 } from "@clawtrate/core";
 import {
   CONNECT_REFUSED,
+  CONNECTION_STOPPED_LINE,
   connectRefusalLine,
   gatewayWords,
   GENERIC_CONNECT_REFUSAL,
@@ -240,41 +242,73 @@ export function failureTitle(code: string | null | undefined): string {
   }
 }
 
+export type ConnectErrorDetail =
+  | {
+      source: "gateway";
+      code: string | null;
+      message: string | null;
+      hint: string | null;
+    }
+  | {
+      source: "local";
+      message: string;
+    };
+
 export type ConnectErrorView = {
   title: string;
   /** Clawtrate's visible text; never the gateway's own words for a refusal. */
   line: string;
   code: string | null;
-  /** Scrubbed gateway words placed behind the info button, when a refusal carried any. */
-  gateway: { message: string | null; hint: string | null } | null;
+  /** Whether `code` may show on the first level; never for gateway refusals or `STOPPED`. */
+  firstLevelCode: boolean;
+  /** Scrubbed detail placed behind the info button: gateway refusal words/code, or local stop. */
+  detail: ConnectErrorDetail | null;
 };
 
 /**
  * How Connect shows a `ConnectionError`: client-authored errors keep Clawtrate's own message and
  * hint; any gateway refusal gets a fixed Clawtrate sentence (`connectRefusalLine`) with the
- * gateway's own scrubbed words behind the info button (#1738).
+ * gateway's code and scrubbed words behind the info button (#1738); a local stop (`STOPPED`, from
+ * `onReconnectStopped`) gets a fixed sentence with its scrubbed local detail behind an info button
+ * labelled as from this device, never the gateway.
  */
 export function connectErrorView(
   error: ConnectionError,
   secrets: readonly string[] = [],
+  surface: ConnectErrorSurface = "form",
 ): ConnectErrorView {
   const title = failureTitle(error.code);
-  // Only a refusal (a code the pinned protocol names, or core's own for any other) and a stopped
-  // reconnect carry the gateway's words; every other code is Clawtrate's. A protocol mismatch has
-  // its own notice and words.
-  const gatewaySaid =
+  if (error.code === "STOPPED") {
+    const line = CONNECTION_STOPPED_LINE;
+    const rawMessage = gatewayWords(error.message, secrets);
+    const message =
+      rawMessage !== null && rawMessage !== line && rawMessage !== "The connection stopped."
+        ? rawMessage
+        : null;
+    return {
+      title,
+      line,
+      code: error.code,
+      firstLevelCode: false,
+      detail: message ? { source: "local", message } : null,
+    };
+  }
+  // Only a refusal (a code the pinned protocol names, or core's own for any other) carries the
+  // gateway's words; every other code is Clawtrate's. A protocol mismatch has its own notice.
+  const gatewayRefusal =
     error.code === CONNECT_REFUSED ||
-    error.code === "STOPPED" ||
     (NAMED_CONNECT_CODES.has(error.code) && error.code !== "PROTOCOL_MISMATCH");
-  if (!gatewaySaid) {
+  if (!gatewayRefusal) {
     return {
       title,
       line: [error.message, error.hint].filter(Boolean).join(" "),
       code: error.code,
-      gateway: null,
+      firstLevelCode: true,
+      detail: null,
     };
   }
-  const line = connectRefusalLine(error.code);
+  const line = connectRefusalLine(error.code, surface);
+  const gatewayCode = NAMED_CONNECT_CODES.has(error.code) ? error.code : null;
   const rawMessage = gatewayWords(error.message, secrets);
   const rawHint = gatewayWords(error.hint, secrets);
   const message =
@@ -286,7 +320,11 @@ export function connectErrorView(
     title,
     line,
     code: error.code,
-    gateway: message || hint ? { message, hint } : null,
+    firstLevelCode: false,
+    detail:
+      gatewayCode || message || hint
+        ? { source: "gateway", code: gatewayCode, message, hint }
+        : null,
   };
 }
 
@@ -303,18 +341,24 @@ function ConnectErrorBlock({
   onTryAgain: () => void;
   onThisComputer?: (() => void) | undefined;
 }) {
+  const about =
+    error.detail?.source === "local" ? "why the connection stopped" : "the gateway's refusal";
   return (
     <>
       <div className="form-error" role="alert">
         <strong>{error.title}</strong>
-        {error.line}
-        {error.gateway && (
-          <>
-            {" "}
-            <InfoTip id={id} about="the gateway's message" describes={false} />
-          </>
+        <span className="form-error-line">
+          {error.line}
+          {error.detail && (
+            <>
+              {" "}
+              <InfoTip id={id} about={about} describes={false} />
+            </>
+          )}
+        </span>
+        {showCode && error.firstLevelCode && error.code && (
+          <span className="form-error-code">{error.code}</span>
         )}
-        {showCode && error.code && <span className="form-error-code">{error.code}</span>}
         <button type="button" className="button" data-size="sm" onClick={onTryAgain}>
           Try again
         </button>
@@ -325,10 +369,21 @@ function ConnectErrorBlock({
           </button>
         )}
       </div>
-      {error.gateway && (
+      {error.detail && (
         <InfoCard id={id} block>
-          {error.gateway.message && <p>What the gateway said: “{error.gateway.message}”</p>}
-          {error.gateway.hint && <p>The gateway&apos;s hint: “{error.gateway.hint}”</p>}
+          {error.detail.source === "gateway" ? (
+            <>
+              {error.detail.message && <p>What the gateway said: “{error.detail.message}”</p>}
+              {error.detail.hint && <p>The gateway&apos;s hint: “{error.detail.hint}”</p>}
+              {error.detail.code && (
+                <p>
+                  The gateway&apos;s code: <code>{error.detail.code}</code>
+                </p>
+              )}
+            </>
+          ) : (
+            <p>This device reported: “{error.detail.message}”</p>
+          )}
         </InfoCard>
       )}
     </>
@@ -517,9 +572,15 @@ export function ConnectForm({
     }
   }
   const error: ConnectErrorView | null = submitError
-    ? { title: submitError.title, line: submitError.message, code: null, gateway: null }
+    ? {
+        title: submitError.title,
+        line: submitError.message,
+        code: null,
+        firstLevelCode: false,
+        detail: null,
+      }
     : gatewayError
-      ? connectErrorView(gatewayError, token ? [token] : [])
+      ? connectErrorView(gatewayError, token ? [token] : [], "form")
       : null;
   // Try again repeats what failed: the saved gateway's connection, or this form. A form edited
   // since then is submitted as it is now, so a new token is the one sent.
@@ -640,10 +701,12 @@ export function ConnectForm({
 function SetupPanel({
   connection,
   loadingBots,
+  token,
   onForgot,
 }: {
   connection: ConnectionState;
   loadingBots: boolean;
+  token?: string | null;
   onForgot: () => void;
 }) {
   const send = useCommand();
@@ -659,7 +722,7 @@ function SetupPanel({
       {error && !loadingBots && (
         <ConnectErrorBlock
           id="setup-error-words"
-          error={connectErrorView(error)}
+          error={connectErrorView(error, token ? [token] : [], "setup")}
           showCode={false}
           onTryAgain={() => void send({ type: "retry" })}
         />
@@ -1005,7 +1068,12 @@ export function ConnectScreen({
               <p>{SLOGAN}</p>
             </header>
             {settingUp ? (
-              <SetupPanel connection={connection} loadingBots={loadingBots} onForgot={clearDraft} />
+              <SetupPanel
+                connection={connection}
+                loadingBots={loadingBots}
+                token={draft?.token ?? null}
+                onForgot={clearDraft}
+              />
             ) : (
               <ConnectForm
                 key={advancedAddress ?? "saved"}

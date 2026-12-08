@@ -1,13 +1,16 @@
 // Connect screen refusal words (#1738): a gateway's refusal shows a fixed Clawtrate sentence
 // for known refusal codes and a generic sentence for any other code, while the gateway's own
-// words, scrubbed of credentials and secrets, sit behind the "i" info tip.
+// code and words, scrubbed of credentials and secrets, sit behind the "i" info tip.
 import {
   CONNECT_REFUSAL_WORDS,
+  CONNECTION_STOPPED_LINE,
+  connectRefusalLine,
   GENERIC_CONNECT_REFUSAL,
   initialState,
   LOCAL_ROUTE_ONLY,
   NAMED_CONNECT_CODES,
   PAIRING_ENDED,
+  SETUP_REFUSAL_WORDS,
   type ClawtrateBridge,
   type ConnectionError,
   type ConnectionState,
@@ -23,7 +26,9 @@ const URL = "wss://gateway.example.invalid";
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null };
 
 // Made-up markers built at run time so the repo's leak check never sees a literal.
-const HELD = ["typed", "gateway", "token", "4417"].join("-");
+// HELD is spaced and under 24 chars so gatewayWords's pattern pass ignores it: only passing the
+// form's typed token as a held secret removes it.
+const HELD = ["typed", "tok", "4417"].join(" ");
 const MARKERS = [
   ["sk", "live", "9b1e4c2d7f3a6b8c"].join("-"),
   ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJwaXAifQ", "bWFya2VyLXRocmVl"].join("."),
@@ -86,33 +91,39 @@ function cardHtml(html: string, id: string): string | null {
 }
 
 describe("F-009: Connect shows fixed refusal sentences and puts scrubbed gateway words behind the info tip", () => {
-  it("known refusal codes show their fixed Clawtrate sentence, with none of the planted markers in Connect's visible text, and scrubbed gateway words behind the info tip", () => {
+  it("known refusal codes show their fixed Clawtrate sentence, keep the gateway's code off the first level, and put scrubbed gateway words and code behind the info tip", () => {
     const html = renderScreen({
-      code: "AUTH_TOKEN_MISMATCH",
+      code: "AUTH_DEVICE_TOKEN_MISMATCH",
       message: FORGED,
       hint: FORGED_HINT,
     });
     const visible = alertHtml(html);
-    expect(visible).toContain(CONNECT_REFUSAL_WORDS.AUTH_TOKEN_MISMATCH);
+    expect(visible).toContain(
+      "The gateway refused this device&#x27;s saved pairing. Enter the gateway token to pair again.",
+    );
+    expect(visible).not.toContain("AUTH_DEVICE_TOKEN_MISMATCH");
+    expect(visible).not.toContain("form-error-code");
     expect(visible).not.toContain("refused:");
     expect(visible).not.toContain("Authorization:");
     for (const marker of MARKERS) expect(visible, marker).not.toContain(marker);
     expect(visible).toContain('data-testid="connect-error-words-i"');
     expect(visible).toContain('aria-controls="connect-error-words"');
+    expect(visible).toContain('aria-label="About the gateway&#x27;s refusal"');
 
     const card = cardHtml(html, "connect-error-words");
     expect(card).not.toBeNull();
     for (const marker of MARKERS) expect(card, marker).not.toContain(marker);
     expect(card).toContain("What the gateway said: “refused: [removed];");
     expect(card).toContain("The gateway&#x27;s hint: “Try again. refused: [removed];");
+    expect(card).toContain("The gateway&#x27;s code: <code>AUTH_DEVICE_TOKEN_MISMATCH</code>");
   });
 
-  it("also scrubs a token typed in the Connect form from the info tip", () => {
+  it("also scrubs a short spaced token typed in the Connect form from the info tip", () => {
     const connection: ConnectionState = {
       ...initialState.connection,
       status: "error",
       gatewayUrl: URL,
-      error: { code: "AUTH_TOKEN_MISMATCH", message: FORGED, hint: null },
+      error: { code: "AUTH_DEVICE_TOKEN_MISMATCH", message: FORGED, hint: null },
     };
     const bridge = {
       info,
@@ -139,51 +150,97 @@ describe("F-009: Connect shows fixed refusal sentences and puts scrubbed gateway
       expect(visible, marker).not.toContain(marker);
       expect(card, marker).not.toContain(marker);
     }
-    expect(visible).toContain(CONNECT_REFUSAL_WORDS.AUTH_TOKEN_MISMATCH);
+    expect(visible).not.toContain("AUTH_DEVICE_TOKEN_MISMATCH");
     expect(card).toContain("held [removed]");
   });
 
-  it("unknown refusal codes and a stopped reconnect show fixed sentences, with scrubbed gateway words behind the info tip", () => {
+  it("unknown refusal codes show the generic line, keep CONNECT_REFUSED off both levels, and put scrubbed gateway words behind the info tip", () => {
     // Core publishes any code the pinned protocol doesn't name as its own CONNECT_REFUSED.
-    for (const [code, line] of [
-      ["CONNECT_REFUSED", GENERIC_CONNECT_REFUSAL],
-      ["STOPPED", "The connection stopped."],
-    ] as const) {
-      const html = renderScreen({ code, message: FORGED, hint: null });
-      const visible = alertHtml(html);
-      expect(visible, code).toContain(line);
-      expect(visible, code).not.toContain("refused:");
-      for (const marker of MARKERS) expect(html, `${code}: ${marker}`).not.toContain(marker);
-      const card = cardHtml(html, "connect-error-words");
-      expect(card, code).toContain("What the gateway said: “refused: [removed];");
-    }
-  });
-
-  it("shows fixed sentences and the info tip on the connecting setup panel too", () => {
-    const html = renderScreen(
-      { code: "AUTH_DEVICE_TOKEN_MISMATCH", message: FORGED, hint: null },
-      "connecting",
-    );
+    const html = renderScreen({ code: "CONNECT_REFUSED", message: FORGED, hint: null });
     const visible = alertHtml(html);
-    expect(visible).toContain(
-      "The gateway refused this device&#x27;s saved pairing. Enter the gateway token to pair again.",
-    );
+    expect(visible).toContain(GENERIC_CONNECT_REFUSAL);
+    expect(visible).not.toContain("CONNECT_REFUSED");
     expect(visible).not.toContain("refused:");
-    expect(visible).toContain('data-testid="setup-error-words-i"');
-    const card = cardHtml(html, "setup-error-words");
-    expect(card).toContain("What the gateway said: “refused: [removed];");
     for (const marker of MARKERS) expect(html, marker).not.toContain(marker);
-  });
+    const card = cardHtml(html, "connect-error-words");
+    expect(card).toContain("What the gateway said: “refused: [removed];");
+    expect(card).not.toContain("CONNECT_REFUSED");
+    expect(card).not.toContain("The gateway&#x27;s code:");
 
-  it("omits the info tip when the refusal carried no words beyond the generic fallback", () => {
-    const html = renderScreen({
-      code: "AUTH_TOKEN_MISMATCH",
+    // With no gateway words beyond the generic fallback, CONNECT_REFUSED omits the info tip.
+    const bare = renderScreen({
+      code: "CONNECT_REFUSED",
       message: GENERIC_CONNECT_REFUSAL,
       hint: null,
     });
-    expect(alertHtml(html)).toContain(CONNECT_REFUSAL_WORDS.AUTH_TOKEN_MISMATCH);
-    expect(html).not.toContain("connect-error-words-i");
-    expect(cardHtml(html, "connect-error-words")).toBeNull();
+    expect(alertHtml(bare)).toContain(GENERIC_CONNECT_REFUSAL);
+    expect(bare).not.toContain("connect-error-words-i");
+    expect(cardHtml(bare, "connect-error-words")).toBeNull();
+  });
+
+  it("keeps a named refusal code behind the info tip even when the gateway sent no other words", () => {
+    const html = renderScreen({
+      code: "AUTH_TOKEN_MISSING",
+      message: GENERIC_CONNECT_REFUSAL,
+      hint: null,
+    });
+    const visible = alertHtml(html);
+    expect(visible).toContain(CONNECT_REFUSAL_WORDS.AUTH_TOKEN_MISSING);
+    expect(visible).not.toContain("AUTH_TOKEN_MISSING");
+    expect(visible).toContain('data-testid="connect-error-words-i"');
+    const card = cardHtml(html, "connect-error-words");
+    expect(card).toContain("The gateway&#x27;s code: <code>AUTH_TOKEN_MISSING</code>");
+    expect(card).not.toContain("What the gateway said");
+  });
+
+  it("treats STOPPED as a failure on this device, never labelling its detail as the gateway's words", () => {
+    const html = renderScreen({ code: "STOPPED", message: FORGED, hint: null });
+    const visible = alertHtml(html);
+    expect(visible).toContain(CONNECTION_STOPPED_LINE);
+    expect(visible).not.toContain("STOPPED");
+    expect(visible).not.toContain("refused:");
+    expect(visible).toContain('aria-label="About why the connection stopped"');
+    expect(visible).not.toContain("gateway&#x27;s message");
+    expect(visible).not.toContain("gateway&#x27;s refusal");
+    for (const marker of MARKERS) expect(html, marker).not.toContain(marker);
+
+    const card = cardHtml(html, "connect-error-words");
+    expect(card).toContain("This device reported: “refused: [removed];");
+    expect(card).not.toContain("What the gateway said");
+
+    // When STOPPED carries only its fallback sentence, no info tip is shown.
+    const bare = renderScreen({
+      code: "STOPPED",
+      message: "The connection stopped.",
+      hint: null,
+    });
+    expect(alertHtml(bare)).toContain(CONNECTION_STOPPED_LINE);
+    expect(bare).not.toContain("connect-error-words-i");
+    expect(cardHtml(bare, "connect-error-words")).toBeNull();
+  });
+
+  it("uses setup-panel wording for non-pausing token refusals while connecting, pointing to Use another gateway instead of a missing token field", () => {
+    for (const code of ["AUTH_TOKEN_MISMATCH", "AUTH_REQUIRED", "AUTH_UNAUTHORIZED"] as const) {
+      const html = renderScreen({ code, message: FORGED, hint: null }, "connecting");
+      const visible = alertHtml(html);
+      expect(visible, code).toContain(SETUP_REFUSAL_WORDS[code]!.replaceAll("'", "&#x27;"));
+      expect(visible, code).toContain("Use another gateway");
+      expect(visible, code).not.toMatch(/(?:enter|check) the gateway token/i);
+      expect(visible, code).not.toContain(code);
+      expect(visible, code).not.toContain("refused:");
+      expect(visible, code).toContain('data-testid="setup-error-words-i"');
+      const card = cardHtml(html, "setup-error-words");
+      expect(card, code).toContain("What the gateway said: “refused: [removed];");
+      expect(card, code).toContain(`The gateway&#x27;s code: <code>${code}</code>`);
+      for (const marker of MARKERS) expect(html, `${code}: ${marker}`).not.toContain(marker);
+    }
+
+    // No code rendered for the setup panel ever points to a token field.
+    for (const code of NAMED_CONNECT_CODES) {
+      expect(connectRefusalLine(code, "setup"), code).not.toMatch(
+        /(?:enter|check) the gateway token/i,
+      );
+    }
   });
 
   it("keeps Clawtrate's own client error messages directly without an info tip", () => {
@@ -221,20 +278,39 @@ describe("F-009: Connect shows fixed refusal sentences and puts scrubbed gateway
     expect(own).not.toContain("connect-error-words-i");
   });
 
-  it("covers every named protocol refusal code with a fixed sentence that does not repeat the title", () => {
+  it("covers every named protocol refusal code, uses one name for this device, and gives next steps", () => {
     for (const code of NAMED_CONNECT_CODES) {
-      expect(CONNECT_REFUSAL_WORDS[code], code).toBeTruthy();
-      expect(CONNECT_REFUSAL_WORDS[code], code).not.toMatch(/could not connect/i);
+      const formLine = CONNECT_REFUSAL_WORDS[code];
+      expect(formLine, code).toBeTruthy();
+      expect(formLine, code).not.toMatch(/could not connect/i);
+      expect(formLine, code).not.toMatch(/this computer/i);
+      expect(connectRefusalLine(code, "setup"), code).not.toMatch(/this computer/i);
+    }
+    expect(CONNECT_REFUSAL_WORDS.DEVICE_AUTH_SIGNATURE_EXPIRED).toContain("this device's clock");
+    for (const code of [
+      "CONTROL_UI_BUILD_MISMATCH",
+      "CLIENT_VERSION_MISMATCH",
+      "AUTH_UNAUTHORIZED",
+      "AUTH_TOKEN_NOT_CONFIGURED",
+      "PAIRING_REJECTED",
+    ] as const) {
+      expect(CONNECT_REFUSAL_WORDS[code], code).toMatch(/\.\s+\S/);
     }
     const rejected = renderScreen({
       code: "PAIRING_REJECTED",
       message: "rejected by owner",
       hint: null,
     });
-    expect(alertHtml(rejected)).toContain("The gateway rejected this device&#x27;s pairing.");
+    expect(alertHtml(rejected)).toContain(
+      "The gateway rejected this device&#x27;s pairing. Try again to send a new request.",
+    );
+    expect(alertHtml(rejected)).not.toContain("PAIRING_REJECTED");
     expect(alertHtml(rejected)).not.toContain("rejected by owner");
     expect(cardHtml(rejected, "connect-error-words")).toContain(
       "What the gateway said: “rejected by owner”",
+    );
+    expect(cardHtml(rejected, "connect-error-words")).toContain(
+      "The gateway&#x27;s code: <code>PAIRING_REJECTED</code>",
     );
   });
 });

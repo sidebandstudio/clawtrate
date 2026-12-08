@@ -52,22 +52,30 @@ export const GENERIC_CONNECT_REFUSAL = "The gateway refused this connection.";
 const TAILSCALE_IDENTITY_REFUSAL = "The gateway couldn't verify this device's Tailscale identity.";
 const PROXY_SIGN_IN_REFUSAL = "The gateway asked for a verified sign-in through its proxy.";
 const DEVICE_AUTH_REFUSAL = "The gateway couldn't verify this device's identity. Try again.";
-const VERSION_MISMATCH_REFUSAL = "This build of Clawtrate doesn't match what the gateway expects.";
+const VERSION_MISMATCH_REFUSAL =
+  "This build of Clawtrate doesn't match what the gateway expects. Update Clawtrate or OpenClaw, then try again.";
+
+/** Fixed sentence shown on Connect when opening the socket stops on this device (`STOPPED`). */
+export const CONNECTION_STOPPED_LINE = "The connection stopped. Try again.";
+
+export type ConnectErrorSurface = "form" | "setup";
 
 /**
  * Fixed sentences shown on Connect for each refusal code the pinned protocol names
- * (`ConnectErrorDetailCodes`) and for a stopped reconnect (`STOPPED`), #1738. State first, then what to do; the gateway's own scrubbed words sit behind
- * the info button.
+ * (`ConnectErrorDetailCodes`), #1738. State first, then what to do; the gateway's own code and
+ * scrubbed words sit behind the info button.
  */
 export const CONNECT_REFUSAL_WORDS: Readonly<Record<string, string>> = {
   [ConnectErrorDetailCodes.AUTH_REQUIRED]:
     "The gateway asked for credentials. Enter the gateway token and try again.",
-  [ConnectErrorDetailCodes.AUTH_UNAUTHORIZED]: "The gateway refused this device's credentials.",
+  [ConnectErrorDetailCodes.AUTH_UNAUTHORIZED]:
+    "The gateway refused this device's credentials. Check the gateway token and try again.",
   [ConnectErrorDetailCodes.AUTH_TOKEN_MISSING]:
     "The gateway asked for a token. Enter the gateway token and try again.",
   [ConnectErrorDetailCodes.AUTH_TOKEN_MISMATCH]:
     "The gateway refused the token. Check the gateway token and try again.",
-  [ConnectErrorDetailCodes.AUTH_TOKEN_NOT_CONFIGURED]: "The gateway has no token configured.",
+  [ConnectErrorDetailCodes.AUTH_TOKEN_NOT_CONFIGURED]:
+    "The gateway has no token configured. Set a token on the gateway and try again.",
   [ConnectErrorDetailCodes.AUTH_PASSWORD_MISSING]: "The gateway asked for a password.",
   [ConnectErrorDetailCodes.AUTH_PASSWORD_MISMATCH]: "The gateway refused the password.",
   [ConnectErrorDetailCodes.AUTH_PASSWORD_NOT_CONFIGURED]: "The gateway has no password configured.",
@@ -99,24 +107,47 @@ export const CONNECT_REFUSAL_WORDS: Readonly<Record<string, string>> = {
   [ConnectErrorDetailCodes.DEVICE_AUTH_INVALID]: DEVICE_AUTH_REFUSAL,
   [ConnectErrorDetailCodes.DEVICE_AUTH_DEVICE_ID_MISMATCH]: DEVICE_AUTH_REFUSAL,
   [ConnectErrorDetailCodes.DEVICE_AUTH_SIGNATURE_EXPIRED]:
-    "This device's sign-in proof expired. Check this computer's clock and try again.",
+    "This device's sign-in proof expired. Check this device's clock and try again.",
   [ConnectErrorDetailCodes.DEVICE_AUTH_NONCE_REQUIRED]: DEVICE_AUTH_REFUSAL,
   [ConnectErrorDetailCodes.DEVICE_AUTH_NONCE_MISMATCH]: DEVICE_AUTH_REFUSAL,
   [ConnectErrorDetailCodes.DEVICE_AUTH_SIGNATURE_INVALID]: DEVICE_AUTH_REFUSAL,
   [ConnectErrorDetailCodes.DEVICE_AUTH_PUBLIC_KEY_INVALID]: DEVICE_AUTH_REFUSAL,
   [ConnectErrorDetailCodes.PAIRING_REQUIRED]:
     "This device needs approval on the gateway before it can connect.",
-  [ConnectErrorDetailCodes.PAIRING_REJECTED]: "The gateway rejected this device's pairing.",
+  [ConnectErrorDetailCodes.PAIRING_REJECTED]:
+    "The gateway rejected this device's pairing. Try again to send a new request.",
   [ConnectErrorDetailCodes.PAIRING_EXPIRED]:
     "This device's pairing request expired. Try again to send a new request.",
   [ConnectErrorDetailCodes.CLIENT_VERSION_MISMATCH]: VERSION_MISMATCH_REFUSAL,
-  STOPPED: "The connection stopped.",
+};
+
+/**
+ * Setup-panel refusal lines where the form's wording refers to its token field (#1738):
+ * the setup panel offers only Try again and Use another gateway, never a token field.
+ */
+export const SETUP_REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  [ConnectErrorDetailCodes.AUTH_REQUIRED]:
+    "The gateway asked for credentials. Choose Use another gateway to enter a token.",
+  [ConnectErrorDetailCodes.AUTH_UNAUTHORIZED]:
+    "The gateway refused this device's credentials. Choose Use another gateway to enter another token.",
+  [ConnectErrorDetailCodes.AUTH_TOKEN_MISSING]:
+    "The gateway asked for a token. Choose Use another gateway to enter one.",
+  [ConnectErrorDetailCodes.AUTH_TOKEN_MISMATCH]:
+    "The gateway refused the token. Choose Use another gateway to enter another token.",
+  [ConnectErrorDetailCodes.AUTH_DEVICE_TOKEN_MISMATCH]:
+    "The gateway refused this device's saved pairing. Choose Use another gateway to pair again.",
 };
 
 /** Fixed Clawtrate sentence for a gateway refusal code, or the generic refusal for any other. */
-export function connectRefusalLine(code: string | null | undefined): string {
-  if (typeof code === "string" && Object.hasOwn(CONNECT_REFUSAL_WORDS, code))
-    return CONNECT_REFUSAL_WORDS[code]!;
+export function connectRefusalLine(
+  code: string | null | undefined,
+  surface: ConnectErrorSurface = "form",
+): string {
+  if (typeof code === "string") {
+    if (surface === "setup" && Object.hasOwn(SETUP_REFUSAL_WORDS, code))
+      return SETUP_REFUSAL_WORDS[code]!;
+    if (Object.hasOwn(CONNECT_REFUSAL_WORDS, code)) return CONNECT_REFUSAL_WORDS[code]!;
+  }
   return GENERIC_CONNECT_REFUSAL;
 }
 
