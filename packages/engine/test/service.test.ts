@@ -11,6 +11,7 @@ import {
   statSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { join } from "node:path";
 import { Writable } from "node:stream";
@@ -744,20 +745,39 @@ describe("the service's log", () => {
     const fd = openSync(log, "a");
     try {
       rotateServiceLog(home, fd, 100);
-      expect(readFileSync(`${log}.1`, "utf8")).toBe("x".repeat(101));
+      expect(readFileSync(`${log}.1`, "utf8")).toBe(`${"x".repeat(101)}\n`);
       expect(statSync(log).size).toBe(0);
       // Written on, the log stays where the service writes; under the size it is left.
       appendFileSync(fd, "y".repeat(50));
       rotateServiceLog(home, fd, 100);
       expect(readFileSync(log, "utf8")).toBe("y".repeat(50));
-      expect(readFileSync(`${log}.1`, "utf8")).toBe("x".repeat(101));
+      expect(readFileSync(`${log}.1`, "utf8")).toBe(`${"x".repeat(101)}\n`);
       appendFileSync(fd, "z".repeat(51));
       rotateServiceLog(home, fd, 100);
-      expect(readFileSync(`${log}.1`, "utf8")).toBe(`${"y".repeat(50)}${"z".repeat(51)}`);
+      expect(readFileSync(`${log}.1`, "utf8")).toBe(`${"y".repeat(50)}${"z".repeat(51)}\n`);
+      appendFileSync(fd, "after");
+      expect(readFileSync(log, "utf8")).toBe("after");
       expect(readdirSync(home).sort()).toEqual([SERVICE_LOG, `${SERVICE_LOG}.1`]);
     } finally {
       closeSync(fd);
     }
+  });
+
+  it("is left alone when serve's output is the log but does not append to it", () => {
+    const home = tempDir("service-log-");
+    const log = join(home, SERVICE_LOG);
+    writeFileSync(log, "");
+    // As `serve > service.log` would give, the output written on past the size.
+    const fd = openSync(log, "r+");
+    try {
+      writeSync(fd, "x".repeat(101));
+      rotateServiceLog(home, fd, 100);
+      writeSync(fd, "next");
+    } finally {
+      closeSync(fd);
+    }
+    expect(existsSync(`${log}.1`)).toBe(false);
+    expect(readFileSync(log, "utf8")).toBe(`${"x".repeat(101)}\nnext`);
   });
 
   it("is left alone when serve's output is not the log", () => {

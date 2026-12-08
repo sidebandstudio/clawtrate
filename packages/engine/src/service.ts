@@ -438,9 +438,26 @@ function writeUnit(file: string, text: string): void {
 }
 
 /**
+ * Whether writes through `fd` go to the end of its file, as the service's own output does: the
+ * file is made one byte longer and a newline written, which lands past that byte only when the
+ * output appends. Either way the file ends as it was with a newline after it.
+ */
+function appends(fd: number): boolean {
+  const { size } = fstatSync(fd);
+  ftruncateSync(fd, size + 1);
+  writeSync(fd, "\n");
+  if (fstatSync(fd).size !== size + 2) return false;
+  ftruncateSync(fd, size);
+  writeSync(fd, "\n");
+  return true;
+}
+
+/**
  * Moves the service's log aside, once, when `serve` starts under the service (its output, `fd`, is
- * the log in `home`) and the log is past `limit`. The log is copied to `service.log.1`, the one
- * older copy kept, and emptied in place: the service still holds it open.
+ * the log in `home`, opened for appending) and the log is past `limit`. The log is copied to
+ * `service.log.1`, the one older copy kept, and emptied in place: the service still holds it open.
+ * An output not opened for appending is left alone, as emptying it would leave its next write at
+ * the old offset, after a hole.
  */
 export function rotateServiceLog(home: string, fd = 1, limit = SERVICE_LOG_LIMIT): void {
   const log = join(home, SERVICE_LOG);
@@ -450,7 +467,7 @@ export function rotateServiceLog(home: string, fd = 1, limit = SERVICE_LOG_LIMIT
     const output = fstatSync(fd);
     const found = statOf(log);
     if (!found?.isFile() || found.ino !== output.ino || found.dev !== output.dev) return;
-    if (found.size <= limit) return;
+    if (found.size <= limit || !appends(fd)) return;
     copyFileSync(log, fresh, constants.COPYFILE_EXCL);
     renameSync(fresh, aside);
     ftruncateSync(fd, 0);
