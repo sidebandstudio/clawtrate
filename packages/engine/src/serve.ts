@@ -10,6 +10,7 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import type { AgentSetUp } from "./agents/setup.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
 import { hostName } from "./devices/devices.ts";
+import { rotateServiceLog } from "./service.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
@@ -152,6 +153,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   const port = parsePort(values.port);
   // A settings file that can't be read or understood fails the start before anything else.
   readKept(home);
+  rotateServiceLog(home);
   const { agents, env, setUp, importFrom, computer, makeSecret = runSecret } = options;
   // The port is the engine's to keep, in its record: the one given, else the last one, else the
   // default. A taken one fails the start with the engine's own line, never moving to another.

@@ -1,0 +1,530 @@
+// `clawtrate-engine service install`, `uninstall` and `status`: `serve` as a service of the person's
+// own, started at login and started again when it stops. A launch agent on macOS, a systemd user
+// unit on Linux; nothing here needs or asks for administrator rights. Every program that starts,
+// stops or looks at a service is run through the starter given, and every folder is given.
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  fchmodSync,
+  fstatSync,
+  ftruncateSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeSync,
+  type Stats,
+} from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import type { Writable } from "node:stream";
+import { parseArgs } from "node:util";
+import type { ControlAnswer } from "./control.ts";
+import { prepareHome } from "./home.ts";
+import { defaultServeHome } from "./serve.ts";
+
+/** The launch agent's label: apart from the desktop app's bundle identifier, `dev.clawtrate.desktop`. */
+export const SERVICE_LABEL = "dev.clawtrate.engine";
+/** The systemd user unit's name. */
+export const SYSTEMD_UNIT = "clawtrate-engine.service";
+/** The service's output, in the engine's home. */
+export const SERVICE_LOG = "service.log";
+/** Past this size, the log is moved aside when `serve` starts under the service. */
+export const SERVICE_LOG_LIMIT = 10 * 1024 * 1024;
+/** A unit larger than this is not one of ours. */
+const MAX_UNIT_BYTES = 64 * 1024;
+const MARKER =
+  "Written by clawtrate-engine service install; clawtrate-engine service uninstall removes it.";
+
+/** How a command ended; `code` is null when it could not be started. */
+export interface ServiceRun {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs a command, its program first, never through a shell; tests give a stand-in. */
+export type ServiceStarter = (command: readonly string[]) => Promise<ServiceRun>;
+
+export interface ServiceOptions {
+  /** The arguments after `service`. */
+  argv: readonly string[];
+  platform: NodeJS.Platform;
+  /** The person's home folder: the service's working folder and its `HOME`. */
+  personHome: string;
+  /** The program the service runs: the Node program and the engine's entry file. */
+  node: string;
+  entry: string;
+  /** The `PATH` the command was run with: the service finds the agents' programs through it. */
+  path: string;
+  /** Where the unit is kept: `~/Library/LaunchAgents` on macOS, `~/.config/systemd/user` on Linux. */
+  unitFolder: string;
+  uid: number;
+  user: string;
+  starter: ServiceStarter;
+  /** Asks the engine on `home` for its status; rejects when none answers. */
+  ask: (home: string) => Promise<ControlAnswer>;
+  stdout: Writable;
+}
+
+interface UnitValues {
+  program: readonly string[];
+  personHome: string;
+  path: string;
+  log: string;
+}
+
+interface System {
+  file: string;
+  marker: string;
+  render(values: UnitValues): string;
+  /** The program a unit of ours runs; undefined when it can't be read. */
+  program(text: string): string[] | undefined;
+  /** Whether a unit with this text carries our marker and label. */
+  ours(text: string): boolean;
+  start: string[][];
+  restart: string[][];
+  stop: string[];
+  running: string[];
+  isRunning(run: ServiceRun): boolean;
+}
+
+const xml = (value: string): string =>
+  value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const unXml = (value: string): string =>
+  value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+
+/** A word of a unit's command line as systemd reads it: quoted, with specifiers and variables kept literal. */
+const systemdWord = (value: string): string =>
+  `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("$", "$$$$").replaceAll("%", "%%")}"`;
+/** A value systemd unquotes but does not expand variables in. */
+const systemdValue = (value: string): string =>
+  `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
+
+/** The words of a command line `systemdWord` wrote, its quotes and escapes taken off. */
+function systemdWords(line: string): string[] {
+  const words: string[] = [];
+  let at = 0;
+  while (at < line.length) {
+    if (line[at] === " ") {
+      at += 1;
+      continue;
+    }
+    const quoted = line[at] === '"';
+    if (quoted) at += 1;
+    let word = "";
+    while (at < line.length && line[at] !== (quoted ? '"' : " ")) {
+      const char = line[at]!;
+      const next = line[at + 1];
+      const doubled = (char === "$" || char === "%") && next === char;
+      const escaped = quoted && char === "\\" && next !== undefined;
+      word += escaped ? next : char;
+      at += doubled || escaped ? 2 : 1;
+    }
+    if (quoted) at += 1;
+    words.push(word);
+  }
+  return words;
+}
+
+function macSystem(folder: string, uid: number): System {
+  const file = join(folder, `${SERVICE_LABEL}.plist`);
+  const marker = `<!-- ${MARKER} -->`;
+  const target = `gui/${uid}/${SERVICE_LABEL}`;
+  const bootstrap = ["launchctl", "bootstrap", `gui/${uid}`, file];
+  return {
+    file,
+    marker,
+    render: ({ program, personHome, path, log }) =>
+      [
+        `<?xml version="1.0" encoding="UTF-8"?>`,
+        `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
+        marker,
+        `<plist version="1.0">`,
+        `<dict>`,
+        `  <key>Label</key>`,
+        `  <string>${SERVICE_LABEL}</string>`,
+        `  <key>ProgramArguments</key>`,
+        `  <array>`,
+        ...program.map((word) => `    <string>${xml(word)}</string>`),
+        `  </array>`,
+        `  <key>EnvironmentVariables</key>`,
+        `  <dict>`,
+        `    <key>HOME</key>`,
+        `    <string>${xml(personHome)}</string>`,
+        `    <key>PATH</key>`,
+        `    <string>${xml(path)}</string>`,
+        `  </dict>`,
+        `  <key>WorkingDirectory</key>`,
+        `  <string>${xml(personHome)}</string>`,
+        `  <key>RunAtLoad</key>`,
+        `  <true/>`,
+        `  <key>KeepAlive</key>`,
+        `  <true/>`,
+        `  <key>ThrottleInterval</key>`,
+        `  <integer>5</integer>`,
+        `  <key>StandardOutPath</key>`,
+        `  <string>${xml(log)}</string>`,
+        `  <key>StandardErrorPath</key>`,
+        `  <string>${xml(log)}</string>`,
+        `</dict>`,
+        `</plist>`,
+        ``,
+      ].join("\n"),
+    program(text) {
+      const lines = text.split("\n");
+      const start = lines.indexOf("  <key>ProgramArguments</key>");
+      const end = lines.indexOf("  </array>", start);
+      if (start === -1 || end === -1 || lines[start + 1] !== "  <array>") return undefined;
+      const words = lines
+        .slice(start + 2, end)
+        .map((line) => /^ {4}<string>(.*)<\/string>$/.exec(line));
+      return words.every((word) => word !== null)
+        ? words.map((word) => unXml(word[1]!))
+        : undefined;
+    },
+    ours: (text) =>
+      text.split("\n").includes(marker) &&
+      text.includes(`<key>Label</key>\n  <string>${SERVICE_LABEL}</string>\n`),
+    start: [bootstrap],
+    // Taking out a job that is not loaded fails, and is no failure here.
+    restart: [["launchctl", "bootout", target], bootstrap],
+    stop: ["launchctl", "bootout", target],
+    running: ["launchctl", "print", target],
+    isRunning: (run) => run.code === 0 && /^\s*state = running\s*$/m.test(run.stdout),
+  };
+}
+
+function linuxSystem(folder: string): System {
+  const file = join(folder, SYSTEMD_UNIT);
+  const marker = `# ${MARKER}`;
+  const user = (...args: string[]) => ["systemctl", "--user", ...args];
+  // Starting again after the start limit was reached needs the failure reset first.
+  const start = [
+    user("daemon-reload"),
+    user("enable", SYSTEMD_UNIT),
+    user("reset-failed", SYSTEMD_UNIT),
+    user("restart", SYSTEMD_UNIT),
+  ];
+  return {
+    file,
+    marker,
+    render: ({ program, personHome, path, log }) =>
+      [
+        marker,
+        "[Unit]",
+        "Description=Clawtrate engine",
+        "StartLimitIntervalSec=300",
+        "StartLimitBurst=5",
+        "",
+        "[Service]",
+        "Type=simple",
+        "WorkingDirectory=%h",
+        `Environment=${systemdValue(`HOME=${personHome}`)}`,
+        `Environment=${systemdValue(`PATH=${path}`)}`,
+        `ExecStart=${program.map(systemdWord).join(" ")}`,
+        "Restart=always",
+        "RestartSec=5",
+        `StandardOutput=append:${log.replaceAll("%", "%%")}`,
+        `StandardError=append:${log.replaceAll("%", "%%")}`,
+        "",
+        "[Install]",
+        "WantedBy=default.target",
+        "",
+      ].join("\n"),
+    program(text) {
+      const line = text.split("\n").find((each) => each.startsWith("ExecStart="));
+      return line === undefined ? undefined : systemdWords(line.slice("ExecStart=".length));
+    },
+    ours: (text) => text.split("\n").includes(marker),
+    start,
+    restart: start,
+    stop: user("disable", "--now", SYSTEMD_UNIT),
+    running: user("is-active", SYSTEMD_UNIT),
+    isRunning: (run) => run.code === 0 && run.stdout.trim() === "active",
+  };
+}
+
+const statOf = (path: string): Stats | undefined => {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+};
+
+type Found =
+  | { kind: "none" }
+  | { kind: "other"; what: string }
+  | { kind: "ours"; text: string; program: string[] | undefined };
+
+/** What is at the unit's path, read without following a link. */
+function readUnit(system: System): Found {
+  const { file } = system;
+  const found = statOf(file);
+  if (found === undefined) return { kind: "none" };
+  const leftAlone = (what: string): Found => ({ kind: "other", what });
+  if (found.isSymbolicLink()) return leftAlone("is a link");
+  if (found.isDirectory()) return leftAlone("is a folder");
+  if (!found.isFile()) return leftAlone("is not a regular file");
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let text: string;
+  try {
+    const opened = fstatSync(fd);
+    if (!opened.isFile()) return leftAlone("is not a regular file");
+    if (opened.size > MAX_UNIT_BYTES) return leftAlone("was not written by clawtrate-engine");
+    text = readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+  if (!system.ours(text)) return leftAlone("was not written by clawtrate-engine");
+  return { kind: "ours", text, program: system.program(text) };
+}
+
+/** Writes `text` to a new file beside `file`, then renames it into place: no path there is followed. */
+function writeUnit(file: string, text: string): void {
+  const folder = dirname(file);
+  mkdirSync(folder, { recursive: true });
+  const fresh = join(folder, `.${basename(file)}.${randomBytes(6).toString("hex")}.tmp`);
+  const fd = openSync(fresh, "wx", 0o644);
+  try {
+    try {
+      writeSync(fd, text);
+      fchmodSync(fd, 0o644);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(fresh, file);
+  } catch (error) {
+    rmSync(fresh, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * Moves the service's log aside, once, when `serve` starts under the service (its output, `fd`, is
+ * the log in `home`) and the log is past `limit`. The log is copied to `service.log.1`, the one
+ * older copy kept, and emptied in place: the service still holds it open.
+ */
+export function rotateServiceLog(home: string, fd = 1, limit = SERVICE_LOG_LIMIT): void {
+  const log = join(home, SERVICE_LOG);
+  const aside = `${log}.1`;
+  const fresh = `${aside}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    const output = fstatSync(fd);
+    const found = statOf(log);
+    if (!found?.isFile() || found.ino !== output.ino || found.dev !== output.dev) return;
+    if (found.size <= limit) return;
+    copyFileSync(log, fresh, constants.COPYFILE_EXCL);
+    renameSync(fresh, aside);
+    ftruncateSync(fd, 0);
+  } catch {
+    // A log that can't be moved aside never keeps the engine from starting.
+    rmSync(fresh, { force: true });
+  }
+}
+
+const hasControlCharacter = (value: string): boolean =>
+  [...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
+
+const shown = (program: readonly string[]): string =>
+  program.map((word) => (/[\s"'\\$]/.test(word) ? JSON.stringify(word) : word)).join(" ");
+
+const leftAlone = (system: System, what: string): Error =>
+  new Error(`${system.file} ${what}; it is left as it is.`);
+
+const failed = (command: readonly string[], run: ServiceRun): string => {
+  const said = `${run.stderr}\n${run.stdout}`.split("\n").find((line) => line.trim() !== "");
+  return `${command.join(" ")} failed${said === undefined ? "" : `: ${said.trim()}`}`;
+};
+
+async function runAll(
+  starter: ServiceStarter,
+  commands: readonly string[][],
+  file: string,
+): Promise<void> {
+  for (const command of commands) {
+    const run = await starter(command);
+    // A launch agent that was not loaded can't be taken out; starting it says what is wrong.
+    if (run.code !== 0 && command[1] !== "bootout") {
+      throw new Error(`The service is in ${file}, but ${failed(command, run)}.`);
+    }
+  }
+}
+
+const lingering = async (options: ServiceOptions): Promise<boolean> => {
+  const run = await options.starter([
+    "loginctl",
+    "show-user",
+    options.user,
+    "--property=Linger",
+    "--value",
+  ]);
+  return run.code === 0 && run.stdout.trim() === "yes";
+};
+
+const lingerLine = (options: ServiceOptions): string =>
+  `Lingering is off for ${options.user}, so the service stops when they log out; an administrator turns it on with: sudo loginctl enable-linger ${options.user}`;
+
+/** Whether an engine answers on `home`'s control socket. */
+const answering = (options: ServiceOptions, home: string): Promise<ControlAnswer | undefined> =>
+  options.ask(home).catch(() => undefined);
+
+const USE = "Use: clawtrate-engine service install|uninstall|status [--home <folder>]";
+
+/** `service install`, `uninstall` or `status`, as `argv` says. */
+export async function runService(options: ServiceOptions): Promise<void> {
+  const [command, ...rest] = options.argv;
+  if (options.platform === "win32") {
+    throw new Error("clawtrate-engine service is not available on Windows yet.");
+  }
+  if (options.platform !== "darwin" && options.platform !== "linux") {
+    throw new Error(`clawtrate-engine service is not available on ${options.platform}.`);
+  }
+  if (command !== "install" && command !== "uninstall" && command !== "status")
+    throw new Error(USE);
+  const { values } = parseArgs({
+    args: rest,
+    options: { home: { type: "string" } },
+    strict: true,
+    allowPositionals: false,
+  });
+  if (values.home === "") throw new Error("--home takes a folder.");
+  const system =
+    options.platform === "darwin"
+      ? macSystem(options.unitFolder, options.uid)
+      : linuxSystem(options.unitFolder);
+  const found = readUnit(system);
+  const unitHome = found.kind === "ours" ? found.program?.at(-1) : undefined;
+  const given = values.home === undefined ? undefined : resolve(values.home);
+  const homeFlag = values.home === undefined ? "" : ` --home ${values.home}`;
+  if (command === "install") {
+    return install(options, system, found, given ?? defaultServeHome(options.personHome), homeFlag);
+  }
+  const home = given ?? unitHome ?? defaultServeHome(options.personHome);
+  if (command === "uninstall") return uninstall(options, system, found, home);
+  return status(options, system, found, home, homeFlag);
+}
+
+async function install(
+  options: ServiceOptions,
+  system: System,
+  found: Found,
+  home: string,
+  homeFlag: string,
+): Promise<void> {
+  const { personHome, path, starter } = options;
+  const log = join(home, SERVICE_LOG);
+  const program = [options.node, options.entry, "serve", "--home", home];
+  for (const value of [...program, personHome, path]) {
+    if (hasControlCharacter(value)) {
+      throw new Error(
+        `${JSON.stringify(value)} holds a line break or another control character, which a service unit can't carry.`,
+      );
+    }
+  }
+  const text = system.render({ program, personHome, path, log });
+  if (found.kind === "other") throw leftAlone(system, found.what);
+  if (found.kind === "ours" && found.text === text) {
+    options.stdout.write(`The engine is already installed as a service, in ${system.file}.\n`);
+    return;
+  }
+  // The answering engine is the service's own only when the service runs on this home.
+  if ((await answering(options, home)) !== undefined) {
+    const servicesOwn =
+      found.kind === "ours" &&
+      found.program?.at(-1) === home &&
+      system.isRunning(await starter(system.running));
+    if (!servicesOwn) {
+      throw new Error(
+        `An engine is already running in ${home}; stop it first, as a running engine and the service can't both hold its home.`,
+      );
+    }
+  }
+  prepareHome(home);
+  writeUnit(system.file, text);
+  await runAll(starter, found.kind === "ours" ? system.restart : system.start, system.file);
+  const lines = [
+    found.kind === "ours"
+      ? `The service in ${system.file} is rewritten.`
+      : `The service is in ${system.file}.`,
+    `The engine is starting in ${home}; its log is ${log}.`,
+    `To let a device in, run: clawtrate-engine pair${homeFlag}`,
+  ];
+  if (options.platform === "darwin") lines.push("It runs while you are logged in on this Mac.");
+  else if (!(await lingering(options))) lines.push(lingerLine(options));
+  options.stdout.write(`${lines.join("\n")}\n`);
+}
+
+async function uninstall(
+  options: ServiceOptions,
+  system: System,
+  found: Found,
+  home: string,
+): Promise<void> {
+  if (found.kind === "none") {
+    options.stdout.write("The engine is not installed as a service.\n");
+    return;
+  }
+  if (found.kind === "other") throw leftAlone(system, found.what);
+  const { starter } = options;
+  const stopped = await starter(system.stop);
+  // A stop that fails for a service that is not loaded is no failure; one still running is.
+  if (stopped.code !== 0 && system.isRunning(await starter(system.running))) {
+    throw new Error(
+      `The service could not be stopped, and ${system.file} is left: ${failed(system.stop, stopped)}.`,
+    );
+  }
+  unlinkSync(system.file);
+  if (options.platform === "linux") await starter(["systemctl", "--user", "daemon-reload"]);
+  options.stdout.write(
+    `The service is stopped and ${system.file} is removed.\nThe engine's home ${home} is left as it is, with its record and its bots.\n`,
+  );
+}
+
+async function status(
+  options: ServiceOptions,
+  system: System,
+  found: Found,
+  home: string,
+  homeFlag: string,
+): Promise<void> {
+  let unit: string;
+  if (found.kind === "none") unit = "The engine is not installed as a service.";
+  else if (found.kind === "other") {
+    unit = `${system.file} ${found.what}; the engine is not installed as a service.`;
+  } else if (found.program === undefined || found.program.length < 2) {
+    unit = `The service in ${system.file} can't be read; install again to repair it: clawtrate-engine service install${homeFlag}`;
+  } else {
+    const running = system.isRunning(await options.starter(system.running));
+    unit = `The service runs ${shown(found.program)}; the system says it is ${running ? "running" : "not running"}.`;
+    const missing = found.program.slice(0, 2).find((program) => !existsSync(program));
+    if (missing !== undefined) {
+      unit += ` ${missing} is no longer there; install again to repair it: clawtrate-engine service install${homeFlag}`;
+    }
+  }
+  if (found.kind === "ours" && options.platform === "linux") {
+    unit += (await lingering(options))
+      ? " Lingering is on, so it keeps running after a logout."
+      : " Lingering is off, so it stops at logout.";
+  }
+  const answer = await answering(options, home);
+  let engine: string;
+  if (answer === undefined) engine = `No engine answers in ${home}.`;
+  else if (!answer.ok) engine = `The engine in ${home} answers, but refused: ${answer.reason}.`;
+  else {
+    const devices = answer.devices as number;
+    const sharing =
+      answer.sharing === true
+        ? `Sharing is on, with ${devices} ${devices === 1 ? "device" : "devices"}.`
+        : "Sharing is off.";
+    engine = `The engine ${String(answer.engineId)} listens on 127.0.0.1:${String(answer.port)}. ${sharing}`;
+  }
+  options.stdout.write(`${unit}\n${engine}\n`);
+}
