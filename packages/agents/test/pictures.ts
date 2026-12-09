@@ -10,7 +10,13 @@ const u16 = (value: number, little: boolean) => {
 };
 const u24 = (value: number) => Buffer.from([value & 0xff, (value >> 8) & 0xff, value >> 16]);
 const webp = (chunk: string, body: Buffer) =>
-  Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from(`WEBP${chunk}`), Buffer.alloc(4), body]);
+  Buffer.concat([
+    Buffer.from("RIFF"),
+    Buffer.alloc(4),
+    Buffer.from(`WEBP${chunk}`),
+    Buffer.alloc(4),
+    body,
+  ]);
 
 /** A header of `kind`, `width` by `height` pixels. */
 export const HEADERS = {
@@ -19,10 +25,20 @@ export const HEADERS = {
     size.writeUInt32BE(width);
     size.writeUInt32BE(height, 4);
     const start = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
-    return Buffer.concat([start, Buffer.from("IHDR"), size, Buffer.from([8, 6, 0, 0, 0, 1, 2, 3, 4])]);
+    return Buffer.concat([
+      start,
+      Buffer.from("IHDR"),
+      size,
+      Buffer.from([8, 6, 0, 0, 0, 1, 2, 3, 4]),
+    ]);
   },
   gif: (width: number, height: number) =>
-    Buffer.concat([Buffer.from("GIF89a"), u16(width, true), u16(height, true), Buffer.from([0, 0, 0])]),
+    Buffer.concat([
+      Buffer.from("GIF89a"),
+      u16(width, true),
+      u16(height, true),
+      Buffer.from([0, 0, 0]),
+    ]),
   jpeg: (width: number, height: number) =>
     Buffer.concat([
       Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16]),
@@ -43,7 +59,11 @@ export const HEADERS = {
   "webp-vp8": (width: number, height: number) =>
     webp(
       "VP8 ",
-      Buffer.concat([Buffer.from([0, 0, 0, 0x9d, 0x01, 0x2a]), u16(width, true), u16(height, true)]),
+      Buffer.concat([
+        Buffer.from([0, 0, 0, 0x9d, 0x01, 0x2a]),
+        u16(width, true),
+        u16(height, true),
+      ]),
     ),
 } as const;
 
@@ -60,7 +80,12 @@ export const TYPES: Record<keyof typeof HEADERS, string> = {
  * Of each kind: one inside the limit, one a pixel past it (wide for some kinds, tall for the
  * others), and one whose header is cut before its size.
  */
-export function pictureCases(): { name: string; mimeType: string; bytes: Buffer; picture: boolean }[] {
+export function pictureCases(): {
+  name: string;
+  mimeType: string;
+  bytes: Buffer;
+  picture: boolean;
+}[] {
   const past = MAX_PICTURE_SIDE + 1;
   return Object.entries(HEADERS).flatMap(([kind, header], n) => {
     const mimeType = TYPES[kind as keyof typeof HEADERS];

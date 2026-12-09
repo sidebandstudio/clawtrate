@@ -552,7 +552,9 @@ describe("an end said again", () => {
     reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: READER });
     expect(await reader.next()).toMatchObject({ t: "welcome", scopes: ["read"] });
     expect(await again(reader)).toMatchObject({ ok: false, reason: "not allowed" });
-    expect(await call(peer, "file.put.end", { uploadId: "no-such-upload" })).toMatchObject(NOT_OPEN);
+    expect(await call(peer, "file.put.end", { uploadId: "no-such-upload" })).toMatchObject(
+      NOT_OPEN,
+    );
 
     const fileId = (end.value as { fileId: string }).fileId;
     expect(await readAll(peer, taskId, fileId)).toMatchObject({ bytes: TEXT.toString("base64") });

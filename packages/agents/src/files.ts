@@ -23,7 +23,10 @@ type Read = (offset: number, length: number) => Uint8Array;
  * A picture's width and height as its header says them, read a few bytes at a time and never
  * decoded; undefined when the header is cut short or says no size.
  */
-export function pictureSize(type: string, read: Read): { width: number; height: number } | undefined {
+export function pictureSize(
+  type: string,
+  read: Read,
+): { width: number; height: number } | undefined {
   const at = (offset: number, length: number): DataView | undefined => {
     const bytes = read(offset, length);
     return bytes.byteLength === length
@@ -46,13 +49,17 @@ export function pictureSize(type: string, read: Read): { width: number; height: 
     if (head === undefined) return undefined;
     const chunk = tag(head, 12);
     if (chunk === "VP8 " && head.getUint8(23) === 0x9d && head.getUint16(24) === 0x012a) {
-      return { width: head.getUint16(26, true) & 0x3fff, height: head.getUint16(28, true) & 0x3fff };
+      return {
+        width: head.getUint16(26, true) & 0x3fff,
+        height: head.getUint16(28, true) & 0x3fff,
+      };
     }
     if (chunk === "VP8L" && head.getUint8(20) === 0x2f) {
       const bits = head.getUint32(21, true);
       return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
     }
-    const wide = (offset: number) => head.getUint16(offset, true) + (head.getUint8(offset + 2) << 16);
+    const wide = (offset: number) =>
+      head.getUint16(offset, true) + (head.getUint8(offset + 2) << 16);
     return chunk === "VP8X" ? { width: wide(24) + 1, height: wide(27) + 1 } : undefined;
   }
   if (type !== "image/jpeg") return undefined;

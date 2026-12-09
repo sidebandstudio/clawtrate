@@ -1,12 +1,6 @@
 // What a turn's input becomes for Codex, and what Codex's work items become for us.
 
-import type {
-  SteerInput,
-  TurnFile,
-  TurnInput,
-  WorkItemKind,
-  WorkItemStatus,
-} from "../adapter.ts";
+import type { SteerInput, TurnFile, TurnInput, WorkItemKind, WorkItemStatus } from "../adapter.ts";
 import { withContext } from "../context.ts";
 import { isPicture, withFiles } from "../files.ts";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";

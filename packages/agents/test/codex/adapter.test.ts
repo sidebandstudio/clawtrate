@@ -381,7 +381,10 @@ describe("the Codex adapter", () => {
     };
     const picture = { path: write("photo.png", HEADERS.png(640, 480)), mimeType: "image/png" };
     const notes = { path: write("notes.txt", Buffer.from("notes\n")), mimeType: "text/plain" };
-    const drawing = { path: write("drawing.svg", Buffer.from("<svg/>")), mimeType: "image/svg+xml" };
+    const drawing = {
+      path: write("drawing.svg", Buffer.from("<svg/>")),
+      mimeType: "image/svg+xml",
+    };
     const named = (...files: { path: string }[]) =>
       "<attached-files>The person attached: " +
       files
@@ -395,7 +398,10 @@ describe("the Codex adapter", () => {
       if (copy.method !== method || copy.params?.input === undefined) return copy;
       copy.params.input = copy.params.input
         .filter((item) => item.type === "text")
-        .map((item) => ({ ...item, text: String(item.text).replace(/^<attached-files>.*\n\n/, "") }));
+        .map((item) => ({
+          ...item,
+          text: String(item.text).replace(/^<attached-files>.*\n\n/, ""),
+        }));
       return copy;
     };
 
