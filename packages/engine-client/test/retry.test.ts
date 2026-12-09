@@ -12,6 +12,7 @@ import type { ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it } from "vitest";
 import { readWhole } from "../src/commands/files.ts";
 import { FILES_GONE } from "../src/commands/retry.ts";
+import { OutcomeUnknownError } from "../src/errors.ts";
 import { createEngineSession } from "../src/index.ts";
 import { EngineRefusal } from "../src/requests.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
@@ -109,6 +110,36 @@ describe("Try again on a turn that failed, on the engine", () => {
     expect(frames(me, "message.send")).toHaveLength(2);
   });
 
+  it("never sends again a Try again whose send may have gone out", async () => {
+    const { me, session, key, messageId } = await sent([FAIL, ANSWER]);
+    const command = me.client.command.bind(me.client);
+    let cut = true;
+    // The copy reaches the engine; its answer is lost.
+    me.client.command = (kind, payload) => {
+      const going = command(kind, payload);
+      if (kind !== "message.send" || !cut) return going;
+      cut = false;
+      return going.then(() => Promise.reject(new OutcomeUnknownError()));
+    };
+    await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow();
+    await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow();
+    expect(frames(me, "message.send")).toHaveLength(2);
+    await until(me.client, () => persons(me, key).length === 2);
+  });
+
+  it("leaves out a link the person took back", async () => {
+    const { me, session, key, other, messageId } = await sent([FAIL, ANSWER]);
+    await me.client.command("message.unlink", { messageId, taskId: other });
+    // The record as the engine serves it when the task opens again.
+    await session.apply({ type: "closeSession", key });
+    await session.apply({ type: "openSession", key });
+    await until(me.client, () => persons(me, key)[0]?.links[0]?.state === "unlinked");
+    const { messageId: again } = await session.apply({ type: "sendAgain", key, messageId });
+    const copy = await until(me.client, () => persons(me, key).find((each) => each.id === again));
+    expect(copy.links).toEqual([]);
+    expect(frames(me, "message.send").at(-1)!.payload).not.toHaveProperty("links");
+  });
+
   it("refuses a file the engine no longer has, and sends nothing", async () => {
     const { me, session, key, messageId } = await sent([FAIL, ANSWER]);
     const read = me.client.read.bind(me.client);
@@ -132,6 +163,22 @@ describe("a message whose turn never started, on the engine", () => {
     );
     expect(persons(me, key)[0]!.files.map((file) => file.name)).toEqual(["notes.txt"]);
     await answered(me, key);
+  });
+
+  it("never sends again when the removal after its copy didn't go", async () => {
+    const { me, session, key, messageId, turn } = await sent([ANSWER], false);
+    const command = me.client.command.bind(me.client);
+    me.client.command = (kind, payload) =>
+      kind === "message.delete"
+        ? Promise.reject(new OutcomeUnknownError())
+        : command(kind, payload);
+    const press = () =>
+      session.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(me.client) });
+    await expect(press()).rejects.toThrow();
+    await expect(press()).rejects.toThrow();
+    expect(frames(me, "message.send")).toHaveLength(2);
+    await until(me.client, () => persons(me, key).length === 2);
+    expect(persons(me, key).map((each) => each.id)).toContain(messageId);
   });
 
   it("is removed with its files when dismissed", async () => {

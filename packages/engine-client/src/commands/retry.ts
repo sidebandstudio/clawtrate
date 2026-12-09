@@ -4,6 +4,7 @@
 import { fromBase64, type BridgeCommand, type RunRawRead } from "@clawtrate/core";
 import type { Message, TaskFile } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
+import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
@@ -15,7 +16,9 @@ export const NOT_TO_RETRY = "That message is no longer available to retry.";
 /** A message whose files this host no longer holds: it is never sent without them. */
 export const FILES_GONE = "Its files are no longer held; attach them again.";
 
-type Retried = { messageId: string; kept?: EngineRefusal };
+/** A copy sent; `kept` the engine's refusal to remove the one that never ran, `failed` a removal
+ * that didn't go: either way the copy has gone out, so the press is never sent again. */
+type Retried = { messageId: string; kept?: EngineRefusal; failed?: unknown };
 
 /** The sends again under way or done, by the message they send again: one press, one send. */
 const retries = new WeakMap<EngineClient, Map<string, Promise<Retried>>>();
@@ -25,9 +28,10 @@ function once(client: EngineClient, id: string, send: () => Promise<Retried>): P
   if (held === undefined) retries.set(client, (held = new Map()));
   const known = held.get(id);
   if (known !== undefined) return known;
-  // One that wasn't sent may be pressed again.
+  // Only a press that sent nothing may be pressed again: one whose send may have gone out answers
+  // as it did, and is never sent twice.
   const sent = send().catch((error: unknown) => {
-    held.delete(id);
+    if (!(error instanceof OutcomeUnknownError)) held.delete(id);
     throw error;
   });
   held.set(id, sent);
@@ -37,7 +41,9 @@ function once(client: EngineClient, id: string, send: () => Promise<Retried>): P
 /** The person's message `id` in the task. */
 function personMessage(viewer: Viewer, key: string, id: string): Message {
   const message = viewer.client.record(key)?.messages.find((each) => each.id === id);
-  if (message === undefined || message.role !== "person") throw new Error(NOT_TO_RETRY);
+  // Only the person's own: a check-in's or another bot's words are never sent again as theirs.
+  const own = message?.role === "person" && message.checkInId === null && message.fromBot === null;
+  if (message === undefined || !own) throw new Error(NOT_TO_RETRY);
   return message;
 }
 
@@ -73,7 +79,8 @@ async function* readBack(client: EngineClient, key: string, file: TaskFile) {
  * copies, in one write: if any read or put fails, nothing is sent and every file put is dropped.
  */
 async function sendCopy(client: EngineClient, key: string, message: Message): Promise<string> {
-  const keys = message.links.map((link) => link.taskId);
+  // A link the person took back stays taken back.
+  const keys = message.links.filter((link) => link.state !== "unlinked").map((link) => link.taskId);
   const links = await checkedLinks(client, botOf(client, key), keys);
   const fileIds: string[] = [];
   try {
@@ -130,11 +137,13 @@ async function retryNotRun(command: NotRun, viewer: Viewer): Promise<void> {
       await client.command("message.delete", { messageId: message.id });
       return { messageId };
     } catch (error) {
-      if (!(error instanceof EngineRefusal)) throw error;
-      return { messageId, kept: error };
+      return error instanceof EngineRefusal
+        ? { messageId, kept: error }
+        : { messageId, failed: error };
     }
   });
   if (retried.kept !== undefined) throw new Error(retried.kept.reason);
+  if (retried.failed !== undefined) throw retried.failed;
 }
 
 /** The message that never ran removed, with its files and links. */
