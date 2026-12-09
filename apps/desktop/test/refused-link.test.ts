@@ -21,13 +21,13 @@ async function windowBridge(failures: Error[]) {
   return createDesktopBridge(api);
 }
 
-const send = {
+const send: BridgeCommand = {
   type: "sendMessage",
   key: "t1",
   text: "hi",
   mode: "auto",
   attachmentIds: [],
-} as const;
+};
 
 describe("a refused command, through the desktop's IPC", () => {
   it("reaches the window with the one task it names", async () => {

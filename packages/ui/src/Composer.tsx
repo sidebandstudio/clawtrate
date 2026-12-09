@@ -688,8 +688,10 @@ export function Composer({
         ...taken.flatMap((file) => (file.info ? [file.info.id] : [])),
         ...(asked ? [asked.id] : []),
       ];
-      // The chips' tasks, only when there are any: a send without chips is the command it was.
-      const links = sentKeys.length > 0 ? { linkKeys: sentKeys } : {};
+      // The chips' tasks, only when there are any: a send without chips is the command it was. The
+      // engine's client is given every chip, and refuses one whose task its list no longer holds.
+      const linkKeys = threadLinks?.engine ? keysNow : sentKeys;
+      const links = linkKeys.length > 0 ? { linkKeys } : {};
       try {
         if (how === "new-task") {
           const { key } = await bridge.invoke({
@@ -734,7 +736,7 @@ export function Composer({
         const reason = error instanceof Error ? error.message : String(error);
         // A link the engine refused says why on its own chip, as a refused file does.
         const linkKey = refusedTaskId(error);
-        if (linkKey !== null && sentKeys.includes(linkKey))
+        if (linkKey !== null && linkKeys.includes(linkKey))
           setRefusedLinks((current) => ({ ...current, [linkKey]: reason }));
         else
           onNotice({
@@ -758,6 +760,7 @@ export function Composer({
       files,
       tokens,
       linked,
+      threadLinks,
       setTaskKeys,
       quotes,
       place,

@@ -2,7 +2,10 @@
 // chip, and names the chips' tasks on the send (`linkKeys`). Only those are sent as `links`, which
 // the engine lets the task's bot read: a link in the text, typed or pasted, is text and grants
 // nothing.
-import { threadLinkMarkdown, type LinkedThread } from "@clawtrate/core";
+import { MAX_ARCHIVED_LISTED, threadLinkMarkdown, type LinkedThread } from "@clawtrate/core";
+import { LINK_ARCHIVED, LINK_GONE, type Task } from "@clawtrate/engine/wire";
+import type { EngineClient } from "../client.ts";
+import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 
 /**
@@ -13,6 +16,50 @@ import type { Handlers } from "../session.ts";
 export function linksOf(keys: readonly string[] | undefined): { links?: string[] } {
   const links = [...new Set(keys ?? [])];
   return links.length === 0 ? {} : { links };
+}
+
+/** The bot of a task the list holds. */
+export const botOf = (client: EngineClient, taskId: string) =>
+  Object.values(client.state.tasksByBot)
+    .flat()
+    .find((task) => task.key === taskId)?.botId;
+
+/**
+ * Why a chip's task the list no longer holds can't be linked, in the engine's words: archived when
+ * one of the bots' archived tasks (`botId`'s first) is it, else gone, as when that read fails.
+ */
+async function unlisted(client: EngineClient, botId: string | undefined, key: string) {
+  const bots = [...new Set([botId ?? [], client.state.bots.map((bot) => bot.id)].flat())];
+  try {
+    for (const id of bots) {
+      const read = { botId: id, limit: MAX_ARCHIVED_LISTED };
+      const { tasks } = (await client.read("tasks.archived", read)) as { tasks: Task[] };
+      if (tasks.some((task) => task.id === key)) return LINK_ARCHIVED;
+    }
+  } catch {
+    // Not known: it is not there to link.
+  }
+  return LINK_GONE;
+}
+
+/**
+ * `linksOf`, once every task is one the list holds: a chip whose task it no longer holds stops the
+ * message before anything is sent, refused for that task, and its id is never sent.
+ */
+export async function checkedLinks(
+  client: EngineClient,
+  botId: string | undefined,
+  keys: readonly string[] | undefined,
+): Promise<{ links?: string[] }> {
+  const given = linksOf(keys);
+  const listed = new Set(
+    Object.values(client.state.tasksByBot)
+      .flat()
+      .map((task) => task.key),
+  );
+  const missing = given.links?.find((key) => !listed.has(key));
+  if (missing === undefined) return given;
+  throw new EngineRefusal(await unlisted(client, botId, missing), missing);
 }
 
 export const LINK_COMMANDS = {

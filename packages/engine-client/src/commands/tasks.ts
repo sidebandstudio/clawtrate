@@ -5,7 +5,7 @@ import type { EngineClient } from "../client.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
 import type { Handlers } from "../session.ts";
 import { sendWithFiles } from "./files.ts";
-import { linksOf } from "./links.ts";
+import { botOf, checkedLinks } from "./links.ts";
 
 export const NOT_OPEN_QUESTION = "That question is no longer open.";
 export const ONE_ANSWER = "This question takes one answer.";
@@ -35,7 +35,8 @@ async function send(
   text: string,
   linkKeys?: readonly string[],
 ): Promise<string> {
-  const { made } = await client.command("message.send", { taskId, text, ...linksOf(linkKeys) });
+  const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
+  const { made } = await client.command("message.send", { taskId, text, ...links });
   return made[0]!;
 }
 
@@ -76,7 +77,7 @@ export const TASK_COMMANDS = {
   // threads is made with its task in one write instead, so a link refused makes nothing.
   async createTask(command, { client, created }) {
     const { botId, text, label } = command;
-    const links = linksOf(command.linkKeys);
+    const links = await checkedLinks(client, botId, command.linkKeys);
     if (text !== "" && links.links !== undefined) {
       return created(async () => {
         const payload = { botId, title: label ?? "", text, ...links };

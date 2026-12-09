@@ -1,7 +1,7 @@
 // Linking a thread in a message, against a real engine in this process: the tasks of the
 // composer's chips, named on the send, are linked; the text is never read for a link.
 import { refusedTaskId, withThreadLinks, type LinkedThread } from "@clawtrate/core";
-import { LINK_ARCHIVED, LINK_GONE, LINK_TOO_MANY } from "@clawtrate/engine/wire";
+import { LINK_ARCHIVED, LINK_GONE, LINK_OWN_TASK, LINK_TOO_MANY } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -137,48 +137,76 @@ describe("a sent message's links, on the engine", () => {
     ]);
   });
 
-  it("are none for a chip whose task the engine doesn't list: no id is sent", async () => {
+  it("send no id for a chip whose task the engine doesn't list: the message stops", async () => {
     const { me, key } = await tasks(0);
     const unknown = "0f0e0d0c-0b0a-4908-8706-050403020100";
     expect(await chips(me, [unknown])).toEqual([]);
-    await me.apply({
-      type: "sendMessage",
-      key,
-      text: "Look",
-      mode: "auto",
-      attachmentIds: [],
-      linkKeys: (await chips(me, [unknown])).map(({ link }) => link.key),
-    });
-    expect(sends(me).at(-1)!.links).toBeUndefined();
-    await until(me.client, () => sentLinks(me, key).length === 1);
-    expect(sentLinks(me, key)).toEqual([[]]);
+    const refused = await me
+      .apply({
+        type: "sendMessage",
+        key,
+        text: "Look",
+        mode: "auto",
+        attachmentIds: [],
+        linkKeys: [unknown],
+      })
+      .catch((error: unknown) => error);
+    expect(refused).toMatchObject({ message: LINK_GONE, taskId: unknown });
+    expect(sends(me)).toEqual([]);
   });
 });
 
 describe("a refused link, on the engine", () => {
-  it("names the task it was refused for; a refusal of the whole list names none", async () => {
+  it("names the task the engine refused it for; a refusal of the whole list names none", async () => {
     const { me, key, others } = await tasks(9);
     const linked = await chips(me, others);
-    const archived = others[0]!;
-    await me.apply({ type: "archiveTask", key: archived, stop: false, stamp: stamp(me.client) });
-    const one = await send(me, key, "Look", [linked[0]!]).catch((error: unknown) => error);
-    expect(one).toMatchObject({ message: LINK_ARCHIVED, taskId: archived });
-    expect(refusedTaskId(one)).toBe(archived);
-    const all = await send(me, key, "All", linked.slice(1).concat(linked[0]!)).catch(
-      (error: unknown) => error,
-    );
+    const all = await send(me, key, "All", linked).catch((error: unknown) => error);
     expect(all).toMatchObject({ message: LINK_TOO_MANY });
     expect(refusedTaskId(all)).toBeNull();
+    // Its own thread, which the list holds: the engine's refusal names it.
+    const own = await me
+      .apply({
+        type: "sendMessage",
+        key,
+        text: "Me",
+        mode: "auto",
+        attachmentIds: [],
+        linkKeys: [key],
+      })
+      .catch((error: unknown) => error);
+    expect(own).toMatchObject({ message: LINK_OWN_TASK, taskId: key });
+    expect(sends(me).at(-1)!.links).toEqual([key]);
     expect(persons(me, key)).toEqual([]);
   });
 
-  it("starts no new task: the task and its first message are one write", async () => {
+  it("stops a chip whose task was archived before anything is sent, in the engine's words", async () => {
+    const { me, key, others } = await tasks(1);
+    const linked = await chips(me, others);
+    await me.apply({ type: "archiveTask", key: others[0]!, stop: false, stamp: stamp(me.client) });
+    await until(
+      me.client,
+      (state) =>
+        !Object.values(state.tasksByBot)
+          .flat()
+          .some((task) => task.key === others[0]),
+    );
+    const refused = await send(me, key, "Look", linked).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ message: LINK_ARCHIVED, taskId: others[0] });
+    expect(sends(me)).toEqual([]);
+  });
+
+  it("starts no new task with an archived chip: nothing is sent", async () => {
     const { me, others } = await tasks(1);
     const linked = await chips(me, others);
     const botId = me.client.state.bots[0]!.id;
+    const count = () => me.client.state.tasksByBot[botId]?.length ?? 0;
+    const listed = count();
     await me.apply({ type: "archiveTask", key: others[0]!, stop: false, stamp: stamp(me.client) });
-    const count = () => me.client.state.tasksByBot[botId]?.length;
-    const before = count();
+    await until(me.client, () => count() === listed - 1);
+    const creates = () =>
+      me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === "task.create")
+        .length;
+    const before = creates();
     const refused = await me
       .apply({
         type: "createTask",
@@ -189,11 +217,27 @@ describe("a refused link, on the engine", () => {
       })
       .catch((error: unknown) => error);
     expect(refused).toMatchObject({ message: LINK_ARCHIVED, taskId: others[0] });
-    const creates = me.sockets
+    expect(creates()).toBe(before);
+    expect(count()).toBe(listed - 1);
+  });
+
+  it("makes a new task and its message in one write when it links a task", async () => {
+    const { me, others } = await tasks(1);
+    const linked = await chips(me, others);
+    const botId = me.client.state.bots[0]!.id;
+    const { key } = await me.apply({
+      type: "createTask",
+      botId,
+      text: withThreadLinks("A new one", linked),
+      label: null,
+      linkKeys: [others[0]!],
+    });
+    const create = me.sockets
       .flatMap((socket) => socket.sent)
-      .filter((frame) => frame.kind === "task.create");
-    expect(creates.at(-1)!.payload).toMatchObject({ botId, text: expect.any(String) });
-    expect(count()).toBe(before);
+      .filter((frame) => frame.kind === "task.create")
+      .at(-1)!;
+    expect(create.payload).toMatchObject({ botId, links: others });
     expect(sends(me)).toEqual([]);
+    await until(me.client, () => persons(me, key).length === 1);
   });
 });

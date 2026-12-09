@@ -145,9 +145,10 @@ describe("a refused command, through the web host", () => {
     const key = "agent:otto:task";
     await bridge.send({ type: "openSession", key });
     const send = () =>
-      bridge
-        .invoke({ type: "sendMessage", key, text: "hi", mode: "auto", attachmentIds: [] })
-        .catch((error: unknown) => error as Error & { taskId?: string });
+      bridge.invoke({ type: "sendMessage", key, text: "hi", mode: "auto", attachmentIds: [] }).then(
+        () => new Error("sent") as Error & { taskId?: string },
+        (error: unknown) => error as Error & { taskId?: string },
+      );
     const linked = "agent:otto:linked";
     failures.push(
       Object.assign(new Error("That thread is archived."), { taskId: linked }),
