@@ -274,7 +274,7 @@ export function LookAgain({
       ref={self}
       type="button"
       className="button"
-      aria-label={`Look again for ${uncheckedAgent(account)}`}
+      aria-label={`Check again for ${uncheckedAgent(account)}`}
       aria-disabled={looking || undefined}
       aria-busy={looking || undefined}
       onClick={() => {
@@ -286,7 +286,7 @@ export function LookAgain({
           .finally(() => setLooking(false));
       }}
     >
-      Look again
+      Check again
     </button>
   );
 }
@@ -305,7 +305,7 @@ export function AccountRow({
   bots: readonly Bot[];
   now: number;
   onOpen: () => void;
-  /** On the engine: an agent that couldn't be checked says so, with Look again. */
+  /** On the engine: an agent that couldn't be checked says so, with Check again. */
   engine?: boolean;
 }) {
   const state = stateWord(account, now, engine);
