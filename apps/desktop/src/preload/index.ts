@@ -1,5 +1,5 @@
 // Exposes a narrow, typed IPC surface to the renderer. No Node or Electron
-// objects cross the bridge, only plain data, eight functions and the platform name.
+// objects cross the bridge, only plain data, nine functions and the platform name.
 
 import type {
   DesktopUpdates,
@@ -7,6 +7,7 @@ import type {
   AttachmentInfo,
   BridgeCommand,
   ChatLinkDelivery,
+  GatewayStamp,
   ClawtrateState,
   DesktopNotifications,
   HostInfo,
@@ -30,6 +31,13 @@ export type DesktopHostApi = {
   attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
   /** Save bytes the Work pane holds to a file the person chooses in the system's save dialog. */
   save(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
+  /** Save a file a bot handed over on the engine, by its ids: the main process reads its bytes. */
+  saveHanded(file: {
+    taskId: string;
+    fileId: string;
+    name: string;
+    stamp: GatewayStamp;
+  }): Promise<SaveResult>;
   /** Open a picture's bytes in the system's default app for its type; the main process checks them. */
   openPicture(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
   /** Each Clawtrate link the app receives, validated by the main process, once. */
@@ -181,6 +189,7 @@ const api: DesktopHostApi = {
   send: (command) => ipcRenderer.invoke("clawtrate:command", command),
   attach: (file) => ipcRenderer.invoke("clawtrate:attach", file),
   save: (file) => ipcRenderer.invoke("clawtrate:save", file),
+  saveHanded: (file) => ipcRenderer.invoke("clawtrate:saveHanded", file),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
   onState(listener) {
     const handler = (_event: IpcRendererEvent, state: ClawtrateState) => listener(state);

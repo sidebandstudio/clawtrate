@@ -1430,6 +1430,17 @@ export type ClawtrateBridge = {
    */
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
   /**
+   * Save a file a bot handed over on the engine to a file the person chooses: named by the task's
+   * and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
+   * which the host reads from the engine itself. Absent where the host has none.
+   */
+  saveHanded?(file: {
+    taskId: string;
+    fileId: string;
+    name: string;
+    stamp: GatewayStamp;
+  }): Promise<SaveResult>;
+  /**
    * Open a picture the viewer holds in the system's default app for its type (#1385): the
    * desktop host writes its bytes to a file of its own in the app's temporary folder and asks
    * the system to open it. Only the picture types a conversation draws, checked from the bytes.

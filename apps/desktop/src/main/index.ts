@@ -1118,7 +1118,11 @@ async function main(): Promise<void> {
     };
     const name = safeFileName(file?.name);
     // Refused before any dialog, as a value: IPC would put its own words before an error's.
-    const refused = (message: string): SaveResult => ({ status: "failed", message, target: "absent" });
+    const refused = (message: string): SaveResult => ({
+      status: "failed",
+      message,
+      target: "absent",
+    });
     let handed: ReturnType<typeof engine.handedFile>;
     try {
       handed = engine.handedFile(stamp, taskId, fileId);

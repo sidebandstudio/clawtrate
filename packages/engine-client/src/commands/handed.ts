@@ -62,7 +62,7 @@ export function handedForSave(
   return {
     size: file.size,
     async *pieces() {
-      for (let at = 0; ; ) {
+      for (let at = 0; ;) {
         heldTo(client, stamp);
         const read = (await client.read("task.file", { taskId, fileId, offset: at })) as {
           offset: number;

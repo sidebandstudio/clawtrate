@@ -121,7 +121,7 @@ export async function writePieces(
       for await (const piece of pieces) {
         at += piece.length;
         if (at > size) throw new Error(NOT_THE_FILE);
-        for (let done = 0; done < piece.length; ) {
+        for (let done = 0; done < piece.length;) {
           done += (await file.write(piece, done, piece.length - done)).bytesWritten;
         }
         hash.update(piece);
