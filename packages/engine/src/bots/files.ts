@@ -44,6 +44,10 @@ import type { BotErrorCode } from "../wire/frames.ts";
 
 export type { BotErrorCode };
 
+/** A refusal's sentence as a BotError's message, which `sentence` in `record.ts` turns back into it. */
+export const asMessage = (sentence: string): string =>
+  `${sentence.charAt(0).toLowerCase()}${sentence.slice(1, -1)}`;
+
 export class BotError extends Error {
   readonly code: BotErrorCode;
 

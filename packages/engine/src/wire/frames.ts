@@ -480,6 +480,36 @@ export type BotFailure = BotErrorCode | "missing" | "interrupted";
 /** The line under a bot's name is at most this many characters, as a person sees them. */
 export const BOT_LABEL_MAX_CHARS = 40;
 
+/** The largest of the bot's own files that is read or written. */
+export const BOT_FILE_MAX_BYTES = 1024 * 1024;
+/** The longest `AGENTS.md` a new bot starts with, given or copied: as long as any file of its own. */
+export const INSTRUCTIONS_MAX_BYTES = BOT_FILE_MAX_BYTES;
+/** The longest `SOUL.md` a new bot starts with, given or copied: as long as its `AGENTS.md`. */
+export const SOUL_MAX_BYTES = INSTRUCTIONS_MAX_BYTES;
+/**
+ * The most one `bot.create` carries in its picture, job, instructions and soul together, counted
+ * as they go on the wire: the picture's base64, and the texts as JSON writes them. The largest
+ * picture fits with room for a job and some instructions, and a command this lets through fits a
+ * frame.
+ */
+export const BOT_CREATE_CONTENT_MAX_BYTES = 3 * 1024 * 1024;
+/** Why a `bot.create` is refused past `BOT_CREATE_CONTENT_MAX_BYTES`. */
+export const BOT_CONTENT_TOO_LARGE =
+  "The picture, job, instructions and soul are too large together.";
+
+// A control character other than a tab or a line break, which has no place in an instructions file
+// and would be six bytes on the wire: the largest text taken then fits a frame.
+// eslint-disable-next-line no-control-regex
+const NOT_IN_INSTRUCTIONS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+/** Whether `text` holds a control character other than a tab or a line break. */
+export const hasForbiddenControlCharacter = (text: string): boolean =>
+  NOT_IN_INSTRUCTIONS.test(text);
+/** Why a bot's instructions or soul holding such a character is refused. */
+export const INSTRUCTIONS_CONTROL_REFUSED =
+  "A bot's instructions cannot hold a control character other than a tab or a line break.";
+export const SOUL_CONTROL_REFUSED =
+  "A bot's soul cannot hold a control character other than a tab or a line break.";
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
   id: string;

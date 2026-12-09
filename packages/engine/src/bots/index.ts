@@ -43,6 +43,7 @@ import {
   type PictureInput,
 } from "./bot.ts";
 import {
+  asMessage,
   BotError,
   codeOf,
   entryAt,
@@ -73,7 +74,15 @@ import {
   type LeftSkill,
   type SkillCalls,
 } from "./skills.ts";
-import type { FolderEntry } from "../wire/frames.ts";
+import {
+  BOT_FILE_MAX_BYTES,
+  hasForbiddenControlCharacter,
+  INSTRUCTIONS_CONTROL_REFUSED,
+  INSTRUCTIONS_MAX_BYTES,
+  SOUL_CONTROL_REFUSED,
+  SOUL_MAX_BYTES,
+  type FolderEntry,
+} from "../wire/frames.ts";
 
 export { BOT_CREATE_CONTENT_MAX_BYTES, BOT_LABEL_MAX_CHARS, PICTURE_MAX_BYTES } from "./bot.ts";
 export type {
@@ -96,12 +105,7 @@ export {
 
 /** The largest `bot.json` that is read. */
 export const BOT_JSON_MAX_BYTES = 64 * 1024;
-/** The largest of the bot's own files that is read or written. */
-export const BOT_FILE_MAX_BYTES = 1024 * 1024;
-/** The longest `AGENTS.md` a new bot starts with, given or copied: as long as any file of its own. */
-export const INSTRUCTIONS_MAX_BYTES = BOT_FILE_MAX_BYTES;
-/** The longest `SOUL.md` a new bot starts with, given or copied: as long as its `AGENTS.md`. */
-export const SOUL_MAX_BYTES = INSTRUCTIONS_MAX_BYTES;
+export { BOT_FILE_MAX_BYTES, INSTRUCTIONS_MAX_BYTES, SOUL_MAX_BYTES };
 /** Why a job given beside a soul is refused: a bot's job is its `SOUL.md`, one text. */
 export const SOUL_IS_JOB = "a bot's soul is its job: give one or the other";
 /** The largest skill folder, all its files together, that is brought over or copied. */
@@ -427,22 +431,21 @@ function removeStaleCreates(root: string): void {
   }
 }
 
-// A control character other than a tab or a line break, which has no place in an instructions file
-// and would be six bytes on the wire: the largest text taken then fits a frame.
-// eslint-disable-next-line no-control-regex
-const NOT_IN_INSTRUCTIONS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
-
-/** Text a new bot's file starts with, checked as `checkInstructions` says, named `what`. */
-function fileText(text: unknown, what: string, verb: "is" | "are", max: number): string {
+/**
+ * Text a new bot's file starts with, checked as `checkInstructions` says, named `what`; refused
+ * with `control` when it holds a control character.
+ */
+function fileText(
+  text: unknown,
+  what: string,
+  verb: "is" | "are",
+  max: number,
+  control: string,
+): string {
   if (typeof text !== "string" || !text.isWellFormed()) {
     throw new BotError("invalid", `a bot's ${what} ${verb} text`);
   }
-  if (NOT_IN_INSTRUCTIONS.test(text)) {
-    throw new BotError(
-      "invalid",
-      `a bot's ${what} cannot hold a control character other than a tab or a line break`,
-    );
-  }
+  if (hasForbiddenControlCharacter(text)) throw new BotError("invalid", asMessage(control));
   if (Buffer.byteLength(text) > max)
     throw new BotError("too-large", `the ${what} ${verb} too long`);
   return text;
@@ -453,10 +456,11 @@ function fileText(text: unknown, what: string, verb: "is" | "are", max: number):
  * line break, at most `INSTRUCTIONS_MAX_BYTES`. It is a file's content, so it is never changed.
  */
 export const checkInstructions = (text: unknown): string =>
-  fileText(text, "instructions", "are", INSTRUCTIONS_MAX_BYTES);
+  fileText(text, "instructions", "are", INSTRUCTIONS_MAX_BYTES, INSTRUCTIONS_CONTROL_REFUSED);
 
 /** Text a new bot's `SOUL.md` can start with: checked as instructions are, at most `SOUL_MAX_BYTES`. */
-export const checkSoul = (text: unknown): string => fileText(text, "soul", "is", SOUL_MAX_BYTES);
+export const checkSoul = (text: unknown): string =>
+  fileText(text, "soul", "is", SOUL_MAX_BYTES, SOUL_CONTROL_REFUSED);
 
 /** The bot's `AGENTS.md` as it is now, its bytes; empty when it has none. Never through a link. */
 function instructionsOf(root: string, id: string): Uint8Array {

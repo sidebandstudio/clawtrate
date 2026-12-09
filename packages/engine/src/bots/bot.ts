@@ -1,6 +1,7 @@
 import { cleanText } from "@clawtrate/agents";
 import {
   AGENTS,
+  BOT_CREATE_CONTENT_MAX_BYTES,
   BOT_LABEL_MAX_CHARS,
   CLOSED_TO_MAX_BOTS,
   NOT_ONE_LINE,
@@ -19,6 +20,7 @@ import { BotError, isDeviceName } from "./files.ts";
 
 export {
   AGENTS,
+  BOT_CREATE_CONTENT_MAX_BYTES,
   BOT_LABEL_MAX_CHARS,
   CLOSED_TO_MAX_BOTS,
   NOT_ONE_LINE,
@@ -36,13 +38,6 @@ const TEXT_MAX_CHARS = 100;
 export const PICTURE_MAX_BYTES = 2 * 1024 * 1024;
 /** The longest base64 of a picture file. */
 export const PICTURE_MAX_BASE64 = Math.ceil(PICTURE_MAX_BYTES / 3) * 4;
-/**
- * The most one `bot.create` carries in its picture, job, instructions and soul together, counted
- * as they go on the wire: the picture's base64, and the texts as JSON writes them. The largest
- * picture fits with room for a job and some instructions, and a command this lets through fits a
- * frame.
- */
-export const BOT_CREATE_CONTENT_MAX_BYTES = 3 * 1024 * 1024;
 
 /** A picture as a caller gives it: a description, or the bytes of a PNG, JPEG or WebP file. */
 export type PictureInput = PictureDescription | { bytes: Uint8Array };

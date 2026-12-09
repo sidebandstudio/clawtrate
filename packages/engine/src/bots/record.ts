@@ -41,8 +41,13 @@ import {
   withClosedTo,
   withLabel,
 } from "./bot.ts";
-import type { BotFailure, BotStatus, ShellBot } from "../wire/frames.ts";
-import { BotError, isDeviceName } from "./files.ts";
+import {
+  BOT_CONTENT_TOO_LARGE,
+  type BotFailure,
+  type BotStatus,
+  type ShellBot,
+} from "../wire/frames.ts";
+import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { nameInLine } from "./make.ts";
@@ -403,10 +408,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         (typeof instructions.instructions === "string" ? onWire(instructions.instructions) : 0) +
         (soul === undefined ? 0 : onWire(soul));
       if (carried > BOT_CREATE_CONTENT_MAX_BYTES) {
-        throw new BotError(
-          "too-large",
-          "the picture, job, instructions and soul are too large together",
-        );
+        throw new BotError("too-large", asMessage(BOT_CONTENT_TOO_LARGE));
       }
       const agent = checkOneOf(AGENTS, payload.agent, "agent");
       const subscription = subscriptionFor(state, payload.subscription, agent);
