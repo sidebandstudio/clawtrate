@@ -9,6 +9,7 @@ import {
   type ClawtrateState,
   type ConnectionSettings,
   type ConnectOptions,
+  type SendLimits,
   type Store,
   type Transcript,
 } from "@clawtrate/core";
@@ -55,6 +56,12 @@ export type EngineClientOptions = {
    * the next welcome, as a reconnect of the client's own does.
    */
   reconnect?: boolean;
+  /**
+   * What one message may carry, which the screens check before sending (`ENGINE_SEND_LIMITS`): a
+   * host whose attachment store holds files to the engine's limits says so. Without it the
+   * connection's `sendLimits` stays null, and the screens check the app's own ceilings.
+   */
+  fileLimits?: SendLimits;
 } & (
   | { credential: string }
   /**
@@ -98,7 +105,7 @@ export interface EngineClient extends HostClient {
 }
 
 export function createEngineClient(options: EngineClientOptions): EngineClient {
-  const { open, clock = SYSTEM_CLOCK, reconnect = true } = options;
+  const { open, clock = SYSTEM_CLOCK, reconnect = true, fileLimits = null } = options;
   let credential =
     "credential" in options
       ? options.credential
@@ -184,7 +191,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         engineId = frame.engineId;
         update((state) => ({
           ...state,
-          connection: welcomed(state.connection, frame, clock.now()),
+          connection: welcomed(state.connection, frame, clock.now(), fileLimits),
         }));
         shellRead = true;
         unanswered.clear();

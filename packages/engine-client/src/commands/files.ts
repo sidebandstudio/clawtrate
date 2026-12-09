@@ -3,12 +3,19 @@
 import {
   fromBase64,
   isShownPictureType,
+  type AttachmentStore,
   MAX_PICTURE_BYTES,
   ownPictureRead,
   toBase64,
   type OutgoingAttachment,
   type SentPictureRead,
 } from "@clawtrate/core";
+import {
+  MAX_MESSAGE_FILES,
+  MAX_PUT_PIECE_BYTES,
+  MAX_SENT_FILE_BYTES,
+  TOO_MUCH_WAITING,
+} from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
@@ -19,15 +26,25 @@ import { heldTo } from "./bots.ts";
 export const NO_FILES = "This host does not take files.";
 /** The words a screen already shows for a message of more files than it may carry. */
 export const TOO_MANY_FILES = "Too many files for one message.";
-export const fileTooLarge = (name: string) => `${name} is too large. Files can be up to 32 MB.`;
+const MB = 1024 * 1024;
+export const fileTooLarge = (name: string) =>
+  `${name} is too large. Files can be up to ${MAX_SENT_FILE_BYTES / MB} MB.`;
 /** A file whose upload ended before it was all there: the engine no longer has it. */
 export const fileStopped = (name: string) => `${name} stopped part way. Send the message again.`;
 
-/** The most files the engine takes on one message. */
-const MAX_MESSAGE_FILES = 10;
-/** One piece: at most the engine's 1 MB, in whole groups of base64. */
-const PIECE_BYTES = 1_048_575;
+/** One piece: at most the engine's piece, in whole groups of base64. */
+const PIECE_BYTES = MAX_PUT_PIECE_BYTES - (MAX_PUT_PIECE_BYTES % 3);
 const PIECE_CHARS = (PIECE_BYTES / 3) * 4;
+
+/**
+ * The options of the store an engine host holds a person's files in until a message takes them:
+ * every file up to the engine's ceiling, whatever its type, 128 MB waiting in all, in its words.
+ */
+export const ENGINE_ATTACHMENTS = {
+  maxTotalBytes: 128 * MB,
+  ceiling: { bytes: MAX_SENT_FILE_BYTES, refusal: fileTooLarge },
+  noRoom: TOO_MUCH_WAITING,
+} satisfies Omit<ConstructorParameters<typeof AttachmentStore>[0], "newId">;
 
 /**
  * Why one file didn't go up, in words that name it: the engine's own, except its size limit and an
@@ -36,7 +53,9 @@ const PIECE_CHARS = (PIECE_BYTES / 3) * 4;
 function refusalOf(error: unknown, name: string): unknown {
   if (error instanceof OutcomeUnknownError) return new Error(fileStopped(name));
   if (!(error instanceof EngineRefusal)) return error;
-  if (error.reason === "A file is at most 32 MB.") return new Error(fileTooLarge(name));
+  if (error.reason === `A file is at most ${MAX_SENT_FILE_BYTES / MB} MB.`) {
+    return new Error(fileTooLarge(name));
+  }
   if (error.reason === "That upload is not open.") return new Error(fileStopped(name));
   return error;
 }
@@ -44,9 +63,39 @@ function refusalOf(error: unknown, name: string): unknown {
 const sizeOf = (base64: string) =>
   (base64.length / 4) * 3 - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0);
 
+/**
+ * Files put and not sent, removed; one already gone or sent stays as it is. Never waited on: after
+ * a drop they go once the connection is back, and the engine removes any left after an hour.
+ */
+const drop = (client: EngineClient, fileIds: readonly string[]) => {
+  for (const fileId of fileIds) client.call("file.drop", { fileId }).catch(() => {});
+};
+
+/**
+ * An upload whose end was answered on a connection that dropped first: the engine may hold its
+ * file. Once connected again, and only to the engine the upload went to, the same end names it,
+ * and it is dropped; one the engine refuses (sent, dropped, expired, or an engine that started
+ * again) leaves nothing to drop.
+ */
+function dropLost(client: EngineClient, uploadId: string, engineId: string | null) {
+  const check = () => {
+    const { status, gatewayId } = client.state.connection;
+    if (status !== "connected") return;
+    stop();
+    if (gatewayId !== engineId) return;
+    client.call("file.put.end", { uploadId }).then(
+      (ended) => drop(client, [(ended as { fileId: string }).fileId]),
+      () => {},
+    );
+  };
+  const stop = client.store.subscribe(check);
+  check();
+}
+
 /** One file put in the task, in order from its first byte: the engine's id for it. */
 async function put(client: EngineClient, taskId: string, file: OutgoingAttachment) {
   const { fileName: name, mimeType: type, content } = file;
+  const engineId = client.state.connection.gatewayId;
   try {
     const begun = await client.call("file.put.begin", {
       taskId,
@@ -59,20 +108,15 @@ async function put(client: EngineClient, taskId: string, file: OutgoingAttachmen
       const bytes = content.slice(at, at + PIECE_CHARS);
       await client.call("file.put.piece", { uploadId, offset: (at / 4) * 3, bytes });
     }
-    const { fileId } = (await client.call("file.put.end", { uploadId })) as { fileId: string };
-    return fileId;
+    const ended = client.call("file.put.end", { uploadId }) as Promise<{ fileId: string }>;
+    ended.catch((error: unknown) => {
+      if (error instanceof OutcomeUnknownError) dropLost(client, uploadId, engineId);
+    });
+    return (await ended).fileId;
   } catch (error) {
     throw refusalOf(error, name);
   }
 }
-
-/**
- * Files put and not sent, removed; one already gone or sent stays as it is. Never waited on: after
- * a drop they go once the connection is back, and the engine removes any left after an hour.
- */
-const drop = (client: EngineClient, fileIds: readonly string[]) => {
-  for (const fileId of fileIds) client.call("file.drop", { fileId }).catch(() => {});
-};
 
 /**
  * A message with the files the host holds for it, in one write: every file is put first, and if

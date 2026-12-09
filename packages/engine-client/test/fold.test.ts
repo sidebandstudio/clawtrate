@@ -371,6 +371,7 @@ describe("the shell and the connection", () => {
         nameBy: null,
         previousName: null,
         renameId: null,
+        commandsRev: 0,
       },
     ],
     subscriptions: [],

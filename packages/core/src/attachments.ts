@@ -30,9 +30,10 @@ export type AttachmentInfo = { id: string; fileName: string; mimeType: string; s
 
 export class AttachmentTooLargeError extends Error {
   readonly limit: number;
-  constructor(fileName: string, size: number, limit: number) {
+  constructor(fileName: string, size: number, limit: number, message?: string) {
     super(
-      `${fileName} is ${size} bytes; the gateway accepts at most ${limit} bytes for this kind of file.`,
+      message ??
+        `${fileName} is ${size} bytes; the gateway accepts at most ${limit} bytes for this kind of file.`,
     );
     this.name = "AttachmentTooLargeError";
     this.limit = limit;
@@ -71,6 +72,12 @@ export function validateAttachmentMeta(
 
 type Entry = { info: AttachmentInfo; attachment: OutgoingAttachment; expiresAt: number };
 
+/** Why a file is refused when there is no room left for it, unless the store is given its own. */
+const NO_ROOM = "Too many files are waiting to be sent.";
+
+/** One ceiling for every file, whatever its type, and the words a file over it is refused with. */
+export type AttachmentCeiling = { bytes: number; refusal(fileName: string): string };
+
 /**
  * Pending files, held in the host's memory until a message uses them or they
  * expire. Bounded in count and total bytes.
@@ -84,6 +91,8 @@ export class AttachmentStore {
     now: () => number;
     ttlMs: number;
     maxTotalBytes: number;
+    ceiling: AttachmentCeiling | null;
+    noRoom: string;
   };
 
   constructor(options: {
@@ -91,13 +100,24 @@ export class AttachmentStore {
     now?: () => number;
     ttlMs?: number;
     maxTotalBytes?: number;
+    /** Every file's ceiling, whatever its type; without it, the gateway's for each type. */
+    ceiling?: AttachmentCeiling;
+    /** Why a file is refused when there is no room left; without it, the gateway's words. */
+    noRoom?: string;
   }) {
     this.options = {
       newId: options.newId,
       now: options.now ?? (() => Date.now()),
       ttlMs: options.ttlMs ?? ATTACHMENT_TTL_MS,
       maxTotalBytes: options.maxTotalBytes ?? MAX_PENDING_ATTACHMENT_BYTES,
+      ceiling: options.ceiling ?? null,
+      noRoom: options.noRoom ?? NO_ROOM,
     };
+  }
+
+  /** The most a file of this type may be. */
+  private limitOf(mimeType: string): number {
+    return this.options.ceiling?.bytes ?? attachmentLimit(mimeType);
   }
 
   /** Room left for new files, after dropping expired ones and counting files still arriving. */
@@ -118,14 +138,17 @@ export class AttachmentStore {
     sizeBytes: number,
   ): { fileName: string; mimeType: string } {
     const valid = validateAttachmentMeta(meta.fileName, meta.mimeType);
-    const limit = attachmentLimit(valid.mimeType);
+    const limit = this.limitOf(valid.mimeType);
     if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0) throw new Error("invalid file size");
-    if (sizeBytes > limit) throw new AttachmentTooLargeError(valid.fileName, sizeBytes, limit);
+    if (sizeBytes > limit) {
+      const words = this.options.ceiling?.refusal(valid.fileName);
+      throw new AttachmentTooLargeError(valid.fileName, sizeBytes, limit, words);
+    }
     if (
       sizeBytes > this.available() ||
       this.entries.size + this.reserved.size >= MAX_PENDING_ATTACHMENTS
     ) {
-      throw new Error("Too many files are waiting to be sent.");
+      throw new Error(this.options.noRoom);
     }
     return valid;
   }
@@ -228,7 +251,7 @@ export class AttachmentStore {
       } catch {
         return false;
       }
-      if (size > attachmentLimit(each.mimeType)) return false;
+      if (size > this.limitOf(each.mimeType)) return false;
       bytes += size;
     }
     return bytes <= this.available();
@@ -240,7 +263,7 @@ export class AttachmentStore {
    * whole, bytes and count (`fits`); if it does not fit, none is kept.
    */
   restore(attachments: readonly OutgoingAttachment[]): AttachmentInfo[] {
-    if (!this.fits(attachments)) throw new Error("Too many files are waiting to be sent.");
+    if (!this.fits(attachments)) throw new Error(this.options.noRoom);
     return attachments.map((each) =>
       this.keep(each.fileName, each.mimeType, decodedSize(each.content), each.content),
     );

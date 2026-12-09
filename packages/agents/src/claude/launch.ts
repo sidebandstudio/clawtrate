@@ -46,6 +46,7 @@ import type {
   Options,
   PermissionMode as ClaudeMode,
   Query,
+  SDKControlInitializeResponse,
   SDKControlInterruptResponse,
   SDKMessage,
   SDKUserMessage,
@@ -70,6 +71,11 @@ export interface QueryLike extends AsyncIterable<SDKMessage> {
   /** Merges into the flag-tier settings of the live session: the effort and the fast mode here. */
   applyFlagSettings(settings: Parameters<Query["applyFlagSettings"]>[0]): Promise<void>;
   supportedModels(): Promise<ModelInfo[]>;
+  /**
+   * The answer to the start request the SDK sent when the query opened, kept by the SDK: asking
+   * for it sends nothing more. Its `commands` are what Claude Code offers by name.
+   */
+  initializationResult?(): Promise<SDKControlInitializeResponse>;
   close(): void;
 }
 

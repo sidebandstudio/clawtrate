@@ -11,8 +11,10 @@ import type {
   SDKRateLimitInfo,
   SDKResultMessage,
   SDKUserMessage,
+  SlashCommand,
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
+  AgentCommand,
   AgentEvent,
   AgentSession,
   LimitWindow,
@@ -26,6 +28,7 @@ import type {
   TurnInput,
 } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
+import { agentCommands } from "../commands.ts";
 import { withContext } from "../context.ts";
 import { isPicture, withFiles } from "../files.ts";
 import { OpenWork } from "../settle.ts";
@@ -127,6 +130,10 @@ export class ClaudeSession implements AgentSession {
   #missing = false;
   /** The model, effort and speed Claude Code was last told; a new start is given them. */
   #inForce: TurnChoice;
+  /** What Claude Code said it offers, as it said it; see `#offered`. */
+  #offers: Offers = { rows: null, changed: false, names: null, skills: [], terminal: [] };
+  /** The list last reported, as JSON. */
+  #reported: string | null = null;
 
   constructor(input: OpenSessionInput, deps: SessionDeps) {
     this.#input = input;
@@ -294,7 +301,18 @@ export class ClaudeSession implements AgentSession {
     this.#stderr = "";
     const query = this.#deps.run({ prompt: this.#prompts, options });
     this.#query = query;
+    this.#offers = { rows: null, changed: false, names: null, skills: [], terminal: [] };
     this.#queryEnded = this.#read(query);
+    // The SDK keeps the answer to the start request it already sent: nothing more is asked.
+    query.initializationResult?.().then(
+      (result) => {
+        if (this.#query !== query || this.#offers.changed) return;
+        if (!Array.isArray(result?.commands)) return;
+        this.#offers.rows = result.commands;
+        this.#offered();
+      },
+      () => {},
+    );
   }
 
   async #read(query: QueryLike) {
@@ -326,6 +344,17 @@ export class ClaudeSession implements AgentSession {
       if (message.session_id !== this.#state.agentSessionId) {
         this.#emit({ type: "session", status: "ready", agentSessionId: message.session_id });
       }
+      const listed = (value: unknown) => (Array.isArray(value) ? (value as string[]) : null);
+      this.#offers.names = listed(message.slash_commands);
+      this.#offers.skills = listed(message.skills) ?? [];
+      this.#offers.terminal = listed(message.terminal_slash_commands) ?? [];
+      this.#offered();
+      return;
+    }
+    if (message.type === "system" && message.subtype === "commands_changed") {
+      this.#offers.rows = Array.isArray(message.commands) ? message.commands : [];
+      this.#offers.changed = true;
+      this.#offered();
       return;
     }
     if (message.type === "rate_limit_event") {
@@ -337,6 +366,38 @@ export class ClaudeSession implements AgentSession {
     if (turn && this.#answering !== "ended") {
       for (const event of this.#translator.events(message, turn.id)) this.#emit(event);
     }
+  }
+
+  /**
+   * Reports what Claude Code offers, from its first frame on, when it differs from the last
+   * report: its full rows (from the start request's answer, then from each change) or, until it
+   * has given them, the names that frame lists. A name the frame lists among its skills is a
+   * skill; one it says only works in its own terminal is left out.
+   */
+  #offered() {
+    const { rows, names } = this.#offers;
+    if (names === null) return;
+    const skills = new Set(this.#offers.skills);
+    const terminal = new Set(this.#offers.terminal);
+    const given: readonly Pick<SlashCommand, "name" | "description" | "argumentHint">[] =
+      rows ?? names.map((name) => ({ name, description: "", argumentHint: "" }));
+    const entries: AgentCommand[] = given.flatMap((row) =>
+      typeof row !== "object" || row === null || terminal.has(row.name)
+        ? []
+        : [
+            {
+              name: row.name,
+              kind: skills.has(row.name) ? "skill" : "command",
+              description: row.description,
+              hint: row.argumentHint,
+            },
+          ],
+    );
+    const commands = agentCommands(entries);
+    const shown = JSON.stringify(commands);
+    if (shown === this.#reported) return;
+    this.#reported = shown;
+    this.#emit({ type: "commands", commands });
   }
 
   /** Reports the one window the event tells of, when it is new or a value in it changed. */
@@ -516,6 +577,19 @@ export class ClaudeSession implements AgentSession {
     if (event.type === "session") this.#state = event;
     for (const listener of [...this.#listeners]) listener(event);
   }
+}
+
+/**
+ * What Claude Code said it offers: `rows` from the start request's answer or its last change
+ * (`changed` once a change came, which the start's answer never overrides), and from its first
+ * frame the names it lists, those that are skills, and those that only work in its own terminal.
+ */
+interface Offers {
+  rows: readonly SlashCommand[] | null;
+  changed: boolean;
+  names: readonly string[] | null;
+  skills: readonly string[];
+  terminal: readonly string[];
 }
 
 function isNotFound(result: SDKResultMessage): boolean {

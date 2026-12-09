@@ -142,6 +142,8 @@ describe("the Claude Code adapter, against recordings", () => {
       { type: "session", status: "ready" },
       { type: "turn_started", turnId: "t1" },
       { type: "session", status: "ready", agentSessionId: id },
+      // Its first frame lists no commands and no skills.
+      { type: "commands", commands: [] },
       {
         type: "message",
         turnId: "t1",
