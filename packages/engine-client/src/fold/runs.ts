@@ -126,7 +126,10 @@ export function runOf(
       .filter((request) => request.status !== "open")
       .map((r) => closedCard(r, turn)),
     startedAt: turn.startedAt,
-    reportedStartAt: turn.startedAt,
+    // Whether the turn's message reached the agent's program is the engine's to say (`handed`),
+    // never its start time: a failed turn whose message never did is drawn as one that never ran.
+    reportedStartAt: turn.status === "failed" && !turn.handed ? null : turn.startedAt,
+    ...(turn.handed ? { startSaid: true as const } : {}),
     endedAt: turn.endedAt,
     error:
       turn.status === "failed"

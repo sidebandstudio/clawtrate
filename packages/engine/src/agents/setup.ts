@@ -413,6 +413,8 @@ interface Target {
 interface Looked {
   state: Exclude<AgentState, "looking">;
   plan?: string;
+  /** The program's version, cleaned, when the look learned it. */
+  version?: string;
 }
 
 /**
@@ -568,13 +570,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return found.at <= now && now - found.at < INSTALL_HOLD_MS ? "busy" : "unfinished";
   };
 
-  /**
-   * The models a look last kept for a subscription, and when it first saw them; with `own`, as a
-   * subscription's row has them, with no time while it has none.
-   */
-  const storedModels = (subscription: string, own = false) => {
+  /** The models a look last kept for a subscription, and when it read them. */
+  const storedModels = (subscription: string) => {
     const state = record.view((view) => view.subscriptionState(subscription));
-    return shownList(state?.models, state?.modelsAt, own);
+    return shownList(state?.models, state?.modelsAt);
   };
 
   const list = (): ShellAgent[] =>
@@ -589,6 +588,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         agent,
         state: looking ? "looking" : seen.state,
         ...(looking || seen.plan === undefined ? {} : { plan: seen.plan }),
+        ...(looking || seen.version === undefined ? {} : { version: seen.version }),
         ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
         canInstall: canInstallHere && known,
@@ -646,6 +646,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return {
         state: kept.state,
         ...(kept.plan === undefined ? {} : { plan: kept.plan }),
+        ...(kept.version === undefined ? {} : { version: kept.version }),
         finished: false,
       };
     };
@@ -693,7 +694,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const models = answer.found && answer.signedIn ? shellModels(answer.models) : null;
         const facts = seenThen ?? seenOf(answer.found ? answer : { signedIn: false });
         const chosen = seenThen !== undefined;
-        return { ...looked, finished: true, models, read, facts, chosen };
+        // The version is what the program told the look before its models were read, if it did.
+        const version = facts.version === null ? {} : { version: facts.version };
+        return { ...looked, ...version, finished: true, models, read, facts, chosen };
       } finally {
         cancel();
         cut.abort();
@@ -1122,11 +1125,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return { result: "started", way: "device", url, code, expiresAt };
   };
 
-  const subscriptionLook = (target: Target, looked: Looked): SubscriptionLook => ({
+  const subscriptionLook = (
+    target: Target,
+    { version: _version, ...looked }: Looked,
+  ): SubscriptionLook => ({
     subscription: target.id,
     agent: target.agent,
     ...looked,
-    ...storedModels(target.id, true),
+    ...storedModels(target.id),
     signingIn: signIns.get(target.id)?.child !== undefined,
     lastSignIn: lastSignIns.get(target.id) ?? null,
   });

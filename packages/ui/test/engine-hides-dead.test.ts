@@ -232,8 +232,8 @@ describe("the main window and a task on the engine", () => {
     expect(text(draw(false, undefined, listed))).toContain('aria-label="Model: default"');
   });
 
-  it("offers no Change picture on the engine, where a saved picture isn't shown yet", () => {
-    expect(text(draw(true))).not.toContain("Change Ada's picture");
+  it("offers Change picture on the engine, as on a gateway", () => {
+    expect(text(draw(true))).toContain('aria-label="Change Ada\'s picture"');
     expect(text(draw(false))).toContain('aria-label="Change Ada\'s picture"');
   });
 

@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import type { AgentEvent, Recording } from "../../src/index.ts";
 import { limitWindow } from "../../src/claude/events.ts";
 import { MAX_PICTURE_BYTES } from "../../src/claude/session.ts";
+import { FILES_ARE_YOURS } from "../../src/files.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { loadRecording } from "../recordings.ts";
 import { claude, open, play, prompts } from "./harness.ts";
@@ -141,7 +142,14 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(watched.events).toEqual([
       { type: "session", status: "ready" },
       { type: "turn_started", turnId: "t1" },
-      { type: "session", status: "ready", agentSessionId: id },
+      // With what Claude Code said it runs on: its model, and its fast mode's state as the tier.
+      {
+        type: "session",
+        status: "ready",
+        agentSessionId: id,
+        model: "claude-sonnet-4-6",
+        tier: "off",
+      },
       // Its first frame lists no commands and no skills.
       { type: "commands", commands: [] },
       {
@@ -346,7 +354,7 @@ describe("the Claude Code adapter, against recordings", () => {
       expect(of(watched.events, "session")).toEqual([
         { type: "session", status: "ready", agentSessionId: gone },
         { type: "session", status: "ready", conversationGone: true },
-        { type: "session", status: "ready", agentSessionId: fresh },
+        { type: "session", status: "ready", agentSessionId: fresh, model: "claude-sonnet-4-6" },
         { type: "session", status: "closed" },
       ]);
       expect(played.replay.opened.map((options) => options.resume)).toEqual([gone, undefined]);
@@ -643,7 +651,7 @@ describe("a person's files, sent to Claude Code", () => {
     mimeType: "image/png",
   };
   const line = (...files: { path: string }[]) =>
-    "<attached-files>The person attached: " +
+    `<attached-files>${FILES_ARE_YOURS} The person attached: ` +
     files
       .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
       .join("; ") +

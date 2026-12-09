@@ -10,6 +10,7 @@ import type {
   AgentSession,
   ChangedFile,
   NameTaskInput,
+  NoticeEvent,
   OpenSessionInput,
   RequestEvent,
   RequestOption,
@@ -49,6 +50,8 @@ export type ScriptStep =
   | { readonly type: "limits"; readonly limits: AgentLimits }
   /** Reports what it offers by name, as a program does when it learns it or it changes. */
   | { readonly type: "commands"; readonly commands: readonly AgentCommand[] }
+  /** Says something of itself: a warning, or a tool server that did not start. */
+  | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
   | { readonly type: "end"; readonly outcome: "finished" | "stopped" }
   | { readonly type: "end"; readonly outcome: "failed"; readonly failure: TurnFailure };
 
@@ -61,6 +64,8 @@ export interface ScriptedAgentOptions {
   readonly capabilities?: Partial<AgentCapabilities>;
   /** The agent's session id it reports, unless it is asked to resume another. */
   readonly sessionId?: string;
+  /** What it says, with that id, it started the session on. */
+  readonly ran?: Pick<SessionEvent, "model" | "effort" | "tier">;
   /** How it names a task; without one it has no `nameTask`. */
   readonly nameTask?: (input: NameTaskInput) => Promise<string>;
 }
@@ -131,7 +136,7 @@ class ScriptedSession implements AgentSession {
     this.#options = options;
     this.#steered = steered;
     this.#started = started;
-    const id = sessionId ? { agentSessionId: sessionId } : {};
+    const id = sessionId ? { agentSessionId: sessionId, ...options.ran } : {};
     this.#state = { type: "session", status: "ready", ...id };
   }
 
@@ -240,6 +245,8 @@ class ScriptedSession implements AgentSession {
         this.#emit({ type: "limits", limits: step.limits });
       } else if (step.type === "commands") {
         this.#emit({ type: "commands", commands: step.commands });
+      } else if (step.type === "notice") {
+        this.#emit({ type: "notice", notice: step.notice });
       } else {
         await this.#options.clock!.sleep(step.ms);
       }

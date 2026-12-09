@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { CLAUDE_NAME_MODEL } from "../src/claude/launch.ts";
+import { CODEX_LIGHT_FAMILIES } from "../src/codex/launch.ts";
 import {
   ClaudeAdapter,
   CodexAdapter,
@@ -122,6 +123,14 @@ describe("a task's name from the Claude Code program", () => {
     expect(stops).toEqual([0]);
   });
 
+  it("stays on its fixed small model whatever the bot runs", async () => {
+    const { start, calls } = standIn({ code: 0, stdout: claudeJson("Login failure") });
+    const models = [{ id: "claude-opus-5-5", isDefault: true, efforts: ["low"] }];
+    const bot = { ...input, model: "claude-opus-5-5", models };
+    await expect(ADAPTERS.claude.adapter(start).nameTask(bot)).resolves.toBe("Login failure");
+    expect(calls[0]?.args).toEqual(CLAUDE_ARGS);
+  });
+
   it("fails when the call reports an error instead of a result", async () => {
     const stdout = JSON.stringify({ type: "result", is_error: true, result: "Not logged in" });
     const { start } = standIn({ code: 0, stdout });
@@ -236,6 +245,67 @@ describe("a task's name from the Codex program", () => {
       "mcp_servers.github.enabled=false",
       ...codexArgs().slice(1),
     ]);
+  });
+
+  // Codex's list as it gives it: no size or price, the largest model its default.
+  const LISTED = [
+    { id: "gpt-6.2-sol", isDefault: true, efforts: ["low", "medium", "max", "ultra"] },
+    { id: "gpt-6.1-terra", isDefault: false, efforts: ["medium", "high"] },
+    { id: "gpt-6-luna", isDefault: false, efforts: ["minimal", "low", "max"] },
+    { id: "gpt-5.6-luna", isDefault: false, efforts: ["low"] },
+  ];
+  /** The model and effort the name call was started with. */
+  const asked = async (more: Partial<typeof input & { model: string; models: typeof LISTED }>) => {
+    const { start, named } = standIn({ code: 0, stdout: "Login failure\n" });
+    await expect(ADAPTERS.codex.adapter(start).nameTask({ ...input, ...more })).resolves.toBe(
+      "Login failure",
+    );
+    const args = named()[0]?.args ?? [];
+    const value = (key: string) =>
+      args.filter((arg) => arg.startsWith(`${key}=`)).map((arg) => arg.slice(key.length + 1));
+    return { model: value("model"), effort: value("model_reasoning_effort") };
+  };
+
+  it("is asked of the list's first light model at its lowest effort, whatever the bot runs", async () => {
+    expect(CODEX_LIGHT_FAMILIES).toEqual(["luna", "mini", "nano"]);
+    // A bot on the largest model never names a task on it while a lighter one is listed.
+    await expect(asked({ model: "gpt-6.2-sol", models: LISTED })).resolves.toEqual({
+      model: ['"gpt-6-luna"'],
+      effort: ['"minimal"'],
+    });
+    await expect(asked({ models: LISTED })).resolves.toEqual({
+      model: ['"gpt-6-luna"'],
+      effort: ['"minimal"'],
+    });
+    const mini = { id: "gpt-6-MINI", isDefault: false, efforts: ["low"] };
+    await expect(asked({ model: "gpt-6.2-sol", models: [LISTED[0]!, mini] })).resolves.toEqual({
+      model: ['"gpt-6-MINI"'],
+      effort: ['"low"'],
+    });
+  });
+
+  it("is asked of the bot's own model at its lowest effort when the list has no light one", async () => {
+    const heavy = LISTED.slice(0, 2);
+    await expect(asked({ model: "gpt-6.1-terra", models: heavy })).resolves.toEqual({
+      model: ['"gpt-6.1-terra"'],
+      effort: ['"medium"'],
+    });
+    // A bot on the program's default: no model named, the default's lowest effort.
+    await expect(asked({ models: heavy })).resolves.toEqual({ model: [], effort: ['"low"'] });
+    // A model that lists no effort is given none.
+    const plain = [{ id: "gpt-6.2-sol", isDefault: true, efforts: [] }];
+    await expect(asked({ model: "gpt-6.2-sol", models: plain })).resolves.toEqual({
+      model: ['"gpt-6.2-sol"'],
+      effort: [],
+    });
+  });
+
+  it("is asked of the bot's own model, at low, when no list was read", async () => {
+    await expect(asked({ model: "gpt-6.2-sol" })).resolves.toEqual({
+      model: ['"gpt-6.2-sol"'],
+      effort: ['"low"'],
+    });
+    await expect(asked({})).resolves.toEqual({ model: [], effort: ['"low"'] });
   });
 
   it.each<[string, Outcome]>([

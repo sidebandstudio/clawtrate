@@ -4,8 +4,12 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Takes the failure detail's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_FAILURE_DETAIL = "ALTER TABLE turns DROP COLUMN failure_detail;";
+
 /** Takes the picture count's migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_PICTURE_REV = `
+  ${BEFORE_FAILURE_DETAIL}
   ALTER TABLE bots DROP COLUMN picture_rev;
   DROP TABLE purged_picture_revs;
 `;

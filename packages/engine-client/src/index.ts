@@ -19,4 +19,13 @@ export { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "./fol
 export { ENGINE_ATTACHMENTS, fileTooLarge, NO_FILES } from "./commands/files.ts";
 export { handedForSave } from "./commands/handed.ts";
 export type { HostClient } from "./host.ts";
+export {
+  computerOf,
+  engineLink,
+  engineUrl,
+  isEngineLink,
+  isLoopback,
+  parseEngineLink,
+  type EngineLink,
+} from "./link.ts";
 export type { EngineSocket } from "./socket.ts";

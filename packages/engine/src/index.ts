@@ -195,6 +195,7 @@ export type { ShellTunnel, TunnelReason } from "./wire/frames.ts";
 export { HomeInUseError } from "./home.ts";
 export { ENGINE_RULES } from "./rules.ts";
 export {
+  ASKS_FIRST_TEXT,
   buildSituation,
   buildTurnNote,
   guardMark,

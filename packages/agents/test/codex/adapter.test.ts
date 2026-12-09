@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { CodexAdapter, type AgentEvent, type RequestEvent } from "../../src/index.ts";
 import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
+import { OWN_SETTING_WARNING } from "../../src/codex/notifications.ts";
+import { FILES_ARE_YOURS } from "../../src/files.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
 
@@ -17,10 +19,12 @@ describe("the Codex adapter", () => {
     const play = playCodex("simple");
     const session = await play.open({ instructions: "Answer briefly." });
     const threadId = "01a0d5eb-f0c0-7481-a417-5e8871805cbc";
+    // With the model Codex said it started the conversation on; it said no effort or tier.
     expect(play.events.list[0]).toEqual({
       type: "session",
       status: "ready",
       agentSessionId: threadId,
+      model: "gpt-6-luna",
     });
     expect(play.sent.find((frame) => frame.method === "thread/start")?.params).toMatchObject({
       developerInstructions: "Answer briefly.",
@@ -318,6 +322,36 @@ describe("the Codex adapter", () => {
     ]);
   });
 
+  it("passes on Codex's warnings and a tool server that failed to start, nothing for one that started", async () => {
+    // Hand-made from what Codex sends: the vendored protocol has no type for either notification.
+    const play = playCodex("program_notices");
+    const session = await play.open();
+    await session.startTurn(turn("Say hi."));
+    await play.events.until(ended);
+    await play.events.until(closed);
+    play.player.finish();
+    // Said while the conversation started, before anyone listened. The warning about the
+    // feature the adapter's own setting turns on is not passed on; the other is.
+    expect(play.events.of("notice")).toEqual([
+      {
+        type: "notice",
+        notice: {
+          kind: "warning",
+          text: "The model in /srv/person/settings/config.toml is not offered; using the default.",
+        },
+      },
+      { type: "notice", notice: { kind: "tool_server_failed", name: "docs" } },
+    ]);
+    // The recording holds both.
+    const warnings = play.recording.entries.flatMap((entry) => {
+      const frame = "frame" in entry ? (entry.frame as { method?: string; params?: unknown }) : {};
+      const said = frame.params as { message?: string } | undefined;
+      return frame.method === "warning" ? [said?.message ?? ""] : [];
+    });
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]?.startsWith(OWN_SETTING_WARNING)).toBe(true);
+  });
+
   it("starts Codex with its home set to the session's, on top of the environment as given", async () => {
     const play = playCodex("simple");
     const home = "/tmp/codex-adapter-test-home";
@@ -377,7 +411,12 @@ describe("the Codex adapter", () => {
     await session.close();
     expect(play.events.list.slice(-2)).toEqual([
       { type: "turn_ended", turnId: "turn-1", outcome: "stopped" },
-      { type: "session", status: "closed", agentSessionId: "019a0000-0000-7000-8000-000000000003" },
+      {
+        type: "session",
+        status: "closed",
+        agentSessionId: "019a0000-0000-7000-8000-000000000003",
+        model: "gpt-6-luna",
+      },
     ]);
     expect(openAtTurnEnd(play.events.list)).toEqual([]);
     expect(play.stops()).toBe(1);
@@ -411,7 +450,7 @@ describe("the Codex adapter", () => {
       mimeType: "image/svg+xml",
     };
     const named = (...files: { path: string }[]) =>
-      "<attached-files>The person attached: " +
+      `<attached-files>${FILES_ARE_YOURS} The person attached: ` +
       files
         .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
         .join("; ") +
