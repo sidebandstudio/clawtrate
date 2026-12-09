@@ -11637,6 +11637,16 @@ describe("the iOS app", () => {
             ]),
           );
           await shoot(`engine-join-review-${tag}`, "dark");
+          // The picture can take minutes on a hosted runner and a code lasts five from when it is
+          // made: back to the paste page, and join with a code made just now.
+          const joined = await engineLink(engine.url, engine.credential);
+          await withSetupCode(`engine-join-fresh-${tag}`, joined, () =>
+            steps(`engine-join-fresh-${tag}`, [
+              tap({ id: "setup-code-back" }),
+              waitFor({ id: "setup-code-field" }),
+              ...enter(tag, joined),
+            ]),
+          );
           await steps(`engine-join-home-${tag}`, [
             scrollTo({ id: "connect-setup-code" }, "DOWN"),
             tap({ id: "connect-setup-code" }),
@@ -11685,7 +11695,7 @@ describe("the iOS app", () => {
           ]);
           await shoot(`engine-join-ended-${tag}`, "dark");
           // The code it joined with works only once.
-          await withSetupCode(`engine-join-used-${tag}`, link, () =>
+          await withSetupCode(`engine-join-used-${tag}`, joined, () =>
             steps(`engine-join-used-${tag}`, [
               scrollTo({ id: "engine-ended-scan" }, "UP"),
               tap({ id: "engine-ended-scan" }),
@@ -11704,7 +11714,7 @@ describe("the iOS app", () => {
               },
               waitFor({ id: "setup-code-paste" }, 20_000),
               scrollTo({ id: "setup-code-field" }, "DOWN"),
-              ...enter(tag, link),
+              ...enter(tag, joined),
               scrollTo({ id: "connect-setup-code" }, "DOWN"),
               tap({ id: "connect-setup-code" }),
               // At the largest size the line is taller than the screen: seen in part, not whole.
