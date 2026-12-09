@@ -426,6 +426,22 @@ A bot's skills are the folders that hold a `SKILL.md` in its own `skills/` folde
 
 That each program loads a skill from its working folder's place, follows a link to its folder and sees a change while it runs is its maker's documented behaviour. No test here runs a real program to show it.
 
+### A new bot's files
+
+`bot.create` starts the bot's `SOUL.md` with `soul`, exactly as given, or else with its `job`. A bot's job is its `SOUL.md`, one text: with a `soul` no job is needed, and a job that is not empty beside it is refused. `soul` is checked as `instructions` is, at most `SOUL_MAX_BYTES` (1 MiB), counts in `BOT_CREATE_CONTENT_MAX_BYTES` with the picture, the job and the instructions, and like them is in no event, receipt or log line.
+
+`bot.duplicate` `{ botId, name }` (scope `manage`) makes a new bot from a ready one, in one write, through the same events as a created bot; a `soul`, `instructions` or `instructionsFrom` in its payload is refused, as the copy takes those from the source. It takes the name given (checked as `bot.create` checks one; the id comes from it), gets its own main task, and keeps the source's label, model, effort, fast mode, permissions and subscription as the command finds them. When its folder is made it gets a byte-for-byte copy of the source's `AGENTS.md`, `SOUL.md`, picture and each skill of `skills/` that `listBotFiles` lists, with the plain files and folders of plain names inside it (a name such as `__init__.py`, `.gitignore` or one with a space is left out); its `MEMORY.md` starts empty. Nothing else of the source's folder is copied: not `memory/`, `USER.md`, `IDENTITY.md`, `.claude/` or `.agents/` (the new bot's skills are linked again at its first session; a skill the source's agent wrote in a program's place is not copied), and none of its tasks, messages or check-ins. The source is only read, never through a link: a link, a hard link or anything else that is not a plain file or folder is skipped. The folder is made under a temporary name and renamed into place once everything is copied, so a failure leaves no folder and the new bot `failed` with its code: `too-large` past `SKILL_MAX_BYTES` (8 MiB) for a skill's files together, `BOT_COPY_FILES_MAX` (500) files and folders of skills, `BOT_COPY_MAX_BYTES` (40 MiB) copied in all, or a source file past its own limit. A source that does not exist, is still being made, is removed or failed is refused when the command arrives. The queued work keeps only the source's id.
+
+A message a bot's own act leaves in its task carries a `line` an app ties its Undo to, never its words: `bot-made` when it made a bot (`undone` once `bot.make.undo` removed it, with `bot.make.undone`), and `bot-renamed` `{ botId, renameId, from, to, undone }` when it renamed itself with `rename_bot`, marked `undone` in the write that puts the name back when `bot.rename.undo` names that `renameId`, with the event `bot.rename.undone` `{ renameId, messageId }` on the line's task. A person's `bot.rename` leaves no line, and a rename's message from before the line has none.
+
+### Check-ins
+
+A person sees check-ins as routines: every line and refusal of the engine's about one that a person can read says routine (such as `The routine "<name>" was missed at <when>.`), while the code's names, commands, events and the bot's `schedule_check_in` tool keep check-in.
+
+A check-in's `madeBy` and `source` are the engine's to say, from how its command came in: a client's `checkin.create` is the person's, one the import commits under the engine's own ids is the import's and keeps its `source`, and one a bot schedules with its `schedule_check_in` tool is that bot's. A client's `checkin.create` that names `source`, and a `checkin.create` or `checkin.update` that names `madeBy`, is refused.
+
+Each run that `checkin.runs` gives has `turn`: `{ state, failureKind?, failureMessage?, startedAt, endedAt }` for the turn it started, read from that turn's row when the page is served (one statement for the page), with `state` `running` (queued or running), `done`, `failed` or `stopped` and the failure as the turn keeps it; null when the run started no turn or the turn went with its task.
+
 ## How an adapter starts an agent
 
 `packages/agents/src/adapter.ts` is the interface. Code above an adapter reads its capabilities and its events, and never asks which agent it is.
