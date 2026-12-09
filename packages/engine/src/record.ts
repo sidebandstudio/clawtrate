@@ -93,6 +93,21 @@ export class EngineRecord {
     return this.#commit(command, () => {});
   }
 
+  /** Which of `commandIds` were decided already, read in one query a few hundred at a time. */
+  decided(commandIds: readonly string[]): Set<string> {
+    const found = new Set<string>();
+    for (let from = 0; from < commandIds.length; from += 500) {
+      const ids = commandIds.slice(from, from + 500);
+      const rows = this.#db
+        .prepare(
+          `SELECT command_id FROM receipts WHERE command_id IN (${ids.map(() => "?").join(",")})`,
+        )
+        .all(...ids);
+      for (const row of rows) found.add(String(row.command_id));
+    }
+    return found;
+  }
+
   eventsAfter(sequence: number, options: { taskId?: string } = {}): StoredEvent[] {
     return log.eventsAfter(this.#db, sequence, options);
   }
