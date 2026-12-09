@@ -12,7 +12,6 @@ import {
   type FileFacts,
   type FileKind,
   type FileRead,
-  type GatewayStamp,
   type TaskFile,
   type WorkspaceEntry,
 } from "@clawtrate/core";
@@ -36,7 +35,8 @@ const taskFileOf = (file: TaskChangedFile): TaskFile => ({
   workspacePath: file.outside ? null : file.name,
   name: file.name.split("/").at(-1)!,
   kind: "modified",
-  missing: !file.present,
+  // One outside the bot's folder is never read, so it is never missing either.
+  missing: !file.outside && !file.present,
   size: file.size,
   updatedAt: file.at,
 });
@@ -66,21 +66,16 @@ const entryOf = (entry: FolderEntry): WorkspaceEntry => ({
 });
 
 /**
- * Of each connection: the engine's mark for each page of a folder the screen may ask for by its
- * number, and the folder read under way. The engine reads one folder at a time a connection, so
- * each read waits for the one before it.
+ * The folder read under way on each client: the engine reads one folder at a time a connection,
+ * so each read waits for the one before it.
  */
-type Folders = { stamp: GatewayStamp; marks: Map<string, string>; reading: Promise<unknown> };
-const folders = new WeakMap<EngineClient, Folders>();
+const reading = new WeakMap<EngineClient, Promise<unknown>>();
 
-/** The client's folders; its marks are forgotten when its connection is another. */
-function foldersOf(client: EngineClient): Folders {
-  const stamp = gatewayStamp(client.state.connection);
-  const held = folders.get(client);
-  if (held !== undefined && sameStamp(held.stamp, stamp)) return held;
-  const fresh = { stamp, marks: new Map(), reading: held?.reading ?? Promise.resolve() };
-  folders.set(client, fresh);
-  return fresh;
+/** The viewer's marks, on its connection now: another connection's are forgotten. */
+function marksOf(viewer: Viewer): Map<string, string> {
+  const stamp = gatewayStamp(viewer.client.state.connection);
+  if (!sameStamp(viewer.pages.stamp, stamp)) viewer.pages = { stamp, marks: new Map() };
+  return viewer.pages.marks;
 }
 
 const pageKey = (botId: string, path: string, offset: number) =>
@@ -160,13 +155,16 @@ export const WORK_FILE_COMMANDS = {
     const key = mine(command.key);
     const hold = holdHere(client);
     const files: TaskFile[] = [];
+    let complete = true;
     for (let after: number | null = null; ;) {
       const page = (await client.read("task.files", { taskId: key, after })) as {
         files: TaskChangedFile[];
         next: number | null;
+        complete: boolean;
       };
       hold();
       files.push(...page.files.map(taskFileOf));
+      complete &&= page.complete;
       if (page.next === null) break;
       after = page.next;
     }
@@ -179,6 +177,7 @@ export const WORK_FILE_COMMANDS = {
       gitCheckout: null,
       files: kept,
       omitted,
+      ...(complete ? {} : { incomplete: true as const }),
       checkedAt: Date.now(),
     };
   },
@@ -188,22 +187,30 @@ export const WORK_FILE_COMMANDS = {
   },
   /**
    * A page of a folder by its number: the first from the folder's start, any other from the mark
-   * the page before it gave on this connection. One asked by a number this connection gave no mark
-   * for was drawn on an earlier one, and is never read here.
+   * the page before it gave this viewer on this connection. One asked by a number with no mark was
+   * drawn on an earlier connection, or by another viewer, and is never read here.
    */
-  async listWorkspace(command, { client }) {
+  async listWorkspace(command, viewer) {
+    const { client } = viewer;
     const { botId, path, offset } = command;
-    const held = foldersOf(client);
-    const after = offset === 0 ? null : held.marks.get(pageKey(botId, path, offset));
+    const marks = marksOf(viewer);
+    const after = offset === 0 ? null : marks.get(pageKey(botId, path, offset));
     if (after === undefined) throw new Error(GATEWAY_CHANGED_MESSAGE);
     const hold = holdHere(client);
-    const read = held.reading.then(() => client.read("bot.workspace", { botId, path, after }));
-    held.reading = read.catch(() => {});
+    // A read that waited its turn goes only to the connection it was asked on.
+    const read = (reading.get(client) ?? Promise.resolve()).then(() => {
+      hold();
+      return client.read("bot.workspace", { botId, path, after });
+    });
+    reading.set(
+      client,
+      read.catch(() => {}),
+    );
     const page = (await read) as { entries: FolderEntry[]; next: string | null };
     hold();
     const entries = page.entries.map(entryOf);
     const nextOffset = offset + entries.length;
-    if (page.next !== null) held.marks.set(pageKey(botId, path, nextOffset), page.next);
+    if (page.next !== null) marks.set(pageKey(botId, path, nextOffset), page.next);
     return {
       botId,
       path,

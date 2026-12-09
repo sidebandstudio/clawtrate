@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { ChangedFile, ScriptStep } from "@clawtrate/agents";
 import { GATEWAY_CHANGED_MESSAGE, type ClawtrateState, type FileRead } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { createEngineSession } from "../src/index.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
 const SAY: ScriptStep = { type: "say", pieces: ["Done."] };
@@ -113,6 +114,19 @@ describe("the files a bot changed in a task, on the engine", () => {
   });
 });
 
+describe("a changed file outside the bot's folder, on the engine", () => {
+  it("is listed by its name, with no folder, and not as missing", async () => {
+    const { me, botId } = await botWith([
+      [changed("w1", [{ path: "/elsewhere/notes.txt", kind: "changed" }]), SAY],
+    ]);
+    const { key } = await me.apply({ type: "createTask", botId, label: null, text: "Write." });
+    await atRev(me, botId, key, 1);
+
+    const { files } = await me.apply({ type: "listTaskFiles", key });
+    expect(files).toMatchObject([{ name: "notes.txt", workspacePath: null, missing: false }]);
+  });
+});
+
 describe("the bot's own folder, on the engine", () => {
   it("pages through a folder past one page, one read at a time, and reads a file", async () => {
     const { me, botId, write } = await botWith([]);
@@ -162,5 +176,51 @@ describe("the bot's own folder, on the engine", () => {
       me.apply({ type: "listWorkspace", botId, path: "many", offset: 200 }),
     ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
     expect(workspaceReads(me)).toHaveLength(reads);
+  });
+
+  it("sends a read that waited its turn only to the engine it was asked of", async () => {
+    const first = await engine([]);
+    const second = await engine([]);
+    let moved = false;
+    const me: Peer = await peer(first.address, {
+      rewrite(frame) {
+        if (frame.kind !== "bot.workspace" || moved) return;
+        moved = true;
+        // The first read is on its way, the second waits behind it: the client goes elsewhere.
+        queueMicrotask(() => void me.client.connect({ url: second.address }));
+      },
+    });
+    const botId = await bot(me);
+    const [slow, waited] = await Promise.allSettled([
+      me.apply({ type: "listWorkspace", botId, path: "", offset: 0 }),
+      me.apply({ type: "listWorkspace", botId, path: "", offset: 0 }),
+    ]);
+    expect(slow.status).toBe("rejected");
+    expect(waited).toMatchObject({
+      status: "rejected",
+      reason: { message: GATEWAY_CHANGED_MESSAGE },
+    });
+    await until(
+      me.client,
+      ({ connection }) =>
+        connection.status === "connected" && connection.gatewayUrl === second.address,
+    );
+    expect(me.sockets[1]!.sent.filter((frame) => frame.kind === "bot.workspace")).toEqual([]);
+  });
+
+  it("keeps each viewer's page marks its own", async () => {
+    const { me, botId, write } = await botWith([]);
+    for (let n = 0; n < 201; n += 1) write(`many/f-${String(n).padStart(3, "0")}.txt`, "");
+    const other = createEngineSession(me.client);
+    await me.apply({ type: "listWorkspace", botId, path: "many", offset: 0 });
+    const reads = workspaceReads(me).length;
+
+    await expect(
+      other.apply({ type: "listWorkspace", botId, path: "many", offset: 200 }),
+    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    expect(workspaceReads(me)).toHaveLength(reads);
+    const rest = await me.apply({ type: "listWorkspace", botId, path: "many", offset: 200 });
+    expect(rest.entries.map((entry) => entry.name)).toEqual(["f-200.txt"]);
+    other.dispose();
   });
 });

@@ -10,6 +10,7 @@ import {
   type BridgePolicy,
   type BridgeResultFor,
   type BridgeSession,
+  type GatewayStamp,
 } from "@clawtrate/core";
 import type { EngineClient } from "./client.ts";
 import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
@@ -42,6 +43,8 @@ export interface Viewer {
   put: Map<string, string>;
   /** Pictures on their way to this viewer, a chunk at a time. */
   transfers: FileTransfers;
+  /** The engine's mark for each folder page this viewer may ask for next, on one connection. */
+  pages: { stamp: GatewayStamp | null; marks: Map<string, string> };
 }
 
 export type Handlers = {
@@ -109,6 +112,7 @@ export function createEngineSession(
     },
     put: new Map(),
     transfers: new FileTransfers(() => Date.now()),
+    pages: { stamp: null, marks: new Map() },
   };
 
   return {
@@ -133,6 +137,7 @@ export function createEngineSession(
       for (const key of opened) client.unfollow(key);
       opened.clear();
       viewer.transfers.release(viewer);
+      viewer.pages.marks.clear();
     },
   };
 }
