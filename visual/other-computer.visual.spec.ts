@@ -139,9 +139,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(screen.getByText("Reconnecting…", { exact: true })).toBeVisible();
       // The bots are there, out of sight: the rail says nothing of them.
       await expect(page.getByTestId("bot-list")).not.toContainText("No bots");
-      await expect(screen.getByRole("button", { name: "Use this Mac instead" })).toBeVisible();
+      // The keyboard starts on the one thing to do.
+      await expect(screen.getByRole("button", { name: "Use this Mac instead" })).toBeFocused();
       // The app's frame stays: the rail's foot names the computer and its state; Settings stays.
-      await expect(page.getByRole("button", { name: "studio" })).toContainText("Reconnecting…");
+      const foot = page.getByRole("button", { name: "studio" });
+      await expect(foot).toContainText("Reconnecting…");
+      // Being reached again needs nothing from the person: the foot's dot is grey, as the card's.
+      await expect(foot.locator(".status-dot")).toHaveAttribute("data-status", "busy");
       await expect(page.getByRole("button", { name: /^Settings/ })).toBeVisible();
       await picture(page, `other-computer-cant-reach-dark-${size.name}.png`);
     });
@@ -153,8 +157,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
       const screen = page.getByTestId("other-screen");
       await expect(screen.getByText("This Mac is no longer connected to studio")).toBeVisible();
-      await expect(screen.getByRole("button", { name: "Paste a setup code" })).toBeVisible();
-      await expect(page.getByRole("button", { name: "studio" })).toContainText("Not connected");
+      await expect(screen.getByRole("button", { name: "Paste a setup code" })).toBeFocused();
+      const foot = page.getByRole("button", { name: "studio" });
+      await expect(foot).toContainText("Not connected");
+      await expect(foot.locator(".status-dot")).toHaveAttribute("data-status", "error");
       await expect(page.getByTestId("bot-list")).not.toContainText("No bots");
       await expect(page.getByRole("button", { name: /^Settings/ })).toBeVisible();
       await picture(page, `other-computer-ended-dark-${size.name}.png`);

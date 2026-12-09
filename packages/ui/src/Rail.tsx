@@ -148,6 +148,12 @@ function presenceDot(
   updating: UpdatingHere | null,
 ): string {
   if (updating && ordinaryUpdate(updating)) return "busy";
+  // Another computer's engine being reached again needs nothing from the person: grey, as its card.
+  if (
+    connection.otherComputer?.current &&
+    (connection.status === "reconnecting" || connection.status === "connecting")
+  )
+    return "busy";
   return connection.status === "connected" && catchingUp ? "connecting" : connection.status;
 }
 

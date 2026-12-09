@@ -16,6 +16,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
@@ -393,14 +394,29 @@ export function WayInRow({ connection }: { connection: ConnectionState }) {
   );
 }
 
+/**
+ * Where the window shows a card instead of a chat, the keyboard starts on its one thing to do: once,
+ * when the card shows, and never out of a dialog that is open over it.
+ */
+function useFocusOnShow(focus: boolean) {
+  const main = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!focus || document.activeElement?.closest("dialog, [role=dialog], [role=alertdialog]"))
+      return;
+    main.current?.focus({ preventScroll: true });
+  }, [focus]);
+  return main;
+}
+
 /** "Use this Mac instead", on every card of the other computer's, and what else they press. */
-function useWayBack(other: OtherComputer) {
+function useWayBack(other: OtherComputer, main?: Ref<HTMLButtonElement>) {
   const bridge = useBridge();
   const open = useOpenOtherComputer();
   const backHere = (
     <button
       type="button"
       className="button"
+      ref={main}
       onClick={() => void bridge.send({ type: "otherComputerUse", computer: "this" })}
     >
       {OTHER_WORDS.useHere(other.here)}
@@ -410,8 +426,9 @@ function useWayBack(other: OtherComputer) {
 }
 
 /** Panel 5: said once, keeps trying, and offers the way back. */
-export function CantReachCard({ other }: { other: OtherComputer }) {
-  const { backHere } = useWayBack(other);
+export function CantReachCard({ other, focus = false }: { other: OtherComputer; focus?: boolean }) {
+  const main = useFocusOnShow(focus);
+  const { backHere } = useWayBack(other, main);
   return (
     <div className="facts settings-card" data-testid="other-cant-reach">
       <div className="settings-card-row">
@@ -433,7 +450,8 @@ export function CantReachCard({ other }: { other: OtherComputer }) {
 }
 
 /** Panel 6: that engine let this computer go; a new link brings it back. */
-export function EndedCard({ other }: { other: OtherComputer }) {
+export function EndedCard({ other, focus = false }: { other: OtherComputer; focus?: boolean }) {
+  const main = useFocusOnShow(focus);
   const { backHere, open } = useWayBack(other);
   return (
     <div className="facts settings-card" data-testid="other-ended">
@@ -447,7 +465,13 @@ export function EndedCard({ other }: { other: OtherComputer }) {
       </div>
       <div className="settings-card-row other-actions">
         {backHere}
-        <button type="button" className="button" data-variant="primary" onClick={() => open()}>
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          ref={main}
+          onClick={() => open()}
+        >
           {OTHER_WORDS.pasteCode}
         </button>
       </div>
@@ -590,9 +614,9 @@ export function OtherComputerCover({ connection }: { connection: ConnectionState
     <div className="other-screen" data-testid="other-screen">
       <div className="other-screen-card">
         {otherState(connection) === "ended" ? (
-          <EndedCard other={other} />
+          <EndedCard other={other} focus />
         ) : (
-          <CantReachCard other={other} />
+          <CantReachCard other={other} focus />
         )}
       </div>
     </div>
