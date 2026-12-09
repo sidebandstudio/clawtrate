@@ -702,7 +702,7 @@ async function installing(home: string): Promise<void> {
       ),
     ];
     proved(
-      `the install of ${agent} made or changed ${left.length} files and folders in the person's home, walked whole but for ${skip.map((path) => (inside(path, person) ? `~/${relative(person, path)}` : path)).join(", ")}; all are under ${where.join(", ")}`,
+      `the install of ${agent} made or changed ${left.length - named.length} other files and folders in the person's home, walked whole but for ${skip.map((path) => (inside(path, person) ? `~/${relative(person, path)}` : path)).join(", ")}; all are under ${where.join(", ")}`,
     );
 
     const free = await run(LOCKF, ["-k", "-s", "-t", "0", lock, "/usr/bin/true"]);
