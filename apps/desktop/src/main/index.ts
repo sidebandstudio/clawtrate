@@ -7,6 +7,7 @@ import {
   parseBridgeCommand,
   crossedRefusal,
   type ClawtrateState,
+  type HandedSaveResult,
   type HostInfo,
   macOSSetsUp,
   NOT_OPEN_IN_VIEW,
@@ -1101,7 +1102,7 @@ async function main(): Promise<void> {
   // engine its row was drawn from, never by its bytes or a path. Only a file of a task the page has
   // open, up to the engine's own limit, and one save of a file at a time.
   const handedSaves = new Set<string>();
-  ipcMain.handle("clawtrate:saveHanded", async (event, raw: unknown): Promise<SaveResult> => {
+  ipcMain.handle("clawtrate:saveHanded", async (event, raw: unknown): Promise<HandedSaveResult> => {
     const file = raw as {
       taskId?: unknown;
       fileId?: unknown;
@@ -1131,7 +1132,8 @@ async function main(): Promise<void> {
     }
     if (handed.size > MAX_SENT_FILE_BYTES) return refused(fileTooLarge(name));
     const key = JSON.stringify([taskId, fileId]);
-    if (handedSaves.has(key)) return refused(ALREADY_SAVING);
+    // Still being saved from an earlier press: nothing failed, and that save says how it ended.
+    if (handedSaves.has(key)) return { status: "busy", message: ALREADY_SAVING };
     handedSaves.add(key);
     try {
       return await saveHanded(event.sender, name, handed);

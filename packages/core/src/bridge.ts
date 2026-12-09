@@ -1439,7 +1439,7 @@ export type ClawtrateBridge = {
     fileId: string;
     name: string;
     stamp: GatewayStamp;
-  }): Promise<SaveResult>;
+  }): Promise<HandedSaveResult>;
   /**
    * Open a picture the viewer holds in the system's default app for its type (#1385): the
    * desktop host writes its bytes to a file of its own in the app's temporary folder and asks
@@ -1481,6 +1481,12 @@ export type SaveResult =
       message: string;
       target: "unchanged" | "absent" | "saved-anyway" | "unknown";
     };
+
+/**
+ * How a save of a file a bot handed over ended: as any save, or `busy` when that file is still being
+ * saved from an earlier press. Nothing failed then, and that save says how it ended.
+ */
+export type HandedSaveResult = SaveResult | { status: "busy"; message: string };
 
 /** How opening a picture in the default app ended: opened, or refused with the reason. */
 export type OpenPictureResult = { status: "opened" } | { status: "failed"; message: string };

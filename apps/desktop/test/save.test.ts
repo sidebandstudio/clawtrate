@@ -198,6 +198,7 @@ describe("saving a file the Work pane holds", () => {
       untilStopped(never, new AbortController().signal, 10),
     );
     expect(result).toEqual({ status: "failed", message: HANDED_SAVE_STALLED, target: "absent" });
+    expect(HANDED_SAVE_STALLED).toBe("The file stopped arriving.");
     expect(readdirSync(dir)).toEqual([]);
   });
 
@@ -505,16 +506,16 @@ describe("the main process's save handler", () => {
       expect(served.reads()).toBe(0);
     });
 
-    it("saves a file once at a time: a second save of it while one runs is refused", async () => {
+    it("saves a file once at a time: a second save of it while one runs is answered busy, not failed", async () => {
       serving(4, [piece(4, 1)]);
       const sender = await opened();
       const first = saveHanded(sender, named());
       await dialogOpened();
       expect(await saveHanded(sender, named())).toEqual({
-        status: "failed",
-        message: ALREADY_SAVING,
-        target: "absent",
+        status: "busy",
+        message: "This file is already being saved.",
       });
+      expect(ALREADY_SAVING).toBe("This file is already being saved.");
       expect(electron.dialogs).toHaveLength(1);
       answer({ canceled: true });
       expect(await first).toEqual({ status: "cancelled" });

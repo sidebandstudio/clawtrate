@@ -7,6 +7,7 @@ import {
   type ChatFile,
   type ChatFileRead,
   type ClawtrateBridge,
+  type HandedSaveResult,
   type SaveResult,
 } from "@clawtrate/core";
 import { createElement } from "react";
@@ -208,7 +209,7 @@ describe("F-115: Save", () => {
 
 describe("Save of a file a bot handed over, on the engine", () => {
   /** The desktop host on the engine: its save by ids answers `saved`. */
-  function engineHost(saved: SaveResult) {
+  function engineHost(saved: HandedSaveResult) {
     const { bridge, invoked, handed } = host(content, { status: "saved", name: "unused" });
     const named: unknown[] = [];
     const saveHanded = async (file: unknown) => {
@@ -280,5 +281,41 @@ describe("Save of a file a bot handed over, on the engine", () => {
     expect(await onEngine(bridge, pdf)).toEqual([{ status: "saving" }, { status: "saved" }]);
     expect(invoked).toHaveLength(1);
     expect(handed).toEqual([{ name: "reviews-draft.pdf", data: BYTES }]);
+  });
+
+  it("a save whose pieces stopped coming reads, in full: Couldn't save it. The file stopped arriving. Nothing was saved.", async () => {
+    const { bridge } = engineHost({
+      status: "failed",
+      message: "The file stopped arriving.",
+      target: "absent",
+    });
+    const last = (await onEngine(bridge)).at(-1)!;
+    expect(fileNote(big, last, true)).toBe(
+      "Couldn't save it. The file stopped arriving. Nothing was saved.",
+    );
+  });
+
+  it("a second press while the file is still being saved says only that, and the first save says how it ended", async () => {
+    let finish = (_: HandedSaveResult) => {};
+    const answers: Array<Promise<HandedSaveResult>> = [
+      new Promise((resolve) => (finish = resolve)),
+      Promise.resolve({ status: "busy", message: "This file is already being saved." }),
+    ];
+    const bridge = {
+      ...engineHost({ status: "cancelled" }).bridge,
+      saveHanded: () => answers.shift()!,
+    } as ClawtrateBridge;
+    const first: Phase[] = [];
+    const firstDone = saveChatFile(bridge, KEY, big, (phase) => first.push(phase), SHOWN, true);
+    // A second row of the same file, pressed while the first save runs.
+    const second = await onEngine(bridge);
+    expect(second.map((phase) => fileNote(big, phase, true))).toEqual([
+      "Saving…",
+      "This file is already being saved.",
+    ]);
+    expect(second.at(-1)!.status).toBe("ready");
+    finish({ status: "saved", name: "trail-photos.zip" });
+    await firstDone;
+    expect(first.map((phase) => fileNote(big, phase, true))).toEqual(["Saving…", "Saved."]);
   });
 });

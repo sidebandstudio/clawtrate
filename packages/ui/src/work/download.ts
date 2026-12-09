@@ -3,10 +3,12 @@
 // process; a browser downloads. On the engine, the desktop app saves a file a
 // bot handed over by its ids alone, and reads its bytes itself.
 
-import type { ClawtrateBridge, SaveResult } from "@clawtrate/core";
+import type { ClawtrateBridge, HandedSaveResult } from "@clawtrate/core";
 
 export type DownloadOutcome =
-  { ok: true; announcement: string } | { ok: false; announcement: string; detail: string | null };
+  | { ok: true; announcement: string }
+  /** `busy`: the host is still saving this file from an earlier press; `announcement` says so, alone. */
+  | { ok: false; announcement: string; detail: string | null; busy?: true };
 
 function browserDownload(name: string, data: Uint8Array): void {
   const copy = new Uint8Array(data.length);
@@ -48,11 +50,13 @@ export function saveHandedFile(
 /** How a save the host made ended, in words; null when its dialog was closed. */
 async function hostSave(
   name: string,
-  save: () => Promise<SaveResult>,
+  save: () => Promise<HandedSaveResult>,
 ): Promise<DownloadOutcome | null> {
   try {
     const result = await save();
     if (result.status === "cancelled") return null;
+    if (result.status === "busy")
+      return { ok: false, busy: true, announcement: result.message, detail: null };
     if (result.status === "saved") return { ok: true, announcement: `Downloaded ${result.name}` };
     const where =
       result.target === "unchanged"

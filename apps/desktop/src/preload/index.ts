@@ -8,6 +8,7 @@ import type {
   BridgeCommand,
   ChatLinkDelivery,
   GatewayStamp,
+  HandedSaveResult,
   ClawtrateState,
   DesktopNotifications,
   HostInfo,
@@ -37,7 +38,7 @@ export type DesktopHostApi = {
     fileId: string;
     name: string;
     stamp: GatewayStamp;
-  }): Promise<SaveResult>;
+  }): Promise<HandedSaveResult>;
   /** Open a picture's bytes in the system's default app for its type; the main process checks them. */
   openPicture(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
   /** Each Clawtrate link the app receives, validated by the main process, once. */

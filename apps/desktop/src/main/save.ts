@@ -38,7 +38,7 @@ export const HANDED_SAVE_STALL_MS = 30_000;
 /** Why a second save of a handed file is refused while one runs. */
 export const ALREADY_SAVING = "This file is already being saved.";
 /** Why a save of a handed file stopped when no piece came in time. */
-export const HANDED_SAVE_STALLED = "The file stopped arriving, so it wasn't saved. Try again.";
+export const HANDED_SAVE_STALLED = "The file stopped arriving.";
 const INCOMPLETE = "The file's content arrived incomplete.";
 const NOT_THE_FILE = "The file didn't load.";
 

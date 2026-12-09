@@ -27,7 +27,8 @@ import { WorkLinksContext } from "./work/links.tsx";
 import { noteRow } from "./work/reader-steps.ts";
 
 export type Phase =
-  | { status: "ready" }
+  /** `note`: a press while the host still saves this file from an earlier one says so. */
+  | { status: "ready"; note?: string }
   | { status: "saving" }
   | { status: "saved" }
   | { status: "downloaded" }
@@ -54,6 +55,8 @@ export function fileNote(file: ChatFile, phase: Phase, hostReads = false): strin
       return "Handed to your browser's downloads.";
     case "failed":
       return `Couldn't save it. ${phase.message}`;
+    case "ready":
+      return phase.note ?? null;
     default:
       return null;
   }
@@ -83,6 +86,7 @@ export async function saveChatFile(
   const fail = (message: string) => set({ status: "failed", message });
   const ended = (outcome: DownloadOutcome | null) => {
     if (outcome === null) return set({ status: "ready" });
+    if (!outcome.ok && outcome.busy) return set({ status: "ready", note: outcome.announcement });
     if (!outcome.ok) return fail(outcome.detail ?? outcome.announcement);
     set({ status: bridge.save ? "saved" : "downloaded" });
   };
