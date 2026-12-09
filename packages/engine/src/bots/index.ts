@@ -58,7 +58,7 @@ import {
 } from "./files.ts";
 import type { FolderEntry } from "../wire/frames.ts";
 
-export { PICTURE_MAX_BYTES } from "./bot.ts";
+export { BOT_CREATE_CONTENT_MAX_BYTES, PICTURE_MAX_BYTES } from "./bot.ts";
 export type {
   Bot,
   BotAgent,

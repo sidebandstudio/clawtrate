@@ -25,6 +25,7 @@ import {
   ENGINE_PROTOCOL,
   INSTRUCTIONS_MAX_BYTES,
   JOB_MAX_BYTES,
+  BOT_CREATE_CONTENT_MAX_BYTES,
   MAX_CLIENT_FRAME_BYTES,
   PICTURE_MAX_BYTES,
   type EffectHandler,
@@ -720,6 +721,25 @@ describe("a bot made with its instructions", () => {
       reason: CONTROL_LINE,
     });
     expect(await e.command("bot.create", NOTES)).toMatchObject({ ok: true });
+  });
+
+  it("takes the largest picture and instructions the limit lets through, in one frame", async () => {
+    const e = await engine();
+    const largest = new Uint8Array(PICTURE_MAX_BYTES);
+    largest.set(PNG);
+    const bytes = Buffer.from(largest).toString("base64");
+    const left = BOT_CREATE_CONTENT_MAX_BYTES - bytes.length - NOTES.job.length;
+    // Line breaks, each two bytes on the wire: the most an accepted character takes for its one.
+    const instructions = "\n".repeat(Math.floor(left / 2)) + "x".repeat(left % 2);
+    const over = { ...NOTES, picture: { bytes }, instructions: `${instructions}x` };
+    expect(await e.command("bot.create", over)).toMatchObject({
+      ok: false,
+      reason: "The picture, job and instructions are too large together.",
+    });
+    const largestPair = { ...NOTES, picture: { bytes }, instructions };
+    expect(await e.command("bot.create", largestPair)).toMatchObject({ ok: true });
+    expect(await e.settle("notes")).toMatchObject({ status: "ready", picture: "picture.png" });
+    expect(agentsOf(e.root, "notes").toString()).toBe(instructions);
   });
 
   it("takes only text that fits a frame at the limit, whatever it is made of", () => {
