@@ -39,7 +39,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     test("the Files tab lists the task's files, then the bot's folder", async ({ page }) => {
-      await openFixture(page, `${FILES}&files=loaded`);
+      await openFixture(page, `${FILES}&files=loaded&access=admin`);
       await onEngine(page);
       await listed(page);
       await expect(filesPanel(page).locator(".file-row").last()).toContainText("Otto's workspace");
@@ -49,7 +49,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     test("the bot's folder opens from the Files tab", async ({ page }) => {
-      await openFixture(page, `${FILES}&files=loaded`);
+      await openFixture(page, `${FILES}&files=loaded&access=admin`);
       await onEngine(page);
       await listed(page);
       await filesPanel(page).locator(".file-row", { hasText: "Otto's workspace" }).click();
