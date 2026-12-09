@@ -6,7 +6,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
-import { ScriptedAgent } from "../../../packages/agents/src/index.ts";
+import {
+  ScriptedAgent,
+  type AgentLook,
+  type AgentModel,
+} from "../../../packages/agents/src/index.ts";
 import type { BridgeSession } from "@clawtrate/core";
 import {
   createEngineClient,
@@ -24,6 +28,26 @@ export const ENGINE_REPLY = "The beds are watered.";
 /** What it starts to say to the second, before it waits until it is stopped. */
 export const ENGINE_WORKING = "Checking the next bed";
 
+/** The models the agent's program lists: its default can run fast, the other can't. */
+export const ENGINE_MODELS: readonly AgentModel[] = [
+  {
+    id: "garden-large",
+    name: "Garden Large",
+    isDefault: true,
+    efforts: ["low", "medium", "high"],
+    defaultEffort: "medium",
+    fast: true,
+  },
+  { id: "garden-small", name: "Garden Small", isDefault: false, efforts: [], fast: false },
+];
+
+/** A scripted agent whose program a look finds signed in, with its models. */
+class LookedAgent extends ScriptedAgent {
+  async look(): Promise<AgentLook> {
+    return { found: true, signedIn: true, models: ENGINE_MODELS };
+  }
+}
+
 const WAIT_MS = 15 * 60_000;
 /** How long the owner's client may take to be let in. */
 const WELCOME_MS = 30_000;
@@ -34,10 +58,24 @@ const clock = {
 export async function serveEngine() {
   const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-engine-"));
   const credential = randomBytes(32).toString("base64url");
-  const agent = new ScriptedAgent({
+  const hour = 3_600_000;
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const agent = new LookedAgent({
     clock,
     turns: [
-      [{ type: "say", pieces: ["The beds", " are watered."] }],
+      [
+        { type: "say", pieces: ["The beds", " are watered."] },
+        // As a program says its limits once a turn tells it: a five-hour and a weekly window.
+        {
+          type: "limits",
+          limits: {
+            windows: [
+              { id: "five_hour", usedPercent: 42, resetsAt: at(3 * hour) },
+              { id: "seven_day", usedPercent: 18, resetsAt: at(4 * 24 * hour) },
+            ],
+          },
+        },
+      ],
       [
         { type: "say", pieces: [ENGINE_WORKING] },
         { type: "pause", ms: WAIT_MS },
@@ -127,6 +165,21 @@ export function engineBots(url: string, credential: string, names: readonly stri
   });
 }
 
+/** Adds a subscription of the bots' agent, at `home`, as the owner does on the computer. */
+export function engineSubscription(url: string, credential: string, name: string, home: string) {
+  return asOwner(url, credential, (client) =>
+    client.command("subscription.add", { agent: "codex", name, home }),
+  );
+}
+
+/** Starts a task for the bot with its first message, as the owner, and resolves with its key. */
+export function engineTask(url: string, credential: string, botId: string, text: string) {
+  return asOwner(url, credential, async (_client, session) => {
+    const { key } = await session.apply({ type: "createTask", botId, text, label: null });
+    return key;
+  });
+}
+
 /** The link the computer's Clawtrate shows for a new code, made as the owner makes one. */
 export function engineLink(url: string, credential: string): Promise<string> {
   const host = new URL(url).host;
@@ -135,6 +188,10 @@ export function engineLink(url: string, credential: string): Promise<string> {
     return pairLink(host, code);
   });
 }
+
+/** A link to the engine whose code it never made, so it refuses it. */
+export const refusedLink = (url: string): string =>
+  pairLink(new URL(url).host, "ABCDEFGHIJKLMNOPQRST");
 
 /** Removes every device the engine let in, as its owner does on the computer. */
 export function revokeDevices(url: string, credential: string): Promise<number> {

@@ -762,15 +762,23 @@ div.status-line:hover {
   color: var(--text-muted);
 }
 
-/* A file the message can't carry, or a thread the engine refused to link: the same red. */
+/* A refused chip, a file's or a thread link's, reads as refused at a glance: a hairline edge and
+   its reason in the danger colour, its title as any title. The edge is drawn inside, so the chip
+   keeps its size. */
 .chip[data-tone="danger"],
 .thread-link[data-tone="danger"] {
   background: var(--danger-soft);
+  box-shadow: inset 0 0 0 1px var(--danger);
+}
+
+.chip[data-tone="danger"] b,
+.thread-link[data-tone="danger"] b {
+  color: var(--text);
 }
 
 .chip[data-tone="danger"] span,
 .thread-link[data-tone="danger"] span {
-  color: var(--text);
+  color: var(--danger);
 }
 
 .chip-remove {

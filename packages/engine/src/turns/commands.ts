@@ -111,7 +111,10 @@ function answerAsMessage(
     "text" in answer
       ? answer.text
       : (request.options.find((option) => option.id === answer.optionId)?.label ?? answer.optionId);
-  return sendToTask(state, request.taskId, `Answer to "${request.prompt}": ${said}`, newId);
+  // The person's answer, which only a client's `request.answer` gives: a message a client sent.
+  return sendToTask(state, request.taskId, `Answer to "${request.prompt}": ${said}`, newId, {
+    byClient: true,
+  });
 }
 
 /**

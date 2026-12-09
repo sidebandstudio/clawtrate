@@ -96,6 +96,11 @@ const texts = (renderer: ReactTestRenderer) =>
   renderer.root
     .findAll((node) => (node.type as unknown) === "Text")
     .map((node) => node.children.join(""));
+/** What VoiceOver reads of each text: its label, else what it draws. */
+const spoken = (renderer: ReactTestRenderer) =>
+  renderer.root
+    .findAll((node) => (node.type as unknown) === "Text")
+    .map((node) => (node.props.accessibilityLabel as string | undefined) ?? node.children.join(""));
 const buttons = (renderer: ReactTestRenderer) =>
   renderer.root.findAll((node) => (node.type as unknown) === "Pressable" && node.props.testID);
 const press = (renderer: ReactTestRenderer, id: string) =>
@@ -114,6 +119,28 @@ function engineCodes(outcome: SetupCodeProblem | "paired", url = `ws://${HOST}/w
     cancel: async () => {},
   };
 }
+
+/** The scan page on an engine, prepared, with `LINK` scanned and reviewed. */
+async function scanAndReview(outcome: SetupCodeProblem | "paired") {
+  const renderer = await draw(
+    createElement(SetupCodeEntry, {
+      source: "scan",
+      onBack: () => {},
+      onAdvanced: () => {},
+      onConnect: () => {},
+      onFailure: () => {},
+    }),
+    { setupCodes: engineCodes(outcome), engine: true, prepareScan: async () => "ready" },
+  );
+  await scanned(renderer, LINK);
+  return renderer;
+}
+const scanned = (renderer: ReactTestRenderer, value: string) =>
+  act(async () =>
+    renderer.root
+      .find((node) => (node.type as unknown) === "SetupCodeScanner")
+      .props.onCode({ nativeEvent: { count: 1, value } }),
+  );
 
 /** The paste page, on an engine or on a gateway, with the link pasted and reviewed. */
 async function pasteAndReview(
@@ -143,6 +170,11 @@ async function pasteAndReview(
   return { renderer, pasteButtons: ids };
 }
 
+/** Every button's name, as VoiceOver reads it. */
+const labels = (renderer: ReactTestRenderer) =>
+  renderer.root
+    .findAll((node) => (node.type as unknown) === "Pressable")
+    .map((node) => node.props.accessibilityLabel as string);
 const ids = (renderer: ReactTestRenderer) => buttons(renderer).map((button) => button.props.testID);
 
 describe("joining an engine, on screen", () => {
@@ -192,7 +224,7 @@ describe("joining an engine, on screen", () => {
   it("reviews an engine's code with no time and a true line, and connects with no approval", async () => {
     const onConnect = vi.fn();
     const { renderer } = await pasteAndReview("paired", { onConnect });
-    expect(texts(renderer)).toEqual(
+    expect(spoken(renderer)).toEqual(
       expect.arrayContaining([
         `Connect to ${HOST}?`,
         `This code leads to ${HOST}, on this device.`,
@@ -206,9 +238,74 @@ describe("joining an engine, on screen", () => {
     expect(onConnect).not.toHaveBeenCalled();
 
     const away = await pasteAndReview("paired", { url: "wss://studio.example.com:443/ws" });
-    expect(texts(away.renderer)).toContain(
+    expect(spoken(away.renderer)).toContain(
       "This code leads to studio.example.com, over an encrypted connection.",
     );
+  });
+
+  it("draws a long address so it may wrap only after a dot or the colon, never at its hyphen, and reads it as it is", async () => {
+    // As long as a tailnet name, with a port.
+    const host = "garden-mac.home.example.net:8443";
+    const { renderer } = await pasteAndReview("paired", { url: `wss://${host}/ws` });
+    const at = "garden-\u2060mac.\u200Bhome.\u200Bexample.\u200Bnet:\u200B8443";
+    expect(texts(renderer)).toEqual(
+      expect.arrayContaining([
+        `Connect to ${at}?`,
+        `This code leads to ${at}, over an encrypted connection.`,
+      ]),
+    );
+    expect(spoken(renderer)).toEqual(
+      expect.arrayContaining([
+        `Connect to ${host}?`,
+        `This code leads to ${host}, over an encrypted connection.`,
+      ]),
+    );
+  });
+
+  it("offers Scan a setup code once a scanned engine code is refused, which opens the scanner again", async () => {
+    const renderer = await scanAndReview("code-refused");
+    await press(renderer, "connect-setup-code");
+    expect(texts(renderer)).toContain(ENGINE_CODE_WORDS["code-refused"]);
+    const shown = labels(renderer);
+    expect(shown).toContain(SETUP_CODE_WORDS.scan);
+    expect(shown).not.toContain("Try again");
+    await act(async () =>
+      renderer.root
+        .find(
+          (node) =>
+            (node.type as unknown) === "Pressable" &&
+            node.props.accessibilityLabel === SETUP_CODE_WORDS.scan,
+        )
+        .props.onPress({ nativeEvent: {} }),
+    );
+    expect(
+      renderer.root.findAll((node) => (node.type as unknown) === "SetupCodeScanner"),
+    ).toHaveLength(1);
+  });
+
+  it("keeps Try again after a scan for a code a gateway refuses", async () => {
+    const renderer = await draw(
+      createElement(SetupCodeEntry, {
+        source: "scan",
+        onBack: () => {},
+        onAdvanced: () => {},
+        onConnect: () => {},
+        onFailure: () => {},
+      }),
+      {
+        setupCodes: { inspect: () => ({ problem: "expired" }), cancel: async () => {} },
+        prepareScan: async () => "no-camera",
+      },
+    );
+    const field = renderer.root.find(
+      (node) => (node.type as unknown) === "TextInput" && node.props.testID === "setup-code-field",
+    );
+    await act(async () => field.props.onChangeText("old code"));
+    await press(renderer, "review-setup-code");
+    expect(texts(renderer)).toContain(SETUP_CODE_WORDS.problems.expired);
+    const shown = labels(renderer);
+    expect(shown).toContain("Try again");
+    expect(shown).not.toContain(SETUP_CODE_WORDS.scan);
   });
 
   it.each([

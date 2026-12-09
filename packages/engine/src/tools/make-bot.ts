@@ -1,0 +1,37 @@
+import { z } from "zod";
+import { MAX_MADE_CHAIN } from "../bots/make.ts";
+import { defineTool, refuse } from "./tool.ts";
+
+export const makeBot = defineTool({
+  name: "make_bot",
+  description:
+    "Makes a new bot with the job you give it: it runs on your own agent, subscription, model, " +
+    "effort, speed and permissions, and has its own main conversation. Use it only when the " +
+    "person has asked you for a new bot and has given or agreed what its job is. It works only " +
+    "in your main conversation, in answer to the person's own message, once a turn; a bot made " +
+    `by bots goes at most ${MAX_MADE_CHAIN} deep. The task shows a line saying you made it, and ` +
+    "the person can undo it until someone uses the new bot. Returns the new bot's name and id " +
+    "once it is made, or why it was refused.",
+  input: {
+    name: z.string().describe("The new bot's name: one line of text, at most 80 characters."),
+    job: z
+      .string()
+      .describe("What the new bot is for, as the person gave or agreed it; at most 64 KiB."),
+  },
+  async run({ name, job }, context) {
+    const { botId, taskId } = context;
+    const result = context.commit("bot.make", { botId, taskId, name, job });
+    if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    const made = result.events.find((event) => event.kind === "bot.made")?.payload;
+    const id = String(made?.botId);
+    const settled = await context.nextEvent(
+      (event) =>
+        event.kind === "bot.settled" &&
+        event.payload.botId === id &&
+        typeof event.payload.status === "string",
+    );
+    if (settled === undefined) return `The bot ${id} is being made.`;
+    if (settled.payload.status !== "ready") return refuse(`The bot ${id} could not be made.`);
+    return `Made ${(settled.payload.bot as { name: string }).name}, id ${id}.`;
+  },
+});
