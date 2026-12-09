@@ -2,11 +2,13 @@
 // start (`runtime.ts`). What the screens call on core's client directly is sent here as its bridge
 // command, which the session answers or refuses, or is refused at once when it has none.
 
-import type {
-  AttachmentStore,
-  BridgeCommand,
-  BridgeSession,
-  ClawtrateClient,
+import {
+  threadLinkMarkdown,
+  type AttachmentStore,
+  type BridgeCommand,
+  type BridgeSession,
+  type ClawtrateClient,
+  type LinkedThread,
 } from "@clawtrate/core";
 import {
   createEngineClient,
@@ -44,6 +46,23 @@ const refuse = (): never => {
   throw new NotAvailable();
 };
 const refuseRead = async (): Promise<never> => refuse();
+
+/**
+ * The links of these tasks, for a chip, from the client's own list: the rule of the engine
+ * client's `linkTasks` handler (`LINK_COMMANDS` in its links.ts), whose send checks them again.
+ */
+function linkedOn(engine: EngineClient, keys: readonly string[]): LinkedThread[] {
+  const { connection, tasksByBot } = engine.state;
+  const engineId = connection.gatewayId;
+  if (connection.status !== "connected" || engineId === null) return [];
+  const tasks = Object.values(tasksByBot).flat();
+  return keys.flatMap((key) => {
+    const task = tasks.find((each) => each.key === key);
+    if (task === undefined) return [];
+    const thread = { link: { gateway: engineId, key }, title: task.title };
+    return threadLinkMarkdown(thread.link, thread.title) === null ? [] : [thread];
+  });
+}
 
 /** A socket that never reaches the network: it closes as soon as it is made. */
 function closedSocket(): EngineSocket {
@@ -126,8 +145,8 @@ export function engineClient(
     readProfileModel: refuseRead,
     eraseDevicePairing: refuseRead,
     eraseDesktopSignIn: refuseRead,
+    linkTasks: (keys) => linkedOn(engine, keys),
     // Answered at once on a gateway; the engine has no command for them.
-    linkTasks: refuse,
     peekTakeBack: refuse,
     requireNoPendingGatewayMessages: refuse,
   };

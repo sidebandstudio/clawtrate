@@ -4,6 +4,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
+  AttachmentStore,
   toBase64,
   type ClawtrateState,
   type KeyValueStore,
@@ -16,6 +17,7 @@ import { ENGINE_SEND_LIMITS, NOT_AVAILABLE } from "../../../packages/engine-clie
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createGatewayStore } from "../src/host/gateways.ts";
+import { engineClient } from "../src/engine.ts";
 import type { IosHost } from "../src/host/index.ts";
 import type { Runtime } from "../src/runtime.ts";
 
@@ -185,7 +187,6 @@ describe("the app on an engine", () => {
       runtime.client.eraseDevicePairing("ws://127.0.0.1:1/ws", []),
     ];
     for (const each of refused) await expect(each).rejects.toThrow(NOT_AVAILABLE);
-    expect(() => runtime.client.linkTasks([])).toThrow(NOT_AVAILABLE);
     expect(() => runtime.client.requireNoPendingGatewayMessages()).toThrow(NOT_AVAILABLE);
     // "@" lists the engine's bots.
     expect(await runtime.send({ type: "readComposerMenu", key: null, trigger: "@" })).toEqual([
@@ -239,6 +240,25 @@ describe("the app on an engine", () => {
     expect(sent.attachments).toEqual([
       { fileName: "notes.md", mimeType: "text/plain", sizeBytes: NOTES.length },
     ]);
+  });
+
+  it("links a task the engine lists, from its own list, and none it doesn't or while not connected", async () => {
+    const { key } = await runtime.send({ type: "createTask", botId, text: "Roses", label: null });
+    const engineId = runtime.client.state.connection.gatewayId!;
+    const title = (await until((state) => state.tasksByBot[botId]?.find((t) => t.key === key)))
+      .title;
+    expect(runtime.client.linkTasks([key, "not-a-task"])).toEqual([
+      { link: { gateway: engineId, key }, title },
+    ]);
+    // A client of the same engine that hasn't connected links nothing.
+    const idle = engineClient(
+      (url) => new WebSocket(url) as never,
+      hint.url,
+      { credential: hint.credential },
+      new AttachmentStore({ newId: randomUUID }),
+    );
+    expect(idle.client.linkTasks([key])).toEqual([]);
+    idle.client.stop();
   });
 
   it("keeps drafts in memory and leaves the install unmarked", async () => {
