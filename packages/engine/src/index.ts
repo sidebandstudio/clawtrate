@@ -148,20 +148,28 @@ export type { LimitWindow, ShellSubscription, SubscriptionLimits } from "./wire/
 export type { AgentState, ShellAgent, SignInEnd } from "./wire/frames.ts";
 export { MODELS_EMPTY_KEEP_MS, MODELS_KEEP_MS, whyReadModels } from "./agents/models.ts";
 export {
+  AWAY_SIGN_IN_LIMIT_MS,
+  awayStarter,
   FOLLOW_LOOK_MS,
   INSTALL_HOLD_MS,
   INSTALL_LIMIT_MS,
   LOOK_AGAIN_MS,
   LOOK_DEADLINE_MS,
+  SIGN_IN_ADDRESS_WAIT_MS,
+  SIGN_IN_CODE_MAX_CHARS,
   SIGN_IN_LIMIT_MS,
   SIGN_IN_LOOK_MS,
+  SIGN_IN_OUTPUT_MAX_CHARS,
   setUpStarter,
+  spawnAwayProgram,
   spawnSetUpProgram,
   type AgentSetUp,
+  type AwayChild,
   type InstallAnswer,
   type SetUpChild,
   type SetUpEnd,
   type SignInAnswer,
+  type StartAwayProgram,
   type StartSetUpProgram,
   type SubscriptionLook,
 } from "./agents/setup.ts";

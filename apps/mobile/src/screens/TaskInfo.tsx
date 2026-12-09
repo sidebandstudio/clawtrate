@@ -45,7 +45,7 @@ import { TaskComputer } from "../components/TaskComputer.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
-import { canLoadFiles } from "../presentation/bot-files.ts";
+import { canLoadHere } from "../presentation/bot-files.ts";
 import { notAvailable, NOT_YET } from "../not-available.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import {
@@ -674,7 +674,7 @@ export function TaskInfo({
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
 }) {
   const { c } = useTheme();
-  const { send, client, redact, redactExcerpt = redact, readOn } = useRuntime();
+  const { send, client, redact, redactExcerpt = redact, readOn, engine } = useRuntime();
   const current = useCallback(() => fileConnection(client.store.get(), opened), [client, opened]);
   const scope = { connectedAt: fileConnection(state, opened), current };
   const [sort, setSort] = useState<Sort>("modified");
@@ -849,7 +849,7 @@ export function TaskInfo({
                     taskKey={task.key}
                     files={item.files.map((file) => ({ ...file, name: redact(file.name) }))}
                     drawnOn={readOn(transcript.items)}
-                    canLoad={canLoadFiles(state.connection.gatewayUrl)}
+                    canLoad={canLoadHere(engine === true, state.connection.gatewayUrl)}
                     onScreen={false}
                     fill
                   />

@@ -203,6 +203,9 @@ export const OWN_START: readonly string[] = [
   "on the engine: hidden controls:", // runs on an engine, with no gateway
   "on the engine: joins by a setup code:", // runs on an engine, with no gateway
   "on the engine: not available yet:", // runs on an engine, with no gateway
+  "on the engine: sends a file:", // runs on an engine, with no gateway
+  "on the engine: a bot's file and picture:", // runs on an engine, with no gateway
+  "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
