@@ -500,9 +500,11 @@ describe("a bot behind a subscription", () => {
     // Kept at its first turn.
     expect(identityOf(old.id)).toEqual(expect.any(String));
 
-    // Each session is still open; the folder at each path is another one now.
+    // Each session is still open; the folder at each path is another one now. The first is moved
+    // aside, not removed, so the new one cannot be given its inode again.
     for (const home of [work.home, old.home]) {
-      rmSync(home, { recursive: true });
+      renameSync(home, `${home}.before`);
+      onTestFinished(() => rmSync(`${home}.before`, { recursive: true, force: true }));
       mkdirSync(home);
     }
     await e.turn(onWork);
