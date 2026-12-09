@@ -358,6 +358,10 @@ There is no time limit beyond these. A link from another bot's message, or in a 
 
 `message.unlink` `{ messageId, taskId }` (`operate`) is how a link's reach is taken back from a sent message. It marks that link unlinked, with the time, in one write (`message.unlinked`). The link stays on the message and shows what was linked; nothing else of the message changes. It can't be undone: to link the thread again, a person links it in a new message. The note ahead of the task's next turn says once that the person unlinked the thread. An unlinked link is left out of the links a turn or a steer hands the agent. A link already unlinked is accepted and nothing is written. It is refused for a message that does not exist, one that is not a person's ("That message is not yours to change."), one still waiting, queued or a steer not yet given to the program ("That message is still waiting."), and a task the message does not link.
 
+### An older step
+
+A task's snapshot carries the work items of its newest messages and of its turns at work. `task.item` `{ taskId, turnId, itemId }` (a read, scope `read`) answers any one of them, whatever page its turn is on: `{ item, cut }`, the item as a snapshot carries it, with its detail as it was kept (paths already taken out as the runner keeps them). A detail past `ITEM_DETAIL_MAX_BYTES` (1 MiB, as JSON writes it) is cut to it between whole characters, with `cut` true. A task, turn or item that does not exist, or a turn of another task or an item of another turn, is refused.
+
 ### A task's changed files and the bot's folder
 
 When a work item that changed files completes, the engine keeps one row a file in `task_changes` (`turns/changes.ts`), with what happened to it last. A file is kept by its path in the bot's folder, or by its name alone when it is outside; no full path is stored or sent. The task's row in the shell carries `changedFiles` and `filesRev`, which goes up whenever the list changes: a client reads the list again then.

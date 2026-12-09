@@ -56,6 +56,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "tasks.archived": "read",
   "messages.search": "read",
   "task.history": "read",
+  // One step of a turn, with its detail as kept: what a snapshot carries of a newer one.
+  "task.item": "read",
   // They read another product's folder on this computer.
   "import.homes": "manage",
   "import.preview": "manage",
