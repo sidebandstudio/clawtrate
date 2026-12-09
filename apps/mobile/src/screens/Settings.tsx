@@ -8,8 +8,10 @@ import {
 } from "@clawtrate/core";
 import { isCleartext, scopeWords } from "../presentation/connect-words.ts";
 import {
+  accessWords,
   addressWords,
   DEVICE_SWITCHES,
+  engineVersionWords,
   GATEWAY_APPEARANCE,
   gatewayActions,
   gatewayProblem,
@@ -59,7 +61,7 @@ import {
 } from "../components/SettingsRows.tsx";
 import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
 import { GatewaysPage, useGatewayStatus } from "./Gateways.tsx";
-import { Cleartext, UseAnotherGateway } from "./Connect.tsx";
+import { Cleartext, ForgetComputer, UseAnotherGateway } from "./Connect.tsx";
 import { Button, Choice, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
@@ -175,7 +177,7 @@ function GatewayDetails({
   busy: boolean;
 }) {
   const { c } = useTheme();
-  const { send, redact } = useRuntime();
+  const { send, redact, engineSession } = useRuntime();
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   const problem = gatewayProblem(connection);
   const actions = gatewayActions(connection);
@@ -203,7 +205,11 @@ function GatewayDetails({
             <SettingsDivider />
           </>
         )}
-        <SettingsRow label="Gateways" testID="gateways-open" onPress={onGateways} />
+        <SettingsRow
+          label={engineSession ? W.computers : "Gateways"}
+          testID="gateways-open"
+          onPress={onGateways}
+        />
       </SettingsGroup>
       {problem && (
         <View
@@ -225,7 +231,7 @@ function GatewayDetails({
           style={factPadding}
           label={W.address}
           labelProps={{ ...factLabel, testID: "gateway-address-label" }}
-          value={redact(addressWords(connection.gatewayUrl))}
+          value={redact(engineSession ? engineSession.host : addressWords(connection.gatewayUrl))}
           valueProps={{ testID: "gateway-address", selectable: true }}
           testID="gateway-address-row"
         />
@@ -243,9 +249,11 @@ function GatewayDetails({
             <SettingsDivider />
             <NameValueRow
               style={factPadding}
-              label="Software"
+              label={engineSession ? W.version : "Software"}
               labelProps={{ ...factLabel, testID: "gateway-version-label" }}
-              value={redact(server)}
+              value={redact(
+                engineSession ? engineVersionWords(connection.serverVersion ?? "") : server,
+              )}
               valueProps={{ testID: "gateway-version", selectable: true }}
             />
           </>
@@ -257,7 +265,7 @@ function GatewayDetails({
           style={factPadding}
           label="Name"
           labelProps={factLabel}
-          value={DEVICE_NAME}
+          value={engineSession ? engineSession.name : DEVICE_NAME}
           valueProps={{ testID: "gateway-device" }}
         />
         {deviceId && (
@@ -292,17 +300,27 @@ function GatewayDetails({
           </>
         )}
         <SettingsDivider />
-        <Fact label={W.scopes}>
-          <Txt testID="granted-scopes" selectable>
-            {redact(grantedWords(connection))}
-          </Txt>
-          {connection.status === "connected" &&
-            connection.scopes.map((scope) => (
-              <Txt key={scope} size={S["text-sm"]} color="text-muted">
-                {redact(scopeWords(scope))}
-              </Txt>
-            ))}
-        </Fact>
+        {engineSession ? (
+          <NameValueRow
+            style={factPadding}
+            label={W.access}
+            labelProps={factLabel}
+            value={accessWords(connection)}
+            valueProps={{ testID: "engine-access" }}
+          />
+        ) : (
+          <Fact label={W.scopes}>
+            <Txt testID="granted-scopes" selectable>
+              {redact(grantedWords(connection))}
+            </Txt>
+            {connection.status === "connected" &&
+              connection.scopes.map((scope) => (
+                <Txt key={scope} size={S["text-sm"]} color="text-muted">
+                  {redact(scopeWords(scope))}
+                </Txt>
+              ))}
+          </Fact>
+        )}
       </SettingsGroup>
       <Access
         connection={connection}
@@ -312,16 +330,24 @@ function GatewayDetails({
         disabled={busy}
         briefReadOnly
       />
-      {actions.forget && (
-        <UseAnotherGateway
-          gatewayUrl={connection.gatewayUrl}
-          label="Forget"
-          testID="gateway-forget"
-          onForgotten={onForget}
+      {engineSession ? (
+        <ForgetComputer
+          computer={redact(settingsGatewayName(connection))}
           destructive
-          confirm={stamp}
           disabled={busy}
         />
+      ) : (
+        actions.forget && (
+          <UseAnotherGateway
+            gatewayUrl={connection.gatewayUrl}
+            label="Forget"
+            testID="gateway-forget"
+            onForgotten={onForget}
+            destructive
+            confirm={stamp}
+            disabled={busy}
+          />
+        )
       )}
     </ScrollView>
   );
@@ -356,7 +382,7 @@ export function Settings({
 }) {
   const { connection } = state;
   const { busy } = useGatewayStatus();
-  const { send, redact, sample, engine } = useRuntime();
+  const { send, redact, sample, engine, engineSession } = useRuntime();
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
   const [page, setPage] = useState<Page | null>(null);
@@ -430,6 +456,8 @@ export function Settings({
   const leftPageUsesBar = indexUsesBar && !split;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   const actions = gatewayActions(connection);
+  // On the engine, its computer is forgotten only where a session of this phone's own joined it.
+  const forgetShown = engine ? !!engineSession : actions.forget;
   const header = (
     title: string,
     usesBar: boolean,
@@ -467,7 +495,7 @@ export function Settings({
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={sheetBody}
       >
-        <SettingsGroup title={W.gateway}>
+        <SettingsGroup title={engine ? W.computer : W.gateway}>
           <SettingsRow
             label={redact(settingsGatewayName(connection))}
             rowRef={gatewayRow}
@@ -480,7 +508,7 @@ export function Settings({
             onPress={sample ? undefined : () => openPage("gateway")}
             strong
           />
-          {(sample || actions.disconnect || actions.forget) && (
+          {(sample || actions.disconnect || forgetShown) && (
             <View
               testID="settings-gateway-actions"
               style={{
@@ -517,11 +545,18 @@ export function Settings({
                       style={
                         stacked(fontScale)
                           ? { alignSelf: "stretch" }
-                          : { alignSelf: "flex-start", ...(!actions.forget && { flexGrow: 1 }) }
+                          : { alignSelf: "flex-start", ...(!forgetShown && { flexGrow: 1 }) }
                       }
                     />
                   )}
-                  {actions.forget && (
+                  {engine && forgetShown && (
+                    <ForgetComputer
+                      computer={redact(settingsGatewayName(connection))}
+                      pill
+                      disabled={busy}
+                    />
+                  )}
+                  {!engine && actions.forget && (
                     <UseAnotherGateway
                       gatewayUrl={connection.gatewayUrl}
                       label={W.useAnother}
@@ -621,7 +656,7 @@ export function Settings({
   const detail =
     page &&
     {
-      gateway: { title: W.gateway, back: "gateway-details-back" },
+      gateway: { title: engineSession ? W.computer : W.gateway, back: "gateway-details-back" },
       gateways: { title: "Gateways", back: "gateways-back" },
       messages: { title: MESSAGES, back: "messages-settings-back" },
       conversation: { title: W.conversation, back: "conversation-settings-back" },
@@ -630,7 +665,7 @@ export function Settings({
   const gatewayPage = (heading?: ReactNode) => (
     <ScreenFrame rail={leftPageUsesBar} top={fullScreen} style={{ flex: 1 }}>
       {header(
-        W.gateway,
+        engineSession ? W.computer : W.gateway,
         leftPageUsesBar,
         { label: W.title, id: "gateway-details-back", press: () => goBack() },
         !split,
@@ -718,7 +753,7 @@ export function Settings({
             ) : page === "gateway" ? (
               gatewayPage(
                 <SettingsHeading
-                  title={W.gateway}
+                  title={engineSession ? W.computer : W.gateway}
                   testID="gateway-details-heading"
                   ref={gatewayHeading}
                 />,

@@ -41,6 +41,19 @@ public final class ClawtrateFetchModule: Module {
       #endif
     }
 
+    // The model's machine identifier, such as "iPhone18,3", which the app names for the engine it
+    // joins (src/engine-link.ts); in the Simulator, the model it simulates.
+    Function("deviceModel") { () -> String in
+      if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {
+        return simulated
+      }
+      var info = utsname()
+      uname(&info)
+      return withUnsafeBytes(of: &info.machine) { bytes in
+        String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
+      }
+    }
+
     AsyncFunction("openSetupSocket") { (id: String, url: String) in
       self.setupSockets.open(id: id, url: url) { [weak self] id, kind, data in
         var event = ["id": id, "kind": kind]

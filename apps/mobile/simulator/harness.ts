@@ -1097,21 +1097,23 @@ let launchedAt = Date.now();
  * (so the pairing screen shows the dev tool's approve command), or on the engine
  * `pnpm mobile:check` started instead: its address and credential go in the app's
  * environment (`SIMCTL_CHILD_`), never in its arguments, which any process can
- * read. `fresh` first resets the device's Keychain: the app starts with no
- * gateway and a new key.
+ * read. With `engine: "joined"` the app gets neither: it is on the engine only by the
+ * session it joined with a code. `fresh` first resets the device's Keychain: the
+ * app starts with no gateway and a new key.
  */
 export function launch(
   options: {
     fresh?: boolean;
     switcherProbePort?: number;
     args?: string[];
-  } & ({ devGateway: string } | { engine: true }),
+  } & ({ devGateway: string } | { engine: true | "joined" }),
 ) {
   quit();
   if (options.fresh) simctl("keychain", env.device, "reset");
   launchedAt = Date.now();
-  const engine = "engine" in options ? env.engine : null;
-  if ("engine" in options && !engine) throw new Error("No engine was started for this check.");
+  const owner = "engine" in options && options.engine === true;
+  const engine = owner ? env.engine : null;
+  if (owner && !engine) throw new Error("No engine was started for this check.");
   launchEnv = engine
     ? {
         ...process.env,

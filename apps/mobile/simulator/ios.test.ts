@@ -73,6 +73,7 @@ import {
 import {
   CLEARTEXT_WORDS,
   CONNECT_WORDS,
+  ENGINE_CODE_WORDS,
   pairingLede,
   PRODUCT_NAME,
   scopeWords,
@@ -254,7 +255,14 @@ import {
 } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
-import { ENGINE_REPLY, ENGINE_WORKING, engineBots } from "./engine-fixture.ts";
+import {
+  ENGINE_COMPUTER,
+  ENGINE_REPLY,
+  ENGINE_WORKING,
+  engineBots,
+  engineLink,
+  revokeDevices,
+} from "./engine-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
@@ -10403,7 +10411,7 @@ describe("the iOS app", () => {
 
   it("F-675: try sample bots, send one message offline and return to the welcome screen", async () => {
     const entry = { id: "try-sample-bots", text: "Try sample bots" };
-    const hint = lit("Made-up bots to look around with. No gateway needed.");
+    const hint = lit(SETUP_CODE_WORDS.sampleNote);
     const sent = "Could you check the fan?";
     const errandSent = "Add the post office.";
     const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
@@ -11571,6 +11579,190 @@ describe("the iOS app", () => {
             notSee({ id: "usage-all-total" }),
           ]);
           await shoot(`engine-hidden-usage-${tag}`, "dark");
+        }
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: joins by a setup code: a pasted link joins with no owner secret, stays joined after a relaunch, names its computer in Settings, shows the ended session once removed there and never dials with the old token again, refuses the used code, and Forget this computer leaves it",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
+      const host = new URL(engine.url).host;
+      const computer = ENGINE_COMPUTER;
+      // The link goes in from the pasteboard. At the largest text size the keyboard covers the
+      // field and its edit menu, so it is typed there instead, checked to its last character.
+      const enter = (tag: string, link: string): Step[] => [
+        ...(tag === "default"
+          ? [{ longPressOn: { id: "setup-code-field" } }, waitFor("Paste"), tap("Paste")]
+          : [typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" })]),
+        waitFor({ id: "review-setup-code", enabled: true }),
+        // The keyboard's Go: at the largest size the keyboard covers Review code.
+        { pressKey: "Enter" },
+        waitFor({ id: "setup-code-review" }),
+      ];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          // No owner credential and no development gateway: only the code lets it in.
+          launch({ fresh: true, engine: "joined" });
+          await steps(`engine-join-welcome-${tag}`, [
+            waitFor({ id: "welcome" }, 120_000),
+            see(lit(SETUP_CODE_WORDS.title)),
+            scrollTo({ text: lit(SETUP_CODE_WORDS.hint) }, "DOWN"),
+          ]);
+          await shoot(`engine-join-welcome-${tag}`, "dark");
+          // Made just before it is pasted: a code lasts five minutes, and a first launch is slow.
+          const link = await engineLink(engine.url, engine.credential);
+          await withSetupCode(`engine-join-review-${tag}`, link, () =>
+            steps(`engine-join-review-${tag}`, [
+              scrollTo({ id: "paste-setup-code" }, "UP"),
+              tap({ id: "paste-setup-code" }),
+              ...enter(tag, link),
+              see(lit(SETUP_CODE_WORDS.connectTo(host))),
+              // At the largest text size the lines are under the fold.
+              scrollTo(
+                { id: "setup-code-address", text: lit(SETUP_CODE_WORDS.addressHere(host)) },
+                "DOWN",
+              ),
+              notSee({ id: "setup-code-expiry" }),
+            ]),
+          );
+          await shoot(`engine-join-review-${tag}`, "dark");
+          // The picture can take minutes on a hosted runner and a code lasts five from when it is
+          // made: back to the paste page, and join with a code made just now.
+          const joined = await engineLink(engine.url, engine.credential);
+          await withSetupCode(`engine-join-fresh-${tag}`, joined, () =>
+            steps(`engine-join-fresh-${tag}`, [
+              // At the largest text size the review has scrolled Back out of view.
+              scrollTo({ id: "setup-code-back" }, "UP"),
+              tap({ id: "setup-code-back" }),
+              waitFor({ id: "setup-code-field" }),
+              ...enter(tag, joined),
+            ]),
+          );
+          await steps(`engine-join-home-${tag}`, [
+            scrollTo({ id: "connect-setup-code" }, "DOWN"),
+            tap({ id: "connect-setup-code" }),
+            waitFor({ id: "home" }, 120_000),
+            waitFor({ id: `bot-${ada}` }, 60_000),
+          ]);
+          launch({ engine: "joined" });
+          await steps(`engine-join-relaunch-${tag}`, [
+            waitFor({ id: "home" }, 120_000),
+            waitFor({ id: `bot-${ada}` }, 60_000),
+          ]);
+          await steps(`engine-join-settings-${tag}`, [
+            ...openSettings,
+            see({ text: SETTINGS_WORDS.computer }),
+            see({ id: "gateway-details-open", text: `.*${lit(computer)}.*` }),
+            scrollTo({ id: "forget-computer", text: lit(ENGINE_CODE_WORDS.forget) }, "DOWN"),
+            see({ id: "disconnect" }),
+            notSee({ id: "forget" }),
+          ]);
+          if (tag === "default") await shoot("engine-settings-computer", "dark");
+          // The page behind the row, in the computer's own words.
+          await steps(`engine-join-settings-page-${tag}`, [
+            scrollTo({ id: "gateway-details-open" }, "UP"),
+            tap({ id: "gateway-details-open" }),
+            waitFor({ id: "gateway-details" }, 20_000),
+            see({ id: "gateway-details-heading", text: lit(SETTINGS_WORDS.computer) }),
+            see({ id: "gateways-open", text: `.*${lit(SETTINGS_WORDS.computers)}.*` }),
+          ]);
+          await shoot(`engine-settings-computer-page-${tag}`, "dark");
+          await steps(`engine-join-settings-facts-${tag}`, [
+            scrollTo({ id: "gateway-address", text: lit(host) }, "DOWN"),
+            scrollTo({ id: "gateway-version-label", text: lit(SETTINGS_WORDS.version) }, "DOWN"),
+            scrollTo({ id: "gateway-device", text: "iPhone 17" }, "DOWN"),
+            scrollTo({ id: "engine-access", text: "Everything" }, "DOWN"),
+            scrollTo({ id: "forget-computer", text: lit(ENGINE_CODE_WORDS.forget) }, "DOWN"),
+            notSee({ id: "granted-scopes" }),
+          ]);
+          // Removed on the computer: the phone says so and dials no more.
+          expect(await revokeDevices(engine.url, engine.credential)).toBe(1);
+          await steps(`engine-join-ended-${tag}`, [
+            waitFor({ id: "engine-session-ended" }, 60_000),
+            scrollTo({ id: "engine-ended", text: lit(ENGINE_CODE_WORDS.ended(computer)) }, "DOWN"),
+            scrollTo({ id: "engine-ended-why", text: lit(ENGINE_CODE_WORDS.endedWhy) }, "DOWN"),
+            scrollTo({ id: "engine-ended-scan", text: lit(SETUP_CODE_WORDS.scan) }, "DOWN"),
+            scrollTo({ id: "forget-computer" }, "DOWN"),
+          ]);
+          await shoot(`engine-join-ended-${tag}`, "dark");
+          // The code it joined with works only once.
+          await withSetupCode(`engine-join-used-${tag}`, joined, () =>
+            steps(`engine-join-used-${tag}`, [
+              scrollTo({ id: "engine-ended-scan" }, "UP"),
+              tap({ id: "engine-ended-scan" }),
+              // A Simulator with a camera asks for it first; either way the code is pasted.
+              {
+                runFlow: {
+                  when: { visible: { text: "Don.t Allow" } },
+                  commands: [tap({ text: "Don.t Allow" })],
+                },
+              },
+              {
+                runFlow: {
+                  when: { visible: { id: "scan-setup-code-paste" } },
+                  commands: [tap({ id: "scan-setup-code-paste" })],
+                },
+              },
+              waitFor({ id: "setup-code-paste" }, 20_000),
+              scrollTo({ id: "setup-code-field" }, "DOWN"),
+              ...enter(tag, joined),
+              scrollTo({ id: "connect-setup-code" }, "DOWN"),
+              tap({ id: "connect-setup-code" }),
+              // At the largest size the line is taller than the screen: seen in part, not whole.
+              {
+                scrollUntilVisible: {
+                  element: {
+                    id: "setup-code-problem",
+                    text: lit(ENGINE_CODE_WORDS["code-refused"]),
+                  },
+                  direction: "DOWN",
+                  visibilityPercentage: 10,
+                  timeout: 60_000,
+                },
+              },
+            ]),
+          );
+          await shoot(`engine-join-refused-${tag}`, "dark");
+          await steps(`engine-join-forget-${tag}`, [
+            scrollTo({ id: "setup-code-back" }, "UP"),
+            tap({ id: "setup-code-back" }),
+            waitFor({ id: "engine-session-ended" }, 20_000),
+            scrollTo({ id: "forget-computer" }, "DOWN"),
+            tap({ id: "forget-computer" }),
+            waitFor(lit(ENGINE_CODE_WORDS.forgetMessage), 20_000),
+            see(lit(ENGINE_CODE_WORDS.forgetTitle(computer))),
+          ]);
+          await shoot(`engine-join-forget-${tag}`, "dark");
+          if (tag === "default") {
+            await steps("engine-join-forgotten", [
+              tap(lit(ENGINE_CODE_WORDS.forgetChoice)),
+              waitFor({ id: "welcome" }, 30_000),
+            ]);
+          } else {
+            // Not forgotten here: the session went when the engine ended it. A relaunch that
+            // dialled with the old token would be refused and show the ended session again.
+            await steps("engine-join-ended-relaunch", [
+              tap("Cancel"),
+              see({ id: "forget-computer" }),
+            ]);
+          }
+          launch({ engine: "joined" });
+          await steps(`engine-join-relaunch-after-${tag}`, [
+            waitFor({ id: "welcome" }, 120_000),
+            notSee({ id: "engine-session-ended" }),
+            notSee({ id: "home" }),
+          ]);
         }
       } finally {
         textSize("large");
