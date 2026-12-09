@@ -64,7 +64,7 @@ describe("what the agent's program says of itself", () => {
   it("is one warning line a turn, its words with no path, and a count of the rest", async () => {
     const said =
       "Under-development features enabled. To suppress this warning, set it in " +
-      "/Users/person/.codex/config.toml.";
+      "/srv/person/settings/config.toml.";
     const e = engine(
       new ScriptedAgent({
         turns: [
@@ -83,7 +83,7 @@ describe("what the agent's program says of itself", () => {
         line: { kind: "agent-warnings", count: 2 },
       },
     ]);
-    expect(JSON.stringify(e.lines())).not.toContain("/Users/person");
+    expect(JSON.stringify(e.lines())).not.toContain("/srv/person");
     await e.turn();
     expect(e.lines().slice(2)).toEqual([
       {
@@ -111,7 +111,7 @@ describe("what the agent's program says of itself", () => {
     const e = engine(
       new ScriptedAgent({
         turns: [
-          [failed("clawtrate"), failed("clawtrate"), failed("/Users/person/servers/docs"), say],
+          [failed("clawtrate"), failed("clawtrate"), failed("/srv/person/servers/docs"), say],
           [failed("clawtrate"), failed(long), say],
         ],
       }),

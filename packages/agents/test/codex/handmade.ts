@@ -561,7 +561,7 @@ function programNotices(): Entry[] {
     note("warning", {
       message:
         "Under-development features enabled: concurrent_reasoning_summaries. To suppress this " +
-        "warning, set `suppress_unstable_features_warning = true` in /home/person/.codex/config.toml.",
+        "warning, set `suppress_unstable_features_warning = true` in /srv/person/settings/config.toml.",
     }),
     open.at(-1)!,
     server("clawtrate", "starting"),
