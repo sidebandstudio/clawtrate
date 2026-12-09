@@ -722,6 +722,21 @@ describe("an install", () => {
     stand.children[0]!.exit(0);
   });
 
+  it("follows Codex's address to the host that serves its installer", async () => {
+    const { stand, fetcher, call } = setUpWork();
+    fetcher.answer = (url) =>
+      url.hostname === "chatgpt.com"
+        ? answer(302, [], "https://releases.openai.com/codex/install.sh")
+        : answer(200, [SCRIPT]);
+    void call("agent.install", { agent: "codex" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    expect(fetcher.asked).toEqual([
+      "https://chatgpt.com/codex/install.sh",
+      "https://releases.openai.com/codex/install.sh",
+    ]);
+    stand.children[0]!.exit(0);
+  });
+
   it("follows a redirect only to the maker's own hosts, and runs nothing after a refused one", async () => {
     const { stand, fetcher, call, attempts } = setUpWork();
     fetcher.answer = (url) =>

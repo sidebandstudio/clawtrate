@@ -58,8 +58,8 @@ export const INSTALLERS: Readonly<Record<BotAgent, InstallerSpec>> = {
   },
   codex: {
     url: "https://chatgpt.com/codex/install.sh",
-    // Only the address's own host: nothing names another the script is served from.
-    hosts: ["chatgpt.com"],
+    // The address's own host, and the one it redirects to, which serves the script.
+    hosts: ["chatgpt.com", "releases.openai.com"],
     // Skips the script's question at its end.
     env: { CODEX_NON_INTERACTIVE: "1" },
     lock: "codex-install.lock",
