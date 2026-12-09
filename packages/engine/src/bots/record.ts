@@ -414,7 +414,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     }),
 
   /**
-   * A new bot from a ready one, named `name`: its settings and subscription as they are now, and
+   * A new bot from a ready one, named `name`: its label, settings and subscription as they are now, and
    * its own files (see `createBot`'s `copyOf`) as they are when the folder is made. The work keeps
    * only the source's id.
    */
@@ -428,10 +428,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // Its files are read as they are: never while its agent may be writing them.
       if (state.botTurnRunning(source.id)) return { refused: BUSY_SOURCE };
       const name = checkName(command.payload.name);
-      const { picture, agent, model, effort, fast, permissions } = source;
+      const { label, picture, agent, model, effort, fast, permissions } = source;
       const bot: Bot = {
         id: freeId((id) => state.bot(id) !== undefined, folderFor(name)),
         name,
+        ...withLabel(label),
         picture,
         agent,
         model,

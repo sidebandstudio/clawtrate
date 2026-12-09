@@ -1254,9 +1254,11 @@ describe("a copy of a bot", () => {
     });
     const subscription = (added.events[0]?.payload.subscription as { id: string }).id;
     const settings = { model: "gpt-x", effort: "high", fast: true, permissions: "ask" };
+    const label = "Keeps the notes";
     const picture = { bytes: Buffer.from(PNG).toString("base64") };
     const from = await w.source({
       ...NOTES,
+      label,
       ...settings,
       subscription,
       picture,
@@ -1335,6 +1337,7 @@ describe("a copy of a bot", () => {
     expect(JSON.parse(readFileSync(join(copy, "bot.json"), "utf8"))).toEqual({
       id: "notes-copy",
       name: "Notes copy",
+      label,
       picture: "picture.png",
       agent: "codex",
       ...settings,
@@ -1345,6 +1348,7 @@ describe("a copy of a bot", () => {
     expect(skills("notes-copy")).toEqual(skills("notes"));
     expect(w.record.shell().bots.find((bot) => bot.id === "notes-copy")).toMatchObject({
       subscription,
+      label,
       picture: "picture.png",
       ...settings,
     });
