@@ -49,11 +49,10 @@ async function onEngine(page: Page) {
         })),
       };
     }) as ClawtrateBridge["invoke"];
-    clawtrateFixture.setState((state) => ({
+    // The engine's check-ins are its routines: no bot has check-ins of its own.
+    clawtrateFixture.setState(({ checkIns: _, ...state }) => ({
       ...state,
       connection: { ...state.connection, engine: true, computer: "this Mac" },
-      // The engine's check-ins are its routines: no bot has check-ins of its own.
-      checkIns: undefined,
       routines: {
         ...state.routines,
         routines: state.routines.routines
@@ -98,6 +97,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const switches = view(page).getByRole("switch");
       await expect(switches).toHaveCount(2);
       await expect(view(page).getByRole("switch", { checked: true })).toHaveCount(1);
+      await expect(view(page).getByTestId("check-in-summary")).toHaveCount(0);
       await picture(page, `routines-engine-list-dark-${size.name}.png`);
     });
 
