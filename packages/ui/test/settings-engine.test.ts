@@ -141,7 +141,7 @@ describe("Settings on the engine", () => {
       expect(html).not.toContain(row);
     expect(html).not.toContain('data-testid="turn-limit"');
     expect(html).toContain("Turn time limit isn't available yet.");
-    expect(html).toContain("Check-ins isn't available yet.");
+    expect(html).toContain("Check-ins aren't available yet.");
     // The line names the thing itself: no title over it.
     expect(html).not.toContain("<span>Turn time limit</span>");
     expect(html).not.toContain("<span>Check-ins</span>");
@@ -149,7 +149,7 @@ describe("Settings on the engine", () => {
     expect(groups(html)).toEqual(["Conversation", "Bots"]);
   });
 
-  it("Computer: this Mac, running, and paired devices not available yet; nothing of a gateway's", () => {
+  it("Computer: this Mac, running, and connecting a phone not available yet; nothing of a gateway's", () => {
     const gateway = draw("gateway", false);
     for (const part of ["OpenClaw settings", "Use another gateway", ">Switch<", ">Disconnect<"])
       expect(gateway).toContain(part);
@@ -158,7 +158,7 @@ describe("Settings on the engine", () => {
     expect(html).toContain('<span class="settings-card-title">This Mac</span>');
     expect(html).toContain("<small>Your bots run here.</small>");
     expect(html).toMatch(/data-testid="gateway-state">.*Running<\/span>/);
-    expect(html).toContain("Paired devices isn't available yet.");
+    expect(html).toContain("Connecting a phone isn't available yet.");
     expect(html).toContain('data-page="details"');
     for (const gone of [">Switch<", ">Disconnect<", "Use another gateway", "pairing", "OpenClaw"])
       expect(html).not.toContain(gone);

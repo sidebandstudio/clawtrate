@@ -31,6 +31,7 @@ import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
 import { BotGuidesPane } from "./BotGuides.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
+import { notAvailableWords } from "./NotAvailable.tsx";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
@@ -349,11 +350,11 @@ function SwitchRow({
 }
 
 /** A row the engine doesn't answer yet: one grey line, which names it, and nothing to press. */
-function NotYetRow({ thing }: { thing: string }) {
+function NotYetRow({ thing, plural = false }: { thing: string; plural?: boolean }) {
   return (
     <div className="b-row" data-testid="not-yet">
       <span className="b-row-main">
-        <small>{`${thing} isn't available yet.`}</small>
+        <small>{notAvailableWords(thing, plural)}</small>
       </span>
     </div>
   );
@@ -1672,7 +1673,7 @@ export function Settings({
             </button>
           )}
         </div>
-        <NotYetRow thing="Paired devices" />
+        <NotYetRow thing="Connecting a phone" />
       </div>
       {phoneCard}
     </div>
@@ -1777,7 +1778,7 @@ export function Settings({
                 )}
                 {!engine && botVoice.row}
                 {engine ? (
-                  <NotYetRow thing={SETTINGS_PAGES.checkins[1]} />
+                  <NotYetRow thing={SETTINGS_PAGES.checkins[1]} plural />
                 ) : (
                   <OpenRow
                     name={SETTINGS_PAGES.checkins[1]}

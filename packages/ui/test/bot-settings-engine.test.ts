@@ -20,6 +20,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { accountInSentence, accountName } from "../src/bots/words.ts";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -193,9 +194,12 @@ describe("a bot's Settings on the engine", () => {
     expect(html).toContain('data-testid="bot-job"');
     expect(html).toContain("Codex's default");
     expect(html).not.toContain("as the gateway lists them");
-    // The account in its own words, its line under the row's name; no fast mode, which the
-    // engine doesn't answer yet.
-    expect(html).toContain("<small>Through Codex on this Mac.</small>");
+    // The plan's whole name, with no line under the row's name (the Account page keeps it); no
+    // fast mode, which the engine doesn't answer yet.
+    expect(html).toContain(
+      '<span class="b-open-body"><span>Account</span><span class="b-open-value"><span>Your ChatGPT plan</span></span></span>',
+    );
+    expect(html).not.toContain("Through Codex on this Mac.");
     expect(html).not.toContain("Fast mode");
     expect(html).not.toContain('data-testid="usage-row"');
     expect(html).not.toContain('data-bs="runs-on"');
@@ -207,5 +211,23 @@ describe("a bot's Settings on the engine", () => {
     });
     expect(gateway).toContain("as the gateway lists them");
     expect(gateway).toContain("Fast mode");
+  });
+});
+
+describe("an account inside a sentence", () => {
+  it("starts the engine's plan title lower-case, and keeps a name a person gave or a gateway's", () => {
+    const folded = foldAccounts(
+      { ...initialState, connection: connectionOf(true) },
+      SHELL,
+      { gatewayId: "gw", target: 1, connectedAt: 9 },
+      9,
+    ).accounts;
+    const plan = folded.accounts[0]!;
+    expect(accountName(plan, folded)).toBe("Your ChatGPT plan");
+    expect(accountInSentence(plan, folded)).toBe("your ChatGPT plan");
+    const work = { ...plan, label: "Work", title: "Work" };
+    expect(accountInSentence(work, folded)).toBe("Work");
+    const gateway = { ...initialAccountsState, accounts: [GATEWAY_CODEX], labels: true };
+    expect(accountInSentence(GATEWAY_CODEX, gateway)).toBe(accountName(GATEWAY_CODEX, gateway));
   });
 });
