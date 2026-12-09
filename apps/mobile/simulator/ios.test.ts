@@ -271,9 +271,11 @@ import {
   engineHandedFiles,
   engineLink,
   engineSent,
+  engineSkills,
   engineSubscription,
   engineTask,
   HANDED,
+  OWN_SKILL,
   refusedLink,
   revokeDevices,
 } from "./engine-fixture.ts";
@@ -11805,6 +11807,60 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-new-bot-setup-ask", "dark");
       } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: skill lines and marks: the \"/\" menu marks the bot's own skill with its name and \"'s own\", uncut at the largest text size, and the agent's skill and command not at all, and a chosen skill's chip reads Skill",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // Long enough that the largest text size cuts it in the mark.
+      const name = "Wilhelmina Featherstonehaugh";
+      const [bot] = await engineBots(engine.url, engine.credential, [name]);
+      const key = await engineSkills(engine.url, engine.credential, bot!);
+      const task = { id: `task-${lit(key)}` };
+      // VoiceOver's words for each row: the bot's own skill marked, the agent's rows not.
+      const own = {
+        id: "composer-menu-row",
+        text: lit(`/${OWN_SKILL}, ${name}'s own, Turn the compost heap.`),
+      };
+      const agentSkill = { id: "composer-menu-row", text: lit("/weeding, Pull the weeds.") };
+      const agentCommand = { id: "composer-menu-row", text: lit("/review, Review the changes") };
+      const chip = { id: "token-chip", text: lit(`Skill, /${OWN_SKILL}`) };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          launch({ fresh: true, engine: true });
+          await steps(`engine-skill-marks-${tag}`, [
+            waitFor({ id: "home" }, 120_000),
+            waitFor({ id: `bot-${bot}` }, 60_000),
+            ...openBotTasks(bot!),
+            waitFor(task, 60_000),
+            tap(task),
+            waitFor({ id: "composer-field" }, 60_000),
+            typeInto("composer-field", "/"),
+            waitFor(own, 60_000),
+            // At the largest size the list shows only its first row; the agent's are below it.
+            ...(size === "large" ? [see(agentSkill), see(agentCommand)] : []),
+            notSee({ id: "composer-menu-row", text: `/weeding, .*${lit("'s own")}.*` }),
+            notSee({ id: "composer-menu-row", text: `/review, .*${lit("'s own")}.*` }),
+          ]);
+          await shoot(`engine-skill-marks-${tag}`, "dark");
+          if (size !== "large") continue;
+          await steps("engine-skill-chip", [
+            ...tapUntilShown(own, chip, "Choose the bot's own skill"),
+            notSee({ id: "composer-menu" }),
+          ]);
+          await shoot("engine-skill-chip", "dark");
+        }
+      } finally {
+        textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
