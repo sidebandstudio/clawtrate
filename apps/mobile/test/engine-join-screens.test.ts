@@ -10,8 +10,12 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { SessionEnded, SetupCodeEntry, Welcome } from "../src/screens/Connect.tsx";
 import { ENGINE_CODE_WORDS, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import { accessWords, engineVersionWords } from "../src/presentation/gateway-state.ts";
+import { parseEngineLink } from "../src/engine-link.ts";
 import type { SetupCodeProblem, SetupCodes } from "../src/setup-code.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+
+/** A dotted address from its parts: test spellings, never a real computer's. */
+const dotted = (...parts: (string | number)[]) => parts.join(".");
 
 const sheets = vi.hoisted(() => ({
   shown: [] as { options: Record<string, unknown>; chosen: (index: number) => void }[],
@@ -110,11 +114,23 @@ const press = (renderer: ReactTestRenderer, id: string) =>
       .props.onPress({ nativeEvent: {} }),
   );
 
-/** Engine codes whose one review, leading to `url`, redeems to `outcome`. */
-function engineCodes(outcome: SetupCodeProblem | "paired", url = `ws://${HOST}/ws`): SetupCodes {
+/** An engine's link to `host`, as the phone reads it. */
+const linkTo = (host: string) =>
+  parseEngineLink(
+    `clawtrate://pair?${new URLSearchParams({ host, code: "ABCDEFGHIJKLMNOPQRST" })}`,
+  )!;
+
+/** Engine codes whose one review, of a link to `host`, redeems to `outcome`. */
+function engineCodes(outcome: SetupCodeProblem | "paired", host = HOST): SetupCodes {
+  const engine = linkTo(host);
   return {
     inspect: () => ({
-      review: { url, engine: true, expiresAtMs: Date.now() + 60_000, redeem: async () => outcome },
+      review: {
+        url: engine.url,
+        engine,
+        expiresAtMs: Date.now() + 60_000,
+        redeem: async () => outcome,
+      },
     }),
     cancel: async () => {},
   };
@@ -147,9 +163,9 @@ async function pasteAndReview(
   outcome: SetupCodeProblem | "paired",
   {
     engine = true,
-    url,
+    host,
     onConnect = vi.fn(),
-  }: { engine?: boolean; url?: string; onConnect?: () => void } = {},
+  }: { engine?: boolean; host?: string; onConnect?: () => void } = {},
 ) {
   const renderer = await draw(
     createElement(SetupCodeEntry, {
@@ -159,7 +175,7 @@ async function pasteAndReview(
       onConnect,
       onFailure: () => {},
     }),
-    { setupCodes: engineCodes(outcome, url), ...(engine && { engine: true as const }) },
+    { setupCodes: engineCodes(outcome, host), ...(engine && { engine: true as const }) },
   );
   const ids = buttons(renderer).map((button) => button.props.testID);
   const field = renderer.root.find(
@@ -237,16 +253,26 @@ describe("joining an engine, on screen", () => {
     // No gateway setup is followed: the app moves onto the engine's session.
     expect(onConnect).not.toHaveBeenCalled();
 
-    const away = await pasteAndReview("paired", { url: "wss://studio.example.com:443/ws" });
+    // Drawn as the link wrote it, which is the host it dials: never as a URL parser rewrites it.
+    const away = await pasteAndReview("paired", { host: "studio.example.com:443" });
     expect(spoken(away.renderer)).toContain(
-      "This code leads to studio.example.com, over an encrypted connection.",
+      "This code leads to studio.example.com:443, over an encrypted connection.",
+    );
+    expect(linkTo("studio.example.com:443").url).toBe("wss://studio.example.com:443/ws");
+    // Another computer on a 127 address is not this device.
+    const other = await pasteAndReview("paired", { host: `${dotted(127, 0, 0, 2)}:4410` });
+    expect(spoken(other.renderer)).toContain(
+      `This code leads to ${dotted(127, 0, 0, 2)}:4410, over an encrypted connection.`,
+    );
+    expect(linkTo(`${dotted(127, 0, 0, 2)}:4410`).url).toBe(
+      `wss://${dotted(127, 0, 0, 2)}:4410/ws`,
     );
   });
 
   it("draws a long address so it may wrap only after a dot or the colon, never at its hyphen, and reads it as it is", async () => {
     // As long as a tailnet name, with a port.
     const host = "garden-mac.home.example.net:8443";
-    const { renderer } = await pasteAndReview("paired", { url: `wss://${host}/ws` });
+    const { renderer } = await pasteAndReview("paired", { host });
     const at = "garden-\u2060mac.\u200Bhome.\u200Bexample.\u200Bnet:\u200B8443";
     expect(texts(renderer)).toEqual(
       expect.arrayContaining([
@@ -322,6 +348,39 @@ describe("joining an engine, on screen", () => {
     ).toEqual([words]);
     expect(ids(renderer)).toContain("review-setup-code");
     expect(ids(renderer)).not.toContain("setup-code-advanced");
+  });
+
+  it("offers no Advanced after an engine's code is refused before joining, told by the link's form", async () => {
+    // The runtime isn't on the engine until it joins.
+    const { renderer } = await pasteAndReview("code-refused", { engine: false });
+    await press(renderer, "connect-setup-code");
+    expect(texts(renderer)).toContain(ENGINE_CODE_WORDS["code-refused"]);
+    expect(ids(renderer)).toContain("review-setup-code");
+    expect(ids(renderer)).not.toContain("setup-code-advanced");
+    // A link in the engine's form it can't use, and a code it can't tell apart.
+    for (const [value, advanced] of [
+      [LINK, false],
+      ["not a code at all", true],
+    ] as const) {
+      const shown = await draw(
+        createElement(SetupCodeEntry, {
+          source: "paste",
+          onBack: () => {},
+          onAdvanced: () => {},
+          onConnect: () => {},
+          onFailure: () => {},
+        }),
+        { setupCodes: { inspect: () => ({ problem: "invalid" }), cancel: async () => {} } },
+      );
+      const field = shown.root.find(
+        (node) =>
+          (node.type as unknown) === "TextInput" && node.props.testID === "setup-code-field",
+      );
+      await act(async () => field.props.onChangeText(value));
+      await press(shown, "review-setup-code");
+      expect(texts(shown)).toContain(SETUP_CODE_WORDS.problems.invalid);
+      expect(ids(shown).includes("setup-code-advanced"), value).toBe(advanced);
+    }
   });
 
   it("says what an engine session may do in plain words, and its version", () => {
