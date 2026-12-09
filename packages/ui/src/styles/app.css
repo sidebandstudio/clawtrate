@@ -1502,6 +1502,15 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
+/* What a step will send, whole and as written, before it is pressed. */
+.empty .empty-text {
+  max-width: 60ch;
+  margin-top: var(--space-3);
+  text-align: start;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 /* new: an empty state offers its next step where it explains it. */
 .empty-actions {
   display: flex;

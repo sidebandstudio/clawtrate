@@ -1568,6 +1568,7 @@ export function Shell({
                               state: setupAsk.state,
                               ask: () => askSetup(task.key, setupAsk),
                               refused: setupAsk.refused,
+                              ...(state.connection.engine ? { text: setupAsk.text } : {}),
                             }
                           : null
                       }
