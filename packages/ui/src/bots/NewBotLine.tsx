@@ -3,16 +3,22 @@
 // hasn't been asked to set itself up yet; Undo removes that bot while nobody has written to it.
 
 import {
+  botMainConversationKey,
+  gatewayStamp,
   newBotLineWords,
   setupMessage,
   undoOffered,
   type Bot,
+  type ClawtrateBridge,
   type ClawtrateState,
+  type EngineLine,
   type NewBotLine,
 } from "@clawtrate/core";
+import { useContext, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { OpenTaskContext, type OpenTask } from "../cards/context.tsx";
 import { CloseIcon } from "../icons.tsx";
-import { requestSetupAsk } from "./setup-ask.ts";
+import { requestSetupAsk, setupAskFor } from "./setup-ask.ts";
 
 export const OPEN = "Open";
 export const UNDO = "Undo";
@@ -93,5 +99,115 @@ export function NewBotLines({ bot }: { bot: Bot }) {
         </section>
       ))}
     </div>
+  );
+}
+
+/**
+ * On the engine, Open: the new bot's main conversation, offering to ask it to set up with the
+ * whole job read from the bot (its "What it's for"), never the line's cut one. With no job read,
+ * the conversation opens with nothing offered.
+ */
+export async function openMadeBot(
+  bridge: Pick<ClawtrateBridge, "invoke">,
+  botId: string,
+  mainKey: string,
+  openTask: OpenTask | null,
+): Promise<void> {
+  const job = await bridge.invoke({ type: "readBotJob", botId }).then(
+    (read) => read.job,
+    () => null,
+  );
+  const ask = job === null ? undefined : setupAskFor(botId, job, null);
+  if (ask && requestSetupAsk(ask)) return;
+  openTask?.(botId, mainKey);
+}
+
+/**
+ * On the engine, the line in the maker's task, in place: "<Maker> made <New bot>.", the job it was
+ * given in grey under it, then Open and Undo. It is part of the task's record, so it has no Close.
+ * Undo goes while it runs; the record's `undone` says the bot was removed, on every device. A
+ * refusal says the engine's words after the line, and Undo goes; a removal that failed keeps it.
+ */
+export function MadeLine({
+  line,
+  maker,
+}: {
+  line: Extract<EngineLine, { kind: "bot-made" }>;
+  maker: string;
+}) {
+  const bridge = useBridge();
+  const state = useClawtrateState();
+  const openTask = useContext(OpenTaskContext);
+  const { connection } = state;
+  // What this view's Undo of this line came to: running, or refused in the engine's words.
+  const [pressed, setPressed] = useState<{ makeId: string; refused: string | null } | null>(null);
+  const mine = pressed?.makeId === line.makeId ? pressed : null;
+  const removing = !line.undone && mine !== null && mine.refused === null;
+  const refused = line.undone ? null : (mine?.refused ?? null);
+  const settled = line.undone || removing;
+  const listed = state.bots.some((bot) => bot.id === line.botId);
+  const canUndo =
+    !settled &&
+    refused === null &&
+    connection.status === "connected" &&
+    connection.canAdmin &&
+    !bridge.info.readOnly;
+  const undo = () => {
+    setPressed({ makeId: line.makeId, refused: null });
+    bridge.invoke({ type: "undoNewBot", run: line.makeId, stamp: gatewayStamp(connection) }).then(
+      () => setPressed(null),
+      (error: unknown) =>
+        setPressed({
+          makeId: line.makeId,
+          refused: error instanceof Error ? error.message : String(error),
+        }),
+    );
+  };
+  const open = () =>
+    void openMadeBot(
+      bridge,
+      line.botId,
+      botMainConversationKey(line.botId, state.tasksByBot[line.botId]),
+      openTask,
+    );
+  const words = line.undone
+    ? `${line.name} was removed.`
+    : removing
+      ? `Removing ${line.name}…`
+      : `${maker} made ${line.name}.`;
+  return (
+    <section
+      className="c-composer-note name-line engine-note"
+      data-tone="neutral"
+      aria-label={`A new bot from ${maker}`}
+      data-testid="engine-line"
+    >
+      <div className="name-line-words">
+        <p role="status">
+          {words}
+          {refused !== null && <span> {refused}</span>}
+        </p>
+        {!settled && (
+          <p className="made-line-job">
+            {line.job}
+            {line.jobCut ? "…" : ""}
+          </p>
+        )}
+      </div>
+      {!settled && (listed || canUndo) && (
+        <div className="name-line-actions">
+          {listed && (
+            <button type="button" className="button" data-size="sm" onClick={open}>
+              {OPEN}
+            </button>
+          )}
+          {canUndo && (
+            <button type="button" className="button" data-size="sm" onClick={undo}>
+              {UNDO}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

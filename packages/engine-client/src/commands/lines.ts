@@ -1,0 +1,83 @@
+// Undo on a line the engine wrote in a task: a bot a bot made, removed (`bot.make.undo`), and a
+// bot's own rename, put back (`bot.rename.undo`). Each resolves once its line says it is undone,
+// or once the work failed, when the line keeps its Undo; a refusal is the engine's, in its words.
+import type { EngineLine } from "@clawtrate/core";
+import type { ShellBot } from "@clawtrate/engine/wire";
+import type { EngineClient } from "../client.ts";
+import { EngineRefusal } from "../requests.ts";
+import type { Handlers } from "../session.ts";
+import { heldTo, untilBot } from "./bots.ts";
+
+/** The line `match` finds in a task this client shows; undefined when none shows it. */
+function shownLine(
+  client: EngineClient,
+  match: (line: EngineLine) => boolean,
+): EngineLine | undefined {
+  for (const transcript of Object.values(client.state.transcripts)) {
+    const found = transcript.items.find((item) => item.engineLine && match(item.engineLine));
+    if (found) return found.engineLine;
+  }
+  return undefined;
+}
+
+const undoneOrUnseen = (line: EngineLine | undefined) =>
+  line === undefined || ("undone" in line && line.undone);
+
+/**
+ * Sends the undo; a refusal is thrown. Then waits on the bot until `done` or its work fails. An
+ * outcome not known resolves too: the line still offers Undo, so it can be pressed again.
+ */
+async function undo(
+  client: EngineClient,
+  kind: string,
+  payload: Record<string, string>,
+  botId: string | undefined,
+  done: (bot: ShellBot | undefined) => boolean,
+): Promise<void> {
+  const before = botId === undefined ? null : (client.bot(botId)?.failure ?? null);
+  try {
+    await client.command(kind, payload);
+    if (botId === undefined) return;
+    await untilBot(
+      client,
+      botId,
+      (bot) => (bot !== undefined && bot.failure !== null && bot.failure !== before) || done(bot),
+    );
+  } catch (error) {
+    if (error instanceof EngineRefusal) throw error;
+  }
+}
+
+export const LINE_COMMANDS = {
+  async undoNewBot(command, { client }) {
+    heldTo(client, command.stamp);
+    const makeId = command.run;
+    const made = (line: EngineLine) => line.kind === "bot-made" && line.makeId === makeId;
+    const line = shownLine(client, made);
+    const botId = line?.kind === "bot-made" ? line.botId : undefined;
+    await undo(
+      client,
+      "bot.make.undo",
+      { makeId },
+      botId,
+      (bot) =>
+        (bot === undefined || bot.status === "removed") &&
+        undoneOrUnseen(shownLine(client, made)),
+    );
+  },
+  async undoBotName(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, run: renameId } = command;
+    const renamed = (line: EngineLine) =>
+      line.kind === "bot-renamed" && line.renameId === renameId;
+    await undo(
+      client,
+      "bot.rename.undo",
+      { botId, renameId },
+      botId,
+      (bot) =>
+        bot === undefined ||
+        (bot.renameId !== renameId && undoneOrUnseen(shownLine(client, renamed))),
+    );
+  },
+} satisfies Handlers;

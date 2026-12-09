@@ -32,6 +32,8 @@ export function botOf(bot: ShellBot): Bot {
     theme: bot.label,
     model: bot.model,
     isDefault: false,
+    // Undo of a rename is offered only for the one it can still undo.
+    ...(bot.renameId !== null && bot.previousName !== null ? { renameId: bot.renameId } : {}),
   };
 }
 

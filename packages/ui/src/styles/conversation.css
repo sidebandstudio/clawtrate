@@ -1840,6 +1840,26 @@ button.reaction {
   font-size: 0.92em;
 }
 
+/* On the engine, a bot's own line in its task (a bot it made, its own rename): a note in place. */
+.engine-note {
+  margin-block: 4px;
+}
+
+.engine-note .name-line-words {
+  display: grid;
+  gap: 2px;
+}
+
+/* The job a made bot was given: two lines at most, then "…". */
+.made-line-job {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
 .composer-menu-note {
   margin: 0;
   padding: 8px 10px;
