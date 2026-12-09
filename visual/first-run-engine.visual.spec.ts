@@ -335,6 +335,106 @@ test.describe("The engine's first run on another computer at 1440", () => {
     expect(kept).not.toContain("made-up-address");
   });
 
+  for (const url of ["javascript:alert(1)", "file:///etc/hosts", "made-up-scheme://sign-in"])
+    test(`an address that isn't an https page, ${url.split(":")[0]}:, opens nothing`, async ({
+      page,
+    }) => {
+      await firstRun(
+        page,
+        [row("claude", "not-signed-in"), row("codex", "ready")],
+        "studio",
+        false,
+      );
+      await opens(page);
+      await answers(page, {
+        signInAgent: { result: "started", way: "paste", url, expiresAt: LATER },
+        stopAgentSignIn: undefined,
+      });
+      await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
+      const claude = agentRow(page, "claude");
+      await expect(claude).toContainText("Sign-in didn't finish.");
+      await expect(claude.getByRole("button", { name: "Try again" })).toBeVisible();
+      await expect(claude.getByRole("link")).toHaveCount(0);
+      expect(await opened(page)).toEqual([]);
+      expect(await calls(page)).toEqual([
+        { type: "signInAgent", agent: "claude", away: true },
+        { type: "stopAgentSignIn", agent: "claude", away: true },
+      ]);
+    });
+
+  test("Codex's page that isn't https is never linked", async ({ page }) => {
+    await firstRun(page, [row("codex", "not-signed-in")], "studio", false);
+    // Before its code comes, the step says what it does without one.
+    await answers(page, { signInAgent: "hold" });
+    const codex = agentRow(page, "codex");
+    await codex.getByRole("button", { name: "Sign in" }).click();
+    await expect(codex).toContainText("Sign in with a code on OpenAI's page.");
+    await expect(codex).not.toContainText("this code");
+    await answers(page, {
+      signInAgent: {
+        result: "started",
+        way: "device",
+        url: "javascript:alert(1)",
+        code: "WXRT-4KQ9",
+        expiresAt: LATER,
+      },
+      stopAgentSignIn: undefined,
+    });
+    await codex.getByRole("button", { name: "Sign in" }).click();
+    await expect(codex).toContainText("Sign-in didn't finish.");
+    await expect(codex.getByRole("link")).toHaveCount(0);
+    await expect(codex.locator("code")).toHaveCount(0);
+  });
+
+  test("two quick submits of the code send it once", async ({ page }) => {
+    await firstRun(page, [row("claude", "not-signed-in")], "studio", false);
+    await opens(page);
+    await answers(page, {
+      signInAgent: { result: "started", way: "paste", url: ADDRESS, expiresAt: LATER },
+      sendAgentSignInCode: "hold",
+    });
+    await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
+    const field = agentRow(page, "claude").getByRole("textbox", { name: "Paste the code" });
+    await field.fill("made-up-pasted-code-91d2");
+    await field.evaluate((input) => {
+      const form = (input as HTMLInputElement).form!;
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+    await expect(field).toHaveCount(0);
+    expect(
+      (await calls(page)).filter(
+        (each) => (each as { type: string }).type === "sendAgentSignInCode",
+      ),
+    ).toHaveLength(1);
+  });
+
+  test("a reconnect clears what was typed, and the new sign-in's field starts empty", async ({
+    page,
+  }) => {
+    await firstRun(page, [row("claude", "not-signed-in")], "studio", false);
+    await opens(page);
+    await answers(page, {
+      signInAgent: { result: "started", way: "paste", url: ADDRESS, expiresAt: LATER },
+      stopAgentSignIn: undefined,
+    });
+    const claude = agentRow(page, "claude");
+    await claude.getByRole("button", { name: "Sign in" }).click();
+    await claude.getByRole("textbox", { name: "Paste the code" }).fill("made-up-stale-code");
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, hello: state.connection.hello + 1 },
+      }));
+    });
+    await claude.getByRole("button", { name: "Open sign-in page" }).click();
+    await expect(claude.getByRole("textbox", { name: "Paste the code" })).toHaveValue("");
+    expect(await opened(page)).toEqual([ADDRESS, ADDRESS]);
+  });
+
   test("a refused code reads the design's line, with the page to open again", async ({ page }) => {
     await firstRun(page, [row("claude", "not-signed-in")], "studio", false);
     await opens(page);

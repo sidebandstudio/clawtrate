@@ -91,6 +91,7 @@ export const FIRST_RUN_WORDS = {
   pasteCode: "Paste the code",
   waitingForCode: "Waiting for the code",
   codeRefused: "That code didn't work. Open the sign-in page again for a new one.",
+  deviceStart: "Sign in with a code on OpenAI's page.",
   deviceLine: "Enter this code on OpenAI's page.",
   openThePage: "Open the page",
   waitingForEntry: "Waiting for you to enter the code",

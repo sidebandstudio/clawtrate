@@ -102,6 +102,16 @@ function Step({
   );
 }
 
+/** The engine's address as a page to open: an https one only, never another scheme. */
+function httpsPage(url: string): string | null {
+  try {
+    const page = new URL(url);
+    return page.protocol === "https:" ? page.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /** An away sign-in under way, as its one answer gave it: held by this step alone, never kept. */
 type Held =
   | { way: "paste"; url: string; expiresAt: number; hello: number; opened: boolean; sent: boolean }
@@ -138,23 +148,38 @@ function AwaySignIn({
   const [code, setCode] = useState("");
   /** Whether a sign-in this step started may still run there. */
   const live = useRef(false);
+  /** Set the moment a code goes: a second submit in the same frame sends nothing. */
+  const sending = useRef(false);
   const stop = () => {
     live.current = false;
     return bridge.invoke({ type: "stopAgentSignIn", agent, away: true }).catch(() => {});
   };
+  /** Ends what is held: what was typed goes with it. */
+  const drop = () => {
+    setHeld(null);
+    setCode("");
+  };
   const start = (open: boolean) => {
     setEnd(null);
-    setHeld(null);
+    drop();
+    sending.current = false;
     live.current = true;
     bridge.invoke({ type: "signInAgent", agent, away: true }).then(
       (answer) => {
         if (answer.result === "started" && "way" in answer) {
+          // Only an https page is opened or linked; any other address ends it here.
+          const url = httpsPage(answer.url);
+          if (url === null) {
+            setEnd("failed");
+            void stop();
+            return;
+          }
           if (answer.way === "paste") {
-            if (open) window.open(answer.url, "_blank", "noopener,noreferrer");
-            const { url, expiresAt } = answer;
+            if (open) window.open(url, "_blank", "noopener,noreferrer");
+            const { expiresAt } = answer;
             setHeld({ way: "paste", url, expiresAt, hello, opened: open, sent: false });
           } else {
-            const { url, code, expiresAt } = answer;
+            const { code, expiresAt } = answer;
             setHeld({ way: "device", url, code, expiresAt, hello });
           }
           return;
@@ -187,7 +212,7 @@ function AwaySignIn({
   useEffect(() => {
     if (expiresAt === undefined) return;
     const timer = setTimeout(() => {
-      setHeld(null);
+      drop();
       setEnd("expired");
       void stop();
     }, expiresAt - Date.now());
@@ -209,7 +234,7 @@ function AwaySignIn({
   if (held !== null && row.signingIn && held.running !== true) setHeld({ ...held, running: true });
   else if (held?.running === true && !row.signingIn) {
     // Ended there; a stop on leaving finds none, which is all it says.
-    setHeld(null);
+    drop();
     const ended = row.lastSignIn;
     setEnd(
       ended === "code-refused"
@@ -224,11 +249,12 @@ function AwaySignIn({
   const send = (event: FormEvent) => {
     event.preventDefault();
     const given = code.trim();
+    if (sending.current || given === "" || held?.way !== "paste" || held.sent) return;
+    sending.current = true;
     setCode("");
-    if (given === "" || held?.way !== "paste") return;
     setHeld({ ...held, sent: true });
     bridge.invoke({ type: "sendAgentSignInCode", agent, code: given }).catch(() => {
-      setHeld(null);
+      drop();
       setEnd("refused");
       void stop();
     });
@@ -245,7 +271,7 @@ function AwaySignIn({
       <Step n={2} at="now" title={W.signInDidnt} line={W.signInDidntLine(facts.name)}>
         <div className="fr-acts">
           <Button primary={primary} onClick={() => start(true)}>
-            {W.signIn}
+            {W.tryAgain}
           </Button>
           <Button primary={false} onClick={checkAgain}>
             {W.checkAgain}
@@ -289,7 +315,7 @@ function AwaySignIn({
         n={2}
         at="now"
         title={title}
-        line={W.deviceLine}
+        line={W.deviceStart}
         action={
           <Button primary={primary} onClick={() => start(true)}>
             {W.signIn}
