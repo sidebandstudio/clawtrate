@@ -68,10 +68,7 @@ describe("migration 12", () => {
     testRecord(path).close();
     const after = new DatabaseSync(path, { enableForeignKeyConstraints: true });
     onTestFinished(() => after.close());
-    // A turn from before that is not waiting is taken as given to the agent's program.
-    expect(after.prepare("SELECT * FROM turns").all()).toEqual(
-      before.map((row) => ({ ...row, handed_at: 1 })),
-    );
+    expect(after.prepare("SELECT * FROM turns").all()).toEqual(before);
     expect(after.prepare("SELECT count(*) AS n FROM items").get()).toEqual({ n: 1 });
     expect(after.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     after.exec(`

@@ -18,6 +18,7 @@ import type {
   Decider,
   FollowCursor,
   FollowResult,
+  Message,
   NewEvent,
   Payload,
   Projector,
@@ -58,7 +59,6 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   error: row.error === null ? null : String(row.error),
   made: JSON.parse(String(row.made_json)) as string[],
   refusedFor: row.refused_for == null ? null : String(row.refused_for),
-  answer: row.answer_json == null ? null : (JSON.parse(String(row.answer_json)) as Payload),
 });
 
 export class EngineRecord {
@@ -98,6 +98,35 @@ export class EngineRecord {
   /** The task whole, or with only its newest `limit` messages. */
   snapshot(taskId: string, limit?: number): Snapshot {
     return transaction(this.#db, () => log.snapshot(this.#db, taskId, limit), "DEFERRED");
+  }
+
+  /**
+   * What a bot reads of a task: the newest `limit` messages its agent's program was given, before
+   * the message `before` when named, and whether there are earlier ones. Undefined when `before`
+   * is not a message of the task.
+   */
+  givenMessages(
+    taskId: string,
+    limit: number,
+    before?: string,
+  ): { messages: Message[]; earlier: boolean } | undefined {
+    const db = this.#db;
+    return transaction(
+      db,
+      () => {
+        const from =
+          before === undefined
+            ? undefined
+            : db
+                .prepare("SELECT ordinal FROM messages WHERE id = ? AND task_id = ?")
+                .get(before, taskId);
+        if (before !== undefined && from === undefined) return undefined;
+        const at = from === undefined ? {} : { before: Number(from.ordinal) };
+        const { messages, earlier } = log.page(db, taskId, { limit, ...at, given: true });
+        return { messages, earlier };
+      },
+      "DEFERRED",
+    );
   }
 
   /** `at`, the time now, leaves out a usage limit whose reset has passed. */
@@ -239,12 +268,6 @@ export class EngineRecord {
       enqueueEffect(db, this.#newId(), command.id, effect, command.at);
     }
     settle.run("accepted", null, log.headSequence(db), JSON.stringify(made), null, command.id);
-    if (decision.answer !== undefined) {
-      db.prepare("UPDATE receipts SET answer_json = ? WHERE command_id = ?").run(
-        JSON.stringify(decision.answer),
-        command.id,
-      );
-    }
     return {
       result: { committed: true, receipt: this.#receipt(command.id), events },
       queued: decision.effects.length > 0,

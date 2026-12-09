@@ -20,7 +20,8 @@ export const readTask = defineTool({
     "Reads a task: one of your own, one you started with start_task or message_bot, or one the " +
     "person linked in a message of the task you are in, while that message is there. Returns " +
     `JSON: its id, title and status, and up to its last ${READ_TASK_MESSAGES} messages, oldest ` +
-    "first, each with its role (person, bot or system), its text and when it was sent in " +
+    "first (a message still waiting, or one that could not be started, is not shown), each " +
+    "with its role (person, bot or system), its text and when it was sent in " +
     "milliseconds since 1970. A message another bot sent has the role bot and from_bot, that " +
     "bot's id and name (null once it is removed). A run of a check-in you scheduled has the role " +
     "check-in and check_in, its id and name (null once it is removed). left_out says how many of the last messages " +
@@ -48,16 +49,10 @@ export const readTask = defineTool({
       if (refusal !== undefined) return refuse(refusal);
     }
     if (task === undefined) return refuse(LINK_GONE);
-    const read =
-      before === undefined
-        ? { value: context.record.snapshot(id, READ_TASK_MESSAGES) }
-        : context.record.readers()["task.history"]!({
-            taskId: id,
-            before,
-            limit: READ_TASK_MESSAGES,
-          });
-    if (!("value" in read)) return refuse(NOT_A_MARK);
-    const { messages, earlier } = read.value as { messages: Message[]; earlier: boolean };
+    // Only what a bot's agent program was given.
+    const read = context.record.givenMessages(id, READ_TASK_MESSAGES, before);
+    if (read === undefined) return refuse(NOT_A_MARK);
+    const { messages, earlier } = read;
     const { bots } = context.record.shell();
     const whose = (message: Message) => {
       if (message.fromBot === null) return { role: message.role };

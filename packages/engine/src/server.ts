@@ -335,8 +335,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(refusedFor !== null && { taskId: refusedFor }),
         };
       }
-      const { resultSequence: sequence, made, answer } = receipt;
-      return { t: "result", id, ok: true, committed, sequence, made, ...(answer && { answer }) };
+      const { resultSequence: sequence, made } = receipt;
+      return { t: "result", id, ok: true, committed, sequence, made };
     } catch (error) {
       lastError = error;
       return { t: "result", id, ok: false, reason: "failed" };
