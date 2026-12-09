@@ -10,6 +10,7 @@ import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { checkedMessage, sendToTask } from "../turns/commands.ts";
 import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
 import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
+import { shownName } from "../bots/index.ts";
 import { servedType } from "./send-file.ts";
 
 /**
@@ -326,7 +327,8 @@ export const TASK_HANDED_PAGE = 200;
  */
 export const TOOL_READERS: Record<string, Reader> = {
   /**
-   * The files the task's bot handed over with `send_file`, newest first: each is the one file a
+   * The files the task's bot handed over with `send_file`, newest first, each name cleaned for
+   * showing as a folder's names are (`shownName`): each is the one file a
    * bot's message names (`file_json`), never one a person attached (`files_json`). A page after
    * the ordinal `after`, of at most `TASK_HANDED_PAGE`, with the task's total; `next` is the
    * ordinal the next page starts after, null on the last.
@@ -356,7 +358,7 @@ export const TOOL_READERS: Record<string, Reader> = {
     const total = Number(db.prepare(`SELECT COUNT(*) AS n ${handed}`).get(taskId)?.n ?? 0);
     const files = rows.slice(0, size).map((row) => ({
       id: String(row.id),
-      name: String(row.name),
+      name: shownName(String(row.name)),
       type: servedType(String(row.type)),
       size: Number(row.size),
       at: Number(row.created_at),

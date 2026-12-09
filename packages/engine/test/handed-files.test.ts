@@ -97,6 +97,16 @@ describe("task.handed", () => {
     expect(READ_SCOPES["task.handed"]).toBe("read");
   });
 
+  it("gives each name cleaned for showing, as a folder's names are", () => {
+    const t = task();
+    const raw = "two\nlines‮​\u0007.txt";
+    const file = t.hand(raw);
+    expect((handed(t.record, t.taskId).files as Frame[])[0]).toMatchObject({
+      id: file.id,
+      name: "two�lines���.txt",
+    });
+  });
+
   it("gives a page at a time, never more than its limit", () => {
     const t = task();
     const files = Array.from({ length: TASK_HANDED_PAGE + 2 }, (_, n) => t.hand(`f-${n}.txt`));
