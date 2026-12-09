@@ -710,8 +710,9 @@ export function Editor({
           {words.written ? <code>{words.text}</code> : words.text}
           {draft.locked.tz && `, ${zoneCity(draft.locked.tz)}`}
           <br />
-          This schedule was set on the gateway. You can rename the routine and change its
-          instruction here; change its schedule on the gateway.
+          {engine
+            ? "This schedule can't be changed in this editor. You can rename the routine and change its instruction here. To run it at other times, make a new routine and delete this one."
+            : "This schedule was set on the gateway. You can rename the routine and change its instruction here; change its schedule on the gateway."}
         </div>
       </div>
     );

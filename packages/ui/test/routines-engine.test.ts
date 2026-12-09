@@ -137,17 +137,18 @@ function view(state: ClawtrateState, nav: Partial<RoutinesNav> = {}): string {
 const draw = (engine: boolean, chosen: string | null = null) =>
   view(stateOf(engine, LISTED), { bot: chosen });
 
-const editor = (engine: boolean) => {
+const editor = (engine: boolean, editing?: Routine) => {
   // A dialog notes what had focus as it opens.
   vi.stubGlobal("document", { activeElement: null });
   onTestFinished(() => void vi.unstubAllGlobals());
-  const state = stateOf(engine, LISTED);
+  const state = stateOf(engine, editing === undefined ? LISTED : [editing]);
   return render(
     state,
     createElement(Editor, {
       state,
       info,
-      target: { mode: "new", botId: "otto" },
+      target:
+        editing === undefined ? { mode: "new", botId: "otto" } : { mode: "edit", routine: editing },
       onClose: () => {},
       onSaved: () => {},
     }),
@@ -355,5 +356,22 @@ describe("the Routines page on the engine", () => {
     );
 
     for (const html of [page(true), sent(true), gone(true)]) expect(html).not.toMatch(/gateway/i);
+  });
+
+  it("says what the editor can't change of a schedule it can't edit; a gateway's says its own", () => {
+    // Every 90 seconds: no count of minutes or hours the editor offers.
+    const odd = { ...LISTED[0]!, schedule: { ...LISTED[0]!.schedule, everyMs: 90_000 } };
+    const locked = (engine: boolean) =>
+      editor(engine, odd)
+        .match(/data-testid="locked">.*?<br\/>([^<]+)<\/div>/)?.[1]
+        ?.replaceAll("&#x27;", "'");
+    expect(locked(true)).toBe(
+      "This schedule can't be changed in this editor. You can rename the routine and change its " +
+        "instruction here. To run it at other times, make a new routine and delete this one.",
+    );
+    expect(locked(false)).toBe(
+      "This schedule was set on the gateway. You can rename the routine and change its " +
+        "instruction here; change its schedule on the gateway.",
+    );
   });
 });
