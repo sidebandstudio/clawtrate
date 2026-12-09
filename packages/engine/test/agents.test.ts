@@ -289,7 +289,12 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const until = (check: () => void) => vi.waitFor(check, { timeout: 5_000, interval: 5 });
 
 function setUpWork(
-  options: { setUp?: boolean; env?: Record<string, string>; platform?: NodeJS.Platform } = {},
+  options: {
+    setUp?: boolean;
+    env?: Record<string, string>;
+    platform?: NodeJS.Platform;
+    home?: string;
+  } = {},
 ) {
   const folder = tempDir("agents-path-");
   const cwd = tempDir("engine-home-");
@@ -300,7 +305,7 @@ function setUpWork(
   const stand = setUpStand();
   const clock = countingClock();
   const env = options.env ?? { PATH: folder, [MARKER]: "from-the-engine" };
-  const home = realpathSync(tempDir("person-"));
+  const home = options.home ?? realpathSync(tempDir("person-"));
   const fetcher = fetchStand();
   const setUp = {
     start: stand.start,
@@ -679,7 +684,12 @@ describe("the look at the agents' programs", () => {
 });
 
 describe("an install", () => {
-  const FIXED = { LANG: "en_US.UTF-8", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+  /** An installer's variables: the system's folders, then the person's own `~/.local/bin`, last. */
+  const fixed = (home: string) => ({
+    HOME: home,
+    LANG: "en_US.UTF-8",
+    PATH: `/usr/bin:/bin:/usr/sbin:/sbin:${home}/.local/bin`,
+  });
 
   it("fetches the maker's installer into a private folder and starts it under the shared lock", async () => {
     const { folder, home, stand, fetcher, call, entry, lockFile, records, attempts } = setUpWork();
@@ -691,7 +701,7 @@ describe("an install", () => {
       command: "/usr/bin/lockf",
       args: ["-k", "-s", "-t", "0", lockFile("claude"), "/bin/bash", script],
       cwd: dirname(script),
-      env: { HOME: home, ...FIXED },
+      env: fixed(home),
     });
     expect(JSON.stringify(launch)).not.toContain(MARKER);
     expect(fetcher.asked).toEqual(["https://claude.ai/install.sh"]);
@@ -716,7 +726,7 @@ describe("an install", () => {
     expect(fetcher.asked).toEqual(["https://chatgpt.com/codex/install.sh"]);
     expect(stand.launches[0]).toMatchObject({
       args: expect.arrayContaining([lockFile("codex")]),
-      env: { HOME: home, ...FIXED, CODEX_NON_INTERACTIVE: "1" },
+      env: { ...fixed(home), CODEX_NON_INTERACTIVE: "1" },
     });
     expect(lockFile("codex")).not.toBe(lockFile("claude"));
     stand.children[0]!.exit(0);
@@ -754,6 +764,52 @@ describe("an install", () => {
     ]);
     expect(stand.launches).toEqual([]);
     expect(attempts()).toEqual([]);
+  });
+
+  it("refuses a home that can't go on an installer's PATH, before anything is fetched", async () => {
+    for (const home of ["/people/some:one", "people/someone"]) {
+      const { stand, fetcher, call } = setUpWork({ home });
+      expect(await call("agent.install", { agent: "codex" })).toEqual({
+        refused: `The home folder ${JSON.stringify(home)} can't be put on an installer's PATH: it must be absolute and hold no ":".`,
+      });
+      expect(fetcher.asked).toEqual([]);
+      expect(stand.launches).toEqual([]);
+    }
+  });
+
+  it("refuses for Claude Code the host Codex's installer is served from, and a host with a trailing dot", async () => {
+    const { stand, fetcher, call } = setUpWork();
+    fetcher.answer = (url) =>
+      url.hostname === "claude.ai"
+        ? answer(302, [], "https://releases.openai.com/codex/install.sh")
+        : answer(200, [SCRIPT]);
+    expect(await call("agent.install", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "download-failed" },
+    });
+    expect(fetcher.asked).toEqual(["https://claude.ai/install.sh"]);
+    const dotted = {
+      claude: "https://downloads.claude.ai./install.sh",
+      codex: "https://releases.openai.com./codex/install.sh",
+    } as const;
+    for (const agent of ["claude", "codex"] as const) {
+      fetcher.asked.length = 0;
+      fetcher.answer = (url) =>
+        url.hostname.endsWith(".") ? answer(200, [SCRIPT]) : answer(302, [], dotted[agent]);
+      expect(await call("agent.install", { agent })).toEqual({
+        value: { result: "failed", reason: "download-failed" },
+      });
+      expect(fetcher.asked).toEqual([INSTALLERS[agent].url]);
+    }
+    expect(stand.launches).toEqual([]);
+  });
+
+  it("takes an installer of 256 KiB, a good way past the largest seen", async () => {
+    expect(INSTALLER_MAX_BYTES).toBe(256 * 1024);
+    const { stand, fetcher, call } = setUpWork();
+    fetcher.answer = () => answer(200, [new Uint8Array(INSTALLER_MAX_BYTES)]);
+    void call("agent.install", { agent: "codex" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    stand.children[0]!.exit(0);
   });
 
   it("refuses an installer larger than the cap, and one that does not come in time", async () => {
@@ -891,9 +947,9 @@ describe("an install", () => {
       command: "/usr/bin/lockf",
       args: ["-k", "-s", "-t", "0", lock, "/bin/bash", script],
       cwd: `${root}/attempt-AbC123`,
-      env: { HOME: "/people/someone", ...FIXED },
+      env: fixed("/people/someone"),
     };
-    const check = installCheck(INSTALLERS.claude, lock, root);
+    const check = installCheck(INSTALLERS.claude, lock, root, "/people/someone");
     expect(() => check(built)).not.toThrow();
     for (const changed of [
       { ...built, command: "/bin/sh" },
@@ -901,12 +957,19 @@ describe("an install", () => {
       { ...built, args: [...built.args.slice(0, 6), "/tmp/attempt-AbC123/install.sh"] },
       { ...built, env: { ...built.env, [MARKER]: "1" } },
       { ...built, env: { ...built.env, PATH: "/opt/bin:/usr/bin" } },
+      // The system's folders alone, the person's folder first, or another person's home.
+      { ...built, env: { ...built.env, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } },
+      {
+        ...built,
+        env: { ...built.env, PATH: "/people/someone/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin" },
+      },
+      { ...built, env: fixed("/people/other") },
       { ...built, cwd: root },
     ])
       expect(() => check(changed)).toThrow(/refusing/u);
-    expect(() => installCheck(INSTALLERS.codex, lock, root)({ ...built, env: built.env })).toThrow(
-      /refusing/u,
-    );
+    expect(() =>
+      installCheck(INSTALLERS.codex, lock, root, "/people/someone")({ ...built, env: built.env }),
+    ).toThrow(/refusing/u);
   });
 
   it("is refused by an engine not started to set agents up", async () => {
