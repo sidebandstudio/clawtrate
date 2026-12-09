@@ -7,6 +7,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type * as Ws from "ws";
 import { WebSocket, WebSocketServer } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ENGINE_SEND_LIMITS } from "@clawtrate/engine-client";
 import { startHostRuntime, type EngineHostRuntime } from "../src/host/runtime.ts";
 
 // A switch for the runtime's own socket: on, opening one throws.
@@ -111,7 +112,10 @@ describe("startHostRuntime on the engine", () => {
   });
 
   it("holds a window's files to the engine's limits, in the engine's words", async () => {
-    const store = (await started()).policy.attachments!;
+    const runtime = await started();
+    // The composer checks a message against the same limits.
+    expect(runtime.client.state.connection.sendLimits).toBe(ENGINE_SEND_LIMITS);
+    const store = runtime.policy.attachments!;
     const MB = 1024 * 1024;
     const picture = { fileName: "garden.png", mimeType: "image/png" };
     expect(store.add(picture, 32 * MB, () => "").sizeBytes).toBe(32 * MB);

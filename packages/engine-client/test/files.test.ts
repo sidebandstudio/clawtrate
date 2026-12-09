@@ -6,13 +6,19 @@ import {
   AttachmentTooLargeError,
   validateAttachmentMeta,
   type BridgeSession,
+  type SendLimits,
   type TranscriptItem,
 } from "@clawtrate/core";
 import { MAX_MESSAGE_FILES, MAX_SENT_FILE_BYTES, TOO_MUCH_WAITING } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import type { WebSocket } from "ws";
 import { fileStopped, fileTooLarge } from "../src/commands/files.ts";
-import { createEngineSession, ENGINE_ATTACHMENTS, RETRY_MAX_MS } from "../src/index.ts";
+import {
+  createEngineSession,
+  ENGINE_ATTACHMENTS,
+  ENGINE_SEND_LIMITS,
+  RETRY_MAX_MS,
+} from "../src/index.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const PNG = Buffer.from(
@@ -40,10 +46,14 @@ const hold = (store: AttachmentStore, name: string, type: string, bytes: Buffer)
 async function task(
   rewrite?: (frame: Record<string, unknown>) => void,
   store: AttachmentStore = new HostStore(),
+  fileLimits?: SendLimits,
 ) {
   const turns = Array.from({ length: 4 }, () => [{ type: "say" as const, pieces: ["Got it."] }]);
   const { address } = await engine(turns);
-  const me = await peer(address, rewrite === undefined ? {} : { rewrite });
+  const me = await peer(address, {
+    ...(rewrite === undefined ? {} : { rewrite }),
+    ...(fileLimits === undefined ? {} : { fileLimits }),
+  });
   const botId = await bot(me);
   const session = createEngineSession(me.client, { attachments: store });
   const { key } = await session.apply({ type: "newTask", botId, label: null });
@@ -254,8 +264,8 @@ describe("files on a message, on the engine", () => {
 });
 
 describe("the engine's file limits", () => {
-  it("are the connection's send limits on the engine, one object however often it folds", async () => {
-    const { me, store, session, key } = await task();
+  it("are the connection's send limits when the host gives them, one object however often it folds", async () => {
+    const { me, store, session, key } = await task(undefined, undefined, ENGINE_SEND_LIMITS);
     const limits = me.client.state.connection.sendLimits;
     expect(limits).toEqual({
       imageBytes: MAX_SENT_FILE_BYTES,
@@ -266,6 +276,12 @@ describe("the engine's file limits", () => {
     await send(session, key, "Notes", [hold(store, "notes.txt", "text/plain", Buffer.from("n"))]);
     await sentItem(me, key);
     expect(me.client.state.connection.sendLimits).toBe(limits);
+  });
+
+  it("leave the send limits unset for a host that doesn't give them", async () => {
+    const { me } = await task();
+    expect(me.client.state.connection.status).toBe("connected");
+    expect(me.client.state.connection.sendLimits).toBeNull();
   });
 
   it("sends a 7 MB picture whole, past the gateway's picture ceiling", async () => {
@@ -317,6 +333,34 @@ describe("the engine's file limits", () => {
       me.client.command("message.send", { taskId: key, text: "Again", files: [lost!] }),
     ).rejects.toThrow("That file is not in this task.");
     expect(persons(me, key)).toEqual([]);
+  });
+});
+
+describe("a lost answer to a file's put, on another engine", () => {
+  it("is never asked again of an engine the upload didn't go to", async () => {
+    const { me, store, session, key } = await task();
+    const other = await engine([]);
+    // The engine answers the file's end; the answer never arrives, and the client moves on.
+    const socket = me.sockets.at(-1)!.socket;
+    const deliver = socket.onmessage!;
+    socket.onmessage = (event: WebSocket.MessageEvent) => {
+      const frame = JSON.parse(String(event.data)) as { t: string; value?: { fileId?: string } };
+      if (frame.t !== "answer" || frame.value?.fileId === undefined) deliver(event);
+    };
+    const id = hold(store, "notes.txt", "text/plain", Buffer.from("notes"));
+    const outcome = send(session, key, "Notes", [id]).then(
+      () => "sent",
+      (error: Error) => error.message,
+    );
+    await expect.poll(() => sentFrames(me, "file.put.end").length).toBe(1);
+    const before = me.sockets.length;
+    await me.client.connect({ url: other.address });
+    expect(await outcome).toBe(fileStopped("notes.txt"));
+    await until(me.client, (state) => state.connection.gatewayId === other.engineId);
+    expect(me.client.state.connection.status).toBe("connected");
+    const after = me.sockets.slice(before).flatMap((each) => each.sent);
+    expect(after.filter((frame) => frame.kind === "file.put.end")).toEqual([]);
+    expect(sentFrames(me, "message.send")).toEqual([]);
   });
 });
 

@@ -73,18 +73,29 @@ const drop = (client: EngineClient, fileIds: readonly string[]) => {
 
 /**
  * An upload whose end was answered on a connection that dropped first: the engine may hold its
- * file. Once connected again the same end names it, and it is dropped; one the engine refuses
- * (sent, dropped, expired, or an engine that started again) leaves nothing to drop.
+ * file. Once connected again, and only to the engine the upload went to, the same end names it,
+ * and it is dropped; one the engine refuses (sent, dropped, expired, or an engine that started
+ * again) leaves nothing to drop.
  */
-const dropLost = (client: EngineClient, uploadId: string) =>
-  client.call("file.put.end", { uploadId }).then(
-    (ended) => drop(client, [(ended as { fileId: string }).fileId]),
-    () => {},
-  );
+function dropLost(client: EngineClient, uploadId: string, engineId: string | null) {
+  const check = () => {
+    const { status, gatewayId } = client.state.connection;
+    if (status !== "connected") return;
+    stop();
+    if (gatewayId !== engineId) return;
+    client.call("file.put.end", { uploadId }).then(
+      (ended) => drop(client, [(ended as { fileId: string }).fileId]),
+      () => {},
+    );
+  };
+  const stop = client.store.subscribe(check);
+  check();
+}
 
 /** One file put in the task, in order from its first byte: the engine's id for it. */
 async function put(client: EngineClient, taskId: string, file: OutgoingAttachment) {
   const { fileName: name, mimeType: type, content } = file;
+  const engineId = client.state.connection.gatewayId;
   try {
     const begun = await client.call("file.put.begin", {
       taskId,
@@ -99,7 +110,7 @@ async function put(client: EngineClient, taskId: string, file: OutgoingAttachmen
     }
     const ended = client.call("file.put.end", { uploadId }) as Promise<{ fileId: string }>;
     ended.catch((error: unknown) => {
-      if (error instanceof OutcomeUnknownError) void dropLost(client, uploadId);
+      if (error instanceof OutcomeUnknownError) dropLost(client, uploadId, engineId);
     });
     return (await ended).fileId;
   } catch (error) {

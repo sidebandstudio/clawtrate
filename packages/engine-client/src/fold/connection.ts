@@ -15,7 +15,7 @@ type Welcome = Extract<ServerFrame, { t: "welcome" }>;
 /**
  * What one message may carry on the engine: any file up to its ceiling, a picture included, and
  * no bound on the whole, since files go up a piece at a time. One object, so a fold never makes
- * another.
+ * another. A host gives it to its client (`fileLimits`) with its store's `ENGINE_ATTACHMENTS`.
  */
 export const ENGINE_SEND_LIMITS: SendLimits = {
   imageBytes: MAX_SENT_FILE_BYTES,
@@ -42,6 +42,7 @@ export function welcomed(
   connection: ConnectionState,
   frame: Welcome,
   now: number,
+  sendLimits: SendLimits | null = null,
 ): ConnectionState {
   const operate = frame.scopes.includes("operate");
   return {
@@ -61,7 +62,7 @@ export function welcomed(
     hello: connection.hello + 1,
     paired: true,
     engine: true,
-    sendLimits: ENGINE_SEND_LIMITS,
+    sendLimits,
     computer: computerOf(frame),
     // The screens say the address when the engine gives no name.
     gatewayName: frame.computer?.host.trim() || null,
