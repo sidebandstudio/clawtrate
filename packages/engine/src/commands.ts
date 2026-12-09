@@ -1,4 +1,5 @@
 import { BOT_COMMANDS_DECIDERS } from "./bots/agent-commands.ts";
+import { MAKE_DECIDERS } from "./bots/make.ts";
 import { BOT_DECIDERS } from "./bots/record.ts";
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
@@ -53,6 +54,7 @@ export const DECIDERS: Record<string, Decider> = {
   ...TASK_DECIDERS,
   ...MAIN_TASK_DECIDERS,
   ...BOT_DECIDERS,
+  ...MAKE_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,
   ...IMPORT_DECIDERS,
   ...IMPORT_WORK_DECIDERS,

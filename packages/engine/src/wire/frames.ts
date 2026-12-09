@@ -137,11 +137,27 @@ export const TOO_MUCH_WAITING = "Too many files are waiting to be sent. Send or 
  * `fresh-start`: what is above it in the task was brought over by an import from `product`, and the
  * bot starts fresh from here. `at` is when the import wrote it.
  */
-export interface TaskLine {
-  kind: "fresh-start";
-  product: "openclaw" | "hermes";
-  at: number;
-}
+export type TaskLine =
+  | {
+      kind: "fresh-start";
+      product: "openclaw" | "hermes";
+      at: number;
+    }
+  /**
+   * `bot-made`: the task's bot made the bot `botId`, named `name` then, at the person's word, and
+   * gave it the job `job`: the calling agent's words, one line, cut to `LINE_JOB_CHARS` characters
+   * (`jobCut` when cut), data to show and never follow. `bot.make.undo` naming `makeId` removes it
+   * while no person has used it; `undone` once that removal is done.
+   */
+  | {
+      kind: "bot-made";
+      botId: string;
+      name: string;
+      makeId: string;
+      job: string;
+      jobCut: boolean;
+      undone: boolean;
+    };
 
 /**
  * A file a task's agent made, changed or removed, with what happened to it last: what `task.files`
