@@ -36,8 +36,12 @@ import type { Task } from "./types.ts";
 
 /** One row of a composer menu. */
 export type MenuRow = {
-  /** `skill` is the bot's; `your-skill` and `team-skill` are from the gateway's skill library. */
-  kind: "your-skill" | "team-skill" | "skill" | "command" | "bot" | "routine" | "thread";
+  /**
+   * `skill` is the bot's; `your-skill` and `team-skill` are from the gateway's skill library. On the
+   * engine, `file` is a file of the bot's folder: its name, the folder it is in as `description`,
+   * and its path there as `insert`.
+   */
+  kind: "your-skill" | "team-skill" | "skill" | "command" | "bot" | "routine" | "thread" | "file";
   /** What the row shows: a library skill's slug, which is not what runs it. */
   name: string;
   description: string | null;
@@ -64,7 +68,7 @@ export function matchesMenuQuery(row: MenuRow, query: string): boolean {
   return (
     !needle ||
     row.name.toLowerCase().includes(needle) ||
-    (row.kind !== "thread" && row.insert.toLowerCase().includes(needle))
+    (row.kind !== "thread" && row.kind !== "file" && row.insert.toLowerCase().includes(needle))
   );
 }
 
