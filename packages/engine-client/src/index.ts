@@ -26,6 +26,7 @@ export {
   isEngineLink,
   isLoopback,
   parseEngineLink,
+  savedEngineUrl,
   type EngineLink,
 } from "./link.ts";
 export type { EngineSocket } from "./socket.ts";

@@ -105,6 +105,9 @@ import {
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
 import type {
+  AgentInstallEnd,
+  AgentSignInStart,
+  EngineAgentKind,
   ClawtrateState,
   GatewayStamp,
   PhoneStamp,
@@ -587,6 +590,13 @@ export type BridgeCommand =
   | { type: "refreshAccounts" }
   /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
   | { type: "findAccounts" }
+  /**
+   * On the engine, an agent's program on its computer: install it with its maker's own installer,
+   * or start or stop the program's own sign-in there. Nothing the person types goes with them.
+   */
+  | { type: "installAgent"; agent: EngineAgentKind }
+  | { type: "signInAgent"; agent: EngineAgentKind }
+  | { type: "stopAgentSignIn"; agent: EngineAgentKind }
   /**
    * Claude Code on the Mac that runs the gateway (#1657): whether it is there and signed in to a
    * Claude plan. Answered by the desktop host for a gateway on its own Mac; any other host, and
@@ -1265,6 +1275,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setUpClaudeCode: { started: boolean };
   claudeCodeSetUp: ClaudeCodeSetUpState;
   findAccounts: void;
+  installAgent: AgentInstallEnd;
+  signInAgent: AgentSignInStart;
+  stopAgentSignIn: void;
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
   checkLock: void;
@@ -2392,6 +2405,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "findAccounts":
     case "recheckSignIn":
       return { type: command.type };
+    case "installAgent":
+    case "signInAgent":
+    case "stopAgentSignIn":
+      if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
+      return { type: command.type, agent: command.agent };
     case "dismissBotCreation":
       return command.failedOnly === true
         ? { type: "dismissBotCreation", failedOnly: true }
@@ -4067,6 +4085,11 @@ class ViewerSession implements BridgeSession {
         return [];
       case "findAccounts":
         return client.findAccounts();
+      case "installAgent":
+      case "signInAgent":
+      case "stopAgentSignIn":
+        // Only the engine sets its agents' programs up.
+        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "loadModelCatalog":
         return this.fitList(await client.loadModelCatalog(command.provider));
       case "refreshModels":
