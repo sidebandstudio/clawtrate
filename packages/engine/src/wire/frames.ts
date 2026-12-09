@@ -384,9 +384,12 @@ export interface ShellSubscription {
  * `agents.look`). The looks the engine makes for its own work (while a sign-in is under way, and
  * at the end of an install or a sign-in) never show `looking`: the row keeps its state, with
  * `installing` or `signingIn` true, and changes once, when the result differs. A shell frame goes
- * out only when something shown changes; `lookedAt` moving alone sends none.
+ * out only when something shown changes; `lookedAt` moving alone sends none. A look that does not
+ * finish (cut by its deadline, or failed in a way that says nothing of the sign-in) keeps the state
+ * the last finished look gave; with none, the row is `unchecked`, and offers neither an install nor
+ * a sign-in: `agents.look` is what a person asks next.
  */
-export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found";
+export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked";
 
 /** How the last sign-in the engine started ended: signed in, or not by its end. */
 export type SignInEnd = "finished" | "not-finished";

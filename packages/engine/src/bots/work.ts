@@ -88,6 +88,10 @@ export function botEffectHandlers(
           id: text(payload, "botId"),
           name: text(payload, "name"),
           job: text(payload, "job"),
+          ...(typeof payload.instructions === "string" && { instructions: payload.instructions }),
+          ...(typeof payload.instructionsFrom === "string" && {
+            instructionsFrom: payload.instructionsFrom,
+          }),
           agent: payload.agent as Bot["agent"],
           picture: pictureInput(payload.picture),
           model: payload.model as string | null,

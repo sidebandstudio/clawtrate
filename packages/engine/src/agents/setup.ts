@@ -259,7 +259,10 @@ interface Looked {
   plan?: string;
 }
 
-/** A look's answer; `finished` false when it was cut short, so that nothing acts on it. */
+/**
+ * A look's answer; `finished` false when it was cut short or failed, so that nothing acts on it:
+ * its state is then the last finished look's.
+ */
 interface LookResult extends Looked {
   finished: boolean;
   /** The program's models, cleaned; null when it listed none. */
@@ -274,6 +277,8 @@ interface LookResult extends Looked {
 /** What the engine last saw of an agent's default subscription. */
 interface Seen extends Looked {
   lookedAt: number;
+  /** False when the last look did not finish: the state is an earlier one's, or `unchecked`. */
+  finished: boolean;
   /** A start on record older than `INSTALL_HOLD_MS`, and no program found. */
   installUnfinished: boolean;
 }
@@ -387,14 +392,16 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const line = installLine(agent, platform) ?? null;
       const canSignIn = agents.get(agent)?.signInLaunch !== undefined;
       const looking = seen === undefined || showing.has(agent);
+      // Unchecked, the engine does not know enough to offer an install or a sign-in.
+      const known = looking || seen.state !== "unchecked";
       return {
         agent,
         state: looking ? "looking" : seen.state,
         ...(looking || seen.plan === undefined ? {} : { plan: seen.plan }),
         ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
-        canInstall: canInstallHere,
-        canSignIn: canSignInHere && canSignIn,
+        canInstall: canInstallHere && known,
+        canSignIn: canSignInHere && canSignIn && known,
         installCommand: line,
         signInCommand: canSignIn ? signInCommand(agent) : null,
         installing: installersRunning.has(agent),
@@ -441,9 +448,19 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     const running = looks.get(target.id);
     if (running !== undefined) return running;
+    /** What a look that did not finish answers: the state the last finished one gave, if any. */
+    const unfinished = (): LookResult => {
+      const kept = isDefault ? defaults.get(target.agent) : named.get(target.id);
+      if (kept === undefined) return { state: "unchecked", finished: false };
+      return {
+        state: kept.state,
+        ...(kept.plan === undefined ? {} : { plan: kept.plan }),
+        finished: false,
+      };
+    };
     const looking = (async (): Promise<LookResult> => {
       const adapter = agents.get(target.agent);
-      if (adapter?.look === undefined || closed) return { state: "not-signed-in", finished: false };
+      if (adapter?.look === undefined || closed) return unfinished();
       // A look that finds the program clears the start records listed before it began.
       const records = isDefault ? startRecordOf(target.agent) : undefined;
       let before: readonly string[] = [];
@@ -473,11 +490,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const input = { env, cwd, signal: cut.signal, readModels };
         const seen = adapter
           .look(isDefault ? input : { ...input, home: target.home! })
-          .catch(() => ({ found: true, signedIn: false }) as const);
+          .catch(() => "failed" as const);
         const answer = await Promise.race([seen, cutShort]);
-        // Cut short, by its deadline or the close: it found nothing, and nothing acts on it.
-        if (answer === "cut" || cut.signal.aborted)
-          return { state: "not-signed-in", finished: false };
+        // Cut short, by its deadline or the close, or failed: it says nothing of the sign-in.
+        if (answer === "cut" || answer === "failed" || cut.signal.aborted) return unfinished();
         const looked = stateOf(answer);
         if (records !== undefined && looked.state !== "not-found")
           quietly(() => records.remove(before));
@@ -504,12 +520,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         return;
       }
       showing.delete(target.agent);
-      // A look cut by its deadline shows the program as not signed in, and changes nothing else.
+      // A look that did not finish keeps the last finished one's state, and changes nothing else.
       const before = defaults.get(target.agent);
       const installUnfinished = finished
         ? looked.state === "not-found" && recordState(target.agent) === "unfinished"
         : (before?.installUnfinished ?? false);
-      defaults.set(target.agent, { ...looked, lookedAt, installUnfinished });
+      defaults.set(target.agent, { ...looked, lookedAt, installUnfinished, finished });
       changed();
     });
     return looking;
@@ -802,10 +818,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     lastSignIn: lastSignIns.get(target.id) ?? null,
   });
 
-  /** What was last seen of `target`, when that was less than `LOOK_AGAIN_MS` ago. */
+  /**
+   * What was last seen of `target`, when that was less than `LOOK_AGAIN_MS` ago; never after a
+   * look that did not finish, so the next `agents.look` looks again.
+   */
   const recent = (target: Target): Looked | undefined => {
     const seen = target.home === undefined ? defaults.get(target.agent) : named.get(target.id);
     if (seen === undefined || clock.now() - seen.lookedAt >= LOOK_AGAIN_MS) return undefined;
+    if ("finished" in seen && !seen.finished) return undefined;
     return seen.plan === undefined ? { state: seen.state } : { state: seen.state, plan: seen.plan };
   };
 

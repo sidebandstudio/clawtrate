@@ -19,6 +19,7 @@ import { PassThrough } from "node:stream";
 import {
   ClaudeAdapter,
   type AgentAdapter,
+  type AgentLook,
   type ClaudeAdapterOptions,
   CodexAdapter,
   type AgentTransport,
@@ -294,6 +295,8 @@ function setUpWork(
     env?: Record<string, string>;
     platform?: NodeJS.Platform;
     home?: string;
+    /** Stand-in adapters in place of the two over stand-in programs. */
+    agents?: ReadonlyMap<string, AgentAdapter>;
   } = {},
 ) {
   const folder = tempDir("agents-path-");
@@ -316,10 +319,12 @@ function setUpWork(
   };
   const work = createAgentWork({
     record,
-    agents: new Map<string, AgentAdapter>([
-      ["claude", new ClaudeAdapter({ ...claude, startProgram: claude.start })],
-      ["codex", new CodexAdapter({ version: "0.0.0", start: codex.start })],
-    ]),
+    agents:
+      options.agents ??
+      new Map<string, AgentAdapter>([
+        ["claude", new ClaudeAdapter({ ...claude, startProgram: claude.start })],
+        ["codex", new CodexAdapter({ version: "0.0.0", start: codex.start })],
+      ]),
     env,
     cwd,
     clock,
@@ -635,7 +640,7 @@ describe("the look at the agents' programs", () => {
     expect(codex.state.launches).toEqual([{ command: codexPath, args: ["app-server"], cwd, env }]);
   });
 
-  it("ends a slow check at its deadline as not signed in", async () => {
+  it("ends a slow check at its deadline as unchecked, offering neither install nor sign-in", async () => {
     const { work, folder, claude, codex, clock, entry } = setUpWork();
     placeProgram(folder, "claude");
     placeProgram(folder, "codex");
@@ -647,8 +652,13 @@ describe("the look at the agents' programs", () => {
     expect(entry("claude").state).toBe("looking");
     clock.advance(LOOK_DEADLINE_MS);
     await looked;
-    expect(entry("claude").state).toBe("not-signed-in");
-    expect(entry("codex").state).toBe("not-signed-in");
+    for (const agent of ["claude", "codex"]) {
+      expect(entry(agent)).toMatchObject({
+        state: "unchecked",
+        canInstall: false,
+        canSignIn: false,
+      });
+    }
   });
 
   it("answers agents.look with the list, and nothing a check printed", async () => {
@@ -1419,6 +1429,96 @@ describe("the close", () => {
 });
 
 describe("a look cut short", () => {
+  /** A Claude whose every look answers what `look.next` gives: a stand-in adapter, no program. */
+  const stubbed = () => {
+    const look = { next: (): Promise<AgentLook> => new Promise(() => {}) };
+    const adapter = {
+      kind: "claude",
+      look: () => look.next(),
+      signInLaunch: async () => ({ command: "claude", args: ["auth", "login"] }),
+    } as unknown as AgentAdapter;
+    return { ...setUpWork({ agents: new Map([["claude", adapter]]) }), look };
+  };
+  const MODEL = { id: "m-1", name: "M one", isDefault: true, efforts: [], fast: false };
+  const never = () => new Promise<AgentLook>(() => {});
+  const failing = () => Promise.reject(new Error("The program could not be started."));
+
+  it("keeps a finished ready look's state, plan and models through one cut short or failed", async () => {
+    const { work, clock, entry, look } = stubbed();
+    look.next = async () => ({ found: true, signedIn: true, plan: "max", models: [MODEL] });
+    await work.lookAll();
+    const ready = entry("claude");
+    expect(ready).toMatchObject({ state: "ready", plan: "max", models: [{ id: "m-1" }] });
+    look.next = never;
+    const looked = work.lookAll();
+    clock.advance(LOOK_DEADLINE_MS);
+    await looked;
+    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
+    look.next = failing;
+    await work.lookAll();
+    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
+  });
+
+  it("keeps not signed in, or not found, through a look that does not finish", async () => {
+    const { work, clock, entry, look } = stubbed();
+    for (const found of [
+      { found: true, signedIn: false },
+      { found: false },
+    ] satisfies AgentLook[]) {
+      look.next = async () => found;
+      await work.lookAll();
+      const kept = entry("claude");
+      expect(kept.state).toBe(found.found ? "not-signed-in" : "not-found");
+      look.next = never;
+      const looked = work.lookAll();
+      clock.advance(LOOK_DEADLINE_MS);
+      await looked;
+      expect(entry("claude")).toEqual({ ...kept, lookedAt: clock.now() });
+      look.next = failing;
+      await work.lookAll();
+      expect(entry("claude")).toEqual({ ...kept, lookedAt: clock.now() });
+    }
+  });
+
+  it("is unchecked with no finished look kept, until the next agents.look finishes one", async () => {
+    const { work, entry, call, look } = stubbed();
+    look.next = failing;
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({
+      state: "unchecked",
+      canInstall: false,
+      canSignIn: false,
+    });
+    // At once: a look that did not finish is not held, so this one looks again.
+    look.next = async () => ({ found: true, signedIn: false });
+    expect(await call("agents.look")).toMatchObject({
+      value: {
+        agents: [{ agent: "claude", state: "not-signed-in", canInstall: true, canSignIn: true }],
+      },
+    });
+  });
+
+  it("answers a named subscription's look that does not finish with its last finished state, or unchecked", async () => {
+    const { clock, call, look, addSubscription } = stubbed();
+    const named = addSubscription("claude");
+    look.next = failing;
+    expect(await call("agents.look", { subscription: named.id })).toMatchObject({
+      value: { state: "unchecked" },
+    });
+    look.next = async () => ({ found: true, signedIn: true, plan: "max", models: [MODEL] });
+    const ready = await call("agents.look", { subscription: named.id });
+    expect(ready).toMatchObject({
+      value: { state: "ready", plan: "max", models: [{ id: "m-1" }] },
+    });
+    clock.advance(LOOK_AGAIN_MS);
+    look.next = never;
+    const cut = call("agents.look", { subscription: named.id });
+    clock.advance(LOOK_DEADLINE_MS);
+    expect(await cut).toEqual(ready);
+    look.next = failing;
+    expect(await call("agents.look", { subscription: named.id })).toEqual(ready);
+  });
+
   it("finds nothing and clears no start record, at its deadline or at the close", async () => {
     const { work, folder, claude, clock, records } = setUpWork();
     placeProgram(folder, "claude");
