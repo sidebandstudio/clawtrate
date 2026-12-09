@@ -52,6 +52,8 @@ test("a message on the engine takes a file: Attach files, and a pasted one goes 
     input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
   });
   await expect(page.locator(".composer .attachments")).toContainText("notes.txt");
+  // Sent once the host holds it: a file still on its way keeps the message in the composer.
+  await expect(page.locator(".composer .attachments [aria-busy]")).toHaveCount(0);
   await field.fill("Here are my notes");
   await field.press("Enter");
   const sent = page.getByTestId("transcript").getByTestId("sent-file");
