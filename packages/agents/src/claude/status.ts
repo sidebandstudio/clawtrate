@@ -7,10 +7,14 @@ export interface ClaudeCommandResult {
   readonly stdout: string;
 }
 
-/** Runs the program at `path` with these arguments to its end. Rejects when it cannot be started. */
+/**
+ * Runs the program at `path` with these arguments to its end, or for `waitMs` when given, after
+ * which it is ended. Rejects when it cannot be started or did not end in that time.
+ */
 export type RunClaudeCommand = (
   path: string,
   args: readonly string[],
+  waitMs?: number,
 ) => Promise<ClaudeCommandResult>;
 
 export interface ClaudeStatus {
@@ -35,6 +39,8 @@ export interface ClaudeStatus {
 /** Prints this session's keychain search list. It reads no item and never asks a person anything. */
 const KEYCHAIN_LIST_COMMAND = "/usr/bin/security";
 const KEYCHAIN_LIST_ARGS: readonly string[] = ["list-keychains"];
+/** How long the keychain list is waited for: a slow one says nothing and never costs the look. */
+export const KEYCHAIN_LIST_WAIT_MS = 3000;
 /** The longest keychain list read as a whole one; a longer answer says nothing. */
 export const KEYCHAIN_LIST_MAX_CHARS = 4096;
 
@@ -54,7 +60,9 @@ export async function readClaudeStatus(
   const answer = status === null ? null : signedInAs(status);
   const list =
     answer === false && platform === "darwin"
-      ? await run(KEYCHAIN_LIST_COMMAND, KEYCHAIN_LIST_ARGS).catch(() => null)
+      ? await run(KEYCHAIN_LIST_COMMAND, KEYCHAIN_LIST_ARGS, KEYCHAIN_LIST_WAIT_MS).catch(
+          () => null,
+        )
       : null;
   return {
     installed: true,
@@ -68,7 +76,7 @@ export async function readClaudeStatus(
 /**
  * True only when `security list-keychains` ended well, its whole answer is at most
  * `KEYCHAIN_LIST_MAX_CHARS` long and is one quoted path a line, and no path's last part starts
- * with `login.keychain`. Anything else says nothing.
+ * with `login.keychain`, in any case of letters. Anything else says nothing.
  */
 export function loginKeychainUnreachable(list: ClaudeCommandResult): boolean {
   if (list.exitCode !== 0 || list.stdout.length > KEYCHAIN_LIST_MAX_CHARS) return false;
@@ -77,7 +85,11 @@ export function loginKeychainUnreachable(list: ClaudeCommandResult): boolean {
   if (paths.length === 0) return false;
   return paths.every(
     (path) =>
-      path !== undefined && !path.slice(path.lastIndexOf("/") + 1).startsWith("login.keychain"),
+      path !== undefined &&
+      !path
+        .slice(path.lastIndexOf("/") + 1)
+        .toLowerCase()
+        .startsWith("login.keychain"),
   );
 }
 

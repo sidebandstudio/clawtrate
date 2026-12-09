@@ -94,10 +94,21 @@ export class ClaudeAdapter implements AgentAdapter {
     const env = claudeEnv(input.env, input.home);
     const status = await readClaudeStatus(
       executable,
-      async (command, args) => {
+      async (command, args, waitMs) => {
         const call = { command, args, cwd: input.cwd, env, stdin: "" };
-        const { code, stdout } = await runProgram(start, call, "Claude Code", input.signal);
-        return { exitCode: code ?? -1, stdout };
+        // A command with a wait of its own is ended at it, or when the look is.
+        const cut = new AbortController();
+        const stop = (): void => cut.abort();
+        input.signal.addEventListener("abort", stop, { once: true });
+        if (input.signal.aborted) stop();
+        if (waitMs !== undefined)
+          void (this.#options.clock ?? SYSTEM_CLOCK).sleep(waitMs).then(stop);
+        try {
+          const { code, stdout } = await runProgram(start, call, "Claude Code", cut.signal);
+          return { exitCode: code ?? -1, stdout };
+        } finally {
+          input.signal.removeEventListener("abort", stop);
+        }
       },
       this.#options.platform,
     );

@@ -294,6 +294,9 @@ describe("loginKeychainUnreachable", () => {
     expect(loginKeychainUnreachable(ended(spaces))).toBe(true);
     const loginWithSpaces = '    "/Volumes/Homes/Some One/Library/Keychains/login.keychain-db"\n';
     expect(loginKeychainUnreachable(ended(loginWithSpaces))).toBe(false);
+    // The file system there does not tell letters' case apart, so neither does the rule.
+    const capital = '    "/Volumes/Homes/someone/Library/Keychains/Login.keychain-db"\n';
+    expect(loginKeychainUnreachable(ended(capital))).toBe(false);
   });
 
   it("says nothing for an empty answer, a failed one, an over-long one or one it can't read", () => {
