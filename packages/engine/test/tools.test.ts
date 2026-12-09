@@ -38,6 +38,7 @@ import {
   READ_TASK_MESSAGE_CHARS,
   READ_TASK_MESSAGES,
   TASK_FILE_CHUNK_BYTES,
+  TOOLS,
   TOOLS_RULES,
   type EngineRecord,
   type StoredEvent,
@@ -304,6 +305,24 @@ describe("tools for agents", () => {
     for (const spy of logged) {
       expect(JSON.stringify(spy.mock.calls)).not.toContain(token);
       spy.mockRestore();
+    }
+  });
+
+  it("gives a bot no tool that closes a bot, its own included, to other bots", () => {
+    expect(TOOLS.map((tool) => tool.name)).toEqual([
+      "rename_bot",
+      "set_bot_picture",
+      "send_file",
+      "ask_question",
+      "start_task",
+      "message_bot",
+      "read_task",
+      "schedule_check_in",
+      "make_bot",
+    ]);
+    for (const tool of TOOLS) {
+      expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
+      expect(tool.description, tool.name).not.toMatch(/closed/i);
     }
   });
 

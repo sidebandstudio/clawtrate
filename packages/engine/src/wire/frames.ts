@@ -449,6 +449,13 @@ export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
 export type BotPermissions = (typeof PERMISSIONS)[number];
+/**
+ * The other bots a bot takes no new task from: `all`, or their ids. Absent, everyone may message
+ * it. A person sets it with `bot.update`; `closedTo: []` opens the bot to everyone again.
+ */
+export type BotClosedTo = "all" | readonly string[];
+/** A bot's `closedTo` names at most this many bots. */
+export const CLOSED_TO_MAX_BOTS = 64;
 
 export const PICTURE_FILES = ["picture.png", "picture.jpg", "picture.webp"] as const;
 export type PictureFile = (typeof PICTURE_FILES)[number];
@@ -487,6 +494,8 @@ export interface ShellBot {
   /** Its turns run in the agent's faster, costlier mode only when true. */
   fast: boolean;
   permissions: BotPermissions;
+  /** The other bots it takes no new task from; there only when set (see `BotClosedTo`). */
+  closedTo?: BotClosedTo;
   /** The subscription it runs on; its agent's default (whose id is the agent) unless one is named. */
   subscription: string;
   /** When it was made, from its `bot.json`: a bot made again under the same id has another. */

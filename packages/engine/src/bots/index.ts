@@ -22,6 +22,7 @@ import {
   BOT_FOLDER,
   PICTURE_MAX_BYTES,
   botJson,
+  checkClosedTo,
   checkLabel,
   checkName,
   checkFast,
@@ -32,9 +33,11 @@ import {
   parseBot,
   PERMISSIONS,
   PICTURE_FILES,
+  withClosedTo,
   withLabel,
   type Bot,
   type BotAgent,
+  type BotClosedTo,
   type BotPermissions,
   type PictureFile,
   type PictureInput,
@@ -182,6 +185,8 @@ export interface BotChange {
   effort?: string | null;
   fast?: boolean;
   permissions?: BotPermissions;
+  /** `[]` opens it to every bot again. */
+  closedTo?: BotClosedTo;
 }
 
 export interface BotFile {
@@ -699,14 +704,16 @@ export function listBots(root: string): BotList {
 }
 
 /**
- * Renames the bot or changes its label, agent, model, effort, fast or permissions: one write of
- * `bot.json`.
+ * Renames the bot or changes its label, agent, model, effort, fast, permissions or closedTo: one
+ * write of `bot.json`.
  */
 export function updateBot(root: string, id: string, change: BotChange): Bot {
   return guard(label(id), () => {
     const { folders, bot } = openBot(root, id, true);
-    const { label: _label, ...rest } = bot;
+    const { label: _label, closedTo: _closedTo, ...rest } = bot;
     const label = change.label === undefined ? (bot.label ?? null) : checkLabel(change.label);
+    const closedTo =
+      change.closedTo === undefined ? bot.closedTo : checkClosedTo(change.closedTo, id);
     const next: Bot = {
       ...rest,
       name: change.name === undefined ? bot.name : checkName(change.name),
@@ -719,6 +726,7 @@ export function updateBot(root: string, id: string, change: BotChange): Bot {
         change.permissions === undefined
           ? bot.permissions
           : checkOneOf(PERMISSIONS, change.permissions, "permissions"),
+      ...withClosedTo(closedTo),
     };
     writeFile(folders, "bot.json", botJson(next));
     return next;

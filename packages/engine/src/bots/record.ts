@@ -20,6 +20,7 @@ import type {
 } from "../types.ts";
 import {
   AGENTS,
+  checkClosedTo,
   checkFast,
   checkLabel,
   checkName,
@@ -33,9 +34,11 @@ import {
   PICTURE_MAX_BASE64,
   type Bot,
   type BotAgent,
+  type BotClosedTo,
   type BotPermissions,
   type BotPicture,
   type PictureInput,
+  withClosedTo,
   withLabel,
 } from "./bot.ts";
 import type { BotFailure, BotStatus, ShellBot } from "../wire/frames.ts";
@@ -57,6 +60,8 @@ export interface BotRow {
   effort: string | null;
   fast: boolean;
   permissions: BotPermissions;
+  /** The other bots it takes no new task from; null when everyone may message it. */
+  closedTo: BotClosedTo | null;
   /** The subscription it runs on; its agent's default unless one is named. */
   subscription: string;
   createdAt: number;
@@ -104,6 +109,8 @@ const toBot = (row: Row): BotRow => ({
   effort: row.effort === null ? null : String(row.effort),
   fast: row.fast === 1,
   permissions: String(row.permissions) as BotPermissions,
+  closedTo:
+    row.closed_to_json == null ? null : (JSON.parse(String(row.closed_to_json)) as BotClosedTo),
   subscription: row.subscription == null ? String(row.agent) : String(row.subscription),
   createdAt: Number(row.created_at),
   status: String(row.status) as BotStatus,
@@ -118,9 +125,9 @@ const toBot = (row: Row): BotRow => ({
 });
 
 /** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
-const BOT_COLUMNS = `id, name, label, picture_json, agent, model, effort, fast, permissions, subscription,
-  created_at, status, failure, removed_entry, pending, name_by, previous_name, rename_id,
-  commands_rev, picture_rev`;
+const BOT_COLUMNS = `id, name, label, picture_json, agent, model, effort, fast, permissions,
+  closed_to_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
+  previous_name, rename_id, commands_rev, picture_rev`;
 
 /** Every bot, oldest first. */
 export function listBotRows(db: DatabaseSync): BotRow[] {
@@ -141,6 +148,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     effort,
     fast,
     permissions,
+    ...withClosedTo(row.closedTo),
     subscription,
     createdAt,
     status,
@@ -256,6 +264,14 @@ const botIdOf = (command: Command): string => {
   if (typeof botId !== "string") throw new BotError("invalid", "a bot is named by its id");
   return botId;
 };
+
+/**
+ * Whether a new bot may not take `id`: a bot has it, or a bot's `closedTo` names it (its bot was
+ * deleted), so a bot made later is on no one's list.
+ */
+const idTaken = (state: StateView, id: string): boolean =>
+  state.bot(id) !== undefined ||
+  state.bots().some(({ closedTo }) => Array.isArray(closedTo) && closedTo.includes(id));
 
 /** The first id from `base` that `taken` does not hold. */
 function freeId(taken: (id: string) => boolean, base: string): string {
@@ -395,7 +411,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const agent = checkOneOf(AGENTS, payload.agent, "agent");
       const subscription = subscriptionFor(state, payload.subscription, agent);
       const bot: Bot = {
-        id: freeId((id) => state.bot(id) !== undefined, folderFor(name)),
+        id: freeId((id) => idTaken(state, id), folderFor(name)),
         name,
         ...withLabel(checkLabel(payload.label ?? null)),
         picture,
@@ -442,7 +458,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const name = checkName(command.payload.name);
       const { label, picture, agent, model, effort, fast, permissions } = source;
       const bot: Bot = {
-        id: freeId((id) => state.bot(id) !== undefined, folderFor(name)),
+        id: freeId((id) => idTaken(state, id), folderFor(name)),
         name,
         ...withLabel(label),
         picture,
@@ -513,6 +529,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("fast" in payload) change.fast = checkFast(payload.fast);
       if ("permissions" in payload) {
         change.permissions = checkOneOf(PERMISSIONS, payload.permissions, "permissions");
+      }
+      // `[]` opens it to every bot again.
+      if ("closedTo" in payload) {
+        change.closedTo = checkClosedTo(payload.closedTo, botIdOf(command)) ?? [];
       }
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
@@ -684,8 +704,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (state.botWorkWaiting(row.id)) continue;
       if (row.status === "removed") {
         if (bot === undefined) continue;
-        const taken = (id: string) =>
-          state.bot(id) !== undefined || present.has(id) || reserved.has(id);
+        const taken = (id: string) => idTaken(state, id) || present.has(id) || reserved.has(id);
         const id = freeId(taken, row.id);
         reserved.add(id);
         events.push({ kind: "bot.reserved", payload: { bot: { ...bot, id } } });
@@ -715,6 +734,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   },
 };
 
+const closedToJson = (bot: Bot): string | null =>
+  bot.closedTo === undefined ? null : JSON.stringify(bot.closedTo);
+
 const insertBot = (
   db: DatabaseSync,
   bot: Bot,
@@ -723,8 +745,8 @@ const insertBot = (
 ): void => {
   db.prepare(
     `INSERT INTO bots (id, name, label, picture_json, agent, model, effort, fast, permissions,
-       created_at, status, subscription, picture_rev)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+       closed_to_json, created_at, status, subscription, picture_rev)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
        COALESCE((SELECT rev + 1 FROM purged_picture_revs WHERE bot_id = ?), 0) + ?)`,
   ).run(
     bot.id,
@@ -736,6 +758,7 @@ const insertBot = (
     bot.effort,
     bot.fast === true ? 1 : 0,
     bot.permissions,
+    closedToJson(bot),
     bot.createdAt,
     status,
     subscription,
@@ -800,7 +823,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       const bot = botOf(event);
       db.prepare(
         `UPDATE bots SET name = ?, label = ?, picture_json = ?, agent = ?, model = ?, effort = ?,
-           fast = ?, permissions = ? WHERE id = ?`,
+           fast = ?, permissions = ?, closed_to_json = ? WHERE id = ?`,
       ).run(
         bot.name,
         bot.label ?? null,
@@ -810,6 +833,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
         bot.effort,
         bot.fast === true ? 1 : 0,
         bot.permissions,
+        closedToJson(bot),
         id,
       );
     }
