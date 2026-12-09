@@ -195,7 +195,7 @@ describe("a bot's Settings on the engine", () => {
     expect(html).toContain("Codex's default");
     expect(html).not.toContain("as the gateway lists them");
     // The plan's whole name, with no line under the row's name (the Account page keeps it); no
-    // fast mode, which the engine doesn't answer yet.
+    // fast mode, which an agent that lists no models can't run.
     expect(html).toContain(
       '<span class="b-open-body"><span>Account</span><span class="b-open-value"><span>Your ChatGPT plan</span></span></span>',
     );
@@ -207,10 +207,56 @@ describe("a bot's Settings on the engine", () => {
     const gateway = draw(false, "ready", {
       bindings: [GATEWAY_BINDING],
       accounts: [GATEWAY_CODEX],
-      models: folded.models,
+      models: folded.models.map(({ supportsFast: _, ...each }) => each),
     });
     expect(gateway).toContain("as the gateway lists them");
     expect(gateway).toContain("Fast mode");
+  });
+
+  it("offers the effort and fast mode of the model an agent lists as its default", () => {
+    const listed = {
+      ...SHELL,
+      agents: [
+        {
+          agent: "codex",
+          state: "ready",
+          modelsListed: true,
+          models: [
+            {
+              id: "gpt-a",
+              name: "GPT A",
+              isDefault: true,
+              efforts: ["low", "high"],
+              defaultEffort: "high",
+              fast: true,
+            },
+          ],
+        },
+      ],
+    } as unknown as Parameters<typeof foldAccounts>[1];
+    const folded = foldAccounts(
+      { ...initialState, connection: connectionOf(true) },
+      listed,
+      { gatewayId: "gw", target: 1, connectedAt: 9 },
+      9,
+    ).accounts;
+    const html = draw(true, "ready", folded);
+    expect(html).toContain("Codex's default");
+    // The default's own effort, offered: the levels its model reports.
+    expect(html).toMatch(/aria-label="Effort: High" data-testid="effort-select"/);
+    expect(html).toContain('data-testid="bot-fast-mode-switch"');
+    expect(html).toContain("Fast mode is quicker and costs more");
+    expect(html).not.toContain("gateway");
+
+    // Fast mode left on, on a model the list doesn't say can run fast: no switch beside it.
+    const unlisted = foldAccounts(
+      { ...initialState, connection: connectionOf(true) },
+      { ...listed, bots: [{ ...SHELL.bots[0]!, model: "gpt-old", fast: true }] },
+      { gatewayId: "gw", target: 1, connectedAt: 9 },
+      9,
+    ).accounts;
+    expect(unlisted.bindings[0]).toMatchObject({ model: "gpt-old", fast: true });
+    expect(draw(true, "ready", unlisted)).not.toContain('data-testid="bot-fast-mode-switch"');
   });
 });
 

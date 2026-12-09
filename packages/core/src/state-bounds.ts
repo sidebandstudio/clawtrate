@@ -1530,6 +1530,7 @@ const catalogModel = object<CatalogModel>()({
   levels: list(MAX_EFFORT_LEVELS, ENUM),
   defaultLevel: ENUM,
   supportsFast: FLAG,
+  today: NAME,
 });
 const pickerCut = object<PickerCut>()({ provider: ID, total: NUMBER });
 const modelAllowlist = object<ModelAllowlist>()({

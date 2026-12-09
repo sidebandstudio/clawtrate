@@ -285,6 +285,8 @@ export type CatalogModel = {
   defaultLevel: string | null;
   /** `supportsFastMode`: false where fast mode is confirmed to do nothing; absent for unknown. */
   supportsFast?: boolean;
+  /** On the engine, its agent's default: the name of the model the agent marks as its default. */
+  today?: string;
 };
 
 /**

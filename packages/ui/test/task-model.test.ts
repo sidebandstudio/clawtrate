@@ -19,6 +19,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
+  chosenModel,
   failedWords,
   liveRead,
   paneRead,
@@ -68,6 +69,19 @@ describe("F-045: the grey line says what changed, from the next turn", () => {
     expect(modelChangeWords({ model: null, thinkingLevel: null }, "Otto", "high", null)).toBe(
       "Back to Otto's own model and effort · from the next turn",
     );
+    // The bot's model alone, the task's own effort kept.
+    expect(modelChangeWords({ model: null }, "Otto", "high", "high")).toBe(
+      "Back to Otto's own model · from the next turn",
+    );
+  });
+
+  it("writes only the model a person chooses; on the engine the bot's own is null", () => {
+    expect(chosenModel(false, "codex", "default", "codex/default")).toEqual({
+      model: "codex/default",
+    });
+    expect(chosenModel(true, "codex", "gpt-b", "codex/default")).toEqual({ model: "codex/gpt-b" });
+    // No effort goes with it: the task keeps its own.
+    expect(chosenModel(true, "codex", "default", "codex/default")).toEqual({ model: null });
   });
 
   it("says so when the gateway moved the effort with the model", () => {

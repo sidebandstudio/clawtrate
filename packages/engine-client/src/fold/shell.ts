@@ -6,9 +6,11 @@ import type {
   DiscoveryState,
   ReadStamp,
   Task,
+  TaskFast,
   TaskStatus,
 } from "@clawtrate/core";
 import type { Shell, ShellBot, ShellTask } from "@clawtrate/engine/wire";
+import { DEFAULT_MODEL } from "./accounts.ts";
 
 const TASK_STATUS: Record<string, TaskStatus> = {
   idle: "idle",
@@ -37,7 +39,28 @@ export const UNTITLED = "New task";
 
 export const titleOf = (title: string): string => (title === "" ? UNTITLED : title);
 
-export function taskOf(task: ShellTask): Task {
+/**
+ * What a task runs on, as the screens read a session row's: the model its bot gives it, its own
+ * when it has one (each `<agent>/<model>`, the agent's default named `default`), its own effort,
+ * and its speed: its own, else its bot's.
+ */
+function choiceOf(task: ShellTask, bot: ShellBot | undefined): Partial<Task> {
+  if (bot === undefined) return {};
+  const ref = (model: string | null) => `${bot.agent}/${model ?? DEFAULT_MODEL}`;
+  const mode = task.fast ?? bot.fast;
+  const fast: TaskFast =
+    task.fast === null
+      ? { mode, from: mode ? "defaults" : "none" }
+      : { mode, from: "task", own: task.fast };
+  return {
+    inheritedModel: ref(bot.model),
+    ...(task.model === null ? {} : { modelOverride: ref(task.model) }),
+    ...(task.effort === null ? {} : { effort: task.effort }),
+    fast,
+  };
+}
+
+export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
   return {
     key: task.id,
@@ -52,16 +75,20 @@ export function taskOf(task: ShellTask): Task {
     ...(task.pinned ? { pinned: true } : {}),
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
+    ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
   };
 }
 
-/** Whether two flat objects hold the same values. */
+/** Whether two flat objects hold the same values; a value that is an object, by its JSON. */
 function same(a: object, b: object): boolean {
   const left = Object.entries(a);
+  const equal = (x: unknown, y: unknown) =>
+    Object.is(x, y) ||
+    (typeof x === "object" && typeof y === "object" && JSON.stringify(x) === JSON.stringify(y));
   return (
     left.length === Object.keys(b).length &&
-    left.every(([key, value]) => Object.is((b as Record<string, unknown>)[key], value))
+    left.every(([key, value]) => equal((b as Record<string, unknown>)[key], value))
   );
 }
 
@@ -85,7 +112,8 @@ export function foldShell(state: ClawtrateState, shell: Shell, read: ReadStamp):
   const bots = keep(state.bots, shownBots(shell).map(botOf), (bot) => bot.id);
   const grouped: Record<string, Task[]> = {};
   for (const bot of bots) grouped[bot.id] = [];
-  for (const task of shell.tasks) grouped[task.botId]?.push(taskOf(task));
+  const byId = new Map(shell.bots.map((bot) => [bot.id, bot]));
+  for (const task of shell.tasks) grouped[task.botId]?.push(taskOf(task, byId.get(task.botId)));
   const tasksByBot: Record<string, Task[]> = {};
   for (const [botId, tasks] of Object.entries(grouped)) {
     tasksByBot[botId] = keep(state.tasksByBot[botId], tasks, (task) => task.key);

@@ -26,7 +26,7 @@ import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { isNotAvailable, notAvailable } from "./NotAvailable.tsx";
 import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
-import { levelWord, modelsOf } from "./bots/words.ts";
+import { levelWord, modelsOf, todayNote } from "./bots/words.ts";
 import {
   liveRead,
   modelChangeWords,
@@ -44,6 +44,20 @@ export type { PaneRead } from "./task-model.ts";
 /** The task's model as its session row reports it: its own, else the one it inherits. */
 export function taskModelRef(task: Pick<Task, "modelOverride" | "inheritedModel">) {
   return parseModelRef(task.modelOverride ?? task.inheritedModel ?? null);
+}
+
+/**
+ * What choosing a model in the menu writes: the model alone, the task's own effort kept. On the
+ * engine the model the task inherits is its bot's choice again.
+ */
+export function chosenModel(
+  engine: boolean,
+  provider: string,
+  value: string,
+  inherited: string | undefined,
+): TaskModelPatch {
+  const model = `${provider}/${value}`;
+  return { model: engine && model === inherited ? null : model };
 }
 
 /** Whether a turn of the task is under way, waiting on the person included, so a change waits. */
@@ -127,6 +141,13 @@ export function TaskModel({
   const bridge = useBridge();
   const { discovery, accounts } = useClawtrateState();
   const ref = taskModelRef(task);
+  // On the engine a model goes by the name its agent gives it; on a gateway, by its id.
+  const engine = connection.engine === true;
+  const nameOf = (model: string) => {
+    if (!engine) return model;
+    const id = parseModelRef(model)?.model ?? model;
+    return modelsOf(accounts, ref?.provider ?? "").find((m) => m.id === id)?.name ?? id;
+  };
   // The models read for this task on this connection, by the key they were read under: an answer
   // under another key is not this one's, and reads as loading.
   const [held, setHeld] = useState<{
@@ -140,7 +161,7 @@ export function TaskModel({
   };
   // The row on screen, where it was read: the stamp every read and change from here carries. A
   // row with no session id can't be written with its session's guard, so it is not offered.
-  const read = connection.engine ? null : paneRead(target, discovery.tasksRead, connection);
+  const read = paneRead(target, discovery.tasksRead, connection);
   const scope = scopeOf(target, read);
   // A pending choice and its status belong to their scope: drawn only there, and an answer that
   // comes back after it changed marks nothing.
@@ -208,7 +229,8 @@ export function TaskModel({
         stamp,
         at: receipt.at,
         text: modelChangeWords(
-          patch,
+          // On the engine a model goes by its name (rule 18).
+          engine && patch.model ? { ...patch, model: nameOf(patch.model) } : patch,
           bot.name,
           receipt.previousEffort,
           now.effort ?? null,
@@ -250,8 +272,12 @@ export function TaskModel({
   const binding = accounts.bindings.find((each) => each.botId === task.botId);
   const fastLine = taskFastLine(task.fast, bot.name, binding);
   const fastSwitch = (modelRow: CatalogModel | undefined, offered: boolean) => {
-    // No switch where the gateway reports no fast mode, or confirms it does nothing for the model.
-    if (!task.fast || !offersFastMode(modelRow)) return null;
+    // No switch where the gateway reports no fast mode, or confirms it does nothing for the model;
+    // on the engine, only where its agent's list says the model can run fast.
+    const offers = engine
+      ? modelsOf(accounts, ref.provider).find((m) => m.id === ref.model)?.supportsFast === true
+      : offersFastMode(modelRow);
+    if (!task.fast || !offers) return null;
     const fast = task.fast;
     const going = status.kind === "saving" ? status.patch.fastMode : undefined;
     // While a press goes, what was chosen.
@@ -291,7 +317,7 @@ export function TaskModel({
           <div>
             <dt>Model</dt>
             {/* Its short name, as the menu shows it where it can be changed (rule 18). */}
-            <dd>{ref.model}</dd>
+            <dd>{nameOf(ref.model)}</dd>
           </div>
           <div>
             <dt>Effort</dt>
@@ -313,11 +339,13 @@ export function TaskModel({
   const row = list.find((m) => m.id === ref.model);
   const modelChoices = [
     // The chosen model always has a checked row, listed or not.
-    ...(row ? [] : [{ value: ref.model, label: ref.model }]),
+    ...(row ? [] : [{ value: ref.model, label: nameOf(ref.model) }]),
     ...list.map((m) => ({
       value: m.id,
-      label: m.id,
+      label: (engine && m.name) || m.id,
       ...(m.available ? {} : { disabled: true, note: "Not available" }),
+      // On the engine, the agent's default names the model it runs today.
+      ...(m.available && m.today ? { note: todayNote(m.today) } : {}),
     })),
   ];
   const levels = row?.levels ?? [];
@@ -354,8 +382,8 @@ export function TaskModel({
           disabled={busy || read === null || models.status !== "ready"}
           testId="task-model-select"
           onChoose={(value) => {
-            if (value === ref.model) return;
-            void save({ model: `${ref.provider}/${value}` });
+            if (value !== ref.model)
+              void save(chosenModel(engine, ref.provider, value, task.inheritedModel));
           }}
         />
         <Select
