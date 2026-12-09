@@ -106,8 +106,7 @@ function confirm(folders: readonly Folder[]): void {
 /** Throws unless every folder is still the real folder first seen at its path. */
 export const confirmFolders = (folders: readonly Folder[]): void => confirm(folders);
 
-/** A name for something made here until it is checked and renamed into place. */
-export const randomName = (name: string): string => `.${name}.${randomUUID()}.tmp`;
+const randomName = (name: string): string => `.${name}.${randomUUID()}.tmp`;
 
 /** Removes what this code made at its random name, only while that entry is still the one made. */
 function removeIfMade(path: string, made: Stats | undefined, remove: (path: string) => void) {

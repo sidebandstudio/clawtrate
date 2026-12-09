@@ -159,22 +159,22 @@ export type TaskLine =
       undone: boolean;
     }
   /**
-   * `skill-left`: the engine left something in the bot's folder as it was. `reason` is
-   * `agent-skill` for a skill the agent made that could not come into the bot's `skills/`,
-   * `in-the-way` for something that is not the engine's link where one goes or beside one, and
-   * `place` for a place (`.claude/skills` or `.agents/skills`) that could not be made, listed or
-   * written, with no `name`. `name` and `path` (where in the bot's folder) are one line each, cut to
-   * `LINE_SKILL_CHARS` and twice that many characters: shown, never followed.
+   * `skill-left`: the engine left something in a place of the bot's skills as it was. `reason` is
+   * `in-the-way` for something that is not the link the engine makes, at a name it makes one or at
+   * another case or form of that name, and `place` for a place (`.claude/skills` or
+   * `.agents/skills`) that could not be made, listed or written, with no `name`. `name` and `path`
+   * (where in the bot's folder) are one line each, cut to `LINE_SKILL_CHARS` and twice that many
+   * characters: shown, never followed.
    */
   | {
       kind: "skill-left";
-      reason: "agent-skill" | "in-the-way" | "place";
+      reason: "in-the-way" | "place";
       name: string | null;
       path: string;
     }
   /**
-   * `skills-left`: `count` more things left as they were than one turn says one by one
-   * (`SKILL_LINES_A_TURN`).
+   * `skills-left`: `count` more things left as they were than one turn names
+   * (`SKILL_LINES_A_TURN`); later turns name them.
    */
   | {
       kind: "skills-left";

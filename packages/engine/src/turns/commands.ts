@@ -24,7 +24,7 @@ import type {
 } from "../types.ts";
 
 type SkillLine = Extract<TaskLine, { kind: "skill-left" | "skills-left" }>;
-const SKILL_REASONS = new Set<unknown>(["agent-skill", "in-the-way", "place"]);
+const SKILL_REASONS = new Set<unknown>(["in-the-way", "place"]);
 
 /** The line a `turn.skill.left` report gives, cleaned and cut; undefined for one that is not. */
 function skillLine(payload: Payload): SkillLine | undefined {
@@ -57,8 +57,6 @@ export function skillLineText(line: SkillLine): string {
     return `${more} in the bot's skill folders.`;
   }
   switch (line.reason) {
-    case "agent-skill":
-      return `The skill ${line.name} that the agent made was left in ${line.path}: it could not be moved into the bot's skills.`;
     case "in-the-way":
       return `${line.path} was left as it is: it is not a link to one of the bot's skills.`;
     case "place":

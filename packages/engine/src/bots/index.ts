@@ -58,13 +58,13 @@ import {
   type ReadResult,
 } from "./files.ts";
 import {
-  gatherSkills,
+  agentSkillFiles,
   isEngineSkillEntry,
   isSkillPlace,
   linkSkills,
+  SKILL_PLACES,
   type LeftSkill,
   type SkillCalls,
-  type SkillMemory,
 } from "./skills.ts";
 import type { FolderEntry } from "../wire/frames.ts";
 
@@ -79,19 +79,7 @@ export type {
   PictureInput,
 } from "./bot.ts";
 export { BotError, type BotErrorCode } from "./files.ts";
-export {
-  BOT_SKILLS_MAX_BYTES,
-  GATHER_ENTRIES,
-  leftDigest,
-  newSkillMemory,
-  SKILL_MAX_BYTES,
-  SKILL_MAX_ENTRIES,
-  SKILL_PLACES,
-  type LeftReason,
-  type LeftSkill,
-  type SkillCalls,
-  type SkillMemory,
-} from "./skills.ts";
+export { SKILL_PLACES, type LeftReason, type LeftSkill, type SkillCalls } from "./skills.ts";
 
 /** The largest `bot.json` that is read. */
 export const BOT_JSON_MAX_BYTES = 64 * 1024;
@@ -575,9 +563,19 @@ export function setPicture(root: string, id: string, input: PictureInput | null)
   });
 }
 
-/** The parts of one of the bot's own files, or a refusal for any other name. */
-function ownFile(name: string): string[] {
+/**
+ * The parts of one of the bot's own files, or a refusal for any other name. With `read`, a skill
+ * the agent wrote as a folder of its own in `.claude/skills/` or `.agents/skills/` is one too: read,
+ * never written.
+ */
+function ownFile(name: string, read = false): string[] {
   const parts = name.split("/");
+  const placeSkill =
+    read &&
+    parts.length === 4 &&
+    SKILL_PLACES.some(([top, below]) => parts[0] === top && parts[1] === below) &&
+    SEGMENT.test(parts[2] ?? "") &&
+    parts[3] === "SKILL.md";
   const allowed =
     parts.every((part) => !isDeviceName(part)) &&
     ((parts.length === 1 && OWN_FILES.has(name)) ||
@@ -588,13 +586,14 @@ function ownFile(name: string): string[] {
       (parts.length === 3 &&
         parts[0] === "skills" &&
         SEGMENT.test(parts[1] ?? "") &&
-        parts[2] === "SKILL.md"));
+        parts[2] === "SKILL.md") ||
+      placeSkill);
   if (!allowed) throw new BotError("invalid", "not one of the bot's files");
   return parts;
 }
 
 function readOwn(folder: string, name: string, max: number, cut = false): ReadResult | undefined {
-  const parts = ownFile(name);
+  const parts = ownFile(name, true);
   const folders = walk(folder, parts.slice(0, -1), false);
   return folders === undefined ? undefined : readFile(folders, parts.at(-1) as string, max, cut);
 }
@@ -689,7 +688,10 @@ export function addSkillFile(
   });
 }
 
-/** The bot's own files that are there, by name, with their sizes and hashes. */
+/**
+ * The bot's own files that are there, by name, with their sizes and hashes; a skill the agent wrote
+ * in `.claude/skills/` or `.agents/skills/` among them.
+ */
 export function listBotFiles(root: string, id: string): BotFileEntry[] {
   return guard(label(id), () => {
     const { folder } = openBot(root, id);
@@ -711,6 +713,8 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
         if (entry.isDirectory()) names.push(`skills/${entry.name}/SKILL.md`);
       }
     }
+    // A skill the agent wrote as a folder of its own where its program looks, where it is.
+    names.push(...agentSkillFiles(folder));
     const files: BotFileEntry[] = [];
     for (const name of names) {
       try {
@@ -730,32 +734,12 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
 }
 
 /**
- * Before a session of the bot opens: each of its skills linked where its agent's program looks,
- * `.claude/skills/` and `.agents/skills/` (see skills.ts). Answers what was left as it was.
+ * Before a session of the bot opens and after each of its turns: the links its skills need where
+ * its agent's program looks, `.claude/skills/` and `.agents/skills/` (see skills.ts). Makes folders
+ * and links only. Answers what was left as it was.
  */
 export const linkBotSkills = (root: string, id: string, calls?: SkillCalls): LeftSkill[] =>
   guard(label(id), () => linkSkills(openBot(root, id).folder, calls));
-
-/**
- * After a turn of the bot: each skill its agent made in either place comes into its `skills/`
- * and is linked in both (see skills.ts). `memory` is the bot's, kept between its turns' ends.
- * Answers what was left where it was.
- */
-export async function gatherBotSkills(
-  root: string,
-  id: string,
-  memory: SkillMemory,
-  calls?: SkillCalls,
-): Promise<LeftSkill[]> {
-  const folder = guard(label(id), () => openBot(root, id).folder);
-  try {
-    return await gatherSkills(folder, memory, calls);
-  } catch (error) {
-    return guard(label(id), () => {
-      throw error;
-    });
-  }
-}
 
 /** The parts of a path inside a bot's folder, with `/` between them; any other path is refused. */
 function partsInside(path: string): string[] {
@@ -924,7 +908,7 @@ export async function listBotFolder(
         changedAt: Math.floor(entry.mtimeMs),
         engine:
           (parts.length === 0 && ENGINE_FILES.has(name)) ||
-          (isSkillPlace(parts) && isEngineSkillEntry(at, name)),
+          (isSkillPlace(parts) && isEngineSkillEntry(at, parts, name)),
       });
     }
     confirmFolders(folders);
