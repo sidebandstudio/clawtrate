@@ -340,9 +340,9 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     const source = textOf(command.payload, "source");
     const found = state.botOfSource(source);
     if (found !== undefined) return { ...NOTHING, made: [found] };
-    const { name, agent, picture } = command.payload;
+    const { name, label, agent, picture } = command.payload;
     const create = BOT_DECIDERS["bot.create"] as Decider;
-    const payload = { name, job: "", agent, picture: picture ?? null };
+    const payload = { name, label: label ?? null, job: "", agent, picture: picture ?? null };
     const decided = create(state, { ...command, payload }, newId);
     if ("refused" in decided) return decided;
     const botId = decided.made?.[0] as string;
