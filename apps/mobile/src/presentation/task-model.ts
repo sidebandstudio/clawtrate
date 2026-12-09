@@ -1,5 +1,6 @@
 import {
   createStore,
+  parseModelRef,
   type CatalogModel,
   type ClawtrateState,
   type GatewayStamp,
@@ -12,17 +13,40 @@ import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { sendWait } from "./composer.ts";
 import { effortFor, levelWord, providerName } from "../../../../packages/ui/src/bots/words.ts";
 
-export const OWN_MODEL = "Use the bot's own";
-const OWN = "the bot's own";
+/** The button that puts a task back on its bot's model and effort: "Use Ada's own". */
+export const ownModelWords = (botName: string) => `Use ${botName}'s own`;
+const own = (botName: string) => `${botName}'s own`;
 
+/**
+ * A model as a person reads it, on the engine: the name its agent's list gives it, "Codex's
+ * default" for the agent's own, never its id (desk rule 16); the id only when the list has none.
+ */
+export function modelName(models: readonly CatalogModel[], ref: string): string {
+  const parsed = parseModelRef(ref);
+  const id = parsed?.model ?? ref;
+  const listed = models.find((each) => each.provider === parsed?.provider && each.id === id);
+  return listed?.name ?? id;
+}
+
+/**
+ * The Model row: on a gateway the task's own choice, or its bot's; on the engine (`names`) the
+ * name of the model it runs on, its own or its bot's, and its own effort when it has one.
+ */
 export function taskModelSummary(
-  task: Pick<Task, "modelOverride" | "effort">,
+  task: Pick<Task, "modelOverride" | "inheritedModel" | "effort">,
+  botName: string,
   scrub = (text: string) => text,
+  names?: readonly CatalogModel[],
 ): string {
-  if (!task.modelOverride && !task.effort) return OWN;
-  const model = task.modelOverride ? scrub(task.modelOverride) : OWN;
-  const effort = task.effort ? levelWord(scrub(task.effort)) : `${OWN} effort`;
-  return `${model} · ${effort}`;
+  const effortWord = task.effort ? levelWord(scrub(task.effort)) : null;
+  const ref = task.modelOverride ?? task.inheritedModel;
+  if (names && ref) {
+    const name = scrub(modelName(names, ref));
+    return effortWord ? `${name} · ${effortWord}` : name;
+  }
+  if (!task.modelOverride && !task.effort) return own(botName);
+  const model = task.modelOverride ? scrub(task.modelOverride) : own(botName);
+  return `${model} · ${effortWord ?? `${own(botName)} effort`}`;
 }
 
 export function canChooseTaskModel(state: ClawtrateState, stamp: GatewayStamp): boolean {
@@ -73,10 +97,14 @@ export function modelGroups(
   return groups;
 }
 
-export function modelChangeWords(patch: TaskModelPatch, scrub = (text: string) => text): string {
-  if (patch.model === null) return "Using the bot's own model and effort.";
+export function modelChangeWords(
+  patch: TaskModelPatch,
+  botName: string,
+  scrub = (text: string) => text,
+): string {
+  if (patch.model === null) return `Using ${own(botName)} model and effort.`;
   if (patch.model !== undefined) return `Model changed to ${scrub(patch.model)}`;
-  return `Effort changed to ${patch.thinkingLevel ? levelWord(scrub(patch.thinkingLevel)) : OWN}`;
+  return `Effort changed to ${patch.thinkingLevel ? levelWord(scrub(patch.thinkingLevel)) : own(botName)}`;
 }
 
 export type ModelChange = TaskModelReceipt & {

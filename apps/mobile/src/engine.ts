@@ -1,6 +1,7 @@
 // The app on an engine instead of a gateway: the engine's client and its session, chosen once at
 // start (`runtime.ts`). What the screens call on core's client directly is sent here as its bridge
-// command, which the session answers or refuses, or is refused at once when it has none.
+// command, which the session answers or refuses, answered from the engine's client
+// (`engine-profile.ts`), or refused at once when it has none.
 
 import type { BridgeCommand, BridgeSession, ClawtrateClient } from "@clawtrate/core";
 import {
@@ -12,6 +13,7 @@ import {
   type HostClient,
   type PairedDevice,
 } from "@clawtrate/engine-client";
+import { engineProfile } from "./engine-profile.ts";
 
 /** What the app calls on its client, apart from the session's commands. */
 export type PhoneClient = HostClient &
@@ -108,13 +110,10 @@ export function engineClient(
         detail,
         ...(stamp && { stamp }),
       }),
-    refreshProfileBot: refuseRead,
-    readProfileSettings: refuseRead,
-    readProfileInstruction: refuseRead,
-    readProfileSkills: refuseRead,
+    ...engineProfile(engine),
+    // A skill's text: the engine has no read of it yet, and the profile asks for none here.
     readProfileSkillCard: refuseRead,
     readProfileSkillFile: refuseRead,
-    readProfileModel: refuseRead,
     eraseDevicePairing: refuseRead,
     eraseDesktopSignIn: refuseRead,
     // Answered at once on a gateway; the engine has no command for them.

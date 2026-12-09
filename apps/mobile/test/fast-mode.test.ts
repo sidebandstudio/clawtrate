@@ -1,6 +1,7 @@
 import {
   createStore,
   FAST_MODE_COST,
+  NO_FAST_MODE,
   initialState,
   mapSessionRow,
   type Bot,
@@ -195,6 +196,7 @@ async function botView(admin: boolean, supportsFast = true) {
   await render(
     createElement(ProfileFastMode, {
       botId: bot.id,
+      modelName: "Garden Large",
       shown: admin ? shown : null,
       model: { supportsFast },
       setting: { fast: null, gatewayFast: true },
@@ -249,4 +251,12 @@ it("F-043: a refusal restores the gateway value and gives the reason", async () 
   expect(host("bot-fast-mode-line").children).toEqual([
     "Couldn't change fast mode: The bot changed. Open it again.",
   ]);
+});
+
+it("a press that raced a change to a model with no fast mode says so in the switch's place", async () => {
+  const { send } = await botView(true);
+  send.mockRejectedValueOnce(new Error(NO_FAST_MODE));
+  await act(async () => host("bot-fast-mode").props.onValueChange(true));
+  expect(hosts("bot-fast-mode")).toHaveLength(0);
+  expect(host("bot-fast-mode-refused").children).toEqual(["Garden Large doesn't offer fast mode."]);
 });
