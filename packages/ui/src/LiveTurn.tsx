@@ -330,7 +330,10 @@ export function RunEnding({
   if (run.error?.kind === "not-started") return null;
   // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
   // the first-run page at that agent's row.
-  const agent = accounts.bindings.find((each) => each.botId === bot.id)?.provider;
+  const agent =
+    connection?.engine === true
+      ? accounts.bindings.find((each) => each.botId === bot.id)?.provider
+      : undefined;
   const missing = run.error?.kind === "not-found";
   if (
     connection?.engine === true &&

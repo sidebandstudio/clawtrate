@@ -351,6 +351,7 @@ describe("the first-run page on the engine", () => {
       type: "createTask",
       botId,
       text: "Morning. What's on today?",
+      label: "Morning",
     });
     const state = await until(run.client, (now) => {
       const failed = now.transcripts[key]?.runs[0]?.error?.kind === "not-signed-in";

@@ -306,7 +306,7 @@ test.describe("The engine's first run on another computer at 1440", () => {
     const shown = await firstRun(
       page,
       [row("claude", "not-signed-in"), row("codex", "not-signed-in")],
-      "devbox1",
+      "studio",
       false,
     );
     await opens(page);
@@ -314,12 +314,12 @@ test.describe("The engine's first run on another computer at 1440", () => {
       signInAgent: { result: "started", way: "paste", url: ADDRESS, expiresAt: LATER },
       sendAgentSignInCode: "hold",
     });
-    await expect(shown.getByText("On devbox1")).toBeVisible();
+    await expect(shown.getByText("On studio")).toBeVisible();
     await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
     const claude = agentRow(page, "claude");
     const field = claude.getByRole("textbox", { name: "Paste the code" });
     await expect(field).toBeVisible();
-    await expect(claude).toContainText("Sign in on devbox1");
+    await expect(claude).toContainText("Sign in on studio");
     await expect(claude).toContainText("Waiting for the code");
     expect(await opened(page)).toEqual([ADDRESS]);
     await picture(page, "away-paste", "1440");
@@ -336,7 +336,7 @@ test.describe("The engine's first run on another computer at 1440", () => {
   });
 
   test("a refused code reads the design's line, with the page to open again", async ({ page }) => {
-    await firstRun(page, [row("claude", "not-signed-in")], "devbox1", false);
+    await firstRun(page, [row("claude", "not-signed-in")], "studio", false);
     await opens(page);
     await answers(page, {
       signInAgent: { result: "started", way: "paste", url: ADDRESS, expiresAt: LATER },
@@ -355,7 +355,7 @@ test.describe("The engine's first run on another computer at 1440", () => {
   test("Codex's code shows with Copy, and after a reconnect another is asked for", async ({
     page,
   }) => {
-    await firstRun(page, [row("claude", "ready"), row("codex", "not-signed-in")], "devbox1", false);
+    await firstRun(page, [row("claude", "ready"), row("codex", "not-signed-in")], "studio", false);
     await answers(page, {
       signInAgent: {
         result: "started",
@@ -411,7 +411,7 @@ test.describe("The engine's first run on another computer at 1440", () => {
   });
 
   test("a code past its time has expired, with Get a new code", async ({ page }) => {
-    await firstRun(page, [row("codex", "not-signed-in")], "devbox1", false);
+    await firstRun(page, [row("codex", "not-signed-in")], "studio", false);
     await answers(page, {
       signInAgent: {
         result: "started",
