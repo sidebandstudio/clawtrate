@@ -1460,6 +1460,8 @@ export type BotExportRead = {
   files: Record<InstructionFile, ExportFile>;
   /** What it is for, as its instructions hold it: the file's own field. Null when it has none. */
   job: string | null;
+  /** On the engine, the default a bot with no model runs on, as the screens name it. */
+  defaultModel?: string;
 };
 
 /**

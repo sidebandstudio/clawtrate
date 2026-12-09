@@ -307,7 +307,7 @@ export function DuplicateBot({
     );
     foot = <div className="b-actions b-delete-actions">{closeButton()}</div>;
   } else if (phase.at === "reading") {
-    body = <Wait>Reading {bot.name} from the gateway…</Wait>;
+    body = <Wait>{engine ? `Reading ${bot.name}…` : `Reading ${bot.name} from the gateway…`}</Wait>;
     foot = <div className="b-actions b-delete-actions">{closeButton("Cancel", true)}</div>;
   } else if (phase.at === "read-failed") {
     body = (

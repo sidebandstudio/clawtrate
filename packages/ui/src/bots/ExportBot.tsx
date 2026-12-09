@@ -322,7 +322,8 @@ export function ExportBot({
                       })
                     }
                   />
-                  <span>{exportFileLine(file, state)}</span>
+                  {/* Only the engine's read names a default: there, no gateway is named. */}
+                  <span>{exportFileLine(file, state, read.defaultModel !== undefined)}</span>
                 </label>{" "}
                 <InfoTip
                   id={`b-export-file-${file === "AGENTS.md" ? "agents" : "soul"}`}

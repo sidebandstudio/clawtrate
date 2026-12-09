@@ -12,6 +12,7 @@ import {
   megabytes,
   NEEDS_A_JOB,
   pictureProblem,
+  rasterType,
   readBotFile,
   sameStamp,
   utf8Bytes,
@@ -24,7 +25,7 @@ import {
   type InstructionFile,
   type ReadStamp,
 } from "@clawtrate/core";
-import { AGENTS, type BotAgent } from "@clawtrate/engine/wire";
+import { AGENTS, BOT_LABEL_MAX_CHARS, type BotAgent } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { defaultModelName } from "../fold/accounts.ts";
@@ -41,13 +42,32 @@ const CONTENT_MAX_BYTES = 3 * 1024 * 1024;
 /** What the engine refuses in a new bot's files, as it does (`checkInstructions`). */
 // eslint-disable-next-line no-control-regex
 const NOT_IN_FILES = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
-/** The engine's own words for each file holding one, and for too much together. */
-const CONTROL_REFUSED: Record<InstructionFile, string> = {
-  "AGENTS.md":
-    "A bot's instructions cannot hold a control character other than a tab or a line break.",
-  "SOUL.md": "A bot's soul cannot hold a control character other than a tab or a line break.",
+/**
+ * The picture types the engine keeps (its `PICTURE_FILES`: PNG, JPEG, WebP), which the wire doesn't
+ * export by type yet: a bot file may carry a GIF, which the engine refuses.
+ */
+const ENGINE_PICTURES: readonly string[] = ["image/png", "image/jpeg", "image/webp"];
+/** Why a file is refused, in the words the import's frame holds. */
+export const IMPORT_REFUSED = {
+  character: (name: InstructionFile) => `Its ${name} holds a character Clawtrate can't read.`,
+  tooLarge: (name: InstructionFile) => `Its ${name} is larger than ${megabytes(FILE_MAX_BYTES)}.`,
+  together: "Its picture and instructions are too large together.",
+  picture: "Its picture isn't a PNG, JPEG or WebP image.",
 };
-const TOO_LARGE_TOGETHER = "The picture, job, instructions and soul are too large together.";
+
+/** The label as the engine keeps one: cut to `BOT_LABEL_MAX_CHARS` characters as a person sees them. */
+export function engineLabel(label: string | null): string | null {
+  if (label === null) return null;
+  // Where this runs without a segmenter, its code points.
+  const seen =
+    typeof Intl.Segmenter === "function"
+      ? Array.from(
+          new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(label),
+          (part) => part.segment,
+        )
+      : [...label];
+  return seen.slice(0, BOT_LABEL_MAX_CHARS).join("");
+}
 
 const FILES: InstructionFile[] = ["AGENTS.md", "SOUL.md"];
 const lineCount = (text: string) => (text === "" ? 0 : text.replace(/\n$/, "").split("\n").length);
@@ -112,10 +132,15 @@ function filesRefused(file: BotFile): string | null {
   for (const name of FILES) {
     const content = file.instructions[name];
     if (content === undefined) continue;
-    if (utf8Bytes(content).length > FILE_MAX_BYTES)
-      return `Its ${name} is larger than ${megabytes(FILE_MAX_BYTES)}.`;
-    if (NOT_IN_FILES.test(content)) return CONTROL_REFUSED[name];
+    if (utf8Bytes(content).length > FILE_MAX_BYTES) return IMPORT_REFUSED.tooLarge(name);
+    // A lone surrogate is text JSON can carry and the engine can't keep.
+    if (NOT_IN_FILES.test(content) || !content.isWellFormed())
+      return IMPORT_REFUSED.character(name);
   }
+  const picture = pictureOf(file.picture);
+  const bytes = picture === null ? null : fromBase64(picture.bytes);
+  if (bytes !== null && !ENGINE_PICTURES.includes(rasterType(bytes) ?? ""))
+    return IMPORT_REFUSED.picture;
   return null;
 }
 
@@ -218,6 +243,8 @@ export const BOT_COPY_COMMANDS = {
       // The subscription it runs on is the engine's, never the file's.
       account: null,
       effort: bot.effort,
+      // What a bot with no model of its own runs on, as the screens name it.
+      defaultModel: defaultModelName(bot.agent),
       files,
       job: jobOf(soul),
     };
@@ -265,7 +292,7 @@ export const BOT_COPY_COMMANDS = {
       CONTENT_MAX_BYTES
     )
       return notSent(
-        `Clawtrate can't read this file. ${TOO_LARGE_TOGETHER} Nothing in it was used.`,
+        `Clawtrate can't read this file. ${IMPORT_REFUSED.together} Nothing in it was used.`,
       );
     const { agent, model, effort } = importModel(client, file.model, file.effort);
     return sent(
@@ -276,7 +303,8 @@ export const BOT_COPY_COMMANDS = {
         agent,
         ...(soul === undefined ? { job } : { soul }),
         ...(instructions === undefined ? {} : { instructions }),
-        label: file.label,
+        // Cut as the engine would cut it, so what the review says is what is made.
+        label: engineLabel(file.label),
         model,
         effort,
         picture,

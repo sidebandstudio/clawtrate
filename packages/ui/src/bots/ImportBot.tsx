@@ -32,6 +32,9 @@ import { Dialog } from "./Dialog.tsx";
 import {
   ADD_NEEDS_ADMIN,
   DROP_LIMIT,
+  ENGINE_DROP_LIMIT,
+  LABEL_CUT,
+  labelCut,
   DROP_LINE,
   fileRows,
   HIDE,
@@ -382,7 +385,7 @@ export function ImportBot({
               >
                 {phase.refused ? "Choose another file…" : "Choose file…"}
               </button>
-              <p className="b-hint">{DROP_LIMIT}</p>
+              <p className="b-hint">{engine ? ENGINE_DROP_LIMIT : DROP_LIMIT}</p>
             </>
           )}
           <input
@@ -498,6 +501,7 @@ export function ImportBot({
           </Note>
         )}
         <p className="b-hint b-import-line">{reviewLine(file, chosen.fileName)}</p>
+        {engine && labelCut(file.label) && <p className="b-hint">{LABEL_CUT}</p>}
         <Note>
           <p>{REVIEW_NOTE}</p>
         </Note>

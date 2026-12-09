@@ -187,4 +187,51 @@ describe("a bot copied, exported and imported on the engine", () => {
       ["SOUL.md", "Keeps the garden.\n"],
     ]);
   });
+
+  it("refuses, in its whole words, what the engine wouldn't take, before anything is made", async () => {
+    const { me, store, session } = await setUp();
+    await bot(me);
+    const before = me.client.state.bots.length;
+    const creates = () =>
+      me.sockets.flatMap((each) => each.sent).filter((frame) => frame.kind === "bot.create");
+    const sent = creates().length;
+    const GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    const big = "a".repeat(1024 * 1024 + 1);
+    // Each a byte on its own, two in a frame: within each file's bound, past the three together.
+    const quoted = '"'.repeat(1_000_000);
+    const refused = (reason: string) => ({
+      kind: "not-sent",
+      message: `Clawtrate can't read this file. ${reason} Nothing in it was used.`,
+    });
+    for (const [file, reason] of [
+      [
+        { ...FILE, instructions: { "AGENTS.md": "Be \u0007brief." } },
+        "Its AGENTS.md holds a character Clawtrate can't read.",
+      ],
+      [
+        { ...FILE, instructions: { "SOUL.md": "Keeps \uD800 the garden." } },
+        "Its SOUL.md holds a character Clawtrate can't read.",
+      ],
+      [{ ...FILE, instructions: { "SOUL.md": big } }, "Its SOUL.md is larger than 1 MB."],
+      [
+        { ...FILE, instructions: { "AGENTS.md": quoted, "SOUL.md": quoted } },
+        "Its picture and instructions are too large together.",
+      ],
+      [{ ...FILE, picture: GIF }, "Its picture isn't a PNG, JPEG or WebP image."],
+    ] as const) {
+      const outcome = await importOf(session, me, attach(store, file), "Wren");
+      expect(outcome, reason).toEqual(refused(reason));
+    }
+    expect(creates()).toHaveLength(sent);
+    expect(me.client.state.bots).toHaveLength(before);
+  });
+
+  it("imports a label longer than the engine keeps cut to its 40 characters", async () => {
+    const { me, store, session } = await setUp();
+    await bot(me);
+    const label = `${"Gardener ".repeat(5)}and more`;
+    const outcome = await importOf(session, me, attach(store, { ...FILE, label }), "Wren");
+    if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
+    expect((await botNow(me, outcome.plan.botId)).label).toBe(label.slice(0, 40).trim());
+  });
 });

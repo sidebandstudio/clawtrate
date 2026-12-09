@@ -64,7 +64,8 @@ export function exportFacts(
     [
       "Model",
       read.model === null
-        ? "None: the gateway's default"
+        ? // The engine names the agent's default; a gateway says its own.
+          (read.defaultModel ?? "None: the gateway's default")
         : read.account
           ? `${read.model} · its account, ${accountName(read.account, accounts)}, left out`
           : read.model,
@@ -86,7 +87,7 @@ export const instructionFileLine = (name: InstructionName) =>
 export const SHOW = "Show";
 export const HIDE = "Hide";
 
-export function exportFileLine(name: InstructionName, file: ExportFile): string {
+export function exportFileLine(name: InstructionName, file: ExportFile, engine = false): string {
   const what = INSTRUCTION_NAMES[name];
   switch (file.state) {
     case "present":
@@ -96,7 +97,7 @@ export function exportFileLine(name: InstructionName, file: ExportFile): string 
     case "too-large":
       return `${what} · larger than a Clawtrate file holds`;
     case "missing":
-      return `${what} · not on the gateway`;
+      return `${what} · ${engine ? "not offered here" : "not on the gateway"}`;
   }
 }
 
@@ -176,6 +177,15 @@ export const IMPORT_INTRO =
   "Choose a Clawtrate file. Review the settings and instructions the file would add before creating the bot.";
 export const DROP_LINE = "Drop a .clawtrate-bot.json file here";
 export const DROP_LIMIT = "At most 5 MB. Reading it changes nothing on the gateway.";
+export const ENGINE_DROP_LIMIT = "At most 5 MB. Reading it changes nothing here.";
+/** The engine's longest label, as a person sees it (its `BOT_LABEL_MAX_CHARS`). */
+const ENGINE_LABEL_MAX_CHARS = 40;
+export const LABEL_CUT = `Its label is cut to ${ENGINE_LABEL_MAX_CHARS} characters.`;
+/** Whether the engine cuts a file's label: longer than it keeps, as a person counts it. */
+export const labelCut = (label: string | null): boolean =>
+  label !== null &&
+  Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(label)).length >
+    ENGINE_LABEL_MAX_CHARS;
 export const readingLine = (fileName: string) => `Reading ${fileName}…`;
 export const REFUSED_LEAD = "Clawtrate can't read this file.";
 export const refusedRest = (reason: string) => `${reason} Nothing in it was used.`;
