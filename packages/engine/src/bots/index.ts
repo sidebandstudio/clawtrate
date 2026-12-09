@@ -185,7 +185,10 @@ export interface BotChange {
   effort?: string | null;
   fast?: boolean;
   permissions?: BotPermissions;
-  /** `[]` opens it to every bot again. */
+  /**
+   * What the record says it is closed to; absent or `[]`, it is open. The file's own is never kept:
+   * the record's is the one that holds.
+   */
   closedTo?: BotClosedTo;
 }
 
@@ -403,7 +406,9 @@ export function moveBot(
     const calls = { ...SYSTEM_CALLS, ...given };
     const { folder, bot } = openBot(root, from);
     renameOntoClaim(folder, claimExact(root, to, calls), calls);
-    const moved = { ...bot, id: to };
+    // Adopted under a new id, open to everyone.
+    const { closedTo: _closedTo, ...open } = bot;
+    const moved = { ...open, id: to };
     writeFile(walk(join(root, to), [], false) as Folder[], "bot.json", botJson(moved));
     flushFolder(root);
     return repairBot(root, to);
@@ -712,8 +717,7 @@ export function updateBot(root: string, id: string, change: BotChange): Bot {
     const { folders, bot } = openBot(root, id, true);
     const { label: _label, closedTo: _closedTo, ...rest } = bot;
     const label = change.label === undefined ? (bot.label ?? null) : checkLabel(change.label);
-    const closedTo =
-      change.closedTo === undefined ? bot.closedTo : checkClosedTo(change.closedTo, id);
+    const closedTo = change.closedTo === undefined ? null : checkClosedTo(change.closedTo, id);
     const next: Bot = {
       ...rest,
       name: change.name === undefined ? bot.name : checkName(change.name),
@@ -733,12 +737,25 @@ export function updateBot(root: string, id: string, change: BotChange): Bot {
   });
 }
 
-/** Gives the bot a picture file or a description, or none, and removes a picture file it replaced. */
-export function setPicture(root: string, id: string, input: PictureInput | null): Bot {
+/**
+ * Gives the bot a picture file or a description, or none, and removes a picture file it replaced.
+ * `bot.json` keeps `closedTo` as the record says it is, never as the file has it.
+ */
+export function setPicture(
+  root: string,
+  id: string,
+  input: PictureInput | null,
+  closedTo: BotClosedTo | null = null,
+): Bot {
   return guard(label(id), () => {
     const { folder, folders, bot } = openBot(root, id, true);
     const picture = input === null ? undefined : checkPicture(input);
-    const next: Bot = { ...bot, picture: picture?.picture ?? null };
+    const { closedTo: _closedTo, ...rest } = bot;
+    const next: Bot = {
+      ...rest,
+      picture: picture?.picture ?? null,
+      ...withClosedTo(checkClosedTo(closedTo, id)),
+    };
     if (picture?.bytes !== undefined) writeFile(folders, next.picture as string, picture.bytes);
     writeFile(folders, "bot.json", botJson(next));
     for (const file of PICTURE_FILES) {

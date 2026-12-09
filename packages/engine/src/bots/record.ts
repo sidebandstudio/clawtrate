@@ -492,6 +492,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         payload: {
           botId: row.id,
           change: { name },
+          closedTo: row.closedTo,
           rename,
           requestId: command.id,
         },
@@ -508,11 +509,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         return { refused: NOTHING_TO_UNDO };
       }
       const name = row.previousName;
-      return request(row, ["ready"], ({ id }) => ({
+      return request(row, ["ready"], ({ id, closedTo }) => ({
         kind: "bot.change",
         payload: {
           botId: id,
           change: { name },
+          closedTo,
           rename: { id: command.id, by: "undo", undoes: renameId },
         },
       }));
@@ -530,10 +532,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("permissions" in payload) {
         change.permissions = checkOneOf(PERMISSIONS, payload.permissions, "permissions");
       }
-      // `[]` opens it to every bot again.
-      if ("closedTo" in payload) {
-        change.closedTo = checkClosedTo(payload.closedTo, botIdOf(command)) ?? [];
-      }
+      // `[]` (or null) opens it to every bot again.
+      const closing = "closedTo" in payload;
+      const closedTo = closing ? checkClosedTo(payload.closedTo, botIdOf(command)) : null;
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
       const agent = (change.agent ?? row.agent) as BotAgent;
@@ -544,17 +545,26 @@ export const BOT_DECIDERS: Record<string, Decider> = {
           : agent === row.agent
             ? undefined
             : agent;
-      if (Object.keys(change).length === 0) {
+      if (Object.keys(change).length === 0 && !closing) {
         if (subscription === undefined) return { refused: "Nothing to change." };
         if (row.status !== "ready") return { refused: `That bot is ${row.status}.` };
         const subscribed = { kind: "bot.subscribed", payload: { botId: row.id, subscription } };
         return { events: [subscribed], effects: [] };
       }
-      // With a new agent, the subscription changes when its bot.json does.
-      return request(row, ["ready"], ({ id }) => ({
+      // With a new agent, the subscription changes when its bot.json does. Who it is closed to
+      // is the record's from now, whatever the file says; the file is written to match.
+      const decided = request(row, ["ready"], ({ id }) => ({
         kind: "bot.change",
-        payload: { botId: id, change, ...(subscription === undefined ? {} : { subscription }) },
+        payload: {
+          botId: id,
+          change,
+          closedTo: closing ? closedTo : row.closedTo,
+          ...(subscription === undefined ? {} : { subscription }),
+        },
       }));
+      if (!closing || "refused" in decided) return decided;
+      const closed = { kind: "bot.closed", payload: { botId: row.id, closedTo } };
+      return { ...decided, events: [...decided.events, closed] };
     }),
 
   "bot.picture": (state, command) =>
@@ -562,7 +572,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const { stored } = storedPicture(command.payload.picture);
       return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.picture",
-        payload: { botId: row.id, picture: stored, requestId: command.id },
+        payload: { botId: row.id, picture: stored, closedTo: row.closedTo, requestId: command.id },
       }));
     }),
 
@@ -734,9 +744,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   },
 };
 
-const closedToJson = (bot: Bot): string | null =>
-  bot.closedTo === undefined ? null : JSON.stringify(bot.closedTo);
-
+/** A new row, open to everyone whatever its `bot.json` says: only `bot.closed` closes one. */
 const insertBot = (
   db: DatabaseSync,
   bot: Bot,
@@ -745,8 +753,8 @@ const insertBot = (
 ): void => {
   db.prepare(
     `INSERT INTO bots (id, name, label, picture_json, agent, model, effort, fast, permissions,
-       closed_to_json, created_at, status, subscription, picture_rev)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+       created_at, status, subscription, picture_rev)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
        COALESCE((SELECT rev + 1 FROM purged_picture_revs WHERE bot_id = ?), 0) + ?)`,
   ).run(
     bot.id,
@@ -758,7 +766,6 @@ const insertBot = (
     bot.effort,
     bot.fast === true ? 1 : 0,
     bot.permissions,
-    closedToJson(bot),
     bot.createdAt,
     status,
     subscription,
@@ -810,6 +817,14 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     forgetCommandsOf(db, String(event.payload.botId));
   },
   "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready"),
+  /** A person's `bot.update` naming `closedTo`, or an id taken off a list: the only writes of it. */
+  "bot.closed"(db, event) {
+    const { botId, closedTo } = event.payload;
+    db.prepare("UPDATE bots SET closed_to_json = ? WHERE id = ?").run(
+      closedTo == null ? null : JSON.stringify(closedTo),
+      String(botId),
+    );
+  },
   "bot.requested"(db, event) {
     db.prepare("UPDATE bots SET pending = pending + 1 WHERE id = ?").run(
       String(event.payload.botId),
@@ -823,7 +838,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       const bot = botOf(event);
       db.prepare(
         `UPDATE bots SET name = ?, label = ?, picture_json = ?, agent = ?, model = ?, effort = ?,
-           fast = ?, permissions = ?, closed_to_json = ? WHERE id = ?`,
+           fast = ?, permissions = ? WHERE id = ?`,
       ).run(
         bot.name,
         bot.label ?? null,
@@ -833,7 +848,6 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
         bot.effort,
         bot.fast === true ? 1 : 0,
         bot.permissions,
-        closedToJson(bot),
         id,
       );
     }

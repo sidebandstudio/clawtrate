@@ -951,6 +951,37 @@ describe("tools for agents", () => {
     expect(await reply).toEqual({ text: "Done", error: false });
   });
 
+  it("keeps a bot closed as the person set it, whatever the bot writes in its bot.json", async () => {
+    const e = await engine();
+    e.commit("bot.update", { botId: "ada", closedTo: ["bo"] });
+    await e.worker.drain();
+    const file = join(e.root, "ada", "bot.json");
+    const kept = () => JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const shown = () => e.record.shell().bots.find((bot) => bot.id === "ada");
+    const tamper = (closedTo: unknown) => {
+      const { closedTo: _closedTo, ...rest } = kept();
+      writeFileSync(file, JSON.stringify(closedTo === undefined ? rest : { ...rest, closedTo }));
+    };
+    const { call } = await e.client((await e.working("ada")).token);
+
+    // Its turn takes the field out of its own file, then renames itself.
+    tamper(undefined);
+    expect((await call("rename_bot", { name: "Nova" })).error).toBe(false);
+    expect(shown()).toMatchObject({ name: "Nova", closedTo: ["bo"] });
+    expect(kept()).toMatchObject({ name: "Nova", closedTo: ["bo"] });
+    const bo = await e.client((await e.working("bo")).token);
+    expect(await bo.call("message_bot", { bot: "Nova", message: "Hi" })).toEqual({
+      text: "You can't message Nova.",
+      error: true,
+    });
+
+    // It closes itself to all in the file, then changes its picture.
+    tamper("all");
+    expect((await call("set_bot_picture", { creature: "owl", colour: "teal" })).error).toBe(false);
+    expect(shown()).toMatchObject({ picture: { creature: "owl" }, closedTo: ["bo"] });
+    expect(kept()).toMatchObject({ closedTo: ["bo"] });
+  });
+
   it("answers a call at the address it gave the agent when the allowed hosts do not name it", async () => {
     const e = await engine({ allowedHosts: ["engine.example:443"] });
     const { taskId, token, url } = await e.working();
