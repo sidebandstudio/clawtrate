@@ -2,6 +2,7 @@
 // implements the same ClawtrateBridge the desktop and web hosts do, holds
 // everything in memory, and never opens a socket or makes a request.
 
+import { otherComputerAnswer } from "./other-computer.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
 import { claudeCodeFixture } from "./claude-code.ts";
@@ -974,6 +975,8 @@ export function createFixtureBridge(
      * elsewhere; `unreadable`: a code whose use can't be read.
      */
     phone?: string | null;
+    /** Bots on another computer (`?other=`, `other-computer.ts`): the desktop host answers them. */
+    other?: string | null;
     /**
      * A pasted setup code (`?code=`, F-508): what the host finds in whatever is pasted (`ready`
      * unless `cleartext`, `unsafe-address`, `expired`, `invalid` or `full-access`; `port`, one at port 8443), and with `refused`, a ready
@@ -2416,6 +2419,13 @@ export function createFixtureBridge(
       sent.push({ ...command });
       return taskModel;
     }
+    const other = options.other
+      ? otherComputerAnswer(command, options.other, () => state, set)
+      : undefined;
+    if (other) {
+      sent.push({ ...command });
+      return other.value as BridgeResultFor<C>;
+    }
     switch (command.type) {
       case "makePhoneCode": {
         sent.push({ ...command });
@@ -2579,31 +2589,33 @@ export function createFixtureBridge(
 
   return {
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
-    info: options.phone
-      ? {
-          ...FIXTURE_INFO,
-          kind: "desktop",
-          setup: { look: true, pair: true, platform: "darwin", phone: true },
-        }
-      : setupName
-        ? setupInfo(FIXTURE_INFO, setupName)
-        : options.removal
-          ? {
-              ...FIXTURE_INFO,
-              kind: "desktop",
-              setup: { look: true, pair: true, platform: "darwin", local: true, install: true },
-            }
-          : name === "access-pinned"
-            ? { ...FIXTURE_INFO, readOnly: true }
-            : name === "connect-full" ||
-                name === "pairing-full" ||
-                name === "access-narrowed" ||
-                name === "access-offer" ||
-                name === "access-plain" ||
-                name === "access-plain-tailscale" ||
-                options.fullPairing
-              ? { ...FIXTURE_INFO, fullControl: true }
-              : FIXTURE_INFO,
+    info: options.other
+      ? { ...FIXTURE_INFO, kind: "desktop" }
+      : options.phone
+        ? {
+            ...FIXTURE_INFO,
+            kind: "desktop",
+            setup: { look: true, pair: true, platform: "darwin", phone: true },
+          }
+        : setupName
+          ? setupInfo(FIXTURE_INFO, setupName)
+          : options.removal
+            ? {
+                ...FIXTURE_INFO,
+                kind: "desktop",
+                setup: { look: true, pair: true, platform: "darwin", local: true, install: true },
+              }
+            : name === "access-pinned"
+              ? { ...FIXTURE_INFO, readOnly: true }
+              : name === "connect-full" ||
+                  name === "pairing-full" ||
+                  name === "access-narrowed" ||
+                  name === "access-offer" ||
+                  name === "access-plain" ||
+                  name === "access-plain-tailscale" ||
+                  options.fullPairing
+                ? { ...FIXTURE_INFO, fullControl: true }
+                : FIXTURE_INFO,
     getState: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);

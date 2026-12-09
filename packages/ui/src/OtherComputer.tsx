@@ -140,21 +140,20 @@ export function ConnectOtherSheet({
 }) {
   const bridge = useBridge();
   const [text, setText] = useState(initial);
-  const [read, setRead] = useState<OtherComputerRead | null>(null);
+  // What the host read, for the text it read: a read of older text is never shown.
+  const [held, setRead] = useState<{ text: string; read: OtherComputerRead } | null>(null);
+  const read = held?.text === text && text.trim() !== "" ? held.read : null;
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [where, setWhere] = useState(false);
   const fieldId = useId();
   // The link is read by the host as it is pasted or typed; nothing dials until Connect.
   useEffect(() => {
+    if (text.trim() === "") return;
     let current = true;
-    if (text.trim() === "") {
-      setRead(null);
-      return;
-    }
     bridge.invoke({ type: "otherComputerRead", text }).then(
-      (answer) => current && setRead(answer),
-      () => current && setRead({ kind: "invalid" }),
+      (answer) => current && setRead({ text, read: answer }),
+      () => current && setRead({ text, read: { kind: "invalid" } }),
     );
     return () => {
       current = false;
@@ -344,13 +343,13 @@ export function WayInRow({ connection }: { connection: ConnectionState }) {
   const here = connection.computer ?? "this computer";
   const remembered = connection.otherComputer;
   // Only the desktop app on its own engine works with another computer.
-  if (bridge.info.kind !== "desktop") return null;
+  if (bridge.info?.kind !== "desktop") return null;
   return (
     <div className="facts settings-card" data-testid="other-way-in">
       <div className="settings-card-row">
         <Mark />
         <span className="settings-card-text">
-          <span className="settings-card-title">
+          <span className="settings-card-title other-wrap">
             {remembered ? OTHER_WORDS.remembered(remembered.name) : OTHER_WORDS.wayIn}
           </span>
           <small>{OTHER_WORDS.wayInLine(here)}</small>
@@ -393,7 +392,9 @@ export function CantReachCard({ other }: { other: OtherComputer }) {
       <div className="settings-card-row">
         <Mark />
         <span className="settings-card-text">
-          <span className="settings-card-title">{OTHER_WORDS.cantReach(other.name)}</span>
+          <span className="settings-card-title other-wrap">
+            {OTHER_WORDS.cantReach(other.name)}
+          </span>
           <small>{OTHER_WORDS.cantReachLine}</small>
         </span>
         <span className="settings-card-state">
@@ -456,7 +457,7 @@ function ConnectedCards({ other }: { other: OtherComputer }) {
         <div className="settings-card-row">
           <Mark />
           <span className="settings-card-text">
-            <span className="settings-card-title">{OTHER_WORDS.runsOn(other.name)}</span>
+            <span className="settings-card-title other-wrap">{OTHER_WORDS.runsOn(other.name)}</span>
             <small>{other.host}</small>
           </span>
           <span className="settings-card-state">

@@ -46,8 +46,9 @@
   white-space: normal;
 }
 
-.other-code {
+.facts > div.other-code {
   padding: 0 0 14px;
+  border-top: 0;
 }
 
 .other-code .command {
@@ -60,10 +61,6 @@
 }
 
 /* The sheet: its title centred between an empty corner and Close, as the design draws it. */
-.other-sheet {
-  width: min(520px, calc(100vw - 32px));
-}
-
 .other-sheet-head {
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr) 34px;
