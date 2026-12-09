@@ -318,7 +318,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!scopes.includes(needs)) return { t: "result", id, ok: false, reason: "not allowed" };
     // A task a message links is one its bot may read from then on: only a caller that may read
     // it links it.
-    const links = kind === "message.send" ? payload.links : undefined;
+    const links = kind === "message.send" || kind === "task.create" ? payload.links : undefined;
     if (Array.isArray(links) && links.length > 0 && !scopes.includes(FOLLOW_SCOPE)) {
       const [first] = links as unknown[];
       const refused = typeof first === "string" ? { taskId: first } : {};

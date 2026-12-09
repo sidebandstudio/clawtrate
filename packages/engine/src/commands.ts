@@ -7,7 +7,7 @@ import { MAIN_TASK_DECIDERS } from "./tasks/main.ts";
 import { IMPORT_DECIDERS, IMPORT_WORK_DECIDERS } from "./import/record.ts";
 import { PUT_DECIDERS } from "./tools/put.ts";
 import { TOOL_DECIDERS } from "./tools/record.ts";
-import { TURN_DECIDERS } from "./turns/commands.ts";
+import { FIRST_MESSAGE_FILES, firstMessage, TURN_DECIDERS } from "./turns/commands.ts";
 import type { Command, Decider } from "./types.ts";
 
 const text = (command: Command, key: string): string | undefined => {
@@ -17,13 +17,25 @@ const text = (command: Command, key: string): string | undefined => {
 
 /** Built-in deciders, one a command kind. */
 export const DECIDERS: Record<string, Decider> = {
+  /**
+   * A task of a ready bot; with `text` or `links`, with its first message in the same write, which
+   * starts its turn, or nothing at all when that message is refused.
+   */
   "task.create"(state, command, newId) {
     const botId = text(command, "botId");
     if (botId === undefined) return { refused: "A task needs a bot." };
     if (state.bot(botId)?.status !== "ready") return { refused: "That bot is not ready." };
+    const { payload } = command;
+    if (payload.files !== undefined) return { refused: FIRST_MESSAGE_FILES };
     const taskId = newId();
     const title = text(command, "title") ?? "";
-    return { events: [{ kind: "task.created", taskId, payload: { botId, title } }], effects: [] };
+    const created = { kind: "task.created", taskId, payload: { botId, title } };
+    if (payload.text === undefined && payload.links === undefined) {
+      return { events: [created], effects: [] };
+    }
+    const sent = firstMessage(state, taskId, title, payload, newId);
+    if ("refused" in sent) return sent;
+    return { events: [created, ...sent.events], effects: sent.effects };
   },
 
   ...TURN_DECIDERS,

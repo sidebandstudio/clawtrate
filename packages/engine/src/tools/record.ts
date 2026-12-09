@@ -7,7 +7,7 @@ import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/sche
 import type { CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
-import { sendToTask } from "../turns/commands.ts";
+import { checkedMessage, sendToTask } from "../turns/commands.ts";
 import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
 import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 
@@ -152,7 +152,10 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
     const taskId = newId();
     const named = words(title);
-    const sent = sendToTask(state, taskId, body, newId);
+    // Checked as every message is; a tool's carries no file and links no task.
+    const checked = checkedMessage(state, taskId, { text: body });
+    if ("refused" in checked) return checked;
+    const sent = sendToTask(state, taskId, checked.body, newId);
     const [message, ...rest] = sent.events;
     if (message === undefined) throw new Error("A sent message has its event.");
     const events: NewEvent[] = [

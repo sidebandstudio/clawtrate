@@ -10,7 +10,12 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
-import { LINK_ARCHIVED, LINK_GONE, LINK_NOT_YOURS } from "../src/turns/commands.ts";
+import {
+  FIRST_MESSAGE_FILES,
+  LINK_ARCHIVED,
+  LINK_GONE,
+  LINK_NOT_YOURS,
+} from "../src/turns/commands.ts";
 import { MAX_MESSAGE_LINKS } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import {
@@ -324,5 +329,112 @@ describe("a message that links tasks", () => {
     expect(after.snapshot(taskId).messages.map((each) => [each.text, each.links])).toEqual([
       ["Hello", []],
     ]);
+  });
+});
+
+/** The shell's sequence and its tasks' ids, as they are now. */
+async function shellNow(peer: Peer): Promise<{ sequence: number; tasks: string[] }> {
+  peer.send({ t: "follow", stream: "shell" });
+  const frame = await until(peer, (each) => each.t === "shell");
+  peer.send({ t: "unfollow", stream: "shell" });
+  const tasks = (frame.tasks as Frame[]).map((each) => String(each.id));
+  return { sequence: Number(frame.sequence), tasks };
+}
+
+describe("a task made with its first message", () => {
+  it("is made with it in one write, named from it, and its turn is told the links", async () => {
+    const { port, given } = await engine();
+    const peer = await owner(port);
+    const { botId } = await botAndTask(peer);
+    const budget = await newTask(peer, botId, "Budget");
+
+    const words = await command(peer, "task.create", { botId, text: "Plan the trip" });
+    const plain = (words.made as string[])[0] as string;
+    const linked = await command(peer, "task.create", {
+      botId,
+      title: "Costs",
+      text: "Read this",
+      links: [budget],
+    });
+    const withLinks = (linked.made as string[])[0] as string;
+    await vi.waitFor(() => expect(given).toHaveLength(2));
+    expect(given).toEqual([
+      { text: "Plan the trip" },
+      { text: "Read this", links: [{ taskId: budget, name: "Budget" }] },
+    ]);
+    const first = await snapshot(peer, plain);
+    expect(first.task).toMatchObject({ title: "Plan the trip" });
+    expect(people(first).map((each) => each.text)).toEqual(["Plan the trip"]);
+    const second = await snapshot(peer, withLinks);
+    expect(second.task).toMatchObject({ title: "Costs" });
+    expect(people(second)).toMatchObject([
+      { text: "Read this", links: [{ taskId: budget, name: "Budget", state: "open" }] },
+    ]);
+    await vi.waitFor(async () =>
+      expect(((await snapshot(peer, withLinks)).turns as Frame[])[0]?.status).toBe("finished"),
+    );
+
+    // Without words or links, as before: a task and nothing in it.
+    const bare = await command(peer, "task.create", { botId, title: "Empty" });
+    const empty = await snapshot(peer, (bare.made as string[])[0] as string);
+    expect([empty.messages, empty.turns]).toEqual([[], []]);
+  });
+
+  it("makes nothing when its first message is refused, and names the link refused", async () => {
+    const { port } = await engine();
+    const peer = await owner(port);
+    const { botId } = await botAndTask(peer);
+    const archived = await newTask(peer, botId, "Old");
+    await command(peer, "task.archive", { taskId: archived });
+    const other = await newTask(peer, botId, "Other");
+    const before = await shellNow(peer);
+    for (const [payload, reason, refusedFor] of [
+      [{ text: "See", links: [archived] }, LINK_ARCHIVED, archived],
+      [{ text: "See", links: [other, "no-such-task"] }, LINK_GONE, "no-such-task"],
+      [{ text: "See", links: [other, other] }, "A thread is linked twice.", other],
+      [{ text: "See", links: other }, "A message links threads by their ids.", undefined],
+      [{ links: [other] }, "A message needs text or a file.", undefined],
+      [{ text: "See", files: ["f1"] }, FIRST_MESSAGE_FILES, undefined],
+    ] as const) {
+      expect(
+        await command(peer, "task.create", { botId, ...payload }),
+        JSON.stringify(payload),
+      ).toEqual({
+        t: "result",
+        id: expect.any(String),
+        ok: false,
+        reason,
+        ...(refusedFor === undefined ? {} : { taskId: refusedFor }),
+      });
+    }
+    expect(await shellNow(peer)).toEqual(before);
+
+    // A caller that may send but not read links nothing, and makes no task trying.
+    const sender = await connect(port);
+    sender.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SENDER });
+    await until(sender, (frame) => frame.t === "welcome");
+    expect(
+      await command(sender, "task.create", { botId, text: "See", links: [other] }),
+    ).toMatchObject({ ok: false, reason: LINK_NOT_YOURS, taskId: other });
+    expect(await shellNow(peer)).toEqual(before);
+  });
+
+  it("makes one task and one message for the same command sent twice", async () => {
+    const { port, given } = await engine();
+    const peer = await owner(port);
+    const { botId } = await botAndTask(peer);
+    const before = await shellNow(peer);
+    const answers: Frame[] = [];
+    for (let n = 0; n < 2; n++) {
+      const payload = { botId, text: "Once" };
+      peer.send({ t: "command", id: "make-once", kind: "task.create", payload });
+      answers.push(await until(peer, (frame) => frame.t === "result"));
+    }
+    expect(answers[1]).toMatchObject({ ok: true, made: answers[0]?.made });
+    const taskId = (answers[0]?.made as string[])[0] as string;
+    expect((await shellNow(peer)).tasks).toEqual(expect.arrayContaining([taskId]));
+    expect((await shellNow(peer)).tasks).toHaveLength(before.tasks.length + 1);
+    expect(people(await snapshot(peer, taskId)).map((each) => each.text)).toEqual(["Once"]);
+    await vi.waitFor(() => expect(given).toHaveLength(1));
   });
 });

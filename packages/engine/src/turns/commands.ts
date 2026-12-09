@@ -9,7 +9,9 @@ import type {
   Decider,
   NewEffect,
   NewEvent,
+  Payload,
   StateView,
+  Task,
   TaskFile,
   TaskLink,
   Turn,
@@ -53,6 +55,7 @@ function queueTurn(taskId: string, messageId: string, newId: () => string): Deci
  * A person's message to the task and the turn it starts, in one event; the task's name if it has
  * none. `from` marks a message a check-in sent: its task is named from the check-in, not the text.
  * `files` are the files it carries; a message of files alone names its task from their names.
+ * `task` is the task as it is, or as the same write makes it.
  */
 export function sendToTask(
   state: StateView,
@@ -66,6 +69,7 @@ export function sendToTask(
     links?: TaskLink[];
     byClient?: true;
   } = {},
+  task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
   const messageId = newId();
   const ordinal = nextOrdinal(state, taskId);
@@ -73,7 +77,7 @@ export function sendToTask(
   const startsTurn = events[0]?.payload.turnId;
   const sent = { messageId, role: "person", text: body, ordinal, startsTurn, ...from };
   const said = body !== "" ? body : (from.files ?? []).map((file) => file.name).join(", ");
-  const named = from.checkInId === undefined ? titleEvents(state.task(taskId), said) : [];
+  const named = from.checkInId === undefined ? titleEvents(task, said) : [];
   // Its bot's agent is asked for a better name, in a lane of its own so the turn never waits. A
   // call cut short by a restart is not asked again.
   const naming =
@@ -187,6 +191,57 @@ function messageLinks(
 }
 
 /**
+ * A message a command gives for `taskId`, checked as every message is, whoever sends it: its words
+ * (none only beside a file), the files put for that task and the tasks it links. What it carries,
+ * or why it is refused, with the link refused when it is one.
+ */
+export function checkedMessage(
+  state: StateView,
+  taskId: string,
+  payload: Payload,
+):
+  | { body: string; carries: { files?: TaskFile[]; links?: TaskLink[] } }
+  | { refused: string; refusedFor?: string } {
+  const carried = messageFiles(state, taskId, payload.files);
+  if ("refused" in carried) return carried;
+  const { files } = carried;
+  const given = payload.text;
+  const words = typeof given === "string" && given.trim() !== "" ? given : undefined;
+  const body = words ?? (files.length > 0 ? "" : undefined);
+  if (body === undefined) return { refused: "A message needs text or a file." };
+  const linked = messageLinks(state, taskId, payload.links);
+  if ("refused" in linked) return linked;
+  const { links } = linked;
+  const carries = {
+    ...(files.length === 0 ? {} : { files }),
+    ...(links.length === 0 ? {} : { links }),
+  };
+  return { body, carries };
+}
+
+/** Why a new task's first message takes no file: a file is put for a task that is there. */
+export const FIRST_MESSAGE_FILES =
+  "A new thread's first message can't carry files: send them once it is made.";
+
+/**
+ * A new task's first message, made in the same write as the task (titled `title`, or named from
+ * the message when that is empty), checked as `message.send` checks one and sent as a client's.
+ */
+export function firstMessage(
+  state: StateView,
+  taskId: string,
+  title: string,
+  payload: Payload,
+  newId: () => string,
+): Decided | { refused: string; refusedFor?: string } {
+  const checked = checkedMessage(state, taskId, payload);
+  if ("refused" in checked) return checked;
+  const made = { id: taskId, titleSource: title === "" ? null : "person" };
+  const from = { byClient: true as const, ...checked.carries };
+  return sendToTask(state, taskId, checked.body, newId, from, made);
+}
+
+/**
  * Stops a turn. One that has not started is removed with its message, as a cancel does: the agent
  * never had it, so it is not part of the conversation.
  */
@@ -210,20 +265,11 @@ const PERSON: Record<string, Decider> = {
     const task = taskId === undefined ? undefined : state.task(taskId);
     if (taskId === undefined || task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return { refused: ARCHIVED };
-    const carried = messageFiles(state, taskId, command.payload.files);
-    if ("refused" in carried) return carried;
-    const { files } = carried;
-    const body = text(command, "text") ?? (files.length > 0 ? "" : undefined);
-    if (body === undefined) return { refused: "A message needs text or a file." };
-    const linked = messageLinks(state, taskId, command.payload.links);
-    if ("refused" in linked) return linked;
-    const { links } = linked;
+    const checked = checkedMessage(state, taskId, command.payload);
+    if ("refused" in checked) return checked;
+    const { body } = checked;
     // Sent by a client: the one kind of message that can run one of the agent's commands.
-    const carries = {
-      byClient: true as const,
-      ...(files.length === 0 ? {} : { files }),
-      ...(links.length === 0 ? {} : { links }),
-    };
+    const carries = { byClient: true as const, ...checked.carries };
     const running = state.runningTurn(taskId);
     if (running === undefined || !running.canSteer || running.stopRequested) {
       return sendToTask(state, taskId, body, newId, carries);

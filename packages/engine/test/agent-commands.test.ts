@@ -315,7 +315,7 @@ const once = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
   });
 
 describe("a turn that runs one of the agent's commands", () => {
-  it("is only a message a client sent: queued or steered, never a bot's, a check-in's or an import's", async () => {
+  it("is only a message a client sent: queued, steered or first, never a bot's, a check-in's or an import's", async () => {
     const { record, agent, worker, commit, release } = runnerWithReview();
     const taskId = taskIdOf(createTask(record));
     const began = once(record, (event) => event.kind === "turn.began");
@@ -330,6 +330,8 @@ describe("a turn that runs one of the agent's commands", () => {
     ]);
     await requeued;
 
+    // A task a client made with its first message is the person's too.
+    commit("task.create", { botId: "bot-1", text: "/review a new task" });
     // A task the bot started for itself, and one another bot's message started.
     commit("task.start", {
       botId: "bot-1",
@@ -363,6 +365,7 @@ describe("a turn that runs one of the agent's commands", () => {
       .map((turn) => [turn.text.replace(/\n[^]*$/, "…"), turn.command])
       .sort(([a], [b]) => String(a).localeCompare(String(b)));
     expect(ran).toEqual([
+      ["/review a new task", true],
       ["/review checked in", undefined],
       ["/review first", true],
       ["/review queued", true],
