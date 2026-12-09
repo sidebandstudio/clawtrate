@@ -603,6 +603,7 @@ export function Rail({
   onBubbles,
   top,
   notice,
+  unseen = false,
   onOpenSettings,
   settingsKeys = "⌘,",
   onNewBot,
@@ -656,6 +657,8 @@ export function Rail({
   top?: ReactNode;
   /** A quiet line above the gateway row: the devices asking to use this gateway (setup-effortless.md §5). */
   notice?: ReactNode;
+  /** The bots are there but this app can't see them (another computer out of reach): no empty line. */
+  unseen?: boolean;
   onOpenSettings: (section?: SettingsSection) => void;
   /** Settings' keys as this platform names them, for the gear's tooltip. */
   settingsKeys?: string;
@@ -2513,6 +2516,7 @@ export function Rail({
           aria-busy={discovery.status === "loading" && bots.length === 0 ? true : undefined}
         >
           {bots.length === 0 &&
+            !unseen &&
             (discovery.status === "loading" ? (
               <li className="rail-empty">
                 <strong>Loading bots</strong>

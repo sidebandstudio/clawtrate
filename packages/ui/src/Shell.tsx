@@ -1458,6 +1458,7 @@ export function Shell({
           onBubbles={onBubbles}
           top={railTop}
           // The engine lets a device in by its one-time code: no device waits for approval.
+          unseen={!!cover}
           notice={
             cover && onePane ? (
               <div className="rail-cover">{cover}</div>

@@ -57,7 +57,8 @@ export const OTHER_WORDS = {
     `Turning sharing off, and signing an agent in, are done on ${name} itself.`,
   cantReach: (name: string) => `Can't reach ${name}`,
   cantReachLine: "Clawtrate keeps trying. Your bots carry on there meanwhile.",
-  trying: "Trying",
+  /** The rail's own word for this state. */
+  trying: "Reconnecting…",
   ended: (here: string, name: string) => `${sentence(here)} is no longer connected to ${name}`,
   endedLine:
     "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",

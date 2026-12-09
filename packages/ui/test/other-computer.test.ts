@@ -207,7 +207,7 @@ describe("Settings › Computer", () => {
     const trying = computerSection(studio({ status: "reconnecting" }));
     expect(trying).toContain("Can't reach studio");
     expect(trying).toContain("Clawtrate keeps trying. Your bots carry on there meanwhile.");
-    expect(trying).toContain(">Trying<");
+    expect(trying).toContain(">Reconnecting…<");
     expect(trying).toContain("Use this Mac instead");
     const ended = computerSection(
       studio({
