@@ -56,6 +56,13 @@ export function linkStates(db: DatabaseSync, ids: readonly string[]): Map<string
 const linkStateOf = (link: KeptLink, states: ReadonlyMap<string, LinkState>): LinkState =>
   link.unlinkedAt !== undefined ? "unlinked" : (states.get(link.taskId) ?? "gone");
 
+/**
+ * A message row a person wrote: not a bot's, not a check-in's, not an imported one. The one
+ * condition for whose links reach a task and whose message a person may change.
+ */
+const PERSON_WROTE = `messages.role = 'person' AND messages.from_bot IS NULL
+  AND messages.check_in_id IS NULL AND messages.source IS NULL`;
+
 /** The rows as messages, each link with what has become of its task, read once for them all. */
 export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   const states = linkStates(
@@ -108,6 +115,15 @@ export function stateView(db: DatabaseSync): StateView {
       const row = db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
       return row === undefined ? undefined : toMessages(db, [row])[0];
     },
+    personWrote(id) {
+      return (
+        db.prepare(`SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`).get(id) !== undefined
+      );
+    },
+    given(id) {
+      const row = db.prepare("SELECT handed_at FROM messages WHERE id = ?").get(id);
+      return row?.handed_at != null;
+    },
     sentByClient(id) {
       return db.prepare("SELECT by_client FROM messages WHERE id = ?").get(id)?.by_client === 1;
     },
@@ -115,8 +131,7 @@ export function stateView(db: DatabaseSync): StateView {
       const links = db
         .prepare(
           `SELECT link.value AS link FROM tasks
-             JOIN messages ON messages.task_id = tasks.id AND messages.role = 'person'
-               AND messages.from_bot IS NULL AND messages.check_in_id IS NULL
+             JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
              JOIN json_each(messages.links_json) AS link
            WHERE tasks.id = ? AND tasks.bot_id = ? AND tasks.archived_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM bots WHERE bots.id = tasks.bot_id

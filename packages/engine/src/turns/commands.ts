@@ -273,7 +273,7 @@ export function stopTurn(turn: Turn): Decided {
 export const ALREADY_READ = "The bot has already read this message.";
 const NO_MESSAGE = "That message does not exist.";
 const NOT_WAITING = "That message is not waiting.";
-const NOT_YOURS_TO_CHANGE = "Only a message you wrote can be changed.";
+const NOT_YOURS_TO_CHANGE = "That message is not yours to change.";
 
 /** A message's turn, message, files and links removed in one write, as a cancel removes them. */
 const removed = (turn: Turn): NewEvent => ({
@@ -327,7 +327,7 @@ const PERSON: Record<string, Decider> = {
   "message.delete"(state, command) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message === undefined) return { refused: NO_MESSAGE };
-    if (!state.sentByClient(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
+    if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
     const turn = state.turnOfMessage(message.id);
     if (turn?.status === "queued") return { refused: "That message is still waiting. Cancel it." };
     const neverRan =
@@ -337,14 +337,14 @@ const PERSON: Record<string, Decider> = {
   },
 
   /**
-   * A queued message of the person's own, removed with its turn, and given back: its words, the
-   * tasks it links and its files, which are put and not sent again under the same ids.
+   * A queued message of the person's own, removed with its turn; its files are put and not sent
+   * again under the same ids. The client has the message's words and links from the task.
    */
   "queued.take-back"(state, command) {
     const turn = state.turnOfMessage(text(command, "messageId") ?? "");
     const message = turn === undefined ? undefined : state.message(turn.messageId);
     if (turn?.status !== "queued" || message === undefined) return { refused: NOT_WAITING };
-    if (!state.sentByClient(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
+    if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
     const bytes = message.files.reduce((sum, file) => sum + file.size, 0);
     if (bytes > 0 && state.unsentFileBytes() + bytes > MAX_UNSENT_FILE_BYTES) {
       return { refused: TOO_MUCH_WAITING };
@@ -354,12 +354,7 @@ const PERSON: Record<string, Decider> = {
       taskId: turn.taskId,
       payload: { messageId: message.id },
     };
-    const answer = {
-      text: message.text,
-      links: message.links.map((link) => link.taskId),
-      files: message.files,
-    };
-    return { events: [returned, removed(turn)], effects: [], answer };
+    return { events: [returned, removed(turn)], effects: [] };
   },
 
   /**
@@ -369,9 +364,11 @@ const PERSON: Record<string, Decider> = {
   "message.unlink"(state, command) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message === undefined) return { refused: NO_MESSAGE };
-    if (!state.sentByClient(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
-    if (state.turnOfMessage(message.id)?.status === "queued") {
-      return { refused: "That message is still waiting. Take it back to change it." };
+    if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
+    // Queued, or a steer not yet given to the program.
+    const queued = state.turnOfMessage(message.id)?.status === "queued";
+    if (queued || (message.status === "steered" && !state.given(message.id))) {
+      return { refused: "That message is still waiting." };
     }
     const linked = text(command, "taskId");
     const link = message.links.find((each) => each.taskId === linked);
@@ -485,6 +482,14 @@ const RUNNER: Record<string, Decider> = {
     const told = Array.isArray(command.payload.told) ? command.payload.told : [];
     const payload = { turnId: turn.id, told };
     return { events: [{ kind: "turn.handed", taskId: turn.taskId, payload }], effects: [] };
+  },
+
+  /** A steered message is being given to the agent's program. */
+  "message.hand"(state, command) {
+    const message = state.message(text(command, "messageId") ?? "");
+    if (message?.status !== "steered" || state.given(message.id)) return NOTHING;
+    const payload = { messageId: message.id };
+    return { events: [{ kind: "message.handed", taskId: message.taskId, payload }], effects: [] };
   },
 
   "turn.end"(state, command) {

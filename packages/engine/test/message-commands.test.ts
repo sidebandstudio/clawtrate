@@ -14,11 +14,11 @@ import {
 import { createSituation } from "../src/situation.ts";
 import { ALREADY_READ } from "../src/turns/commands.ts";
 import { MAX_SENT_FILE_BYTES } from "../src/wire/frames.ts";
-import { BEFORE_HANDED, recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_HANDED, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
 
 const NOT_WAITING = "That message is not waiting.";
-const NOT_YOURS = "Only a message you wrote can be changed.";
+const NOT_YOURS = "That message is not yours to change.";
 /** A turn that waits until the test lets it go, then answers. */
 const HOLD: ScriptStep[] = [
   { type: "pause", ms: 1 },
@@ -33,7 +33,10 @@ const HASH = "a".repeat(64);
  * test lets it go, and the note ahead of each turn. `launch` false makes the next session fail to
  * open, as a program that does not start.
  */
-async function engine(turns: ScriptStep[][] = Array.from({ length: 10 }, () => HOLD)) {
+async function engine(
+  turns: ScriptStep[][] = Array.from({ length: 10 }, () => HOLD),
+  options: { canSteer?: boolean; steer?: () => Promise<void> } = {},
+) {
   const path = recordPath();
   const record = testRecord(path, { newId: randomUUID });
   const root = tempDir("bots-");
@@ -43,9 +46,21 @@ async function engine(turns: ScriptStep[][] = Array.from({ length: 10 }, () => H
   const agent = new ScriptedAgent({
     turns,
     clock: { sleep: () => new Promise<void>((resolve) => held.push(resolve)) },
+    capabilities: { canSteer: options.canSteer === true },
   });
+  /** Each steer's text and links, and whether its message had the handover mark then. */
+  const steers: { text: string; links: unknown; marked: boolean }[] = [];
   /** What each turn was given: its text and the note ahead of it. */
-  const given: { text: string; context: string | undefined }[] = [];
+  const given: { text: string; context: string | undefined; links: unknown }[] = [];
+  /** Runs one statement on the record's file, apart from the record; a read's first row. */
+  const sql = (statement: string, ...values: (string | number)[]) => {
+    const db = new DatabaseSync(path);
+    try {
+      return db.prepare(statement).get(...values);
+    } finally {
+      db.close();
+    }
+  };
   const control = { launch: true };
   const adapter: AgentAdapter = {
     kind: agent.kind,
@@ -56,10 +71,15 @@ async function engine(turns: ScriptStep[][] = Array.from({ length: 10 }, () => H
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn: (turn) => (
-          given.push({ text: turn.text, context: turn.context }),
+          given.push({ text: turn.text, context: turn.context, links: turn.links }),
           session.startTurn(turn)
         ),
-        steerTurn: (steer) => session.steerTurn(steer),
+        async steerTurn(steer) {
+          const marked = sql("SELECT handed_at FROM messages WHERE text = ?", steer.text);
+          steers.push({ text: steer.text, links: steer.links, marked: marked?.handed_at != null });
+          await options.steer?.();
+          return session.steerTurn(steer);
+        },
         interruptTurn: () => session.interruptTurn(),
         respond: (answer) => session.respond(answer),
         close: () => session.close(),
@@ -107,14 +127,10 @@ async function engine(turns: ScriptStep[][] = Array.from({ length: 10 }, () => H
     await vi.waitFor(() => expect(held.length).toBeGreaterThan(0));
     held.shift()?.();
   };
-  const row = (messageId: string) => {
-    const db = new DatabaseSync(path);
-    try {
-      return db.prepare("SELECT * FROM messages WHERE id = ?").get(messageId);
-    } finally {
-      db.close();
-    }
-  };
+  const row = (messageId: string) => sql("SELECT * FROM messages WHERE id = ?", messageId);
+  /** As a message the person wrote that no client sent: an answer sent as a new message. */
+  const notByClient = (messageId: string) =>
+    sql("UPDATE messages SET by_client = 0 WHERE id = ? RETURNING id", messageId);
   return {
     path,
     record,
@@ -131,6 +147,9 @@ async function engine(turns: ScriptStep[][] = Array.from({ length: 10 }, () => H
     message,
     release,
     row,
+    sql,
+    notByClient,
+    steers,
   };
 }
 
@@ -204,7 +223,7 @@ describe("deleting a message that never ran", () => {
 });
 
 describe("taking a queued message back", () => {
-  it("gives back its words, links and files, the files unsent again under the same ids", async () => {
+  it("removes it and puts its files back unsent under the same ids, keeping none of its words", async () => {
     const e = await engine();
     const server = await serve(e.record, { clock: e.clock });
     const peer = await owner(server.port);
@@ -213,30 +232,31 @@ describe("taking a queued message back", () => {
     await vi.waitFor(() => expect(e.record.snapshot(e.taskId).turns[0]?.status).toBe("running"));
     const notes = e.put("notes.txt", 10);
     const plan = e.put("plan.txt", 20);
-    const queued = e.send({ text: "Second", files: [notes, plan], links: [budget] });
+    const words = "Words only the person keeps";
+    const queued = e.send({ text: words, files: [notes, plan], links: [budget] });
     expect(e.record.view((state) => state.unsentFileBytes())).toBe(0);
     e.clock.advance(60_000);
 
-    peer.send({
-      t: "command",
-      id: "back-1",
-      kind: "queued.take-back",
-      payload: { messageId: queued },
-    });
+    const back = { t: "command", id: "back-1", kind: "queued.take-back", payload: { messageId: queued } };
+    peer.send(back);
     const answer = await peer.next();
-    const files = [
-      { id: notes, name: "notes.txt", type: "text/plain", size: 10 },
-      { id: plan, name: "plan.txt", type: "text/plain", size: 20 },
-    ];
-    expect(answer).toMatchObject({
+    expect(answer).toEqual({
       t: "result",
       id: "back-1",
       ok: true,
-      answer: { text: "Second", links: [budget], files },
+      committed: true,
+      sequence: expect.any(Number),
+      made: [],
     });
     expect(e.message(queued)).toBeUndefined();
     expect(e.turnOf(queued)).toBeUndefined();
     expect(e.record.snapshot(e.taskId).turns).toHaveLength(1);
+    // No receipt, event, row or effect keeps its words.
+    const db = new DatabaseSync(e.path);
+    for (const table of ["receipts", "events", "messages", "effects"]) {
+      expect(JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all()), table).not.toContain(words);
+    }
+    db.close();
     // Put and not sent, kept from now as a file just put is.
     for (const id of [notes, plan]) {
       expect(e.record.view((state) => state.storedFile(id))).toMatchObject({
@@ -245,18 +265,15 @@ describe("taking a queued message back", () => {
       });
     }
     expect(e.record.view((state) => state.unsentFileBytes())).toBe(30);
-    // A repeat answers the same.
-    peer.send({
-      t: "command",
-      id: "back-1",
-      kind: "queued.take-back",
-      payload: { messageId: queued },
-    });
-    expect(await peer.next()).toMatchObject({ ok: true, committed: false, answer: { files } });
+    // A repeat answers as any repeated command does.
+    peer.send(back);
+    expect(await peer.next()).toEqual({ ...answer, committed: false });
 
     // Sent again in a new message, or dropped.
-    const again = e.send({ text: "Second again", files: [notes] });
-    expect(e.message(again)?.files).toEqual([files[0]]);
+    const again = e.send({ text: "Again", files: [notes] });
+    expect(e.message(again)?.files).toEqual([
+      { id: notes, name: "notes.txt", type: "text/plain", size: 10 },
+    ]);
     expect(refusal(e.commit("file.drop", { fileId: plan }))).toBe("accepted");
     expect(e.record.view((state) => state.unsentFileBytes())).toBe(0);
   });
@@ -372,7 +389,7 @@ describe("unlinking a thread from a sent message", () => {
       [{ messageId: reply?.id, taskId: budget }, NOT_YOURS],
       [
         { messageId: waiting, taskId: budget },
-        "That message is still waiting. Take it back to change it.",
+        "That message is still waiting.",
       ],
       [{ messageId, taskId: e.taskId }, "That message doesn't link that thread."],
     ] as const) {
@@ -395,6 +412,93 @@ describe("unlinking a thread from a sent message", () => {
     ]);
     const turnId = String(after.view((state) => state.turnOfMessage(messageId))?.id);
     expect(after.view((state) => state.turnRan(turnId))).toBe(true);
+  });
+});
+
+describe("a person's message no client sent", () => {
+  it("is unlinked while its link reaches a task, and the reach ends", async () => {
+    const e = await engine();
+    const budget = e.task("Budget");
+    const messageId = e.send({ text: "See", links: [budget] });
+    await e.release();
+    await vi.waitFor(() => expect(e.turnOf(messageId)).toBe("finished"));
+    expect(e.notByClient(messageId)).toBeDefined();
+    const reach = () => e.record.view((state) => state.linkReach("ada", e.taskId, budget));
+    expect(reach()).toBe("open");
+    expect(refusal(e.commit("message.unlink", { messageId, taskId: budget }))).toBe("accepted");
+    expect(reach()).toBe("unlinked");
+  });
+
+  it("is deleted when it never ran and taken back while it waits", async () => {
+    const e = await engine();
+    e.control.launch = false;
+    const failed = e.send({ text: "Failed" });
+    await vi.waitFor(() => expect(e.turnOf(failed)).toBe("failed"));
+    e.control.launch = true;
+    const running = e.send({ text: "Running" });
+    await vi.waitFor(() => expect(e.turnOf(running)).toBe("running"));
+    const queued = e.send({ text: "Queued" });
+    for (const id of [failed, queued]) expect(e.notByClient(id)).toBeDefined();
+    expect(refusal(e.commit("message.delete", { messageId: failed }))).toBe("accepted");
+    expect(refusal(e.commit("queued.take-back", { messageId: queued }))).toBe("accepted");
+    expect([e.message(failed), e.message(queued)]).toEqual([undefined, undefined]);
+  });
+});
+
+describe("a steered message", () => {
+  it("is marked given before the program has it, and a link unlinked since is not handed again", async () => {
+    let refuse = (_: Error) => {};
+    const e = await engine(undefined, {
+      canSteer: true,
+      steer: () => new Promise<void>((_, reject) => (refuse = reject)),
+    });
+    const budget = e.task("Budget");
+    const first = e.send({ text: "First" });
+    await vi.waitFor(() => expect(e.turnOf(first)).toBe("running"));
+    const steered = e.send({ text: "Steered", links: [budget] });
+    expect(e.message(steered)?.status).toBe("steered");
+    await vi.waitFor(() => expect(e.steers).toHaveLength(1));
+    expect(e.steers[0]).toMatchObject({ text: "Steered", marked: true });
+
+    // Unlinked once it is given; then the program would not take it, so it gets a turn of its own.
+    expect(refusal(e.commit("message.unlink", { messageId: steered, taskId: budget }))).toBe(
+      "accepted",
+    );
+    refuse(new Error("Not now."));
+    await vi.waitFor(() => expect(e.turnOf(steered)).toBe("queued"));
+    await e.release();
+    await vi.waitFor(() => expect(e.given).toHaveLength(2));
+    const told = 'The person unlinked the thread "Budget": you can no longer read it.';
+    expect(e.given[1]).toMatchObject({ text: "Steered", links: undefined });
+    expect(e.given[1]?.context).toContain(told);
+  });
+
+  it("can't be unlinked before its steer is given, and stays given if it is requeued and fails", () => {
+    const record = testRecord();
+    let n = 0;
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `c-${++n}`, kind, payload, at: 1000 });
+    const taskId = taskIdOf(createTask(record));
+    const budget = taskIdOf(createTask(record, "create-2"));
+    const first = commit("message.send", { taskId, text: "First" });
+    const firstTurn = String(first.events[0]?.payload.startsTurn);
+    commit("turn.begin", { turnId: firstTurn, canSteer: true });
+    const steered = String(
+      commit("message.send", { taskId, text: "Steered", links: [budget] }).receipt.made[0],
+    );
+    expect(record.view((state) => state.message(steered))?.status).toBe("steered");
+    const unlink = () => refusal(commit("message.unlink", { messageId: steered, taskId: budget }));
+    expect(unlink()).toBe("That message is still waiting.");
+    commit("message.hand", { messageId: steered });
+    expect(unlink()).toBe("accepted");
+
+    // The program would not take it: a turn of its own, which fails before it starts.
+    commit("message.requeue", { messageId: steered });
+    commit("turn.end", { turnId: firstTurn, status: "finished" });
+    const own = String(record.view((state) => state.turnOfMessage(steered))?.id);
+    commit("turn.begin", { turnId: own });
+    commit("turn.end", { turnId: own, status: "failed" });
+    expect(refusal(commit("message.delete", { messageId: steered }))).toBe(ALREADY_READ);
   });
 });
 

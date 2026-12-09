@@ -612,16 +612,7 @@ export type ServerFrame =
       computer?: { host: string; os: string; arch: string };
     }
   | { t: "refused"; reason: RefusedReason }
-  /** `answer`: what the command gives back, for the one that gives something (`queued.take-back`). */
-  | {
-      t: "result";
-      id: string;
-      ok: true;
-      committed: boolean;
-      sequence: number;
-      made: string[];
-      answer?: Payload;
-    }
+  | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
   /**
    * A refused command. `taskId`, when it was refused for one task it named (a link of
    * `message.send` that cannot be made), is that task's id as the command sent it.

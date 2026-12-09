@@ -82,8 +82,6 @@ export interface Receipt {
   made: string[];
   /** For a refusal of one of the ids the command sent, that id; null otherwise. */
   refusedFor: string | null;
-  /** What the command gave back, for one that gives something; null otherwise. */
-  answer: Payload | null;
 }
 
 /** What a decider may read. */
@@ -114,8 +112,18 @@ export interface StateView extends BotView, CheckInView, ImportView, Subscriptio
   /** The task's turns running or queued, oldest first. */
   activeTurns(taskId: string): Turn[];
   turnOfMessage(messageId: string): Turn | undefined;
-  /** Whether the agent's program was given the turn's input, or it has an item or a request. */
+  /**
+   * Whether the turn's message was given to the agent's program (it has the handover mark), or
+   * the turn has an item or a request.
+   */
   turnRan(turnId: string): boolean;
+  /**
+   * Whether the message is a person's own: not a bot's, not a check-in's, not an imported one.
+   * The same condition the reach of its links goes by.
+   */
+  personWrote(id: string): boolean;
+  /** Whether the message was given to the agent's program: it has the handover mark. */
+  given(id: string): boolean;
   request(turnId: string, id: string): AgentRequest | undefined;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
@@ -140,7 +148,7 @@ export interface UntoldUnlink {
 
 export type Decision =
   /** `made`: ids the decider chose itself, given back before those `newId` made. */
-  | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; answer?: Payload }
+  | { events: NewEvent[]; effects: NewEffect[]; made?: string[] }
   /** `refusedFor`: when it is refused for one of the ids the command sent, that id. */
   | { refused: string; refusedFor?: string };
 

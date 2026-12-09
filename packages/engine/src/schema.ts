@@ -488,13 +488,13 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 21,
-    // When the agent's program was given the turn's input. A turn from before that is not
-    // waiting is taken as given, so none of its messages can be deleted. And what a command
-    // gives back, so a repeat answers with it too.
+    // When a person's message was given to the agent's program, with its turn or as a steer. A
+    // person's message from before that is not waiting is taken as given, so it is never deleted
+    // and a bot keeps reading it.
     sql: `
-      ALTER TABLE turns ADD COLUMN handed_at INTEGER;
-      UPDATE turns SET handed_at = COALESCE(started_at, created_at) WHERE status <> 'queued';
-      ALTER TABLE receipts ADD COLUMN answer_json TEXT;
+      ALTER TABLE messages ADD COLUMN handed_at INTEGER;
+      UPDATE messages SET handed_at = created_at WHERE role = 'person' AND NOT EXISTS (
+        SELECT 1 FROM turns WHERE turns.message_id = messages.id AND turns.status = 'queued');
     `,
   },
 ];
