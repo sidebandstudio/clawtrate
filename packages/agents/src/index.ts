@@ -55,6 +55,9 @@ export {
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
 export {
   CLAUDE_PLANS,
+  KEYCHAIN_LIST_MAX_CHARS,
+  KEYCHAIN_LIST_WAIT_MS,
+  loginKeychainUnreachable,
   readClaudeStatus,
   type ClaudeStatus,
   type RunClaudeCommand,

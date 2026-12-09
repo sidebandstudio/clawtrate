@@ -4,12 +4,13 @@ import type {
   Bot,
   ClawtrateState,
   DiscoveryState,
+  EngineAgent,
   ReadStamp,
   Task,
   TaskFast,
   TaskStatus,
 } from "@clawtrate/core";
-import type { Shell, ShellBot, ShellTask } from "@clawtrate/engine/wire";
+import type { Shell, ShellAgent, ShellBot, ShellTask } from "@clawtrate/engine/wire";
 import { DEFAULT_MODEL } from "./accounts.ts";
 
 const TASK_STATUS: Record<string, TaskStatus> = {
@@ -106,6 +107,19 @@ function keep<T extends object>(held: readonly T[] | undefined, next: T[], id: (
   return unchanged ? (held as T[]) : rows;
 }
 
+/** What the first-run page reads of an agent's program: neither its models nor its sign-in's line. */
+const agentOf = (agent: ShellAgent): EngineAgent => ({
+  agent: agent.agent,
+  state: agent.state,
+  canInstall: agent.canInstall,
+  canSignIn: agent.canSignIn,
+  installCommand: agent.installCommand,
+  installing: agent.installing,
+  installUnfinished: agent.installUnfinished,
+  signingIn: agent.signingIn,
+  lastSignIn: agent.lastSignIn,
+});
+
 /** A bot is shown once its folder is made, and until it is removed. */
 export const shownBots = (shell: Shell): ShellBot[] =>
   shell.bots.filter((bot) => bot.status === "ready" || bot.status === "failed");
@@ -150,12 +164,16 @@ export function foldShell(
   // The engine's turn limit, which the engine keeps and enforces: Settings reads it here.
   const minutes = shell.settings?.turnLimitMinutes;
   const sameLimit = minutes === undefined || minutes === state.turnLimitMinutes;
-  if (bots === state.bots && sameTasks && sameDiscovery && sameLimit) return state;
+  const agents = shell.agents?.map(agentOf);
+  const sameAgents =
+    agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
+  if (bots === state.bots && sameTasks && sameDiscovery && sameLimit && sameAgents) return state;
   return {
     ...state,
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
+    ...(sameAgents ? {} : { engineAgents: agents }),
   };
 }

@@ -1,10 +1,12 @@
 // What Claude Code is told of a turn's model, effort and speed, and what its model report becomes.
 // A stand-in for the SDK's query answers each prompt at once; no recording and no program is used.
 import type { ModelInfo, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type * as FsPromises from "node:fs/promises";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   ClaudeAdapter,
   COULD_NOT_LOOK,
+  KEYCHAIN_LIST_WAIT_MS,
   MODELS_READ_MS,
   type AgentEvent,
   type Clock,
@@ -15,7 +17,7 @@ import {
 import type { StartProgram } from "../../src/name.ts";
 import type { RunQuery } from "../../src/claude/launch.ts";
 import { CHANGE_DEADLINE_MS } from "../../src/claude/session.ts";
-import { claudeModels } from "../../src/claude/models.ts";
+import { claudeModels, readClaudeModels } from "../../src/claude/models.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
 import { claude } from "./harness.ts";
 
@@ -26,6 +28,19 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   },
 }));
 afterAll(() => claude.remove());
+
+/** The administrator's tool-server file a look checks for, held until the test opens its gate. */
+const held = vi.hoisted(() => ({ path: "/held/managed-mcp.json", open: Promise.resolve() }));
+vi.mock("node:fs/promises", async (actual) => {
+  const fs = await actual<typeof FsPromises>();
+  return {
+    ...fs,
+    access: async (...args: Parameters<typeof fs.access>) => {
+      if (args[0] === held.path) await held.open;
+      return fs.access(...args);
+    },
+  };
+});
 
 const PATH_SAID = "/srv/person/.claude/settings.json";
 
@@ -347,6 +362,69 @@ describe("Claude Code's models, as a look reports them", () => {
       found: true,
       signedIn: false,
     });
+  });
+
+  it("on macOS, ends a keychain list that does not answer at its own wait, and still says signed out", async () => {
+    const waits: { ms: number; wake: () => void }[] = [];
+    const clock: Clock = { sleep: (ms) => new Promise((wake) => waits.push({ ms, wake })) };
+    let stopped = 0;
+    const startProgram: StartProgram = (call) => {
+      if (call.command === "/usr/bin/security")
+        return { ended: new Promise(() => {}), stop: () => void (stopped += 1) };
+      const version = call.args[0] === "--version";
+      const answer = version
+        ? { code: 0, stdout: "2.1.326 (Claude Code)\n" }
+        : { code: 1, stdout: '{"loggedIn":false}' };
+      return { ended: Promise.resolve(answer), stop() {} };
+    };
+    const adapter = new ClaudeAdapter({
+      run: standIn().run,
+      startProgram,
+      clock,
+      platform: "darwin",
+    });
+    const looking = adapter.look({
+      env: { PATH: claude.dir },
+      cwd: "/tmp",
+      signal: new AbortController().signal,
+    });
+    await vi.waitFor(() =>
+      expect(waits.some((each) => each.ms === KEYCHAIN_LIST_WAIT_MS)).toBe(true),
+    );
+    expect(stopped).toBe(0);
+    for (const each of waits) each.wake();
+    expect(await looking).toEqual({ found: true, signedIn: false });
+    expect(stopped).toBe(1);
+  });
+
+  it("ends at once, closing its query, when it is stopped before it starts", async () => {
+    const slow = standIn({ models: "never" });
+    await expect(readClaudeModels(slow.run, {}, AbortSignal.abort())).rejects.toThrow("stopped");
+    expect(slow.closed).toEqual([1]);
+  });
+
+  it("ends at once, closing its query, when its limit passes while the file check runs", async () => {
+    const slow = standIn({ models: "never" });
+    const waits: { ms: number; wake: () => void }[] = [];
+    const clock: Clock = { sleep: (ms) => new Promise((wake) => waits.push({ ms, wake })) };
+    let open!: () => void;
+    held.open = new Promise((resolve) => (open = resolve));
+    const adapter = new ClaudeAdapter({
+      run: slow.run,
+      startProgram: checks(true),
+      clock,
+      managedToolServersPath: held.path,
+    });
+    const looking = adapter.look({
+      env: { PATH: claude.dir },
+      cwd: "/tmp",
+      signal: new AbortController().signal,
+    });
+    await vi.waitFor(() => expect(waits.some((each) => each.ms === MODELS_READ_MS)).toBe(true));
+    for (const each of waits) each.wake();
+    open();
+    expect(await looking).toEqual({ found: true, signedIn: true, plan: "max" });
+    expect(slow.closed).toEqual([1]);
   });
 
   it("marks no default when the report's pointer names no model", () => {

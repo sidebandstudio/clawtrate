@@ -611,6 +611,48 @@ export type TranscriptItem = {
   engineLine?: EngineLine;
 };
 
+/** An agent a bot can run on, as the engine names it. */
+export type EngineAgentKind = "claude" | "codex";
+
+/**
+ * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
+ * look ends, `unchecked` when none finished. What it can do there, and what it is doing.
+ */
+export type EngineAgent = {
+  agent: EngineAgentKind;
+  state: "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked";
+  canInstall: boolean;
+  canSignIn: boolean;
+  /** The one line an install runs, as text to show. */
+  installCommand: string | null;
+  installing: boolean;
+  /** An install started earlier that never finished: the person runs `installCommand`. */
+  installUnfinished: boolean;
+  signingIn: boolean;
+  /** How the last sign-in the engine started ended. */
+  lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
+};
+
+/** How `installAgent` ended: the engine's own answer. */
+export type AgentInstallEnd =
+  | { result: "already" | "installed" }
+  | {
+      result: "failed";
+      reason:
+        | "timed-out"
+        | "installer-failed"
+        | "still-not-found"
+        | "busy"
+        | "unfinished"
+        | "not-supported"
+        | "download-failed"
+        | "cannot-start";
+    };
+
+/** How `signInAgent` started: the engine's own answer, which holds no address or code. */
+export type AgentSignInStart =
+  { result: "started" | "already" } | { result: "failed"; reason: string };
+
 /**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
  * it was (`in-the-way` at a skill's name, or the `place` itself), with the path in the bot's
@@ -783,6 +825,8 @@ export type ClawtrateState = {
    * aborts it (F-100). Clawtrate's own wall-clock limit, kept by the host; 50 by default.
    */
   turnLimitMinutes?: number;
+  /** On the engine, each agent's program on its computer, as the engine last looked at it. */
+  engineAgents?: EngineAgent[];
   /**
    * "Show external channel chats": whether `tasksByBot` lists chats that came in
    * through Discord, Telegram and other channels. Off by default, kept by the host.

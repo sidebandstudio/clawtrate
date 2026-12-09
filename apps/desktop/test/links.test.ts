@@ -71,10 +71,14 @@ describe("links from the operating system", () => {
     expect(inbox.take()).toEqual({
       id: 1,
       status: "pair",
-      link: "clawtrate://pair?host=studio.example.net&code=ABCDEFGHIJKLMNOPQRST",
+      // The host as written; the code in the engine's case.
+      link: "clawtrate://pair?host=Studio.example.net&code=ABCDEFGHIJKLMNOPQRST",
     });
     inbox.receive("clawtrate://pair?host=127.0.0.1&code=ABCDEFGHIJKLMNOPQRST");
     expect(inbox.take()).toEqual({ id: 2, status: "invalid" });
+    // A spelling a URL parser would read as another address is no setup link.
+    inbox.receive("clawtrate://pair?host=0x7f.1:4410&code=ABCDEFGHIJKLMNOPQRST");
+    expect(inbox.take()).toEqual({ id: 3, status: "invalid" });
   });
 
   it("F-248: holds the latest link, validated, until the window takes it once", () => {
