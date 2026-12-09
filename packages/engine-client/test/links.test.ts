@@ -58,7 +58,7 @@ describe("a thread linked in a message, on the engine", () => {
     const sent = await until(me.client, () =>
       me.client.record(key)?.messages.find((message) => message.id === messageId),
     );
-    expect(sent.links).toEqual([{ taskId: others[0], name: "Bed 1" }]);
+    expect(sent.links).toEqual([{ taskId: others[0], name: "Bed 1", state: "open" }]);
   });
 
   it("is refused in the engine's words when the task is archived, and nothing is sent", async () => {
@@ -90,7 +90,7 @@ describe("a thread linked in a message, on the engine", () => {
       [],
       [],
       [],
-      [{ taskId: others[1], name: "Bed 2" }],
+      [{ taskId: others[1], name: "Bed 2", state: "open" }],
     ]);
   });
 
