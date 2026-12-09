@@ -142,8 +142,8 @@ export interface NewBot {
   /** The folder to make, exactly; by default the first free one from the name. */
   id?: string;
   name: string;
-  /** Who the bot is and its job: the first `SOUL.md`. */
-  job: string;
+  /** Who the bot is and its job: the first `SOUL.md`; none by default. */
+  job?: string;
   /** The first `AGENTS.md`, exactly as given; empty by default. */
   instructions?: string;
   /** Another bot whose `AGENTS.md` the first one copies, as it is when the folder is made. */
@@ -561,8 +561,10 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
     const calls = { ...SYSTEM_CALLS, ...given };
     checkRoot(root);
     const name = checkName(input.name);
-    if (typeof input.job !== "string") throw new BotError("invalid", "a bot's job is text");
-    const job = input.job.trim();
+    if (input.job !== undefined && typeof input.job !== "string") {
+      throw new BotError("invalid", "a bot's job is text");
+    }
+    const job = (input.job ?? "").trim();
     if (input.instructions !== undefined && input.instructionsFrom !== undefined) {
       throw new BotError("invalid", "a bot's instructions are given or copied, not both");
     }
