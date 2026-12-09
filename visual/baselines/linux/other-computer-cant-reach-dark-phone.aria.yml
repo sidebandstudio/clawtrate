@@ -1,0 +1,14 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list
+  - status
+  - text: Can't reach studio Clawtrate keeps trying. Your bots carry on there meanwhile. Reconnecting…
+  - button "Use this Mac instead"
+  - button "studio, reconnecting."
+  - button "Settings"
+- status
