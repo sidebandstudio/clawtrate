@@ -1386,7 +1386,7 @@ export const FIXTURE_HELD = "held-credential";
  */
 async function refusedFor(key: string, why: "LINK_OWN_TASK" | "LINK_GONE"): Promise<never> {
   const wire = await import("@clawtrate/engine/wire");
-  throw bridgeError(wire[why], key);
+  throw bridgeError(wire[why], key, why === "LINK_GONE" ? "gone" : undefined);
 }
 
 export function liveCommand(

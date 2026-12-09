@@ -131,7 +131,7 @@ describe("browser reconnect (F-104)", () => {
 });
 
 describe("a refused command, through the web host", () => {
-  it("names the one task its refusal is for; any other error crosses as its words alone", async () => {
+  it("names the one task its refusal is for, and why when it is its state; nothing else crosses", async () => {
     const { base, failures } = await host();
     const bridge = await createRemoteBridge({
       open: () =>
@@ -151,13 +151,24 @@ describe("a refused command, through the web host", () => {
       );
     const linked = "agent:otto:linked";
     failures.push(
-      Object.assign(new Error("That thread is archived."), { taskId: linked }),
-      Object.assign(new Error("A message links at most 8 threads.")),
-      Object.assign(new Error("Not sent."), { taskId: "not a task key" }),
+      Object.assign(new Error("That thread is archived."), {
+        taskId: linked,
+        linkState: "archived",
+        other: "x",
+      }),
+      Object.assign(new Error("A message can't link its own thread."), {
+        taskId: linked,
+        linkState: "open",
+      }),
+      Object.assign(new Error("A message links at most 8 threads."), { linkState: "gone" }),
+      Object.assign(new Error("Not sent."), { taskId: "not a task key", linkState: "gone" }),
       Object.assign(new Error("Not sent either."), { taskId: 7 }),
     );
     const named = await send();
-    expect([named.message, named.taskId]).toEqual(["That thread is archived.", linked]);
+    expect(named.message).toBe("That thread is archived.");
+    expect({ ...named }).toEqual({ taskId: linked, linkState: "archived" });
+    const own = await send();
+    expect({ ...own }).toEqual({ taskId: linked });
     for (const words of ["A message links at most 8 threads.", "Not sent.", "Not sent either."]) {
       const other = await send();
       expect(other.message).toBe(words);

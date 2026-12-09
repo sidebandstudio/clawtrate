@@ -1479,8 +1479,18 @@ export type BridgeServerMessage =
   | { type: "hello"; info: HostInfo; state: ClawtrateState }
   | { type: "state"; state: ClawtrateState }
   | { type: "result"; id: string; ok: true; value?: unknown }
-  /** `taskId`: the one task the command named that its refusal is for (`refusedTaskId`). */
-  | { type: "result"; id: string; ok: false; error: string; taskId?: string };
+  /**
+   * `taskId`: the one task the command named that its refusal is for (`refusedTaskId`); with it,
+   * `linkState` when that task can't be linked for being archived or gone (`refusedLinkState`).
+   */
+  | {
+      type: "result";
+      id: string;
+      ok: false;
+      error: string;
+      taskId?: string;
+      linkState?: RefusedLinkState;
+    };
 
 /**
  * The task a refused command named that its refusal is for, when the host said so (on the engine,
@@ -1493,23 +1503,43 @@ export function refusedTaskId(error: unknown): string | null {
   return typeof taskId === "string" && SESSION_KEY_PATTERN.test(taskId) ? taskId : null;
 }
 
+/** Why a refused task can't be linked, when it is what has become of it: a chip says so in words of its own. */
+export type RefusedLinkState = "archived" | "gone";
+
+/** A refusal's `linkState`, only beside a task it names and only one of its two values; else null. */
+export function refusedLinkState(error: unknown): RefusedLinkState | null {
+  if (refusedTaskId(error) === null) return null;
+  const state = (error as { linkState?: unknown }).linkState;
+  return state === "archived" || state === "gone" ? state : null;
+}
+
+/** A refusal's task and, with it, its link state, as fields to copy onto what crosses a host. */
+export function refusalFields(error: unknown): { taskId?: string; linkState?: RefusedLinkState } {
+  const taskId = refusedTaskId(error);
+  if (taskId === null) return {};
+  const linkState = refusedLinkState(error);
+  return linkState === null ? { taskId } : { taskId, linkState };
+}
+
 /**
  * A refusal that names its task, as a value: how it crosses a host whose transport keeps only an
  * error's words (Electron's IPC). The window throws it again with `bridgeError`.
  */
-export type CrossedRefusal = { refusedFor: { error: string; taskId: string } };
+export type CrossedRefusal = {
+  refusedFor: { error: string; taskId: string; linkState?: RefusedLinkState };
+};
 
 /** On such a host: a refusal that names its task as a value; any other error thrown as it is. */
 export function crossedRefusal(error: unknown): CrossedRefusal {
-  const taskId = refusedTaskId(error);
-  if (taskId === null) throw error;
-  return { refusedFor: { error: (error as Error).message, taskId } };
+  const fields = refusalFields(error);
+  if (fields.taskId === undefined) throw error;
+  return { refusedFor: { error: (error as Error).message, ...fields, taskId: fields.taskId } };
 }
 
-/** A bridge error as it arrives: its words, and the task it is for when one is named. */
-export function bridgeError(error: string, taskId?: unknown): Error {
-  const named = refusedTaskId({ taskId });
-  return named === null ? new Error(error) : Object.assign(new Error(error), { taskId: named });
+/** A bridge error as it arrives: its words, and the task it is for (and why) when one is named. */
+export function bridgeError(error: string, taskId?: unknown, linkState?: unknown): Error {
+  const fields = refusalFields({ taskId, linkState });
+  return fields.taskId === undefined ? new Error(error) : Object.assign(new Error(error), fields);
 }
 
 /** Messages a renderer sends over a web bridge socket. */

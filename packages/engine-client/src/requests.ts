@@ -1,26 +1,41 @@
 // The commands, reads and calls waiting for the engine's answer, each under its own id. The engine
 // decides a command id once, so one whose answer a drop cut off is sent again, once, under the same
 // id; a call writes outside the record, so it is never sent twice.
-import type { ClientFrame, Payload, ServerFrame } from "@clawtrate/engine/wire";
+import type { RefusedLinkState } from "@clawtrate/core";
+import {
+  LINK_ARCHIVED,
+  LINK_GONE,
+  type ClientFrame,
+  type Payload,
+  type ServerFrame,
+} from "@clawtrate/engine/wire";
 import { NotAvailable, OutcomeUnknownError } from "./errors.ts";
 
 export const NOT_CONNECTED = "Not connected to the engine.";
 
 /**
  * The engine refused a command, a read or a call, in its own words; `taskId` when it was refused
- * for one task the command named (a link a message can't make), as the command named it.
+ * for one task the command named (a link a message can't make), as the command named it, and with
+ * it `linkState` when that task is archived or gone.
  */
 export class EngineRefusal extends Error {
   readonly reason: string;
-  readonly taskId?: string;
+  declare readonly taskId?: string;
+  declare readonly linkState?: RefusedLinkState;
 
-  constructor(reason: string, taskId?: string) {
+  constructor(reason: string, taskId?: string, linkState?: RefusedLinkState) {
     super(reason);
     this.name = "EngineRefusal";
     this.reason = reason;
-    if (taskId !== undefined) this.taskId = taskId;
+    if (taskId === undefined) return;
+    this.taskId = taskId;
+    if (linkState !== undefined) this.linkState = linkState;
   }
 }
+
+/** What has become of a task a link is refused for, by the engine's own sentence for it. */
+export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
+  reason === LINK_ARCHIVED ? "archived" : reason === LINK_GONE ? "gone" : undefined;
 
 /** A command the engine took: the sequence it reached and the ids it made, in order. */
 export type Committed = { sequence: number; made: string[] };
@@ -87,9 +102,8 @@ export function createRequests(prefix: string) {
       if (!frame.ok) {
         const unknown = frame.reason === `unknown ${entry.frame.t}`;
         if (unknown) return entry.reject(new NotAvailable());
-        return entry.reject(
-          new EngineRefusal(frame.reason, frame.t === "result" ? frame.taskId : undefined),
-        );
+        const taskId = frame.t === "result" ? frame.taskId : undefined;
+        return entry.reject(new EngineRefusal(frame.reason, taskId, linkStateOf(frame.reason)));
       }
       if (frame.t === "answer") return entry.resolve(frame.value);
       entry.resolve({ sequence: frame.sequence, made: frame.made });

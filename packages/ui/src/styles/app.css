@@ -1240,6 +1240,32 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
+/* What has become of a thread is a few words, never cut: its title gives way first, whole in its
+   tooltip (ThreadLink.tsx). */
+.thread-link .thread-link-state {
+  flex: none;
+  overflow: visible;
+}
+
+.thread-link .thread-link-state::before {
+  content: "· ";
+}
+
+/* A refusal that isn't a state is a sentence: it wraps under the title, Remove staying beside the
+   title, and is never cut. */
+.thread-link:has(> .thread-link-why) {
+  flex-wrap: wrap;
+  border-radius: var(--radius-md);
+  padding-block: 2px;
+}
+
+.thread-link .thread-link-why {
+  flex-basis: 100%;
+  order: 1;
+  overflow: visible;
+  white-space: normal;
+}
+
 .msg[data-role="user"] .thread-link {
   background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
 }

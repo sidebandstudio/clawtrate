@@ -15,6 +15,7 @@ import {
 } from "@clawtrate/core";
 import { Avatar } from "./Avatar.tsx";
 import { LinkIcon } from "./icons.tsx";
+import { THREAD_STATE_WORDS } from "./thread-links.ts";
 
 /**
  * What a link needs from the shell: the gateway its list was read from, that list, a row's press,
@@ -30,6 +31,25 @@ export type ThreadLinks = {
 };
 
 export const ThreadLinksContext = createContext<ThreadLinks | null>(null);
+
+/**
+ * A chip for a thread that can't be opened: its title, which gives way first and is whole in the
+ * tooltip and to a screen reader, then what has become of it.
+ */
+export function ThreadStateFace({
+  title,
+  state,
+}: {
+  title: string;
+  state: keyof typeof THREAD_STATE_WORDS;
+}) {
+  return (
+    <>
+      <b title={title}>{title}</b>
+      <span className="thread-link-state">{THREAD_STATE_WORDS[state]}</span>
+    </>
+  );
+}
 
 /** Inside a person's message: the threads it linked with its chips (`TranscriptItem.links`). */
 export const SentLinksContext = createContext<readonly SentThreadLink[] | null>(null);
@@ -76,11 +96,10 @@ export function ThreadLinkChip({ link, title }: { link: ThreadLink; title: strin
         ? sentLinks.find((each) => each.key === link.key)
         : undefined;
     if (sent === undefined) return <>{title}</>;
-    if (sent.line !== null)
+    if (sent.state !== "open")
       return (
         <span className="thread-link" data-state={sent.state}>
-          <b>{sent.title}</b>
-          <span>{sent.line}</span>
+          <ThreadStateFace title={sent.title} state={sent.state} />
         </span>
       );
     if (chip.state !== "open")

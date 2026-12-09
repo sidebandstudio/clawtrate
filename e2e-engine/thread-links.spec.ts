@@ -3,12 +3,8 @@
 // link the engine refuses says why on its own chip.
 
 import { expect, test, type Page } from "@playwright/test";
-import {
-  LINK_ARCHIVED,
-  LINK_GONE,
-  LINK_OWN_TASK,
-  LINK_TOO_MANY,
-} from "../packages/engine/src/wire/frames.ts";
+import { LINK_OWN_TASK, LINK_TOO_MANY } from "../packages/engine/src/wire/frames.ts";
+import { THREAD_STATE_WORDS } from "../packages/ui/src/thread-links.ts";
 import { seedArchive, seedBot, seedConnection, seedDelete, seedTask } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
@@ -80,6 +76,9 @@ test("a sent message's chips say what became of their threads once its task open
   await openTask(page, "Thyme", "Plan");
   await chip(page, "Pond notes");
   await send(page, "First");
+  // The composer clears once the message is sent: the next chip is chosen after that.
+  await expect(sentChips(page)).toHaveCount(1);
+  await expect(field(page)).toHaveValue("");
   await chip(page, "Shed list");
   await send(page, "Second");
   await expect(sentChips(page)).toHaveCount(2);
@@ -90,10 +89,10 @@ test("a sent message's chips say what became of their threads once its task open
   await tasksOf(page, "Thyme").getByTestId("task").filter({ hasText: "Plan" }).click();
   const pond = sentChips(page).filter({ hasText: "Pond notes" });
   await expect(pond).toHaveAttribute("data-state", "archived");
-  await expect(pond).toContainText(LINK_ARCHIVED);
+  await expect(pond.locator(".thread-link-state")).toHaveText(THREAD_STATE_WORDS.archived);
   const shed = sentChips(page).filter({ hasText: "Shed list" });
   await expect(shed).toHaveAttribute("data-state", "gone");
-  await expect(shed).toContainText(LINK_GONE);
+  await expect(shed.locator(".thread-link-state")).toHaveText(THREAD_STATE_WORDS.gone);
 });
 
 test("a link the engine refuses marks its own chip, and the words and chips stay", async ({
@@ -144,7 +143,8 @@ test('"Start as new task" with an archived chip makes no task, and the chip says
   await expect(rows).toHaveCount(1);
   await field(page).fill("Start fresh");
   await page.keyboard.press("ControlOrMeta+Shift+Enter");
-  const marked = chips(page).filter({ hasText: LINK_ARCHIVED });
+  const marked = chips(page).filter({ hasText: "Herb notes" });
+  await expect(marked.locator(".thread-link-state")).toHaveText(THREAD_STATE_WORDS.archived);
   await expect(marked).toHaveAttribute("data-tone", "danger");
   await expect(field(page)).toHaveValue("Start fresh");
   await expect(rows).toHaveCount(1);

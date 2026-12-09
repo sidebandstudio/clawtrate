@@ -815,7 +815,7 @@ const sentAttachment = object<SentAttachment>()({
   mimeType: NAME,
   sizeBytes: NUMBER,
 });
-const sentLink = object<SentThreadLink>()({ key: ID, title: NAME, state: ENUM, line: NAME });
+const sentLink = object<SentThreadLink>()({ key: ID, title: NAME, state: ENUM });
 // Each id with its two quotes, as bounds count JSON characters.
 const skillNoteSkill = object<SkillNoteSkill>()({
   name: id(MAX_SKILL_NAME_CHARS + 2),

@@ -30,14 +30,25 @@ const send: BridgeCommand = {
 };
 
 describe("a refused command, through the desktop's IPC", () => {
-  it("reaches the window with the one task it names", async () => {
+  it("reaches the window with the one task it names, and why when it is its state", async () => {
     const linked = "7d1c2b3a-4f5e-4a6b-8c7d-9e0f1a2b3c4d";
     const bridge = await windowBridge([
-      Object.assign(new Error("That thread is archived."), { taskId: linked }),
+      Object.assign(new Error("That thread is archived."), {
+        taskId: linked,
+        linkState: "archived",
+        other: "x",
+      }),
+      Object.assign(new Error("A message can't link its own thread."), {
+        taskId: linked,
+        linkState: "elsewhere",
+      }),
     ]);
     const refused = await bridge.invoke(send).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(Error);
-    expect(refused).toMatchObject({ message: "That thread is archived.", taskId: linked });
+    expect((refused as Error).message).toBe("That thread is archived.");
+    expect({ ...(refused as object) }).toEqual({ taskId: linked, linkState: "archived" });
+    const own = await bridge.invoke(send).catch((error: unknown) => error);
+    expect({ ...(own as object) }).toEqual({ taskId: linked });
   });
 
   it("lets every other error cross as it is", async () => {

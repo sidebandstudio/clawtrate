@@ -21,6 +21,6 @@ describe("a refused command", () => {
     expect(refused).toBeInstanceOf(EngineRefusal);
     expect(refused).toMatchObject({ reason: "That thread is archived." });
     expect((refused as Error).message).toBe("That thread is archived.");
-    expect(refused).toMatchObject({ taskId: "t2" });
+    expect(refused).toMatchObject({ taskId: "t2", linkState: "archived" });
   });
 });

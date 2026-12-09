@@ -480,14 +480,12 @@ export type SentAttachment = {
 
 /**
  * A thread a person's message linked with a chip, on the engine: its task's key, its name as
- * sent, what has become of it as the engine served the message, and the engine's line for a
- * thread no longer open (null while open).
+ * sent, and what has become of it as the engine served the message.
  */
 export type SentThreadLink = {
   key: string;
   title: string;
   state: "open" | "archived" | "gone";
-  line: string | null;
 };
 
 export type TranscriptItem = {

@@ -7,7 +7,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { LINK_ARCHIVED, LINK_GONE, type Message, type Turn } from "@clawtrate/engine/wire";
+import type { Message, Turn } from "@clawtrate/engine/wire";
 import { approvalCard, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
 import { runOf } from "./runs.ts";
@@ -30,11 +30,11 @@ const attachmentsOf = (message: Message) =>
  * a live event keeps the state it was sent with until the task is opened again.
  */
 const linksOf = (message: Message): SentThreadLink[] =>
-  message.links.map(({ taskId, name, state }) => {
-    const now = state === "archived" || state === "gone" ? state : "open";
-    const line = now === "archived" ? LINK_ARCHIVED : now === "gone" ? LINK_GONE : null;
-    return { key: taskId, title: name, state: now, line };
-  });
+  message.links.map(({ taskId, name, state }) => ({
+    key: taskId,
+    title: name,
+    state: state === "archived" || state === "gone" ? state : "open",
+  }));
 
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();

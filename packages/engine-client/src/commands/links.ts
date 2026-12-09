@@ -25,21 +25,28 @@ export const botOf = (client: EngineClient, taskId: string) =>
     .find((task) => task.key === taskId)?.botId;
 
 /**
- * Why a chip's task the list no longer holds can't be linked, in the engine's words: archived when
- * one of the bots' archived tasks (`botId`'s first) is it, else gone, as when that read fails.
+ * The refusal of a chip whose task the list no longer holds, in the engine's words and with what
+ * became of it: archived when one of the bots' archived tasks (`botId`'s first) is it, else gone,
+ * as when that read fails.
  */
 async function unlisted(client: EngineClient, botId: string | undefined, key: string) {
+  return (await archived(client, botId, key))
+    ? new EngineRefusal(LINK_ARCHIVED, key, "archived")
+    : new EngineRefusal(LINK_GONE, key, "gone");
+}
+
+async function archived(client: EngineClient, botId: string | undefined, key: string) {
   const bots = [...new Set([botId ?? [], client.state.bots.map((bot) => bot.id)].flat())];
   try {
     for (const id of bots) {
       const read = { botId: id, limit: MAX_ARCHIVED_LISTED };
       const { tasks } = (await client.read("tasks.archived", read)) as { tasks: Task[] };
-      if (tasks.some((task) => task.id === key)) return LINK_ARCHIVED;
+      if (tasks.some((task) => task.id === key)) return true;
     }
   } catch {
     // Not known: it is not there to link.
   }
-  return LINK_GONE;
+  return false;
 }
 
 /**
@@ -59,7 +66,7 @@ export async function checkedLinks(
   );
   const missing = given.links?.find((key) => !listed.has(key));
   if (missing === undefined) return given;
-  throw new EngineRefusal(await unlisted(client, botId, missing), missing);
+  throw await unlisted(client, botId, missing);
 }
 
 export const LINK_COMMANDS = {
@@ -75,7 +82,7 @@ export const LINK_COMMANDS = {
     const gone = command.refuseUnlisted
       ? command.keys.find((key) => !tasks.some((task) => task.key === key))
       : undefined;
-    if (gone !== undefined) throw new EngineRefusal(await unlisted(client, undefined, gone), gone);
+    if (gone !== undefined) throw await unlisted(client, undefined, gone);
     return command.keys.flatMap((key) => {
       const task = tasks.find((each) => each.key === key);
       if (task === undefined) return [];

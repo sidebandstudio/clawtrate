@@ -123,8 +123,8 @@ describe("a sent message's links, on the engine", () => {
     await send(me, key, "Second", await chips(me, [gone]));
     await until(me.client, () => sentLinks(me, key).length === 2);
     expect(sentLinks(me, key)).toEqual([
-      [{ key: kept, title: "Bed 1", state: "open", line: null }],
-      [{ key: gone, title: "Bed 2", state: "open", line: null }],
+      [{ key: kept, title: "Bed 1", state: "open" }],
+      [{ key: gone, title: "Bed 2", state: "open" }],
     ]);
     await me.apply({ type: "archiveTask", key: kept, stop: false, stamp: stamp(me.client) });
     await me.apply({ type: "deleteTask", key: gone, stamp: stamp(me.client) });
@@ -132,8 +132,8 @@ describe("a sent message's links, on the engine", () => {
     await me.apply({ type: "openSession", key });
     await until(me.client, () => sentLinks(me, key)[1]?.[0]?.state === "gone");
     expect(sentLinks(me, key)).toEqual([
-      [{ key: kept, title: "Bed 1", state: "archived", line: LINK_ARCHIVED }],
-      [{ key: gone, title: "Bed 2", state: "gone", line: LINK_GONE }],
+      [{ key: kept, title: "Bed 1", state: "archived" }],
+      [{ key: gone, title: "Bed 2", state: "gone" }],
     ]);
   });
 
@@ -151,7 +151,7 @@ describe("a sent message's links, on the engine", () => {
         linkKeys: [unknown],
       })
       .catch((error: unknown) => error);
-    expect(refused).toMatchObject({ message: LINK_GONE, taskId: unknown });
+    expect(refused).toMatchObject({ message: LINK_GONE, taskId: unknown, linkState: "gone" });
     expect(sends(me)).toEqual([]);
   });
 });
@@ -175,6 +175,7 @@ describe("a refused link, on the engine", () => {
       })
       .catch((error: unknown) => error);
     expect(own).toMatchObject({ message: LINK_OWN_TASK, taskId: key });
+    expect(own).not.toHaveProperty("linkState");
     expect(sends(me).at(-1)!.links).toEqual([key]);
     expect(persons(me, key)).toEqual([]);
   });
@@ -191,7 +192,11 @@ describe("a refused link, on the engine", () => {
           .some((task) => task.key === others[0]),
     );
     const refused = await send(me, key, "Look", linked).catch((error: unknown) => error);
-    expect(refused).toMatchObject({ message: LINK_ARCHIVED, taskId: others[0] });
+    expect(refused).toMatchObject({
+      message: LINK_ARCHIVED,
+      taskId: others[0],
+      linkState: "archived",
+    });
     expect(sends(me)).toEqual([]);
   });
 
@@ -207,7 +212,11 @@ describe("a refused link, on the engine", () => {
     );
     const read = { type: "linkTasks", keys: others, refuseUnlisted: true } as const;
     const refused = await me.apply(read).catch((error: unknown) => error);
-    expect(refused).toMatchObject({ message: LINK_ARCHIVED, taskId: others[0] });
+    expect(refused).toMatchObject({
+      message: LINK_ARCHIVED,
+      taskId: others[0],
+      linkState: "archived",
+    });
     // Without the flag it is left out, as before.
     expect((await chips(me, others)).map(({ link }) => link.key)).toEqual([others[1]]);
     me.client.disconnect();
@@ -235,7 +244,11 @@ describe("a refused link, on the engine", () => {
         linkKeys: [others[0]!],
       })
       .catch((error: unknown) => error);
-    expect(refused).toMatchObject({ message: LINK_ARCHIVED, taskId: others[0] });
+    expect(refused).toMatchObject({
+      message: LINK_ARCHIVED,
+      taskId: others[0],
+      linkState: "archived",
+    });
     expect(creates()).toBe(before);
     expect(count()).toBe(listed - 1);
   });

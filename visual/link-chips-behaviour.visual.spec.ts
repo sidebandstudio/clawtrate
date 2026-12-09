@@ -1,19 +1,19 @@
-// What a message on the engine links is exactly what its text shows: a send while the connection is
-// away, when the chips' links can't be built, sends nothing and keeps the chips; once connected the
-// message links each chip, shows each as a link, and only then clears it. The fixture's connection
-// is made the engine's as its client folds it (packages/engine-client/src/fold/connection.ts).
-import { test, type Page } from "@playwright/test";
-import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
-import { expect, openFixture, OTTO_DISK } from "./fixture.ts";
-
-const TASK = "agent:otto:disk-space";
-const OPEN = `scene=main&${OTTO_DISK}&access=admin`;
-
-type Fixture = {
-  setState(change: (state: ClawtrateState) => ClawtrateState): void;
-  getState(): ClawtrateState;
-  sent: BridgeCommand[];
-};
+// A thread link's chip on the engine, how it behaves (no pictures). What a message links is exactly
+// what its text shows: a send while the connection is away sends nothing and keeps its chip. What
+// has become of a thread is never cut, at phone width too: its title gives way, whole in its
+// tooltip and to a screen reader. A refused chip is drawn as a refused file's chip is.
+import { test, type Locator, type Page } from "@playwright/test";
+import type { BridgeCommand } from "../packages/core/src/index.ts";
+import { THREAD_STATE_WORDS } from "../packages/ui/src/thread-links.ts";
+import { contextFor, expect, openFixture, SIZES } from "./fixture.ts";
+import {
+  LONG_TITLE,
+  OPEN,
+  onEngine,
+  sentWithLinks,
+  withKeptChip,
+  type Fixture,
+} from "./link-chips-helpers.ts";
 
 /** The messages the composer sent, and the engine's id. */
 const sends = (page: Page) =>
@@ -28,50 +28,114 @@ const sends = (page: Page) =>
     };
   });
 
-/** The engine's connection, `status` as given. */
-const engineAt = (page: Page, status: "connected" | "reconnecting") =>
-  page.evaluate((status) => {
-    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-    clawtrateFixture.setState((state) => ({
-      ...state,
-      connection: { ...state.connection, engine: true, computer: "this Mac", status },
-    }));
-  }, status);
+/** Whether all of `element`'s text shows: nothing cut, and inside its chip. */
+const whole = (element: Locator) =>
+  element.evaluate((node) => {
+    const chip = node.closest(".thread-link")!.getBoundingClientRect();
+    const own = node.getBoundingClientRect();
+    return node.scrollWidth <= node.clientWidth && own.right <= chip.right + 0.5;
+  });
+
+const chipOf = (page: Page) => page.locator(".composer").getByTestId("thread-chip");
 
 test("a send while the engine is away links nothing it doesn't show, and keeps its chip", async ({
   page,
 }) => {
-  await openFixture(page, OPEN);
-  // Another of the bot's tasks, kept as a chip in the draft, as "@" leaves one.
-  const other = await page.evaluate((task) => {
-    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-    const state = clawtrateFixture.getState();
-    const key = state.tasksByBot.otto!.find((each) => each.key !== task)!.key;
-    const draft = `${state.connection.gatewayUrl ?? ""}|${task}`;
-    localStorage.setItem(`clawtrate.draft-tasks.${draft}`, JSON.stringify([key]));
-    return key;
-  }, TASK);
-  await openFixture(page, OPEN);
-  await engineAt(page, "reconnecting");
+  const other = await withKeptChip(page, "other");
+  await onEngine(page, "reconnecting");
   const field = page.getByTestId("composer-input");
-  const chip = page.locator(".composer").getByTestId("thread-chip");
-  await expect(chip).toHaveCount(1);
+  await expect(chipOf(page)).toHaveCount(1);
   await field.fill("Compare it with this one");
   await field.press("Enter");
   await expect(page.getByRole("group", { name: "Notifications" })).toContainText(
     "Its tasks couldn't be read. Send it again.",
   );
-  await expect(chip).toHaveCount(1);
+  await expect(chipOf(page)).toHaveCount(1);
   await expect(field).toHaveValue("Compare it with this one");
   expect((await sends(page)).sent).toEqual([]);
 
-  await engineAt(page, "connected");
+  await onEngine(page, "connected");
   await field.press("Enter");
-  await expect(chip).toHaveCount(0);
+  await expect(chipOf(page)).toHaveCount(0);
   const {
     sent: [sent],
     gateway,
   } = await sends(page);
   expect(sent!.linkKeys).toEqual([other]);
   expect(sent!.text).toContain(`clawtrate://thread/${gateway}/${other})`);
+});
+
+test.describe("at phone width", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "phone")!));
+
+  test("a sent chip's state is never cut; its title gives way, whole for a screen reader", async ({
+    page,
+  }) => {
+    await openFixture(page, OPEN);
+    await onEngine(page);
+    await sentWithLinks(page);
+    const chip = page.getByTestId("transcript").locator(".thread-link", { hasText: LONG_TITLE });
+    const state = chip.locator(".thread-link-state");
+    await expect(state).toHaveText(THREAD_STATE_WORDS.archived);
+    expect(await whole(state)).toBe(true);
+    const title = chip.locator("b");
+    expect(await title.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+    await expect(title).toHaveAttribute("title", LONG_TITLE);
+    await expect(chip).toMatchAriaSnapshot(
+      `- text: ${LONG_TITLE} · ${THREAD_STATE_WORDS.archived}`,
+    );
+  });
+
+  test("a composer chip stopped for a thread no longer there says so, uncut", async ({ page }) => {
+    const other = await withKeptChip(page, "other");
+    await onEngine(page);
+    await expect(chipOf(page)).toHaveCount(1);
+    // Its task leaves the list, as when it is deleted elsewhere.
+    await page.evaluate((key) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: state.tasksByBot.otto!.filter((task) => task.key !== key),
+        },
+      }));
+    }, other);
+    await page.getByTestId("composer-input").fill("Look");
+    await page.getByTestId("composer-input").press("Enter");
+    const state = chipOf(page).locator(".thread-link-state");
+    await expect(state).toHaveText(THREAD_STATE_WORDS.gone);
+    expect(await whole(state)).toBe(true);
+    expect((await sends(page)).sent).toEqual([]);
+  });
+
+  test("a refused chip is a refused file's chip in colour, its sentence wrapped and whole", async ({
+    page,
+  }) => {
+    await withKeptChip(page, "own");
+    await onEngine(page);
+    await page.getByTestId("composer-input").fill("Look");
+    await page.getByTestId("composer-input").press("Enter");
+    const chip = chipOf(page);
+    await expect(chip).toHaveAttribute("data-tone", "danger");
+    const why = chip.locator(".thread-link-why");
+    await expect(why).toBeVisible();
+    expect(await why.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    // The same colours as a refused file's chip: its fill and its words.
+    const colours = await chip.evaluate((node) => {
+      const file = document.createElement("li");
+      file.className = "chip";
+      file.dataset.tone = "danger";
+      file.append(document.createElement("span"));
+      node.parentElement!.append(file);
+      const read = (element: Element) => getComputedStyle(element);
+      const result = {
+        link: [read(node).backgroundColor, read(node.querySelector("span")!).color],
+        file: [read(file).backgroundColor, read(file.firstElementChild!).color],
+      };
+      file.remove();
+      return result;
+    });
+    expect(colours.link).toEqual(colours.file);
+  });
 });

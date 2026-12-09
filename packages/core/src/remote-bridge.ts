@@ -145,7 +145,7 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
           if (message.ok) waiter?.resolve(message.value);
           else {
             waiter?.refused?.(message.error);
-            waiter?.reject(bridgeError(message.error, message.taskId));
+            waiter?.reject(bridgeError(message.error, message.taskId, message.linkState));
           }
         }
       };

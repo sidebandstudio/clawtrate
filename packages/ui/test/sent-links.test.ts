@@ -36,7 +36,7 @@ function drawn(
   );
 }
 
-const open: SentThreadLink = { key: KEY, title: "Bed notes", state: "open", line: null };
+const open: SentThreadLink = { key: KEY, title: "Bed notes", state: "open" };
 
 describe("a sent message's link chip on the engine", () => {
   it("is the record's open thread, never 'No longer available', whatever the list holds", () => {
@@ -54,11 +54,13 @@ describe("a sent message's link chip on the engine", () => {
     expect(listed).toContain("Bed notes");
   });
 
-  it("says what became of a thread no longer open, in the line the record carries", () => {
-    const line = "That thread is archived.";
-    const archived = drawn({ engine: true }, [{ ...open, state: "archived", line }]);
+  it("says what became of a thread no longer open in a few words, the title whole in its tooltip", () => {
+    const archived = drawn({ engine: true }, [{ ...open, state: "archived" }]);
     expect(archived).toContain('data-state="archived"');
-    expect(archived).toContain(line);
+    expect(archived).toContain('<b title="Bed notes">Bed notes</b>');
+    expect(archived).toContain('<span class="thread-link-state">Archived</span>');
+    expect(drawn({ engine: true }, [{ ...open, state: "gone" }])).toContain(">No longer there<");
+    expect(archived).not.toContain("That thread");
   });
 
   it("is the words alone for a link only in the text", () => {
