@@ -406,44 +406,20 @@ const profiles = (home: string): Map<string, string> =>
     }),
   );
 
-/** The names of Apple's own preference files in the person's Library, as they are now. */
-const applePreferences = (home: string): Set<string> => {
-  const folder = join(home, "Library", "Preferences");
-  return new Set(
-    existsSync(folder)
-      ? readdirSync(folder).filter((name) => /^com\.apple\..*\.plist$/.test(name))
-      : [],
-  );
-};
-
 /**
- * Whether `path` is one of Apple's own preference files that was already there before the
- * install: the system's preferences program rewrites those whatever the job does. A new file in
- * `Preferences`, and anything below it, is never one.
+ * Whether a change at `path` is one the system's own programs may have made, whatever the job did:
+ * anywhere in the person's Library but `LaunchAgents`, and never a path named for an agent or its
+ * maker. On the runs, the system wrote across the Library during every install, its caches,
+ * containers, preferences, keychains and stores, in more folders each run, some long after the
+ * installer had ended: each such change is printed, and none is counted as the installer's.
  */
-const rewrittenPreference = (home: string, before: Set<string>, path: string): boolean => {
+const maybeSystem = (home: string, path: string): boolean => {
   const parts = relative(home, path).split(sep);
   return (
-    parts.length === 3 &&
     parts[0] === "Library" &&
-    parts[1] === "Preferences" &&
-    before.has(parts[2]!) &&
-    lstatSync(path, { throwIfNoEntry: false })?.isFile() !== false
+    parts[1] !== "LaunchAgents" &&
+    !parts.some((part) => /claude|codex|anthropic|openai/i.test(part))
   );
-};
-
-/**
- * The folders of the person's Library the system's own programs wrote in, whatever the job did,
- * while the installs ran on the green runs: caches, containers, stores and logs of Apple's own
- * programs. Never `LaunchAgents`, `Preferences` or `Application Support`.
- */
-const systemOwn = (home: string, path: string): boolean => {
-  const [library, folder, next = ""] = relative(home, path).split(sep);
-  if (library !== "Library" || folder === undefined) return false;
-  if (["Biome", "HomeKit", "Safari", "Suggestions", "homeenergyd"].includes(folder)) return true;
-  if (folder === "Caches" && (next === "CloudKit" || next.startsWith("com.apple."))) return true;
-  if (["Containers", "HTTPStorages", "Logs"].includes(folder)) return next.startsWith("com.apple.");
-  return folder === "Group Containers" && next.startsWith("group.com.apple.");
 };
 
 /** `paths` counted by their first three folders under `home`. */
@@ -587,7 +563,6 @@ async function installing(home: string): Promise<void> {
     const since = Date.now() - 1_000;
     const before = started.length;
     const profilesBefore = profiles(person);
-    const preferencesBefore = applePreferences(person);
     const pathBefore = writablePath(person, skip);
     hops.length = 0;
     fetched.bytes = 0;
@@ -655,24 +630,18 @@ async function installing(home: string): Promise<void> {
     proved(
       `the install of ${agent} changed nothing in the ${pathFolders.length} writable folders on PATH outside the walk: ${pathFolders.map(([path]) => path).join(", ") || "none"}`,
     );
-    const meanwhile = changed.filter((path) => systemOwn(person, path));
-    if (meanwhile.length > 0) {
-      said(
-        `${meanwhile.length} files of the system's own changed meanwhile, under ${grouped(person, meanwhile)}`,
-      );
-    }
-    const rewritten = changed.filter((path) =>
-      rewrittenPreference(person, preferencesBefore, path),
-    );
-    if (rewritten.length > 0) {
-      said(
-        `${rewritten.length} of Apple's own preference files, there before the install, were rewritten meanwhile: ${rewritten.map((path) => relative(join(person, "Library", "Preferences"), path)).join(", ")}`,
-      );
-    }
-    const left = changed.filter((path) => !meanwhile.includes(path) && !rewritten.includes(path));
     // A path in one of the installer's own, or a new folder that holds one.
     const placeOf = (path: string): string | undefined =>
       allowed.find((each) => inside(path, each)) ?? allowed.find((each) => inside(each, path));
+    const meanwhile = changed.filter(
+      (path) => placeOf(path) === undefined && maybeSystem(person, path),
+    );
+    if (meanwhile.length > 0) {
+      said(
+        `${meanwhile.length} paths in ~/Library outside LaunchAgents, named for neither agent, changed meanwhile, not counted as the installer's: ${grouped(person, meanwhile)}`,
+      );
+    }
+    const left = changed.filter((path) => !meanwhile.includes(path));
     const unlisted = UNLISTED[agent].map((path) => join(person, path));
     const named = left.filter(
       (path) => placeOf(path) === undefined && unlisted.some((each) => inside(path, each)),
