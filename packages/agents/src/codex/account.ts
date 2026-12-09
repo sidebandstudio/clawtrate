@@ -96,13 +96,15 @@ function deviceAnswer(answer: unknown): { loginId: string; code: string; url: st
 
 /**
  * Over a fresh `codex app-server`: the handshake, then `account/login/start` the device way. It
- * owns the program from here: on any answer but a start it ends it. Nothing Codex says is kept or
- * passed on but the three fields and how the login ended.
+ * owns the program from here: on any answer but a start it ends it, and at once when `signal`
+ * says to stop before the start is answered. Nothing Codex says is kept or passed on but the three
+ * fields and how the login ended.
  */
 export async function startCodexDeviceSignIn(
   process: CodexProcess,
   version = "0.0.0",
   clock: Clock = SYSTEM_CLOCK,
+  signal?: AbortSignal,
 ): Promise<DeviceSignInStart> {
   /** Set once the start's answer names the login: completions are matched against it. */
   const login: { id?: string } = {};
@@ -139,18 +141,25 @@ export async function startCodexDeviceSignIn(
     },
     clock,
   );
+  let over = false;
   const end = (): void => {
+    if (over) return;
+    over = true;
     rpc.detach();
     process.stop();
   };
   let answer: unknown;
+  signal?.addEventListener("abort", end, { once: true });
   try {
+    if (signal?.aborted) end();
     await handshake(rpc, version);
     answer = await rpc.request("account/login/start", { type: "chatgptDeviceCode" });
   } catch (error) {
     end();
     const off = error instanceof RpcError && DEVICE_OFF.test(error.message);
     return { failed: off ? "device-off" : "could-not-start" };
+  } finally {
+    signal?.removeEventListener("abort", end);
   }
   const given = deviceAnswer(answer);
   if (given === undefined) {

@@ -157,7 +157,12 @@ export class CodexAdapter implements AgentAdapter {
     } catch {
       return { failed: "could-not-start" };
     }
-    return startCodexDeviceSignIn(process, this.#options.version, this.#options.clock);
+    return startCodexDeviceSignIn(
+      process,
+      this.#options.version,
+      this.#options.clock,
+      input.signal,
+    );
   }
 
   /**

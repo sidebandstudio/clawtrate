@@ -291,12 +291,15 @@ export const awayStarter =
       return end;
     });
     let written = false;
+    // No code is taken once the program has ended: nothing would read it.
+    let ended = false;
+    void handle.exited.then(() => (ended = true));
     return {
       exited,
       end: handle.end,
       address,
       write(text) {
-        if (written) return false;
+        if (written || ended) return false;
         written = true;
         try {
           child.stdin!.write(text);
@@ -1095,7 +1098,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     input: LookInput,
     release: () => void,
   ): Promise<SignInAnswer> => {
-    const answer = await adapter.deviceSignIn!(input).catch(
+    // A stop, or the engine closing, while it is still starting ends its program at once.
+    const starting = new AbortController();
+    going.cancel.push(() => starting.abort());
+    const answer = await adapter.deviceSignIn!({ ...input, signal: starting.signal }).catch(
       () => ({ failed: "could-not-start" }) as const,
     );
     if ("failed" in answer) {
@@ -1252,8 +1258,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const away = signIns.get(target.id)?.away;
         if (away?.write === undefined || away.codeSent || away.by !== starterOf(caller))
           return NO_CODE_WAITED;
-        away.codeSent = true;
         if (!away.write(`${code}\n`)) return NO_CODE_WAITED;
+        away.codeSent = true;
         return { value: { result: "sent" } };
       },
       // Its starter's, or the owner's: `agent.sign-in.stop` stays the owner's alone.

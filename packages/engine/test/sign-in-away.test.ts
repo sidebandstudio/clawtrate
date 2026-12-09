@@ -63,13 +63,17 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 /** Claude Code's look, answered by a stand-in: `--version`, then `auth status --json`. */
 function claudeLooks() {
-  const state = { signed: false };
+  /** `hold`, when set, is waited for before `auth status` answers. */
+  const state = { signed: false, hold: undefined as Promise<void> | undefined };
   const start: StartProgram = (call) => {
     if (call.args[0] === "--version") {
       return { ended: Promise.resolve({ code: 0, stdout: "2.1.326 (Claude Code)\n" }), stop() {} };
     }
-    const stdout = JSON.stringify({ loggedIn: state.signed, authMethod: "claude.ai" });
-    return { ended: Promise.resolve({ code: state.signed ? 0 : 1, stdout }), stop() {} };
+    const ended = Promise.resolve(state.hold).then(() => {
+      const stdout = JSON.stringify({ loggedIn: state.signed, authMethod: "claude.ai" });
+      return { code: state.signed ? 0 : 1, stdout };
+    });
+    return { ended, stop() {} };
   };
   const run: NonNullable<ClaudeAdapterOptions["run"]> = () => ({
     [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }),
@@ -134,6 +138,8 @@ function codexServer() {
       verificationUrl: DEVICE_PAGE,
     } as unknown,
     startError: undefined as string | undefined,
+    /** The start is left unanswered, as by an app-server that is slow. */
+    holdStart: false,
     cancels: [] as unknown[],
     deviceStops: 0,
   };
@@ -158,6 +164,7 @@ function codexServer() {
             emit: (each) => frames.emit("frame", each),
             exit: () => exits.emit("exit"),
           });
+          if (state.holdStart) return;
           if (state.startError !== undefined)
             return reply({ id, error: { code: -32600, message: state.startError } });
           return reply({ id, result: state.start });
@@ -309,6 +316,22 @@ describe("Claude Code's sign-in address", () => {
     ])
       expect(claudeSignInAddress(refused)).toBeUndefined();
   });
+
+  it("is given as it was read, never as printed, and refuses a port or a control character", () => {
+    // Each of these is read as claude.ai, so that is what is handed on.
+    expect(claudeSignInAddress("https://claude.ai\\@evil.example/")).toBe(
+      "https://claude.ai/@evil.example/",
+    );
+    expect(claudeSignInAddress("https://claude%2Eai/x")).toBe("https://claude.ai/x");
+    expect(claudeSignInAddress("https://claude\uFF0Eai/x")).toBe("https://claude.ai/x");
+    expect(claudeSignInAddress("https://CLAUDE.ai/x")).toBe("https://claude.ai/x");
+    for (const refused of [
+      "https://claude.ai:8443/x",
+      "https://claude.ai/\u001B[2Jx",
+      "https://claude.ai/\u0000x",
+    ])
+      expect(claudeSignInAddress(refused)).toBeUndefined();
+  });
 });
 
 /** The away starter over a fake spawn: its output fed in chunks, its input kept. */
@@ -397,7 +420,7 @@ describe("Claude Code's sign-in from another computer", () => {
       value: { result: "started", way: "paste", url: ADDRESS, expiresAt: AWAY_SIGN_IN_LIMIT_MS },
     });
     expect(script.read("args")).toBe("auth login --claudeai");
-    expect(script.read("browser")).toBe("true");
+    expect(script.read("browser")).toBe("/usr/bin/true");
     expect(engine.entry("claude")).toMatchObject({ signingIn: true, lastSignIn: null });
     // A second start, whoever asks, is refused while it runs.
     expect(await ask(other.peer, "agent.sign-in.away", { agent: "claude" })).toEqual({
@@ -458,6 +481,25 @@ describe("Claude Code's sign-in from another computer", () => {
     expect(await ask(phone.peer, "agent.sign-in.code", { agent: "claude", code: PASTED })).toEqual(
       NO_CODE_WAITED,
     );
+  });
+
+  it("takes no code once its program has ended, and ends failed", async () => {
+    const engine = await awayEngine();
+    claudeScript(engine.folder, [ADDRESS], { quit: true });
+    const phone = await engine.device();
+    expect(await ask(phone.peer, "agent.sign-in.away", { agent: "claude" })).toMatchObject({
+      value: { result: "started" },
+    });
+    // The look after its end is held, so the sign-in is still listed when the code comes.
+    let release = (): void => {};
+    engine.claude.state.hold = new Promise<void>((resolve) => (release = resolve));
+    await engine.awayChildren[0]!.exited;
+    await settle();
+    expect(await ask(phone.peer, "agent.sign-in.code", { agent: "claude", code: PASTED })).toEqual(
+      NO_CODE_WAITED,
+    );
+    release();
+    await until(() => expect(engine.entry("claude").lastSignIn).toBe("failed"));
   });
 
   it("is ended when no address comes in time, or the address is on another host", async () => {
@@ -551,6 +593,29 @@ describe("Codex's sign-in from another computer", () => {
     await engine.work.close();
     expect(engine.codex.state.cancels).toHaveLength(3);
     expect(engine.codex.state.deviceStops).toBe(3);
+  });
+
+  it("ends its app-server at once on a stop or a close while the start is still unanswered", async () => {
+    const engine = await awayEngine();
+    placeCodex(engine.folder);
+    const phone = await engine.device();
+    engine.codex.state.holdStart = true;
+    const first = ask(phone.peer, "agent.sign-in.away", { agent: "codex" });
+    await until(() => expect(engine.codex.devices).toHaveLength(1));
+    // Stopped by the owner: the phone's own connection is still waiting for its answer.
+    expect(await ask(engine.me, "agent.sign-in.away.stop", { agent: "codex" })).toEqual({
+      value: { result: "stopped" },
+    });
+    expect(await first).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+    expect(engine.codex.state.deviceStops).toBe(1);
+    expect(engine.entry("codex")).toMatchObject({ signingIn: false, lastSignIn: null });
+
+    void ask(phone.peer, "agent.sign-in.away", { agent: "codex" });
+    await until(() => expect(engine.codex.devices).toHaveLength(2));
+    await engine.work.close();
+    expect(engine.codex.state.deviceStops).toBe(2);
+    // Nothing was started on its side, so there is nothing to cancel.
+    expect(engine.codex.state.cancels).toEqual([]);
   });
 
   it("answers device-off when the device way is not on, and ends expired or failed as Codex says", async () => {
