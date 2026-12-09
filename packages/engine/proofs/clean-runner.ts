@@ -367,8 +367,20 @@ function documented(agent: BotAgent, home: string): string[] {
   ];
 }
 
-/** Folders the system's own programs write in while the runner runs, whatever a job does. */
-const SYSTEM_OWN = ["Library/Caches/CloudKit"];
+/**
+ * Whether the system's own programs write `path`, whatever a job does: a path in the person's
+ * Library named for Apple's own (`com.apple.…`, `group.com.apple.…`), or one of its own folders.
+ */
+const systemOwn = (home: string, path: string): boolean => {
+  const parts = relative(home, path).split(sep);
+  return (
+    parts[0] === "Library" &&
+    (parts.some((part) => /^(group\.)?com\.apple\./.test(part)) ||
+      ["Biome", "Safari", "Caches/CloudKit"].some((folder) =>
+        inside(path, join(home, "Library", folder)),
+      ))
+  );
+};
 
 /** `paths` counted by their first three folders under `home`. */
 function grouped(home: string, paths: readonly string[]): string {
@@ -460,10 +472,15 @@ async function installing(home: string): Promise<void> {
     return;
   }
 
-  // The checkout and the runner's tools are walked past: no installer writes in them.
-  const skip = [process.env.GITHUB_WORKSPACE, process.env.RUNNER_TOOL_CACHE, home].filter(
-    (each): each is string => each !== undefined && each !== "",
-  );
+  // The checkout, the runner's tools, the runner itself and this job's temporary folder (which holds
+  // the engine's own homes) are walked past: no installer writes in them.
+  const skip = [
+    process.env.GITHUB_WORKSPACE,
+    process.env.RUNNER_TOOL_CACHE,
+    process.env.RUNNER_TEMP,
+    join(person, "actions-runner"),
+    home,
+  ].filter((each): each is string => each !== undefined && each !== "");
   for (const agent of AGENTS) {
     const spec = INSTALLERS[agent];
     const lock = installLockFile(person, spec);
@@ -498,8 +515,7 @@ async function installing(home: string): Promise<void> {
 
     const allowed = documented(agent, person);
     const changed = changedSince(person, since, skip);
-    const system = SYSTEM_OWN.map((path) => join(person, path));
-    const meanwhile = changed.filter((path) => system.some((each) => inside(path, each)));
+    const meanwhile = changed.filter((path) => systemOwn(person, path));
     if (meanwhile.length > 0) {
       said(
         `${meanwhile.length} files of the system's own changed meanwhile, under ${grouped(person, meanwhile)}`,
