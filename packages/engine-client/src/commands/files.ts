@@ -161,7 +161,12 @@ export async function sendWithFiles(
 }
 
 /** Every byte of a file of the task, a read at a time. */
-async function readWhole(client: EngineClient, taskId: string, fileId: string, size: number) {
+export async function readWhole(
+  client: EngineClient,
+  taskId: string,
+  fileId: string,
+  size: number,
+) {
   const whole = new Uint8Array(size);
   let at = 0;
   for (;;) {

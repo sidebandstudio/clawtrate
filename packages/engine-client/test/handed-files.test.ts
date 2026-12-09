@@ -1,0 +1,161 @@
+// The files a bot hands over in a task, against a real engine in this process: its scripted agent's
+// turn waits while the test calls the engine's `send_file` tool as that turn, then the client folds
+// them, reads them back and lists them for "Sent in chat", as a gateway's are.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import {
+  fromBase64,
+  GATEWAY_CHANGED_MESSAGE,
+  type ChatFile,
+  type ChatPicture,
+  type FileTransferStart,
+} from "@clawtrate/core";
+import { describe, expect, it, vi } from "vitest";
+import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+/** A 1×1 PNG. */
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+const TEXT = Buffer.from("Beds: tomatoes, beans.\n");
+const SVG = Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4"/></svg>',
+);
+
+/** A task whose bot hands over `files` (paths in its folder) in its first turn, then finishes. */
+async function handedOver(files: Record<string, Buffer>) {
+  let release = () => {};
+  const waiting = new Promise<void>((resolve) => (release = resolve));
+  const { address, agent } = await engine([[{ type: "pause", ms: 1 }]], {
+    agent: { clock: { sleep: () => waiting } },
+  });
+  const me = await peer(address);
+  const botId = await bot(me);
+  const { key } = await me.apply({ type: "newTask", botId, label: "Report" });
+  await me.apply({ type: "openSession", key });
+  await me.apply({ type: "sendMessage", key, text: "Make it", mode: "auto", attachmentIds: [] });
+  const opened = await vi.waitFor(() => {
+    const session = agent.opened.at(-1);
+    if (session?.toolServer === undefined) throw new Error("no turn yet");
+    return { cwd: session.cwd, ...session.toolServer };
+  });
+  for (const [path, bytes] of Object.entries(files)) {
+    mkdirSync(dirname(join(opened.cwd, path)), { recursive: true });
+    writeFileSync(join(opened.cwd, path), bytes);
+    // The turn's own call of the tool, as its agent makes it.
+    const answer = await fetch(opened.url, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${opened.bearerToken}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "send_file", arguments: { path } },
+      }),
+    });
+    const { result } = (await answer.json()) as { result: { isError?: boolean } };
+    expect(result.isError, path).not.toBe(true);
+  }
+  release();
+  const count = Object.keys(files).length;
+  await until(me.client, (state) => {
+    const items = state.transcripts[key]?.items ?? [];
+    const handed = items.flatMap((item) => [...(item.pictures ?? []), ...(item.files ?? [])]);
+    return handed.length === count;
+  });
+  return { me, key };
+}
+
+const items = (me: Peer, key: string) => me.client.state.transcripts[key]?.items ?? [];
+const pictures = (me: Peer, key: string): ChatPicture[] =>
+  items(me, key).flatMap((item) => item.pictures ?? []);
+const files = (me: Peer, key: string): ChatFile[] =>
+  items(me, key).flatMap((item) => item.files ?? []);
+const bytesOf = (transfer: FileTransferStart) => Buffer.from(fromBase64(transfer.data)!);
+const fileReads = (me: Peer) =>
+  me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === "task.file");
+
+describe("a file a bot hands over, on the engine", () => {
+  it("folds a picture into its message and reads back the same bytes", async () => {
+    const { me, key } = await handedOver({ "out/chart.png": PNG });
+    expect(pictures(me, key)).toEqual([
+      expect.objectContaining({ alt: "chart.png", mimeType: "image/png", sizeBytes: PNG.length }),
+    ]);
+    expect(files(me, key)).toEqual([]);
+    const [picture] = pictures(me, key);
+    const read = await me.apply({ type: "readChatPicture", key, artifactId: picture!.artifactId });
+    expect(read).toMatchObject({ status: "content", kind: "image", mimeType: "image/png" });
+    if (read.status !== "content") throw new Error(read.message);
+    expect(bytesOf(read.transfer)).toEqual(PNG);
+  });
+
+  it("folds a text file into a file of its message and reads back the same bytes", async () => {
+    const { me, key } = await handedOver({ "notes.txt": TEXT });
+    expect(files(me, key)).toEqual([
+      expect.objectContaining({
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: TEXT.length,
+      }),
+    ]);
+    const [file] = files(me, key);
+    const read = await me.apply({
+      type: "readChatFile",
+      key,
+      artifactId: file!.artifactId!,
+      stamp: stamp(me.client),
+    });
+    expect(read).toMatchObject({ status: "content", mimeType: "text/plain", bytes: TEXT.length });
+    if (read.status !== "content") throw new Error("not read");
+    expect(bytesOf(read.transfer)).toEqual(TEXT);
+  });
+
+  it("never shows an SVG as a picture, and lists the files for Sent in chat, newest first", async () => {
+    const { me, key } = await handedOver({
+      "chart.png": PNG,
+      "notes.txt": TEXT,
+      "plan.svg": SVG,
+    });
+    expect(pictures(me, key).map((picture) => picture.alt)).toEqual(["chart.png"]);
+    expect(files(me, key).map((file) => [file.name, file.mimeType])).toEqual([
+      ["notes.txt", "text/plain"],
+      ["plan.svg", "text/plain"],
+    ]);
+    const svg = files(me, key)[1]!;
+    const asPicture = await me.apply({
+      type: "readChatPicture",
+      key,
+      artifactId: svg.artifactId!,
+    });
+    expect(asPicture.status).toBe("failed");
+    const listed = await me.apply({ type: "listHandedFiles", key, stamp: stamp(me.client) });
+    expect(listed.total).toBe(2);
+    expect(listed.files.map((entry) => [entry.name, entry.artifactId])).toEqual([
+      ["plan.svg", svg.artifactId],
+      ["notes.txt", files(me, key)[0]!.artifactId],
+    ]);
+  });
+
+  it("refuses a read held to an earlier engine, and reads nothing", async () => {
+    const { me, key } = await handedOver({ "notes.txt": TEXT, "chart.png": PNG });
+    const earlier = { ...stamp(me.client), gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100" };
+    const before = fileReads(me).length;
+    const [file] = files(me, key);
+    const [picture] = pictures(me, key);
+    await expect(
+      me.apply({ type: "readChatFile", key, artifactId: file!.artifactId!, stamp: earlier }),
+    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    await expect(
+      me.apply({ type: "readChatPicture", key, artifactId: picture!.artifactId, stamp: earlier }),
+    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    await expect(me.apply({ type: "listHandedFiles", key, stamp: earlier })).rejects.toThrow(
+      GATEWAY_CHANGED_MESSAGE,
+    );
+    expect(fileReads(me).length).toBe(before);
+  });
+});
