@@ -61,6 +61,7 @@ import {
   routineZone,
   runKey,
   runOutcome,
+  ENGINE_RUN,
   scheduleWords,
   triggerWords,
   viewerZone,
@@ -127,7 +128,7 @@ function lastWords(
       : routine.lastStatus === "skipped"
         ? "skipped"
         : engine
-          ? "started"
+          ? ENGINE_RUN[routine.lastTurn ?? "started"].toLowerCase()
           : "succeeded";
   return { text: `Last ${day}, ${outcome}`, failed: routine.lastStatus === "error" };
 }
@@ -141,16 +142,37 @@ function rowSchedule(routine: Routine): string {
 }
 const CUSTOM_SCHEDULE = "Custom schedule";
 
-/** Line two of a row: running, paused, or schedule, next and last (section 5). */
-function RowLine({ routine, now, engine }: { routine: Routine; now: number; engine: boolean }) {
+/** On the engine, a routine its own bot made says so; a person's or an import's says nothing. */
+const madeWords = (routine: Routine, bot: string) =>
+  routine.madeBy === "bot" ? `Made by ${bot}` : null;
+
+/** Line two of a row: running, paused, or schedule, next and last (section 5), and who made it. */
+function RowLine({
+  routine,
+  now,
+  engine,
+  bot,
+}: {
+  routine: Routine;
+  now: number;
+  engine: boolean;
+  bot: string;
+}) {
   const sched = rowSchedule(routine);
+  const made = madeWords(routine, bot);
   if (routine.runningAt !== null)
     return (
       <span className="r-row-line">
         Running since {when(routine.runningAt, now, zoneOf(routine)).replace(/^today /u, "")}
       </span>
     );
-  if (!routine.enabled) return <span className="r-row-line">Paused · {sched}</span>;
+  if (!routine.enabled)
+    return (
+      <span className="r-row-line">
+        Paused · {sched}
+        {made && ` · ${made}`}
+      </span>
+    );
   const last = lastWords(routine, now, engine);
   return (
     <span className="r-row-line">
@@ -165,6 +187,7 @@ function RowLine({ routine, now, engine }: { routine: Routine; now: number; engi
       ) : (
         last.text
       )}
+      {made && ` · ${made}`}
     </span>
   );
 }
@@ -172,10 +195,12 @@ function RowLine({ routine, now, engine }: { routine: Routine; now: number; engi
 function rowLabel(routine: Routine, bot: string, now: number, engine: boolean): string {
   const schedule = rowSchedule(routine);
   if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
-  if (!routine.enabled) return `${routine.name}, ${bot}, paused, ${schedule}`;
+  const made = madeWords(routine, bot);
+  const by = made === null ? "" : `, made by ${bot}`;
+  if (!routine.enabled) return `${routine.name}, ${bot}, paused, ${schedule}${by}`;
   const next =
     routine.nextRunAt === null ? "" : `, next run ${when(routine.nextRunAt, now, zoneOf(routine))}`;
-  return `${routine.name}, ${bot}, ${schedule}${next}, ${lastWords(routine, now, engine).text.toLowerCase()}`;
+  return `${routine.name}, ${bot}, ${schedule}${next}, ${lastWords(routine, now, engine).text.toLowerCase()}${by}`;
 }
 
 function Mark({ routine }: { routine: Routine }) {
@@ -300,7 +325,7 @@ function List({
                     </span>
                     <span className="r-row-text">
                       <span className="r-row-name">{routine.name}</span>
-                      <RowLine routine={routine} now={now} engine={engine} />
+                      <RowLine routine={routine} now={now} engine={engine} bot={each.name} />
                     </span>
                     {/* The row opens the routine's page (rule 10). */}
                     <ChevronIcon className="icon r-chevron r-row-chevron" />
@@ -365,7 +390,7 @@ function useRuns(
     // A new host target (a restarted host) reads the first page again, which drops older pages.
     id === null
       ? null
-      : `${gateway}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}`,
+      : `${gateway}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}`,
     () => bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
   );
   // Older pages hold only under the first page they were read after.
@@ -589,7 +614,7 @@ function Page({
                 <>
                   <code className="r-mono">{scheduleWords(routine.schedule).text}</code>
                   {routine.schedule.kind === "cron" && (
-                    <small>in the gateway&apos;s cron format</small>
+                    <small>{engine ? "in cron format" : "in the gateway's cron format"}</small>
                   )}
                 </>
               ) : (
@@ -885,7 +910,10 @@ function RunView({
         <>
           <div className="r-sched" data-testid="scheduled-message">
             <div className="r-sched-head">
-              <ClockIcon /> Scheduled message, as the gateway recorded it
+              <ClockIcon />{" "}
+              {engine
+                ? "The routine's message, as it was sent"
+                : "Scheduled message, as the gateway recorded it"}
             </div>
             <p>{read.value.message}</p>
             {read.value.messageCut && (
@@ -1202,7 +1230,7 @@ export function RoutinesView({
               <Avatar bot={shown.bot} />
               {nav.run
                 ? `${shown.bot.name} · ${capital(when(nav.run.runAt, now, viewerZone()))}`
-                : shown.bot.name}
+                : (madeWords(shown.routine, shown.bot.name) ?? shown.bot.name)}
             </p>
           </div>
         ) : (
@@ -1298,7 +1326,9 @@ export function RoutinesView({
               <Retry text="Couldn't load this run." error={runs.error} onRetry={retryRuns} />
             ) : runs.status === "ready" && !match ? (
               <p className="r-hint" data-testid="run-gone">
-                This run isn&apos;t among the 20 the gateway lists for this routine now.
+                {engine
+                  ? "This run isn't among the latest 20 runs for this routine now."
+                  : "This run isn't among the 20 the gateway lists for this routine now."}
               </p>
             ) : (
               <p className="r-hint">Loading this run…</p>
