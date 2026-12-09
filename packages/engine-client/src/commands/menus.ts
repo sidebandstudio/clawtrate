@@ -1,35 +1,94 @@
-// The composer's "@" menu: the bots the list shows, each inserted as text ("@Ada"), as a gateway's
+// The composer's menus. "@": the bots the list shows, each inserted as text ("@Ada"), as a gateway's
 // "@" lists its bots. Nothing on the engine acts on a check-in's name, so none is listed as a
 // routine. In a task, then the files of its bot's folder (`fileMentionRows`), to a caller who may
-// open that folder. "/" is not answered.
-import { listedBots, MAX_MENU_ROWS, mentionRows } from "@clawtrate/core";
+// open that folder. "/": the task's bot's skills, then its commands, as its agent reported them
+// (`bot.commands`); each runs as `/name` at the start of the message.
+import {
+  gatewayStamp,
+  listedBots,
+  matchesMenuQuery,
+  MAX_MENU_ROWS,
+  mentionRows,
+  sameStamp,
+  type GatewayStamp,
+  type MenuRow,
+} from "@clawtrate/core";
+import type { BotCommands } from "@clawtrate/engine/wire";
+import type { EngineClient } from "../client.ts";
 import { NotAvailable } from "../errors.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { fileMentionRows } from "./work-files.ts";
 
+/** Each bot's rows as last read, and the `commandsRev` they were read at, for one connection. */
+type Held = { stamp: GatewayStamp; bots: Map<string, { rev: number; rows: Promise<MenuRow[]> }> };
+const held = new WeakMap<EngineClient, Held>();
+
+/** A gateway's "/" order: skills, then commands, each in the agent's own order. */
+function slashRows({ commands }: BotCommands): MenuRow[] {
+  const row = ({ name, kind, description }: BotCommands["commands"][number]): MenuRow => ({
+    kind,
+    name,
+    description: description ?? null,
+    insert: `/${name}`,
+  });
+  return [
+    ...commands.filter((each) => each.kind === "skill").map(row),
+    ...commands.filter((each) => each.kind === "command").map(row),
+  ];
+}
+
+/** The bot's rows, read again only when its `commandsRev` has moved or the connection changed. */
+function botRows(client: EngineClient, botId: string, rev: number): Promise<MenuRow[]> {
+  const stamp = gatewayStamp(client.state.connection);
+  let mine = held.get(client);
+  if (mine === undefined || !sameStamp(mine.stamp, stamp)) {
+    mine = { stamp, bots: new Map() };
+    held.set(client, mine);
+  }
+  const kept = mine.bots.get(botId);
+  if (kept?.rev === rev) return kept.rows;
+  const rows = (client.read("bot.commands", { botId }) as Promise<BotCommands>).then(slashRows);
+  const entry = { rev, rows };
+  mine.bots.set(botId, entry);
+  // A read that failed is asked again next time.
+  rows.catch(() => {
+    if (mine.bots.get(botId) === entry) mine.bots.delete(botId);
+  });
+  return rows;
+}
+
 export const MENU_COMMANDS = {
   async readComposerMenu(command, { client, mine }) {
-    if (command.trigger === "/") throw new NotAvailable();
-    if (command.key !== null) mine(command.key);
+    const key = command.key === null ? null : mine(command.key);
     // Only the bots of the engine this connection speaks to now.
     if (client.state.connection.status !== "connected") throw new Error(NOT_CONNECTED);
-    const bots = mentionRows(listedBots(client.state), null, undefined, command.query);
-    const botId = Object.values(client.state.tasksByBot)
-      .flat()
-      .find((task) => task.key === command.key)?.botId;
-    if (botId === undefined || !client.state.connection.scopes?.includes("operate")) return bots;
-    const room = MAX_MENU_ROWS - bots.length;
-    try {
-      return [
-        ...bots,
-        ...(await fileMentionRows(client, command.key!, botId, command.query ?? "", room)),
-      ];
-    } catch (error) {
-      // The engine refused a file read (its bot was removed): the bots are still listed. A read
-      // the connection changed under is refused whole.
-      if (error instanceof EngineRefusal) return bots;
-      throw error;
+    const botId =
+      key === null
+        ? undefined
+        : Object.entries(client.state.tasksByBot).find(([, tasks]) =>
+            tasks.some((task) => task.key === key),
+          )?.[0];
+    if (command.trigger === "@") {
+      const bots = mentionRows(listedBots(client.state), null, undefined, command.query);
+      if (key === null || botId === undefined) return bots;
+      if (!client.state.connection.scopes?.includes("operate")) return bots;
+      const room = MAX_MENU_ROWS - bots.length;
+      try {
+        return [...bots, ...(await fileMentionRows(client, key, botId, command.query ?? "", room))];
+      } catch (error) {
+        // The engine refused a file read (its bot was removed): the bots are still listed. A read
+        // the connection changed under is refused whole.
+        if (error instanceof EngineRefusal) return bots;
+        throw error;
+      }
     }
+    // A task not made yet has no bot's list to read.
+    if (key === null) throw new NotAvailable();
+    const bot = botId === undefined ? undefined : client.bot(botId);
+    if (bot === undefined) return [];
+    const rows = await botRows(client, bot.id, bot.commandsRev);
+    const query = command.query ?? "";
+    return rows.filter((row) => matchesMenuQuery(row, query)).slice(0, MAX_MENU_ROWS);
   },
 } satisfies Handlers;

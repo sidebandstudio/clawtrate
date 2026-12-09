@@ -45,7 +45,7 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       const toggle = page.getByTestId("bot-fast-mode-switch");
       await expect(toggle).toHaveAttribute("aria-checked", "false");
       await expect(page.getByTestId("bot-fast-mode-line")).toHaveText(
-        "Fast mode is quicker and costs more: on a plan it uses your limit faster.",
+        "Quicker and costs more: it uses your limit faster, or you pay extra.",
       );
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-checked", "true");

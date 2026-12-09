@@ -245,7 +245,7 @@ describe("a bot's Settings on the engine", () => {
     // The default's own effort, offered: the levels its model reports.
     expect(html).toMatch(/aria-label="Effort: High" data-testid="effort-select"/);
     expect(html).toContain('data-testid="bot-fast-mode-switch"');
-    expect(html).toContain("Fast mode is quicker and costs more");
+    expect(html).toContain("Quicker and costs more:");
     expect(html).not.toContain("gateway");
 
     // Fast mode left on, on a model the list doesn't say can run fast: no switch beside it.
