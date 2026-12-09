@@ -3000,9 +3000,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         key: sessionKey(command.key),
         runId: id(command.runId, "run id"),
-        ...(command.type === "retryNotRun" && command.stamp !== undefined
-          ? { stamp: gatewayStampOf(command.stamp) }
-          : {}),
+        ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
       };
     case "retryMessage":
     case "deleteMessage":

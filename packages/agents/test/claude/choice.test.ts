@@ -164,7 +164,7 @@ describe("a turn's model, effort and speed, as Claude Code is told them", () => 
     await session.close();
   });
 
-  it("says the model was refused, and nothing of Claude Code's words", async () => {
+  it("says the model was refused, with Claude Code's words where its result gives them", async () => {
     const refusing = standIn({ refuseModel: true });
     const session = await refusing.open({ model: "nope" });
     const ended = await turn(session, "t1");
@@ -172,7 +172,10 @@ describe("a turn's model, effort and speed, as Claude Code is told them", () => 
       type: "turn_ended",
       turnId: "t1",
       outcome: "failed",
-      failure: { kind: "model_refused" },
+      failure: {
+        kind: "model_refused",
+        message: "There's an issue with the model. /srv/person/.claude/settings.json",
+      },
     });
     await session.close();
 

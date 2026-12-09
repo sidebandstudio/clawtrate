@@ -1,8 +1,14 @@
 import { cleanText } from "@clawtrate/agents";
+import { isId as isModelId } from "../agents/models.ts";
 import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
 import { MAX_UNSENT_FILE_BYTES, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
+  AGENT_NAMES,
+  AGENTS,
+  type BotAgent,
   LINE_SKILL_CHARS,
+  LINE_TOOL_SERVER_CHARS,
+  LINE_WARNING_CHARS,
   LINK_ARCHIVED,
   LINK_GONE,
   LINK_NOT_A_LIST,
@@ -73,6 +79,44 @@ export function skillLineText(line: SkillLine): string {
       return `${line.path} was left as it is: it is not a link to one of the bot's skills.`;
     case "place":
       return `The bot's skills could not be linked in ${line.path}.`;
+  }
+}
+
+type NoticeLine = Extract<
+  TaskLine,
+  { kind: "agent-warning" | "agent-warnings" | "tool-server-failed" }
+>;
+
+/** The line a `turn.notice` report gives, cut; undefined for one that is not. */
+function noticeLine(payload: Payload): NoticeLine | undefined {
+  const { warning, more, toolServer, agent } = payload;
+  const shown = (value: unknown, max: number) =>
+    typeof value === "string" ? cleanText(value, max) : "";
+  const name = shown(toolServer, LINE_TOOL_SERVER_CHARS);
+  if (name !== "") return { kind: "tool-server-failed", name };
+  // A warning's line names its program: an agent the engine knows, or no line.
+  if (!(AGENTS as readonly unknown[]).includes(agent)) return undefined;
+  const from = agent as BotAgent;
+  if (typeof more === "number") {
+    return Number.isSafeInteger(more) && more > 0
+      ? { kind: "agent-warnings", agent: from, count: more }
+      : undefined;
+  }
+  const said = shown(warning, LINE_WARNING_CHARS);
+  return said === "" ? undefined : { kind: "agent-warning", agent: from, text: said };
+}
+
+/** The one sentence of a notice's line, for each of its kinds, naming the program by `AGENT_NAMES`. */
+export function noticeLineText(line: NoticeLine): string {
+  switch (line.kind) {
+    case "agent-warning":
+      return `${AGENT_NAMES[line.agent]} warned: ${line.text}`;
+    case "agent-warnings":
+      return line.count === 1
+        ? `${AGENT_NAMES[line.agent]} gave 1 more warning.`
+        : `${AGENT_NAMES[line.agent]} gave ${line.count} more warnings.`;
+    case "tool-server-failed":
+      return `The tool server "${line.name}" didn't start.`;
   }
 }
 
@@ -603,11 +647,13 @@ const RUNNER: Record<string, Decider> = {
     if (turn === undefined || (turn.status !== "queued" && turn.status !== "running")) {
       return NOTHING;
     }
-    const { status, failureKind, failureMessage, resetsAt } = command.payload;
+    const { status, failureKind, failureMessage, failureDetail, resetsAt } = command.payload;
     if (status !== "finished" && status !== "stopped" && status !== "failed") {
       return { refused: "A turn ends finished, stopped or failed." };
     }
-    const failure = status === "failed" ? { failureKind, failureMessage, resetsAt } : {};
+    const detail =
+      failureKind === "model-refused" && typeof failureDetail === "string" ? { failureDetail } : {};
+    const failure = status === "failed" ? { failureKind, failureMessage, ...detail, resetsAt } : {};
     // A stop the engine asked for says why on the turn's end.
     const why =
       status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
@@ -693,7 +739,18 @@ const RUNNER: Record<string, Decider> = {
     const agentSessionId = text(command, "agentSessionId");
     if (taskId === undefined || agentSessionId === undefined || !state.task(taskId)) return NOTHING;
     const subscription = text(command, "subscriptionId");
-    const payload = { agentSessionId, ...(subscription === undefined ? {} : { subscription }) };
+    // What the program said the session runs on, each kept only as an id is: as given or not at all.
+    const ran = Object.fromEntries(
+      (["model", "effort", "tier"] as const).flatMap((key) => {
+        const value = command.payload[key];
+        return isModelId(value) ? [[key, value]] : [];
+      }),
+    );
+    const payload = {
+      agentSessionId,
+      ...(subscription === undefined ? {} : { subscription }),
+      ...ran,
+    };
     return {
       events: [{ kind: "agent.session", taskId, payload }],
       effects: [],
@@ -727,6 +784,27 @@ const RUNNER: Record<string, Decider> = {
       messageId: newId(),
       role: "system",
       text: skillLineText(line),
+      status: "whole",
+      ordinal: nextOrdinal(state, taskId),
+      line,
+    };
+    return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
+  },
+
+  /**
+   * What the agent's program said of itself, in one line in the task: a `warning`, a count of
+   * `more` warnings than a turn names, or a `toolServer` that did not start. The runner has taken
+   * the paths out; each is cut again here.
+   */
+  "turn.notice"(state, command, newId) {
+    const taskId = text(command, "taskId");
+    if (taskId === undefined || !state.task(taskId)) return NOTHING;
+    const line = noticeLine(command.payload);
+    if (line === undefined) return NOTHING;
+    const payload = {
+      messageId: newId(),
+      role: "system",
+      text: noticeLineText(line),
       status: "whole",
       ordinal: nextOrdinal(state, taskId),
       line,

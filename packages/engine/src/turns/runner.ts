@@ -9,6 +9,7 @@ import {
   type AgentEvent,
   type AgentSession,
   type MessageEvent,
+  type NoticeEvent,
   type PermissionMode,
   type RequestAnswer,
   type SessionEvent,
@@ -25,7 +26,12 @@ import type { CommitResult, FailureKind, Message, Payload, Task, TaskLink } from
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
-import { SKILL_LINES_A_TURN } from "../wire/frames.ts";
+import {
+  LINE_TOOL_SERVER_CHARS,
+  LINE_WARNING_CHARS,
+  SKILL_LINES_A_TURN,
+  WARNING_LINES_A_TURN,
+} from "../wire/frames.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { TaskFiles } from "./files.ts";
@@ -56,9 +62,12 @@ const PATH = /(?:[A-Za-z]:[\\/]|~[\\/]|(?<![\w.])\/)[^\s"'`<>|,;]+/gu;
  * What a failed turn keeps of its failure's words, which can be a program's own: a path in them
  * named only as one, on one line, cut to `FAILURE_TEXT_MAX_CHARS`; null when nothing is left.
  */
-function failureText(message: string | undefined): string | null {
+function failureText(
+  message: string | undefined,
+  max: number = FAILURE_TEXT_MAX_CHARS,
+): string | null {
   if (message === undefined) return null;
-  const text = cleanText(message.replace(PATH, "[a path]"), FAILURE_TEXT_MAX_CHARS);
+  const text = cleanText(message.replace(PATH, "[a path]"), max);
   return text === "" ? null : text;
 }
 
@@ -271,6 +280,8 @@ interface Held {
   revoke?: () => void;
   /** What its program was last told to run on. */
   choice: TurnChoice;
+  /** The tool servers it said did not start, each said once. */
+  readonly failedServers: Set<string>;
 }
 
 /** A turn its handler is running. */
@@ -296,6 +307,8 @@ interface Running {
   readonly asking: Set<string>;
   /** The lines about the bot's skills said so far this turn. */
   skillLines: number;
+  /** The program's warnings this turn: those said in a line, those only counted, and its agent. */
+  warnings: { said: number; more: number; agent?: string };
   /** When each streaming message was last written to the record. */
   readonly written: Map<string, number>;
   /** Messages stored whole: final, so later pieces for them are dropped. */
@@ -325,6 +338,7 @@ function newRunning(id: string, taskId: string): Running {
     markEnded,
     asking: new Set(),
     skillLines: 0,
+    warnings: { said: 0, more: 0 },
     written: new Map(),
     whole: new Set(),
   };
@@ -461,13 +475,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.ended = true;
     // A time without its zone would be read in this computer's: it is taken as none.
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
+    // A refused model's own words, beside the engine's line, so a wrong reading of them shows.
+    const detail = failure?.kind === "model_refused" ? failureText(failure.message) : null;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
         line ??
         (failure.kind === "model_refused" ? MODEL_REFUSED_LINE : failureText(failure.message)),
+      ...(detail === null ? {} : { failureDetail: detail }),
       resetsAt: Number.isFinite(resetsAt) ? resetsAt : null,
     };
+    if (turn.warnings.more > 0) {
+      commitAs(turn.taskId, `${turn.id}:warnings`, "turn.notice", {
+        taskId: turn.taskId,
+        more: turn.warnings.more,
+        agent: turn.warnings.agent,
+      });
+    }
     // Its open items and requests are settled in the same commit.
     report(turn, "turn.end", { status, ...failed });
     // A skill the agent wrote in one program's place gets its link in the other's.
@@ -593,10 +617,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const id = event.agentSessionId;
     if (id === undefined || id === held.sessionId) return;
     held.sessionId = id;
+    const { model, effort, tier } = event;
     commitAs(taskId, `session:${taskId}:${held.subscription}:${id}`, "turn.session", {
       taskId,
       agentSessionId: id,
       subscriptionId: held.subscription,
+      ...(model === undefined ? {} : { model }),
+      ...(effort === undefined ? {} : { effort }),
+      ...(tier === undefined ? {} : { tier }),
     });
     if (event.conversationGone || held.moved) {
       held.moved = false;
@@ -607,8 +635,42 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
 
+  /**
+   * What the program said of itself, as a line in the task: a warning, at most
+   * `WARNING_LINES_A_TURN` a turn and the rest counted at its end, and only while a turn of the
+   * session runs; a tool server that did not start, once a session. Its words, a path in them named
+   * only as one, cut.
+   */
+  const onNotice = (taskId: string, held: Held, event: NoticeEvent): void => {
+    const { notice } = event;
+    if (notice.kind === "tool_server_failed") {
+      const name = failureText(notice.name, LINE_TOOL_SERVER_CHARS);
+      if (name === null || held.failedServers.has(name)) return;
+      held.failedServers.add(name);
+      commitAs(taskId, `tool-server:${randomUUID()}`, "turn.notice", { taskId, toolServer: name });
+      return;
+    }
+    const turn = active.get(taskId);
+    if (turn === undefined || turn.ended || (turn.session ?? held) !== held) return;
+    turn.warnings.agent = held.agent;
+    // One past the turn's lines is only counted: its words are never cleaned, however long.
+    if (turn.warnings.said >= WARNING_LINES_A_TURN) {
+      turn.warnings.more += 1;
+      return;
+    }
+    const text = failureText(notice.text, LINE_WARNING_CHARS);
+    if (text === null) return;
+    turn.warnings.said += 1;
+    commitAs(taskId, `${turn.id}:warning:${turn.warnings.said}`, "turn.notice", {
+      taskId,
+      agent: held.agent,
+      warning: text,
+    });
+  };
+
   const onEvent = (taskId: string, held: Held, event: AgentEvent): void => {
     if (event.type === "session") return onSession(taskId, held, event);
+    if (event.type === "notice") return onNotice(taskId, held, event);
     if (event.type === "limits") {
       // The record merges it into what it has, and keeps nothing when nothing changed.
       commitAs(taskId, `limits:${randomUUID()}`, "subscription.limits", {
@@ -745,6 +807,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           moved,
           sessionId,
           choice,
+          failedServers: new Set(),
         };
         if (granted !== undefined) kept.revoke = granted.revoke;
         // A resumed conversation keeps what it was told when it began: it is told everything again.

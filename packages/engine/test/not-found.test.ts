@@ -68,9 +68,9 @@ describe("migration 12", () => {
     testRecord(path).close();
     const after = new DatabaseSync(path, { enableForeignKeyConstraints: true });
     onTestFinished(() => after.close());
-    // Migration 24's column, at its default, comes with the rest.
+    // Migration 24's and 26's columns, at their defaults, come with the rest.
     expect(after.prepare("SELECT * FROM turns").all()).toEqual(
-      before.map((row) => ({ ...row, stop_reason: null })),
+      before.map((row) => ({ ...row, stop_reason: null, failure_detail: null })),
     );
     expect(after.prepare("SELECT count(*) AS n FROM items").get()).toEqual({ n: 1 });
     expect(after.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
