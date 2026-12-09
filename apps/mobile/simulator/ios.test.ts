@@ -257,9 +257,13 @@ import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
 import {
   ENGINE_COMPUTER,
+  ENGINE_LONG_END,
+  ENGINE_LONG_REPLY,
   ENGINE_REPLY,
+  ENGINE_TALKER,
   ENGINE_WORKING,
   engineBots,
+  engineInstruction,
   engineLink,
   engineSubscription,
   engineTask,
@@ -11625,20 +11629,20 @@ describe("the iOS app", () => {
             scrollTo({ id: "task-model-row" }, "UP"),
             tap({ id: "task-model-row" }),
             waitFor({ id: "task-model-page" }, 20_000),
-            see({ id: "task-model-choice", text: "garden-small" }),
+            see({ id: "task-model-choice", text: "Garden Small" }),
             scrollTo({ id: "task-fast-mode" }, "DOWN"),
           ]);
           await shoot(`engine-not-yet-model-${tag}`, "dark");
           if (tag === "default") {
             await steps("engine-not-yet-model-saved", [
-              scrollTo({ id: "task-model-choice", text: "garden-small" }, "UP"),
-              tap({ id: "task-model-choice", text: "garden-small" }),
-              waitFor({ id: "task-model-row", text: ".*codex/garden-small.*" }, 30_000),
+              scrollTo({ id: "task-model-choice", text: "Garden Small" }, "UP"),
+              tap({ id: "task-model-choice", text: "Garden Small" }),
+              waitFor({ id: "task-model-row", text: ".*Garden Small.*" }, 30_000),
               tap({ id: "task-model-row" }),
               waitFor({ id: "task-model-page" }, 20_000),
               notSee({ id: "task-fast-mode" }),
-              tap({ id: "task-model-choice", text: "garden-large" }),
-              waitFor({ id: "task-model-row", text: ".*codex/garden-large.*" }, 30_000),
+              tap({ id: "task-model-choice", text: "Garden Large" }),
+              waitFor({ id: "task-model-row", text: ".*Garden Large.*" }, 30_000),
             ]);
             await shoot("engine-not-yet-model-saved", "dark");
           }
@@ -11667,7 +11671,8 @@ describe("the iOS app", () => {
             waitFor({ text: "Limits" }, 20_000),
             waitFor({ text: "Codex.s .*limit: 42% used.*" }, 20_000),
             scrollTo({ text: "Codex.s .*limit: 18% used.*" }, "DOWN"),
-            scrollTo({ text: lit("Work: no limits reported.") }, "DOWN"),
+            // Another check's silent subscription may be listed with it, in the same line.
+            scrollTo({ text: "No limits reported for .*Work.*" }, "DOWN"),
             notSee({ id: "usage-limits-retry" }),
             notSee({ id: "usage-limits-not-yet" }),
           ]);
@@ -11751,6 +11756,164 @@ describe("the iOS app", () => {
         rmSync(work, { recursive: true, force: true });
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: the bot profile: fast mode saves with no failure, the instruction and skills show, Usage says the silent limits in one line, Task details names the models, Routines say they aren't available yet, and a long reply is whole with no Show all",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // A bot whose agent replies at length and says its skills once its first turn starts.
+      const ada = (await engineBots(url, credential, ["Ada"], ENGINE_TALKER))[0]!;
+      await engineInstruction(url, credential, ada, "AGENTS.md", "Water the beds at dawn.");
+      const task = await engineTask(url, credential, ada, "Water every bed");
+      const spare = mkdtempSync(join(tmpdir(), "clawtrate-ios-spare-"));
+      await engineSubscription(url, credential, "Spare", spare);
+      const fast = { id: "bot-fast-mode" };
+      const openTask: Step[] = [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${ada}` }, 60_000),
+        ...openBotTasks(ada),
+        waitFor({ id: `task-${task}` }, 60_000),
+        tap({ id: `task-${task}` }),
+      ];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          launch({ fresh: true, engine: true });
+          // The long reply is whole: its last words show, Show all doesn't, and Select text has
+          // every word.
+          await steps(`engine-profile-long-${tag}`, [
+            ...openTask,
+            waitFor({ text: "Bed 1: .*" }, 120_000),
+            {
+              runFlow: {
+                when: { visible: { id: "jump-to-latest" } },
+                commands: [tap({ id: "jump-to-latest" })],
+              },
+            },
+            scrollTo({ text: lit(ENGINE_LONG_END) }, "DOWN", TRANSCRIPT_SCROLL_MS),
+            notSee({ id: "reply-show-all" }),
+            notSee({ id: "reply-ellipsis" }),
+            { longPressOn: { text: lit(ENGINE_LONG_END) } },
+            waitFor("Select Text", 10_000),
+            tap("Select Text"),
+            waitFor({ id: "select-text-field" }, 20_000),
+          ]);
+          await shoot(`engine-profile-long-${tag}`, "dark");
+          setPasteboard(`engine-profile-select-${tag}`, "Before Select text");
+          await steps(`engine-profile-select-${tag}`, [
+            tap({ id: "select-copy" }),
+            tap({ id: "select-text-done" }),
+          ]);
+          await until("Select text has the whole reply", async () =>
+            pasteboard() === ENGINE_LONG_REPLY ? true : null,
+          );
+          // Task details: the model by its name, its picker with the agent's default first.
+          await steps(`engine-profile-model-row-${tag}`, [
+            ...chatAction("Task details"),
+            waitFor({ id: "task-info" }, 20_000),
+            waitFor({ id: "task-model-row", text: lit("Model, Codex's default") }, 30_000),
+          ]);
+          await shoot(`engine-profile-model-row-${tag}`, "dark");
+          await steps(`engine-profile-picker-${tag}`, [
+            tap({ id: "task-model-row" }),
+            waitFor({ id: "task-model-page" }, 20_000),
+            see({ id: "task-model-choice", text: lit("Codex's default, Garden Large today") }),
+            see({ id: "task-model-choice", text: "Garden Large" }),
+            see({ id: "task-model-choice", text: "Garden Small" }),
+            notSee({ text: ".*garden-.*" }),
+            scrollTo({ id: "task-model-inherit" }, "DOWN"),
+            see({ id: "task-model-inherit", text: lit("Use Ada's own") }),
+          ]);
+          await shoot(`engine-profile-picker-${tag}`, "dark");
+          // The bot's profile: fast mode on, once, and on again after a fresh launch.
+          launch({ fresh: true, engine: true });
+          await steps(`engine-profile-open-${tag}`, [
+            waitFor({ id: "home" }, 120_000),
+            waitFor({ id: `bot-${ada}` }, 60_000),
+            ...openBotTasks(ada),
+            waitFor({ id: `bot-tasks-${ada}` }, 20_000),
+            tap({ id: "bot-name", text: "Ada" }),
+            waitFor({ id: "bot-profile" }, 20_000),
+            waitFor({ id: "profile-model-value", text: lit("Codex's default") }, 30_000),
+            scrollTo(fast, "DOWN", SETTINGS_SCROLL_MS),
+            still,
+            waitFor({ ...fast, enabled: true }, 30_000),
+          ]);
+          if (tag === "default")
+            await steps("engine-profile-fast-on", [
+              see({ ...fast, checked: false }),
+              await tapFastSwitch(fast.id),
+            ]);
+          await steps(`engine-profile-fast-${tag}`, [
+            waitFor({ ...fast, checked: true, enabled: true }, 30_000),
+            see({ id: "bot-fast-mode-line", text: lit(FAST_MODE_COST) }),
+            notSee({ text: "Couldn.t change fast mode.*" }),
+          ]);
+          await shoot(`engine-profile-fast-${tag}`, "dark");
+          await steps(`engine-profile-skills-${tag}`, [
+            scrollTo({ id: "profile-AGENTS.md" }, "DOWN", SETTINGS_SCROLL_MS),
+            see({ id: "profile-SOUL.md" }),
+            scrollTo({ text: lit("seed, Sows the next row.") }, "DOWN", SETTINGS_SCROLL_MS),
+            see({ text: lit("prune, Cuts back what has overgrown.") }),
+            notSee({ text: ".*review.*" }),
+            notSee({ text: "Status unavailable.*" }),
+            notSee("Try again"),
+          ]);
+          await shoot(`engine-profile-skills-${tag}`, "dark");
+          await steps(`engine-profile-skill-${tag}`, [
+            tap({ text: lit("prune, Cuts back what has overgrown.") }),
+            waitFor({ id: "profile-detail" }, 20_000),
+            see("Use when…"),
+            notSee({ text: "The gateway doesn.t include.*" }),
+            tap({ id: "back", text: "Back to profile" }),
+            waitFor({ id: "bot-profile" }, 20_000),
+          ]);
+          await shoot(`engine-profile-skill-${tag}`, "dark");
+          await steps(`engine-profile-instruction-${tag}`, [
+            scrollTo({ id: "profile-AGENTS.md" }, "UP", SETTINGS_SCROLL_MS),
+            tap({ id: "profile-AGENTS.md" }),
+            waitFor({ id: "profile-document", text: lit("Water the beds at dawn.") }, 20_000),
+            tap({ id: "back", text: "Back to profile" }),
+            waitFor({ id: "bot-profile" }, 20_000),
+          ]);
+          await shoot(`engine-profile-instruction-${tag}`, "dark");
+          await steps(`engine-profile-routines-${tag}`, [
+            scrollTo({ id: "profile-routines" }, "UP", SETTINGS_SCROLL_MS),
+            tap({ id: "profile-routines" }),
+            waitFor({ id: "routines-screen" }, 20_000),
+            waitFor(
+              { id: "routines-not-yet", text: lit("Routines aren't available yet.") },
+              30_000,
+            ),
+            notSee("Try again"),
+            notSee({ text: "Loading routines.*" }),
+          ]);
+          await shoot(`engine-profile-routines-${tag}`, "dark");
+          launch({ engine: true });
+          await steps(`engine-profile-usage-${tag}`, [
+            waitFor({ id: "home" }, 120_000),
+            ...openSettings,
+            waitFor({ id: "usage-open" }),
+            tap({ id: "usage-open" }),
+            waitFor({ id: "usage-screen" }, 20_000),
+            scrollTo({ text: "No limits reported for (.* and )?Spare\\." }, "DOWN"),
+            notSee({ text: ".*: no limits reported\\." }),
+            notSee({ id: "usage-limits-retry" }),
+          ]);
+          await shoot(`engine-profile-usage-${tag}`, "dark");
+        }
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+        rmSync(spare, { recursive: true, force: true });
       }
     },
   );

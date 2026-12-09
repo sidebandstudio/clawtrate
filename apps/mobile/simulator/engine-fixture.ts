@@ -10,6 +10,8 @@ import {
   ScriptedAgent,
   type AgentLook,
   type AgentModel,
+  type AgentSession,
+  type OpenSessionInput,
 } from "../../../packages/agents/src/index.ts";
 import type { BridgeSession } from "@clawtrate/core";
 import {
@@ -41,10 +43,47 @@ export const ENGINE_MODELS: readonly AgentModel[] = [
   { id: "garden-small", name: "Garden Small", isDefault: false, efforts: [], fast: false },
 ];
 
-/** A scripted agent whose program a look finds signed in, with its models. */
+/** The job of a bot whose sessions say `ENGINE_LONG_REPLY` and report `ENGINE_SKILLS`. */
+export const ENGINE_TALKER = "Looks after every bed, and says so at length.";
+/** The last words of its reply, which is several screens long. */
+export const ENGINE_LONG_END = "That is the last bed of the garden.";
+export const ENGINE_LONG_REPLY = [
+  ...Array.from(
+    { length: 24 },
+    (_, bed) =>
+      `Bed ${bed + 1}: the soil was dry, so it had a long drink, and the weeds along its edge came out by the roots.`,
+  ),
+  ENGINE_LONG_END,
+].join("\n\n");
+/** What its agent's program offers by name: two skills and a command. */
+export const ENGINE_SKILLS = [
+  { name: "prune", kind: "skill", description: "Cuts back what has overgrown." },
+  { name: "seed", kind: "skill", description: "Sows the next row." },
+  { name: "review", kind: "command", description: "Reviews the changes." },
+] as const;
+
+/**
+ * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
+ * the talker's job runs the talker's script instead.
+ */
 class LookedAgent extends ScriptedAgent {
+  readonly #talker = new ScriptedAgent({
+    turns: [
+      [
+        { type: "say", pieces: [ENGINE_LONG_REPLY] },
+        { type: "commands", commands: ENGINE_SKILLS },
+      ],
+    ],
+  });
+
   async look(): Promise<AgentLook> {
     return { found: true, signedIn: true, models: ENGINE_MODELS };
+  }
+
+  override openSession(input?: OpenSessionInput): Promise<AgentSession> {
+    return input?.instructions.includes(ENGINE_TALKER)
+      ? this.#talker.openSession(input)
+      : super.openSession(input);
   }
 }
 
@@ -142,8 +181,16 @@ async function asOwner<T>(
   }
 }
 
-/** Makes a bot for each name on the engine, as its owner, and resolves with their ids in order. */
-export function engineBots(url: string, credential: string, names: readonly string[]) {
+/**
+ * Makes a bot for each name on the engine, as its owner, and resolves with their ids in order.
+ * Each looks after the garden, unless `job` says otherwise.
+ */
+export function engineBots(
+  url: string,
+  credential: string,
+  names: readonly string[],
+  job?: string,
+) {
   return asOwner(url, credential, async (client, session) => {
     const ids: string[] = [];
     for (const name of names) {
@@ -156,7 +203,7 @@ export function engineBots(url: string, credential: string, names: readonly stri
         provider: "codex",
         model: "",
         effort: null,
-        job: `${name} looks after the garden.`,
+        job: job ?? `${name} looks after the garden.`,
         stamp: { gatewayId, target },
       });
       ids.push(botId);
@@ -170,6 +217,23 @@ export function engineSubscription(url: string, credential: string, name: string
   return asOwner(url, credential, (client) =>
     client.command("subscription.add", { agent: "codex", name, home }),
   );
+}
+
+/** Writes one of the bot's instruction files, as the owner does in its settings. */
+export function engineInstruction(
+  url: string,
+  credential: string,
+  botId: string,
+  name: "AGENTS.md" | "SOUL.md",
+  content: string,
+) {
+  return asOwner(url, credential, async (client, session) => {
+    const { gatewayId, target } = client.state.connection;
+    const stamp = { gatewayId, target };
+    const files = await session.apply({ type: "readBotInstructions", botId, stamp });
+    const expectedHash = files.find((file) => file.name === name)?.hash ?? null;
+    await session.apply({ type: "writeBotInstruction", botId, name, content, expectedHash, stamp });
+  });
 }
 
 /** Starts a task for the bot with its first message, as the owner, and resolves with its key. */
