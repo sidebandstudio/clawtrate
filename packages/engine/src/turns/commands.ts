@@ -1,6 +1,6 @@
 import { cleanText } from "@clawtrate/agents";
 import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
-import { MAX_UNSENT_FILE_BYTES, messageFiles } from "../tools/put.ts";
+import { MAX_UNSENT_FILE_BYTES, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
   LINE_SKILL_CHARS,
   LINK_ARCHIVED,
@@ -30,7 +30,6 @@ import type {
   Payload,
   StateView,
   Task,
-  TaskFile,
   TaskLink,
   Turn,
 } from "../types.ts";
@@ -133,7 +132,7 @@ export function sendToTask(
   from: {
     checkInId?: string;
     fromBot?: string;
-    files?: TaskFile[];
+    files?: NamedFile[];
     links?: TaskLink[];
     byClient?: true;
   } = {},
@@ -143,7 +142,15 @@ export function sendToTask(
   const ordinal = nextOrdinal(state, taskId);
   const { effects, events } = queueTurn(taskId, messageId, newId);
   const startsTurn = events[0]?.payload.turnId;
-  const sent = { messageId, role: "person", text: body, ordinal, startsTurn, ...from };
+  const sent = {
+    messageId,
+    role: "person",
+    text: body,
+    ordinal,
+    startsTurn,
+    ...from,
+    ...ownFiles(from.files, newId),
+  };
   const said = body !== "" ? body : (from.files ?? []).map((file) => file.name).join(", ");
   const named = from.checkInId === undefined ? titleEvents(task, said) : [];
   // Its bot's agent is asked for a better name, in a lane of its own so the turn never waits. A
@@ -266,17 +273,19 @@ function messageLinks(
 
 /**
  * A message a command gives for `taskId`, checked as every message is, whoever sends it: its words
- * (none only beside a file), the files put for that task and the tasks it links. What it carries,
- * or why it is refused, with the link refused when it is one.
+ * (none only beside a file), the files put for that task and the tasks it links. With `holds`
+ * (`message.send`'s), a file may also be one the task holds (`messageFiles`). What it carries, or
+ * why it is refused, with the link refused when it is one.
  */
 export function checkedMessage(
   state: StateView,
   taskId: string,
   payload: Payload,
+  holds = false,
 ):
-  | { body: string; carries: { files?: TaskFile[]; links?: TaskLink[] } }
+  | { body: string; carries: { files?: NamedFile[]; links?: TaskLink[] } }
   | { refused: string; refusedFor?: string } {
-  const carried = messageFiles(state, taskId, payload.files);
+  const carried = messageFiles(state, taskId, payload.files, holds);
   if ("refused" in carried) return carried;
   const { files } = carried;
   const given = payload.text;
@@ -353,7 +362,7 @@ const PERSON: Record<string, Decider> = {
     const task = taskId === undefined ? undefined : state.task(taskId);
     if (taskId === undefined || task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return { refused: ARCHIVED };
-    const checked = checkedMessage(state, taskId, command.payload);
+    const checked = checkedMessage(state, taskId, command.payload, true);
     if ("refused" in checked) return checked;
     const { body } = checked;
     // Sent by a client: the one kind of message that can run one of the agent's commands.
@@ -366,8 +375,9 @@ const PERSON: Record<string, Decider> = {
     const ordinal = nextOrdinal(state, taskId);
     const turnId = running.id;
     const sent = { messageId, role: "person", text: body, ordinal, status: "steered", turnId };
+    const own = ownFiles(carries.files, newId);
     return {
-      events: [{ kind: "message.sent", taskId, payload: { ...sent, ...carries } }],
+      events: [{ kind: "message.sent", taskId, payload: { ...sent, ...carries, ...own } }],
       effects: [{ kind: "turn.steer", payload: { taskId, turnId, messageId, text: body } }],
     };
   },

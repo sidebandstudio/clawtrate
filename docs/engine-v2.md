@@ -308,6 +308,8 @@ A person's file goes up in three calls (`tools/uploads.ts`), then a message carr
 
 Then `message.send` `{ taskId, text, files: [fileId, …] }` carries it; with files, `text` may be empty. `file.drop` `{ fileId }` removes a file put and not sent. A new task's first message (`task.create`) carries no files.
 
+`message.send`'s `files` may also name a file the task already holds: one that a person's own message of the same task, sent by a client, carries. Any other id (a file a bot handed over, another task's, a linked one's included, a removed message's, an id that does not exist) gets the one refusal "That file is not in this task.", so the answer never says whether an id is a file somewhere else. The new message carries its own file under a new id, with the same name, type and size: a second row of the same kept bytes, so removing either message leaves the other's file whole. It counts toward `MAX_MESSAGE_FILES`, the task's room and `TOO_MUCH_WAITING` as a file of its size put then would, put and held ids may be mixed, and the agent is handed it as any put file.
+
 An upload belongs to the connection that began it: only that connection sends its pieces and its first end. Its bytes wait in `<home>/uploads`, which is emptied at each start. Nothing of an unfinished upload outlives its connection, `UPLOAD_OPEN_MINUTES` (10) from its begin, `UPLOAD_IDLE_SECONDS` (60) without a piece, its task or the engine. A piece that breaks a rule ends its upload. Once an upload has ended, `file.put.end` may be sent again, on any connection with `operate`, and answers the same file while that file is put and not sent; an answer lost on the way leaves no file the client cannot name.
 
 The limits a client needs are imported by name from `@clawtrate/engine/wire`:
