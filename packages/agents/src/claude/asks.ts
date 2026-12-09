@@ -6,6 +6,7 @@
 import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { isFileInside } from "../paths.ts";
+import { cleanText } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
@@ -14,6 +15,9 @@ export const DECLINE = "decline";
 const DECLINE_OPTION: RequestOption = { id: DECLINE, label: "Decline" };
 const ALLOW_ONCE: RequestOption = { id: "allow_once", label: "Allow" };
 const ALWAYS_ALLOW: RequestOption = { id: "always_allow", label: "Always allow" };
+
+/** The longest file path an approval names; a longer one is cut. */
+export const APPROVAL_PATH_MAX_CHARS = 1024;
 
 /** Claude Code's tool that reads one file, by its absolute `file_path`. */
 const READ_TOOL = "Read";
@@ -201,13 +205,20 @@ function readQuestions(input: Record<string, unknown>): Question[] {
   });
 }
 
-/** The command itself when there is one: the person approves what runs, not a summary of it. */
+/**
+ * The command itself when there is one, and the tool and the file's full path for one that reads,
+ * writes or edits a file (cut to `APPROVAL_PATH_MAX_CHARS`): the person approves what runs or what
+ * is opened, not a summary of it. Claude Code's own title only when the input names neither.
+ */
 function approvalPrompt(
   toolName: string,
   input: Record<string, unknown>,
   options: ToolOptions,
 ): string {
   if (typeof input.command === "string" && input.command.trim() !== "") return input.command;
+  const path =
+    typeof input.file_path === "string" ? cleanText(input.file_path, APPROVAL_PATH_MAX_CHARS) : "";
+  if (path !== "") return `${toolName}: ${path}`;
   if (options.title) return options.title;
   const named = [options.displayName, options.description].filter(Boolean).join(": ");
   return named || toolName;

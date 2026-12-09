@@ -4,7 +4,7 @@ import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentEvent, RequestEvent } from "../../src/index.ts";
-import { Asks } from "../../src/claude/asks.ts";
+import { APPROVAL_PATH_MAX_CHARS, Asks } from "../../src/claude/asks.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
 
@@ -121,5 +121,39 @@ describe("a file sent with a message", () => {
     expect(await decided(asks, events, 1, "Read", { file_path: at.sent })).toMatchObject({
       kind: "approval",
     });
+  });
+});
+
+describe("an approval of a file", () => {
+  const asking = () => {
+    const events: AgentEvent[] = [];
+    return { events, asks: new Asks((event) => events.push(event), true) };
+  };
+
+  it("names the full path from the tool's input, not Claude Code's shortened title", async () => {
+    const { events, asks } = asking();
+    const file_path = "/srv/engine/state/task-files/t1/f1/probe-lines.txt";
+    const title = "Read: probe-lines.txt";
+    expect(await decided(asks, events, 1, "Read", { file_path }, { title })).toMatchObject({
+      prompt: `Read: ${file_path}`,
+    });
+  });
+
+  it("keeps Claude Code's title when the input names no path", async () => {
+    const { events, asks } = asking();
+    const title = "Fetch https://example.com";
+    const input = { url: "https://example.com", prompt: "Summarise" };
+    expect(await decided(asks, events, 1, "WebFetch", input, { title })).toMatchObject({
+      prompt: title,
+    });
+  });
+
+  it("cuts a path past the bound, made one line", async () => {
+    const { events, asks } = asking();
+    const long = `/${"a".repeat(APPROVAL_PATH_MAX_CHARS * 2)}`;
+    const request = await decided(asks, events, 1, "Read", { file_path: long });
+    expect(request).toMatchObject({ prompt: `Read: ${long.slice(0, APPROVAL_PATH_MAX_CHARS)}` });
+    const broken = await decided(asks, events, 2, "Write", { file_path: "/tmp/a\nb.txt" });
+    expect(broken).toMatchObject({ prompt: "Write: /tmp/a b.txt" });
   });
 });

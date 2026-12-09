@@ -229,7 +229,7 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(asked).toMatchObject({
       kind: "approval",
       status: "open",
-      prompt: "Write: .claude-denied-write.txt",
+      prompt: "Write: /tmp/claude-replay-tool_call_denied_write/.claude-denied-write.txt",
       options: [
         { id: "allow_once", label: "Allow" },
         { id: "always_allow", label: "Always allow" },
