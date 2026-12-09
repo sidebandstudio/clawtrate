@@ -1766,7 +1766,7 @@ export function Settings({
                   <TurnLimitRow announce={announce} />
                 )}
               </div>
-              {/* On the engine a bot's check-ins are its routines: none of this card is its. */}
+              {/* None of these rows is the engine's, whose check-ins are its routines. */}
               {!engine && (
                 <>
                   <h4 className="b-group">Bots</h4>
