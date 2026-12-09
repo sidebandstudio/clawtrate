@@ -740,6 +740,14 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     for (const bot of unknown.values()) {
       events.push({ kind: "bot.adopted", payload: { bot } }, mainTaskCreated(bot.id, newId()));
     }
+    // An adopted folder's id is a new bot's: no list that still named it keeps it.
+    const adopted = new Set(unknown.keys());
+    for (const { id, closedTo } of state.bots()) {
+      if (!Array.isArray(closedTo) || !closedTo.some((each) => adopted.has(each))) continue;
+      const kept = closedTo.filter((each) => !adopted.has(each));
+      const payload = { botId: id, closedTo: kept.length === 0 ? null : kept };
+      events.push({ kind: "bot.closed", payload });
+    }
     return { events, effects };
   },
 };

@@ -408,6 +408,26 @@ describe("bots in the record", () => {
     expect(readFileSync(join(e.root, "quill", "bot.json"), "utf8")).not.toContain("closedTo");
   });
 
+  it("takes an id off every list when a folder of that id is taken in at start", async () => {
+    const e = await engine();
+    await e.ready();
+    for (const name of ["Pens", "Ink"]) await e.ready({ ...NOTES, name });
+    await e.command("bot.update", { botId: "notes", closedTo: ["pens", "ink"] });
+    await e.command("bot.update", { botId: "ink", closedTo: ["pens"] });
+    await e.settle("ink");
+    await e.command("bot.remove", { botId: "pens" });
+    await e.settle("pens");
+    await e.command("bot.purge", { botId: "pens" });
+    await e.settle("pens");
+    // A pens folder put back while the engine was stopped.
+    createBot(e.root, { name: "Pens", job: "", agent: "codex" });
+    checkBots({ record: e.record, botsRoot: e.root });
+    const shown = (id: string) => e.record.shell().bots.find((each) => each.id === id);
+    expect(shown("pens")).toMatchObject({ status: "ready" });
+    expect(shown("notes")).toMatchObject({ closedTo: ["ink"] });
+    expect(Object.keys(shown("ink") ?? {})).not.toContain("closedTo");
+  });
+
   it("opens a record from before closed bots with every bot open", () => {
     const path = recordPath();
     testRecord(path).close();
