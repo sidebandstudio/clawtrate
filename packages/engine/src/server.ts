@@ -9,6 +9,7 @@ import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
+import { LINK_NOT_YOURS } from "./turns/commands.ts";
 import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
@@ -315,6 +316,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const needs = commandScope(kind);
     if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
     if (!scopes.includes(needs)) return { t: "result", id, ok: false, reason: "not allowed" };
+    // A task a message links is one its bot may read from then on: only a caller that may read
+    // it links it.
+    const links = kind === "message.send" ? payload.links : undefined;
+    if (Array.isArray(links) && links.length > 0 && !scopes.includes(FOLLOW_SCOPE)) {
+      return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
+    }
     try {
       const { committed, receipt } = record.commit({ id, kind, payload, at: clock.now() });
       if (receipt.status === "refused") {

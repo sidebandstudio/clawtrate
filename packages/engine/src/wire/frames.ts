@@ -77,6 +77,8 @@ export interface Message {
   file: TaskFile | null;
   /** The files a person sent with it, read with `task.file` as a bot's is; empty for none. */
   files: TaskFile[];
+  /** The tasks a person linked in it, each named as it was when sent; empty for none. */
+  links: TaskLink[];
   /** The check-in that sent it, or whose missed run it tells of. */
   checkInId: string | null;
   /** A system line's kind and fields, which the app draws it from; its text is a plain fallback. */
@@ -92,6 +94,15 @@ export interface TaskFile {
   type: string;
   size: number;
 }
+
+/** A task a person linked in a message: its bot may read it with `read_task` from that task. */
+export interface TaskLink {
+  taskId: string;
+  name: string;
+}
+
+/** A message links at most this many tasks. */
+export const MAX_MESSAGE_LINKS = 8;
 
 /** One file, a person's put or a bot's handed over, is at most this many bytes. */
 export const MAX_SENT_FILE_BYTES = 32 * 1024 * 1024;

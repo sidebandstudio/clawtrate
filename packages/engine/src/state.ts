@@ -7,7 +7,7 @@ import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { linkFiles, PUT_PROJECTORS, putView } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import { queueTurn, refreshTask, TURN_PROJECTORS, turnView } from "./turns/state.ts";
-import type { Message, Projector, StateView, StoredEvent, TaskFile } from "./types.ts";
+import type { Message, Projector, StateView, StoredEvent, TaskFile, TaskLink } from "./types.ts";
 
 type Row = Record<string, unknown>;
 
@@ -21,6 +21,7 @@ export const toMessage = (row: Row): Message => ({
   fromBot: row.from_bot == null ? null : String(row.from_bot),
   file: row.file_json == null ? null : (JSON.parse(String(row.file_json)) as Message["file"]),
   files: row.files_json == null ? [] : (JSON.parse(String(row.files_json)) as TaskFile[]),
+  links: row.links_json == null ? [] : (JSON.parse(String(row.links_json)) as TaskLink[]),
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
   line: lineOf(row),
   createdAt: Number(row.created_at),
@@ -47,6 +48,22 @@ export function stateView(db: DatabaseSync): StateView {
     message(id) {
       const row = db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
       return row === undefined ? undefined : toMessage(row);
+    },
+    linksTask(botId, taskId, linkedId) {
+      const row = db
+        .prepare(
+          `SELECT 1 FROM tasks
+             JOIN messages ON messages.task_id = tasks.id AND messages.role = 'person'
+               AND messages.from_bot IS NULL AND messages.check_in_id IS NULL
+             JOIN json_each(messages.links_json) AS link
+           WHERE tasks.id = ? AND tasks.bot_id = ? AND tasks.archived_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM bots WHERE bots.id = tasks.bot_id
+               AND bots.status = 'removed')
+             AND json_extract(link.value, '$.taskId') = ?
+           LIMIT 1`,
+        )
+        .get(taskId, botId, linkedId);
+      return row !== undefined;
     },
     ...turnView(db),
     ...botView(db),
@@ -101,10 +118,11 @@ export const PROJECTORS: Record<string, Projector> = {
   },
   "message.sent"(db, event) {
     const files = Array.isArray(event.payload.files) ? (event.payload.files as TaskFile[]) : [];
+    const links = Array.isArray(event.payload.links) ? (event.payload.links as TaskLink[]) : [];
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
-         ordinal, check_in_id, source, files_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ordinal, check_in_id, source, files_json, links_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -118,6 +136,7 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof event.payload.checkInId === "string" ? event.payload.checkInId : null,
       typeof event.payload.source === "string" ? event.payload.source : null,
       files.length === 0 ? null : JSON.stringify(files),
+      links.length === 0 ? null : JSON.stringify(links),
     );
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);

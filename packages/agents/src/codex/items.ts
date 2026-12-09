@@ -10,6 +10,7 @@ import type {
 } from "../adapter.ts";
 import { withContext } from "../context.ts";
 import { isPicture, withFiles } from "../files.ts";
+import { withLinks } from "../links.ts";
 import type { FileUpdateChange } from "./protocol/v2/FileUpdateChange.ts";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
 import type { UserInput } from "./protocol/v2/UserInput.ts";
@@ -20,13 +21,17 @@ export function textInput(text: string): UserInput {
 
 /**
  * A turn's or a steer's input: the note first, then any other file named by its path in a marked
- * line, then the person's words; each picture goes as a picture Codex reads itself.
+ * line, then the tasks the person linked in another marked line, then the person's words; each
+ * picture goes as a picture Codex reads itself.
  */
 export function turnInput(input: SteerInput & Pick<TurnInput, "context">): UserInput[] {
   const pictures: TurnFile[] = [];
   const others: TurnFile[] = [];
   for (const file of input.files ?? []) (isPicture(file) ? pictures : others).push(file);
-  const text = withContext({ ...input, text: withFiles(input.text, others) });
+  const text = withContext({
+    ...input,
+    text: withFiles(withLinks(input.text, input.links), others),
+  });
   return [
     ...(text === "" ? [] : [textInput(text)]),
     ...pictures.map((file): UserInput => ({ type: "localImage", path: file.path })),

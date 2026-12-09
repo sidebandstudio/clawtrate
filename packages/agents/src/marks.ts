@@ -10,6 +10,8 @@ export const MARKS = [
   "bot-message",
   // The files a person sent with the turn.
   "attached-files",
+  // The tasks a person linked in the message.
+  "linked-tasks",
   // The conversation a task is named from.
   "conversation",
 ] as const;

@@ -10,6 +10,7 @@ export const BEFORE_TASK_CHANGES = `
   ALTER TABLE tasks DROP COLUMN changed_files;
   ALTER TABLE tasks DROP COLUMN files_rev;
   ALTER TABLE tasks DROP COLUMN files_cut;
+  ALTER TABLE messages DROP COLUMN links_json;
 `;
 
 /**
