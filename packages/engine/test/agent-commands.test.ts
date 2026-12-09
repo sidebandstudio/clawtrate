@@ -310,7 +310,10 @@ function runnerWithReview() {
 const once = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
   new Promise<void>((resolve) => {
     const stop = record.subscribe((event) => {
-      if (match(event)) (stop(), resolve());
+      if (match(event)) {
+        stop();
+        resolve();
+      }
     });
   });
 
