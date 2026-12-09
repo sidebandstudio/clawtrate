@@ -269,6 +269,27 @@ export interface ShellBot {
   previousName: string | null;
   /** The command id of the last rename: what `bot.rename.undo` names. */
   renameId: string | null;
+  /** Goes up each time the list `bot.commands` answers changes: a client then reads it again. */
+  commandsRev: number;
+}
+
+/**
+ * Something the bot's agent runs when a message starts with "/" and its name, in the program's
+ * own words: data to show, never instructions. The name is one word; each text is one line.
+ */
+export interface BotCommand {
+  name: string;
+  /** A skill is one the program says is a skill; every other entry is a command. */
+  kind: "command" | "skill";
+  description?: string;
+  /** What the program says it takes after its name. */
+  hint?: string;
+}
+
+/** What `bot.commands` answers: the last list its agent reported, and when; null before any. */
+export interface BotCommands {
+  commands: BotCommand[];
+  at: number | null;
 }
 
 /** What the shell carries beside a bot: how many check-ins it has on, and when the next one is. */

@@ -460,6 +460,17 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE tasks ADD COLUMN files_cut INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 18,
+    // What a bot's agent last said it offers to run by name, when, and under which agent and
+    // subscription; a revision that goes up each time the list changes.
+    sql: `
+      ALTER TABLE bots ADD COLUMN commands_json TEXT;
+      ALTER TABLE bots ADD COLUMN commands_at INTEGER;
+      ALTER TABLE bots ADD COLUMN commands_under TEXT;
+      ALTER TABLE bots ADD COLUMN commands_rev INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

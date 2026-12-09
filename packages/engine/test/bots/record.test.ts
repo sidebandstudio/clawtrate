@@ -190,6 +190,7 @@ describe("bots in the record", () => {
     expect(Object.keys(removed ?? {}).sort()).toEqual([
       "agent",
       "checkIns",
+      "commandsRev",
       "createdAt",
       "effort",
       "failure",

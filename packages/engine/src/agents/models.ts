@@ -1,28 +1,16 @@
 // The models an agent's program listed, as the engine keeps and shows them. The texts come from a
 // program on the person's computer: each is made one line and cut, and the list is bounded; a
 // model or an effort whose id cannot be named as it is is left out. Nothing here refuses.
-import type { AgentModel } from "@clawtrate/agents";
-import { graphemes } from "../tasks/commands.ts";
+import { cleanText as cleanAny, type AgentModel } from "@clawtrate/agents";
 import {
   MODEL_EFFORTS_MAX,
   MODEL_TEXT_MAX_CHARS,
   MODELS_MAX,
-  NOT_ONE_LINE,
   type ShellModel,
 } from "../wire/frames.ts";
 
-const BREAKS = new RegExp(NOT_ONE_LINE.source, "gu");
-
-/**
- * Every text taken from a program, made one line and cut: to `max` characters as a person sees
- * them, then to as many code points, since one character can hold any number of marks. Empty when
- * nothing of it is left.
- */
-export function cleanText(value: string, max = MODEL_TEXT_MAX_CHARS): string {
-  const line = value.replace(BREAKS, " ").replace(/\s+/gu, " ").trim();
-  const seen = graphemes(line).slice(0, max).join("");
-  return [...seen].slice(0, max).join("").trim();
-}
+/** A text of a model, cleaned as every text from a program is, to `MODEL_TEXT_MAX_CHARS`. */
+const cleanText = (value: string): string => cleanAny(value, MODEL_TEXT_MAX_CHARS);
 
 /** An id as the program takes it: text that cleaning leaves as it is. */
 const isId = (value: unknown): value is string =>
