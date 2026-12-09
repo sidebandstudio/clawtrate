@@ -73,11 +73,11 @@ test('"@" on the engine lists a task, and the message sent with it links that th
 test("a sent message's chips say what became of their threads once its task opens again", async ({
   page,
 }) => {
-  const botId = await seedBot(URL, "Moss");
+  const botId = await seedBot(URL, "Thyme");
   const archived = await seedTask(URL, botId, "Pond notes");
   const deleted = await seedTask(URL, botId, "Shed list");
   await seedTask(URL, botId, "Plan");
-  await openTask(page, "Moss", "Plan");
+  await openTask(page, "Thyme", "Plan");
   await chip(page, "Pond notes");
   await send(page, "First");
   await chip(page, "Shed list");
@@ -86,8 +86,8 @@ test("a sent message's chips say what became of their threads once its task open
   await seedArchive(URL, archived);
   await seedDelete(URL, deleted);
   // Away and back: the messages as the engine serves them now.
-  await openBot(page, "Moss");
-  await tasksOf(page, "Moss").getByTestId("task").filter({ hasText: "Plan" }).click();
+  await openBot(page, "Thyme");
+  await tasksOf(page, "Thyme").getByTestId("task").filter({ hasText: "Plan" }).click();
   const pond = sentChips(page).filter({ hasText: "Pond notes" });
   await expect(pond).toHaveAttribute("data-state", "archived");
   await expect(pond).toContainText(LINK_ARCHIVED);
