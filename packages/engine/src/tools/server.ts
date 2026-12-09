@@ -17,6 +17,7 @@ import { sentence } from "../bots/record.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import { askQuestion } from "./ask-question.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
+import { makeBot } from "./make-bot.ts";
 import { guardMark } from "../situation.ts";
 import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
 import { MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
@@ -45,6 +46,7 @@ export const TOOLS: readonly Tool[] = [
   messageBot,
   readTask,
   scheduleCheckIn,
+  makeBot,
 ];
 
 export interface ToolEndpointOptions {

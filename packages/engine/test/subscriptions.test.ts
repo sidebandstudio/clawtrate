@@ -757,12 +757,13 @@ describe("migration 11", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     const rows = after.prepare("SELECT * FROM bots ORDER BY id").all();
-    // Migration 15's and 18's columns, at their defaults, come with the rest.
+    // Migration 15's, 18's and 21's columns, at their defaults, come with the rest.
     const commands = {
       commands_json: null,
       commands_at: null,
       commands_under: null,
       commands_rev: 0,
+      client_changed: 0,
     };
     expect(rows).toEqual(
       before.map((row) => ({ ...row, subscription: String(row.agent), fast: 0, ...commands })),

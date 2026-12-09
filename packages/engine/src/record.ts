@@ -4,6 +4,7 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { shellImport } from "./import/record.ts";
@@ -264,6 +265,7 @@ export class EngineRecord {
     }
     made.unshift(...(decision.made ?? []));
     const events = decision.events.map((event) => this.#append(command, event));
+    markClientUse(db, command, events);
     for (const effect of decision.effects) {
       enqueueEffect(db, this.#newId(), command.id, effect, command.at);
     }

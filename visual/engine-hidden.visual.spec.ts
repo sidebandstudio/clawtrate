@@ -156,5 +156,39 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-connection-menu-dark-${size.name}.png`);
     });
+
+    test("a file over the engine's 32 MB reads as refused beside one it takes", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
+      await onEngine(page);
+      // The engine's own limits, as its client folds them (fold/connection.ts).
+      await page.evaluate((mib) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        const limits = { imageBytes: 32 * mib, fileBytes: 32 * mib, payloadBytes: 2 ** 53 - 1 };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, sendLimits: { ...limits, files: 10 } },
+        }));
+      }, MIB);
+      await page.locator('.composer input[type="file"]').setInputFiles([
+        { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.alloc(2048) },
+        { name: "logs.txt", mimeType: "text/plain", buffer: Buffer.alloc(33 * MIB) },
+      ]);
+      const chips = page.locator(".attachments .chip");
+      await expect(chips).toHaveCount(2);
+      await expect(chips.nth(0)).not.toHaveAttribute("data-tone");
+      await expect(chips.nth(1)).toHaveAttribute("data-tone", "danger");
+      await expect(chips.nth(1).locator("span")).toHaveText("33.0 MB. Files can be up to 32 MB.");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page.locator(".composer")).toHaveScreenshot(
+        `engine-refused-file-chip-dark-${size.name}.png`,
+      );
+    });
   });
 }
+
+const MIB = 1024 * 1024;

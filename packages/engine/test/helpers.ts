@@ -7,8 +7,16 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 /** Takes the home identity's migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_HOME_IDENTITY = "ALTER TABLE subscriptions DROP COLUMN home_identity;";
 
+/** Takes the bot makes' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_BOT_MAKES = `
+  ${BEFORE_HOME_IDENTITY}
+  DROP TABLE bot_makes;
+  ALTER TABLE bots DROP COLUMN client_changed;
+  ALTER TABLE messages DROP COLUMN line_json;
+`;
+
 /** Takes the handover mark's migration back out, for a test that stands in for a record from before it. */
-export const BEFORE_HANDED = `${BEFORE_HOME_IDENTITY} ALTER TABLE messages DROP COLUMN handed_at;`;
+export const BEFORE_HANDED = `${BEFORE_BOT_MAKES} ALTER TABLE messages DROP COLUMN handed_at;`;
 
 /** Takes the client's mark's migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_CLIENT_MARK = `${BEFORE_HANDED} ALTER TABLE messages DROP COLUMN by_client; ALTER TABLE receipts DROP COLUMN refused_for;`;

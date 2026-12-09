@@ -498,6 +498,27 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     `,
   },
   {
+    version: 22,
+    // Each bot a bot made at a person's word: which bot made it, in which task and turn, the line
+    // that says so, and how far down a chain of bots made by bots it is. Whether a client has
+    // changed a bot's settings or files. A system line's fields, for the lines kept with them.
+    sql: `
+      CREATE TABLE IF NOT EXISTS bot_makes (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL UNIQUE,
+        maker_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        turn_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        depth INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS bot_makes_by_turn ON bot_makes (turn_id);
+      CREATE INDEX IF NOT EXISTS bot_makes_by_maker ON bot_makes (maker_id);
+      ALTER TABLE bots ADD COLUMN client_changed INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE messages ADD COLUMN line_json TEXT;
+    `,
+  },
+  {
     version: 23,
     // Which folder a subscription's home is beyond its path, so another folder made at the path
     // is not taken for it. One added before is kept at its next turn.
