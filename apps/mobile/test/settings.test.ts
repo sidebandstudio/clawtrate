@@ -16,6 +16,8 @@ import {
   type ConnectionState,
   type UsageReport,
 } from "@clawtrate/core";
+import { NotAvailable } from "@clawtrate/engine-client";
+import { LIMITS_ERROR } from "../../../packages/ui/src/usage/words.ts";
 import { createElement, type ReactNode } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
@@ -1629,7 +1631,7 @@ describe("iPhone Settings on the engine", () => {
     try {
       await engine.button("usage-open");
       expect(engine.send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits"]);
-      expect(engine.text()).toContain("Provider limits");
+      expect(byRole(engine.renderer, "header", "Limits")).toHaveLength(1);
       expect(engine.text()).toContain("Example provider");
       expect(() => engine.byId("usage-period-week")).toThrow();
       expect(() => engine.byId("usage-all-total")).toThrow();
@@ -1647,6 +1649,77 @@ describe("iPhone Settings on the engine", () => {
       expect(gateway.byId("usage-all-total")).toBeDefined();
     } finally {
       gateway.dispose();
+    }
+  });
+
+  it("Usage says in one grey line that limits the engine refuses aren't available yet, with no Try again; a gateway's failure keeps its words and Try again", async () => {
+    const refused = async (command: BridgeCommand) => {
+      if (command.type === "readUsageLimits") throw new NotAvailable();
+      return readUsage(command);
+    };
+    const engine = await usageSettings(refused, undefined, undefined, true);
+    try {
+      await engine.button("usage-open");
+      expect(textOf(engine.byId("usage-limits-not-yet"))).toBe("Limits aren't available yet.");
+      expect(byRole(engine.renderer, "header", "Limits")).toHaveLength(1);
+      expect(() => engine.byId("usage-limits-retry")).toThrow();
+      expect(engine.text()).not.toContain("Try again");
+      expect(engine.text()).not.toContain(LIMITS_ERROR);
+    } finally {
+      engine.dispose();
+    }
+    const failed = async (command: BridgeCommand) => {
+      if (command.type === "readUsageLimits") throw new Error("Not connected to the engine.");
+      return readUsage(command);
+    };
+    for (const onEngine of [true, false]) {
+      const shown = await usageSettings(failed, undefined, undefined, onEngine);
+      try {
+        await shown.button("usage-open");
+        expect(shown.text()).toContain(`${LIMITS_ERROR} Not connected to the engine.`);
+        expect(shown.byId("usage-limits-retry").props.accessibilityLabel).toBe("Try again");
+        expect(() => shown.byId("usage-limits-not-yet")).toThrow();
+        expect(byRole(shown.renderer, "header", "Limits")).toHaveLength(1);
+      } finally {
+        shown.dispose();
+      }
+    }
+  });
+
+  it("Usage shows both subscriptions an agent has, with windows and without", async () => {
+    const twice = async (command: BridgeCommand) =>
+      command.type === "readUsageLimits"
+        ? parseLimits({
+            updatedAt: 1000,
+            providers: [
+              {
+                provider: "codex",
+                displayName: "Codex",
+                windows: [{ label: "5-hour", usedPercent: 40, resetAt: null }],
+              },
+              {
+                provider: "codex",
+                displayName: "Work",
+                windows: [{ label: "5-hour", usedPercent: 10, resetAt: null }],
+              },
+              { provider: "codex", displayName: "Spare", windows: [] },
+              { provider: "codex", displayName: "Spare", windows: [] },
+            ],
+          })
+        : readUsage(command);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const engine = await usageSettings(twice, undefined, undefined, true);
+    try {
+      await engine.button("usage-open");
+      expect(engine.text()).toContain("Codex · 5-hour40% used");
+      expect(engine.text()).toContain("Work · 5-hour10% used");
+      expect(engine.text().match(/Spare/g)).toHaveLength(2);
+      // Rows that shared a key would be dropped or mixed up as the list changes.
+      const keys = errors.mock.calls.filter(([said]) => String(said).includes("the same key"));
+      expect(keys).toEqual([]);
+    } finally {
+      engine.dispose();
+      errors.mockRestore();
     }
   });
 });
