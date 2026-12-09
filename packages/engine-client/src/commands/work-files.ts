@@ -1,10 +1,11 @@
 // The Files tab on the engine: the files a bot changed in a task, its own folder, and a file of
-// either. A name is shown as the engine gives it and its path only ever goes back; each read stays
-// on the connection it began on.
+// either; and the files the composer's "@" offers. A name is shown as the engine gives it and its
+// path only ever goes back; each read stays on the connection it began on.
 import {
   fromBase64,
   gatewayStamp,
   GATEWAY_CHANGED_MESSAGE,
+  MAX_INSERT_CHARS,
   MAX_TRANSFER_BYTES,
   sameStamp,
   sha256Hex,
@@ -12,6 +13,7 @@ import {
   type FileFacts,
   type FileKind,
   type FileRead,
+  type MenuRow,
   type TaskFile,
   type WorkspaceEntry,
 } from "@clawtrate/core";
@@ -76,6 +78,46 @@ function marksOf(viewer: Viewer): Map<string, string> {
   const stamp = gatewayStamp(viewer.client.state.connection);
   if (!sameStamp(viewer.pages.stamp, stamp)) viewer.pages = { stamp, marks: new Map() };
   return viewer.pages.marks;
+}
+
+/** A page of the task's changed files, newest change first, held to `hold`'s connection. */
+async function taskFilesPage(
+  client: EngineClient,
+  hold: () => void,
+  taskId: string,
+  after: number | null,
+) {
+  const page = (await client.read("task.files", { taskId, after })) as {
+    files: TaskChangedFile[];
+    next: number | null;
+    complete: boolean;
+  };
+  hold();
+  return page;
+}
+
+/**
+ * A page of one folder of the bot's folder, once the folder read before it on this client is done.
+ * A read that waited its turn goes only to `hold`'s connection, and so does what it answers.
+ */
+async function folderPage(
+  client: EngineClient,
+  hold: () => void,
+  botId: string,
+  path: string,
+  after: string | null,
+) {
+  const read = (reading.get(client) ?? Promise.resolve()).then(() => {
+    hold();
+    return client.read("bot.workspace", { botId, path, after });
+  });
+  reading.set(
+    client,
+    read.catch(() => {}),
+  );
+  const page = (await read) as { entries: FolderEntry[]; next: string | null };
+  hold();
+  return page;
 }
 
 const pageKey = (botId: string, path: string, offset: number) =>
@@ -157,12 +199,7 @@ export const WORK_FILE_COMMANDS = {
     const files: TaskFile[] = [];
     let complete = true;
     for (let after: number | null = null; ;) {
-      const page = (await client.read("task.files", { taskId: key, after })) as {
-        files: TaskChangedFile[];
-        next: number | null;
-        complete: boolean;
-      };
-      hold();
+      const page = await taskFilesPage(client, hold, key, after);
       files.push(...page.files.map(taskFileOf));
       complete &&= page.complete;
       if (page.next === null) break;
@@ -196,18 +233,7 @@ export const WORK_FILE_COMMANDS = {
     const marks = marksOf(viewer);
     const after = offset === 0 ? null : marks.get(pageKey(botId, path, offset));
     if (after === undefined) throw new Error(GATEWAY_CHANGED_MESSAGE);
-    const hold = holdHere(client);
-    // A read that waited its turn goes only to the connection it was asked on.
-    const read = (reading.get(client) ?? Promise.resolve()).then(() => {
-      hold();
-      return client.read("bot.workspace", { botId, path, after });
-    });
-    reading.set(
-      client,
-      read.catch(() => {}),
-    );
-    const page = (await read) as { entries: FolderEntry[]; next: string | null };
-    hold();
+    const page = await folderPage(client, holdHere(client), botId, path, after);
     const entries = page.entries.map(entryOf);
     const nextOffset = offset + entries.length;
     if (page.next !== null) marks.set(pageKey(botId, path, nextOffset), page.next);
@@ -227,3 +253,67 @@ export const WORK_FILE_COMMANDS = {
     return readFile(viewer, "bot.workspace.file", { botId: command.botId, path: command.path });
   },
 } satisfies Handlers;
+
+/** The most folder pages one "@" answer reads of the bot's folder. */
+export const MENTION_FOLDER_READS = 10;
+
+/**
+ * A path "@" may put in a message as it is: relative to the bot's folder, shown exactly as it reads
+ * (no control or format character), and short enough for a row to insert.
+ */
+const insertable = (path: string) =>
+  path !== "" &&
+  !path.startsWith("/") &&
+  !path.split("/").includes("..") &&
+  shown(path) === path &&
+  path.length < MAX_INSERT_CHARS;
+
+/**
+ * The files "@" offers in a task, at most `room`: first the task's changed files inside the bot's
+ * folder that are there now, newest change first, then the files of the bot's folder, a folder at
+ * a time from the top, in at most `MENTION_FOLDER_READS` reads (folders whose name starts with "."
+ * are not opened). Each whose name holds `query`. A row shows the file's name, with the folder it
+ * is in as its detail, and inserts its path in the bot's folder.
+ */
+export async function fileMentionRows(
+  client: EngineClient,
+  taskId: string,
+  botId: string,
+  query: string,
+  room: number,
+): Promise<MenuRow[]> {
+  const hold = holdHere(client);
+  const needle = query.toLowerCase();
+  const rows: MenuRow[] = [];
+  const offered = new Set<string>();
+  const offer = (path: string) => {
+    if (rows.length >= room || offered.has(path) || !insertable(path)) return;
+    const at = path.lastIndexOf("/");
+    const name = path.slice(at + 1);
+    if (!name.toLowerCase().includes(needle)) return;
+    offered.add(path);
+    rows.push({ kind: "file", name, description: at < 0 ? null : path.slice(0, at), insert: path });
+  };
+  for (let after: number | null = null; rows.length < room;) {
+    const page = await taskFilesPage(client, hold, taskId, after);
+    for (const file of page.files) if (!file.outside && file.present) offer(file.path);
+    if (page.next === null) break;
+    after = page.next;
+  }
+  const folders = [""];
+  let reads = 0;
+  while (folders.length > 0 && reads < MENTION_FOLDER_READS && rows.length < room) {
+    const path = folders.shift()!;
+    for (let after: string | null = null; reads < MENTION_FOLDER_READS && rows.length < room;) {
+      reads += 1;
+      const page = await folderPage(client, hold, botId, path, after);
+      for (const entry of page.entries) {
+        if (entry.kind === "file") offer(entry.path);
+        else if (entry.kind === "folder" && !entry.name.startsWith(".")) folders.push(entry.path);
+      }
+      if (page.next === null) break;
+      after = page.next;
+    }
+  }
+  return rows;
+}
