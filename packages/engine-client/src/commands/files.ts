@@ -140,16 +140,19 @@ export async function sendWithFiles(
   const files = store.get(own);
   const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
   const fileIds: string[] = [];
+  /** What this send put, by the host's id: the composer may let a file go meanwhile. */
+  const putAs = new Map<string, string>();
   try {
     for (const [index, file] of files.entries()) {
       const fileId = await put(client, taskId, file);
       fileIds.push(fileId);
+      putAs.set(own[index]!, fileId);
       held.set(own[index]!, fileId);
     }
     const { made } = await client.command("message.send", {
       taskId,
       text,
-      files: ids.map((id) => (taken.has(id) ? id : held.get(id)!)),
+      files: ids.map((id) => putAs.get(id) ?? id),
       ...links,
     });
     store.release(own);
