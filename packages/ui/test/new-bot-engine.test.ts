@@ -6,15 +6,30 @@ import {
   initialState,
   type AccountsState,
   type ClawtrateBridge,
+  type ClawtrateState,
   type ConnectionState,
   type GatewayAccount,
 } from "@clawtrate/core";
+import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
+
+// Drawn once on the server: a store's snapshot is its current one.
+vi.mock("react", async (importOriginal) => {
+  const react = await importOriginal<typeof React>();
+  return {
+    ...react,
+    useSyncExternalStore: <T>(
+      subscribe: (listener: () => void) => () => void,
+      get: () => T,
+      server?: () => T,
+    ) => react.useSyncExternalStore(subscribe, get, server ?? get),
+  };
+});
 
 const READ = { gatewayId: "engine", target: 1, connectedAt: 9 };
 
@@ -81,10 +96,14 @@ const connectionOf = (engine: boolean, more: Partial<ConnectionState> = {}): Con
   ...more,
 });
 
-const bridge = {
-  send: () => Promise.resolve(),
-  invoke: () => new Promise(() => {}),
-} as unknown as ClawtrateBridge;
+/** A bridge whose store holds `state`, as the dialog's props are read from it. */
+const bridgeOf = (state: ClawtrateState) =>
+  ({
+    send: () => Promise.resolve(),
+    invoke: () => new Promise(() => {}),
+    getState: () => state,
+    subscribe: () => () => {},
+  }) as unknown as ClawtrateBridge;
 
 /** The dialog as drawn first: New bot on its Account step with `chosen`, or first-bot setup. */
 function draw(
@@ -117,13 +136,15 @@ function draw(
       },
       step: "account",
     });
+  const accounts = accountsOf(list, more.accounts);
+  const connection = connectionOf(engine, more.connection);
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
-      bridge,
+      bridge: bridgeOf({ ...initialState, accounts, connection }),
       children: createElement(NewBot, {
-        accounts: accountsOf(list, more.accounts),
+        accounts,
         bots: [],
-        connection: connectionOf(engine, more.connection),
+        connection,
         info: { readOnly: false } as never,
         first,
         onClose: () => {},
@@ -260,6 +281,31 @@ describe("New bot on the engine", () => {
     expect(
       wait(draw({ engine: false }, undefined, { connection: { canAdmin: false } })),
     ).toBeNull();
+  });
+
+  it("offers the models an agent lists, with their efforts, as a gateway's are", () => {
+    vi.stubGlobal("innerHeight", 900);
+    const listed = (id: string, name: string, levels: string[]) => ({
+      ...model("codex", name),
+      id,
+      levels,
+      defaultLevel: levels.at(-1) ?? null,
+      supportsFast: levels.length > 0,
+    });
+    const html = draw({ engine: true, chosen: "codex:codex" }, undefined, {
+      accounts: {
+        models: [
+          listed("default", "Codex's default", ["low", "high"]),
+          listed("gpt-a", "GPT A", ["low", "high"]),
+          listed("gpt-b", "GPT B", []),
+          model("claude", "Claude Code's default"),
+        ],
+      },
+    }).replaceAll("&#x27;", "'");
+    expect(html).toContain('aria-label="Model: Codex\'s default" data-testid="model-select"');
+    expect(html).toContain('aria-label="Effort: High" data-testid="effort-select"');
+    expect(html).not.toContain('data-testid="model-plain"');
+    for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
   });
 
   it("is unchanged on a gateway: the gateway's choice and lines stay", () => {

@@ -39,7 +39,7 @@ export function heldTo(client: EngineClient, stamp: GatewayStamp): void {
   }
 }
 
-function agentOf(provider: string): BotAgent {
+export function agentOf(provider: string): BotAgent {
   const agent = AGENTS.find((each) => each === provider);
   if (agent === undefined) throw new Error(`Bots here run on ${AGENTS.join(" or ")}.`);
   return agent;
