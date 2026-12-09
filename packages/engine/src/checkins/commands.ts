@@ -1,6 +1,7 @@
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { cutAtWord, graphemes } from "../tasks/commands.ts";
 import { sendToTask } from "../turns/commands.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import type {
   Command,
   Decider,
@@ -222,10 +223,13 @@ const afterFiring = (checkIn: CheckIn, at: number): number | null =>
 
 /** Why a client's command that names who made a check-in is refused. */
 const MADE_BY_REFUSED = "Who made a check-in is not given: the engine sets it.";
+/** Why a client's `checkin.create` that names a source is refused: only the import gives one. */
+const SOURCE_REFUSED = "A check-in's source is the import's to give, not a client's.";
 
 /**
  * A check-in from a command's payload, made by `by`; one with a `source` is the import's. Only the
- * engine says who made one: `checkin.create` is a person's, and a bot's own comes from its tool.
+ * engine says who made one: `checkin.create` is a person's, or the import's when the import
+ * commits it, and a bot's own comes from its tool.
  */
 export function createCheckIn(
   state: StateView,
@@ -265,6 +269,10 @@ export function createCheckIn(
 export const CHECKIN_DECIDERS: Record<string, Decider> = {
   "checkin.create"(state, command, newId) {
     if ("madeBy" in command.payload) return { refused: MADE_BY_REFUSED };
+    // The import commits under the engine's own ids, which no client may send.
+    if ("source" in command.payload && !command.id.startsWith(REPORT_ID_PREFIX)) {
+      return { refused: SOURCE_REFUSED };
+    }
     return createCheckIn(state, command, newId, "person");
   },
 

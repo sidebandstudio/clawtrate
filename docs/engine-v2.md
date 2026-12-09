@@ -413,7 +413,7 @@ That each program loads a skill from its working folder's place, follows a link 
 
 ### Who made a check-in
 
-A check-in's `madeBy` is the engine's to say, from how its command came in: a client's `checkin.create` is the person's (or the import's when it names a `source`, as the import does), and one a bot schedules with its `schedule_check_in` tool is that bot's. A `checkin.create` or `checkin.update` that names `madeBy` is refused.
+A check-in's `madeBy` and `source` are the engine's to say, from how its command came in: a client's `checkin.create` is the person's, one the import commits under the engine's own ids is the import's and keeps its `source`, and one a bot schedules with its `schedule_check_in` tool is that bot's. A client's `checkin.create` that names `source`, and a `checkin.create` or `checkin.update` that names `madeBy`, is refused.
 
 ## How an adapter starts an agent
 

@@ -276,15 +276,24 @@ describe("check-ins", () => {
   it("an import stays off until a person turns it on, and the same source imports once", () => {
     const e = engine();
     const schedule = { kind: "every", ms: HOUR, anchor: T0 };
-    const id = create(e, schedule, { source: "jobs.json:morning" });
-    const again = e.command("checkin.create", {
-      botId: "bot-1",
-      name: "Morning",
-      text: "Plan the day.",
-      schedule,
-      source: "jobs.json:morning",
-    });
+    // As the import commits one: under the engine's own ids.
+    const imported = (n: number) =>
+      e.record.commit({
+        id: `effect:import:${n}:schedule:morning`,
+        kind: "checkin.create",
+        payload: {
+          botId: "bot-1",
+          name: "Morning",
+          text: "Plan the day.",
+          schedule,
+          source: "jobs.json:morning",
+        },
+        at: e.clock.now(),
+      });
+    const id = (imported(1).events[0]?.payload.checkIn as CheckIn).id;
+    const again = imported(2);
     expect(again.receipt.status).toBe("accepted");
+    expect(again.events).toEqual([]);
     expect(list(e.record)).toHaveLength(1);
     expect(checkIn(e.record, id)).toMatchObject({
       enabled: false,
@@ -301,7 +310,7 @@ describe("check-ins", () => {
     ]);
   });
 
-  it("says who made a check-in from how its command came in, never from its payload", () => {
+  it("says who made a check-in and where it came from by how its command came in, never by its payload", () => {
     const e = engine();
     const schedule = { kind: "every", ms: HOUR, anchor: T0 };
     const fields = { botId: "bot-1", name: "Morning", text: "Plan the day.", schedule };
@@ -318,6 +327,13 @@ describe("check-ins", () => {
     }
     expect(list(e.record)).toHaveLength(1);
     expect(checkIn(e.record, person)?.madeBy).toBe("person");
+    // Nor can a client say one came from an import: a source is the import's own.
+    for (const source of ["jobs.json:a", ""]) {
+      expect(e.command("checkin.create", { ...fields, source }).receipt).toMatchObject({
+        status: "refused",
+        error: "A check-in's source is the import's to give, not a client's.",
+      });
+    }
     // The bot's own tool commits under the engine's id: the bot's.
     const taskId = String(
       e.command("task.create", { botId: "bot-1", title: "Plan" }).events[0]?.taskId,
