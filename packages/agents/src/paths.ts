@@ -25,36 +25,45 @@ function entryAt(path: string): Stats | undefined {
 }
 
 /**
- * What is at `parts` below `folder`, each part looked at in turn and no link followed. Throws when
- * a part cannot be looked at for any reason but being absent.
+ * The last entry of `parts` below `folder`, each part looked at in turn and no link followed:
+ * `linked` for a link on the way, the last included; undefined when nothing is reached. Throws
+ * when a part cannot be looked at for any reason but being absent.
  */
-export function pathFacts(folder: string, parts: readonly string[]): PathFacts {
+function walkTo(folder: string, parts: readonly string[]): Stats | "linked" | undefined {
   let at = folder;
   for (const [index, part] of parts.entries()) {
     at = join(at, part);
     const entry = entryAt(at);
-    if (entry === undefined) return NONE;
-    if (entry.isSymbolicLink()) return { size: null, linked: true };
-    if (index === parts.length - 1) {
-      return { size: entry.isFile() ? entry.size : null, linked: false };
-    }
-    if (!entry.isDirectory()) return NONE;
+    if (entry === undefined) return undefined;
+    if (entry.isSymbolicLink()) return "linked";
+    if (index === parts.length - 1) return entry;
+    if (!entry.isDirectory()) return undefined;
   }
-  return NONE;
+  return undefined;
 }
 
 /**
- * Whether `path` is a plain file below `folder` as `pathFacts` sees it: absolute, written as the
- * system resolves it (no `.` or `..` part, no doubled or trailing separator), and no link on the
- * way below the folder.
+ * What is at `parts` below `folder`, each part looked at in turn and no link followed. Throws when
+ * a part cannot be looked at for any reason but being absent.
+ */
+export function pathFacts(folder: string, parts: readonly string[]): PathFacts {
+  const entry = walkTo(folder, parts);
+  if (entry === "linked") return { size: null, linked: true };
+  return entry === undefined ? NONE : { size: entry.isFile() ? entry.size : null, linked: false };
+}
+
+/**
+ * Whether `path` is a plain file below `folder`, reached as `pathFacts` walks: absolute, written
+ * as the system resolves it (no `.` or `..` part, no doubled or trailing separator), no link on
+ * the way below the folder, and the file's only name (no hard link to a file elsewhere).
  */
 export function isFileInside(folder: string, path: string): boolean {
   if (!isAbsolute(path) || resolve(path) !== path) return false;
   const rest = relative(folder, path);
   if (rest === "" || isAbsolute(rest) || rest === ".." || rest.startsWith(`..${sep}`)) return false;
   try {
-    const facts = pathFacts(folder, rest.split(sep));
-    return !facts.linked && facts.size !== null;
+    const entry = walkTo(folder, rest.split(sep));
+    return typeof entry === "object" && entry.isFile() && entry.nlink === 1;
   } catch {
     return false;
   }

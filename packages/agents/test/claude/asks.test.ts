@@ -1,4 +1,4 @@
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
@@ -10,8 +10,8 @@ type ToolOptions = Parameters<CanUseTool>[2];
 
 /**
  * An engine's home with two tasks' handed files, a file of the engine's own, a file loose in the
- * files' parent folder, and in the first task's folder a link to that own file and a link to the
- * second task's folder.
+ * files' parent folder, and in the first task's folder a link to that own file, a link to the
+ * second task's folder and a hard link to a file outside.
  */
 function home() {
   const root = tempDir("claude-asks-");
@@ -32,7 +32,13 @@ function home() {
   symlinkSync(engine, linkedFile);
   const linkedFolder = join(own, "file-4");
   symlinkSync(join(files, "task-2", "file-2"), linkedFolder);
-  return { own, sent, other, engine, loose, linkedFile, linkedFolder };
+  // A second name, in the task's folder, for a file outside it.
+  const outside = join(root, "outside.txt");
+  writeFileSync(outside, "kept elsewhere");
+  mkdirSync(join(own, "file-5"));
+  const hardLinked = join(own, "file-5", "copy.txt");
+  linkSync(outside, hardLinked);
+  return { own, sent, other, engine, loose, linkedFile, linkedFolder, hardLinked };
 }
 
 const options = (n: number, more: { readonly title?: string } = {}): ToolOptions => ({
@@ -87,6 +93,8 @@ describe("a file sent with a message", () => {
       // A link inside the task's folder that leads out of it, to a file and to a folder.
       at.linkedFile,
       join(at.linkedFolder, "other.txt"),
+      // A hard link inside the task's folder to a file outside it.
+      at.hardLinked,
       // Spelled through the parent folder, or relative.
       join(at.own, "..", "task-2", "file-2", "other.txt"),
       `${at.own}/./file-1/notes.txt`,
