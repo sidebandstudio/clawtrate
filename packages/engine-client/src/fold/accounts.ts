@@ -1,6 +1,6 @@
 // The engine's subscriptions, and how each agent's program was last found, as the state's accounts:
-// one account a subscription, each with one model, the agent's own default; and each bot's binding
-// to the account it runs on.
+// one account a subscription; each agent's models, its own default first, then the models its
+// program listed; and each bot's binding to the account it runs on.
 import {
   unreadEvidence,
   type AccountsState,
@@ -10,7 +10,13 @@ import {
   type GatewayAccount,
   type ReadStamp,
 } from "@clawtrate/core";
-import type { BotAgent, Shell, ShellBot, ShellSubscription } from "@clawtrate/engine/wire";
+import type {
+  BotAgent,
+  Shell,
+  ShellBot,
+  ShellModel,
+  ShellSubscription,
+} from "@clawtrate/engine/wire";
 import { shownBots } from "./shell.ts";
 
 /** The agents' names, as a person reads them. */
@@ -19,7 +25,7 @@ export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   claude: "Claude Code",
 };
 
-/** The one model an account offers: no model named, so the agent runs its own default. */
+/** The model an account offers first: no model named, so the agent runs its own default. */
 export const DEFAULT_MODEL = "default";
 
 /** What that model is called: "Claude Code's default". */
@@ -87,14 +93,40 @@ function accountOf(
   };
 }
 
-const modelOf = (agent: BotAgent): CatalogModel => ({
+/** A model the agent's program listed, as the screens read a row of a gateway's catalog. */
+const catalogOf = (agent: BotAgent, model: ShellModel): CatalogModel => ({
   provider: agent,
-  id: DEFAULT_MODEL,
-  name: defaultModelName(agent),
+  id: model.id,
+  name: model.name,
   available: true,
-  levels: [],
-  defaultLevel: null,
+  levels: model.efforts,
+  defaultLevel: model.defaultEffort,
+  supportsFast: model.fast,
 });
+
+/**
+ * An agent's models: its own default first, which takes the efforts and speed of the model its
+ * program marks as its default, then each model the program listed, in its order. A program that
+ * listed none offers its default alone, with no effort and no fast mode, as a turn runs it. A
+ * named subscription's list is not on the wire: its turns run by the agent's list, and so does
+ * this.
+ */
+export function agentModels(agent: BotAgent, shell: Shell): CatalogModel[] {
+  const found = shell.agents?.find((each) => each.agent === agent);
+  const listed = found?.modelsListed === true ? found.models : [];
+  const own = listed.find((each) => each.isDefault);
+  return [
+    catalogOf(agent, {
+      id: DEFAULT_MODEL,
+      name: defaultModelName(agent),
+      isDefault: true,
+      efforts: own?.efforts ?? [],
+      defaultEffort: own?.defaultEffort ?? null,
+      fast: own?.fast === true,
+    }),
+    ...listed.map((each) => catalogOf(agent, each)),
+  ];
+}
 
 /** A bot's binding: the account of its subscription, and its model or the agent's default. */
 function bindingOf(bot: ShellBot, accounts: readonly GatewayAccount[]): BotBinding {
@@ -111,7 +143,7 @@ function bindingOf(bot: ShellBot, accounts: readonly GatewayAccount[]): BotBindi
     suffixLost: false,
     accountMissing: !accounts.some((each) => each.id === account),
     effort: bot.effort,
-    fast: null,
+    fast: bot.fast,
     order: null,
     evidence: unreadEvidence,
     fallbacksUnwritten: false,
@@ -144,6 +176,7 @@ export function foldAccounts(
   );
   const agents = [...new Set(shell.subscriptions.map((each) => each.agent))];
   const status = accounts.every((account) => account.status !== null) ? "ready" : "loading";
+  const models = agents.flatMap((agent) => agentModels(agent, shell));
   const bindings = keepBindings(
     held.bindings,
     shownBots(shell).map((bot) => bindingOf(bot, accounts)),
@@ -155,7 +188,8 @@ export function foldAccounts(
     readOn: read,
     labels: true,
     accounts,
-    models: agents.map(modelOf),
+    // The same list while no model in it changed.
+    models: JSON.stringify(models) === JSON.stringify(held.models) ? held.models : models,
     modelsStatus: status,
     bindings,
   };

@@ -14,6 +14,7 @@ import type { EngineClient } from "./client.ts";
 import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
+import { MODEL_COMMANDS } from "./commands/models.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
 import { USAGE_COMMANDS } from "./commands/usage.ts";
@@ -49,6 +50,7 @@ export const ANSWERED: Handlers = {
   ...BOT_COMMANDS,
   ...BOT_ADMIN_COMMANDS,
   ...ACCOUNT_COMMANDS,
+  ...MODEL_COMMANDS,
 };
 
 export function createEngineSession(
