@@ -59,7 +59,13 @@ export function sendToTask(
   taskId: string,
   body: string,
   newId: () => string,
-  from: { checkInId?: string; fromBot?: string; files?: TaskFile[]; links?: TaskLink[] } = {},
+  from: {
+    checkInId?: string;
+    fromBot?: string;
+    files?: TaskFile[];
+    links?: TaskLink[];
+    byClient?: true;
+  } = {},
 ): Decided {
   const messageId = newId();
   const ordinal = nextOrdinal(state, taskId);
@@ -204,7 +210,9 @@ const PERSON: Record<string, Decider> = {
     const linked = messageLinks(state, taskId, command.payload.links);
     if ("refused" in linked) return linked;
     const { links } = linked;
+    // Sent by a client: the one kind of message that can run one of the agent's commands.
     const carries = {
+      byClient: true as const,
       ...(files.length === 0 ? {} : { files }),
       ...(links.length === 0 ? {} : { links }),
     };

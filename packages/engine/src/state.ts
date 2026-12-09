@@ -50,6 +50,9 @@ export function stateView(db: DatabaseSync): StateView {
       const row = db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
       return row === undefined ? undefined : toMessage(row);
     },
+    sentByClient(id) {
+      return db.prepare("SELECT by_client FROM messages WHERE id = ?").get(id)?.by_client === 1;
+    },
     linksTask(botId, taskId, linkedId) {
       const row = db
         .prepare(
@@ -122,8 +125,8 @@ export const PROJECTORS: Record<string, Projector> = {
     const links = Array.isArray(event.payload.links) ? (event.payload.links as TaskLink[]) : [];
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
-         ordinal, check_in_id, source, files_json, links_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ordinal, check_in_id, source, files_json, links_json, by_client)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -138,6 +141,7 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof event.payload.source === "string" ? event.payload.source : null,
       files.length === 0 ? null : JSON.stringify(files),
       links.length === 0 ? null : JSON.stringify(links),
+      event.payload.byClient === true ? 1 : 0,
     );
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);

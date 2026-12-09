@@ -754,6 +754,27 @@ describe("a person's files, sent to Claude Code", () => {
     played.player.finish();
   });
 
+  // Claude Code takes what follows a command's name as the command's own (`command_args`).
+  it("names a command's files and links after its words, which go first as written", async () => {
+    const recording = expecting(
+      "simple/claude_transcript.ndjson",
+      "prompt.offer:1",
+      (text) => `${text}\n\n${line(notes)}\n\n${linked}`,
+    );
+    const played = play(recording);
+    const watched = await open(played);
+    const [text] = prompts(loadRecording("simple/claude_transcript.ndjson"));
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: text!,
+      files: [notes],
+      links,
+      command: true,
+    });
+    await watched.closed();
+    played.player.finish();
+  });
+
   it("carries a steer's links into the running turn", async () => {
     const recording = expecting(
       "message_steering/claude_transcript.ndjson",

@@ -476,6 +476,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // The tasks a person linked in a message, on its row, so they go with it in the same write.
     sql: "ALTER TABLE messages ADD COLUMN links_json TEXT;",
   },
+  {
+    version: 20,
+    // Whether a client sent the message, with `message.send`: only such a message can run one of
+    // the bot's agent's commands. One from before is taken as not.
+    sql: "ALTER TABLE messages ADD COLUMN by_client INTEGER NOT NULL DEFAULT 0;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

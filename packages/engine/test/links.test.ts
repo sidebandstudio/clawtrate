@@ -13,7 +13,14 @@ import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { LINK_ARCHIVED, LINK_NOT_YOURS } from "../src/turns/commands.ts";
 import { MAX_MESSAGE_LINKS } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
-import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  BEFORE_MESSAGE_LINKS,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may send but not read.
@@ -282,7 +289,7 @@ describe("a message that links tasks", () => {
     sendMessage(before, taskId, "send-1");
     before.close();
     const db = new DatabaseSync(path);
-    db.exec("ALTER TABLE messages DROP COLUMN links_json");
+    db.exec(BEFORE_MESSAGE_LINKS);
     db.prepare("UPDATE meta SET value = '18' WHERE key = 'schema_version'").run();
     db.close();
 

@@ -88,6 +88,11 @@ export interface StateView extends BotView, CheckInView, ImportView, Subscriptio
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
   /**
+   * Whether a client sent the message with `message.send`: what the person wrote, never a
+   * bot's, a check-in's, an import's or the first message of a task a bot started.
+   */
+  sentByClient(id: string): boolean;
+  /**
    * Whether a person's message in the bot's task `taskId` links the task `linkedId` now: the task
    * not archived and the bot not removed.
    */

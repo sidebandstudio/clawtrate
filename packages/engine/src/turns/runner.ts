@@ -656,15 +656,18 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     try {
       const held = (turn.session = await sessionFor(task, messages, bot, adapter, choice));
       if (turn.stopRequested) return finish(turn, "stopped");
-      // A message that runs one of the agent's own commands reaches it as written, with no note
-      // ahead: the program takes it as the command only at the start.
+      // A message a client sent that runs one of the agent's own commands reaches it as written,
+      // with no note ahead: the program takes it as the command only at the start. How the message
+      // came into the record decides, never how it reads: a task a bot started, a bot's message and
+      // a check-in's run are never the person's command.
       const listed = record.readers()["bot.commands"]?.({ botId: task.botId });
       const offered =
         listed !== undefined && "value" in listed
           ? (listed.value as { commands: AgentCommand[] }).commands
           : [];
       const command =
-        !message.fromBot && message.checkInId === null && runsCommand(message.text, offered);
+        record.view((state) => state.sentByClient(message.id)) &&
+        runsCommand(message.text, offered);
       const note = command ? undefined : situation?.note(task, held.told);
       if (note !== undefined) turn.told = note.told;
       // A message another bot's agent sent says whose it is, even once that bot is gone; a run of
@@ -685,6 +688,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         files: given(turn, message),
         ...(message.links.length > 0 && { links: message.links }),
         ...(note === undefined ? {} : { context: note.context }),
+        ...(command && { command }),
         choice,
       });
       held.choice = choice;

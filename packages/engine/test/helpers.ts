@@ -4,8 +4,11 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Takes the client's mark's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_CLIENT_MARK = "ALTER TABLE messages DROP COLUMN by_client;";
+
 /** Takes the message links' migration back out, for a test that stands in for a record from before it. */
-export const BEFORE_MESSAGE_LINKS = "ALTER TABLE messages DROP COLUMN links_json;";
+export const BEFORE_MESSAGE_LINKS = `${BEFORE_CLIENT_MARK} ALTER TABLE messages DROP COLUMN links_json;`;
 
 /** Takes the agents' lists' migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_AGENT_COMMANDS = `
