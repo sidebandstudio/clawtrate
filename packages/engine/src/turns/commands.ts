@@ -1,4 +1,4 @@
-import { cleanText } from "../agents/models.ts";
+import { cleanText } from "@clawtrate/agents";
 import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
 import { messageFiles } from "../tools/put.ts";
 import { MAX_MESSAGE_LINKS } from "../wire/frames.ts";

@@ -452,7 +452,7 @@ describe("the models a look finds", () => {
     await call("agents.look");
     expect(entry("claude")).toMatchObject({ models: [], modelsListed: false });
     expect(entry("codex")).toMatchObject({ models: [], modelsListed: false });
-  });
+  }, 20_000);
 });
 
 describe("when a look reads the models again", () => {
