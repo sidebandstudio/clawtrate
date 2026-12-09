@@ -29,7 +29,8 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     name: bot.name,
     emoji: null,
     avatarUrl,
-    theme: null,
+    // The line under its name, as a gateway's bot gives it.
+    theme: bot.label,
     model: bot.model,
     isDefault: false,
   };
@@ -146,11 +147,15 @@ export function foldShell(
     same(held.tasksRead, read) &&
     held.botsRead != null &&
     same(held.botsRead, read);
-  if (bots === state.bots && sameTasks && sameDiscovery) return state;
+  // The engine's turn limit, which the engine keeps and enforces: Settings reads it here.
+  const minutes = shell.settings?.turnLimitMinutes;
+  const sameLimit = minutes === undefined || minutes === state.turnLimitMinutes;
+  if (bots === state.bots && sameTasks && sameDiscovery && sameLimit) return state;
   return {
     ...state,
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,
+    ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
   };
 }
