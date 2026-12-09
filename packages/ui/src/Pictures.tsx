@@ -9,6 +9,7 @@ import { useBridge } from "./bridge.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { lookedAtWords } from "./picture-words.ts";
 import { OpenablePicture } from "./PictureViewer.tsx";
+import { screenStamp, shownStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
 
 type Shown =
@@ -32,25 +33,36 @@ function Picture({
   thumbnail?: boolean;
 }) {
   const bridge = useBridge();
+  // The gateway this picture was drawn from: it is read only while the host still has that one.
+  const [drawnOn] = useState(() => shownStamp(bridge.getState().connection));
   const [shown, setShown] = useState<Shown>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
     const fail = (message: string) => current && setShown({ status: "failed", message });
-    bridge.invoke({ type: "readChatPicture", key: taskKey, artifactId: picture.artifactId }).then(
-      async (read) => {
-        if (read.status !== "content") return fail(read.message);
-        const data = await collectBytes(bridge, read.transfer, read.bytes);
-        if (!(data instanceof Uint8Array)) return fail(data.message);
-        if (current)
-          setShown({ status: "shown", url: `data:${read.mimeType};base64,${toBase64(data)}` });
-      },
-      (error: unknown) => fail(error instanceof Error ? error.message : String(error)),
-    );
+    screenStamp(bridge, drawnOn)
+      .then((stamp) =>
+        bridge.invoke({
+          type: "readChatPicture",
+          key: taskKey,
+          artifactId: picture.artifactId,
+          stamp,
+        }),
+      )
+      .then(
+        async (read) => {
+          if (read.status !== "content") return fail(read.message);
+          const data = await collectBytes(bridge, read.transfer, read.bytes);
+          if (!(data instanceof Uint8Array)) return fail(data.message);
+          if (current)
+            setShown({ status: "shown", url: `data:${read.mimeType};base64,${toBase64(data)}` });
+        },
+        (error: unknown) => fail(error instanceof Error ? error.message : String(error)),
+      );
     return () => {
       current = false;
     };
-  }, [bridge, taskKey, picture.artifactId, attempt]);
+  }, [bridge, drawnOn, taskKey, picture.artifactId, attempt]);
 
   // The gateway's own size keeps the place while the picture loads, so the transcript doesn't jump.
   const ratio =
