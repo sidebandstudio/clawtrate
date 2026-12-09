@@ -369,16 +369,24 @@ function removeStaleCreates(root: string): void {
   }
 }
 
+// A control character other than a tab or a line break, which has no place in an instructions file
+// and would be six bytes on the wire: the largest text taken then fits a frame.
+// eslint-disable-next-line no-control-regex
+const NOT_IN_INSTRUCTIONS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+
 /**
- * Text a new bot's `AGENTS.md` can start with: well-formed, no NUL, at most
- * `INSTRUCTIONS_MAX_BYTES`. It is a file's content, so it is never changed.
+ * Text a new bot's `AGENTS.md` can start with: well-formed, no control character but a tab or a
+ * line break, at most `INSTRUCTIONS_MAX_BYTES`. It is a file's content, so it is never changed.
  */
 export function checkInstructions(text: unknown): string {
   if (typeof text !== "string" || !text.isWellFormed()) {
     throw new BotError("invalid", "a bot's instructions are text");
   }
-  if (text.includes("\0")) {
-    throw new BotError("invalid", "a bot's instructions cannot hold a NUL character");
+  if (NOT_IN_INSTRUCTIONS.test(text)) {
+    throw new BotError(
+      "invalid",
+      "a bot's instructions cannot hold a control character other than a tab or a line break",
+    );
   }
   if (Buffer.byteLength(text) > INSTRUCTIONS_MAX_BYTES) {
     throw new BotError("too-large", "the instructions are too long");
