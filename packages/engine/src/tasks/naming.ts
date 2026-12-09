@@ -2,6 +2,7 @@
 // again when a person asks. It never holds up the task's turns: the effect has a lane of its own.
 import { randomUUID } from "node:crypto";
 import type { AgentAdapter } from "@clawtrate/agents";
+import type { KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { checkHome } from "../subscriptions/record.ts";
 import type { BotSetup } from "../turns/runner.ts";
@@ -148,6 +149,14 @@ export function createNamer(options: NamerOptions): Namer {
       const subscription = record.view((state) =>
         state.subscription(bot.subscription ?? bot.agent),
       );
+      // The list a turn of the bot's goes by, so the agent can pick a light model from it.
+      const models = record.view((state) => {
+        const stored =
+          state.subscriptionState(bot.subscription ?? bot.agent)?.models ??
+          state.subscriptionState(bot.agent)?.models ??
+          null;
+        return stored === null ? undefined : (JSON.parse(stored) as KeptModel[]);
+      });
       const report = (payload: Payload) =>
         record.commit({
           id: `${REPORT_ID_PREFIX}home:${randomUUID()}`,
@@ -168,6 +177,8 @@ export function createNamer(options: NamerOptions): Namer {
         cwd: bot.folder,
         signal,
         maxChars: TITLE_MAX_CHARS,
+        ...(bot.model === undefined ? {} : { model: bot.model }),
+        ...(models === undefined ? {} : { models }),
       });
       answer = await unlessStopped(asked, signal);
     } catch {

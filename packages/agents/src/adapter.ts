@@ -58,6 +58,10 @@ export interface NameTaskInput {
   readonly signal?: AbortSignal;
   /** The name is cut to this many characters; `NAME_MAX_CHARS` when not given. */
   readonly maxChars?: number;
+  /** The bot's own model; the program's default when not given. A task's own model is not it. */
+  readonly model?: string;
+  /** The program's list of models as last read; not given when none was read. */
+  readonly models?: readonly Pick<AgentModel, "id" | "isDefault" | "efforts">[];
 }
 
 export interface AgentAdapter {

@@ -12,6 +12,7 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve } from "./socket.ts";
 
@@ -24,7 +25,11 @@ type NameTask = (input: NameTaskInput) => Promise<string>;
  * A record with a turn runner, a namer and their worker; each turn says "Sure, on it." With
  * `later`, the worker waits for `startWorker`.
  */
-function engine(nameTask?: NameTask, options: { path?: string; later?: boolean } = {}) {
+function engine(
+  nameTask?: NameTask,
+  options: { path?: string; later?: boolean; bot?: BotSetup } = {},
+) {
+  const bot = options.bot ?? BOT;
   const record = testRecord(options.path ?? recordPath(), { newId: randomUUID });
   const clock = manualClock();
   clock.advance(10_000);
@@ -32,8 +37,8 @@ function engine(nameTask?: NameTask, options: { path?: string; later?: boolean }
     { type: "say" as const, pieces: ["Sure, on it."] },
   ]);
   const agent = new ScriptedAgent({ turns, ...(nameTask === undefined ? {} : { nameTask }) });
-  const agents = new Map([["scripted", agent]]);
-  const resolveBot = async () => BOT;
+  const agents = new Map([[bot.agent, agent]]);
+  const resolveBot = async () => bot;
   const runner = createTurnRunner({ record, agents, resolveBot, live: new Live(), clock });
   const namer = createNamer({ record, agents, resolveBot, env: ENV, now: clock.now });
   const handlers = { ...runner.handlers, ...namer.handlers };
@@ -108,6 +113,40 @@ const newTask = (record: EngineRecord) => {
 };
 
 describe("a task named by its bot's agent", () => {
+  it("gives the agent the bot's model and the list a look kept, never a task's own model", async () => {
+    const name = heldName();
+    const bot = { ...BOT, agent: "codex", model: "gpt-6.2-sol", effort: "high" };
+    const { record, worker } = engine(name.nameTask, { bot });
+    const models = [
+      { id: "gpt-6.2-sol", name: "Sol", isDefault: true, efforts: ["low", "max"] },
+      { id: "gpt-6-luna", name: "Luna", isDefault: false, efforts: ["low", "max"] },
+    ].map((each) => ({ ...each, defaultEffort: null, fast: false }));
+    record.commit({
+      id: `${REPORT_ID_PREFIX}models-1`,
+      kind: "subscription.models",
+      payload: { subscriptionId: "codex", models },
+      at: 5000,
+    });
+    const taskId = newTask(record);
+    command(record, "task.model.set", { taskId, model: "gpt-6.1-terra" });
+    send(record, taskId, "why does the login page fail after a deploy?");
+    await name.called();
+    expect(name.asked[0]).toMatchObject({ model: "gpt-6.2-sol", models });
+    name.answer("Login failure");
+    await worker.drain();
+  });
+
+  it("gives no list when none was read, and no model when the bot has none", async () => {
+    const name = heldName();
+    const { record, worker } = engine(name.nameTask);
+    send(record, newTask(record), "why does the login page fail after a deploy?");
+    await name.called();
+    expect(name.asked[0]).not.toHaveProperty("model");
+    expect(name.asked[0]).not.toHaveProperty("models");
+    name.answer("Login failure");
+    await worker.drain();
+  });
+
   it("shows the first-message name at once and the agent's name after", async () => {
     const name = heldName();
     const { record, worker } = engine(name.nameTask);
