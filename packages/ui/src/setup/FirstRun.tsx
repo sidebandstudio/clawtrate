@@ -201,11 +201,6 @@ export function FirstRun({
     const mine = done[agent] ?? {};
     const primary = lead === agent;
     const shell = computer === "this PC" ? "PowerShell" : "Terminal";
-    const page = (
-      <a href={facts.page} target="_blank" rel="noreferrer noopener">
-        {W.setupPage(facts.name)}
-      </a>
-    );
     if (row.state === "not-found") {
       const installing = row.installing || mine.install === "pending" || mine.install === "busy";
       const byHand = !row.canInstall || mine.install === "not-supported";
@@ -271,13 +266,9 @@ export function FirstRun({
             n={1}
             at="now"
             title={W.didntInstall(facts.name)}
-            line={
-              <>
-                {ended?.(facts.name, computer)} {W.tryOrPage} {page}
-                {W.thenCheck}
-              </>
-            }
+            line={`${ended?.(facts.name, computer) ?? ""} ${W.tryOrRun(facts.name, shell)}`.trim()}
           >
+            {row.installCommand && <Code line={row.installCommand} />}
             <div className="fr-acts">
               <Button primary={primary} onClick={() => install(agent)}>
                 {W.tryAgain}
@@ -402,7 +393,7 @@ export function FirstRun({
         </Button>
       );
     } else {
-      line = W.unchecked(computer);
+      line = W.unchecked(facts.name);
       end = (
         <Button primary={lead === agent} onClick={() => checkAgain(agent)}>
           {W.checkAgain}

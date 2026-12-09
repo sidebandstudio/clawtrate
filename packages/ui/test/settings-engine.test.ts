@@ -194,20 +194,20 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain("gateway");
   });
 
-  it("Accounts: an agent that couldn't be checked says so, with Look again and nothing else to do", () => {
+  it("Accounts: an agent that couldn't be checked says so, with Check again and nothing else to do", () => {
     const html = draw("accounts", true, [{ ...CODEX, status: "unchecked" }]);
     expect(html).toContain("Couldn't check Codex.");
-    expect(html).toContain(">Look again</button>");
+    expect(html).toContain(">Check again</button>");
     expect(html).not.toContain("Connected");
     for (const offer of ["Not on this Mac", "Not signed in", "Needs sign-in", "Install", "Sign in"])
       expect(html).not.toContain(offer);
-    // A ready one offers no Look again.
-    expect(draw("accounts", true)).not.toContain("Look again");
+    // A ready one offers no Check again.
+    expect(draw("accounts", true)).not.toContain("Check again");
     // A gateway's status of "unchecked" is nothing of the engine's: the row is as ever.
     const { title: _title, detail: _detail, ...plain } = CODEX;
     const gateway = draw("accounts", false, [{ ...plain, status: "unchecked" }]);
     expect(gateway).not.toContain("Couldn't check");
-    expect(gateway).not.toContain("Look again");
+    expect(gateway).not.toContain("Check again");
     expect(gateway).toBe(draw("accounts", false, [plain]));
   });
 

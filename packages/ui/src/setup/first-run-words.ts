@@ -1,7 +1,6 @@
 // The words of the engine's first-run page, "What your bots run on". `where` is the computer the
 // bots run on as the app says it: "this Mac", "this PC", or the computer's name.
 import type { AgentInstallEnd, EngineAgentKind } from "@clawtrate/core";
-import { SETUP_PAGE } from "../bots/claude-plan-parts.tsx";
 
 type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
 
@@ -9,7 +8,7 @@ type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
 export const AGENT_FACTS: Readonly<
   Record<
     EngineAgentKind,
-    { name: string; maker: string; plan: string; account: string; mark: string; page: string }
+    { name: string; maker: string; plan: string; account: string; mark: string }
   >
 > = {
   claude: {
@@ -18,7 +17,6 @@ export const AGENT_FACTS: Readonly<
     plan: "Your Claude plan",
     account: "Claude account",
     mark: "C",
-    page: SETUP_PAGE,
   },
   codex: {
     name: "Codex",
@@ -26,7 +24,6 @@ export const AGENT_FACTS: Readonly<
     plan: "Your ChatGPT plan",
     account: "ChatGPT account",
     mark: "⌘",
-    page: "https://developers.openai.com/codex/cli",
   },
 };
 
@@ -45,10 +42,10 @@ export const FIRST_RUN_WORDS = {
   part: "What your bots run on",
   setUpBoth: "Set up both",
   looking: (where: string) => `Looking on ${where}…`,
-  notHere: (where: string) => `Not on ${where}`,
+  notHere: (where: string) => `Not on ${where}.`,
   planNotHere: (plan: string, where: string) => `${plan}. Not on ${where}.`,
   notSignedIn: "Not signed in",
-  unchecked: (where: string) => `Couldn't check ${where}.`,
+  unchecked: (name: string) => `Couldn't check ${name}.`,
   ready: "Ready",
   setUp: "Set up",
   signIn: "Sign in",
@@ -69,9 +66,8 @@ export const FIRST_RUN_WORDS = {
   unfinished: (maker: string, shell: string) =>
     `Its last install didn't finish. Run ${maker}'s command in ${shell}, then press Check again.`,
   didntInstall: (name: string) => `${name} didn't finish installing.`,
-  tryOrPage: "Try again, or install it from",
-  thenCheck: ", then press Check again.",
-  setupPage: (name: string) => `${name}'s setup page`,
+  tryOrRun: (name: string, shell: string) =>
+    `Try again, or run ${name}'s command in ${shell}, then press Check again.`,
   slow: "Installing is taking longer than usual.",
   slowLine: "It may still finish by itself. Press Check again in a minute.",
   signInLater: (account: string) => `With your ${account}, in your browser.`,

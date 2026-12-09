@@ -111,7 +111,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("one is ready: Start is the one white button", async ({ page }) => {
       const shown = await firstRun(page, [row("claude", "ready"), row("codex", "not-found")]);
       await expect(agentRow(page, "claude")).toContainText("Ready");
-      await expect(agentRow(page, "codex")).toContainText("Not on this Mac");
+      await expect(agentRow(page, "codex")).toContainText("Not on this Mac.");
       await expect(shown.getByRole("button", { name: "Start" })).toBeEnabled();
       await expect(shown.getByRole("button", { name: "Skip for now" })).toHaveCount(0);
       await picture(page, "ready", size.name);
@@ -127,6 +127,14 @@ test.describe("The engine's first run at 1440", () => {
     await expect(shown.getByText("Looking on this Mac…")).toHaveCount(2);
     await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
     await picture(page, "looking", "1440");
+  });
+
+  test("a look cut short: the row says so, and Check again looks again", async ({ page }) => {
+    await firstRun(page, [row("claude", "unchecked"), row("codex", "ready")]);
+    const claude = agentRow(page, "claude");
+    await expect(claude).toContainText("Couldn't check Claude Code.");
+    await claude.getByRole("button", { name: "Check again" }).click();
+    expect(await calls(page)).toEqual([{ type: "refreshAccounts" }]);
   });
 
   test("nothing here yet: the first Set up is white, beside Set up both", async ({ page }) => {
@@ -212,7 +220,11 @@ test.describe("The engine's first run at 1440", () => {
     await agentRow(page, "codex").getByRole("button", { name: "Set up" }).click();
     const codex = agentRow(page, "codex");
     await expect(codex).toContainText("Codex didn't finish installing.");
-    await expect(codex).toContainText("The download didn't finish.");
+    await expect(codex).toContainText(
+      "The download didn't finish. Try again, or run Codex's command in Terminal, then press Check again.",
+    );
+    await expect(codex.locator("code")).toHaveText(COMMANDS.codex);
+    await expect(codex.getByRole("link")).toHaveCount(0);
     await expect(codex.getByRole("button", { name: "Try again" })).toBeVisible();
     await expect(codex.getByRole("button", { name: "Check again" })).toBeVisible();
     await picture(page, "install-unfinished", "1440");
