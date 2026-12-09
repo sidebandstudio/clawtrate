@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -694,6 +694,22 @@ describe("a bot made with its instructions", () => {
       ok: false,
       reason: "The instructions are too long.",
     });
+  });
+
+  it("leaves no text of a settled effect in the record's files once it is closed", async () => {
+    const { path, record, worker, status } = worked();
+    const marker = "a line only this test writes, 41c9 ";
+    const instructions = marker.repeat(Math.floor(INSTRUCTIONS_MAX_BYTES / 2 / marker.length));
+    commit(record, "bot.create", { ...NOTES, instructions });
+    await worker.drain();
+    expect(status("notes")).toEqual(["ready", null]);
+    record.close();
+    const folder = dirname(path);
+    const files = readdirSync(folder).filter((name) => name.startsWith(basename(path)));
+    expect(files).toContain(basename(path));
+    for (const name of files) {
+      expect(readFileSync(join(folder, name)).includes(marker), name).toBe(false);
+    }
   });
 
   it("refuses a control character with one plain line, on a connection kept open", async () => {
