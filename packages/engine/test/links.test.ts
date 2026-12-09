@@ -34,7 +34,7 @@ const HOLD: ScriptStep[] = [{ type: "pause", ms: 1 }, ...SAY];
 /** What a turn or a steer of the scripted agent was given. */
 interface Given {
   text: string;
-  links?: readonly TurnLink[];
+  links?: readonly TurnLink[] | undefined;
 }
 
 /** An engine in a new home with the scripted agent as `codex`, and what its agent was given. */
@@ -133,8 +133,6 @@ async function snapshot(peer: Peer, taskId: string): Promise<Frame> {
 const people = (frame: Frame) =>
   (frame.messages as Frame[]).filter((each) => each.role === "person");
 
-const LINE = "<linked-tasks>The person linked tasks you may read with read_task: ";
-
 describe("a message that links tasks", () => {
   it("links one task or several, in the snapshot and a follower's events, and tells the agent", async () => {
     const { port, given } = await engine();
@@ -211,7 +209,7 @@ describe("a message that links tasks", () => {
       [[other, archived], LINK_ARCHIVED],
     ] as const) {
       expect(
-        await command(peer, "message.send", { taskId, text: "See", links: links as Frame[] }),
+        await command(peer, "message.send", { taskId, text: "See", links }),
         JSON.stringify(links),
       ).toMatchObject({ ok: false, reason });
     }

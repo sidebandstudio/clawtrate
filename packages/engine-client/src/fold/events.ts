@@ -154,7 +154,7 @@ export const PROJECT: Record<string, Projector> = {
         fromBot: null,
         file: null,
         files: [],
-      links: [],
+        links: [],
         checkInId: null,
         line: null,
         createdAt: Number(each.at),
