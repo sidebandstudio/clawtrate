@@ -1,14 +1,12 @@
 // The one line for what the engine doesn't answer yet: its client's refusal, by its class's name or
 // by its fixed sentence as the desktop's IPC and the web host deliver it, gives one grey line and no
 // Try again; any other error is the screen's own.
-import type { TaskFileList } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MenuFailed } from "../src/Composer.tsx";
 import { ENGINE_NOT_AVAILABLE, isNotAvailable, notAvailable } from "../src/NotAvailable.tsx";
 import { modelForm } from "../src/TaskModel.tsx";
-import { taskListForm } from "../src/work/FilesTab.tsx";
 
 /** The client's refusal as it is thrown: its own class's name and its sentence. */
 function refusal(): Error {
@@ -51,20 +49,6 @@ describe("the engine's not available line", () => {
 });
 
 describe("the screens that use it", () => {
-  const list = { files: [], checkedAt: 1 } as unknown as TaskFileList;
-
-  it("keeps the file list's line while it is read again, until a read succeeds", () => {
-    const refused = { list: null, error: ENGINE_NOT_AVAILABLE, failure: refusal() };
-    expect(taskListForm({ ...refused, loading: false })).toBe("unavailable");
-    // The tab shown again, a reconnect or a file change reads again: still the line, no skeleton.
-    expect(taskListForm({ ...refused, loading: true })).toBe("unavailable");
-    expect(taskListForm({ list, loading: false, error: null })).toBe("list");
-    // Any other failure is the tab's own, and a read under way is its skeleton.
-    const other = { list: null, error: "No answer.", failure: new Error("No answer.") };
-    expect(taskListForm({ ...other, loading: false })).toBe("failed");
-    expect(taskListForm({ ...other, loading: true })).toBe("loading");
-  });
-
   it("tells screen readers of the composer menu's line, as its own error did", () => {
     const unavailable = renderToStaticMarkup(
       createElement(MenuFailed, { error: ENGINE_NOT_AVAILABLE, failure: refusal() }),

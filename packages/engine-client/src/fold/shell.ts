@@ -76,6 +76,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
     ...choiceOf(task, bot),
+    ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
   };
 }
 

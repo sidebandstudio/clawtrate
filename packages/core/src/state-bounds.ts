@@ -1136,6 +1136,7 @@ const task = flagged<Task>()({
   channel: NAME,
   startedBy: object<TaskStarter>()({ botId: ID, fromKey: ID }),
   stillSettingUp: ID,
+  filesRev: NUMBER,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);

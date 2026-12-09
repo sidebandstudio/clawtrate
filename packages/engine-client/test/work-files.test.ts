@@ -1,0 +1,226 @@
+// The Files tab on the engine: the files a bot changed in a task and its own folder, listed and
+// read through the session, against a real engine in this process.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { ChangedFile, ScriptStep } from "@clawtrate/agents";
+import { GATEWAY_CHANGED_MESSAGE, type ClawtrateState, type FileRead } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { createEngineSession } from "../src/index.ts";
+import { bot, engine, peer, until, type Peer } from "./engine.ts";
+
+const SAY: ScriptStep = { type: "say", pieces: ["Done."] };
+
+/** A completed work item that changed these files, as an agent reports it. */
+const changed = (id: string, changes: ChangedFile[]): ScriptStep => ({
+  type: "work",
+  id,
+  kind: "file_change",
+  title: changes[0]!.path,
+  status: "completed",
+  changes,
+});
+
+/** A bot whose task's turns play `turns`, and its folder, which the test writes as its agent would. */
+async function botWith(turns: ScriptStep[][]) {
+  const started = await engine(turns);
+  const me = await peer(started.address);
+  const botId = await bot(me);
+  const folder = join(started.home, "bots", botId);
+  const write = (path: string, text: string) => {
+    mkdirSync(join(folder, path, ".."), { recursive: true });
+    writeFileSync(join(folder, path), text);
+  };
+  return { ...started, me, botId, write };
+}
+
+const rowOf = (state: ClawtrateState, botId: string, key: string) =>
+  state.tasksByBot[botId]?.find((task) => task.key === key);
+
+/** The task's row once its turn ended with its list of changed files at `rev`. */
+const atRev = (me: Peer, botId: string, key: string, rev: number) =>
+  until(me.client, (state) => {
+    const row = rowOf(state, botId, key);
+    const ended = row?.status !== "running" && row?.status !== "queued";
+    return row?.filesRev === rev && ended && row.preview === "Done." && row;
+  });
+
+const text = (read: FileRead) => {
+  if (read.status !== "content") throw new Error(`not read: ${read.status}`);
+  return Buffer.from(read.transfer.data, "base64").toString();
+};
+
+const workspaceReads = (me: Peer) =>
+  me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === "bot.workspace");
+
+describe("the files a bot changed in a task, on the engine", () => {
+  it("lists each by its name, reads its bytes, and lists again when the list moves", async () => {
+    const { me, botId, write } = await botWith([
+      [
+        changed("w1", [
+          { path: "notes.md", kind: "made" },
+          { path: "plans/garden.txt", kind: "changed" },
+        ]),
+        SAY,
+      ],
+      [changed("w2", [{ path: "later.txt", kind: "made" }]), SAY],
+    ]);
+    write("notes.md", "# Notes\n");
+    write("plans/garden.txt", "Roses on Tuesday.\n");
+    const { key } = await me.apply({ type: "createTask", botId, label: null, text: "Write." });
+    const first = await atRev(me, botId, key, 1);
+
+    const list = await me.apply({ type: "listTaskFiles", key });
+    expect(
+      list.files
+        .map(({ name, path }) => ({ name, path }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    ).toEqual([
+      { name: "garden.txt", path: "plans/garden.txt" },
+      { name: "notes.md", path: "notes.md" },
+    ]);
+    expect(list.omitted).toBe(0);
+    const read = await me.apply({ type: "readTaskFile", key, path: "plans/garden.txt" });
+    expect(text(read)).toBe("Roses on Tuesday.\n");
+    expect(read.status === "content" && read.facts.name).toBe("garden.txt");
+
+    // A shell that moves no list keeps the task's row, so nothing reads it again.
+    const other = await me.apply({ type: "newTask", botId, label: "Other" });
+    await until(me.client, (state) => rowOf(state, botId, other.key));
+    expect(rowOf(me.client.state, botId, key)).toBe(first);
+
+    write("later.txt", "Later.\n");
+    await me.apply({ type: "sendMessage", key, text: "More.", mode: "auto", attachmentIds: [] });
+    const second = await atRev(me, botId, key, 2);
+    expect(second).not.toBe(first);
+    const again = await me.apply({ type: "listTaskFiles", key });
+    expect(again.files.map((file) => file.name)).toContain("later.txt");
+    expect(again.files).toHaveLength(3);
+  });
+
+  it("shows a name with a control character cleaned, and reads it by its path", async () => {
+    const odd = "bell\u0007notes.txt";
+    const { me, botId, write } = await botWith([
+      [changed("w1", [{ path: odd, kind: "made" }]), SAY],
+    ]);
+    write(odd, "Ding.\n");
+    const { key } = await me.apply({ type: "createTask", botId, label: null, text: "Write." });
+    await atRev(me, botId, key, 1);
+
+    const [file] = (await me.apply({ type: "listTaskFiles", key })).files;
+    expect(file).toMatchObject({ name: "bell�notes.txt", path: odd });
+    const read = await me.apply({ type: "readTaskFile", key, path: file!.path });
+    expect(text(read)).toBe("Ding.\n");
+    expect(read.status === "content" && read.facts.name).toBe("bell�notes.txt");
+  });
+});
+
+describe("a changed file outside the bot's folder, on the engine", () => {
+  it("is listed by its name, with no folder, and not as missing", async () => {
+    const { me, botId } = await botWith([
+      [changed("w1", [{ path: "/elsewhere/notes.txt", kind: "changed" }]), SAY],
+    ]);
+    const { key } = await me.apply({ type: "createTask", botId, label: null, text: "Write." });
+    await atRev(me, botId, key, 1);
+
+    const { files } = await me.apply({ type: "listTaskFiles", key });
+    expect(files).toMatchObject([{ name: "notes.txt", workspacePath: null, missing: false }]);
+  });
+});
+
+describe("the bot's own folder, on the engine", () => {
+  it("pages through a folder past one page, one read at a time, and reads a file", async () => {
+    const { me, botId, write } = await botWith([]);
+    for (let n = 0; n < 201; n += 1)
+      write(`many/f-${String(n).padStart(3, "0")}.txt`, `File ${n}.\n`);
+
+    // Two folders asked at once: the engine reads one a connection, so the second waits its turn.
+    const [root, many] = await Promise.all([
+      me.apply({ type: "listWorkspace", botId, path: "", offset: 0 }),
+      me.apply({ type: "listWorkspace", botId, path: "many", offset: 0 }),
+    ]);
+    expect(root.entries.find((entry) => entry.name === "many")).toMatchObject({
+      kind: "directory",
+    });
+    expect(many.entries).toHaveLength(200);
+    expect(many.nextOffset).toBe(200);
+    expect(many.totalEntries).toBeGreaterThan(200);
+
+    const rest = await me.apply({ type: "listWorkspace", botId, path: "many", offset: 200 });
+    expect(rest.entries.map((entry) => entry.name)).toEqual(["f-200.txt"]);
+    expect(rest).toMatchObject({ offset: 200, nextOffset: 201, totalEntries: 201 });
+    expect(workspaceReads(me)).toHaveLength(3);
+
+    const read = await me.apply({
+      type: "readWorkspaceFile",
+      botId,
+      path: rest.entries[0]!.path,
+      size: null,
+      key: null,
+    });
+    expect(text(read)).toBe("File 200.\n");
+  });
+
+  it("never reads a page drawn on an earlier connection on this one", async () => {
+    const { me, botId, write, address } = await botWith([]);
+    for (let n = 0; n < 201; n += 1) write(`many/f-${String(n).padStart(3, "0")}.txt`, "");
+    await me.apply({ type: "listWorkspace", botId, path: "many", offset: 0 });
+    const before = me.client.state.connection.target;
+
+    await me.client.connect({ url: address });
+    await until(
+      me.client,
+      ({ connection }) => connection.status === "connected" && connection.target !== before,
+    );
+    const reads = workspaceReads(me).length;
+    await expect(
+      me.apply({ type: "listWorkspace", botId, path: "many", offset: 200 }),
+    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    expect(workspaceReads(me)).toHaveLength(reads);
+  });
+
+  it("sends a read that waited its turn only to the engine it was asked of", async () => {
+    const first = await engine([]);
+    const second = await engine([]);
+    let moved = false;
+    const me: Peer = await peer(first.address, {
+      rewrite(frame) {
+        if (frame.kind !== "bot.workspace" || moved) return;
+        moved = true;
+        // The first read is on its way, the second waits behind it: the client goes elsewhere.
+        queueMicrotask(() => void me.client.connect({ url: second.address }));
+      },
+    });
+    const botId = await bot(me);
+    const [slow, waited] = await Promise.allSettled([
+      me.apply({ type: "listWorkspace", botId, path: "", offset: 0 }),
+      me.apply({ type: "listWorkspace", botId, path: "", offset: 0 }),
+    ]);
+    expect(slow.status).toBe("rejected");
+    expect(waited).toMatchObject({
+      status: "rejected",
+      reason: { message: GATEWAY_CHANGED_MESSAGE },
+    });
+    await until(
+      me.client,
+      ({ connection }) =>
+        connection.status === "connected" && connection.gatewayUrl === second.address,
+    );
+    expect(me.sockets[1]!.sent.filter((frame) => frame.kind === "bot.workspace")).toEqual([]);
+  });
+
+  it("keeps each viewer's page marks its own", async () => {
+    const { me, botId, write } = await botWith([]);
+    for (let n = 0; n < 201; n += 1) write(`many/f-${String(n).padStart(3, "0")}.txt`, "");
+    const other = createEngineSession(me.client);
+    await me.apply({ type: "listWorkspace", botId, path: "many", offset: 0 });
+    const reads = workspaceReads(me).length;
+
+    await expect(
+      other.apply({ type: "listWorkspace", botId, path: "many", offset: 200 }),
+    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    expect(workspaceReads(me)).toHaveLength(reads);
+    const rest = await me.apply({ type: "listWorkspace", botId, path: "many", offset: 200 });
+    expect(rest.entries.map((entry) => entry.name)).toEqual(["f-200.txt"]);
+    other.dispose();
+  });
+});
