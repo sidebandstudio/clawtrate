@@ -247,6 +247,16 @@ describe("a bot's Settings on the engine", () => {
     expect(html).toContain('data-testid="bot-fast-mode-switch"');
     expect(html).toContain("Fast mode is quicker and costs more");
     expect(html).not.toContain("gateway");
+
+    // Fast mode left on, on a model the list doesn't say can run fast: no switch beside it.
+    const unlisted = foldAccounts(
+      { ...initialState, connection: connectionOf(true) },
+      { ...listed, bots: [{ ...SHELL.bots[0]!, model: "gpt-old", fast: true }] },
+      { gatewayId: "gw", target: 1, connectedAt: 9 },
+      9,
+    ).accounts;
+    expect(unlisted.bindings[0]).toMatchObject({ model: "gpt-old", fast: true });
+    expect(draw(true, "ready", unlisted)).not.toContain('data-testid="bot-fast-mode-switch"');
   });
 });
 

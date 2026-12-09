@@ -798,8 +798,11 @@ export function BotSettings({
             <UpdateOpenClawNote />
           </>
         )}
-        {/* A model the gateway confirms fast mode does nothing for shows no switch. */}
-        {rowFor(accounts, provider, model, mainModels)?.supportsFast !== false && (
+        {/* A model the gateway confirms fast mode does nothing for shows no switch; on the engine,
+            only a model whose list says it can run fast shows one. */}
+        {(engine
+          ? rowFor(accounts, provider, model, mainModels)?.supportsFast === true
+          : rowFor(accounts, provider, model, mainModels)?.supportsFast !== false) && (
           <BotFastMode
             binding={binding}
             gatewayDefault={accounts.defaults?.fast ?? null}

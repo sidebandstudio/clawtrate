@@ -160,6 +160,46 @@ describe("models on the engine", () => {
     await until(me.client, () => me.client.bot(botId)?.fast === true && binding()?.fast === true);
   });
 
+  it("writes only the model when a bot or a task changes it: their fast mode stays", async () => {
+    const { address } = await engine([], listing(LISTED));
+    const me = await peer(address);
+    await until(me.client, (state) => codexModels(state).length === 3);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Garden" });
+    const task = { key, botId, sessionId: key };
+    const row = () => me.client.state.tasksByBot[botId]?.find((each) => each.key === key);
+    await me.apply({ type: "setBotFastMode", botId, on: true, stamp: stamp(me.client) });
+    await me.apply({
+      type: "setTaskModel",
+      task,
+      stamp: stamp(me.client),
+      patch: { fastMode: true },
+    });
+
+    // Onto a model that can't run fast: no fast in what goes.
+    const sent = (kind: string) =>
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.kind === kind)
+        .map((frame) => frame.payload as Record<string, unknown>);
+    const before = { bot: sent("bot.update").length, task: sent("task.model.set").length };
+    await me.apply({
+      type: "setBotModel",
+      botId,
+      model: "gpt-b",
+      effort: null,
+      stamp: stamp(me.client),
+    });
+    const patch = { model: "codex/gpt-b" };
+    await me.apply({ type: "setTaskModel", task, stamp: stamp(me.client), patch });
+    expect(sent("bot.update").slice(before.bot)).toEqual([{ botId, model: "gpt-b", effort: null }]);
+    expect(sent("task.model.set").slice(before.task)).toEqual([{ taskId: key, model: "gpt-b" }]);
+
+    await until(me.client, () => me.client.bot(botId)?.model === "gpt-b");
+    expect(me.client.bot(botId)?.fast).toBe(true);
+    expect(row()).toMatchObject({ modelOverride: "codex/gpt-b", fast: { mode: true, own: true } });
+  });
+
   it("refreshes an agent's models with a look, and says what it found", async () => {
     let models = LISTED.slice(0, 1);
     const { address, clock } = await engine([], {

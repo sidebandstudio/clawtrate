@@ -258,8 +258,12 @@ export function TaskModel({
   const binding = accounts.bindings.find((each) => each.botId === task.botId);
   const fastLine = taskFastLine(task.fast, bot.name, binding);
   const fastSwitch = (modelRow: CatalogModel | undefined, offered: boolean) => {
-    // No switch where the gateway reports no fast mode, or confirms it does nothing for the model.
-    if (!task.fast || !offersFastMode(modelRow)) return null;
+    // No switch where the gateway reports no fast mode, or confirms it does nothing for the model;
+    // on the engine, only where its agent's list says the model can run fast.
+    const offers = engine
+      ? modelsOf(accounts, ref.provider).find((m) => m.id === ref.model)?.supportsFast === true
+      : offersFastMode(modelRow);
+    if (!task.fast || !offers) return null;
     const fast = task.fast;
     const going = status.kind === "saving" ? status.patch.fastMode : undefined;
     // While a press goes, what was chosen.

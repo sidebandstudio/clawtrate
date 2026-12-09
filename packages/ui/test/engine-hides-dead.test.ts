@@ -209,6 +209,23 @@ describe("the main window and a task on the engine", () => {
     );
     expect(html).toContain('data-testid="task-effort-select"');
     expect(html).toContain('data-testid="task-fast-mode-switch"');
+    // Its own fast mode left on, on a model the list doesn't say can run fast: no switch.
+    const unlisted = (state: ClawtrateState): ClawtrateState => {
+      const shown = listed(state);
+      return {
+        ...shown,
+        tasksByBot: {
+          ada: shown.tasksByBot.ada!.map((task) => ({
+            ...task,
+            modelOverride: "codex/gpt-old",
+            fast: { mode: true, from: "task" as const, own: true },
+          })),
+        },
+      };
+    };
+    expect(text(draw(true, undefined, unlisted))).not.toContain(
+      'data-testid="task-fast-mode-switch"',
+    );
     // On a gateway the model goes by its id, as before.
     expect(text(draw(false, undefined, listed))).toContain('aria-label="Model: default"');
   });
