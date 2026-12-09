@@ -55,6 +55,7 @@ import {
 } from "./live.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import {
+  chipTag,
   chosenText,
   leadingCommand,
   tasksRefusal,
@@ -62,6 +63,7 @@ import {
   MAX_SHOWN,
   MENU_WORDS,
   menuAt,
+  OWN_MARK,
   sentText,
   shown,
   TAG,
@@ -247,6 +249,21 @@ function menuCovered(state: MenuState | null, trigger: "/" | "@", query: string)
   const loaded = state.query.toLowerCase();
   const typed = query.toLowerCase();
   return state.complete ? typed.includes(loaded) : typed === loaded;
+}
+
+/**
+ * The grey detail at a "/" or "@" row's end: whose a row is, in words. On the engine, a bot's own
+ * skill is "<Bot>'s own" and the agent's rows have none.
+ */
+export function MenuRowTag({ row, bot }: { row: MenuRow; bot: string }) {
+  if (row.source === undefined) return <span className="composer-menu-tag">{TAG[row.kind]}</span>;
+  if (row.source === "agent") return null;
+  return (
+    <span className="composer-menu-tag own">
+      <span>{bot}</span>
+      {OWN_MARK}
+    </span>
+  );
 }
 
 /** Whether `text` is a stop the person typed that must never wait on a menu read. */
@@ -1574,7 +1591,7 @@ export function Composer({
                       {row.description && (
                         <span className="composer-menu-description">{row.description}</span>
                       )}
-                      <span className="composer-menu-tag">{TAG[row.kind]}</span>
+                      <MenuRowTag row={row} bot={bot.name} />
                     </li>
                   ))}
                 </ul>
@@ -1599,7 +1616,9 @@ export function Composer({
                   data-testid="token-chip"
                   aria-busy={token.attach ? true : undefined}
                 >
-                  <span className="chip-tag">{TAG[token.kind]}</span>
+                  <span className="chip-tag">
+                    {chipTag(token.kind, threadLinks?.engine === true)}
+                  </span>
                   <b>{shown(token)}</b>
                   <button
                     type="button"
