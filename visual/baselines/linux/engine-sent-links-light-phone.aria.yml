@@ -63,15 +63,15 @@
       - code: du
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
-    - paragraph:
-      - text: What did
-      - button "Heat pump vs. gas furnace"
-      - text: decide? Also Old router thread No longer available and Trip plan On another gateway .
-    - group "Otto, thinking.": Thinking
+    - paragraph: Check these against the disk report
+    - paragraph: Log cleanup on every machine in the rack before the disks fill up · Archived Old backups · No longer there Seed order · No longer linked
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
     - status
   - button "Attach files"
   - textbox "Message Otto"
-  - button "Stop Otto"
-  - button "Request a steer" [disabled]
-  - status: Otto is working
+  - button "Send" [disabled]
+  - status
 - status

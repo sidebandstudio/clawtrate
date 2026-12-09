@@ -1,7 +1,46 @@
+- banner: Clawtrate
 - status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
-  - button "Back to bots"
-  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
@@ -64,7 +103,7 @@
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - paragraph: Check these against the disk report
-    - paragraph: Log cleanup on every machine in the rack before the disks fill up · Archived Old backups · No longer there
+    - paragraph: Log cleanup on every machine in the rack before the disks fill up · Archived Old backups · No longer there Seed order · No longer linked
     - toolbar "Message actions":
       - button "Add a reaction"
       - button "Reply in a thread"
