@@ -1,9 +1,11 @@
 // Claude Code's permission callback: a question to the person (the AskUserQuestion tool) becomes a
 // question request, answered as that tool's result; in the asking mode any other tool call becomes
-// an approval request. Every request can be declined. Outside the asking mode tools just run.
+// an approval request, but for a read of a file handed to the task. Every request can be declined.
+// Outside the asking mode tools just run.
 
 import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
+import { isFileInside } from "../paths.ts";
 import { ASK_TOOL } from "./events.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
@@ -12,6 +14,9 @@ export const DECLINE = "decline";
 const DECLINE_OPTION: RequestOption = { id: DECLINE, label: "Decline" };
 const ALLOW_ONCE: RequestOption = { id: "allow_once", label: "Allow" };
 const ALWAYS_ALLOW: RequestOption = { id: "always_allow", label: "Always allow" };
+
+/** Claude Code's tool that reads one file, by its absolute `file_path`. */
+const READ_TOOL = "Read";
 
 interface Waiting {
   readonly event: RequestEvent;
@@ -27,11 +32,14 @@ interface Question {
 export class Asks {
   readonly #emit: (event: AgentEvent) => void;
   readonly #asking: boolean;
+  readonly #filesFolder: string | undefined;
   readonly #waiting = new Map<string, Waiting>();
 
-  constructor(emit: (event: AgentEvent) => void, asking: boolean) {
+  /** `filesFolder`: the task's handed files, which a read takes without asking. */
+  constructor(emit: (event: AgentEvent) => void, asking: boolean, filesFolder?: string) {
     this.#emit = emit;
     this.#asking = asking;
+    this.#filesFolder = filesFolder;
   }
 
   /** Answers Claude Code's permission callback for a tool call of the turn `turnId`. */
@@ -68,7 +76,9 @@ export class Asks {
       const updatedInput = { questions: input.questions, answers: Object.fromEntries(given) };
       return { behavior: "allow", updatedInput, toolUseID };
     }
-    if (!this.#asking) return { behavior: "allow", updatedInput: input, toolUseID };
+    if (!this.#asking || this.#readsHanded(toolName, input)) {
+      return { behavior: "allow", updatedInput: input, toolUseID };
+    }
     const always = (options.suggestions?.length ?? 0) > 0 && !options.suppressAlwaysAllowRule;
     const choices = always
       ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
@@ -105,6 +115,21 @@ export class Asks {
       toolUseID,
       decisionClassification: "user_reject",
     };
+  }
+
+  /**
+   * A read of one file handed to the task: Claude Code's read tool, its path a plain file below
+   * the task's files folder with no link on the way. A write, an edit or a command there is asked.
+   */
+  #readsHanded(toolName: string, input: Record<string, unknown>): boolean {
+    const folder = this.#filesFolder;
+    const path = input.file_path;
+    return (
+      toolName === READ_TOOL &&
+      folder !== undefined &&
+      typeof path === "string" &&
+      isFileInside(folder, path)
+    );
   }
 
   /** Emits the answered request; Claude Code gets its result once every part is answered. */

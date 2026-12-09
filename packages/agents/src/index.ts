@@ -13,6 +13,7 @@ export {
   isCommandName,
 } from "./commands.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
+export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
 export { ProgramNotFoundError, programOnPath } from "./find.ts";
 export {
   CLAUDE_HOME_VARIABLE,

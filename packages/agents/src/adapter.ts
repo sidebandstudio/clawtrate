@@ -39,6 +39,11 @@ export interface OpenSessionInput {
   /** Only true runs the program in its faster, costlier mode; otherwise it is told standard. */
   readonly fast?: boolean;
   readonly permissionMode?: PermissionMode;
+  /**
+   * The folder of the files handed to this task's turns, which the agent reads without asking in
+   * every mode: a plain file below it, reached with no link on the way. Nothing wider.
+   */
+  readonly filesFolder?: string;
   /** Values no event may show, as the caller names them; a tool server's token is always one. */
   readonly secrets?: readonly string[];
 }

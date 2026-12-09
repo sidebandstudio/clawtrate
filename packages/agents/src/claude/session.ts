@@ -140,7 +140,11 @@ export class ClaudeSession implements AgentSession {
     this.#deps = deps;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
     this.#translator = new Translator(this.#secrets);
-    this.#asks = new Asks((event) => this.#emit(event), input.permissionMode === "ask");
+    this.#asks = new Asks(
+      (event) => this.#emit(event),
+      input.permissionMode === "ask",
+      input.filesFolder,
+    );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
     this.#inForce = {

@@ -13,6 +13,7 @@ import {
   ScriptedAgent,
   type AgentAdapter,
   type AgentCapabilities,
+  type OpenSessionInput,
   type ScriptStep,
   type TurnFile,
 } from "@clawtrate/agents";
@@ -89,6 +90,7 @@ async function engine(
   });
   const given: Given[] = [];
   const steered: Given[] = [];
+  const opened: OpenSessionInput[] = [];
   const seen = (text: string, files: readonly TurnFile[] = []): Given => ({
     text,
     files: files.map((file) => ({
@@ -100,6 +102,7 @@ async function engine(
     kind: agent.kind,
     capabilities: () => agent.capabilities(),
     async openSession(input) {
+      opened.push(input);
       const session = await agent.openSession(input);
       return {
         subscribe: (listener) => session.subscribe(listener),
@@ -126,7 +129,7 @@ async function engine(
     released = true;
     for (const resolve of held.splice(0)) resolve();
   };
-  return { home, clock, engine: started, given, steered, release };
+  return { home, clock, engine: started, given, steered, opened, release };
 }
 
 /** The next frame `match` takes; the others are skipped. */
@@ -753,7 +756,7 @@ const sentId = (result: Frame): string => (result.made as string[])[0] as string
 
 describe("the agent's files", () => {
   it("hands the turn its files by path and type, as copies under their own names", async () => {
-    const { home, port, given } = await started();
+    const { home, port, given, opened } = await started();
     const peer = await owner(port);
     const { taskId } = await botAndTask(peer);
     const picture = await putFile(peer, taskId, "photo.png", PICTURE);
@@ -780,6 +783,8 @@ describe("the agent's files", () => {
         ],
       },
     ]);
+    // The session reads the task's own folder without asking, the files a later turn brings too.
+    expect(opened.map((input) => input.filesFolder)).toEqual([folder]);
     // The copies stay for later turns; the stored message is the person's words and the files' facts.
     expect(existsSync(join(folder, picture, "photo.png"))).toBe(true);
     const person = messagesOf(shown).find((each) => each.role === "person");
