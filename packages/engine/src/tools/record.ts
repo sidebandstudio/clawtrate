@@ -218,7 +218,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const body = words(text) ?? "";
     // A name given is checked as every check-in's is; without one, it is made from the text.
     const named = command.payload.name;
-    const name = typeof named === "string" ? named : nameFrom(titleFrom(body)) || "Check-in";
+    const name = typeof named === "string" ? named : nameFrom(titleFrom(body)) || "Routine";
     const payload = { botId: bot.id, name, text: body, schedule, target };
     const created = createCheckIn(state, { ...command, payload }, newId, "bot");
     if ("refused" in created) return created;
@@ -233,7 +233,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const events: NewEvent[] = [{ kind: "checkin.created", payload: { checkIn } }];
     const first = clockTime(Number(checkIn.nextRunAt), lineZone(schedule));
     const line =
-      `${bot.name} scheduled the check-in "${checkIn.name}", ${howOften(schedule)}` +
+      `${bot.name} scheduled the routine "${checkIn.name}", ${howOften(schedule)}` +
       `${checkIn.target === "new-task" ? ", each run in a new task" : ""}: ` +
       `"${cutAtWord(oneLine(body), LINE_TEXT_CHARS)}" Its first run is ${first}.`;
     const ordinal = (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1;

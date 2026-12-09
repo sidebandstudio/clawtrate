@@ -86,7 +86,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
       checkInId === undefined
         ? undefined
         : db.prepare("SELECT * FROM check_ins WHERE id = ?").get(checkInId);
-    if (row === undefined) return { refused: "That check-in does not exist." };
+    if (row === undefined) return { refused: "That routine does not exist." };
     return { value: listed(toCheckIn(row)) };
   },
 
@@ -104,7 +104,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
       const known = db
         .prepare("SELECT 1 FROM check_in_runs WHERE id = ? AND check_in_id = ? AND fired_at = ?")
         .get(after.id, checkInId, after.at);
-      if (known === undefined) return { refused: "That run is not in the check-in." };
+      if (known === undefined) return { refused: "That run is not in the routine." };
     }
     const rows = db
       .prepare(

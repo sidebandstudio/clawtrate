@@ -413,6 +413,8 @@ That each program loads a skill from its working folder's place, follows a link 
 
 ### Check-ins
 
+A person sees check-ins as routines: every line and refusal of the engine's about one that a person can read says routine (such as `The routine "<name>" was missed at <when>.`), while the code's names, commands, events and the bot's `schedule_check_in` tool keep check-in.
+
 A check-in's `madeBy` and `source` are the engine's to say, from how its command came in: a client's `checkin.create` is the person's, one the import commits under the engine's own ids is the import's and keeps its `source`, and one a bot schedules with its `schedule_check_in` tool is that bot's. A client's `checkin.create` that names `source`, and a `checkin.create` or `checkin.update` that names `madeBy`, is refused.
 
 Each run that `checkin.runs` gives has `turn`: `{ state, failureKind?, failureMessage?, startedAt, endedAt }` for the turn it started, read from that turn's row when the page is served (one statement for the page), with `state` `running` (queued or running), `done`, `failed` or `stopped` and the failure as the turn keeps it; null when the run started no turn or the turn went with its task.

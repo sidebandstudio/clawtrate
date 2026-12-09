@@ -179,7 +179,7 @@ function checkInFrom(
   const parsed = parseSchedule(given);
   if ("refused" in parsed) return when.kind === "cron" ? "scheduleExpressions" : "scheduleTimes";
   // The source's name made one line, else one made from its text.
-  const name = nameFrom(schedule.name) || nameFrom(titleFrom(message)) || "Check-in";
+  const name = nameFrom(schedule.name) || nameFrom(titleFrom(message)) || "Routine";
   return { name, text: message, schedule: parsed };
 }
 

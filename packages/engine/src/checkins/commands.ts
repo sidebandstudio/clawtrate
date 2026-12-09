@@ -17,7 +17,7 @@ import type { CheckIn, CheckInRun, CheckInTarget, RunStatus } from "./state.ts";
 /** A check-in's name is at most this many characters, as a person sees them. */
 export const CHECKIN_NAME_MAX_CHARS = 80;
 const NAME_REFUSED =
-  `A check-in's name is one line of at most ${CHECKIN_NAME_MAX_CHARS} characters, ` +
+  `A routine's name is one line of at most ${CHECKIN_NAME_MAX_CHARS} characters, ` +
   "with no control or hidden characters.";
 
 /** `value` as a check-in's name, or undefined when it is not one. Every maker's is held to this. */
@@ -79,7 +79,7 @@ export function clockTime(at: number, timeZone: string): string {
 /** The line a run of missed runs leaves in the check-in's task. */
 export function missedLine(checkIn: CheckIn, slot: number): string {
   const when = clockTime(slot, lineZone(checkIn.schedule));
-  return `The check-in "${checkIn.name}" was missed at ${when}.`;
+  return `The routine "${checkIn.name}" was missed at ${when}.`;
 }
 
 /**
@@ -180,16 +180,16 @@ function fieldsOf(
 ): { name?: string; text?: string; schedule?: Schedule; target?: CheckInTarget } | string {
   const out: { name?: string; text?: string; schedule?: Schedule; target?: CheckInTarget } = {};
   if ("name" in payload || !partial) {
-    if (text(payload, "name") === undefined) return "A check-in needs a name.";
+    if (text(payload, "name") === undefined) return "A routine needs a name.";
     const name = checkInName(payload.name);
     if (name === undefined) return NAME_REFUSED;
     out.name = name;
   }
   if ("text" in payload || !partial) {
     const value = text(payload, "text");
-    if (value === undefined) return "A check-in needs text.";
+    if (value === undefined) return "A routine needs text.";
     if (Buffer.byteLength(value) > CHECKIN_TEXT_MAX_BYTES) return "That text is too long.";
-    if (value.includes("\u0000")) return "A check-in's text cannot hold a NUL character.";
+    if (value.includes("\u0000")) return "A routine's text cannot hold a NUL character.";
     out.text = value;
   }
   if ("schedule" in payload || !partial) {
@@ -215,16 +215,16 @@ function checkInOf(state: StateView, command: Command): CheckIn | undefined {
   return id === undefined ? undefined : state.checkIn(id);
 }
 
-const GONE = { refused: "That check-in does not exist." };
+const GONE = { refused: "That routine does not exist." };
 
 /** The next run of a check-in that has just fired at `due`: none left for a `once`. */
 const afterFiring = (checkIn: CheckIn, at: number): number | null =>
   checkIn.schedule.kind === "once" ? null : nextRun(checkIn.schedule, at);
 
 /** Why a client's command that names who made a check-in is refused. */
-const MADE_BY_REFUSED = "Who made a check-in is not given: the engine sets it.";
+const MADE_BY_REFUSED = "Who made a routine is not given: the engine sets it.";
 /** Why a client's `checkin.create` that names a source is refused: only the import gives one. */
-const SOURCE_REFUSED = "A check-in's source is the import's to give, not a client's.";
+const SOURCE_REFUSED = "A routine's source is the import's to give, not a client's.";
 
 /**
  * A check-in from a command's payload, made by `by`; one with a `source` is the import's. Only the

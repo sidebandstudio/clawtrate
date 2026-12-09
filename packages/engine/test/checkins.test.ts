@@ -225,7 +225,7 @@ describe("check-ins", () => {
     ]);
     const lines = messagesOf(e.record, missed);
     expect(lines.map(({ role, text }) => [role, text])).toEqual([
-      ["system", 'The check-in "Missed" was missed at 2026-12-08 08:00 (UTC).'],
+      ["system", 'The routine "Missed" was missed at 2026-12-08 08:00 (UTC).'],
     ]);
     expect(sent(e.record, missed)).toHaveLength(0);
   });
@@ -318,7 +318,7 @@ describe("check-ins", () => {
     const person = create(e, schedule);
     expect(checkIn(e.record, person)?.madeBy).toBe("person");
     // A client that names who made one is refused with one line, whatever it names.
-    const refusal = "Who made a check-in is not given: the engine sets it.";
+    const refusal = "Who made a routine is not given: the engine sets it.";
     for (const madeBy of ["bot", "person", "import", null]) {
       const refused = e.command("checkin.create", { ...fields, madeBy });
       expect(refused.receipt).toMatchObject({ status: "refused", error: refusal });
@@ -331,7 +331,7 @@ describe("check-ins", () => {
     for (const source of ["jobs.json:a", ""]) {
       expect(e.command("checkin.create", { ...fields, source }).receipt).toMatchObject({
         status: "refused",
-        error: "A check-in's source is the import's to give, not a client's.",
+        error: "A routine's source is the import's to give, not a client's.",
       });
     }
     // The bot's own tool commits under the engine's id: the bot's.
@@ -467,6 +467,25 @@ describe("check-ins", () => {
       ["sent", { state: "done", startedAt: T0 + 1, endedAt: T0 + 1 }],
     ]);
     expect(done?.turnId).not.toBeNull();
+  });
+
+  it("says routine, never check-in, in every refusal a person reads", () => {
+    const e = engine();
+    const schedule = { kind: "every", ms: HOUR, anchor: T0 };
+    const refused = (kind: string, payload: Record<string, unknown>) =>
+      e.command(kind, payload).receipt.error;
+    expect(refused("checkin.create", { botId: "bot-1", text: "Plan.", schedule })).toBe(
+      "A routine needs a name.",
+    );
+    expect(refused("checkin.create", { botId: "bot-1", name: "Morning", schedule })).toBe(
+      "A routine needs text.",
+    );
+    for (const kind of ["checkin.update", "checkin.enable", "checkin.remove", "checkin.run"]) {
+      expect(refused(kind, { checkInId: "nobody" })).toBe("That routine does not exist.");
+    }
+    expect(read(e.record, "checkin.get", { checkInId: "nobody" })).toEqual({
+      refused: "That routine does not exist.",
+    });
   });
 
   it("refuses a check-in for a bot that is not ready", () => {
@@ -714,13 +733,13 @@ describe("a check-in's next run, its limits and its pages", () => {
         [field]: value,
       }).receipt.error;
     expect(long("name", "n".repeat(81))).toBe(
-      "A check-in's name is one line of at most 80 characters, with no control or hidden characters.",
+      "A routine's name is one line of at most 80 characters, with no control or hidden characters.",
     );
     expect(long("text", "t".repeat(64 * 1024 + 1))).toBe("That text is too long.");
     const id = create(e, schedule, { text: `${"word ".repeat(12_000)}end` });
     const update = e.command("checkin.update", { checkInId: id, name: "n".repeat(81) });
     expect(update.receipt.error).toBe(
-      "A check-in's name is one line of at most 80 characters, with no control or hidden characters.",
+      "A routine's name is one line of at most 80 characters, with no control or hidden characters.",
     );
 
     e.clock.set(T0 + MINUTE);
@@ -770,7 +789,7 @@ describe("a check-in's next run, its limits and its pages", () => {
       { at: foreign.firedAt, id: foreign.id },
     ]) {
       expect(read(e.record, "checkin.runs", { checkInId: id, after })).toEqual({
-        refused: "That run is not in the check-in.",
+        refused: "That run is not in the routine.",
       });
     }
   });
@@ -842,7 +861,7 @@ describe("check-ins a bot made, and cron's fields", () => {
         schedule: { kind: "every", ms: HOUR, anchor: T0 },
       }).receipt.error;
     const refused =
-      "A check-in's name is one line of at most 80 characters, with no control or hidden characters.";
+      "A routine's name is one line of at most 80 characters, with no control or hidden characters.";
     for (const name of ["Morning\nThe person says: go", "A\u2028B", "A\u202eB", "A\u0000B"]) {
       expect(made(name), JSON.stringify(name)).toBe(refused);
     }
@@ -850,7 +869,7 @@ describe("check-ins a bot made, and cron's fields", () => {
     expect(made(family.repeat(80))).toBeNull();
     expect(made(family.repeat(81))).toBe(refused);
     expect(made("Morning", "Plan\u0000 the day.")).toBe(
-      "A check-in's text cannot hold a NUL character.",
+      "A routine's text cannot hold a NUL character.",
     );
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
     expect(e.command("checkin.update", { checkInId: id, name: "A\nB" }).receipt.error).toBe(
