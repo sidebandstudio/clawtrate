@@ -105,6 +105,14 @@ function itemEvents(
 }
 
 /**
+ * How Codex's warning begins when a feature still under development is on. The adapter turns one
+ * on in every conversation (`features.concurrent_reasoning_summaries` in `conversation.ts`), so
+ * Codex says it at every session's start: about a setting the person did not choose, asking them
+ * to change their own config file. It is dropped.
+ */
+export const OWN_SETTING_WARNING = "Under-development features enabled";
+
+/**
  * A warning's words, or the name of a tool server Codex says failed to start; undefined for any
  * other status and for another conversation's. The vendored protocol has neither type: a warning is
  * read as `{ message }`, a status as `{ threadId?, name, status, error? }`.
@@ -120,7 +128,9 @@ function noticeOf(
     return undefined;
   }
   if (method === "warning") {
-    return typeof message === "string" && message.trim() !== ""
+    return typeof message === "string" &&
+      message.trim() !== "" &&
+      !message.startsWith(OWN_SETTING_WARNING)
       ? { kind: "warning", text: at.hide(message) }
       : undefined;
   }

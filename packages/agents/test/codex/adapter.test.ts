@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { CodexAdapter, type AgentEvent, type RequestEvent } from "../../src/index.ts";
 import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
+import { OWN_SETTING_WARNING } from "../../src/codex/notifications.ts";
 import { FILES_ARE_YOURS } from "../../src/files.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
@@ -329,21 +330,26 @@ describe("the Codex adapter", () => {
     await play.events.until(ended);
     await play.events.until(closed);
     play.player.finish();
+    // Said while the conversation started, before anyone listened. The warning about the
+    // feature the adapter's own setting turns on is not passed on; the other is.
     expect(play.events.of("notice")).toEqual([
-      // Said while the conversation started, before anyone listened.
       {
         type: "notice",
         notice: {
           kind: "warning",
-          text:
-            "Under-development features enabled: concurrent_reasoning_summaries. To suppress this " +
-            "warning, set `suppress_unstable_features_warning = true` in /srv/person/settings/config.toml.",
+          text: "The model in /srv/person/settings/config.toml is not offered; using the default.",
         },
       },
       { type: "notice", notice: { kind: "tool_server_failed", name: "docs" } },
-      { type: "notice", notice: { kind: "warning", text: "Second warning." } },
-      { type: "notice", notice: { kind: "warning", text: "Third warning." } },
     ]);
+    // The recording holds both.
+    const warnings = play.recording.entries.flatMap((entry) => {
+      const frame = "frame" in entry ? (entry.frame as { method?: string; params?: unknown }) : {};
+      const said = frame.params as { message?: string } | undefined;
+      return frame.method === "warning" ? [said?.message ?? ""] : [];
+    });
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]?.startsWith(OWN_SETTING_WARNING)).toBe(true);
   });
 
   it("starts Codex with its home set to the session's, on top of the environment as given", async () => {

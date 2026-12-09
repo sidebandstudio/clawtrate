@@ -546,9 +546,9 @@ function fileChanges(): Entry[] {
 }
 
 /**
- * What Codex says of itself: a warning and tool servers' start statuses while the conversation
- * starts, before anyone listens, then two more warnings and a tool server of another conversation
- * during the turn.
+ * What Codex says of itself while the conversation starts, before anyone listens: the warning the
+ * adapter's own setting makes it say, another warning, and tool servers' start statuses; then a
+ * tool server of another conversation during the turn.
  */
 function programNotices(): Entry[] {
   const { threadId, turnId } = ids(8);
@@ -558,10 +558,14 @@ function programNotices(): Entry[] {
     note("mcpServer/startupStatus/updated", { threadId, name, status, error: null });
   return [
     ...open.slice(0, -1),
+    // The warning the adapter's own setting makes Codex say, which is dropped, and another.
     note("warning", {
       message:
         "Under-development features enabled: concurrent_reasoning_summaries. To suppress this " +
         "warning, set `suppress_unstable_features_warning = true` in /srv/person/settings/config.toml.",
+    }),
+    note("warning", {
+      message: "The model in /srv/person/settings/config.toml is not offered; using the default.",
     }),
     open.at(-1)!,
     server("clawtrate", "starting"),
@@ -574,8 +578,6 @@ function programNotices(): Entry[] {
       error: "connection refused",
     }),
     ...startTurn(3, threadId, turnId, "Say hi.", { approvalPolicy: "never", sandboxPolicy: FULL }),
-    note("warning", { message: "Second warning." }),
-    note("warning", { message: "Third warning." }),
     note("mcpServer/startupStatus/updated", {
       threadId: "019a0000-0000-7000-8000-0000000000ff",
       name: "elsewhere",
