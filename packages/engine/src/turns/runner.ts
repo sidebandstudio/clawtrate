@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { sep } from "node:path";
 import {
   ProgramNotFoundError,
   type AgentAdapter,
@@ -19,6 +21,8 @@ import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
+import { shownName } from "../bots/index.ts";
+import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { TaskFiles } from "./files.ts";
 import type { Live } from "./live.ts";
 
@@ -171,6 +175,40 @@ const drops = (now: TurnChoice, next: TurnChoice): boolean =>
 const zonedTime = (text: string | undefined): number =>
   text !== undefined && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text) ? Date.parse(text) : NaN;
 
+/** The folder with its links resolved, or undefined when that cannot be told. */
+function realFolderOf(folder: string): string | undefined {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return undefined;
+  }
+}
+
+/** How many of an item's reported paths are taken out of its detail. */
+const DETAIL_PATHS = 50;
+
+/**
+ * A file-change item's detail (a failed change's reason) with each path it reported, and the
+ * session's folder, given as the name the item shows instead.
+ */
+function withoutPaths(
+  held: Pick<Held, "folder" | "realFolder">,
+  reported: readonly { path: string }[],
+  detail: string | undefined,
+): string | undefined {
+  if (detail === undefined) return undefined;
+  let text = detail;
+  for (const { path } of reported.slice(0, DETAIL_PATHS)) {
+    if (typeof path !== "string" || path === "") continue;
+    const named = namedChange(held.folder, held.realFolder, { path, kind: "changed" });
+    text = text.replaceAll(path, named === undefined ? "" : shownName(named.path));
+  }
+  for (const folder of [held.realFolder, held.folder]) {
+    if (folder !== undefined) text = text.replaceAll(`${folder}${sep}`, "").replaceAll(folder, "");
+  }
+  return shownName(text.replace(/[\t\n]/g, " "), 2000);
+}
+
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** A turn that could not run: its agent's program is not on this computer, or the error's words. */
@@ -185,6 +223,9 @@ interface Held {
   /** The bot's setup it was opened with; a change opens a new one. */
   readonly key: string;
   readonly botId: string;
+  /** The bot's folder it runs in, and that folder with its links resolved, as a program may name it. */
+  readonly folder: string;
+  readonly realFolder: string | undefined;
   /** The subscription it was opened under, which what it reports is about. */
   readonly subscription: string;
   /** Opened fresh because its task's conversation was made under another subscription. */
@@ -439,8 +480,28 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return onMessage(turn, event);
       case "work_item": {
         markAnswered(turn);
-        const { id: itemId, kind, status, title, detail } = event;
-        report(turn, "turn.item", { itemId, kind, status, title, detail: detail ?? null });
+        const { id: itemId, kind, status } = event;
+        // Named in the bot's folder, so no full path is written. A file-change item is titled by
+        // those names only, never by what the agent called it.
+        const changes = event.changes?.flatMap((change) => {
+          const named = namedChange(held.folder, held.realFolder, change);
+          return named === undefined ? [] : [named];
+        });
+        const files = kind === "file_change";
+        const title = files ? fileChangeTitle(changes ?? []) : event.title;
+        const detail = files ? withoutPaths(held, event.changes ?? [], event.detail) : event.detail;
+        const changed =
+          changes === undefined
+            ? {}
+            : { changes: changes.slice(0, ITEM_CHANGES_MAX), changesTotal: changes.length };
+        report(turn, "turn.item", {
+          itemId,
+          kind,
+          status,
+          title,
+          detail: detail ?? null,
+          ...changed,
+        });
         return;
       }
       case "request": {
@@ -509,7 +570,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         }
         const sessionId = moved ? null : task.agentSessionId;
         const botId = task.botId;
-        const kept: Held = { session, key, botId, subscription, moved, sessionId, choice };
+        const kept: Held = {
+          session,
+          key,
+          botId,
+          folder: bot.folder,
+          realFolder: realFolderOf(bot.folder),
+          subscription,
+          moved,
+          sessionId,
+          choice,
+        };
         if (granted !== undefined) kept.revoke = granted.revoke;
         // A resumed conversation keeps what it was told when it began: it is told everything again.
         if (!resume) kept.told = start?.told;

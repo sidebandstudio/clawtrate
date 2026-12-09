@@ -23,7 +23,7 @@
     - switch "Show commands"
     - text: Turn time limit isn't available yet.
     - heading "Bots" [level=4]
-    - text: Check-ins isn't available yet.
+    - text: Check-ins aren't available yet.
   - status
 - navigation "Bots":
   - button "Routines"

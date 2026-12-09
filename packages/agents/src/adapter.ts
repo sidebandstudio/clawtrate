@@ -229,6 +229,14 @@ export type WorkItemKind =
 /** `interrupted`: the turn ended while the item was still running. */
 export type WorkItemStatus = "running" | "completed" | "failed" | "interrupted";
 
+/** A file a work item made, changed or removed, at the path the program named: absolute, or relative to the session's folder. */
+export interface ChangedFile {
+  readonly path: string;
+  readonly kind: "made" | "changed" | "removed";
+  /** False when it did not happen: the change failed, was declined or is held for review. */
+  readonly applied?: false;
+}
+
 export interface WorkItemEvent {
   readonly type: "work_item";
   readonly turnId: string;
@@ -237,6 +245,11 @@ export interface WorkItemEvent {
   readonly status: WorkItemStatus;
   readonly title: string;
   readonly detail?: string;
+  /**
+   * A `file_change` item's files. Once it is completed they are what it did; before, the files it
+   * is changing, a kind not known yet given as `changed`.
+   */
+  readonly changes?: readonly ChangedFile[];
 }
 
 export interface RequestOption {

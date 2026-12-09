@@ -7,6 +7,7 @@ import {
   botReaders,
   checkBots,
   createBotResolver,
+  taskFileReaders,
 } from "./bots/work.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import { startControlSocket, type ControlSocket } from "./control.ts";
@@ -267,6 +268,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       readers: {
         ...botReaders({ record, botsRoot }),
+        ...taskFileReaders({ record, botsRoot }),
         ...tools.readers(),
         ...(importFrom === undefined
           ? IMPORT_UNAVAILABLE.readers

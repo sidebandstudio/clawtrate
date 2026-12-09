@@ -1,8 +1,16 @@
 // What a turn's input becomes for Codex, and what Codex's work items become for us.
 
-import type { SteerInput, TurnFile, TurnInput, WorkItemKind, WorkItemStatus } from "../adapter.ts";
+import type {
+  ChangedFile,
+  SteerInput,
+  TurnFile,
+  TurnInput,
+  WorkItemKind,
+  WorkItemStatus,
+} from "../adapter.ts";
 import { withContext } from "../context.ts";
 import { isPicture, withFiles } from "../files.ts";
+import type { FileUpdateChange } from "./protocol/v2/FileUpdateChange.ts";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
 import type { UserInput } from "./protocol/v2/UserInput.ts";
 
@@ -30,9 +38,22 @@ export interface WorkItemView {
   readonly status: WorkItemStatus;
   readonly title: string;
   readonly detail?: string;
+  readonly changes?: readonly ChangedFile[];
 }
 
 const OUTPUT_LINES = 10;
+
+/** What a change did to its files: a move removes the old path and makes the new one. */
+function changedFiles(change: FileUpdateChange): ChangedFile[] {
+  const { path, kind } = change;
+  if (kind.type === "add") return [{ path, kind: "made" }];
+  if (kind.type === "delete") return [{ path, kind: "removed" }];
+  if (kind.move_path === null) return [{ path, kind: "changed" }];
+  return [
+    { path, kind: "removed" },
+    { path: kind.move_path, kind: "made" },
+  ];
+}
 
 /**
  * A work item as shown, or null for what is not one (messages, the person's own input, the rest).
@@ -58,7 +79,11 @@ export function workItem(
     }
     case "fileChange": {
       const title = item.changes.map((change) => change.path).join(", ");
-      return { kind: "file_change", status: status(item.status), title };
+      const shown = status(item.status);
+      const changes = item.changes
+        .flatMap(changedFiles)
+        .map((change) => (shown === "failed" ? { ...change, applied: false as const } : change));
+      return { kind: "file_change", status: shown, title, changes };
     }
     case "webSearch":
       return { kind: "search", status: status(), title: item.query };

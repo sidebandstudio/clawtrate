@@ -125,13 +125,11 @@
     - definition:
       - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
-    - 'button "Account: Your ChatGPT plan. Open."': Account Through Codex on this Mac. Your ChatGPT plan
+    - 'button "Account: Your ChatGPT plan. Open."': Account Your ChatGPT plan
     - 'button "Model: Codex''s default"': Model Codex's default
     - 'button "Effort: Not offered" [disabled]': Effort Not offered
     - button "Memory"
     - heading "Manage" [level=3]
-    - button "Duplicate…"
-    - button "Export…"
     - button "Delete bot…"
   - status: Otto is no longer locked
 - status

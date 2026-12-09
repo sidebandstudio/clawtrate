@@ -39,6 +39,19 @@ export function accountName(
 }
 
 /**
+ * An account's name inside a sentence. The engine's own title for a plan starts lower-case there,
+ * "finishes on your ChatGPT plan"; a name the person gave keeps its own.
+ */
+export function accountInSentence(
+  account: GatewayAccount,
+  accounts: Pick<AccountsState, "labels" | "accounts">,
+): string {
+  const name = accountName(account, accounts);
+  const plan = account.title !== undefined && account.title !== account.label;
+  return plan ? name.charAt(0).toLowerCase() + name.slice(1) : name;
+}
+
+/**
  * What names an account after its provider: its label, and its id on the
  * gateway whenever the label alone does not tell it apart. No two accounts of
  * a provider ever read the same: below admin there are no labels; an account

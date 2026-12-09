@@ -61,6 +61,7 @@ import { NameChanges } from "./NameLine.tsx";
 import { JobRow } from "./JobRow.tsx";
 import { AdminBar, CommandBlock, GrantedBar, Note, StateDot, useGranted, Wait } from "./parts.tsx";
 import {
+  accountInSentence,
   accountName,
   bindingWord,
   clock,
@@ -707,33 +708,38 @@ export function BotSettings({
               aria-label={`Account: ${[label, engine ? null : wordText].filter(Boolean).join(", ")}. Open.`}
               onClick={() => go("account")}
             >
-              {engine && account?.detail ? (
-                <span className="b-row-main">
+              {engine ? (
+                // The account's name is never cut: it wraps, under "Account" when it doesn't fit
+                // beside it. Bound or locked is the gateway's account binding: not said here.
+                <span className="b-open-body">
                   <span>Account</span>
-                  <small>{account.detail}</small>
+                  {label && (
+                    <span className="b-open-value">
+                      <span>{label}</span>
+                    </span>
+                  )}
                 </span>
               ) : (
-                <span>Account</span>
+                <>
+                  <span>Account</span>
+                  <span className="b-open-value">
+                    {label && (
+                      <span className="b-ellipsis" title={label}>
+                        {label}
+                      </span>
+                    )}
+                    <span
+                      className="b-state"
+                      data-tone={word === "stale" || word === "no-account" ? "warn" : undefined}
+                      data-testid="account-word"
+                    >
+                      {word === "locked" && <LockIcon />}
+                      {(word === "stale" || word === "no-account") && <WarnIcon />}
+                      {wordText}
+                    </span>
+                  </span>
+                </>
               )}
-              <span className="b-open-value">
-                {label && (
-                  <span className="b-ellipsis" title={label}>
-                    {label}
-                  </span>
-                )}
-                {/* Bound or locked is the gateway's account binding: not said on the engine. */}
-                {!engine && (
-                  <span
-                    className="b-state"
-                    data-tone={word === "stale" || word === "no-account" ? "warn" : undefined}
-                    data-testid="account-word"
-                  >
-                    {word === "locked" && <LockIcon />}
-                    {(word === "stale" || word === "no-account") && <WarnIcon />}
-                    {wordText}
-                  </span>
-                )}
-              </span>
               <ChevronIcon />
             </button>
           </div>
@@ -934,7 +940,7 @@ export function BotSettings({
         announce(
           toGateway
             ? `${name} now has no fixed account`
-            : `${name} now runs on ${target ? accountName(target, accounts) : chosen}`,
+            : `${name} now runs on ${target ? accountInSentence(target, accounts) : chosen}`,
         );
         if (saveAttempt.current === attempt) go("account");
       } catch (failure) {
@@ -1020,8 +1026,8 @@ export function BotSettings({
           <Note icon={<ClockIcon />}>
             <p>
               {toGateway
-                ? `A run in progress finishes on ${was ? accountName(was, accounts) : "its account"}. From the next run ${name} has no fixed account.`
-                : `A run in progress finishes on ${was ? accountName(was, accounts) : "its account"}. The next run uses ${target ? accountName(target, accounts) : chosen}.`}
+                ? `A run in progress finishes on ${was ? accountInSentence(was, accounts) : "its account"}. From the next run ${name} has no fixed account.`
+                : `A run in progress finishes on ${was ? accountInSentence(was, accounts) : "its account"}. The next run uses ${target ? accountInSentence(target, accounts) : chosen}.`}
             </p>
           </Note>
         )}

@@ -9,6 +9,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AgentEvent,
+  ChangedFile,
   LimitWindow,
   TurnFailure,
   WorkItemEvent,
@@ -94,13 +95,20 @@ export class Translator {
     }
     if (message.type === "user" && Array.isArray(message.message.content)) {
       const events: AgentEvent[] = [];
-      for (const block of message.message.content) {
-        if (block.type !== "tool_result") continue;
+      const results = message.message.content.flatMap((block) =>
+        block.type === "tool_result" ? [block] : [],
+      );
+      // The tool's own output names one call's result; a message with more names none of them.
+      const output = results.length === 1 ? message.tool_use_result : undefined;
+      for (const block of results) {
         const item = this.#tools.get(block.tool_use_id);
         if (!item) continue;
         this.#tools.delete(block.tool_use_id);
-        if (!block.is_error) events.push({ ...item, status: "completed" });
-        else events.push({ ...item, status: "failed", detail: resultText(block.content) });
+        if (!block.is_error) events.push(completed(item, output));
+        else {
+          const failed = { ...item, status: "failed", detail: resultText(block.content) } as const;
+          events.push(item.changes ? { ...failed, changes: notApplied(item.changes) } : failed);
+        }
       }
       return events;
     }
@@ -108,10 +116,28 @@ export class Translator {
   }
 }
 
+/** The files a call named, none of whose changes happened. */
+const notApplied = (changes: readonly ChangedFile[]): ChangedFile[] =>
+  changes.map((change) => ({ ...change, applied: false }));
+
+/**
+ * A tool call that ended well, with what it did to its file: a write says whether it made the file;
+ * an edit held for review changed nothing.
+ */
+function completed(item: WorkItemEvent, output: unknown): WorkItemEvent {
+  const done = { ...item, status: "completed" } as const;
+  if (item.changes === undefined) return done;
+  const said = (key: string) =>
+    typeof output === "object" && output !== null ? Reflect.get(output, key) : undefined;
+  if (said("staged") === true) return { ...done, changes: notApplied(item.changes) };
+  if (said("type") !== "create") return done;
+  return { ...done, changes: item.changes.map((change) => ({ ...change, kind: "made" })) };
+}
+
 function describeTool(
   name: string,
   input: unknown,
-): { kind: WorkItemKind; title: string; detail?: string } {
+): { kind: WorkItemKind; title: string; detail?: string; changes?: ChangedFile[] } {
   const field = (key: string) => {
     const value = typeof input === "object" && input !== null ? Reflect.get(input, key) : null;
     return typeof value === "string" && value !== "" ? value : undefined;
@@ -126,9 +152,11 @@ function describeTool(
     case "Edit":
     case "MultiEdit":
     case "Write":
-      return titled("file_change", field("file_path"));
-    case "NotebookEdit":
-      return titled("file_change", field("notebook_path"));
+    case "NotebookEdit": {
+      const path = field(name === "NotebookEdit" ? "notebook_path" : "file_path");
+      const changes = path === undefined ? [] : [{ path, kind: "changed" as const }];
+      return { ...titled("file_change", path), changes };
+    }
     case "Grep":
     case "Glob":
       return titled("search", field("pattern"));

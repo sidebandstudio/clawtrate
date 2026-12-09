@@ -38,6 +38,7 @@
     "test/names.test.ts",
     "test/creature.test.ts",
     "test/sheet-motion.test.ts",
+    "test/engine-join-screens.test.ts",
     "src/env.d.ts"
   ]
 }

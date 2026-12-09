@@ -205,11 +205,36 @@ describe("the Codex adapter", () => {
     const request = (await play.events.until(asked)) as RequestEvent;
     await session.respond({ requestId: request.id, answer: { optionId: "decline" } });
     expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    // The declined change still names its file, marked as not applied.
     expect(play.events.of("work_item").at(-1)).toMatchObject({
       kind: "file_change",
       status: "failed",
+      changes: [{ path: "<workspace>/notes.txt", kind: "made", applied: false }],
     });
     expect(play.events.of("request").at(-1)).toMatchObject({ status: "answered" });
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("reports each file a patch made, changed, removed or moved, one outside the folder too", async () => {
+    // Hand-made: no recording has a patch that does all of these.
+    const play = playCodex("file_changes");
+    const session = await play.open();
+    await session.startTurn(turn("Tidy the notes."));
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    const items = play.events.of("work_item");
+    expect(items.map((item) => item.status)).toEqual(["running", "completed"]);
+    expect(items.at(-1)).toMatchObject({
+      kind: "file_change",
+      changes: [
+        { path: "<workspace>/notes.txt", kind: "made" },
+        { path: "<workspace>/plan.md", kind: "changed" },
+        { path: "<workspace>/old.txt", kind: "removed" },
+        { path: "<workspace>/draft.md", kind: "removed" },
+        { path: "<workspace>/final.md", kind: "made" },
+        { path: "/elsewhere/outside.txt", kind: "changed" },
+      ],
+    });
     await play.events.until(closed);
     play.player.finish();
   });

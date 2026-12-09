@@ -116,6 +116,54 @@ export interface TaskLine {
   at: number;
 }
 
+/**
+ * A file a task's agent made, changed or removed, with what happened to it last: what `task.files`
+ * lists, newest change first. Its bytes are read with `task.files.file`.
+ */
+export interface TaskChangedFile {
+  /** Its exact path in the bot's folder, its parts joined by `/`, as the read takes it; never shown. Its name alone when `outside`. */
+  path: string;
+  /** What is shown of `path`: each control or format character as U+FFFD, cut when long. */
+  name: string;
+  /** Outside the bot's folder, or reached through a link: only its name is given and its bytes are never read. */
+  outside: boolean;
+  change: "made" | "changed" | "removed";
+  /** When, in milliseconds since the epoch, and in which turn. */
+  at: number;
+  turnId: string;
+  /** Whether a plain file is at its path now, and then its size; never for one outside. */
+  present: boolean;
+  size: number | null;
+}
+
+/** One entry of a folder in a bot's folder, as `bot.workspace` lists it. A link is never followed. */
+export interface FolderEntry {
+  /** What is shown of its name: each control or format character as U+FFFD, cut when long. */
+  name: string;
+  /** Its exact path in the bot's folder, as `bot.workspace` and `bot.workspace.file` take it; never shown. */
+  path: string;
+  kind: "file" | "folder" | "link" | "other";
+  size: number;
+  /** When it last changed, in milliseconds since the epoch. */
+  changedAt: number;
+  /** One of the engine's own files, which a person does not edit: `bot.json` and `CLAUDE.md`. */
+  engine: boolean;
+}
+
+/**
+ * A piece of a plain file in a bot's folder, as `task.files.file` and `bot.workspace.file` answer:
+ * `bytes` in base64 from `offset`, or null for a file past the whole-file limit.
+ */
+export interface FolderFilePiece {
+  name: string;
+  type: string;
+  size: number;
+  changedAt: number;
+  offset: number;
+  bytes: string | null;
+  done: boolean;
+}
+
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 /** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
@@ -354,6 +402,10 @@ export interface ShellTask extends Task {
   lastMessageAt: number | null;
   /** Its last message on one line, cut. */
   preview: string;
+  /** How many files `task.files` lists; absent from an engine before that read. */
+  changedFiles?: number;
+  /** Goes up whenever that list changes, a file changed again or removed included: read it again. */
+  filesRev?: number;
 }
 
 /**

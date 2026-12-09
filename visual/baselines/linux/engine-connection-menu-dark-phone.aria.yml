@@ -53,6 +53,5 @@
     - menuitemradio "Accent" [checked]
     - menuitemradio "Neutral"
     - separator
-    - menuitem "Import a bot…"
     - menuitem "Settings"
 - status

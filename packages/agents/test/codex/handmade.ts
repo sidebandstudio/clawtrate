@@ -498,6 +498,38 @@ function secretsInOutput(): Entry[] {
   ];
 }
 
+function fileChanges(): Entry[] {
+  const { threadId, turnId } = ids(7);
+  const both = { threadId, turnId };
+  const change = (status: "inProgress" | "completed"): ThreadItem => ({
+    type: "fileChange",
+    id: "patch-1",
+    changes: [
+      { path: "<workspace>/notes.txt", kind: { type: "add" }, diff: "hello\n" },
+      { path: "<workspace>/plan.md", kind: { type: "update", move_path: null }, diff: "-a\n+b\n" },
+      { path: "<workspace>/old.txt", kind: { type: "delete" }, diff: "" },
+      {
+        path: "<workspace>/draft.md",
+        kind: { type: "update", move_path: "<workspace>/final.md" },
+        diff: "",
+      },
+      { path: "/elsewhere/outside.txt", kind: { type: "update", move_path: null }, diff: "+c\n" },
+    ],
+    status,
+  });
+  return [
+    ...opening(threadId),
+    ...startTurn(3, threadId, turnId, "Tidy the notes.", {
+      approvalPolicy: "never",
+      sandboxPolicy: FULL,
+    }),
+    note("item/started", { item: change("inProgress"), ...both, startedAtMs: later() }),
+    note("item/completed", { item: change("completed"), ...both, completedAtMs: later() }),
+    note("turn/completed", { threadId, turn: turn(turnId, "completed") }),
+    exit("success"),
+  ];
+}
+
 export const HAND_MADE: Record<
   string,
   { readonly description: string; readonly entries: () => Entry[] }
@@ -527,6 +559,11 @@ export const HAND_MADE: Record<
     description:
       "Limits sent while the conversation starts, then a sparse update and an empty one.",
     entries: limitsAtOpen,
+  },
+  file_changes: {
+    description:
+      "One patch that makes, changes, removes and moves files, one of them outside the folder.",
+    entries: fileChanges,
   },
   secrets_in_output: {
     description: "Secrets in a command's output and in streamed text split across two pieces.",

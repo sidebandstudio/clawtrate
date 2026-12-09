@@ -4,11 +4,20 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Takes the task changes' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_TASK_CHANGES = `
+  DROP TABLE task_changes;
+  ALTER TABLE tasks DROP COLUMN changed_files;
+  ALTER TABLE tasks DROP COLUMN files_rev;
+  ALTER TABLE tasks DROP COLUMN files_cut;
+`;
+
 /**
  * Takes the models' migration back out, for a test that stands in for a record from before it. The
  * turns' table keeps the failure kind it allows: nothing before it wrote one.
  */
 export const BEFORE_MODELS = `
+  ${BEFORE_TASK_CHANGES}
   ALTER TABLE subscription_state DROP COLUMN models_seen_json;
   ALTER TABLE bots DROP COLUMN fast;
   ALTER TABLE tasks DROP COLUMN model;

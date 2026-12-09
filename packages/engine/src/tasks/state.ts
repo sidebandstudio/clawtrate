@@ -74,6 +74,8 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
       lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
       preview:
         row.last_text === null ? "" : cutAtWord(oneLine(String(row.last_text)), PREVIEW_MAX_CHARS),
+      changedFiles: Number(row.changed_files),
+      filesRev: Number(row.files_rev),
     }));
 }
 
@@ -137,7 +139,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
    */
   "task.deleted"(db, event) {
     const taskId = String(event.taskId);
-    for (const table of ["files", "items", "requests", "turns", "messages"]) {
+    for (const table of ["files", "task_changes", "items", "requests", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }
     cancelTaskEffects(db, "?", taskId, event.occurredAt, "The task was deleted.");
