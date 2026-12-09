@@ -12,10 +12,11 @@ const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 /**
  * The fixture as the engine's client has it: its flag and its accounts, each in its own words.
  * `bound`: Otto has the binding the client fills, its kind's account and its one default model;
- * otherwise no bot has one.
+ * otherwise no bot has one. `listed`: Codex lists its models after its default.
  */
-async function onEngine(page: Page, bound = false) {
-  await page.evaluate((bound) => {
+async function onEngine(page: Page, bound = false, listed = false) {
+  const shown = { bound, listed };
+  await page.evaluate(({ bound, listed }) => {
     const { clawtrateFixture } = window as unknown as {
       clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
     };
@@ -58,13 +59,23 @@ async function onEngine(page: Page, bound = false) {
         modelsStatus: "ready",
         error: null,
         accounts,
-        models: ["codex", "claude"].map((provider) => ({
-          provider,
-          id: "default",
-          name: provider === "codex" ? "Codex's default" : "Claude Code's default",
+        models: [
+          ["codex", "default", "Codex's default", listed],
+          ["claude", "default", "Claude Code's default", false],
+          ...(listed
+            ? [
+                ["codex", "gpt-5.5", "GPT-5.5", true],
+                ["codex", "gpt-5.5-mini", "GPT-5.5 mini", false],
+              ]
+            : []),
+        ].map(([provider, id, name, efforts]) => ({
+          provider: provider as string,
+          id: id as string,
+          name: name as string,
           available: true,
-          levels: [],
-          defaultLevel: null,
+          levels: efforts ? ["low", "medium", "high"] : [],
+          defaultLevel: efforts ? "medium" : null,
+          supportsFast: Boolean(efforts),
         })),
         bindings: bound
           ? state.accounts.bindings
@@ -87,7 +98,7 @@ async function onEngine(page: Page, bound = false) {
           : [],
       },
     }));
-  }, bound);
+  }, shown);
 }
 
 async function openSettings(page: Page, ...path: string[]) {
@@ -187,12 +198,32 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(tab.getByRole("switch", { name: /Fast mode/ })).toHaveCount(0);
       await expect(tab.getByText(/gateway/)).toHaveCount(0);
       await picture(page, `bot-settings-bound-engine-dark-${size.name}.png`);
-      // Its model menu keeps the one default: nothing to refresh or read more of.
+      // Its model menu: the one default and Refresh; nothing more to read.
       await tab.getByTestId("model-select").click();
       const menu = page.getByRole("menu", { name: "Model" });
       await expect(menu.getByRole("menuitemradio", { name: "Codex's default" })).toBeVisible();
-      for (const gone of ["Refresh", "View more"])
-        await expect(menu.getByRole("menuitem", { name: gone })).toHaveCount(0);
+      await expect(menu.getByRole("menuitem", { name: /^Refresh/ })).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "View more" })).toHaveCount(0);
+    });
+
+    test("a bound bot whose agent lists its models: model, effort and fast mode", async ({
+      page,
+    }) => {
+      await openFixture(page, PANE);
+      await onEngine(page, true, true);
+      const tab = page.getByTestId("bot-settings");
+      await expect(tab.getByTestId("effort-select")).toHaveAccessibleName("Effort: Medium");
+      await expect(tab.getByRole("switch", { name: "Fast mode" })).not.toBeChecked();
+      await expect(tab.getByText(/gateway/)).toHaveCount(0);
+      await picture(page, `bot-settings-models-engine-dark-${size.name}.png`);
+      await tab.getByTestId("model-select").click();
+      const menu = page.getByRole("menu", { name: "Model" });
+      await expect(menu.getByRole("menuitemradio")).toHaveText([
+        "Codex's default",
+        "GPT-5.5",
+        "GPT-5.5 mini",
+      ]);
+      await expect(menu.getByRole("menuitem", { name: "View more" })).toHaveCount(0);
     });
 
     test("a bound bot's Account page: the account and Change account alone", async ({ page }) => {

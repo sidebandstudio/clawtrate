@@ -36,6 +36,67 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`engine-work-pane-dark-${size.name}.png`);
     });
 
+    test("a task's Details: its model and effort, by the names its agent gives", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=details`);
+      await onEngine(page);
+      // The engine's client folds Codex's list into the accounts, and a task's row names its bot's.
+      await page.evaluate(() => {
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: {
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              invoke(command: { type: string }): Promise<unknown>;
+            };
+          }
+        ).clawtrateFixture;
+        const efforts = ["low", "medium", "high"];
+        const models = [
+          ["default", "Codex's default", efforts],
+          ["gpt-5.5", "GPT-5.5", efforts],
+          ["gpt-5.5-mini", "GPT-5.5 mini", []],
+        ].map(([id, name, levels]) => ({
+          provider: "codex",
+          id: id as string,
+          name: name as string,
+          available: true,
+          levels: levels as string[],
+          defaultLevel: (levels as string[]).length > 0 ? "medium" : null,
+          supportsFast: (levels as string[]).length > 0,
+        }));
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = (command) =>
+          command.type === "listTaskModels"
+            ? Promise.resolve({ status: "ready", models })
+            : invoke(command);
+        fixture.setState((state) => ({
+          ...state,
+          accounts: { ...state.accounts, models },
+          tasksByBot: Object.fromEntries(
+            Object.entries(state.tasksByBot).map(([botId, tasks]) => [
+              botId,
+              tasks.map(({ modelOverride: _, effort: __, ...task }) => ({
+                ...task,
+                inheritedModel: "codex/default",
+                fast: { mode: false, from: "none" as const },
+              })),
+            ]),
+          ),
+        }));
+      });
+      const pane = page.getByTestId("work-panel");
+      await expect(pane.getByTestId("task-model-select")).toHaveAccessibleName(
+        "Model: Codex's default",
+      );
+      await expect(pane.getByTestId("task-model-select")).toBeEnabled();
+      await expect(pane.getByTestId("task-effort-select")).toBeEnabled();
+      await expect(pane.getByRole("switch", { name: "Fast mode" })).not.toBeChecked();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-task-model-dark-${size.name}.png`);
+    });
+
     test("the rail's connection menu names the computer, with nothing of the gateway", async ({
       page,
     }) => {
