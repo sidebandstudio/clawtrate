@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   CodexAdapter,
+  COULD_NOT_LOOK,
   MODELS_READ_MS,
   type Clock,
   type AgentEvent,
@@ -64,6 +65,8 @@ function standIn(
     failWith?: unknown;
     /** `model/list` is never answered. */
     slowModels?: boolean;
+    /** What `account/read` answers; "exit" ends the program with an error instead. */
+    account?: unknown;
     clock?: Clock;
   } = {},
 ) {
@@ -71,6 +74,7 @@ function standIn(
   let turns = 0;
   const start = () => {
     const frames = new EventEmitter();
+    const exits = new EventEmitter();
     const emit = (frame: unknown) => queueMicrotask(() => frames.emit("frame", frame));
     const transport: AgentTransport = {
       send(frame) {
@@ -79,6 +83,12 @@ function standIn(
         if (id === undefined) return;
         if (method === "initialize") return emit({ id, result: {} });
         if (method === "thread/start") return emit({ id, result: { thread: { id: "thread-1" } } });
+        if (method === "account/read" && options.account === "exit") {
+          return queueMicrotask(() => exits.emit("exit", { status: "error" }));
+        }
+        if (method === "account/read" && options.account !== undefined) {
+          return emit({ id, result: options.account });
+        }
         if (method === "account/read") {
           const account = { type: "chatgpt", email: null, planType: "plus" };
           return emit({ id, result: { account, requiresOpenaiAuth: true } });
@@ -114,7 +124,10 @@ function standIn(
         frames.on("frame", listener);
         return () => frames.off("frame", listener);
       },
-      onExit: () => () => {},
+      onExit(listener) {
+        exits.on("exit", listener);
+        return () => exits.off("exit", listener);
+      },
     };
     return { transport, stop() {} };
   };
@@ -249,6 +262,28 @@ describe("Codex's models, as a look reports them", () => {
     await vi.waitFor(() => expect(waits.some((each) => each.ms === MODELS_READ_MS)).toBe(true));
     for (const each of waits.filter((wait) => wait.ms === MODELS_READ_MS)) each.wake();
     expect(await looking).toEqual({ found: true, signedIn: true, plan: "plus" });
+  });
+
+  it("could not look when Codex did not start, ended, or answered what it does not document; signed out only when it says so", async () => {
+    const throwing = new CodexAdapter({
+      version: "0.0.0",
+      codexPath: CODEX,
+      start: () => {
+        throw new Error("spawn failed");
+      },
+    });
+    expect(await look(throwing)).toEqual(COULD_NOT_LOOK);
+    expect(await look(standIn({ account: "exit" }).adapter)).toEqual(COULD_NOT_LOOK);
+    for (const account of [{}, { account: {}, requiresOpenaiAuth: true }, { account: null }]) {
+      expect(await look(standIn({ account }).adapter), JSON.stringify(account)).toEqual(
+        COULD_NOT_LOOK,
+      );
+    }
+    const signedOut = { account: null, requiresOpenaiAuth: true };
+    expect(await look(standIn({ account: signedOut }).adapter)).toEqual({
+      found: true,
+      signedIn: false,
+    });
   });
 
   it("gives no list when Codex answers none", async () => {

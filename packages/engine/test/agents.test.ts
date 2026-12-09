@@ -22,6 +22,7 @@ import {
   type AgentLook,
   type ClaudeAdapterOptions,
   CodexAdapter,
+  COULD_NOT_LOOK,
   type AgentTransport,
   type ProgramCall,
   type ProgramLaunch,
@@ -59,6 +60,7 @@ import {
   ownEnvironment,
   SIGN_IN_LOOK_MS,
   startEngine,
+  homeChangedLine,
   subscriptionDeciders,
   type ShellAgent,
 } from "../src/index.ts";
@@ -726,6 +728,43 @@ describe("the look at the agents' programs", () => {
     });
     expect(await call("agents.look", { subscription: "nobody" })).toEqual({
       refused: "That subscription does not exist.",
+    });
+  });
+
+  it("neither looks at nor signs in a subscription whose folder is another inode", async () => {
+    const { folder, claude, call, addSubscription, record, path, stand } = setUpWork();
+    placeProgram(folder, "claude");
+    claude.state.signed = "yes";
+    const work = addSubscription("claude");
+    const changed = () =>
+      record.shell().subscriptions.find((each) => each.id === work.id)?.homeChanged;
+    const found = statSync(work.home, { bigint: true });
+    const birth = found.birthtimeNs === found.ctimeNs ? 0n : found.birthtimeNs;
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare("UPDATE subscriptions SET home_identity = ? WHERE id = ?").run(
+      `${found.ino + 1n}:${birth}`,
+      work.id,
+    );
+    const calls = claude.state.calls.length;
+    const refused = { refused: "Work's folder has moved or changed. Confirm it under Accounts." };
+    expect(refused.refused).toBe(homeChangedLine("Work"));
+    expect(await call("agents.look", { subscription: work.id })).toEqual(refused);
+    expect(await call("agent.sign-in", { subscription: work.id })).toEqual(refused);
+    expect(claude.state.calls).toHaveLength(calls);
+    expect(stand.launches).toEqual([]);
+    expect(changed()).toBe(true);
+
+    const { receipt } = record.commit({
+      id: "confirm",
+      kind: "subscription.home.confirm",
+      payload: { subscriptionId: work.id },
+      at: 2,
+    });
+    expect(receipt.status).toBe("accepted");
+    expect(changed()).toBe(false);
+    expect(await call("agents.look", { subscription: work.id })).toMatchObject({
+      value: { state: "ready" },
     });
   });
 
@@ -1443,7 +1482,7 @@ describe("a look cut short", () => {
   const never = () => new Promise<AgentLook>(() => {});
   const failing = () => Promise.reject(new Error("The program could not be started."));
 
-  it("keeps a finished ready look's state, plan and models through one cut short or failed", async () => {
+  it("keeps a finished ready look's state, plan and models through one cut short, failed or that could not look", async () => {
     const { work, clock, entry, look } = stubbed();
     look.next = async () => ({ found: true, signedIn: true, plan: "max", models: [MODEL] });
     await work.lookAll();
@@ -1455,6 +1494,9 @@ describe("a look cut short", () => {
     await looked;
     expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
     look.next = failing;
+    await work.lookAll();
+    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
+    look.next = async () => COULD_NOT_LOOK;
     await work.lookAll();
     expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
   });
@@ -1482,13 +1524,15 @@ describe("a look cut short", () => {
 
   it("is unchecked with no finished look kept, until the next agents.look finishes one", async () => {
     const { work, entry, call, look } = stubbed();
-    look.next = failing;
-    await work.lookAll();
-    expect(entry("claude")).toMatchObject({
-      state: "unchecked",
-      canInstall: false,
-      canSignIn: false,
-    });
+    for (const next of [failing, async () => COULD_NOT_LOOK]) {
+      look.next = next;
+      await work.lookAll();
+      expect(entry("claude")).toMatchObject({
+        state: "unchecked",
+        canInstall: false,
+        canSignIn: false,
+      });
+    }
     // At once: a look that did not finish is not held, so this one looks again.
     look.next = async () => ({ found: true, signedIn: false });
     expect(await call("agents.look")).toMatchObject({

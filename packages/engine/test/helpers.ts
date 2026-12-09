@@ -4,8 +4,15 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Takes the home identity's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_HOME_IDENTITY = `
+  ALTER TABLE subscriptions DROP COLUMN home_identity;
+  ALTER TABLE subscriptions DROP COLUMN home_changed;
+`;
+
 /** Takes the bot makes' migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_BOT_MAKES = `
+  ${BEFORE_HOME_IDENTITY}
   DROP TABLE bot_makes;
   ALTER TABLE bots DROP COLUMN client_changed;
   ALTER TABLE messages DROP COLUMN line_json;

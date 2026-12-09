@@ -126,8 +126,8 @@ export * from "./tools/index.ts";
 export * from "./checkins/index.ts";
 export {
   DEFAULT_SUBSCRIPTION_NAME,
-  SUBSCRIPTION_HOME_CHANGED,
   SUBSCRIPTION_NAME_MAX_CHARS,
+  homeChangedLine,
   subscriptionDeciders,
   type Subscription,
   type SubscriptionOptions,
