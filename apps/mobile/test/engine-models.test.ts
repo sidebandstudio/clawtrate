@@ -161,7 +161,7 @@ it("lists the agent's models by name, its default first with what it runs today"
 
 it("saves a model alone, by its name, and the bot's own model as the bot's choice again", async () => {
   const first = await picker(own);
-  await act(async () => byId("task-model-choice")[2]!.props.onPress());
+  await act(async () => byId("task-model-choice")[2]!.props.onPress({ nativeEvent: {} }));
   expect(first.send).toHaveBeenLastCalledWith(
     expect.objectContaining({ type: "setTaskModel", patch: { model: "codex/garden-small" } }),
   );
@@ -170,7 +170,7 @@ it("saves a model alone, by its name, and the bot's own model as the bot's choic
   );
   await act(async () => view?.unmount());
   const back = await picker(small);
-  await act(async () => byId("task-model-choice")[0]!.props.onPress());
+  await act(async () => byId("task-model-choice")[0]!.props.onPress({ nativeEvent: {} }));
   expect(back.send).toHaveBeenLastCalledWith(
     expect.objectContaining({ type: "setTaskModel", patch: { model: null } }),
   );
