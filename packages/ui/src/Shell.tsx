@@ -1461,7 +1461,7 @@ export function Shell({
           onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
           onImportBot={() => setImporting(true)}
-          importReason={importUnavailable(copyOffer(state.connection, info))}
+          importReason={importUnavailable(copyOffer(state.connection, info), state.connection)}
           duplicateReason={(name) => copyUnavailable(name, copyOffer(state.connection, info))}
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}

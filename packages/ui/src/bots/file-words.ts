@@ -7,6 +7,7 @@ import {
   megabytes,
   type BotExportRead,
   type BotFile,
+  type ConnectionState,
   type ExportFile,
   type GatewayAccount,
   type ImportModelCheck,
@@ -274,7 +275,7 @@ export function settingsRow(
   const writes = out.filter((line) => line.word === "Will be written").length;
   const title =
     model !== null && check === null
-      ? `Settings · ${MODELS_READING}`
+      ? `Settings · ${engine ? ENGINE_MODELS_READING : MODELS_READING}`
       : check?.model === "unknown"
         ? `Settings · ${MODELS_UNREAD_TITLE}`
         : `Settings · ${writes} to write`;
@@ -282,6 +283,7 @@ export function settingsRow(
 }
 
 export const MODELS_READING = "Reading this gateway's models…";
+export const ENGINE_MODELS_READING = "Reading the models…";
 export const MODELS_UNREAD_TITLE = "Couldn't read this gateway's models";
 /** The failed read's one line, as the host says it when Add Bot meets one. */
 export const MODELS_UNREAD_LINE = IMPORT_MODELS_UNREAD;
@@ -294,10 +296,20 @@ export const engineNoAccountLine = (name: string) =>
   `Nor any sign-in: ${name} runs on the subscription new bots start on.`;
 export const ADD_NEEDS_ADMIN = "Adding a bot needs admin access.";
 
-/** Why Import a bot… isn't offered, in the menu's note: it adds a bot, so it needs admin. */
-export function importUnavailable(offer: CopyOffer): string | null {
-  if (offer === "offline")
-    return "Not connected to the gateway. Importing a bot needs the connection.";
+/**
+ * Why Import a bot… isn't offered, in the menu's note: it adds a bot, so it needs admin. On the
+ * engine, offline names the other computer the app works with, by the name it reports.
+ */
+export function importUnavailable(
+  offer: CopyOffer,
+  connection?: Pick<ConnectionState, "engine" | "otherComputer">,
+): string | null {
+  if (offer === "offline") {
+    if (connection?.engine !== true)
+      return "Not connected to the gateway. Importing a bot needs the connection.";
+    const other = connection.otherComputer?.current ? connection.otherComputer.name : null;
+    return `Not connected${other === null ? "" : ` to ${other}`}. Importing a bot needs the connection.`;
+  }
   if (offer === "needs-admin") return "Importing a bot needs admin access.";
   return null;
 }

@@ -6,6 +6,9 @@ import {
   CHANGED_SINCE,
   DROP_LIMIT,
   ENGINE_EXPORT_INTRO,
+  ENGINE_MODELS_READING,
+  importUnavailable,
+  MODELS_READING,
   engineChangedSince,
   engineNoAccountLine,
   EXPORT_INTRO,
@@ -127,6 +130,30 @@ describe("a bot file's words on the engine", () => {
     expect(effortLine(true)).toBe("codex/gpt-a doesn't offer that effort here, so it's left out.");
     expect(effortLine(false)).toBe(
       "This gateway does not list that effort for codex/gpt-a. Left out.",
+    );
+    expect(settingsRow(file, null, true).title).toBe("Settings · Reading the models…");
+    expect(ENGINE_MODELS_READING).toBe("Reading the models…");
+    expect(settingsRow(file, null).title).toBe(`Settings · ${MODELS_READING}`);
+    expect(MODELS_READING).toBe("Reading this gateway's models…");
+  });
+
+  it("say Import a bot… needs the connection, naming the other computer it works with", () => {
+    expect(importUnavailable("offline", { engine: true })).toBe(
+      "Not connected. Importing a bot needs the connection.",
+    );
+    const studio = { name: "studio", host: "studio.example.ts.net", current: true };
+    expect(importUnavailable("offline", { engine: true, otherComputer: studio })).toBe(
+      "Not connected to studio. Importing a bot needs the connection.",
+    );
+    // Remembered but not the one in use: this computer's own engine, so no name.
+    expect(
+      importUnavailable("offline", { engine: true, otherComputer: { ...studio, current: false } }),
+    ).toBe("Not connected. Importing a bot needs the connection.");
+    expect(importUnavailable("offline", {})).toBe(
+      "Not connected to the gateway. Importing a bot needs the connection.",
+    );
+    expect(importUnavailable("offline")).toBe(
+      "Not connected to the gateway. Importing a bot needs the connection.",
     );
   });
 });
