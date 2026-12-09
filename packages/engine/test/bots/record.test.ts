@@ -432,7 +432,7 @@ describe("bots in the record", () => {
     const path = recordPath();
     testRecord(path).close();
     const db = new DatabaseSync(path);
-    db.exec(`${BEFORE_CLOSED_TO} UPDATE meta SET value = '26' WHERE key = 'schema_version';`);
+    db.exec(`${BEFORE_CLOSED_TO} UPDATE meta SET value = '27' WHERE key = 'schema_version';`);
     db.close();
     const [bot] = testRecord(path).shell().bots;
     expect(bot).toMatchObject({ id: "bot-1" });

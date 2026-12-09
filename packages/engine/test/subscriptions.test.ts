@@ -922,7 +922,7 @@ describe("migration 11", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     const rows = after.prepare("SELECT * FROM bots ORDER BY id").all();
-    // Migration 15's, 18's, 21's, 24's and 27's columns, at their defaults, come with the rest,
+    // Migration 15's, 18's, 21's, 24's and 28's columns, at their defaults, come with the rest,
     // and 25's count, 1 for a bot with a picture.
     const commands = {
       commands_json: null,

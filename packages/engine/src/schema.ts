@@ -565,7 +565,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     `,
   },
   {
-    version: 27,
+    version: 28,
     // The other bots a bot takes no new task from, as its `bot.json` keeps them: "all" or a list
     // of ids, as JSON; null when everyone may message it.
     sql: `
