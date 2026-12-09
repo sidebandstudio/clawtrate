@@ -496,7 +496,13 @@ export function RunEnding({
           toggle(true);
           // On the engine, a message that never ran is removed with its card.
           if (notRun && (again !== null || retry?.kind === "retained" || retry?.kind === "again"))
-            void bridge.send({ type: "dismissNotRun", key: taskKey, runId: run.id });
+            void bridge.send({
+              type: "dismissNotRun",
+              key: taskKey,
+              runId: run.id,
+              // Held to the engine the card was drawn from, as its other writes are.
+              ...(again !== null ? { stamp: gatewayStamp(connection) } : {}),
+            });
         }}
       >
         <CloseIcon />

@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import {
   AttachmentStore,
   GATEWAY_CHANGED_MESSAGE,
+  parseBridgeCommand,
   validateAttachmentMeta,
   type BridgeSession,
 } from "@clawtrate/core";
@@ -210,9 +211,9 @@ describe("a message whose turn never started, on the engine", () => {
     const { me, session, key, turn } = await sent([ANSWER], false);
     const earlier = { ...stamp(me.client), gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100" };
     for (const type of ["retryNotRun", "dismissNotRun"] as const) {
-      await expect(session.apply({ type, key, runId: turn.id, stamp: earlier })).rejects.toThrow(
-        GATEWAY_CHANGED_MESSAGE,
-      );
+      // As the card sends it, through the bridge's check of a command.
+      const command = parseBridgeCommand({ type, key, runId: turn.id, stamp: earlier });
+      await expect(session.apply(command)).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
     }
     expect(frames(me, "message.send")).toHaveLength(1);
     expect(frames(me, "message.delete")).toHaveLength(0);
