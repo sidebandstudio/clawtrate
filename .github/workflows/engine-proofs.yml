@@ -58,10 +58,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@v6
+      # No cache: this job runs two downloaded installers, and the programs they install, as the
+      # user that owns the package store, so nothing of it is saved for other jobs to restore.
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The service needs the runner's user manager: started by lingering, the runner's account
       # only, and its address given to the steps after this one.

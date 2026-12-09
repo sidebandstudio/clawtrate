@@ -14,16 +14,19 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
+  accessSync,
+  constants,
   existsSync,
   lstatSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   type Stats,
 } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { delimiter, dirname, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { WebSocket } from "ws";
 import {
@@ -34,8 +37,10 @@ import {
 } from "../../engine-client/src/index.ts";
 import {
   httpsGet,
+  INSTALLER_MAX_BYTES,
   INSTALLERS,
   installLockFile,
+  installPath,
   LOCKF,
   startRecord,
   type InstallerGet,
@@ -57,8 +62,6 @@ const INSTALL_WAIT_MS = 5 * 60_000;
 /** The units' time between starts (`ThrottleInterval`, `RestartSec`), and the engine's own start. */
 const RESTART_MS = 5_000;
 const START_MS = 20_000;
-/** Words of an agent's sign-in page that only its own output could carry. */
-const SIGN_IN_WORDS = /oauth|authorize|localhost:1455|auth\.openai\.com/i;
 
 class NotProven extends Error {}
 
@@ -230,6 +233,7 @@ interface Started {
   command: string;
   args: readonly string[];
   stdio: SpawnOptions["stdio"];
+  env: SpawnOptions["env"];
   child: ChildProcess;
 }
 
@@ -237,7 +241,7 @@ interface Started {
 const keeping = (started: Started[]): typeof spawn =>
   ((command: string, args: readonly string[], options: SpawnOptions) => {
     const child = spawn(command, [...args], options);
-    started.push({ command, args: [...args], stdio: options.stdio, child });
+    started.push({ command, args: [...args], stdio: options.stdio, env: options.env, child });
     return child;
   }) as unknown as typeof spawn;
 
@@ -297,8 +301,10 @@ async function owner(port: number, secret: string): Promise<Owner> {
 
 /** Each answer the installers' fetch got, as `host status [→ host]`: never a body. */
 const hops: string[] = [];
+/** How many bytes the body of the fetch's last complete answer held. */
+const fetched = { bytes: 0 };
 
-/** The engine's own fetch, its default, with each answer's status and redirect kept. */
+/** The engine's own fetch, its default, with each answer's status, redirect and size kept. */
 const keptGet: InstallerGet = async (url, signal) => {
   const answer = await httpsGet(url, signal).catch((error: unknown) => {
     hops.push(`${url.host} ${(error as NodeJS.ErrnoException).code ?? "failed"}`);
@@ -306,7 +312,16 @@ const keptGet: InstallerGet = async (url, signal) => {
   });
   const to = answer.location === null ? "" : ` → ${new URL(answer.location, url).host}`;
   hops.push(`${url.host} ${answer.status}${to}`);
-  return answer;
+  const { body } = answer;
+  async function* counted(): AsyncIterable<Uint8Array> {
+    let bytes = 0;
+    for await (const part of body) {
+      bytes += part.byteLength;
+      yield part;
+    }
+    fetched.bytes = bytes;
+  }
+  return { ...answer, body: counted() };
 };
 
 interface Running {
@@ -350,15 +365,7 @@ function documented(agent: BotAgent, home: string): string[] {
   const own =
     agent === "claude"
       ? [".local/bin/claude", ".local/share/claude", ".claude", ".claude.json"]
-      : // Its programs, its home, and the one shell profile it adds its folder to PATH in.
-        [
-          ".local/bin/codex",
-          ".local/bin/codex-code-mode-host",
-          ".codex",
-          ".zprofile",
-          ".bash_profile",
-          ".profile",
-        ];
+      : [".local/bin/codex", ".local/bin/codex-code-mode-host", ".codex"];
   const lock = installLockFile(home, INSTALLERS[agent]);
   return [
     ...own.map((path) => join(home, path)),
@@ -367,19 +374,41 @@ function documented(agent: BotAgent, home: string): string[] {
   ];
 }
 
+/** Each program's own home, which its program writes whenever it runs, as a look runs it. */
+const OWN_HOME: Readonly<Record<BotAgent, readonly string[]>> = {
+  claude: [".claude", ".claude.json"],
+  codex: [".codex"],
+};
+
+/** The shell profiles an installer could add its folder to `PATH` in: none may change. */
+const PROFILES = [".profile", ".bash_profile", ".bashrc", ".zprofile", ".zshrc", ".zshenv"];
+
+/** Each profile's hash, or `missing`. */
+const profiles = (home: string): Map<string, string> =>
+  new Map(
+    PROFILES.map((name) => {
+      const path = join(home, name);
+      return [
+        name,
+        existsSync(path)
+          ? createHash("sha256").update(readFileSync(path)).digest("hex")
+          : "missing",
+      ];
+    }),
+  );
+
 /**
- * Whether the system's own programs write `path`, whatever a job does: a path in the person's
- * Library named for Apple's own (`com.apple.…`, `group.com.apple.…`), or one of its own folders.
+ * The folders of the person's Library the system's own programs wrote in, whatever the job did,
+ * while the installs ran on the green runs: caches, containers, stores and logs of Apple's own
+ * programs. Never `LaunchAgents`, `Preferences` or `Application Support`.
  */
 const systemOwn = (home: string, path: string): boolean => {
-  const parts = relative(home, path).split(sep);
-  return (
-    parts[0] === "Library" &&
-    (parts.some((part) => /^(group\.)?com\.apple\./.test(part)) ||
-      ["Biome", "Safari", "Suggestions", "Caches/CloudKit"].some((folder) =>
-        inside(path, join(home, "Library", folder)),
-      ))
-  );
+  const [library, folder, next = ""] = relative(home, path).split(sep);
+  if (library !== "Library" || folder === undefined) return false;
+  if (["Biome", "Safari", "Suggestions", "homeenergyd"].includes(folder)) return true;
+  if (folder === "Caches" && (next === "CloudKit" || next.startsWith("com.apple."))) return true;
+  if (["Containers", "HTTPStorages", "Logs"].includes(folder)) return next.startsWith("com.apple.");
+  return folder === "Group Containers" && next.startsWith("group.com.apple.");
 };
 
 /** `paths` counted by their first three folders under `home`. */
@@ -396,14 +425,20 @@ function grouped(home: string, paths: readonly string[]): string {
 const inside = (path: string, folder: string): boolean =>
   path === folder || path.startsWith(`${folder}${sep}`);
 
-/** Each path under `root` whose status changed at or after `since`, folders that hold them left out. */
-function changedSince(root: string, since: number, skip: readonly string[]): string[] {
+/**
+ * Each path under `root` that changed or was made at or after `since`: a file or link by its status
+ * change time, which no program can set (some caches stamp times to come), and a folder when it
+ * was made then. A folder that can't be read is named in `unread`.
+ */
+function changedSince(root: string, since: number, skip: readonly string[]) {
   const found: string[] = [];
+  const unread: string[] = [];
   const walk = (folder: string): void => {
     let names: string[];
     try {
       names = readdirSync(folder);
     } catch {
+      unread.push(folder);
       return;
     }
     for (const name of names) {
@@ -413,15 +448,45 @@ function changedSince(root: string, since: number, skip: readonly string[]): str
       try {
         stat = lstatSync(path);
       } catch {
+        // Gone since the folder was read: nothing is left there.
         continue;
       }
-      if (stat.isDirectory()) walk(path);
-      // The status change time, which no program can set: some caches stamp times to come.
-      else if (stat.ctimeMs >= since) found.push(path);
+      if (stat.isDirectory()) {
+        if (stat.birthtimeMs >= since) found.push(path);
+        walk(path);
+      } else if (stat.ctimeMs >= since) found.push(path);
     }
   };
   walk(root);
-  return found;
+  return { found, unread };
+}
+
+/**
+ * The folders on this process's `PATH` outside the person's home, or in a folder the walk passes
+ * by, that this account may write in, each with what it holds: every entry's kind, size, status
+ * change time and a link's target.
+ */
+function writablePath(home: string, skip: readonly string[]): Map<string, string> {
+  const held = new Map<string, string>();
+  for (const folder of new Set((process.env.PATH ?? "").split(delimiter))) {
+    if (
+      !folder.startsWith("/") ||
+      (inside(folder, home) && !skip.some((each) => inside(folder, each)))
+    )
+      continue;
+    try {
+      accessSync(folder, constants.W_OK);
+    } catch {
+      continue;
+    }
+    for (const name of readdirSync(folder).sort()) {
+      const stat = lstatSync(join(folder, name));
+      const target = stat.isSymbolicLink() ? ` → ${readlinkSync(join(folder, name))}` : "";
+      held.set(join(folder, name), `${stat.mode} ${stat.size} ${stat.ctimeMs}${target}`);
+    }
+    held.set(folder, "a writable folder on PATH");
+  }
+  return held;
 }
 
 /** The version the engine's look read and kept for `agent`'s program, from its record. */
@@ -486,7 +551,10 @@ async function installing(home: string): Promise<void> {
     const lock = installLockFile(person, spec);
     const since = Date.now() - 1_000;
     const before = started.length;
+    const profilesBefore = profiles(person);
+    const pathBefore = writablePath(person, skip);
     hops.length = 0;
+    fetched.bytes = 0;
     const answer = await reached.call("agent.install", { agent }, INSTALL_WAIT_MS);
     const value = answer.value as { result?: string; reason?: string } | undefined;
     hold(
@@ -506,19 +574,50 @@ async function installing(home: string): Promise<void> {
     hold(
       launches.length === 1 &&
         launches[0]!.command === LOCKF &&
-        launches[0]!.args.slice(0, 5).join(" ") === `-k -s -t 0 ${lock}`,
+        launches[0]!.args.slice(0, 5).join(" ") === `-k -s -t 0 ${lock}` &&
+        launches[0]!.env?.PATH === installPath(person),
       `the install of ${agent} started ${JSON.stringify(launches.map((each) => [each.command, ...each.args]))}`,
     );
     proved(
-      `agent.install ${agent}: installed by ${launches[0]!.command} ${launches[0]!.args.slice(0, 5).join(" ")} /bin/bash <its script>; the row showed installing, and its look now finds the program, not signed in`,
+      `agent.install ${agent}: installed by ${launches[0]!.command} ${launches[0]!.args.slice(0, 5).join(" ")} /bin/bash <its script>, with PATH=${launches[0]!.env?.PATH}; the row showed installing, and its look now finds the program, not signed in`,
     );
+    said(
+      `the ${agent} installer is ${fetched.bytes} bytes; the engine takes up to ${INSTALLER_MAX_BYTES}`,
+    );
+
+    const profilesAfter = profiles(person);
+    const touched = PROFILES.filter((name) => profilesBefore.get(name) !== profilesAfter.get(name));
+    hold(
+      touched.length === 0,
+      `the install of ${agent} changed the shell profile ${touched.map((name) => `~/${name} (${profilesBefore.get(name) === "missing" ? "made" : "changed"})`).join(", ")}`,
+    );
+    proved(`the install of ${agent} made or changed none of ~/${PROFILES.join(", ~/")}`);
 
     // An agent installed before is looked at meanwhile, and its program writes its own home.
     const earlier = AGENTS.slice(0, AGENTS.indexOf(agent)).flatMap((each) =>
-      documented(each, person),
+      OWN_HOME[each].map((path) => join(person, path)),
     );
     const allowed = [...documented(agent, person), ...earlier];
-    const changed = changedSince(person, since, skip);
+    const { found: changed, unread } = changedSince(person, since, skip);
+    hold(
+      unread.length === 0,
+      `the walk of the person's home could not read ${unread.length} folders: ${unread
+        .slice(0, 8)
+        .map((path) => `~/${relative(person, path)}`)
+        .join(", ")}`,
+    );
+    const pathAfter = writablePath(person, skip);
+    const pathChanged = [...new Set([...pathBefore.keys(), ...pathAfter.keys()])].filter(
+      (path) => pathBefore.get(path) !== pathAfter.get(path),
+    );
+    hold(
+      pathChanged.length === 0,
+      `the install of ${agent} changed the writable folders on PATH: ${pathChanged.slice(0, 8).join(", ")}`,
+    );
+    const pathFolders = [...pathBefore].filter(([, what]) => what === "a writable folder on PATH");
+    proved(
+      `the install of ${agent} changed nothing in the ${pathFolders.length} writable folders on PATH outside the walk: ${pathFolders.map(([path]) => path).join(", ") || "none"}`,
+    );
     const meanwhile = changed.filter((path) => systemOwn(person, path));
     if (meanwhile.length > 0) {
       said(
@@ -526,20 +625,18 @@ async function installing(home: string): Promise<void> {
       );
     }
     const left = changed.filter((path) => !meanwhile.includes(path));
-    const outside = left.filter((path) => !allowed.some((each) => inside(path, each)));
+    // A path in one of the installer's own, or a new folder that holds one.
+    const placeOf = (path: string): string | undefined =>
+      allowed.find((each) => inside(path, each)) ?? allowed.find((each) => inside(each, path));
+    const outside = left.filter((path) => placeOf(path) === undefined);
     hold(
       outside.length === 0,
       `the install of ${agent} left ${outside.length} paths outside its own: ${grouped(person, outside)}`,
     );
-    const where = [
-      ...new Set(
-        left.map((path) => {
-          const at = allowed.find((each) => inside(path, each))!;
-          return `~/${relative(person, at)}`;
-        }),
-      ),
-    ];
-    proved(`the install of ${agent} left ${left.length} files, all under ${where.join(", ")}`);
+    const where = [...new Set(left.map((path) => `~/${relative(person, placeOf(path)!)}`))];
+    proved(
+      `the install of ${agent} made or changed ${left.length} files and folders in the person's home, walked whole but for ${skip.map((path) => (inside(path, person) ? `~/${relative(person, path)}` : path)).join(", ")}; all are under ${where.join(", ")}`,
+    );
 
     const free = await run(LOCKF, ["-k", "-s", "-t", "0", lock, "/usr/bin/true"]);
     hold(free.code === 0, `the lock ${lock} is still held: lockf exited ${free.code}`);
@@ -566,7 +663,8 @@ async function installing(home: string): Promise<void> {
       proved(`the engine's look read ${agent}'s version and kept it: ${version}`);
       continue;
     }
-    // The engine reads no version where its look has none: Codex's look is over `app-server`.
+    // Codex's look is over `app-server`, which gives no version; every other look reads one.
+    hold(agent === "codex", `the engine's look kept no version for ${agent}`);
     const own = await run(join(person, ".local", "bin", agent), ["--version"]);
     hold(own.code === 0, `the installed ${agent} does not run: ${firstLine(own.stderr)}`);
     said(
@@ -579,17 +677,6 @@ async function installing(home: string): Promise<void> {
 // 3. A sign-in started and stopped.
 
 async function signingIn(home: string): Promise<void> {
-  const heard: string[] = [];
-  const write = { out: process.stdout.write, err: process.stderr.write };
-  // What this process prints while the sign-ins run: the engine's own log, here.
-  const tee =
-    (to: typeof process.stdout.write) =>
-    (chunk: string | Uint8Array, ...rest: unknown[]): boolean => {
-      heard.push(String(chunk));
-      return (to as (...args: unknown[]) => boolean)(chunk, ...rest);
-    };
-  process.stdout.write = tee(write.out.bind(process.stdout)) as typeof process.stdout.write;
-  process.stderr.write = tee(write.err.bind(process.stderr)) as typeof process.stderr.write;
   const running = await startAsTheApp(home, []);
   const { owner: reached, started } = running;
   try {
@@ -626,7 +713,7 @@ async function signingIn(home: string): Promise<void> {
         `the ${agent} sign-in ended by itself: ${child.exitCode ?? child.signalCode}`,
       );
       proved(
-        `agent.sign-in ${agent}: "${agent} ${args.join(" ")}" runs, its three streams ignored by the engine's start, and the row shows it signing in`,
+        `agent.sign-in ${agent}: "${agent} ${args.join(" ")}" runs and the row shows it signing in; the engine started it with its three streams ignored and holds none of them, so nothing it prints can reach the engine`,
       );
 
       const ended = new Promise<void>((resolve) => {
@@ -654,26 +741,7 @@ async function signingIn(home: string): Promise<void> {
     }
   } finally {
     await stop(running);
-    process.stdout.write = write.out;
-    process.stderr.write = write.err;
   }
-  const record = ["record.sqlite", "record.sqlite-wal"]
-    .map((name) => join(home, name))
-    .filter((path) => existsSync(path))
-    .map((path) => readFileSync(path).toString("latin1"));
-  for (const [where, texts] of [
-    ["the engine's events", reached.texts],
-    ["its record", record],
-    ["its log", heard],
-  ] as const) {
-    const found = texts.find((text) => SIGN_IN_WORDS.test(text));
-    hold(
-      found === undefined,
-      `${where} hold a sign-in's words: ${SIGN_IN_WORDS.exec(found ?? "")?.[0]}`,
-    );
-  }
-  if (started.length > 0)
-    proved("nothing of a sign-in's output is in the engine's events, record or log");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -858,6 +926,23 @@ async function service(): Promise<void> {
   hold(differ.length === 0, `the uninstall changed the home's ${differ.join(", ")}`);
   proved(
     `service uninstall: the unit is gone, the service stopped, and the home's ${kept.size} other entries are byte for byte as they were (left out: ${CHANGED_BY_RUNNING.join(", ")})`,
+  );
+
+  // The page: the home is left as it is, with its record and its bots; the log is in the home.
+  const recordPath = join(home, "record.sqlite");
+  hold(existsSync(recordPath), "service uninstall removed the record");
+  const db = new DatabaseSync(recordPath, { readOnly: true });
+  let counts: string;
+  try {
+    const count = (table: string) =>
+      Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n);
+    counts = `${count("bots")} bots and ${count("tasks")} tasks`;
+  } finally {
+    db.close();
+  }
+  hold(existsSync(join(home, SERVICE_LOG)), `service uninstall removed ${SERVICE_LOG}`);
+  proved(
+    `after the uninstall the record opens read-only, with ${counts}, and ${SERVICE_LOG} is still there`,
   );
 }
 
