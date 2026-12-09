@@ -45,31 +45,34 @@ async function drawn(centred?: boolean) {
       }),
     );
   });
-  const { width, height, viewBox, style } = renderer.root.find(
-    (node) => (node.type as unknown) === "Svg",
-  ).props;
+  const found = renderer.root.find((node) => (node.type as unknown) === "Svg");
+  const { width, height, viewBox, style } = found.props;
   const svg = { width, height, viewBox, style };
+  const box = (found.parent?.type as unknown) === "View" ? found.parent!.props.style : undefined;
   const fitted = renderer.root.find((node) => (node.type as unknown) === "G").props.transform;
   renderer.unmount();
-  return { svg, fitted };
+  return { svg, box, fitted };
 }
 
 it("without centred, the creature is drawn in its square with the measured fit", async () => {
-  const { svg, fitted } = await drawn();
+  const { svg, box, fitted } = await drawn();
   expect(svg).toEqual({ width: 80, height: 80, viewBox: "0 0 40 40", style: undefined });
+  expect(box).toBeUndefined();
   expect(fitted).toBe(fitTransform(avatarScene(fiddler, "idle", variation)));
-  expect(await drawn(false)).toEqual({ svg, fitted });
+  expect(await drawn(false)).toEqual({ svg, box, fitted });
 });
 
 it("centred, it drops the sideways shift and widens its drawing by it on both sides", async () => {
-  const { svg, fitted } = await drawn(true);
+  const { svg, box, fitted } = await drawn(true);
   const { fit, shift } = avatarScene(fiddler, "idle", variation);
   // 3.284 grid units each side, 2 points a unit at 80 points.
   expect(svg).toEqual({
     width: 80 + 4 * 3.284,
     height: 80,
     viewBox: "-3.284 0 46.568 40",
-    style: { marginHorizontal: -2 * 3.284 },
+    style: undefined,
   });
+  // The Svg takes no style or margin: a box of the creature's size centres the wider drawing.
+  expect(box).toEqual({ width: 80, height: 80, alignItems: "center" });
   expect(fitted).toBe(fitTransform({ fit, shift: [0, shift[1]] }));
 });
