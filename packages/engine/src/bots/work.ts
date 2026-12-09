@@ -354,7 +354,11 @@ export function botCallers(options: {
         throw new BotError("invalid", "the hash is the one the file was read with, or null");
       }
       const name = payloadText(payload, "name");
-      return { hash: writeBotFile(botsRoot, botId, name, payloadText(payload, "text"), hash) };
+      const written = writeBotFile(botsRoot, botId, name, payloadText(payload, "text"), hash);
+      // A bot a bot made can no longer be undone once a client has written to it.
+      const id = `bot-file-written:${randomUUID()}`;
+      record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+      return { hash: written };
     }),
   };
 }

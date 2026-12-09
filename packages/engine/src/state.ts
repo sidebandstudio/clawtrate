@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
+import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
@@ -15,6 +16,7 @@ import type {
   StateView,
   StoredEvent,
   TaskFile,
+  TaskLine,
   TaskLink,
 } from "./types.ts";
 
@@ -66,7 +68,7 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   files: row.files_json == null ? [] : (JSON.parse(String(row.files_json)) as TaskFile[]),
   links: keptLinks(row).map((link) => ({ ...link, state: states.get(link.taskId) ?? "gone" })),
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
-  line: lineOf(row),
+  line: row.line_json == null ? lineOf(row) : (JSON.parse(String(row.line_json)) as TaskLine),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
 });
@@ -114,6 +116,7 @@ export function stateView(db: DatabaseSync): StateView {
     linkState: (taskId) => linkStates(db, [taskId]).get(taskId) ?? "gone",
     ...turnView(db),
     ...botView(db),
+    ...makeView(db),
     ...importView(db),
     ...toolView(db),
     ...putView(db),
@@ -171,8 +174,8 @@ export const PROJECTORS: Record<string, Projector> = {
       : [];
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
-         ordinal, check_in_id, source, files_json, links_json, by_client)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ordinal, check_in_id, source, files_json, links_json, by_client, line_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -188,6 +191,7 @@ export const PROJECTORS: Record<string, Projector> = {
       files.length === 0 ? null : JSON.stringify(files),
       links.length === 0 ? null : JSON.stringify(links),
       event.payload.byClient === true ? 1 : 0,
+      event.payload.line == null ? null : JSON.stringify(event.payload.line),
     );
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
@@ -211,6 +215,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ),
   ...TASK_PROJECTORS,
   ...BOT_PROJECTORS,
+  ...MAKE_PROJECTORS,
   ...BOT_COMMANDS_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...TOOL_PROJECTORS,

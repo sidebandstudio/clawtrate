@@ -566,6 +566,12 @@ function keepSubscription(db: DatabaseSync, id: string): void {
 
 const botOf = (event: StoredEvent): Bot => event.payload.bot as Bot;
 
+/** Marks the event's bot as changed by a client when a client's command made the event. */
+function byClient(db: DatabaseSync, event: StoredEvent): void {
+  if (event.commandId.startsWith(REPORT_ID_PREFIX)) return;
+  db.prepare("UPDATE bots SET client_changed = 1 WHERE id = ?").run(String(event.payload.botId));
+}
+
 /** The bot's tasks, for the statements that clear them. */
 const TASKS = "SELECT id FROM tasks WHERE bot_id = ?";
 
@@ -585,12 +591,14 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       String(event.payload.botId),
     );
     forgetCommandsOf(db, String(event.payload.botId));
+    byClient(db, event);
   },
   "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready"),
   "bot.requested"(db, event) {
     db.prepare("UPDATE bots SET pending = pending + 1 WHERE id = ?").run(
       String(event.payload.botId),
     );
+    byClient(db, event);
   },
   "bot.settled"(db, event) {
     const { payload } = event;
@@ -656,5 +664,6 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     }
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM bots WHERE id = ?").run(id);
+    db.prepare("DELETE FROM bot_makes WHERE bot_id = ?").run(id);
   },
 };
