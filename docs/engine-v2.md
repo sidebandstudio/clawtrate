@@ -376,12 +376,13 @@ A task's snapshot carries the work items of its newest messages and of its turns
 
 When a work item that changed files completes, the engine keeps one row a file in `task_changes` (`turns/changes.ts`), with what happened to it last. A file is kept by its path in the bot's folder, or by its name alone when it is outside; no full path is stored or sent. The task's row in the shell carries `changedFiles` and `filesRev`, which goes up whenever the list changes: a client reads the list again then.
 
-| Read                 | Scope     | What it answers                                                                                                                               |
-| -------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `task.files`         | `read`    | A page of the task's changed files, newest first, at most `TASK_FILES_PAGE` (200): `{ files, next, complete }`                                |
-| `task.files.file`    | `operate` | A piece of one of them, read as `bot.workspace.file` reads it                                                                                 |
-| `bot.workspace`      | `operate` | One folder of the bot's folder, a level at a time, in order of exact names, at most `FOLDER_PAGE` (200) a page: `{ entries, next }`           |
-| `bot.workspace.file` | `operate` | A piece of a plain file in the bot's folder: at most `FOLDER_PIECE_BYTES` (512 KiB) from `offset`, with its `name`, `type`, `size` and `done` |
+| Read                   | Scope     | What it answers                                                                                                                                                    |
+| ---------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `task.files`           | `read`    | A page of the task's changed files, newest first, at most `TASK_FILES_PAGE` (200): `{ files, next, complete }`                                                     |
+| `task.files.file`      | `operate` | A piece of one of them, read as `bot.workspace.file` reads it                                                                                                      |
+| `bot.workspace`        | `operate` | One folder of the bot's folder, a level at a time, in order of exact names, at most `FOLDER_PAGE` (200) a page: `{ entries, next }`                                |
+| `bot.workspace.file`   | `operate` | A piece of a plain file in the bot's folder: at most `FOLDER_PIECE_BYTES` (512 KiB) from `offset`, with its `name`, `type`, `size` and `done`                      |
+| `bot.workspace.search` | `operate` | The plain files in the bot's folder whose names hold `query`, case aside, at most `WORKSPACE_SEARCH_HITS` (100) or `limit`: `{ hits: { path, name }[], complete }` |
 
 Each file has `path` and `name`. `path` is its exact path in the bot's folder, its parts joined by `/`: what a read takes, never shown. `name` is what is shown: each control or format character as U+FFFD, cut when long. Each changed file also has `outside`, `change` (`made`, `changed` or `removed`), `at`, `turnId`, and `present` and `size` for a plain file at its path now. A file outside the bot's folder, or reached through a link, gives its name alone and its bytes are never read, but for that window (see below). `complete` is false once one item changed more than `ITEM_CHANGES_MAX` (10,000) files.
 
@@ -391,6 +392,7 @@ What is refused or held back:
 - A read refuses a link at any part of its path, as `bots/files.ts` checks one. Each folder on the way must still be the same real folder after every open, and the last part is opened with `O_NOFOLLOW` (on Windows, checked after the open). A link put in place of a folder and taken out again between two checks isn't seen; `files.ts` says what that window allows. A link, a folder, a pipe or a socket is refused as "Not a plain file."; a link in the way as "A folder in the way is not a folder."
 - A file past `FOLDER_FILE_MAX_BYTES` (32 MiB) gives its facts and `bytes: null`.
 - `bot.workspace` lists a link as a link and never follows it. A connection reads one folder at a time; a second is refused with `STILL_READING`. `engine` marks `bot.json` and `CLAUDE.md`, the engine's own files.
+- `bot.workspace.search` `{ botId, query, limit? }` walks the bot's folder from the top, a folder at a time, through the same code as `bot.workspace`: no link followed, the engine's own files left out, and no folder of `WORKSPACE_SEARCH_SKIPPED` (`.git`, `node_modules`) gone into, at any depth. It is one of the connection's folder reads, refused with `STILL_READING` while another runs. It stops past `WORKSPACE_SEARCH_MAX_ENTRIES` (20,000) entries visited or `WORKSPACE_SEARCH_MAX_MS` (2 s), or with more hits than it gives, and then answers `complete: false`. A query is one line of 1 to `WORKSPACE_SEARCH_QUERY_MAX_CHARS` (1,024) characters; any other is refused with `SEARCH_QUERY_REFUSED`.
 - A read writes nothing.
 
 ### A bot's label

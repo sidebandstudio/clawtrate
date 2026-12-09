@@ -23,8 +23,14 @@ import {
   ENGINE_PROTOCOL,
   FOLDER_FILE_MAX_BYTES,
   FOLDER_PAGE,
+  READ_SCOPES,
+  SEARCH_QUERY_REFUSED,
+  searchBotFolder,
   startEngine,
   STILL_READING,
+  WORKSPACE_SEARCH_HITS,
+  WORKSPACE_SEARCH_MAX_MS,
+  WORKSPACE_SEARCH_QUERY_MAX_CHARS,
 } from "../src/index.ts";
 import { EVENT_CHANGES_MAX, ITEM_CHANGES_MAX } from "../src/turns/changes.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
@@ -789,5 +795,102 @@ describe("a bot's folder", () => {
       FOLDER_PAGE,
       FOLDER_PAGE,
     ]);
+  });
+});
+
+describe("a search of a bot's folder by file name", () => {
+  it("finds plain files whose names hold the query, case aside, walked as a folder read is", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const away = tempDir("engine-search-away-");
+    writeFileSync(join(away, "notes.txt"), "not the bot's");
+    writeFileSync(join(folder, "Notes.md"), "");
+    writeFileSync(join(folder, "notes\u0007.txt"), "");
+    mkdirSync(join(folder, "out"));
+    writeFileSync(join(folder, "out/NOTES-2.txt"), "");
+    mkdirSync(join(folder, "deep/a/b"), { recursive: true });
+    writeFileSync(join(folder, "deep/a/b/notes.txt"), "");
+    for (const skipped of [".git", "node_modules/x"]) {
+      mkdirSync(join(folder, skipped), { recursive: true });
+      writeFileSync(join(folder, skipped, "notes"), "");
+    }
+    symlinkSync(away, join(folder, "linked"));
+    symlinkSync(join(folder, "Notes.md"), join(folder, "notes-link"));
+    const found = await read(e.peer, "bot.workspace.search", { botId, query: "NoTe" });
+    expect(found).toEqual({
+      hits: [
+        { path: "Notes.md", name: "Notes.md" },
+        { path: "notes\u0007.txt", name: "notes\ufffd.txt" },
+        { path: "out/NOTES-2.txt", name: "NOTES-2.txt" },
+        { path: "deep/a/b/notes.txt", name: "notes.txt" },
+      ],
+      complete: true,
+    });
+    // The exact path reads the file back, as a folder read's does.
+    const path = (found.hits as Frame[])[1]?.path;
+    expect(await read(e.peer, "bot.workspace.file", { botId, path })).toMatchObject({ done: true });
+    // The engine's own files are left out.
+    for (const query of ["bot.json", "CLAUDE"]) {
+      expect(await read(e.peer, "bot.workspace.search", { botId, query })).toEqual({
+        hits: [],
+        complete: true,
+      });
+    }
+    expect(READ_SCOPES["bot.workspace.search"]).toBe("operate");
+  });
+
+  it("stops at its bounds and says it did", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    mkdirSync(join(folder, "many"));
+    for (let n = 0; n < WORKSPACE_SEARCH_HITS + 5; n++) {
+      writeFileSync(join(folder, "many", `f-${String(n).padStart(3, "0")}.txt`), "");
+    }
+    const all = await read(e.peer, "bot.workspace.search", { botId, query: "f-", limit: 10_000 });
+    expect([(all.hits as Frame[]).length, all.complete]).toEqual([WORKSPACE_SEARCH_HITS, false]);
+    const three = await read(e.peer, "bot.workspace.search", { botId, query: "f-", limit: 3 });
+    expect(three).toMatchObject({ hits: [{ path: "many/f-000.txt" }, {}, {}], complete: false });
+    const one = await read(e.peer, "bot.workspace.search", { botId, query: "f-104" });
+    expect(one).toEqual({ hits: [{ path: "many/f-104.txt", name: "f-104.txt" }], complete: true });
+    const root = join(e.home, "bots");
+    const visited = await searchBotFolder(root, botId, "f-104", 100, { maxEntries: 20 });
+    expect(visited).toEqual({ hits: [], complete: false });
+    let time = 0;
+    const late = () => (time += WORKSPACE_SEARCH_MAX_MS);
+    expect(await searchBotFolder(root, botId, "f-104", 100, { now: late })).toEqual({
+      hits: [],
+      complete: false,
+    });
+  });
+
+  it("refuses a query that is not one line of 1 to the most characters", async () => {
+    const e = await engine();
+    const { botId } = await newBot(e);
+    const longest = "x".repeat(WORKSPACE_SEARCH_QUERY_MAX_CHARS);
+    for (const query of ["", "a\nb", "a\u2028b", `${longest}x`, 5, undefined]) {
+      expect(await read(e.peer, "bot.workspace.search", { botId, query })).toEqual({
+        refused: SEARCH_QUERY_REFUSED,
+      });
+    }
+    expect(await read(e.peer, "bot.workspace.search", { botId, query: longest })).toEqual({
+      hits: [],
+      complete: true,
+    });
+    expect(await read(e.peer, "bot.workspace.search", { botId: "nobody", query: "x" })).toEqual({
+      refused: "No such bot.",
+    });
+  });
+
+  it("runs one at a time a connection, as a folder read does", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    mkdirSync(join(folder, "many"));
+    for (let n = 0; n < 5000; n++) writeFileSync(join(folder, "many", `${n}.txt`), "");
+    const [first, second] = await readTogether(e.peer, [
+      ["bot.workspace.search", { botId, query: "4999" }],
+      ["bot.workspace", { botId, path: "many" }],
+    ]);
+    expect(first).toEqual({ hits: [{ path: "many/4999.txt", name: "4999.txt" }], complete: true });
+    expect(second).toEqual({ refused: STILL_READING });
   });
 });
