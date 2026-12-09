@@ -7,7 +7,7 @@ import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo } from "./bots.ts";
 import { sendWithFiles } from "./files.ts";
-import { linksOf } from "./links.ts";
+import { botOf, checkedLinks } from "./links.ts";
 
 export const NOT_OPEN_QUESTION = "That question is no longer open.";
 export const ONE_ANSWER = "This question takes one answer.";
@@ -37,7 +37,8 @@ async function send(
   text: string,
   linkKeys?: readonly string[],
 ): Promise<string> {
-  const { made } = await client.command("message.send", { taskId, text, ...linksOf(linkKeys) });
+  const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
+  const { made } = await client.command("message.send", { taskId, text, ...links });
   return made[0]!;
 }
 
@@ -79,10 +80,19 @@ export const TASK_COMMANDS = {
     client.reload(key);
   },
 
-  // Followed before its first message, so nothing of the reply is missed.
+  // Followed before its first message, so nothing of the reply is missed. A message that links
+  // threads is made with its task in one write instead, so a link refused makes nothing.
   async createTask(command, { client, created }) {
-    const task = await created(() => newTask(client, command.botId, command.label));
-    if (command.text !== "") await send(client, task.key, command.text, command.linkKeys);
+    const { botId, text, label } = command;
+    const links = await checkedLinks(client, botId, command.linkKeys);
+    if (text !== "" && links.links !== undefined) {
+      return created(async () => {
+        const payload = { botId, title: label ?? "", text, ...links };
+        return (await client.command("task.create", payload)).made[0]!;
+      });
+    }
+    const task = await created(() => newTask(client, botId, label));
+    if (text !== "") await send(client, task.key, text);
     return task;
   },
   async newTask(command, { client }) {

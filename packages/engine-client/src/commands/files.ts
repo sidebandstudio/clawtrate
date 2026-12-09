@@ -21,7 +21,7 @@ import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
-import { linksOf } from "./links.ts";
+import { botOf, checkedLinks } from "./links.ts";
 
 /** The words a screen already shows for a file this host cannot send. */
 export const NO_FILES = "This host does not take files.";
@@ -136,6 +136,7 @@ export async function sendWithFiles(
   if (store === undefined) throw new Error(NO_FILES);
   if (ids.length > MAX_MESSAGE_FILES) throw new Error(TOO_MANY_FILES);
   const files = store.get(ids);
+  const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
   const fileIds: string[] = [];
   try {
     for (const [index, file] of files.entries()) {
@@ -147,7 +148,7 @@ export async function sendWithFiles(
       taskId,
       text,
       files: fileIds,
-      ...linksOf(linkKeys),
+      ...links,
     });
     store.release(ids);
     return made[0]!;

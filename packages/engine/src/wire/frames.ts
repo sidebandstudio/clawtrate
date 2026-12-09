@@ -120,6 +120,25 @@ export type LinkState = "open" | "archived" | "gone" | "unlinked";
 /** A message links at most this many tasks. */
 export const MAX_MESSAGE_LINKS = 8;
 
+// Why a message's links are refused, in the engine's words: a client that checks a message before
+// sending it says what the engine would.
+/** The links are not a list of ids. */
+export const LINK_NOT_A_LIST = "A message links threads by their ids.";
+/** More than `MAX_MESSAGE_LINKS`. */
+export const LINK_TOO_MANY = `A message links at most ${MAX_MESSAGE_LINKS} threads.`;
+/** The same task twice. */
+export const LINK_TWICE = "A thread is linked twice.";
+/** The message's own task. */
+export const LINK_OWN_TASK = "A message can't link its own thread.";
+/** Why a task archived since it was linked, or linked as it is, is not read. */
+export const LINK_ARCHIVED = "That thread is archived.";
+/** Why a task the person linked, deleted since or whose bot is removed, is not read or linked. */
+export const LINK_GONE = "That thread is no longer there.";
+/** Why a caller that may not read a task cannot link it. */
+export const LINK_NOT_YOURS = "You can't link a thread you can't read.";
+/** Why a task the person unlinked from the message that linked it is not read. */
+export const LINK_UNLINKED = "That thread is no longer linked.";
+
 /** One file, a person's put or a bot's handed over, is at most this many bytes. */
 export const MAX_SENT_FILE_BYTES = 32 * 1024 * 1024;
 /** The files of one task add up to at most this many bytes. */

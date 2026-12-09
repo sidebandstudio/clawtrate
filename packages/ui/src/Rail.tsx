@@ -109,6 +109,7 @@ import {
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
 import { dropQuotes } from "./quotes.ts";
+import { dragThread } from "./thread-links.ts";
 
 /**
  * The gateway's state in words, for the footer, its menu and its accessible name; while OpenClaw
@@ -450,8 +451,10 @@ function TaskRows({
                 event.dataTransfer.setData(THREAD_DRAG_TYPE, link);
                 event.dataTransfer.setData("text/plain", link);
                 event.dataTransfer.effectAllowed = "copyLink";
+                dragThread(task.key);
                 onTip(null);
               }}
+              onDragEnd={() => dragThread(null)}
               onContextMenu={(event) => {
                 event.preventDefault();
                 onTip(null);

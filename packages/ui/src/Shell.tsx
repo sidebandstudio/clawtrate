@@ -1238,6 +1238,7 @@ export function Shell({
         openDetail();
       },
       bot: (botId) => state.bots.find((each) => each.id === botId) ?? null,
+      engine: state.connection.engine === true,
     }),
     [tasksRead, state.connection, listed, state.tasksByBot, state.bots, selectTask, openDetail],
   );

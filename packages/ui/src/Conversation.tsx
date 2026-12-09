@@ -107,6 +107,7 @@ import {
 } from "./Messages.tsx";
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
+import { SentLinksContext } from "./ThreadLink.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
@@ -154,27 +155,29 @@ function Turn({
               : null
           }
         >
-          {item.blocks.map((block, i) => {
-            if (block.kind !== "text" || !block.text.trim()) return null;
-            const cut = cutOf(item, i);
-            return (
-              <Fragment key={i}>
-                {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
-                <PersonText
-                  text={block.text}
-                  cut={cut}
-                  bubble={(words) => (
-                    <div className="msg" data-role={role}>
-                      <div className="bubble" title={time}>
-                        {words}
+          <SentLinksContext.Provider value={item.links ?? []}>
+            {item.blocks.map((block, i) => {
+              if (block.kind !== "text" || !block.text.trim()) return null;
+              const cut = cutOf(item, i);
+              return (
+                <Fragment key={i}>
+                  {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
+                  <PersonText
+                    text={block.text}
+                    cut={cut}
+                    bubble={(words) => (
+                      <div className="msg" data-role={role}>
+                        <div className="bubble" title={time}>
+                          {words}
+                        </div>
                       </div>
-                    </div>
-                  )}
-                />
-                <CutNotice text={block.text} cut={cut} />
-              </Fragment>
-            );
-          })}
+                    )}
+                  />
+                  <CutNotice text={block.text} cut={cut} />
+                </Fragment>
+              );
+            })}
+          </SentLinksContext.Provider>
           <SentFiles
             taskKey={taskKey}
             messageKey={item.idempotencyKey ?? item.messageId ?? null}

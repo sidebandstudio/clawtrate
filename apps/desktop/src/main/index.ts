@@ -5,6 +5,7 @@ import {
   createBridgeSession,
   type BridgeSession,
   parseBridgeCommand,
+  crossedRefusal,
   type ClawtrateState,
   type HostInfo,
   macOSSetsUp,
@@ -1020,8 +1021,9 @@ async function main(): Promise<void> {
         },
         stillAppPage(event),
       );
-    // Only the command's plain-data answer crosses back to the renderer.
-    return session.apply(command);
+    // Only the command's plain-data answer crosses back to the renderer. A refusal that names its
+    // task crosses as a value, as IPC keeps only an error's words; any other error as it is.
+    return session.apply(command).catch(crossedRefusal);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
   ipcMain.handle("clawtrate:attach", (_event, raw: unknown) => {
