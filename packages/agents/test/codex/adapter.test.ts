@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { CodexAdapter, type AgentEvent, type RequestEvent } from "../../src/index.ts";
 import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
+import { FILES_ARE_YOURS } from "../../src/files.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
 
@@ -411,7 +412,7 @@ describe("the Codex adapter", () => {
       mimeType: "image/svg+xml",
     };
     const named = (...files: { path: string }[]) =>
-      "<attached-files>The person attached: " +
+      `<attached-files>${FILES_ARE_YOURS} The person attached: ` +
       files
         .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
         .join("; ") +

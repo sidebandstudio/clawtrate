@@ -103,10 +103,14 @@ export const isPicture = (file: TurnFile): boolean => {
 
 const ATTACHED = mark("attached-files");
 
+/** The sentence ahead of a turn's files: a copy is outside the bot's folder and is still its to read. */
+export const FILES_ARE_YOURS =
+  "These files were sent with this message and are yours to read where they are, though they are outside your folder.";
+
 /**
  * The person's words with the files the agent reads with its own tools named ahead of them (or
- * `after` them), in one marked line: each file's name and path as JSON strings, so no name can end
- * the line or the sentence. The words alone when there are none.
+ * `after` them), in one marked line: `FILES_ARE_YOURS`, then each file's name and path as JSON
+ * strings, so no name can end the line or the sentence. The words alone when there are none.
  */
 export function withFiles(text: string, files: readonly TurnFile[], after = false): string {
   if (files.length === 0) return text;
@@ -116,6 +120,6 @@ export function withFiles(text: string, files: readonly TurnFile[], after = fals
       return `${name} at ${JSON.stringify(file.path)}`;
     })
     .join("; ");
-  const line = `${ATTACHED.open}The person attached: ${named}${ATTACHED.close}`;
+  const line = `${ATTACHED.open}${FILES_ARE_YOURS} The person attached: ${named}${ATTACHED.close}`;
   return text === "" ? line : after ? `${text}\n\n${line}` : `${line}\n\n${text}`;
 }

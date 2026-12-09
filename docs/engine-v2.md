@@ -329,7 +329,7 @@ The type is the bytes', never what the client said. `FILE_TYPES` (`tools/send-fi
 
 The bytes are kept once a content in `<home>/files/<sha256>` (`tools/files.ts`), and removed once no task holds them. An agent is handed copies (`turns/files.ts`): `<home>/task-files/<taskId>/<fileId>/<safe name>`, made when a turn first carries the file and kept while the task is, so a later turn can read what an earlier one named. The copy's name is the engine's own making; the person's name goes beside the path in what the agent is told. What the agent writes there never reaches the store. A task's folder goes when the task is deleted or its bot purged, and at start when it belongs to no task. A copy that fails fails the turn with `FILES_NOT_READY`.
 
-A PNG, JPEG, GIF or WebP whose header gives a width and height of at most `MAX_PICTURE_SIDE` (8000 pixels, `packages/agents/src/files.ts`) goes to the agent as a picture. A larger picture, one whose size can't be read, and every other file are named by path in a marked line ahead of the person's words, which the agent reads with its own tools.
+A PNG, JPEG, GIF or WebP whose header gives a width and height of at most `MAX_PICTURE_SIDE` (8000 pixels, `packages/agents/src/files.ts`) goes to the agent as a picture. A larger picture, one whose size can't be read, and every other file are named by path in a marked line ahead of the person's words, which the agent reads with its own tools. The line opens with `FILES_ARE_YOURS` ("These files were sent with this message and are yours to read where they are, though they are outside your folder."), as the copies are outside the bot's folder.
 
 ### A message the bot never had
 
