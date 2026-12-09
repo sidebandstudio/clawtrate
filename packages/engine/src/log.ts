@@ -62,12 +62,16 @@ type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlie
 export function page(
   db: DatabaseSync,
   taskId: string,
-  options: { limit: number; before?: number; atWork?: boolean },
+  options: { limit: number; before?: number; atWork?: boolean; given?: boolean },
 ): Page {
-  const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false } = options;
+  const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false, given = false } = options;
+  // With `given`, only what a bot's agent program was given: no message of a person's (sent here,
+  // not imported) that has no handover mark.
+  const ungiven = given ? "AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)" : "";
   const rows = db
     .prepare(
-      "SELECT * FROM messages WHERE task_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT ?",
+      `SELECT * FROM messages WHERE task_id = ? AND ordinal < ? ${ungiven}
+       ORDER BY ordinal DESC LIMIT ?`,
     )
     .all(taskId, before, limit + 1);
   const messages = toMessages(db, rows.slice(0, limit).reverse());

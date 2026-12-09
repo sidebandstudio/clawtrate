@@ -37,6 +37,7 @@ import {
 } from "./bot.ts";
 import type { BotFailure, BotStatus, ShellBot } from "../wire/frames.ts";
 import { BotError, isDeviceName } from "./files.ts";
+import { checkInstructions } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
@@ -294,6 +295,26 @@ function subscriptionFor(state: StateView, value: unknown, agent: BotAgent): str
   return found.id;
 }
 
+/**
+ * What a new bot's `AGENTS.md` starts with, as its file work carries it: the text given, the id of
+ * a ready bot whose file it copies, or nothing.
+ */
+function instructionsOf(state: StateView, payload: Payload): Payload {
+  const { instructions, instructionsFrom } = payload;
+  if (instructions != null && instructionsFrom != null) {
+    throw new BotError("invalid", "a bot's instructions are given or copied, not both");
+  }
+  if (instructions != null) return { instructions: checkInstructions(instructions) };
+  if (instructionsFrom == null) return {};
+  const source = typeof instructionsFrom === "string" ? state.bot(instructionsFrom) : undefined;
+  if (source === undefined) throw new BotError("not-found", "the bot to copy from does not exist");
+  if (source.status === "creating")
+    throw new BotError("invalid", "the bot to copy from is still being made");
+  if (source.status !== "ready")
+    throw new BotError("invalid", `the bot to copy from is ${source.status}`);
+  return { instructionsFrom: source.id };
+}
+
 export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.create": (state, command, newId) =>
     decide(() => {
@@ -303,6 +324,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (Buffer.byteLength(payload.job) > JOB_MAX_BYTES) {
         throw new BotError("too-large", "the job is too long");
       }
+      const instructions = instructionsOf(state, payload);
       const { picture, stored } = storedPicture(payload.picture);
       const agent = checkOneOf(AGENTS, payload.agent, "agent");
       const subscription = subscriptionFor(state, payload.subscription, agent);
@@ -317,7 +339,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "full", "permissions"),
         createdAt: command.at,
       };
-      const work = { ...bot, botId: bot.id, job: payload.job, picture: stored };
+      // The job and the instructions stay in the work's payload until it settles, never in an event.
+      const work = { ...bot, botId: bot.id, job: payload.job, picture: stored, ...instructions };
       return {
         events: [
           { kind: "bot.reserved", payload: { bot, subscription } },

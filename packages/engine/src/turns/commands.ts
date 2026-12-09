@@ -1,12 +1,13 @@
 import { cleanText } from "@clawtrate/agents";
 import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
-import { messageFiles } from "../tools/put.ts";
-import { MAX_MESSAGE_LINKS } from "../wire/frames.ts";
+import { MAX_UNSENT_FILE_BYTES, messageFiles } from "../tools/put.ts";
+import { MAX_MESSAGE_LINKS, TOO_MUCH_WAITING } from "../wire/frames.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import type {
   AgentRequest,
   Command,
   Decider,
+  LinkState,
   NewEffect,
   NewEvent,
   Payload,
@@ -157,6 +158,16 @@ export const LINK_ARCHIVED = "That thread is archived.";
 export const LINK_GONE = "That thread is no longer there.";
 /** Why a caller that may not read a task cannot link it. */
 export const LINK_NOT_YOURS = "You can't link a thread you can't read.";
+/** Why a task the person unlinked from the message that linked it is not read. */
+export const LINK_UNLINKED = "That thread is no longer linked.";
+
+/** Why a link in that state is not read, or undefined for one that is. */
+export function linkRefusal(state: LinkState): string | undefined {
+  if (state === "unlinked") return LINK_UNLINKED;
+  if (state === "gone") return LINK_GONE;
+  if (state === "archived") return LINK_ARCHIVED;
+  return undefined;
+}
 
 /**
  * The tasks a person's message to the task links, from their ids, each with its name as it is
@@ -184,9 +195,9 @@ function messageLinks(
     if (id === taskId) return refused("A message can't link its own thread.");
     // A person picks a thread that is there: one that is not has gone since.
     const linked = state.task(id);
-    const now = state.linkState(id);
-    if (linked === undefined || now === "gone") return refused(LINK_GONE);
-    if (now === "archived") return refused(LINK_ARCHIVED);
+    const now = linked === undefined ? "gone" : state.linkState(id);
+    const refusal = linkRefusal(now);
+    if (linked === undefined || refusal !== undefined) return refused(refusal ?? LINK_GONE);
     const name = cleanText(linked.title, TITLE_MAX_CHARS) || UNTITLED;
     links.push({ taskId: linked.id, name, state: now });
   }
@@ -261,6 +272,19 @@ export function stopTurn(turn: Turn): Decided {
   };
 }
 
+/** Why a message the agent's program has been given, or is being given, is not deleted. */
+export const ALREADY_READ = "The bot has already read this message.";
+const NO_MESSAGE = "That message does not exist.";
+const NOT_WAITING = "That message is not waiting.";
+const NOT_YOURS_TO_CHANGE = "That message is not yours to change.";
+
+/** A message's turn, message, files and links removed in one write, as a cancel removes them. */
+const removed = (turn: Turn): NewEvent => ({
+  kind: "turn.cancelled",
+  taskId: turn.taskId,
+  payload: { turnId: turn.id, messageId: turn.messageId },
+});
+
 /** What a person sends while a turn runs. Each is in the scope table. */
 const PERSON: Record<string, Decider> = {
   "message.send"(state, command, newId) {
@@ -295,9 +319,71 @@ const PERSON: Record<string, Decider> = {
 
   "queued.cancel"(state, command) {
     const turn = state.turnOfMessage(text(command, "messageId") ?? "");
-    if (turn?.status !== "queued") return { refused: "That message is not waiting." };
-    const payload = { turnId: turn.id, messageId: turn.messageId };
-    return { events: [{ kind: "turn.cancelled", taskId: turn.taskId, payload }], effects: [] };
+    if (turn?.status !== "queued") return { refused: NOT_WAITING };
+    return { events: [removed(turn)], effects: [] };
+  },
+
+  /**
+   * A person's message whose turn failed or was stopped before the agent's program was given it,
+   * removed with its turn, files and links. The program never had it, so nothing it keeps changes.
+   */
+  "message.delete"(state, command) {
+    const message = state.message(text(command, "messageId") ?? "");
+    if (message === undefined) return { refused: NO_MESSAGE };
+    if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
+    const turn = state.turnOfMessage(message.id);
+    if (turn?.status === "queued") return { refused: "That message is still waiting. Cancel it." };
+    const neverRan =
+      (turn?.status === "failed" || turn?.status === "stopped") && !state.turnRan(turn.id);
+    if (turn === undefined || !neverRan) return { refused: ALREADY_READ };
+    return { events: [removed(turn)], effects: [] };
+  },
+
+  /**
+   * A queued message of the person's own, removed with its turn; its files are put and not sent
+   * again under the same ids. The client has the message's words and links from the task.
+   */
+  "queued.take-back"(state, command) {
+    const turn = state.turnOfMessage(text(command, "messageId") ?? "");
+    const message = turn === undefined ? undefined : state.message(turn.messageId);
+    if (turn?.status !== "queued" || message === undefined) return { refused: NOT_WAITING };
+    if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
+    const bytes = message.files.reduce((sum, file) => sum + file.size, 0);
+    if (bytes > 0 && state.unsentFileBytes() + bytes > MAX_UNSENT_FILE_BYTES) {
+      return { refused: TOO_MUCH_WAITING };
+    }
+    const returned = {
+      kind: "files.returned",
+      taskId: turn.taskId,
+      payload: { messageId: message.id },
+    };
+    return { events: [returned, removed(turn)], effects: [] };
+  },
+
+  /**
+   * A task a person's message links, unlinked from it from now on: the link stays on the message,
+   * marked. Its bot can no longer read the task through it, and its next turn's note says so.
+   */
+  "message.unlink"(state, command) {
+    const message = state.message(text(command, "messageId") ?? "");
+    if (message === undefined) return { refused: NO_MESSAGE };
+    if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
+    // Queued, or a steer not yet given to the program.
+    const queued = state.turnOfMessage(message.id)?.status === "queued";
+    if (queued || (message.status === "steered" && !state.given(message.id))) {
+      return { refused: "That message is still waiting." };
+    }
+    const linked = text(command, "taskId");
+    const link = message.links.find((each) => each.taskId === linked);
+    if (link === undefined) return { refused: "That message doesn't link that thread." };
+    // Unlinked already: nothing to write.
+    if (link.state === "unlinked") return NOTHING;
+    const payload = {
+      messageId: message.id,
+      taskId: link.taskId,
+      link: { taskId: link.taskId, name: link.name, state: "unlinked", unlinkedAt: command.at },
+    };
+    return { events: [{ kind: "message.unlinked", taskId: message.taskId, payload }], effects: [] };
   },
 
   /**
@@ -390,6 +476,23 @@ const RUNNER: Record<string, Decider> = {
       fastUnavailable: command.payload.fastUnavailable === true,
     };
     return { events: [{ kind: "turn.began", taskId: turn.taskId, payload }], effects: [] };
+  },
+
+  /** The turn's input is being given to the agent's program, with the unlinks its note tells. */
+  "turn.hand"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    if (turn?.status !== "running") return NOTHING;
+    const told = Array.isArray(command.payload.told) ? command.payload.told : [];
+    const payload = { turnId: turn.id, told };
+    return { events: [{ kind: "turn.handed", taskId: turn.taskId, payload }], effects: [] };
+  },
+
+  /** A steered message is being given to the agent's program. */
+  "message.hand"(state, command) {
+    const message = state.message(text(command, "messageId") ?? "");
+    if (message?.status !== "steered" || state.given(message.id)) return NOTHING;
+    const payload = { messageId: message.id };
+    return { events: [{ kind: "message.handed", taskId: message.taskId, payload }], effects: [] };
   },
 
   "turn.end"(state, command) {

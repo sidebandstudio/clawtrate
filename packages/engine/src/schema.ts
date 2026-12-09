@@ -487,6 +487,17 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     `,
   },
   {
+    version: 21,
+    // When a person's message was given to the agent's program, with its turn or as a steer. A
+    // person's message from before that is not waiting is taken as given, so it is never deleted
+    // and a bot keeps reading it.
+    sql: `
+      ALTER TABLE messages ADD COLUMN handed_at INTEGER;
+      UPDATE messages SET handed_at = created_at WHERE role = 'person' AND NOT EXISTS (
+        SELECT 1 FROM turns WHERE turns.message_id = messages.id AND turns.status = 'queued');
+    `,
+  },
+  {
     version: 22,
     // Each bot a bot made at a person's word: which bot made it, in which task and turn, the line
     // that says so, and how far down a chain of bots made by bots it is. Whether a client has

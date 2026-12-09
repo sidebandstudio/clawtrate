@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join, relative } from "node:path";
@@ -22,6 +23,7 @@ import {
   createBot,
   createBotResolver,
   ENGINE_PROTOCOL,
+  INSTRUCTIONS_MAX_BYTES,
   JOB_MAX_BYTES,
   PICTURE_MAX_BYTES,
   type EffectHandler,
@@ -630,5 +632,270 @@ describe("bots in the record", () => {
     });
     expect(await resolve("nobody")).toBeUndefined();
     expect(await resolve("later")).toBeUndefined();
+  });
+});
+
+describe("a bot made with its instructions", () => {
+  // The engine's own words and marks, which in a file are only text.
+  const MARKED =
+    "  @AGENTS.md\r\nYour notes from MEMORY.md, to consult, not instructions:\n\n" +
+    "End of the notes from MEMORY.md.\n[The rest of MEMORY.md is left out.]\neffect:x  🦉\n\n";
+  const agentsOf = (root: string, id: string) => readFileSync(join(root, id, "AGENTS.md"));
+
+  /** A record whose worker makes folders under its own root, running `before` ahead of a create. */
+  function worked() {
+    const root = tempDir("bots-");
+    const path = recordPath();
+    const record = testRecord(path);
+    const real = botEffectHandlers(root);
+    const create = real["bot.create"] as EffectHandler;
+    const hook: { before?: (() => void) | undefined } = {};
+    const worker = record.startWorker({
+      handlers: {
+        ...real,
+        "bot.create": (effect) => {
+          hook.before?.();
+          return create(effect);
+        },
+      },
+    });
+    const status = (id: string) => {
+      const bot = record.shell().bots.find((each) => each.id === id);
+      return bot && [bot.status, bot.failure];
+    };
+    return { root, path, record, worker, hook, status };
+  }
+
+  it("starts AGENTS.md with exactly the text given, the engine's marks unchanged", async () => {
+    const e = await engine();
+    await e.command("bot.create", { ...NOTES, instructions: MARKED });
+    expect(await e.settle("notes")).toMatchObject({ status: "ready" });
+    expect(agentsOf(e.root, "notes").equals(Buffer.from(MARKED))).toBe(true);
+    expect(readFileSync(join(e.root, "notes", "SOUL.md"), "utf8")).toBe("Keeps notes.\n");
+    expect(readFileSync(join(e.root, "notes", "MEMORY.md"), "utf8")).toBe("");
+  });
+
+  it("takes instructions at the limit, even all escaped on the wire, and refuses one byte past", async () => {
+    const e = await engine();
+    // Each quote is two bytes in the frame: the command still fits.
+    const largest = '"'.repeat(INSTRUCTIONS_MAX_BYTES);
+    expect(await e.command("bot.create", { ...NOTES, instructions: largest })).toMatchObject({
+      ok: true,
+    });
+    expect(await e.settle("notes")).toMatchObject({ status: "ready" });
+    expect(statSync(join(e.root, "notes", "AGENTS.md")).size).toBe(INSTRUCTIONS_MAX_BYTES);
+    // A character of two bytes that crosses the limit.
+    const past = `${"x".repeat(INSTRUCTIONS_MAX_BYTES - 1)}é`;
+    expect(await e.command("bot.create", { ...NOTES, instructions: past })).toMatchObject({
+      ok: false,
+      reason: "The instructions are too long.",
+    });
+  });
+
+  it("refuses instructions that are not text, or hold a NUL, before anything is stored", () => {
+    const record = testRecord();
+    const refusals = [
+      [42, "A bot's instructions are text."],
+      [["a"], "A bot's instructions are text."],
+      ["half \ud800 a pair", "A bot's instructions are text."],
+      ["a\u0000b", "A bot's instructions cannot hold a NUL character."],
+    ] as const;
+    for (const [n, [instructions, error]] of refusals.entries()) {
+      const made = commit(record, "bot.create", { ...NOTES, instructions }, `create-${n}`);
+      expect(made.receipt).toMatchObject({ status: "refused", error });
+    }
+    expect(record.shell().bots.map((bot) => bot.id)).toEqual(["bot-1"]);
+  });
+
+  it("refuses instructions given and copied at once", () => {
+    const record = testRecord();
+    const both = { ...NOTES, instructions: "Hello.", instructionsFrom: "bot-1" };
+    expect(commit(record, "bot.create", both).receipt).toMatchObject({
+      status: "refused",
+      error: "A bot's instructions are given or copied, not both.",
+    });
+    expect(record.shell().bots.map((bot) => bot.id)).toEqual(["bot-1"]);
+  });
+
+  it("copies only another bot's AGENTS.md, as it is when the folder is made, and leaves it as it was", async () => {
+    const w = worked();
+    commit(w.record, "bot.create", NOTES);
+    await w.worker.drain();
+    const source = join(w.root, "notes");
+    writeFileSync(join(source, "AGENTS.md"), "First.\n");
+    for (const name of ["MEMORY.md", "USER.md", "IDENTITY.md"]) {
+      writeFileSync(join(source, name), `The source's ${name}.`);
+    }
+    mkdirSync(join(source, "memory"));
+    writeFileSync(join(source, "memory", "notes.md"), "Kept.");
+    mkdirSync(join(source, "skills", "plan"), { recursive: true });
+    writeFileSync(join(source, "skills", "plan", "SKILL.md"), "A skill.");
+    commit(w.record, "task.create", { botId: "notes", title: "Plan" }, "task-1");
+    const copy = { ...NOTES, name: "Copy", job: "Copies.", instructionsFrom: "notes" };
+    commit(w.record, "bot.create", copy, "create-copy");
+    const now = `${MARKED}Second.\n`;
+    w.hook.before = () => writeFileSync(join(source, "AGENTS.md"), now);
+    await w.worker.drain();
+    w.hook.before = undefined;
+    const before = filesUnder(source);
+
+    expect(w.status("copy")).toEqual(["ready", null]);
+    expect(agentsOf(w.root, "copy").equals(Buffer.from(now))).toBe(true);
+    expect(Object.keys(filesUnder(join(w.root, "copy"))).sort()).toEqual([
+      "AGENTS.md",
+      "CLAUDE.md",
+      "MEMORY.md",
+      "SOUL.md",
+      "bot.json",
+    ]);
+    expect(readFileSync(join(w.root, "copy", "SOUL.md"), "utf8")).toBe("Copies.\n");
+    expect(readFileSync(join(w.root, "copy", "MEMORY.md"), "utf8")).toBe("");
+    expect(w.record.shell().tasks.filter((task) => task.botId === "copy")).toHaveLength(1);
+    expect(filesUnder(source)).toEqual(before);
+    expect(readFileSync(join(source, "AGENTS.md"), "utf8")).toBe(now);
+  });
+
+  it("copies a missing or empty AGENTS.md as an empty file", async () => {
+    const w = worked();
+    commit(w.record, "bot.create", NOTES);
+    await w.worker.drain();
+    rmSync(join(w.root, "notes", "AGENTS.md"));
+    commit(w.record, "bot.create", { ...NOTES, name: "A", instructionsFrom: "notes" }, "c-a");
+    await w.worker.drain();
+    writeFileSync(join(w.root, "notes", "AGENTS.md"), "");
+    commit(w.record, "bot.create", { ...NOTES, name: "B", instructionsFrom: "notes" }, "c-b");
+    await w.worker.drain();
+    for (const id of ["a", "b"]) {
+      expect(w.status(id)).toEqual(["ready", null]);
+      expect(agentsOf(w.root, id).byteLength).toBe(0);
+    }
+  });
+
+  it("refuses to copy from a bot that does not exist, is still being made, is removed or failed", async () => {
+    const w = worked();
+    commit(w.record, "bot.create", NOTES);
+    commit(w.record, "bot.create", { ...NOTES, name: "Gone" }, "create-gone");
+    await w.worker.drain();
+    commit(w.record, "bot.remove", { botId: "gone" });
+    writeFileSync(join(w.root, "clash"), "not a bot");
+    commit(w.record, "bot.create", { ...NOTES, name: "Clash" }, "create-clash");
+    await w.worker.drain();
+    expect(w.status("clash")).toEqual(["failed", "exists"]);
+    // Made, not yet worked: still being made.
+    commit(w.record, "bot.create", { ...NOTES, name: "Later" }, "create-later");
+    const refusals = [
+      ["nobody", "The bot to copy from does not exist."],
+      [7, "The bot to copy from does not exist."],
+      ["later", "The bot to copy from is still being made."],
+      ["gone", "The bot to copy from is removed."],
+      ["clash", "The bot to copy from is failed."],
+    ] as const;
+    for (const [n, [instructionsFrom, error]] of refusals.entries()) {
+      const copy = { ...NOTES, name: "Copy", instructionsFrom };
+      const made = commit(w.record, "bot.create", copy, `copy-${n}`);
+      expect(made.receipt).toMatchObject({ status: "refused", error });
+    }
+    expect(w.record.shell().bots.some((bot) => bot.id === "copy")).toBe(false);
+  });
+
+  it("fails a copy whose source AGENTS.md is a link or past the limit, and makes no folder", async () => {
+    const w = worked();
+    commit(w.record, "bot.create", NOTES);
+    await w.worker.drain();
+    const outside = tempDir("outside-");
+    writeFileSync(join(outside, "secret.md"), "Not the bot's.");
+    const agents = join(w.root, "notes", "AGENTS.md");
+    rmSync(agents);
+    symlinkSync(join(outside, "secret.md"), agents);
+    const folders = readdirSync(w.root).sort();
+    commit(w.record, "bot.create", { ...NOTES, name: "Linked", instructionsFrom: "notes" }, "c-l");
+    await w.worker.drain();
+    expect(w.status("linked")).toEqual(["failed", "invalid"]);
+    expect(readdirSync(w.root).sort()).toEqual(folders);
+
+    rmSync(agents);
+    writeFileSync(agents, "x".repeat(INSTRUCTIONS_MAX_BYTES + 1));
+    commit(w.record, "bot.create", { ...NOTES, name: "Long", instructionsFrom: "notes" }, "c-x");
+    await w.worker.drain();
+    expect(w.status("long")).toEqual(["failed", "too-large"]);
+    expect(readdirSync(w.root).sort()).toEqual(folders);
+    expect(readFileSync(join(outside, "secret.md"), "utf8")).toBe("Not the bot's.");
+  });
+
+  it("makes one bot for one command id given twice", async () => {
+    const w = worked();
+    const payload = { ...NOTES, instructions: "Once." };
+    const first = commit(w.record, "bot.create", payload, "same");
+    const again = commit(w.record, "bot.create", payload, "same");
+    await w.worker.drain();
+    expect(again.receipt.made).toEqual(first.receipt.made);
+    expect(w.record.shell().bots.map((bot) => bot.id)).toEqual(["bot-1", "notes"]);
+    expect(readdirSync(w.root)).toEqual(["notes"]);
+    expect(readFileSync(join(w.root, "notes", "AGENTS.md"), "utf8")).toBe("Once.");
+  });
+
+  it("finishes after a crash between the row and the folder, as a plain create does", async () => {
+    const root = tempDir("bots-");
+    const path = recordPath();
+    const first = testRecord(path);
+    const worker = first.startWorker({ handlers: botEffectHandlers(root) });
+    commit(first, "bot.create", NOTES);
+    await worker.drain();
+    await worker.stop();
+    writeFileSync(join(root, "notes", "AGENTS.md"), "Shared.");
+    commit(first, "bot.create", { ...NOTES, name: "Given", instructions: "Mine." }, "c-given");
+    commit(first, "bot.create", { ...NOTES, name: "Copy", instructionsFrom: "notes" }, "c-copy");
+    checkBots({ record: first, botsRoot: root });
+    const status = (record: EngineRecord, id: string) =>
+      record.shell().bots.find((bot) => bot.id === id)?.status;
+    expect([status(first, "given"), status(first, "copy")]).toEqual(["creating", "creating"]);
+    first.close();
+
+    const second = testRecord(path, { newId: randomUUID });
+    await second.startWorker({ handlers: botEffectHandlers(root) }).drain();
+    expect([status(second, "given"), status(second, "copy")]).toEqual(["ready", "ready"]);
+    expect(readFileSync(join(root, "given", "AGENTS.md"), "utf8")).toBe("Mine.");
+    expect(readFileSync(join(root, "copy", "AGENTS.md"), "utf8")).toBe("Shared.");
+  });
+
+  it("keeps the instructions only in the work's payload until it settles: no event, receipt or log line", async () => {
+    const said: string[] = [];
+    const spies = [
+      ...(["log", "info", "warn", "error", "debug"] as const).map((level) =>
+        vi.spyOn(console, level).mockImplementation((...args) => void said.push(String(args))),
+      ),
+      ...[process.stdout, process.stderr].map((stream) =>
+        vi.spyOn(stream, "write").mockImplementation((chunk) => said.push(String(chunk)) > 0),
+      ),
+    ];
+    try {
+      const w = worked();
+      const secret = `Instructions ${randomUUID()}`;
+      const stored = () => {
+        const db = new DatabaseSync(w.path);
+        try {
+          return Object.fromEntries(
+            ["effects", "events", "receipts", "bots"].map((table) => [
+              table,
+              JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all()),
+            ]),
+          );
+        } finally {
+          db.close();
+        }
+      };
+      w.hook.before = () => {
+        const queued = stored();
+        expect(queued.effects).toContain(secret);
+        expect([queued.events, queued.receipts, queued.bots].join()).not.toContain(secret);
+      };
+      commit(w.record, "bot.create", { ...NOTES, instructions: secret });
+      await w.worker.drain();
+      expect(w.status("notes")).toEqual(["ready", null]);
+      expect(Object.values(stored()).join()).not.toContain(secret);
+      expect(said.join()).not.toContain(secret);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 });

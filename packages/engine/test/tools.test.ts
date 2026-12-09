@@ -1073,7 +1073,9 @@ describe("tools for agents", () => {
     // A deleted task's session ends with it, so no call comes from it; the record holds no link.
     e.commit("task.delete", { taskId: archived.taskId });
     await expect(asArchived("read_task", { task_id: unlinked })).rejects.toThrow();
-    expect(e.record.view((state) => state.linksTask("ada", archived.taskId, unlinked))).toBe(false);
+    expect(e.record.view((state) => state.linkReach("ada", archived.taskId, unlinked))).toBe(
+      undefined,
+    );
 
     // The bot removed.
     expect((await call("read_task", { task_id: unlinked })).error).toBe(false);
@@ -1141,6 +1143,68 @@ describe("tools for agents", () => {
     await expectState("open");
     e.commit("task.delete", { taskId: linked });
     await expectState("gone");
+  });
+
+  it("refuses a thread the person unlinked, unless another message of the task still links it", async () => {
+    const { e, linked, mine, call } = await linking();
+    const sent = e.commit("message.send", { taskId: mine.taskId, text: "See", links: [linked] });
+    const again = e.commit("message.send", { taskId: mine.taskId, text: "Also", links: [linked] });
+    const [first, second] = [sent, again].map((each) => each.receipt.made[0]);
+    e.release();
+    await e.worker.drain();
+    const UNLINKED = { text: "That thread is no longer linked.", error: true };
+
+    e.commit("message.unlink", { messageId: first, taskId: linked });
+    // The other message still links it.
+    expect((await call("read_task", { task_id: linked })).error).toBe(false);
+    e.commit("message.unlink", { messageId: second, taskId: linked });
+    expect(await call("read_task", { task_id: linked })).toEqual(UNLINKED);
+    // Unlinked wins over what became of the thread.
+    e.commit("task.delete", { taskId: linked });
+    expect(await call("read_task", { task_id: linked })).toEqual(UNLINKED);
+    const shown = e.record.snapshot(mine.taskId).messages.flatMap((each) => each.links);
+    expect(shown.map((link) => link.state)).toEqual(["unlinked", "unlinked"]);
+  });
+
+  it("reads only what the bot's program was given, so a message it never had can still go", async () => {
+    let launch = true;
+    const e = await engine({
+      open: () => (launch ? Promise.resolve() : Promise.reject(new Error("It would not start."))),
+    });
+    const taskId = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    launch = false;
+    const never = e.commit("message.send", { taskId, text: "Never started" }).receipt.made[0];
+    await vi.waitFor(() => expect(e.record.snapshot(taskId).turns[0]?.status).toBe("failed"));
+    launch = true;
+    const opened = e.opening.length;
+    const began = until(
+      e.record,
+      (event) => event.kind === "turn.began" && event.taskId === taskId,
+    );
+    const read = e.commit("message.send", { taskId, text: "Read me" }).receipt.made[0];
+    await began;
+    const { call } = await e.client(String(e.opening[opened]?.toolServer?.bearerToken));
+    const queued = e.commit("message.send", { taskId, text: "Waiting" }).receipt.made[0];
+    const shown = async (asker = call) => {
+      const answer = JSON.parse((await asker("read_task", { task_id: taskId })).text) as {
+        messages: { text: string }[];
+        left_out: number;
+        earlier: string | null;
+      };
+      return [answer.messages.map((each) => each.text), answer.left_out, answer.earlier];
+    };
+    expect(await shown()).toEqual([["Read me"], 0, null]);
+
+    // The same through a link from another task.
+    const other = await e.working("ada");
+    e.commit("message.send", { taskId: other.taskId, text: "See", links: [taskId] });
+    expect(await shown((await e.client(other.token)).call)).toEqual([["Read me"], 0, null]);
+
+    const refusal = (kind: string, messageId: string | undefined) =>
+      e.commit(kind, { messageId }).receipt.error;
+    expect(refusal("queued.take-back", queued)).toBeNull();
+    expect(refusal("message.delete", never)).toBeNull();
+    expect(refusal("message.delete", read)).toBe("The bot has already read this message.");
   });
 
   // Both are meant: a link is the linking task's, whoever's turn reads it, and lasts as long as

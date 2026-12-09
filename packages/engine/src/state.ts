@@ -22,8 +22,11 @@ import type {
 
 type Row = Record<string, unknown>;
 
-/** A link as a message's row keeps it: without its state, which is read each time. */
-type KeptLink = Omit<TaskLink, "state">;
+/**
+ * A link as a message's row keeps it: without its state, which is read each time. `toldAt` is when
+ * a turn's note told the bot it was unlinked; never served.
+ */
+type KeptLink = Omit<TaskLink, "state"> & { toldAt?: number };
 
 const keptLinks = (row: Row): KeptLink[] =>
   row.links_json == null ? [] : (JSON.parse(String(row.links_json)) as KeptLink[]);
@@ -47,6 +50,21 @@ export function linkStates(db: DatabaseSync, ids: readonly string[]): Map<string
   return states;
 }
 
+/**
+ * What a message's link is now: unlinked once the person unlinked it, whatever became of its task;
+ * else what became of the task (`states`, from `linkStates`). The one rule that both the link as
+ * served and `read_task`'s answer through it go by.
+ */
+const linkStateOf = (link: KeptLink, states: ReadonlyMap<string, LinkState>): LinkState =>
+  link.unlinkedAt !== undefined ? "unlinked" : (states.get(link.taskId) ?? "gone");
+
+/**
+ * A message row a person wrote: not a bot's, not a check-in's, not an imported one. The one
+ * condition for whose links reach a task and whose message a person may change.
+ */
+const PERSON_WROTE = `messages.role = 'person' AND messages.from_bot IS NULL
+  AND messages.check_in_id IS NULL AND messages.source IS NULL`;
+
 /** The rows as messages, each link with what has become of its task, read once for them all. */
 export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   const states = linkStates(
@@ -66,7 +84,12 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   fromBot: row.from_bot == null ? null : String(row.from_bot),
   file: row.file_json == null ? null : (JSON.parse(String(row.file_json)) as Message["file"]),
   files: row.files_json == null ? [] : (JSON.parse(String(row.files_json)) as TaskFile[]),
-  links: keptLinks(row).map((link) => ({ ...link, state: states.get(link.taskId) ?? "gone" })),
+  links: keptLinks(row).map((link) => ({
+    taskId: link.taskId,
+    name: link.name,
+    state: linkStateOf(link, states),
+    ...(link.unlinkedAt === undefined ? {} : { unlinkedAt: link.unlinkedAt }),
+  })),
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
   line: row.line_json == null ? lineOf(row) : (JSON.parse(String(row.line_json)) as TaskLine),
   createdAt: Number(row.created_at),
@@ -94,26 +117,53 @@ export function stateView(db: DatabaseSync): StateView {
       const row = db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
       return row === undefined ? undefined : toMessages(db, [row])[0];
     },
+    personWrote(id) {
+      return (
+        db.prepare(`SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`).get(id) !== undefined
+      );
+    },
+    given(id) {
+      const row = db.prepare("SELECT handed_at FROM messages WHERE id = ?").get(id);
+      return row?.handed_at != null;
+    },
     sentByClient(id) {
       return db.prepare("SELECT by_client FROM messages WHERE id = ?").get(id)?.by_client === 1;
     },
-    linksTask(botId, taskId, linkedId) {
-      const row = db
+    linkReach(botId, taskId, linkedId) {
+      const links = db
         .prepare(
-          `SELECT 1 FROM tasks
-             JOIN messages ON messages.task_id = tasks.id AND messages.role = 'person'
-               AND messages.from_bot IS NULL AND messages.check_in_id IS NULL
+          `SELECT link.value AS link FROM tasks
+             JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
              JOIN json_each(messages.links_json) AS link
            WHERE tasks.id = ? AND tasks.bot_id = ? AND tasks.archived_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM bots WHERE bots.id = tasks.bot_id
                AND bots.status = 'removed')
-             AND json_extract(link.value, '$.taskId') = ?
-           LIMIT 1`,
+             AND json_extract(link.value, '$.taskId') = ?`,
         )
-        .get(taskId, botId, linkedId);
-      return row !== undefined;
+        .all(taskId, botId, linkedId)
+        .map((row) => JSON.parse(String(row.link)) as KeptLink);
+      if (links.length === 0) return undefined;
+      const states = linkStates(db, [linkedId]);
+      // Another message that still links it keeps the reach.
+      const each = links.map((link) => linkStateOf(link, states));
+      return each.find((state) => state !== "unlinked") ?? "unlinked";
     },
     linkState: (taskId) => linkStates(db, [taskId]).get(taskId) ?? "gone",
+    untoldUnlinks(taskId) {
+      return db
+        .prepare(
+          `SELECT messages.id, link.value AS link FROM messages
+             JOIN json_each(messages.links_json) AS link
+           WHERE messages.task_id = ? AND json_extract(link.value, '$.unlinkedAt') IS NOT NULL
+             AND json_extract(link.value, '$.toldAt') IS NULL
+           ORDER BY messages.ordinal, link.key`,
+        )
+        .all(taskId)
+        .map((row) => {
+          const { taskId: linked, name } = JSON.parse(String(row.link)) as KeptLink;
+          return { messageId: String(row.id), taskId: linked, name };
+        });
+    },
     ...turnView(db),
     ...botView(db),
     ...makeView(db),
@@ -203,7 +253,41 @@ export const PROJECTORS: Record<string, Projector> = {
     queueTurn(db, event, startsTurn, text(event, "messageId"));
     refreshTask(db, event);
   },
+  /** A link of the message marked unlinked, with the time; nothing else of the message changes. */
+  "message.unlinked"(db, event) {
+    const messageId = text(event, "messageId");
+    const linked = text(event, "taskId");
+    const row = db.prepare("SELECT links_json FROM messages WHERE id = ?").get(messageId);
+    if (row === undefined) throw new Error(`${event.kind} names no message`);
+    const links = keptLinks(row).map((link) =>
+      link.taskId === linked ? { ...link, unlinkedAt: event.occurredAt } : link,
+    );
+    db.prepare("UPDATE messages SET links_json = ? WHERE id = ?").run(
+      JSON.stringify(links),
+      messageId,
+    );
+    db.prepare("UPDATE tasks SET last_sequence = ? WHERE id = ?").run(event.sequence, event.taskId);
+    markRead(db, event);
+  },
   ...TURN_PROJECTORS,
+  /** The turn's input given to the agent's program, and the unlinks its note told. */
+  "turn.handed"(db, event) {
+    TURN_PROJECTORS["turn.handed"]?.(db, event);
+    for (const { messageId, taskId } of event.payload.told as {
+      messageId: string;
+      taskId: string;
+    }[]) {
+      const row = db.prepare("SELECT links_json FROM messages WHERE id = ?").get(messageId);
+      if (row === undefined) continue;
+      const links = keptLinks(row).map((link) =>
+        link.taskId === taskId ? { ...link, toldAt: event.occurredAt } : link,
+      );
+      db.prepare("UPDATE messages SET links_json = ? WHERE id = ?").run(
+        JSON.stringify(links),
+        messageId,
+      );
+    }
+  },
   ...Object.fromEntries(
     PERSON_TURN_EVENTS.map((kind) => [
       kind,

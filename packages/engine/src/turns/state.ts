@@ -69,6 +69,7 @@ type TurnView = Pick<
   | "runningTurn"
   | "activeTurns"
   | "turnOfMessage"
+  | "turnRan"
   | "request"
   | "openRequests"
   | "unfinishedTurns"
@@ -91,6 +92,15 @@ export function turnView(db: DatabaseSync): TurnView {
         .all(taskId)
         .map(toTurn),
     turnOfMessage: (messageId) => turn("SELECT * FROM turns WHERE message_id = ?", messageId),
+    turnRan: (turnId) =>
+      db
+        .prepare(
+          `SELECT 1 FROM turns WHERE id = ? AND (EXISTS (SELECT 1 FROM messages
+               WHERE messages.id = turns.message_id AND messages.handed_at IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM items WHERE turn_id = turns.id)
+             OR EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id))`,
+        )
+        .get(turnId) !== undefined,
     request(turnId, id) {
       const row = db.prepare("SELECT * FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id);
       return row === undefined ? undefined : toRequest(row);
@@ -194,6 +204,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.taskId,
     );
   },
+  /** The turn's message given to the agent's program. */
+  "turn.handed"(db, event) {
+    db.prepare(
+      "UPDATE messages SET handed_at = ? WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
+    ).run(event.occurredAt, value(event, "turnId"));
+  },
   "turn.stopping"(db, event) {
     db.prepare("UPDATE turns SET stop_requested = 1 WHERE id = ?").run(value(event, "turnId"));
   },
@@ -223,10 +239,25 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     ).run(turnId);
   },
   "turn.cancelled"(db, event) {
+    const messageId = value(event, "messageId");
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
-    db.prepare("DELETE FROM messages WHERE id = ?").run(value(event, "messageId"));
+    db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.
-    db.prepare("DELETE FROM files WHERE message_id = ?").run(value(event, "messageId"));
+    db.prepare("DELETE FROM files WHERE message_id = ?").run(messageId);
+    // And its words, files and links leave the event that sent it.
+    db.prepare(
+      `UPDATE events SET payload_json = json_set(payload_json, '$.text', '',
+         '$.files', json('[]'), '$.links', json('[]'))
+       WHERE task_id = ? AND kind = 'message.sent'
+         AND json_extract(payload_json, '$.messageId') = ?`,
+    ).run(event.taskId, messageId);
+  },
+  /** A steered message given to the agent's program. */
+  "message.handed"(db, event) {
+    db.prepare("UPDATE messages SET handed_at = ? WHERE id = ?").run(
+      event.occurredAt,
+      value(event, "messageId"),
+    );
   },
   "message.steered"(db, event) {
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "queuedTurnId"));
