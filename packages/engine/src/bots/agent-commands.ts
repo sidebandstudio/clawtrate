@@ -1,28 +1,37 @@
 // What a bot's agent offers to run by name from a message: the last list a session of the bot
 // reported, kept on its row with when it came and the agent and subscription it came under. The
 // list is that program's in that folder, so a bot whose agent or subscription changes has none
-// until a session reports again. `commands_rev` goes up each time the list differs.
+// until a session reports again. A report of the list as kept writes nothing; `commands_rev` goes
+// up each time the list differs.
 import type { DatabaseSync } from "node:sqlite";
 import { agentCommands, isCommandName, type AgentCommand } from "@clawtrate/agents";
-import type { Decider, Payload, Projector, Reader } from "../types.ts";
+import type { Decider, Payload, Projector, Reader, StateView } from "../types.ts";
 
 /** What the list was reported under: the bot's agent and subscription. */
 const underOf = (agent: string, subscription: string): string =>
   JSON.stringify([agent, subscription]);
 
 /**
- * What the turn runner reports: the list a session of the bot gave, under the agent and
- * subscription it was opened with. One from a session of a setup the bot no longer has is dropped.
+ * What a report of the list a session of the bot gave, under the agent and subscription it was
+ * opened with, changes: the list to keep, or nothing when it is the one kept already or comes from
+ * a session of a setup the bot no longer has.
  */
+export function commandsReported(state: StateView, report: Payload): Payload | undefined {
+  const { botId, agent, subscription, commands } = report;
+  const bot = typeof botId === "string" ? state.bot(botId) : undefined;
+  if (bot === undefined || bot.agent !== agent || bot.subscription !== subscription) return;
+  const under = underOf(bot.agent, bot.subscription);
+  const listed = agentCommands(commands);
+  const kept = state.keptCommands(bot.id);
+  if (kept?.under === under && kept.commands === JSON.stringify(listed)) return;
+  return { botId: bot.id, under, commands: listed };
+}
+
+/** What the turn runner reports, when `commandsReported` says it changes the list. */
 export const BOT_COMMANDS_DECIDERS: Record<string, Decider> = {
   "bot.commands.report"(state, command) {
-    const { botId, agent, subscription, commands } = command.payload;
-    const bot = typeof botId === "string" ? state.bot(botId) : undefined;
-    if (bot === undefined || bot.agent !== agent || bot.subscription !== subscription) {
-      return { events: [], effects: [] };
-    }
-    const under = underOf(bot.agent, bot.subscription);
-    const payload = { botId: bot.id, under, commands: agentCommands(commands) };
+    const payload = commandsReported(state, command.payload);
+    if (payload === undefined) return { events: [], effects: [] };
     return { events: [{ kind: "bot.commands.seen", payload }], effects: [] };
   },
 };
@@ -54,7 +63,7 @@ export function forgetCommandsOf(db: DatabaseSync, botId: string): void {
 }
 
 export const BOT_COMMANDS_READERS: Record<string, Reader> = {
-  /** The bot's list, and when it was reported; empty, at null, before any was. */
+  /** The bot's list, and when it last changed; empty, at null, before any was reported. */
   "bot.commands"(db, payload: Payload) {
     const { botId } = payload;
     const row =

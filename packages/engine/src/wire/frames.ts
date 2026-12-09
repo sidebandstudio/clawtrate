@@ -303,6 +303,7 @@ export interface BotCommand {
 /** What `bot.commands` answers: the last list its agent reported, and when; null before any. */
 export interface BotCommands {
   commands: BotCommand[];
+  /** When the list last changed: a report of the same list again leaves it as it was. */
   at: number | null;
 }
 

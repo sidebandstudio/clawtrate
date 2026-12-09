@@ -24,7 +24,7 @@ import type { CommitResult, FailureKind, Message, Payload, Task } from "../types
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { shownName } from "../bots/index.ts";
-import { runsCommand } from "../bots/agent-commands.ts";
+import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { TaskFiles } from "./files.ts";
 import type { Live } from "./live.ts";
@@ -470,13 +470,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     if (event.type === "commands") {
-      // The record keeps the bot's last list, when it is still the bot's agent and subscription.
-      commitAs(taskId, `commands:${randomUUID()}`, "bot.commands.report", {
+      // The record keeps the bot's last list, when it is still the bot's agent and subscription;
+      // a list it keeps already is not reported at all.
+      const report = {
         botId: held.botId,
         agent: held.agent,
         subscription: held.subscription,
         commands: [...event.commands],
-      });
+      };
+      if (record.view((state) => commandsReported(state, report)) === undefined) return;
+      commitAs(taskId, `commands:${randomUUID()}`, "bot.commands.report", report);
       return;
     }
     const turn = active.get(taskId);
