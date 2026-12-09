@@ -675,14 +675,32 @@ export function addSkillFile(
 }
 
 /**
- * Which of `names` are skills of the bot's own folder: `skills/<name>/SKILL.md` is a plain file,
- * the name being its folder's, a plain name, and no part of the way a link. Nothing is read
- * inside it; a bot whose folder is not there has none.
+ * Which of `names` are skills of the bot's own folder, as `readBotSkill` would read them:
+ * `skills/<name>/SKILL.md` is a plain file with one name, the name a plain one and its folder's
+ * exactly as the listing of `skills/` gives it (where case is ignored, another case reaches the
+ * folder but is not its name), and no part of the way a link. Nothing is read inside it; a bot
+ * whose folder is not there has none.
  */
 export function ownSkills(root: string, id: string, names: readonly string[]): boolean[] {
-  const plain = (name: string) => SEGMENT.test(name) && !isDeviceName(name);
-  const paths = names.map((name) => (plain(name) ? `skills/${name}/SKILL.md` : ""));
-  return botPathFacts(root, id, paths).map((facts) => facts.size !== null && !facts.linked);
+  let skills: string;
+  let listed: Set<string>;
+  try {
+    skills = join(openBot(root, id).folder, "skills");
+    if (entryAt(skills)?.isDirectory() !== true) return names.map(() => false);
+    listed = new Set(readdirSync(skills));
+  } catch {
+    return names.map(() => false);
+  }
+  return names.map((name) => {
+    if (!SEGMENT.test(name) || isDeviceName(name) || !listed.has(name)) return false;
+    try {
+      if (entryAt(join(skills, name))?.isDirectory() !== true) return false;
+      const file = entryAt(join(skills, name, "SKILL.md"));
+      return file !== undefined && file.isFile() && file.nlink === 1;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**

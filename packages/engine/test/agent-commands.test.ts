@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -308,6 +308,37 @@ describe("a listed skill's source, and a bot's own skill read", () => {
     expect(await read(e.peer, "bot.skill", { botId: e.botId, name: "notes" })).toEqual({
       refused: AGENTS,
     });
+  });
+
+  it("is the agent's for a skill the read would refuse: a hard-linked file, or another case", async () => {
+    const e = await engine();
+    const { botId, taskId } = await newBot(e.peer);
+    const folder = join(e.home, "bots", botId);
+    mkdirSync(join(folder, "skills", "notes"), { recursive: true });
+    writeFileSync(join(folder, "skills", "notes", "SKILL.md"), TEXT);
+    // A file of the bot's skill that is also a file outside the bot's folder.
+    const outside = join(tempDir("outside-skill-"), "SKILL.md");
+    writeFileSync(outside, "the agent's own words");
+    mkdirSync(join(folder, "skills", "hard"));
+    linkSync(outside, join(folder, "skills", "hard", "SKILL.md"));
+    const HARD: AgentCommand = { name: "hard", kind: "skill" };
+    // On a file system that ignores case this reaches the folder `notes`, but is not its name.
+    const CASED: AgentCommand = { name: "NOTES", kind: "skill" };
+    const caseless = existsSync(join(folder, "SKILLS"));
+    expect(existsSync(join(folder, "skills", "NOTES", "SKILL.md"))).toBe(caseless);
+    e.scripts.push([[offers([NOTES, HARD, CASED]), SAY]]);
+    await turn(e.peer, taskId, 1);
+    expect(await read(e.peer, "bot.commands", { botId })).toEqual({
+      commands: [
+        { ...NOTES, source: "bot" },
+        { ...HARD, source: "agent" },
+        { ...CASED, source: "agent" },
+      ],
+      at: expect.any(Number),
+    });
+    for (const name of ["hard", "NOTES"]) {
+      expect(await read(e.peer, "bot.skill", { botId, name })).toEqual({ refused: AGENTS });
+    }
   });
 
   it("opens nothing outside the bot's folder, whatever the name and whatever is linked", async () => {
