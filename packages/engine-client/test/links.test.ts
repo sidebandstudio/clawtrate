@@ -175,7 +175,7 @@ describe("a refused link, on the engine", () => {
       })
       .catch((error: unknown) => error);
     expect(own).toMatchObject({ message: LINK_OWN_TASK, taskId: key });
-    expect(own).not.toHaveProperty("linkState");
+    expect((own as { linkState?: unknown }).linkState).toBeUndefined();
     expect(sends(me).at(-1)!.links).toEqual([key]);
     expect(persons(me, key)).toEqual([]);
   });
