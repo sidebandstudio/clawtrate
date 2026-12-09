@@ -434,8 +434,12 @@ export function Shell({
     if (!going) return setSetupAsk(null);
     const sending: SetupAsk = { ...going, state: "sending" };
     setSetupAsk(sending);
-    void sendSetup(going, key, gatewayStamp(state.connection), (command) =>
-      setupBridge.invoke(command),
+    void sendSetup(
+      going,
+      key,
+      gatewayStamp(state.connection),
+      (command) => setupBridge.invoke(command),
+      state.connection.engine,
     ).then((next) => {
       // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
       const kept = askAnswered(going, next);
@@ -1559,7 +1563,11 @@ export function Shell({
                       }
                       setupAsk={
                         setupAsk && task && bot?.id === setupAsk.botId && task.isMain === true
-                          ? { state: setupAsk.state, ask: () => askSetup(task.key, setupAsk) }
+                          ? {
+                              state: setupAsk.state,
+                              ask: () => askSetup(task.key, setupAsk),
+                              refused: setupAsk.refused,
+                            }
                           : null
                       }
                     />

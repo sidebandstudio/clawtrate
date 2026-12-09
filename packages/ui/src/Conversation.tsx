@@ -860,12 +860,15 @@ function EmptyState({
   body,
   busy = false,
   children,
+  note,
 }: {
   bot?: Bot | undefined;
   title: string;
   body: string | null;
   busy?: boolean;
   children?: ReactNode;
+  /** What became of its action, under it. */
+  note?: string | undefined;
 }) {
   return (
     <div className="transcript-wrap">
@@ -876,6 +879,7 @@ function EmptyState({
             <h1 tabIndex={-1}>{title}</h1>
             {body && <p>{body}</p>}
             {children && <div className="empty-actions">{children}</div>}
+            {note && <p role="alert">{note}</p>}
           </div>
         </div>
       </div>
@@ -1243,7 +1247,7 @@ export function Conversation({
    * A bot made with New bot, in its main conversation: its first message to send once the
    * conversation is open (`send`), or, not sent, the line with a button that asks it (#1444).
    */
-  setupAsk?: { state: SetupAsk["state"]; ask: () => void } | null;
+  setupAsk?: { state: SetupAsk["state"]; ask: () => void; refused?: string | undefined } | null;
   transcript: Transcript | undefined;
   /** Why the host refused to open this task, while this view doesn't hold it. */
   openError: string | null;
@@ -1615,7 +1619,12 @@ export function Conversation({
     );
   } else if (itemCount === 0 && !hasLive && setupAsk?.state === "unasked") {
     body = (
-      <EmptyState bot={bot} title={notAskedWords(bot.name)} body={null}>
+      <EmptyState
+        bot={bot}
+        title={notAskedWords(bot.name)}
+        body={null}
+        note={connection.engine ? setupAsk.refused : undefined}
+      >
         <button
           type="button"
           className="button"

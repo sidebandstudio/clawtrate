@@ -1419,6 +1419,10 @@ button.thread-link:hover {
   margin-top: var(--space-4);
 }
 
+.empty-actions + p {
+  margin-top: var(--space-3);
+}
+
 /* Loading is a few grey bubbles, the shape of what is coming. */
 .skeleton {
   width: 55%;
