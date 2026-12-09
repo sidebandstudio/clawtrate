@@ -19,6 +19,7 @@ import { FILE_COMMANDS } from "./commands/files.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
 import { USAGE_COMMANDS } from "./commands/usage.ts";
+import { WORK_FILE_COMMANDS } from "./commands/work-files.ts";
 import { NotAvailable } from "./errors.ts";
 
 const BUSY = "Too many requests are waiting; try again when they finish.";
@@ -52,6 +53,7 @@ export const ANSWERED: Handlers = {
   ...USAGE_COMMANDS,
   ...TASK_COMMANDS,
   ...FILE_COMMANDS,
+  ...WORK_FILE_COMMANDS,
   ...TASK_LIST_COMMANDS,
   ...BOT_COMMANDS,
   ...BOT_ADMIN_COMMANDS,

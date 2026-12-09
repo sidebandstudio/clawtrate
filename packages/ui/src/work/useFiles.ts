@@ -1,8 +1,8 @@
 // Keeping the Files tab's lists (work-pane.md, section 9): fetched when Files
 // is shown, 600 ms after the last of a burst of file-tool results, after a
 // history read while a finished change is not in the list yet or the list
-// could not be read, on Refresh and
-// when the connection returns. Never on a timer, and never while nobody is
+// could not be read, when the engine's list of the task's files moves, on
+// Refresh and when the connection returns. Never on a timer, and never while nobody is
 // looking at the list.
 
 import {
@@ -27,8 +27,6 @@ export type ListState = {
   loading: boolean;
   /** Why the last fetch failed; with a list loaded, the list stays. */
   error: string | null;
-  /** The last fetch's error itself, for the engine's "not available yet" (NotAvailable.tsx). */
-  failure?: unknown;
 };
 
 export function useTaskFiles({
@@ -38,6 +36,7 @@ export function useTaskFiles({
   visible,
   online,
   connectedAt,
+  filesRev,
 }: {
   bridge: ClawtrateBridge;
   taskKey: string | null;
@@ -45,6 +44,8 @@ export function useTaskFiles({
   visible: boolean;
   online: boolean;
   connectedAt: number | null;
+  /** On the engine, the task row's `filesRev`: it moves whenever the task's list does. */
+  filesRev?: number | undefined;
 }): ListState & { refresh: () => void } {
   const [state, setState] = useState<ListState & { key: string | null }>({
     key: null,
@@ -74,16 +75,15 @@ export function useTaskFiles({
             list: previous.key === taskKey ? previous.list : null,
             loading: false,
             error: message(error),
-            failure: error,
           }));
       },
     );
   }, [bridge, taskKey]);
 
-  // Shown, a different task, or the connection back: fetch.
+  // Shown, a different task, the connection back, or the engine's list moved: fetch.
   useEffect(() => {
     if (visible && online && taskKey) queueMicrotask(fetchList);
-  }, [visible, online, taskKey, connectedAt, fetchList]);
+  }, [visible, online, taskKey, connectedAt, filesRev, fetchList]);
 
   // A file tool's result landed: once, 600 ms after the last of a burst.
   const changes = transcript ? finishedChanges(transcript) : 0;
@@ -121,7 +121,6 @@ export function useTaskFiles({
     list: current.list,
     loading: current.loading,
     error: current.error,
-    failure: current.failure,
     refresh: fetchList,
   };
 }
@@ -134,8 +133,6 @@ export type FolderState = {
   loading: boolean;
   missing: boolean;
   error: string | null;
-  /** The last read's error itself, for the engine's "not available yet" (NotAvailable.tsx). */
-  failure?: unknown;
 };
 
 const emptyFolder: FolderState = {
@@ -181,7 +178,6 @@ export function useWorkspaceFolder(
               ...previous,
               loading: false,
               error: message(error),
-              failure: error,
             }));
         },
       );

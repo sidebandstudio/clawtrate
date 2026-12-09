@@ -35,9 +35,17 @@ import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import { drawnKind, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
 
 /** Where the file is read from. */
+/** `name`: on the engine, the file's name as its list gave it; its path is never shown. */
 export type ReaderSource =
-  | { kind: "task"; key: string; path: string }
-  | { kind: "workspace"; botId: string; path: string; size: number | null; key: string | null };
+  | { kind: "task"; key: string; path: string; name?: string | undefined }
+  | {
+      kind: "workspace";
+      botId: string;
+      path: string;
+      name?: string | undefined;
+      size: number | null;
+      key: string | null;
+    };
 
 export type View = "preview" | "source" | "changes";
 
@@ -92,7 +100,7 @@ export function Reader({
 }) {
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
-  const name = nameOf(source.path);
+  const name = source.name ?? nameOf(source.path);
   const [shown, setShown] = useState<Shown | null>(null);
   const [markdown, setMarkdown] = useState<MarkdownPreview | null>(null);
   const [outcome, setOutcome] = useState<FileRead | null>(null);
@@ -140,7 +148,7 @@ export function Reader({
           // A Markdown file's Preview is parsed off the page's thread before the file shows; while
           // it is, the reader shows what it shows while the file loads.
           const preview =
-            fresh && result.kind === "text" && isMarkdown(nameOf(source.path))
+            fresh && result.kind === "text" && isMarkdown(source.name ?? nameOf(source.path))
               ? await readMarkdownPreview(result.text ?? "", () => mine === generation.current)
               : null;
           if (mine !== generation.current) return;
@@ -408,6 +416,7 @@ export function Reader({
         onShowInChat={onShowInChat}
         facts={facts}
         folder={folder}
+        engine={bridge.getState().connection.engine === true}
       />
       {loading && !shown && !outcome && (
         <div className="files-loading" aria-busy="true" aria-label={`Opening ${name}`}>
@@ -516,6 +525,7 @@ function Outcome({
   onShowInChat,
   facts,
   folder,
+  engine,
 }: {
   outcome: FileRead | null;
   name: string;
@@ -534,6 +544,8 @@ function Outcome({
   } | null;
   /** Its folder in the workspace (`shownFolder`): "" at the root, null outside it. */
   folder: string | null;
+  /** The limits' sentences name a gateway's readers: on the engine its facts show alone. */
+  engine: boolean;
 }) {
   if (!outcome) return null;
   if (outcome.status === "failed") {
@@ -562,7 +574,7 @@ function Outcome({
   return (
     <div className="reader-cannot" data-testid="reader-cannot">
       <FactsBlock facts={facts ?? outcome.facts} folder={folder} />
-      <p className="reader-why">{limitSentence(name, outcome.limit, bot)}</p>
+      {!engine && <p className="reader-why">{limitSentence(name, outcome.limit, bot)}</p>}
       {sourceStep && (
         <p className="reader-why">
           <button

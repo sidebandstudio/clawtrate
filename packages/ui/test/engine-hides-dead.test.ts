@@ -296,6 +296,23 @@ describe("a task's turn errors and file changes on the engine", () => {
   });
 });
 
+describe("a task's Files tab", () => {
+  it("draws the task's files and offers the bot's folder on the engine, as on a gateway", () => {
+    kept["clawtrate.workTab"] = "files";
+    try {
+      for (const engine of [true, false]) {
+        const html = draw(engine);
+        expect(html).toMatch(/id="work-tab-files"[^>]*aria-selected="true"/);
+        expect(html).toContain('data-testid="files"');
+        expect(html).toContain('<span class="file-name">Ada&#x27;s workspace</span>');
+        expect(html).not.toContain("available yet");
+      }
+    } finally {
+      kept["clawtrate.workTab"] = "computer";
+    }
+  });
+});
+
 describe("Settings' parts on the engine", () => {
   const bar = (engine: boolean) =>
     renderToStaticMarkup(

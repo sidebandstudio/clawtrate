@@ -52,6 +52,7 @@ export function taskOf(task: ShellTask): Task {
     ...(task.pinned ? { pinned: true } : {}),
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
+    ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
   };
 }
 
