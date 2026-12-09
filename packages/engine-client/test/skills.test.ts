@@ -100,8 +100,11 @@ describe("the lines that say a skill wasn't set up, on the engine", () => {
     expect(left?.line?.kind).toBe("skill-left");
     // A line of a kind a later engine writes, which this build doesn't draw.
     const later = { ...left!, id: "later", ordinal: left!.ordinal + 1, line: { kind: "renamed" } };
-    folded.messages.push(later as never);
-    const { items } = transcriptOf(taskId, folded, null);
+    const { items } = transcriptOf(
+      taskId,
+      { ...folded, messages: [...folded.messages, later as never] },
+      null,
+    );
     expect(items).toHaveLength(1);
     expect(drawn(items[0]!)).toBe(
       "A skill isn't set up: something at <code>.claude/skills/x</code> is in the way. It was left as it is.",
