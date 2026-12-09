@@ -10,6 +10,8 @@ import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { checkedMessage, sendToTask } from "../turns/commands.ts";
 import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
 import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
+import { shownName } from "../bots/index.ts";
+import { servedType } from "./send-file.ts";
 
 /**
  * A task a tool started is one deeper than the task that started it, whichever bot each is of; a
@@ -315,8 +317,55 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
   },
 };
 
-/** The endpoint's own reads of the files table; not in the scope table, so no client's. */
+/** `task.handed` answers at most this many files a page, and this many when none is asked. */
+export const TASK_HANDED_PAGE = 200;
+
+/**
+ * The endpoint's own reads of the files table, not in the scope table, so no client's; and
+ * `task.handed`, which is.
+ */
 export const TOOL_READERS: Record<string, Reader> = {
+  /**
+   * The files the task's bot handed over with `send_file`, newest first, each name cleaned for
+   * showing as a folder's names are (`shownName`): each is the one file a
+   * bot's message names (`file_json`), never one a person attached (`files_json`). A page after
+   * the ordinal `after`, of at most `TASK_HANDED_PAGE`, with the task's total; `next` is the
+   * ordinal the next page starts after, null on the last.
+   */
+  "task.handed"(db, payload) {
+    const { taskId, after = null, limit = TASK_HANDED_PAGE } = payload;
+    if (typeof taskId !== "string") return { refused: "Bad read." };
+    if (after !== null && (!Number.isSafeInteger(after) || (after as number) < 1)) {
+      return { refused: "Bad read." };
+    }
+    if (!Number.isSafeInteger(limit) || (limit as number) < 1) return { refused: "Bad read." };
+    if (db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId) === undefined) {
+      return { refused: "That task does not exist." };
+    }
+    const size = Math.min(limit as number, TASK_HANDED_PAGE);
+    // Both by the index of the task's messages that carry a handed file.
+    const handed = `FROM messages JOIN files ON files.id = json_extract(messages.file_json, '$.id')
+        AND files.task_id = messages.task_id
+      WHERE messages.task_id = ? AND messages.file_json IS NOT NULL`;
+    const rows = db
+      .prepare(
+        `SELECT files.id, files.name, files.type, files.size, files.created_at, messages.ordinal
+         ${handed} AND (? IS NULL OR messages.ordinal < ?)
+         ORDER BY messages.ordinal DESC LIMIT ?`,
+      )
+      .all(taskId, after as number | null, after as number | null, size + 1);
+    const total = Number(db.prepare(`SELECT COUNT(*) AS n ${handed}`).get(taskId)?.n ?? 0);
+    const files = rows.slice(0, size).map((row) => ({
+      id: String(row.id),
+      name: shownName(String(row.name)),
+      type: servedType(String(row.type)),
+      size: Number(row.size),
+      at: Number(row.created_at),
+      ordinal: Number(row.ordinal),
+    }));
+    const next = rows.length > size ? (files.at(-1)?.ordinal ?? null) : null;
+    return { value: { files, total, next } };
+  },
   "file.stored"(db, payload) {
     const row = db
       .prepare("SELECT name, type, size, hash FROM files WHERE id = ? AND task_id = ?")

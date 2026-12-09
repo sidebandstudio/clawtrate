@@ -21,6 +21,7 @@ import type {
 import {
   AGENTS,
   checkFast,
+  checkLabel,
   checkName,
   NOT_ONE_LINE,
   checkOneOf,
@@ -35,6 +36,7 @@ import {
   type BotPermissions,
   type BotPicture,
   type PictureInput,
+  withLabel,
 } from "./bot.ts";
 import type { BotFailure, BotStatus, ShellBot } from "../wire/frames.ts";
 import { BotError, isDeviceName } from "./files.ts";
@@ -47,6 +49,8 @@ export type { BotFailure, BotStatus, ShellBot };
 export interface BotRow {
   id: string;
   name: string;
+  /** The line under its name; null when it has none. */
+  label: string | null;
   picture: BotPicture | null;
   agent: BotAgent;
   model: string | null;
@@ -91,6 +95,7 @@ type Row = Record<string, unknown>;
 const toBot = (row: Row): BotRow => ({
   id: String(row.id),
   name: String(row.name),
+  label: row.label == null ? null : String(row.label),
   picture: JSON.parse(String(row.picture_json)) as BotPicture | null,
   agent: String(row.agent) as BotAgent,
   model: row.model === null ? null : String(row.model),
@@ -110,7 +115,7 @@ const toBot = (row: Row): BotRow => ({
 });
 
 /** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
-const BOT_COLUMNS = `id, name, picture_json, agent, model, effort, fast, permissions, subscription,
+const BOT_COLUMNS = `id, name, label, picture_json, agent, model, effort, fast, permissions, subscription,
   created_at, status, failure, removed_entry, pending, name_by, previous_name, rename_id,
   commands_rev`;
 
@@ -120,11 +125,12 @@ export function listBotRows(db: DatabaseSync): BotRow[] {
 }
 
 export const toShellBot = (row: BotRow): ShellBot => {
-  const { id, name, picture, agent, model, effort, fast, permissions, subscription } = row;
+  const { id, name, label, picture, agent, model, effort, fast, permissions, subscription } = row;
   const { createdAt, status, failure, nameBy, previousName, renameId, commandsRev } = row;
   return {
     id,
     name,
+    label,
     picture,
     agent,
     model,
@@ -379,6 +385,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const bot: Bot = {
         id: freeId((id) => state.bot(id) !== undefined, folderFor(name)),
         name,
+        ...withLabel(checkLabel(payload.label ?? null)),
         picture,
         agent,
         model: checkSetting(payload.model ?? null, "model"),
@@ -486,6 +493,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     decide(() => {
       const { payload } = command;
       const change: Payload = {};
+      if ("label" in payload) change.label = checkLabel(payload.label);
       if ("agent" in payload) change.agent = checkOneOf(AGENTS, payload.agent, "agent");
       if ("model" in payload) change.model = checkSetting(payload.model, "model");
       if ("effort" in payload) change.effort = checkSetting(payload.effort, "effort");
@@ -685,12 +693,13 @@ const insertBot = (
   subscription: string = bot.agent,
 ): void => {
   db.prepare(
-    `INSERT INTO bots (id, name, picture_json, agent, model, effort, fast, permissions, created_at,
-       status, subscription)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO bots (id, name, label, picture_json, agent, model, effort, fast, permissions,
+       created_at, status, subscription)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     bot.id,
     bot.name,
+    bot.label ?? null,
     JSON.stringify(bot.picture),
     bot.agent,
     bot.model,
@@ -757,10 +766,11 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     if (payload.bot !== undefined) {
       const bot = botOf(event);
       db.prepare(
-        `UPDATE bots SET name = ?, picture_json = ?, agent = ?, model = ?, effort = ?, fast = ?,
-           permissions = ? WHERE id = ?`,
+        `UPDATE bots SET name = ?, label = ?, picture_json = ?, agent = ?, model = ?, effort = ?,
+           fast = ?, permissions = ? WHERE id = ?`,
       ).run(
         bot.name,
+        bot.label ?? null,
         JSON.stringify(bot.picture),
         bot.agent,
         bot.model,

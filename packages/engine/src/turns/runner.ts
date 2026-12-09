@@ -38,6 +38,11 @@ export const SESSION_IDLE_MS = 10 * 60_000;
  * after the close began is closed at once and its turn is not started.
  */
 export const SESSION_OPEN_WAIT_MS = 10_000;
+/**
+ * While a turn runs, its age by the clock is checked against the engine's limit this often: a
+ * timer does not count time the computer slept, the clock does.
+ */
+export const TURN_LIMIT_CHECK_MS = 5000;
 /** While a reply streams, the record is written at most this often. */
 export const STREAM_WRITE_MS = 2000;
 export const FRESH_CONVERSATION_LINE =
@@ -295,6 +300,10 @@ interface Running {
   readonly written: Map<string, number>;
   /** Messages stored whole: final, so later pieces for them are dropped. */
   readonly whole: Set<string>;
+  /** When it began, by the runner's clock: its time limit counts from then. */
+  startedAt?: number;
+  /** Its stop at the engine's time limit has been asked for. */
+  limitReached?: boolean;
 }
 
 function newRunning(id: string, taskId: string): Running {
@@ -472,6 +481,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
     if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
+    if (active.size === 0) stopLimitCheck();
     const held = turn.session;
     if (held !== undefined && sessions.get(turn.taskId) === held) {
       held.closeIdle = clock.after(SESSION_IDLE_MS, () => void closeSession(turn.taskId, held));
@@ -521,6 +531,39 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           turn.taskId,
           message.files.map((file) => file.id),
         );
+
+  /**
+   * Stops each running turn whose age by the clock is past the engine's limit as it is now: the
+   * whole run from when it began, time waiting on a person's answer and time the computer slept
+   * included.
+   */
+  const checkLimits = (): void => {
+    const limit = record.view((state) => state.settings().turnLimitMinutes) * 60_000;
+    for (const turn of [...active.values()]) {
+      if (turn.ended || turn.limitReached || turn.startedAt === undefined) continue;
+      if (clock.now() - turn.startedAt < limit) continue;
+      turn.limitReached = true;
+      commitAs(turn.taskId, `${turn.id}:limit`, "turn.limit", { turnId: turn.id });
+    }
+  };
+  /**
+   * The check, every `TURN_LIMIT_CHECK_MS` while a turn runs, as the check-in scheduler ticks: a
+   * timer does not count time asleep, so the clock is read each time. It stops with the last
+   * turn and lives only in this process.
+   */
+  let cancelLimitCheck: (() => void) | undefined;
+  const watchLimits = (): void => {
+    if (cancelLimitCheck !== undefined || closing) return;
+    cancelLimitCheck = clock.after(TURN_LIMIT_CHECK_MS, () => {
+      cancelLimitCheck = undefined;
+      checkLimits();
+      if (active.size > 0) watchLimits();
+    });
+  };
+  const stopLimitCheck = (): void => {
+    cancelLimitCheck?.();
+    cancelLimitCheck = undefined;
+  };
 
   const interrupt = (turn: Running): void => {
     void turn.session?.session.interruptTurn().catch(() => {});
@@ -756,6 +799,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     });
     if (!begun?.events.length) return;
     active.set(turn.taskId, turn);
+    turn.startedAt = clock.now();
+    watchLimits();
     try {
       checkHome(turn, bot);
       const held = (turn.session = await sessionFor(task, messages, bot, adapter, choice, turn));
@@ -904,6 +949,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   // A deleted task's turn ends here and its session closes at once; a purged bot's sessions too.
   const unsubscribe = record.subscribe((event) => {
+    if (event.kind === "settings.changed") {
+      checkLimits();
+      return;
+    }
     if (event.kind === "bot.purged") {
       void closeBot(String(event.payload.botId));
       return;
@@ -929,6 +978,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     async close() {
       closing = true;
       unsubscribe();
+      stopLimitCheck();
       let cancel = () => {};
       const giveUp = new Promise<void>(
         (resolve) => (cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve)),

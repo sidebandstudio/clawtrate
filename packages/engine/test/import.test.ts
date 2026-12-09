@@ -349,6 +349,23 @@ describe("bringing bots over", () => {
     expect(e.peer.texts.join("\n")).not.toContain(DECOY);
   });
 
+  it("brings a bot's theme over as its label, one line and cut to fit", async () => {
+    const made = makeHome();
+    const theme = `Finds\tsources ${"and checks them ".repeat(4)}`;
+    write(
+      join(made.researchWorkspace, "IDENTITY.md"),
+      `- **Name:** Scout\n- **Theme:** ${theme}\n`,
+    );
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    expect((await importAll(e)).status).toBe("done");
+    const bots = e.record.shell().bots;
+    const scout = bots.find((bot) => bot.name === "Scout");
+    expect(scout?.label).toBe("Finds sources and checks them and checks");
+    expect(bots.find((bot) => bot.name === "Pebble")?.label).toBeNull();
+    const kept = JSON.parse(readFileSync(join(e.botsRoot, String(scout?.id), "bot.json"), "utf8"));
+    expect(kept).toMatchObject({ name: "Scout", label: scout?.label });
+  });
+
   it("brings each Hermes profile over, its files under this project's names", async () => {
     const made = makeHermesHome();
     write(join(made.dir, "skills/brew/.env"), `KEY=${DECOY}\n`);
