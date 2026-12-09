@@ -361,6 +361,52 @@ describe("the models a look finds", () => {
     ...more,
   });
 
+  it("answers a named subscription's own list, and carries it on its row; a default's is its agent's", async () => {
+    const { work, record, folder, claude, codex, clock, call, entry, addSubscription } =
+      setUpWork();
+    placeProgram(folder, "codex");
+    placeProgram(folder, "claude");
+    codex.state.signed = "yes";
+    claude.state.signed = "yes";
+    codex.state.models = [
+      codexModel("gpt-a", { isDefault: true, serviceTiers: [{ id: "priority", name: "Fast" }] }),
+    ];
+    await work.lookAll();
+    // One whose program gives no list has none of its own.
+    const listless = { models: [], modelsListed: false, modelsAt: null };
+    const none = addSubscription("claude");
+    expect(await call("agents.look", { subscription: none.id })).toMatchObject({
+      value: listless,
+    });
+    const tiers = [{ id: "priority", name: "Fast" }];
+    codex.state.models = [codexModel("gpt-own", { isDefault: true, serviceTiers: tiers })];
+    clock.advance(60_000);
+    const named = addSubscription("codex");
+    const own = {
+      models: [
+        {
+          id: "gpt-own",
+          name: "gpt-own name",
+          isDefault: true,
+          efforts: ["low"],
+          defaultEffort: "low",
+          fast: true,
+        },
+      ],
+      modelsListed: true,
+      modelsAt: 60_000,
+    };
+    expect(await call("agents.look", { subscription: named.id })).toMatchObject({ value: own });
+    const rows = record.shell().subscriptions;
+    expect(rows.find((row) => row.id === named.id)).toMatchObject(own);
+    expect(rows.find((row) => row.id === none.id)).toMatchObject(listless);
+    // The default's list is on its agent's row, with the faster mode's own id left out.
+    expect(rows.find((row) => row.id === "codex")).toMatchObject(listless);
+    const answer = await call("agents.look", { subscription: "codex" });
+    expect(answer).toMatchObject({ value: { models: entry("codex").models, modelsListed: true } });
+    expect(JSON.stringify([answer, rows])).not.toContain("priority");
+  });
+
   it("shows each agent's list in its row, keeps it for a later start, and a new look replaces it", async () => {
     const { work, record, folder, claude, codex, cwd, env, clock, entry, call } = setUpWork();
     placeProgram(folder, "claude");
@@ -645,6 +691,9 @@ describe("the look at the agents' programs", () => {
         agent: "claude",
         state: "ready",
         plan: "max",
+        models: [],
+        modelsListed: false,
+        modelsAt: null,
         signingIn: false,
         lastSignIn: null,
       },

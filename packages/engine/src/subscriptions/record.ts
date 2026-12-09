@@ -5,6 +5,7 @@
 import { realpathSync, statSync, type Stats } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { shownList } from "../agents/models.ts";
 import { AGENTS, type BotAgent } from "../bots/bot.ts";
 import type { Command, Decider, Decision, Payload, Projector } from "../types.ts";
 import type { LimitWindow, ShellSubscription, SubscriptionLimits } from "../wire/frames.ts";
@@ -89,7 +90,10 @@ export function subscriptionView(db: DatabaseSync): SubscriptionView {
   };
 }
 
-/** Every subscription as the shell shows it at `at`: a usage limit whose reset has passed is not shown. */
+/**
+ * Every subscription as the shell shows it at `at`: a usage limit whose reset has passed is not
+ * shown, and a default one's models are its agent's row's, not repeated here.
+ */
 export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscription[] {
   const states = new Map(
     db
@@ -114,6 +118,9 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
           ? null
           : ({ ...seen, seenAt: Number(state!.limits_seen_at) } as SubscriptionLimits),
       out,
+      ...(isDefault
+        ? shownList(null, null)
+        : shownList(state?.models_json as string | null, state?.models_at as number | null, true)),
     };
   });
 }

@@ -356,6 +356,16 @@ export interface ShellSubscription {
   limits: SubscriptionLimits | null;
   /** Set while a turn on it last stopped on a usage limit; `until` when that limit resets. */
   out: { until: number | null } | null;
+  /**
+   * A named one's own models, as an agent's row has them: those its program gave at the last look
+   * that listed them, which a bot on it runs on ahead of its agent's; empty when it gave none,
+   * which `modelsListed` false says. A default one's are its agent's, on that agent's row: here
+   * they are empty, so the shell carries each list once.
+   */
+  models: ShellModel[];
+  modelsListed: boolean;
+  /** When that list was read; null while it has none. */
+  modelsAt: number | null;
 }
 
 /**

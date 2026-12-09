@@ -65,6 +65,24 @@ export const shownModels = (models: readonly KeptModel[]): ShellModel[] =>
   models.map(({ fastTier: _fastTier, ...shown }) => shown);
 
 /**
+ * A subscription's kept list, as JSON, and when it was read, as a row shows them. A named
+ * subscription's row (`own`) has no time while it has no list: the list a bot on it runs on is then
+ * its agent's.
+ */
+export function shownList(
+  models: string | null | undefined,
+  at: number | null | undefined,
+  own = false,
+) {
+  const listed = models == null ? null : (JSON.parse(models) as KeptModel[]);
+  return {
+    models: shownModels(listed ?? []),
+    modelsListed: listed !== null,
+    modelsAt: own && listed === null ? null : (at ?? null),
+  };
+}
+
+/**
  * The list's entry for `model`, or its default when none is named; undefined when it has none, so
  * a model the list does not have cannot be said to run fast.
  */
