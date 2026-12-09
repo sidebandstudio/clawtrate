@@ -48,7 +48,13 @@ describe("the ask to set up on the engine", () => {
     const { address } = await engine([[{ type: "say", pieces: ["On it."] }]]);
     const me = await peer(address);
     const key = await mainOpen(me);
-    const ask = { type: "sendSetupMessage", key, text: ASK, stamp: stamp(me.client), id: "o1" };
+    const ask = {
+      type: "sendSetupMessage" as const,
+      key,
+      text: ASK,
+      stamp: stamp(me.client),
+      id: "o1",
+    };
 
     const [first, second] = await Promise.all([me.apply(ask), me.apply(ask)]);
     const third = await me.apply(ask);
