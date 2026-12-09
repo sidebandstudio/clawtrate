@@ -55,6 +55,7 @@ import {
 } from "./live.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import {
+  chipTag,
   chosenText,
   leadingCommand,
   tasksRefusal,
@@ -1615,7 +1616,9 @@ export function Composer({
                   data-testid="token-chip"
                   aria-busy={token.attach ? true : undefined}
                 >
-                  <span className="chip-tag">{TAG[token.kind]}</span>
+                  <span className="chip-tag">
+                    {chipTag(token.kind, threadLinks?.engine === true)}
+                  </span>
                   <b>{shown(token)}</b>
                   <button
                     type="button"
