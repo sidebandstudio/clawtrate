@@ -146,9 +146,11 @@ const rows = (html: string) =>
   );
 
 const options = (html: string, id: string) =>
-  [...(html.match(new RegExp(`id="${id}"[^>]*>(.*?)</select>`))?.[1] ?? "").matchAll(
-    /<option value="([^"]+)"[^>]*>([^<]+)</g,
-  )].map(([, value, words]) => `${value}: ${words}`);
+  [
+    ...(html.match(new RegExp(`id="${id}"[^>]*>(.*?)</select>`))?.[1] ?? "").matchAll(
+      /<option value="([^"]+)"[^>]*>([^<]+)</g,
+    ),
+  ].map(([, value, words]) => `${value}: ${words}`);
 
 describe("the Routines page on the engine", () => {
   it("shows the list, its switches and New routine, as a gateway's does", () => {
@@ -224,10 +226,7 @@ describe("the Routines page on the engine", () => {
 
   it("leaves out what the engine doesn't keep on a routine's page; a gateway's is unchanged", () => {
     const facts = (html: string) => [...html.matchAll(/<dt>([^<]+)<\/dt>/g)].map(([, dt]) => dt);
-    expect(facts(view(stateOf(true, LISTED), { routine: "r1" }))).toEqual([
-      "Schedule",
-      "Next run",
-    ]);
+    expect(facts(view(stateOf(true, LISTED), { routine: "r1" }))).toEqual(["Schedule", "Next run"]);
     expect(facts(view(stateOf(false, LISTED), { routine: "r1" }))).toEqual([
       "Schedule",
       "Next run",

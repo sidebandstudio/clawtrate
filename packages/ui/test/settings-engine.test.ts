@@ -137,7 +137,14 @@ describe("Settings on the engine", () => {
     expect(gateway).toContain('data-testid="turn-limit"');
 
     const html = draw("general", true);
-    for (const row of ["Other chats", "Bot voice", "Check-ins", "Skills", "skill library", "AGENTS.md"])
+    for (const row of [
+      "Other chats",
+      "Bot voice",
+      "Check-ins",
+      "Skills",
+      "skill library",
+      "AGENTS.md",
+    ])
       expect(html).not.toContain(row);
     expect(html).not.toContain('data-testid="turn-limit"');
     expect(html).toContain("Turn time limit isn't available yet.");

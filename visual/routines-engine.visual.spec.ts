@@ -52,7 +52,13 @@ async function onEngine(page: Page) {
     // The engine's check-ins are its routines: no bot has check-ins of its own.
     clawtrateFixture.setState(({ checkIns: _, ...state }) => ({
       ...state,
-      connection: { ...state.connection, engine: true, computer: "this Mac" },
+      // The engine inside this app: its owner, on this Mac.
+      connection: {
+        ...state.connection,
+        engine: true,
+        computer: "this Mac",
+        scopes: [...state.connection.scopes, "owner"],
+      },
       routines: {
         ...state.routines,
         routines: state.routines.routines
@@ -98,6 +104,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(switches).toHaveCount(2);
       await expect(view(page).getByRole("switch", { checked: true })).toHaveCount(1);
       await expect(view(page).getByTestId("check-in-summary")).toHaveCount(0);
+      await expect(view(page).getByTestId("routines-local")).toBeVisible();
       await picture(page, `routines-engine-list-dark-${size.name}.png`);
     });
 

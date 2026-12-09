@@ -199,7 +199,7 @@ describe("routines on the engine", () => {
     expect(writes(me)).toHaveLength(before);
   });
 
-  it("finds an \"every\" routine with no anchor whose create answer was lost, so a retry makes none", async () => {
+  it('finds an "every" routine with no anchor whose create answer was lost, so a retry makes none', async () => {
     const { address } = await engine([]);
     const me = await peer(address);
     const botId = await bot(me);

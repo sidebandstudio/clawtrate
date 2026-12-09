@@ -942,7 +942,9 @@ export function Editor({
                   onChange={(event) =>
                     set({
                       botId: event.target.value,
-                      tz: engine ? "auto" : (usualZone(store.routines, event.target.value) ?? draft.tz),
+                      tz: engine
+                        ? "auto"
+                        : (usualZone(store.routines, event.target.value) ?? draft.tz),
                     })
                   }
                 >

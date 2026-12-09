@@ -94,11 +94,7 @@ function itemOf(message: Message): TranscriptItem {
     id: message.id,
     role,
     timestamp: message.createdAt,
-    blocks: [
-      bot
-        ? { kind: "text", text, messageId: message.id }
-        : { kind: "text", text },
-    ],
+    blocks: [bot ? { kind: "text", text, messageId: message.id } : { kind: "text", text }],
     model: null,
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
