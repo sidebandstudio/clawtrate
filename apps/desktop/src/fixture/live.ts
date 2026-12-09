@@ -5,6 +5,7 @@
 import {
   listedBots,
   admitApproval,
+  bridgeError,
   applyQuestionRequested,
   emptyActivity,
   INTERACTIVE_SCOPES,
@@ -30,6 +31,7 @@ import {
   type TranscriptItem,
   withoutHeld,
 } from "@clawtrate/core";
+import { LINK_OWN_TASK } from "@clawtrate/engine/wire";
 import { OPEN_TASK } from "./data.ts";
 
 export const LIVE_SCENES = [
@@ -1412,6 +1414,9 @@ export function liveCommand(
       return Promise.resolve();
     }
     case "sendMessage": {
+      // As the engine refuses a message that links its own thread: the refusal names that task.
+      if (get().connection.engine && command.linkKeys?.includes(command.key))
+        return Promise.reject(bridgeError(LINK_OWN_TASK, command.key));
       const id = `msg-${Math.random().toString(36).slice(2, 8)}`;
       const attachments = command.attachmentIds.flatMap((each) => {
         const file = files.get(each);

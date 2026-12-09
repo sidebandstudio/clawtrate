@@ -762,11 +762,14 @@ div.status-line:hover {
   color: var(--text-muted);
 }
 
-.chip[data-tone="danger"] {
+/* A file the message can't carry, or a thread the engine refused to link: the same red. */
+.chip[data-tone="danger"],
+.thread-link[data-tone="danger"] {
   background: var(--danger-soft);
 }
 
-.chip[data-tone="danger"] span {
+.chip[data-tone="danger"] span,
+.thread-link[data-tone="danger"] span {
   color: var(--text);
 }
 
