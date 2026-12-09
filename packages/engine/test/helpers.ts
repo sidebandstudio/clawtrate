@@ -10,6 +10,7 @@ export const BEFORE_KEPT_COMMANDS = `
   ALTER TABLE messages DROP COLUMN reactions_json;
   DROP TABLE settings;
   ALTER TABLE turns DROP COLUMN stop_reason;
+  DROP INDEX messages_handed;
 `;
 
 /** Takes the home identity's migration back out, for a test that stands in for a record from before it. */

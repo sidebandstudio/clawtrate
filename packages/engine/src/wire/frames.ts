@@ -131,6 +131,20 @@ export function isReaction(value: unknown): value is string {
   return [...REACTION_PARTS.segment(value)].length === 1;
 }
 
+/**
+ * A file a task's bot handed over with `send_file`, as `task.handed` lists it; its bytes are read
+ * with `task.file`. `ordinal` is its message's, as `task.history` numbers the task's messages.
+ */
+export interface HandedFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** When it was handed over, in milliseconds since the epoch. */
+  at: number;
+  ordinal: number;
+}
+
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
 export interface TaskFile {
   id: string;

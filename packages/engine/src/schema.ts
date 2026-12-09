@@ -532,7 +532,8 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     version: 24,
     // The line under a bot's name, as its `bot.json` keeps it beside the name. The emoji a person
     // put on a message, in the order they were added; null for none. The engine's own settings,
-    // one row; and why a turn was stopped when the engine stopped it at its time limit.
+    // one row; and why a turn was stopped when the engine stopped it at its time limit. The index
+    // of a task's messages that carry a file its bot handed over, newest first.
     sql: `
       ALTER TABLE bots ADD COLUMN label TEXT;
       ALTER TABLE messages ADD COLUMN reactions_json TEXT;
@@ -541,6 +542,8 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         turn_limit_minutes INTEGER NOT NULL
       );
       ALTER TABLE turns ADD COLUMN stop_reason TEXT CHECK (stop_reason IN ('limit'));
+      CREATE INDEX IF NOT EXISTS messages_handed ON messages (task_id, ordinal)
+        WHERE file_json IS NOT NULL;
     `,
   },
 ];
