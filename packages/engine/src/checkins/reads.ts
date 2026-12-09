@@ -1,7 +1,15 @@
+import type { DatabaseSync } from "node:sqlite";
 import { cutAtWord } from "../tasks/commands.ts";
 import { afterValues, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
 import type { Payload, Reader } from "../types.ts";
-import { toCheckIn, toRun, type CheckIn, type ListedCheckIn } from "./state.ts";
+import {
+  toCheckIn,
+  toRun,
+  type CheckIn,
+  type ListedCheckIn,
+  type ListedRun,
+  type RunTurn,
+} from "./state.ts";
 
 const text = (payload: Payload, key: string): string | undefined => {
   const value = payload[key];
@@ -13,6 +21,38 @@ const listed = (checkIn: CheckIn): CheckIn =>
   checkIn.enabled ? checkIn : { ...checkIn, nextRunAt: null };
 
 const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
+
+/** A turn's status as a run tells it: a queued turn is still under way. */
+const STATES: Record<string, RunTurn["state"]> = {
+  queued: "running",
+  running: "running",
+  finished: "done",
+  failed: "failed",
+  stopped: "stopped",
+};
+
+/** The turns of `ids` that are still kept, read in one statement, by id. */
+function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
+  const rows = db
+    .prepare(
+      `SELECT id, status, started_at, ended_at, failure_kind, failure_message FROM turns
+       WHERE id IN (SELECT value FROM json_each(?))`,
+    )
+    .all(JSON.stringify(ids));
+  const number = (value: unknown) => (value === null ? null : Number(value));
+  return new Map(
+    rows.map((row) => [
+      String(row.id),
+      {
+        state: STATES[String(row.status)] as RunTurn["state"],
+        ...(row.failure_kind === null ? {} : { failureKind: String(row.failure_kind) }),
+        ...(row.failure_message === null ? {} : { failureMessage: String(row.failure_message) }),
+        startedAt: number(row.started_at),
+        endedAt: number(row.ended_at),
+      },
+    ]),
+  );
+}
 
 export const CHECKIN_READERS: Record<string, Reader> = {
   /**
@@ -52,7 +92,8 @@ export const CHECKIN_READERS: Record<string, Reader> = {
 
   /**
    * A page of one check-in's runs, newest first; `next` is the cursor of the page after, or null.
-   * A cursor that is not one of this check-in's runs is refused.
+   * A cursor that is not one of this check-in's runs is refused. Each run has its turn as the
+   * turn's row says now, all read at once, or null when it started none or the turn is gone.
    */
   "checkin.runs"(db, payload) {
     const checkInId = text(payload, "checkInId");
@@ -72,7 +113,15 @@ export const CHECKIN_READERS: Record<string, Reader> = {
          ORDER BY fired_at DESC, id DESC LIMIT ?`,
       )
       .all(checkInId, ...afterValues(after), pages.limit + 1);
-    const runs = rows.slice(0, pages.limit).map(toRun);
+    const page = rows.slice(0, pages.limit).map(toRun);
+    const turns = turnsOf(
+      db,
+      page.flatMap((run) => (run.turnId === null ? [] : [run.turnId])),
+    );
+    const runs = page.map((run): ListedRun => ({
+      ...run,
+      turn: run.turnId === null ? null : (turns.get(run.turnId) ?? null),
+    }));
     const last = runs.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
     return { value: { runs, next: more ? { at: last.firedAt, id: last.id } : null } };

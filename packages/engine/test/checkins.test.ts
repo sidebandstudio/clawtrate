@@ -410,6 +410,65 @@ describe("check-ins", () => {
     });
   });
 
+  it("gives each run the outcome of the turn it started, read from the turn, or null", async () => {
+    const path = recordPath();
+    const e = engine(path);
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    const runNow = () => e.command("checkin.run", { checkInId: id });
+    runNow();
+    // Its last run has not finished: skipped, with no turn.
+    e.clock.set(T0 + 1);
+    runNow();
+    await e.worker.drain();
+    for (let n = 0; n < 4; n++) {
+      e.clock.set(T0 + (n + 1) * MINUTE);
+      runNow();
+      await e.worker.drain();
+    }
+    const [deleted, stopped, failed, running, , done] = runs(e.record, id);
+    // Stands in for turns that ended otherwise, or have not.
+    const db = new DatabaseSync(path);
+    const set = db.prepare(
+      `UPDATE turns SET status = ?, ended_at = ?, failure_kind = ?, failure_message = ? WHERE id = ?`,
+    );
+    set.run("running", null, null, null, String(running?.turnId));
+    set.run(
+      "failed",
+      T0 + 2 * MINUTE + 5,
+      "usage-limit",
+      "The usage limit was reached.",
+      String(failed?.turnId),
+    );
+    set.run("stopped", T0 + 3 * MINUTE + 9, null, null, String(stopped?.turnId));
+    db.close();
+    e.command("task.delete", { taskId: String(deleted?.taskId) });
+
+    const turns = (
+      read(e.record, "checkin.runs", { checkInId: id }) as {
+        value: { runs: (CheckInRun & { turn: unknown })[] };
+      }
+    ).value.runs.map((run) => [run.status, run.turn]);
+    const started = (n: number) => T0 + n * MINUTE;
+    expect(turns).toEqual([
+      ["sent", null],
+      ["sent", { state: "stopped", startedAt: started(3), endedAt: started(3) + 9 }],
+      [
+        "sent",
+        {
+          state: "failed",
+          failureKind: "usage-limit",
+          failureMessage: "The usage limit was reached.",
+          startedAt: started(2),
+          endedAt: started(2) + 5,
+        },
+      ],
+      ["sent", { state: "running", startedAt: started(1), endedAt: null }],
+      ["skipped-busy", null],
+      ["sent", { state: "done", startedAt: T0 + 1, endedAt: T0 + 1 }],
+    ]);
+    expect(done?.turnId).not.toBeNull();
+  });
+
   it("refuses a check-in for a bot that is not ready", () => {
     const e = engine();
     const refused = e.command("checkin.create", {
