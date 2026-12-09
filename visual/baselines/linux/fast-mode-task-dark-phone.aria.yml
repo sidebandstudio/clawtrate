@@ -87,7 +87,7 @@
       - button "About this task's model"
     - 'button "Model: dev-1"': Model dev-1
     - 'button "Effort: Medium"': Effort Medium
-    - text: Fast mode Set for this task
+    - text: "Fast mode Set for this task. Quicker and costs more: it uses your limit faster, or you pay extra."
     - switch "Fast mode" [checked]
     - term: Last activity
     - definition: Today 5:36 PM
