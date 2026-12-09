@@ -106,6 +106,13 @@ export type Routine = {
   lastEndedAt?: number | null;
   lastStatus: "ok" | "error" | "skipped" | null;
   lastError: string | null;
+  /**
+   * On the engine: how the turn its last run started went, while that turn is kept. A failed one is
+   * `lastStatus: "error"` with the engine's sentence.
+   */
+  lastTurn?: "running" | "done" | "stopped";
+  /** On the engine: its own bot made it, with its tool. */
+  madeBy?: "bot";
   /** Set from `started` until `finished` (`state.runningAtMs`). */
   runningAt: number | null;
   deleteAfterRun: boolean;
@@ -168,6 +175,11 @@ export type RoutineRun = {
   sessionKey: string | null;
   /** Started with `cron.run` (Run now and the like), told by the id the gateway gave it: `isManualRunId`. */
   manual: boolean;
+  /**
+   * On the engine: how the turn this run started went, while that turn is kept. A failed one is
+   * `status: "error"` with the engine's sentence.
+   */
+  turn?: "running" | "done" | "stopped";
 };
 
 const CRON_REQUEST_RUN_ID =
