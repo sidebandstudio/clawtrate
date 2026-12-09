@@ -397,6 +397,32 @@ const profiles = (home: string): Map<string, string> =>
     }),
   );
 
+/** The names of Apple's own preference files in the person's Library, as they are now. */
+const applePreferences = (home: string): Set<string> => {
+  const folder = join(home, "Library", "Preferences");
+  return new Set(
+    existsSync(folder)
+      ? readdirSync(folder).filter((name) => /^com\.apple\..*\.plist$/.test(name))
+      : [],
+  );
+};
+
+/**
+ * Whether `path` is one of Apple's own preference files that was already there before the
+ * install: the system's preferences program rewrites those whatever the job does. A new file in
+ * `Preferences`, and anything below it, is never one.
+ */
+const rewrittenPreference = (home: string, before: Set<string>, path: string): boolean => {
+  const parts = relative(home, path).split(sep);
+  return (
+    parts.length === 3 &&
+    parts[0] === "Library" &&
+    parts[1] === "Preferences" &&
+    before.has(parts[2]!) &&
+    lstatSync(path, { throwIfNoEntry: false })?.isFile() !== false
+  );
+};
+
 /**
  * The folders of the person's Library the system's own programs wrote in, whatever the job did,
  * while the installs ran on the green runs: caches, containers, stores and logs of Apple's own
@@ -552,6 +578,7 @@ async function installing(home: string): Promise<void> {
     const since = Date.now() - 1_000;
     const before = started.length;
     const profilesBefore = profiles(person);
+    const preferencesBefore = applePreferences(person);
     const pathBefore = writablePath(person, skip);
     hops.length = 0;
     fetched.bytes = 0;
@@ -624,7 +651,15 @@ async function installing(home: string): Promise<void> {
         `${meanwhile.length} files of the system's own changed meanwhile, under ${grouped(person, meanwhile)}`,
       );
     }
-    const left = changed.filter((path) => !meanwhile.includes(path));
+    const rewritten = changed.filter((path) =>
+      rewrittenPreference(person, preferencesBefore, path),
+    );
+    if (rewritten.length > 0) {
+      said(
+        `${rewritten.length} of Apple's own preference files, there before the install, were rewritten meanwhile: ${rewritten.map((path) => relative(join(person, "Library", "Preferences"), path)).join(", ")}`,
+      );
+    }
+    const left = changed.filter((path) => !meanwhile.includes(path) && !rewritten.includes(path));
     // A path in one of the installer's own, or a new folder that holds one.
     const placeOf = (path: string): string | undefined =>
       allowed.find((each) => inside(path, each)) ?? allowed.find((each) => inside(each, path));
