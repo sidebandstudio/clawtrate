@@ -107,12 +107,15 @@ const CONNECTED = "Connected";
  * engine's `not-found`); an expiry
  * only for a kind the gateway cannot renew by itself (a `token`). A sign-in
  * that still works has no tone, its expiry plain words: amber only once it has
- * run out.
+ * run out. On the engine (`engine`), an agent that couldn't be checked says so.
  */
 export function stateWord(
   account: GatewayAccount,
   now: number,
+  engine = false,
 ): { tone: "warn" | "danger" | null; word: string } {
+  if (engine && account.status === "unchecked")
+    return { tone: "warn", word: uncheckedLine(account) };
   if (account.status === "missing" || account.status === "not-found")
     return { tone: "warn", word: "Needs sign-in" };
   if (account.type === "token" && account.status === "expired")
@@ -130,10 +133,23 @@ export function stateWord(
 }
 
 /**
+ * On the engine, an account whose agent's program couldn't be looked at: nothing is known of it,
+ * so nothing is offered but to look again.
+ */
+function uncheckedLine(account: GatewayAccount): string {
+  return `Couldn't check ${uncheckedAgent(account)}.`;
+}
+
+/** The agent an engine's account runs through, as a person reads it. */
+export const uncheckedAgent = (account: GatewayAccount): string =>
+  ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider);
+
+/**
  * On the engine, why an account can't answer: its agent's program isn't on `computer` (the one
- * its bots run on), or isn't signed in. Null for one that can.
+ * its bots run on), isn't signed in, or couldn't be checked. Null for one that can.
  */
 export function engineState(account: GatewayAccount, computer: string): string | null {
+  if (account.status === "unchecked") return uncheckedLine(account);
   if (account.status === "not-found") return `Not on ${computer}`;
   if (account.status === "missing") return "Not signed in";
   return null;
@@ -163,6 +179,7 @@ export function engineCreateLine(
     return `${agent} isn't signed in on ${computer}, so it can't run this bot.`;
   if (chosen.status === "not-found")
     return `${agent} isn't on ${computer}, so it can't run this bot.`;
+  if (chosen.status === "unchecked") return uncheckedLine(chosen);
   return null;
 }
 

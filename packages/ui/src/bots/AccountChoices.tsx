@@ -6,7 +6,8 @@
 // and can't be chosen.
 
 import { labelKey, type AccountsState, type Bot, type GatewayAccount } from "@clawtrate/core";
-import { useRef, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useBridge } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon } from "../icons.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
 import { StateDot } from "./parts.tsx";
@@ -20,6 +21,7 @@ import {
   GATEWAY_CHOICE,
   providerName,
   stateWord,
+  uncheckedAgent,
 } from "./words.ts";
 
 export { GATEWAY_CHOICE } from "./words.ts";
@@ -198,6 +200,16 @@ export function AccountChoices({
                     name,
                     state,
                   )}
+                  {engine && account.status === "unchecked" && (
+                    <LookAgain
+                      account={account}
+                      row={() =>
+                        ref.current?.querySelector<HTMLElement>(
+                          `[data-value="${CSS.escape(account.id)}"]`,
+                        ) ?? null
+                      }
+                    />
+                  )}
                 </li>
               );
             })}
@@ -229,6 +241,56 @@ export function AccountChoices({
   );
 }
 
+/**
+ * On the engine, beside an account whose agent's program couldn't be checked: looks at the agents
+ * again, as Refresh does; the row changes with the answer. It keeps focus while it looks, and
+ * when the look finds the agent and it goes, the focus it had goes to the account's row.
+ */
+export function LookAgain({
+  account,
+  row,
+}: {
+  account: GatewayAccount;
+  /** The account's row, where focus goes when this goes. */
+  row: () => HTMLElement | null;
+}) {
+  const bridge = useBridge();
+  const [looking, setLooking] = useState(false);
+  const self = useRef<HTMLButtonElement>(null);
+  const rowNow = useRef(row);
+  useLayoutEffect(() => {
+    rowNow.current = row;
+  });
+  useLayoutEffect(() => {
+    const button = self.current;
+    return () => {
+      // Still in the page here: focus it held would fall to the page once it goes.
+      if (button !== null && button === document.activeElement)
+        queueMicrotask(() => rowNow.current()?.focus());
+    };
+  }, []);
+  return (
+    <button
+      ref={self}
+      type="button"
+      className="button"
+      aria-label={`Look again for ${uncheckedAgent(account)}`}
+      aria-disabled={looking || undefined}
+      aria-busy={looking || undefined}
+      onClick={() => {
+        if (looking) return;
+        setLooking(true);
+        void bridge
+          .invoke({ type: "refreshAccounts" })
+          .catch(() => {})
+          .finally(() => setLooking(false));
+      }}
+    >
+      Look again
+    </button>
+  );
+}
+
 /** A row that opens the account's page in Settings: its name, its state, and a chevron. */
 export function AccountRow({
   account,
@@ -236,14 +298,18 @@ export function AccountRow({
   bots,
   now,
   onOpen,
+  engine = false,
 }: {
   account: GatewayAccount;
   accounts: AccountsState;
   bots: readonly Bot[];
   now: number;
   onOpen: () => void;
+  /** On the engine: an agent that couldn't be checked says so, with Look again. */
+  engine?: boolean;
 }) {
-  const state = stateWord(account, now);
+  const state = stateWord(account, now, engine);
+  const self = useRef<HTMLButtonElement>(null);
   const { label } = accountParts(account, accounts);
   // Two rows that would read alike are told apart by the plain end of the id ("home" of
   // "openai:home"), in the name; the whole id stays on the account's page, seen or spoken.
@@ -275,6 +341,7 @@ export function AccountRow({
       <button
         type="button"
         className="b-choice"
+        ref={self}
         data-account={account.id}
         aria-label={`${spoken}. Open.`}
         onClick={onOpen}
@@ -298,6 +365,9 @@ export function AccountRow({
         </span>
         <ChevronIcon />
       </button>
+      {engine && account.status === "unchecked" && (
+        <LookAgain account={account} row={() => self.current} />
+      )}
     </li>
   );
 }

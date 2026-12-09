@@ -43,7 +43,8 @@ const PLAN_TITLES: Readonly<Record<BotAgent, (max: boolean) => string>> = {
 
 /**
  * An account's status from how its agent's program was last found: ready is usable; not signed
- * in is `missing`, as a signed-out account is, and not found is `not-found`. While a look runs
+ * in is `missing`, as a signed-out account is, and not found is `not-found`. A look cut short with
+ * nothing kept from an earlier one is `unchecked`: nothing is known against it. While a look runs
  * the account keeps what it had, and one new since takes what its agent's others have (null
  * before the first look). An engine that cannot look at an agent says nothing against it.
  */
@@ -56,6 +57,7 @@ function statusOf(
   const found = shell.agents?.find((each) => each.agent === agent);
   if (found === undefined || found.state === "ready") return "ok";
   if (found.state === "looking") return (held ?? agentHeld)?.status ?? null;
+  if (found.state === "unchecked") return "unchecked";
   return found.state === "not-signed-in" ? "missing" : "not-found";
 }
 

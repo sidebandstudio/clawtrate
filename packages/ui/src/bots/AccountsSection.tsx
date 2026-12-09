@@ -205,7 +205,7 @@ export function useAccountsSection({
       connected: connection.status === "connected",
       connectedAt: connection.connectedAt,
     });
-    const { tone, word } = stateWord(account, now);
+    const { tone, word } = stateWord(account, now, engine);
     const keeper = account.keptBy
       ? (bots.find((bot) => bot.id === account.keptBy)?.name ?? account.keptBy)
       : null;
@@ -579,6 +579,7 @@ export function useAccountsSection({
                       bots={bots}
                       now={now}
                       onOpen={() => go({ page: "account", id: each.id })}
+                      engine={engine}
                     />
                   ))}
                 </ul>
