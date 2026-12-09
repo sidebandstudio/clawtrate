@@ -225,10 +225,7 @@ export const PROJECT: Record<string, Projector> = {
     })),
   // The turn's message was given to the agent's program: from here it can't be removed.
   "turn.handed": (record, event) =>
-    editTurn(record, text(event.payload, "turnId"), (turn) => ({
-      ...turn,
-      handed: handedBy(event.payload, turn),
-    })),
+    editTurn(record, text(event.payload, "turnId"), (turn) => ({ ...turn, handed: true })),
   "turn.stopping": (record, event) =>
     editTurn(record, text(event.payload, "turnId"), (turn) => ({
       ...turn,
