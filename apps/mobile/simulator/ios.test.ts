@@ -11913,8 +11913,13 @@ describe("the iOS app", () => {
           await steps(`engine-profile-routines-${tag}`, [
             // To the profile's top: a row just under the header counts as in view but isn't pressable.
             scrollTo({ id: "profile-name" }, "UP", SETTINGS_SCROLL_MS),
-            tap({ id: "profile-routines" }),
-            waitFor({ id: "routines-screen" }, 20_000),
+            still,
+            // A tap while the long scroll still settles only stops it: tapped again, as a person would.
+            ...tapUntilShown(
+              { id: "profile-routines" },
+              { id: "routines-screen" },
+              "Open Routines",
+            ),
             waitFor(
               { id: "routines-not-yet", text: lit("Routines aren't available yet.") },
               30_000,
