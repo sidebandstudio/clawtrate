@@ -11,6 +11,9 @@ import {
   type FileTransferStart,
 } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
+import type { EngineClient } from "../src/client.ts";
+import { handedForSave } from "../src/commands/handed.ts";
+import { EngineRefusal } from "../src/requests.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 /** A 1×1 PNG. */
@@ -204,5 +207,100 @@ describe("a file a bot hands over, on the engine", () => {
     const next = await list();
     expect(next).not.toBe(first);
     expect(next).toEqual(first);
+  });
+});
+
+describe("a handed file read for a save, a piece at a time", () => {
+  /** Every piece of a save's read, in order. */
+  const all = async (pieces: AsyncGenerator<Uint8Array>) => {
+    const got: Uint8Array[] = [];
+    for await (const piece of pieces) got.push(piece);
+    return got;
+  };
+
+  it("reads each piece from where the last ended, to the last, and the bytes are the file's", async () => {
+    // Two whole pieces of the engine's and a short last one.
+    const big = Buffer.from(
+      Array.from({ length: 1024 * 1024 + 4321 }, (_, i) => (i * 31 + 7) & 255),
+    );
+    const { me, key } = await handedOver({ "out/report.bin": big });
+    const [file] = files(me, key);
+    const before = fileReads(me).length;
+    const save = handedForSave(me.client, stamp(me.client), key, file!.artifactId!);
+    expect(save.size).toBe(big.length);
+    const got = await all(save.pieces());
+    expect(got.map((piece) => piece.length)).toEqual([512 * 1024, 512 * 1024, 4321]);
+    expect(Buffer.concat(got)).toEqual(big);
+    const offsets = fileReads(me)
+      .slice(before)
+      .map((frame) => (frame.payload as { offset: number }).offset);
+    expect(offsets).toEqual([0, 512 * 1024, 1024 * 1024]);
+  });
+
+  it("refuses a file held to an earlier engine, or not in the task, before any read", async () => {
+    const { me, key } = await handedOver({ "notes.txt": TEXT });
+    const [file] = files(me, key);
+    const before = fileReads(me).length;
+    const earlier = { ...stamp(me.client), gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100" };
+    expect(() => handedForSave(me.client, earlier, key, file!.artifactId!)).toThrow(
+      GATEWAY_CHANGED_MESSAGE,
+    );
+    expect(() => handedForSave(me.client, stamp(me.client), key, "no-such-file")).toThrow(
+      "The file didn't load.",
+    );
+    expect(fileReads(me).length).toBe(before);
+  });
+
+  /** A client that holds one handed file of 6 bytes, and answers each read with the next of `reads`. */
+  function holding(reads: Array<Record<string, unknown> | Error>) {
+    const connection = { gatewayId: "engine-a", target: 1 };
+    const asked: unknown[] = [];
+    const client = {
+      state: { connection },
+      record: () => ({
+        messages: [
+          { role: "bot", ordinal: 1, file: { id: "f1", name: "a.bin", type: "", size: 6 } },
+        ],
+      }),
+      read: async (kind: string, payload: unknown) => {
+        asked.push({ kind, payload });
+        const next = reads.shift()!;
+        if (next instanceof Error) throw next;
+        return next;
+      },
+    } as unknown as EngineClient;
+    return {
+      client,
+      connection,
+      asked,
+      save: handedForSave(client, { ...connection }, "t1", "f1"),
+    };
+  }
+  const piece = (offset: number, bytes: number[], done: boolean) => ({
+    offset,
+    bytes: Buffer.from(bytes).toString("base64"),
+    done,
+  });
+
+  it("stops with the engine's own refusal", async () => {
+    const { save } = holding([
+      piece(0, [1, 2, 3], false),
+      new EngineRefusal("That file is not in the task."),
+    ]);
+    await expect(all(save.pieces())).rejects.toThrow("That file is not in the task.");
+  });
+
+  it("stops on a piece that isn't where the last one ended", async () => {
+    const { save } = holding([piece(0, [1, 2, 3], false), piece(2, [3, 4, 5, 6], true)]);
+    await expect(all(save.pieces())).rejects.toThrow("The file didn't load.");
+  });
+
+  it("reads nothing more once another engine is connected", async () => {
+    const { save, connection, asked } = holding([piece(0, [1, 2, 3], false), piece(3, [4], true)]);
+    const pieces = save.pieces();
+    expect((await pieces.next()).value).toEqual(Uint8Array.from([1, 2, 3]));
+    connection.gatewayId = "engine-b";
+    await expect(pieces.next()).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    expect(asked).toHaveLength(1);
   });
 });
