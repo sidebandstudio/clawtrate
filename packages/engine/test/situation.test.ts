@@ -69,8 +69,8 @@ describe("the text a bot's session starts with", () => {
 
   it("tells a bot in ask that it may read without asking, and only a bot in ask", () => {
     expect(ASKS_FIRST_TEXT).toBe(
-      "In asks-first mode you may read anything you could read otherwise, outside your folder " +
-        "too, without asking. Whatever changes or runs something is asked of the person first.",
+      "In asks-first mode you don't need to ask before reading anything, outside your folder " +
+        "too. Before you change or run anything, the person is asked first.",
     );
     const asking = buildSituation({ ...FACTS, permissions: "ask" });
     expect(count(asking, ASKS_FIRST_TEXT)).toBe(1);
@@ -78,7 +78,7 @@ describe("the text a bot's session starts with", () => {
     expect(asking.indexOf(ASKS_FIRST_TEXT)).toBeLessThan(asking.indexOf(ENGINE_RULES));
     for (const permissions of ["full-access", "read-only", undefined] as const) {
       const text = buildSituation({ ...FACTS, ...(permissions ? { permissions } : {}) });
-      expect(text).not.toContain("without asking");
+      expect(text).not.toContain("asks-first");
     }
   });
 
@@ -538,7 +538,7 @@ describe("a bot through the engine", () => {
     const [first, second] = e.agent.opened.map((each) => each.instructions ?? "");
     expect(e.agent.opened.map((each) => each.permissionMode)).toEqual(["ask", "full-access"]);
     expect(count(first ?? "", ASKS_FIRST_TEXT)).toBe(1);
-    expect(second).not.toContain("without asking");
+    expect(second).not.toContain("asks-first");
   });
 
   it("tells a rename once, at the next turn, in the session it already has", async () => {

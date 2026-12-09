@@ -57,8 +57,8 @@ export interface SituationFacts extends Told {
  * a change or a command is put to the person.
  */
 export const ASKS_FIRST_TEXT =
-  "In asks-first mode you may read anything you could read otherwise, outside your folder too, " +
-  "without asking. Whatever changes or runs something is asked of the person first.";
+  "In asks-first mode you don't need to ask before reading anything, outside your folder too. " +
+  "Before you change or run anything, the person is asked first.";
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
 export const SITUATION_MAX_BYTES = 4200;
