@@ -6,6 +6,7 @@ import {
   AttachmentStore,
   GATEWAY_CHANGED_MESSAGE,
   validateAttachmentMeta,
+  withThreadLinks,
   type BridgeSession,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
@@ -120,7 +121,10 @@ describe("taking a queued message back on the engine", () => {
     const file = store.add({ fileName: "seeds.txt", mimeType: "text/plain" }, 5, () =>
       Buffer.from("seeds").toString("base64"),
     ).id;
-    const { messageId } = await send(session, key, "Then this", [bed], [file]);
+    // As the composer sends it: the chip's link after the words.
+    const chips = await session.apply({ type: "linkTasks", keys: [bed] });
+    const text = withThreadLinks("Then this", chips);
+    const { messageId } = await send(session, key, text, [bed], [file]);
     const queued = await until(me.client, () => message(me, key, messageId));
     const fileId = queued.files[0]!.id;
 
@@ -137,7 +141,7 @@ describe("taking a queued message back on the engine", () => {
 
     // Sent again from the composer, the file goes under its id, put once.
     const puts = sent(me, "file.put.begin").length;
-    const again = await send(session, key, back.text, back.links, [fileId]);
+    const again = await send(session, key, text, back.links, [fileId]);
     expect(sent(me, "file.put.begin")).toHaveLength(puts);
     const resent = await until(me.client, () => message(me, key, again.messageId));
     expect(resent.files.map((each) => each.id)).toEqual([fileId]);

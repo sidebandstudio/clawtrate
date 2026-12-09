@@ -1,0 +1,61 @@
+// A queued message taken back on the engine with Edit: its words come back above the draft, a blank
+// line between, its file and thread chip join the draft's, and the caret is after its words.
+
+import { expect, test, type Page } from "@playwright/test";
+import { seedBot, seedTask } from "./seed.ts";
+
+const URL = process.env.CLAWTRATE_E2E_URL!;
+const field = (page: Page) => page.getByTestId("composer-input");
+const attached = (page: Page) => page.locator(".composer .attachments");
+
+/** A file pasted into the field, as the browser hands it over, once the host holds it. */
+async function paste(page: Page, name: string): Promise<void> {
+  await field(page).evaluate((input, name) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["notes"], name, { type: "text/plain" }));
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+  }, name);
+  await expect(attached(page)).toContainText(name);
+  await expect(page.locator(".composer .attachments [aria-busy]")).toHaveCount(0);
+}
+
+test("Edit on a queued message puts it back above the draft, with its file and thread", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Hazel");
+  await seedTask(URL, botId, "Bed notes");
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Hazel\b/ })
+    .click();
+  await expect(field(page)).toBeVisible();
+
+  // A turn that runs, and a message queued behind it with a file and a thread.
+  await field(page).fill("Please wait");
+  await field(page).press("Enter");
+  await expect(page.getByTestId("transcript").getByText("Working on it.")).toBeVisible();
+  await field(page).fill("@Bed");
+  await page.getByRole("option", { name: /Bed notes/ }).click();
+  await paste(page, "seeds.txt");
+  await field(page).fill("Then check the beds");
+  await field(page).press("Alt+Enter");
+  const row = page.getByTestId("shelf-row");
+  await expect(row).toContainText("Queued");
+  await expect(row.getByRole("button")).toHaveText(["Edit", "Send now", "Cancel"]);
+  await expect(attached(page)).toHaveCount(0);
+
+  // A draft of its own, then Edit: nothing typed is lost.
+  await paste(page, "shed.txt");
+  await field(page).fill("And the shed");
+  await row.getByRole("button", { name: "Edit" }).click();
+  await expect(row).toHaveCount(0);
+  await expect(field(page)).toHaveValue("Then check the beds\n\nAnd the shed");
+  await expect(attached(page)).toContainText("shed.txt");
+  await expect(attached(page)).toContainText("seeds.txt");
+  await expect(page.locator(".composer").getByTestId("thread-chip")).toContainText("Bed notes");
+  await expect(field(page)).toBeFocused();
+  expect(await field(page).evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe(
+    "Then check the beds".length,
+  );
+});

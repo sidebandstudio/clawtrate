@@ -1,6 +1,6 @@
 // The connection, tasks and chat: each command as the engine's own.
-import type { QuestionAnswer } from "@clawtrate/core";
-import type { AgentRequest } from "@clawtrate/engine/wire";
+import { parseThreadLinkMarkdown, type QuestionAnswer } from "@clawtrate/core";
+import type { AgentRequest, Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
@@ -30,6 +30,23 @@ function answerOf(request: AgentRequest, given: QuestionAnswer | { text: string 
   const option = request.options[given.option];
   if (option === undefined) throw new Error("That option is no longer offered.");
   return { optionId: option.id };
+}
+
+/** A link written as `threadLinkMarkdown` writes it, and a run of them, as `withThreadLinks` does. */
+const LINK = String.raw`\[[^[\]\\\r\n]*\]\([^()\s]+\)`;
+const LINKS_AFTER = new RegExp(String.raw`(?:^|\n\n)(${LINK}(?: ${LINK})*)$`);
+
+/**
+ * A message's words without the links its chips added after them: only a last run of links, each
+ * to a task the message links, so a link the person pasted into the words stays in them.
+ */
+function wordsOf(message: Message): string {
+  const tail = LINKS_AFTER.exec(message.text);
+  if (tail === null) return message.text;
+  const keys = new Set(message.links.map((link) => link.taskId));
+  const links = tail[1]!.match(new RegExp(LINK, "g")) ?? [];
+  const chips = links.every((each) => keys.has(parseThreadLinkMarkdown(each)?.link.key ?? ""));
+  return chips ? message.text.slice(0, tail.index) : message.text;
 }
 
 /** The first message of a new task, or of an empty one. */
@@ -156,7 +173,7 @@ export const TASK_COMMANDS = {
     await client.command("queued.take-back", { messageId: message.id });
     for (const file of message.files) taken.add(file.id);
     return {
-      text: message.text,
+      text: wordsOf(message),
       attachments: message.files.map((file) => ({
         id: file.id,
         fileName: file.name,

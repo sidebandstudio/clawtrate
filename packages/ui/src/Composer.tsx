@@ -1332,16 +1332,32 @@ export function Composer({
         stopping={view.stopping}
         asking={asking}
         act={act}
+        engine={threadLinks?.engine === true}
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
           const taken = recalled(back.text);
           bringBack(place, taken.quotes);
-          // Unsent words are never lost: an existing draft keeps its place above them.
+          const engine = threadLinks?.engine === true;
+          // Unsent words are never lost: an existing draft keeps its place, below them on the
+          // engine, a blank line between, and the caret goes after them there.
           setTextState((current) => {
-            const next = current.trim() ? `${current}\n${taken.words}` : taken.words;
+            const next = !current.trim()
+              ? taken.words
+              : engine
+                ? `${taken.words}\n\n${current}`
+                : `${current}\n${taken.words}`;
             writeDraft(draftKey, next);
             return next;
           });
+          if (engine) {
+            const links = back.links ?? [];
+            setTaskKeys((current) => [
+              ...current,
+              ...links.filter((key) => !current.includes(key)),
+            ]);
+            caretAt.current = taken.words.length;
+            focusRef.current?.focus();
+          }
           setFiles((current) => [
             ...current,
             ...back.attachments.map((info) => ({
@@ -1914,15 +1930,18 @@ export function ShelfRow({
   act,
   onTakenBack,
   onNotice,
+  engine = false,
 }: {
   message: OutgoingMessage;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
+  /** On the engine a queued message offers Edit too. */
+  engine?: boolean;
   /** Runs an action whose control then goes away, keeping focus somewhere useful. */
   act: (action: () => unknown) => void;
   /** Edit: the held message's words and files, held again, back where it was written. */
-  onTakenBack: (back: { text: string; attachments: AttachmentInfo[] }) => void;
+  onTakenBack: (back: { text: string; attachments: AttachmentInfo[]; links?: string[] }) => void;
   onNotice: (notice: Omit<Notice, "id">) => void;
 }) {
   const bridge = useBridge();
@@ -1996,45 +2015,44 @@ export function ShelfRow({
     );
   }
   const held = message.status === "held";
+  const edit = (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      onClick={() =>
+        // The message comes back as one record: its words and its files.
+        act(() =>
+          bridge
+            .invoke({ type: "takeBackMessage", key: taskKey, messageId: message.id })
+            .then(onTakenBack, (error: unknown) =>
+              onNotice({
+                title: "Couldn't take this message back.",
+                reason: error instanceof Error ? error.message : String(error),
+              }),
+            ),
+        )
+      }
+    >
+      Edit
+    </button>
+  );
   return (
     <div className="shelf-row" data-kind={message.status} data-testid="shelf-row">
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
         <b>{held ? "Held until you answer" : "Queued"}</b> <span>{message.text}</span>
       </span>
-      {held ? (
+      {(held || engine) && edit}
+      {!held && !stopping && !asking && (
         <button
           type="button"
           className="button"
           data-size="sm"
-          onClick={() =>
-            // The message comes back as one record: its words and its files.
-            act(() =>
-              bridge
-                .invoke({ type: "takeBackMessage", key: taskKey, messageId: message.id })
-                .then(onTakenBack, (error: unknown) =>
-                  onNotice({
-                    title: "Couldn't take this message back.",
-                    reason: error instanceof Error ? error.message : String(error),
-                  }),
-                ),
-            )
-          }
+          onClick={() => send("sendQueuedNow")}
         >
-          Edit
+          Send now
         </button>
-      ) : (
-        !stopping &&
-        !asking && (
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            onClick={() => send("sendQueuedNow")}
-          >
-            Send now
-          </button>
-        )
       )}
       <button type="button" className="button" data-size="sm" onClick={() => send("cancelQueued")}>
         Cancel
