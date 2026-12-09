@@ -38,6 +38,8 @@ import type { EngineHostRuntime } from "./runtime.ts";
 export const ENGINE_CODE_MS = 5 * 60_000;
 /** How long a pairing waits for the hello to go, and then for the engine's welcome. */
 export const JOIN_WAIT_MS = 20_000;
+/** How many pasted codes the host remembers when it first saw. */
+export const SEEN_CODES = 8;
 /** How long Forget waits for the other engine, to be let in and to take the revoke. */
 export const REVOKE_WAIT_MS = 5_000;
 
@@ -142,8 +144,16 @@ export async function withOtherComputer(
   const localClient = local.client as EngineClient;
   let kept = await kept$.load();
   let remote: EngineClient | null = null;
-  /** When each code was first seen here: one refused past its five minutes has expired. */
+  /**
+   * When each of the latest codes was first seen here: one refused past its five minutes has
+   * expired. Only the latest few are kept.
+   */
   const seen = new Map<string, number>();
+  const see = (code: string) => {
+    if (seen.has(code)) return;
+    seen.set(code, now());
+    for (const old of seen.keys()) if (seen.size > SEEN_CODES) seen.delete(old);
+  };
   let pairing = false;
 
   const deviceClient = (device: PairedDevice) =>
@@ -274,11 +284,15 @@ export async function withOtherComputer(
         const { status, error } = client.state.connection;
         if (status === "connected" && paired) end(paired);
         else if (status === "error")
-          end(error?.code === PAIR_CODE_REFUSED ? refusedOrDropped() : { kind: "failed" });
+          end(
+            error?.code === PAIR_CODE_REFUSED
+              ? refusedOrDropped()
+              : { kind: "failed", name, ...(error ? { reason: error.message } : {}) },
+          );
         else if (status === "reconnecting") end(refusedOrDropped());
       });
       limit();
-      void client.connect({ url }).catch(() => end({ kind: "failed" }));
+      void client.connect({ url }).catch(() => end({ kind: "failed", name }));
     });
 
   if (kept?.current) startRemote(kept.device, kept.host);
@@ -326,14 +340,14 @@ export async function withOtherComputer(
     read(text) {
       const link = parseEngineLink(text);
       if (link === null) return { kind: "invalid" };
-      if (!seen.has(link.code)) seen.set(link.code, now());
+      see(link.code);
       return { kind: "read", host: link.host, here: link.loopback };
     },
     async connect(text) {
       const link = parseEngineLink(text);
       if (link === null) return { kind: "invalid" };
-      if (pairing) return { kind: "failed" };
-      if (!seen.has(link.code)) seen.set(link.code, now());
+      if (pairing) return { kind: "failed", name: computerOf(link.host) };
+      see(link.code);
       pairing = true;
       let outcome: Awaited<ReturnType<typeof pair>>;
       try {

@@ -3,6 +3,7 @@
 // there (`caller`), and always as a value. Nothing is thrown out of the IPC handler.
 
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
+import { computerOf, parseEngineLink } from "@clawtrate/engine-client";
 import type { OtherComputerRuntime } from "../host/other-computer.ts";
 
 export type OtherComputerCommand = Extract<
@@ -16,6 +17,12 @@ export type OtherComputerCommand = Extract<
       | "otherComputerPhoneCode";
   }
 >;
+
+/** The computer a pasted link leads to, by its address; "that computer" for text that isn't one. */
+const nameOf = (text: string) => {
+  const link = parseEngineLink(text);
+  return link === null ? "that computer" : computerOf(link.host);
+};
 
 export const isOtherComputerCommand = (command: BridgeCommand): command is OtherComputerCommand =>
   command.type.startsWith("otherComputer");
@@ -31,9 +38,11 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
   const refused = () =>
     (command.type === "otherComputerRead"
       ? { kind: "invalid" }
-      : command.type === "otherComputerConnect" || command.type === "otherComputerPhoneCode"
-        ? { kind: "failed" }
-        : undefined) as Answer;
+      : command.type === "otherComputerConnect"
+        ? { kind: "failed", name: nameOf(command.text) }
+        : command.type === "otherComputerPhoneCode"
+          ? { kind: "failed" }
+          : undefined) as Answer;
   if (computers === null || !caller()) return refused();
   try {
     switch (command.type) {

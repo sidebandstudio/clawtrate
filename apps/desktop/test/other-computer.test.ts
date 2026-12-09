@@ -21,6 +21,7 @@ import { answerOtherComputerCommand } from "../src/main/other-computer-commands.
 import {
   deviceNameOf,
   ENGINE_CODE_MS,
+  SEEN_CODES,
   sealedComputerStore,
   withOtherComputer,
   type ComputerStore,
@@ -372,11 +373,35 @@ describe("bots on another computer", () => {
     expect(await elsewhere.runtime.connect(stale)).toEqual({ kind: "connected" });
     expect(await runtime.connect(stale)).toEqual({ kind: "expired" });
 
+    // It remembers only the latest few codes: one pushed out by later ones reads as used.
+    const pushedOut = await other.link();
+    runtime.read(pushedOut);
+    for (let more = 0; more < SEEN_CODES; more += 1)
+      runtime.read(engineLink(other.host, `${"A".repeat(19)}${"BCDEFGHIJK"[more]!}`));
+    time += ENGINE_CODE_MS + 1;
+    const another = await app(local, sealedComputerStore(join(tempDir("kept-"), "other"), null));
+    expect(await another.runtime.connect(pushedOut)).toEqual({ kind: "connected" });
+    expect(await runtime.connect(pushedOut)).toEqual({ kind: "used" });
+
     const closed = await otherComputer();
     const nowhere = await closed.link();
     await closed.owner.stop();
     await closed.engine.close();
     expect(await runtime.connect(nowhere)).toEqual({ kind: "unreachable", name: "127.0.0.1" });
+  });
+
+  it("names the computer when a Connect can't go ahead", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), null),
+    );
+    const [first, second] = [await other.link(), await other.link()];
+    // A second Connect while the first is under way.
+    const [one, two] = await Promise.all([runtime.connect(first), runtime.connect(second)]);
+    expect(one).toEqual({ kind: "connected" });
+    expect(two).toEqual({ kind: "failed", name: "127.0.0.1" });
   });
 
   it("makes a phone's code on the other engine", async () => {
@@ -421,6 +446,7 @@ describe("bots on another computer", () => {
     const connect = { type: "otherComputerConnect", text } as const;
     expect(await answerOtherComputerCommand(connect, runtime, () => false)).toEqual({
       kind: "failed",
+      name: "studio.example.net",
     });
     expect(deviceNameOf("Studio-Mac.local")).toBe("Studio-Mac");
     expect(deviceNameOf("\n")).toBe("Clawtrate Desktop");
