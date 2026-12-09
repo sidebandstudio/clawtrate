@@ -44,6 +44,7 @@ import {
   hashText,
   isDeviceName,
   confirmFolders,
+  PLAIN_NAME,
   readBytes,
   readFile,
   readPiece,
@@ -56,6 +57,15 @@ import {
   type Folder,
   type ReadResult,
 } from "./files.ts";
+import {
+  agentSkillFiles,
+  isEngineSkillEntry,
+  isSkillPlace,
+  linkSkills,
+  SKILL_PLACES,
+  type LeftSkill,
+  type SkillCalls,
+} from "./skills.ts";
 import type { FolderEntry } from "../wire/frames.ts";
 
 export { BOT_CREATE_CONTENT_MAX_BYTES, PICTURE_MAX_BYTES } from "./bot.ts";
@@ -69,6 +79,13 @@ export type {
   PictureInput,
 } from "./bot.ts";
 export { BotError, type BotErrorCode } from "./files.ts";
+export {
+  PLACE_ENTRIES_MAX,
+  SKILL_PLACES,
+  type LeftReason,
+  type LeftSkill,
+  type SkillCalls,
+} from "./skills.ts";
 
 /** The largest `bot.json` that is read. */
 export const BOT_JSON_MAX_BYTES = 64 * 1024;
@@ -105,7 +122,7 @@ export const BOT_OWN_FOLDERS = ["memory/", "skills/"] as const;
 export const BOT_ENGINE_FILES = ["bot.json", "CLAUDE.md"] as const;
 const OWN_FILES = new Set<string>(BOT_OWN_FILES);
 const ENGINE_FILES = new Set<string>(BOT_ENGINE_FILES);
-const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const SEGMENT = PLAIN_NAME;
 
 export interface NewBot {
   /** The folder to make, exactly; by default the first free one from the name. */
@@ -560,9 +577,19 @@ export function setPicture(root: string, id: string, input: PictureInput | null)
   });
 }
 
-/** The parts of one of the bot's own files, or a refusal for any other name. */
-function ownFile(name: string): string[] {
+/**
+ * The parts of one of the bot's own files, or a refusal for any other name. With `read`, a skill
+ * the agent wrote as a folder of its own in `.claude/skills/` or `.agents/skills/` is one too: read,
+ * never written.
+ */
+function ownFile(name: string, read = false): string[] {
   const parts = name.split("/");
+  const placeSkill =
+    read &&
+    parts.length === 4 &&
+    SKILL_PLACES.some(([top, below]) => parts[0] === top && parts[1] === below) &&
+    SEGMENT.test(parts[2] ?? "") &&
+    parts[3] === "SKILL.md";
   const allowed =
     parts.every((part) => !isDeviceName(part)) &&
     ((parts.length === 1 && OWN_FILES.has(name)) ||
@@ -573,13 +600,14 @@ function ownFile(name: string): string[] {
       (parts.length === 3 &&
         parts[0] === "skills" &&
         SEGMENT.test(parts[1] ?? "") &&
-        parts[2] === "SKILL.md"));
+        parts[2] === "SKILL.md") ||
+      placeSkill);
   if (!allowed) throw new BotError("invalid", "not one of the bot's files");
   return parts;
 }
 
 function readOwn(folder: string, name: string, max: number, cut = false): ReadResult | undefined {
-  const parts = ownFile(name);
+  const parts = ownFile(name, true);
   const folders = walk(folder, parts.slice(0, -1), false);
   return folders === undefined ? undefined : readFile(folders, parts.at(-1) as string, max, cut);
 }
@@ -675,46 +703,72 @@ export function addSkillFile(
 }
 
 /**
- * Which of `names` are skills of the bot's own folder, as `readBotSkill` would read them:
- * `skills/<name>/SKILL.md` is a plain file with one name, the name a plain one and its folder's
- * exactly as the listing of `skills/` gives it (where case is ignored, another case reaches the
- * folder but is not its name), and no part of the way a link. Nothing is read inside it; a bot
- * whose folder is not there has none.
+ * For each of `names`, the bot's own file of that skill, by its path in the bot's folder, or
+ * undefined when it has none: its `skills/<name>/SKILL.md` first, else a skill the agent wrote as a
+ * folder of its own in `.claude/skills/` or `.agents/skills/`, as `listBotFiles` lists it. A
+ * `SKILL.md` is a plain file with one name, the name a plain one and its folder's exactly as the
+ * folder's listing gives it (where case is ignored, another case reaches the folder but is not its
+ * name), and no part of the way a link. Nothing is read inside it; a bot whose folder is not there
+ * has none. `bot.commands` and `bot.skill` both decide by it.
  */
-export function ownSkills(root: string, id: string, names: readonly string[]): boolean[] {
-  let skills: string;
+export function ownSkillFiles(
+  root: string,
+  id: string,
+  names: readonly string[],
+): (string | undefined)[] {
+  let folder: string;
   let listed: Set<string>;
+  let placed: Map<string, string>;
   try {
-    skills = join(openBot(root, id).folder, "skills");
-    if (entryAt(skills)?.isDirectory() !== true) return names.map(() => false);
-    listed = new Set(readdirSync(skills));
+    folder = openBot(root, id).folder;
+    const skills = join(folder, "skills");
+    listed = new Set(entryAt(skills)?.isDirectory() === true ? readdirSync(skills) : []);
+    // The first place that has it: `.claude/skills` before `.agents/skills`.
+    placed = new Map();
+    for (const path of agentSkillFiles(folder)) {
+      const name = path.split("/")[2] as string;
+      if (!placed.has(name)) placed.set(name, path);
+    }
   } catch {
-    return names.map(() => false);
+    return names.map(() => undefined);
   }
   return names.map((name) => {
-    if (!SEGMENT.test(name) || isDeviceName(name) || !listed.has(name)) return false;
-    try {
-      if (entryAt(join(skills, name))?.isDirectory() !== true) return false;
-      const file = entryAt(join(skills, name, "SKILL.md"));
-      return file !== undefined && file.isFile() && file.nlink === 1;
-    } catch {
-      return false;
+    if (!SEGMENT.test(name) || isDeviceName(name)) return undefined;
+    if (listed.has(name)) {
+      try {
+        const at = join(folder, "skills", name);
+        const file = entryAt(join(at, "SKILL.md"));
+        if (entryAt(at)?.isDirectory() === true && file?.isFile() === true && file.nlink === 1) {
+          return `skills/${name}/SKILL.md`;
+        }
+      } catch {
+        // Not readable: not the bot's.
+      }
     }
+    return placed.get(name);
   });
 }
 
+/** Which of `names` are skills whose file is the bot's own (see `ownSkillFiles`). */
+export const ownSkills = (root: string, id: string, names: readonly string[]): boolean[] =>
+  ownSkillFiles(root, id, names).map((file) => file !== undefined);
+
 /**
- * The text of the bot's own skill `name`, its `skills/<name>/SKILL.md`, read as `readBotFile`
+ * The text of the bot's own skill `name`, from the file `ownSkillFiles` names, read as `readBotFile`
  * reads; undefined when it has none.
  */
 export function readBotSkill(root: string, id: string, name: string): string | undefined {
   return guard(label(id), () => {
-    if (!SEGMENT.test(name) || isDeviceName(name)) return undefined;
-    return readOwn(openBot(root, id).folder, `skills/${name}/SKILL.md`, BOT_FILE_MAX_BYTES)?.text;
+    const [file] = ownSkillFiles(root, id, [name]);
+    if (file === undefined) return undefined;
+    return readOwn(openBot(root, id).folder, file, BOT_FILE_MAX_BYTES)?.text;
   });
 }
 
-/** The bot's own files that are there, by name, with their sizes and hashes. */
+/**
+ * The bot's own files that are there, by name, with their sizes and hashes; a skill the agent wrote
+ * in `.claude/skills/` or `.agents/skills/` among them.
+ */
 export function listBotFiles(root: string, id: string): BotFileEntry[] {
   return guard(label(id), () => {
     const { folder } = openBot(root, id);
@@ -736,6 +790,8 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
         if (entry.isDirectory()) names.push(`skills/${entry.name}/SKILL.md`);
       }
     }
+    // A skill the agent wrote as a folder of its own where its program looks, where it is.
+    names.push(...agentSkillFiles(folder));
     const files: BotFileEntry[] = [];
     for (const name of names) {
       try {
@@ -753,6 +809,14 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
     return files;
   });
 }
+
+/**
+ * Before a session of the bot opens and after each of its turns: the links its skills need where
+ * its agent's program looks, `.claude/skills/` and `.agents/skills/` (see skills.ts). Makes folders
+ * and links only. Answers what was left as it was.
+ */
+export const linkBotSkills = (root: string, id: string, calls?: SkillCalls): LeftSkill[] =>
+  guard(label(id), () => linkSkills(openBot(root, id).folder, calls));
 
 /** The parts of a path inside a bot's folder, with `/` between them; any other path is refused. */
 function partsInside(path: string): string[] {
@@ -919,7 +983,9 @@ export async function listBotFolder(
         kind: kindOf(entry),
         size: entry.size,
         changedAt: Math.floor(entry.mtimeMs),
-        engine: parts.length === 0 && ENGINE_FILES.has(name),
+        engine:
+          (parts.length === 0 && ENGINE_FILES.has(name)) ||
+          (isSkillPlace(parts) && isEngineSkillEntry(at, parts, name)),
       });
     }
     confirmFolders(folders);

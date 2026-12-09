@@ -76,6 +76,7 @@ export {
   SESSION_OPEN_WAIT_MS,
   STREAM_WRITE_MS,
   type BotSetup,
+  type BotSkills,
   type ToolGrants,
   type TurnClock,
   type TurnRunner,

@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -373,6 +381,61 @@ describe("a listed skill's source, and a bot's own skill read", () => {
     };
     for (const name of names) expect(text(name), name).toBeUndefined();
     expect(readBotSkill(root, e.botId, "notes")).toBe(TEXT);
+  });
+
+  it("is the bot's for a skill linked into a program's place and for one the agent wrote there, read from where it is", async () => {
+    const e = await engine();
+    const { botId, taskId } = await newBot(e.peer);
+    const folder = join(e.home, "bots", botId);
+    mkdirSync(join(folder, "skills", "notes"), { recursive: true });
+    writeFileSync(join(folder, "skills", "notes", "SKILL.md"), TEXT);
+    // The agent's own skill, written where its program looks.
+    const MADE: AgentCommand = { name: "made", kind: "skill", description: "The agent's" };
+    const made = "---\nname: made\ndescription: The agent's\n---\nDo it.\n";
+    mkdirSync(join(folder, ".claude", "skills", "made"), { recursive: true });
+    writeFileSync(join(folder, ".claude", "skills", "made", "SKILL.md"), made);
+    // A clash: the bot's `notes` and a folder of the agent's at that name in the other place.
+    mkdirSync(join(folder, ".agents", "skills", "notes"), { recursive: true });
+    writeFileSync(join(folder, ".agents", "skills", "notes", "SKILL.md"), "the agent's notes");
+    // In a program's place, a link to a skill outside and a hard-linked file are not the bot's.
+    const outside = tempDir("outside-skill-");
+    writeFileSync(join(outside, "SKILL.md"), "the agent's own words");
+    symlinkSync(outside, join(folder, ".claude", "skills", "via-link"));
+    mkdirSync(join(folder, ".agents", "skills", "hard"));
+    linkSync(join(outside, "SKILL.md"), join(folder, ".agents", "skills", "hard", "SKILL.md"));
+    const VIA: AgentCommand = { name: "via-link", kind: "skill" };
+    const HARD: AgentCommand = { name: "hard", kind: "skill" };
+    e.scripts.push([[offers([NOTES, MADE, PDF, VIA, HARD]), SAY]]);
+    await turn(e.peer, taskId, 1);
+    // The engine linked the bot's skill into the place it was free in, and the agent's into the other.
+    expect(readlinkSync(join(folder, ".claude", "skills", "notes"))).toBe("../../skills/notes");
+    expect(readlinkSync(join(folder, ".agents", "skills", "made"))).toBe(
+      "../../.claude/skills/made",
+    );
+    expect(await read(e.peer, "bot.commands", { botId })).toEqual({
+      commands: [
+        { ...NOTES, source: "bot" },
+        { ...MADE, source: "bot" },
+        { ...PDF, source: "agent" },
+        { ...VIA, source: "agent" },
+        { ...HARD, source: "agent" },
+      ],
+      at: expect.any(Number),
+    });
+    // The clash reads the bot's own source, in `skills/`.
+    expect(await read(e.peer, "bot.skill", { botId, name: "notes" })).toEqual({
+      name: "notes",
+      description: "Keeps notes",
+      text: TEXT,
+    });
+    expect(await read(e.peer, "bot.skill", { botId, name: "made" })).toEqual({
+      name: "made",
+      description: "The agent's",
+      text: made,
+    });
+    for (const name of ["pdf", "via-link", "hard"]) {
+      expect(await read(e.peer, "bot.skill", { botId, name })).toEqual({ refused: AGENTS });
+    }
   });
 
   it("is refused to a caller without read", async () => {

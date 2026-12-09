@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { sep } from "node:path";
 import {
@@ -24,7 +24,8 @@ import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task, TaskLink } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
-import { shownName } from "../bots/index.ts";
+import { shownName, type LeftSkill } from "../bots/index.ts";
+import { SKILL_LINES_A_TURN } from "../wire/frames.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { TaskFiles } from "./files.ts";
@@ -106,6 +107,17 @@ export interface TurnRunnerOptions {
   tools?: ToolGrants;
   /** Hands the agent the files a person's message carries; without it, a turn gets none. */
   files?: TaskFiles;
+  /**
+   * Keeps a bot's own skills where its agent's program finds them: `link` before a session of the
+   * bot opens and after each of its turns. It answers what it left as it was, which the turn's task
+   * is told once. Without it nothing is linked.
+   */
+  skills?: BotSkills;
+}
+
+/** What the runner asks of the bots' folders about their skills. */
+export interface BotSkills {
+  link(botId: string): readonly LeftSkill[];
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -277,6 +289,8 @@ interface Running {
   readonly markEnded: () => void;
   /** The agent's requests it is waiting on. */
   readonly asking: Set<string>;
+  /** The lines about the bot's skills said so far this turn. */
+  skillLines: number;
   /** When each streaming message was last written to the record. */
   readonly written: Map<string, number>;
   /** Messages stored whole: final, so later pieces for them are dropped. */
@@ -301,6 +315,7 @@ function newRunning(id: string, taskId: string): Running {
     whenEnded,
     markEnded,
     asking: new Set(),
+    skillLines: 0,
     written: new Map(),
     whole: new Set(),
   };
@@ -311,7 +326,18 @@ function newRunning(id: string, taskId: string): Running {
  * as it goes. At creation it stops what the last process left running.
  */
 export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
-  const { record, agents, resolveBot, live, clock, env = {}, situation, tools, files } = options;
+  const {
+    record,
+    agents,
+    resolveBot,
+    live,
+    clock,
+    env = {},
+    situation,
+    tools,
+    files,
+    skills,
+  } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
   /**
@@ -363,6 +389,44 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const report = (turn: Running, kind: string, payload: Payload) =>
     commitAs(turn.taskId, `${turn.id}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
 
+  /**
+   * Tells the turn's task what a step on the bot's skills left as it was, each thing once: what was
+   * said before is left out first, then at most `SKILL_LINES_A_TURN` lines a turn are said, and one
+   * line counts the rest, which later turns name.
+   */
+  const sayLeft = (turn: Running, botId: string, left: readonly LeftSkill[]): void => {
+    const { taskId } = turn;
+    const idOf = (each: LeftSkill) => `skill-left:${botId}:${each.reason}:${each.key}:${each.path}`;
+    const said = record.decided(left.map((each) => `${REPORT_ID_PREFIX}${idOf(each)}`));
+    const fresh = left
+      .filter((each) => !said.has(`${REPORT_ID_PREFIX}${idOf(each)}`))
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const room = Math.max(0, SKILL_LINES_A_TURN - turn.skillLines);
+    for (const each of fresh.slice(0, room)) {
+      const { reason, name, path } = each;
+      const done = commitAs(taskId, idOf(each), "turn.skill.left", { taskId, reason, name, path });
+      if (done?.committed === true && done.events.length > 0) turn.skillLines += 1;
+    }
+    const rest = fresh.slice(room);
+    if (rest.length === 0) return;
+    const digest = createHash("sha256").update(rest.map(idOf).join("\n")).digest("hex");
+    commitAs(taskId, `skills-left:${botId}:${digest.slice(0, 32)}`, "turn.skill.left", {
+      taskId,
+      more: rest.length,
+    });
+  };
+
+  /** Makes the links the bot's skills need; the turn's task is told what was left as it was. */
+  const linkFor = (turn: Running, botId: string): void => {
+    let left: readonly LeftSkill[];
+    try {
+      left = skills?.link(botId) ?? [];
+    } catch {
+      return; // The bot's folder could not be read now: the next step tries again.
+    }
+    sayLeft(turn, botId, left);
+  };
+
   const closeSession = (taskId: string, held: Held): Promise<void> => {
     if (sessions.get(taskId) === held) sessions.delete(taskId);
     held.closeIdle?.();
@@ -397,6 +461,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     };
     // Its open items and requests are settled in the same commit.
     report(turn, "turn.end", { status, ...failed });
+    // A skill the agent wrote in one program's place gets its link in the other's.
+    if (turn.session !== undefined) linkFor(turn, turn.session.botId);
     if (status === "finished") markAnswered(turn);
     // A usage limit is the subscription's: a bot on another one goes on.
     if (failure?.kind === "usage_limit" && turn.session !== undefined) {
@@ -579,6 +645,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     bot: BotSetup,
     adapter: AgentAdapter,
     choice: TurnChoice,
+    turn: Running,
   ): Promise<Held> => {
     // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
     const { model: _model, effort: _effort, fast: _fast, ...setup } = bot;
@@ -596,6 +663,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // A conversation made under one home cannot be carried on under another.
     const moved = earlier !== null && task.agentSubscription !== subscription;
     const resume = moved ? null : earlier;
+    linkFor(turn, task.botId);
     const start = situation?.start(task, messages, bot);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session.
@@ -690,7 +758,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     active.set(turn.taskId, turn);
     try {
       checkHome(turn, bot);
-      const held = (turn.session = await sessionFor(task, messages, bot, adapter, choice));
+      const held = (turn.session = await sessionFor(task, messages, bot, adapter, choice, turn));
       if (turn.stopRequested) return finish(turn, "stopped");
       // A message a client sent that runs one of the agent's own commands reaches it as written,
       // with no note ahead: the program takes it as the command only at the start. How the message

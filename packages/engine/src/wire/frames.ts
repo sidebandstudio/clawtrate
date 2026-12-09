@@ -176,7 +176,34 @@ export type TaskLine =
       job: string;
       jobCut: boolean;
       undone: boolean;
+    }
+  /**
+   * `skill-left`: the engine left something in a place of the bot's skills as it was. `reason` is
+   * `in-the-way` for something that is not the link the engine makes, at a name it makes one or at
+   * another case or form of that name, and `place` for a place (`.claude/skills` or
+   * `.agents/skills`) that could not be made, listed or written, with no `name`. `name` and `path`
+   * (where in the bot's folder) are one line each, cut to `LINE_SKILL_CHARS` and twice that many
+   * characters: shown, never followed.
+   */
+  | {
+      kind: "skill-left";
+      reason: "in-the-way" | "place";
+      name: string | null;
+      path: string;
+    }
+  /**
+   * `skills-left`: `count` more things left as they were than one turn names
+   * (`SKILL_LINES_A_TURN`); later turns name them.
+   */
+  | {
+      kind: "skills-left";
+      count: number;
     };
+
+/** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
+export const LINE_SKILL_CHARS = 100;
+/** At most this many `skill-left` lines a turn; one `skills-left` line counts the rest. */
+export const SKILL_LINES_A_TURN = 5;
 
 /**
  * A file a task's agent made, changed or removed, with what happened to it last: what `task.files`
@@ -208,7 +235,10 @@ export interface FolderEntry {
   size: number;
   /** When it last changed, in milliseconds since the epoch. */
   changedAt: number;
-  /** One of the engine's own files, which a person does not edit: `bot.json` and `CLAUDE.md`. */
+  /**
+   * One of the engine's own, which a person does not edit: `bot.json` and `CLAUDE.md`, and in
+   * `.claude/skills` and `.agents/skills` each link the engine made to one of the bot's skills.
+   */
   engine: boolean;
 }
 

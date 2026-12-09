@@ -60,6 +60,9 @@ const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
 /** Whether Windows takes this name for a device, with or without an extension. */
 export const isDeviceName = (name: string): boolean => DEVICE_NAME.test(name);
 
+/** A plain name for a part of a path below a bot's own folders, such as a skill's. */
+export const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 /** The entry at `path` itself, never what a link points at; undefined when there is none. */
 export function entryAt(path: string): Stats | undefined {
   try {
