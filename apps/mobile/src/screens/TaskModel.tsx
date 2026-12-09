@@ -65,7 +65,7 @@ export function TaskModel({
   const { connectedAt } = connection;
   // On the engine a model goes by the name its agent's list gives it, never its id (desk rule 16).
   const engine = connection.engine === true;
-  const nameOf = (ref: string) => modelName(client.state.accounts.models, ref);
+  const nameOf = (ref: string) => modelName(client.store.get().accounts.models, ref);
   const [query, setQuery] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [catalog, setCatalog] = useState<CatalogRead | null>(null);

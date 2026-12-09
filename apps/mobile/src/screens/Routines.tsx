@@ -44,6 +44,7 @@ import {
   toggleRoutine,
   type RoutineActionTarget,
 } from "../presentation/routines.ts";
+import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 
@@ -84,7 +85,7 @@ export function Routines({
 }) {
   const { c } = useTheme();
   const foldedBar = useFoldedVerticalBar(!covered);
-  const { client, send, redact, redactExcerpt } = useRuntime();
+  const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { connection, routines } = state;
   const scoped = routines.omitted > 0;
   const drawn = shownStamp(connection);
@@ -102,6 +103,13 @@ export function Routines({
   if (connection.connectedAt !== hello.at || routines.listedOn !== hello.listedOn)
     setHello({ at: connection.connectedAt, listedOn: routines.listedOn, stale });
   const listConnection = JSON.stringify([drawn, bot.id]);
+  // The engine lists no routines by itself: the page asks, and a refusal is its one quiet line.
+  const [engineList] = useKeyedRead(
+    engine && routines.status === "idle" ? listConnection : null,
+    () => send({ type: "refreshRoutines" }),
+  );
+  const notYet =
+    engineList.status === "error" ? notAvailable("Routines", engineList.error, true) : null;
   const [botRead, retryBot] = useRoutineRead(
     scoped && connection.status === "connected" && connection.gatewayId !== null && !stale
       ? JSON.stringify([listConnection, routines.revision])
@@ -198,10 +206,18 @@ export function Routines({
           <Retry
             text={list.error.text}
             reason={list.error.reason}
+            thing="Routines"
+            plural
             onPress={list.error.scoped ? retryBot : refresh}
           />
         )}
-        {content}
+        {notYet ? (
+          <Txt color="text-muted" testID="routines-not-yet">
+            {notYet}
+          </Txt>
+        ) : (
+          content
+        )}
       </ScrollView>
     </ScreenFrame>
   );
@@ -463,7 +479,12 @@ function RoutineDetail({
         </Txt>
       )}
       {first.status === "error" && (
-        <Retry text="Couldn't load runs." reason={first.error} onPress={retry} />
+        <Retry
+          text="Couldn't load runs."
+          reason={first.error}
+          thing="Run history"
+          onPress={retry}
+        />
       )}
       {history && (
         <>
@@ -491,7 +512,12 @@ function RoutineDetail({
             );
           })}
           {page?.error ? (
-            <Retry text="Couldn't load older runs." reason={page.error} onPress={loadOlder} />
+            <Retry
+              text="Couldn't load older runs."
+              reason={page.error}
+              thing="Run history"
+              onPress={loadOlder}
+            />
           ) : (
             !gone &&
             history.nextOffset !== null && (
@@ -656,13 +682,20 @@ function Row({
 function Retry({
   text,
   reason,
+  thing,
+  plural = false,
   onPress,
 }: {
   text: string;
   reason: string | null;
+  /** What the page calls what failed, for the engine's refusal (`not-available.ts`). */
+  thing: string;
+  plural?: boolean;
   onPress: () => void;
 }) {
   const { redact } = useRuntime();
+  const quiet = notAvailable(thing, reason, plural);
+  if (quiet) return <Txt color="text-muted">{quiet}</Txt>;
   return (
     <View style={{ gap: S["space-2"] }}>
       <Txt accessibilityRole="alert">{reason ? `${text} ${redact(reason)}` : text}</Txt>

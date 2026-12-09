@@ -51,6 +51,7 @@ import { SettingsDivider, SettingsGroup, settingsRowStyle } from "../components/
 import { Button, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { NOT_YET } from "../not-available.ts";
+import { noLimitsFor } from "../presentation/usage.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import {
@@ -118,9 +119,13 @@ function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: st
       ),
     })),
   );
+  // Those that report none, and say no reason, in one line.
+  const silent = limits.providers
+    .filter((provider) => provider.windows.length === 0 && provider.error === null)
+    .map((provider) => clean(provider.displayName));
   return (
     <>
-      {windows.length === 0 && (
+      {windows.length === 0 && silent.length === 0 && (
         <Note testID="usage-limits-none">{limitsNone(limits.updatedAt)}</Note>
       )}
       {windows.map((window) => (
@@ -151,14 +156,17 @@ function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: st
           <Bar width={window.width} limit warning={window.tone === "warn"} />
         </View>
       ))}
+      {silent.length > 0 && (
+        <Note testID={windows.length === 0 ? "usage-limits-none" : "usage-limits-silent"}>
+          {noLimitsFor(silent)}
+        </Note>
+      )}
       {limits.providers.map(
         (provider, at) =>
-          provider.windows.length === 0 && (
+          provider.windows.length === 0 &&
+          provider.error !== null && (
             <Note key={keys[at]}>
-              {silentLimit(
-                clean(provider.displayName),
-                provider.error === null ? null : clean(provider.error),
-              )}
+              {silentLimit(clean(provider.displayName), clean(provider.error))}
             </Note>
           ),
       )}

@@ -15,6 +15,7 @@ import {
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
+import { NotAvailable } from "@clawtrate/engine-client";
 import { deferred } from "../../../packages/core/test/fake-gateway.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import {
@@ -57,6 +58,7 @@ vi.mock("../src/runtime.ts", () => ({
     client: { store: { get: () => latest } },
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
+    ...(onEngine && { engine: true }),
   }),
 }));
 
@@ -109,6 +111,7 @@ function fixture(admin = false): ClawtrateState {
 }
 
 let latest: ClawtrateState;
+let onEngine = false;
 let view: ReactTestRenderer | undefined;
 const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>();
 const onTask = vi.fn();
@@ -118,6 +121,7 @@ afterEach(async () => {
   await act(async () => view?.unmount());
   view = undefined;
   send.mockReset();
+  onEngine = false;
   onTask.mockReset();
   onRoutine.mockReset();
 });
@@ -921,4 +925,29 @@ it("F-252: a long routine name wraps whole at its own size, while the Routines t
   expect(title().props.children).toBe("Routines");
   expect(title().props.numberOfLines).toBe(1);
   expect(title().props.adjustsFontSizeToFit).toBe(true);
+});
+
+it("on the engine, Routines and a routine's run history say in one quiet line they aren't available yet", async () => {
+  onEngine = true;
+  send.mockRejectedValue(new NotAvailable());
+  const never = { ...fixture(), routines: initialRoutinesState };
+  await render(never, null);
+  expect(send).toHaveBeenCalledWith({ type: "refreshRoutines" });
+  expect(tree()).toContain("Routines aren't available yet.");
+  expect(tree()).not.toContain("Loading routines");
+  expect(tree()).not.toContain("Try again");
+  // A read refused the same way, where the page would offer to try again.
+  await act(async () => view?.unmount());
+  view = undefined;
+  await render(fixture(), active.id);
+  expect(tree()).toContain("Run history isn't available yet.");
+  expect(tree()).not.toContain("Couldn't load runs.");
+  expect(tree()).not.toContain("Try again");
+});
+
+it("on a gateway, a failed read of the runs keeps its words and Try again", async () => {
+  send.mockRejectedValue(new Error("Read failed."));
+  await render(fixture(), active.id);
+  expect(tree()).toContain("Couldn't load runs. Read failed.");
+  expect(labels("Try again")).not.toHaveLength(0);
 });

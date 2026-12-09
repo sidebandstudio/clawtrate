@@ -31,6 +31,7 @@ import {
   type TurnErrorRow,
 } from "../presentation/endings.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
+import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { CodeBlock, copy } from "./ActionCard.tsx";
@@ -123,7 +124,9 @@ export function TurnError({
   const [dismissed, setDismissed] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
   const [payloadOpen, setPayloadOpen] = useState(false);
-  const [read, setRead] = useState<RunRawRead | { status: "failed" } | null>(null);
+  const [read, setRead] = useState<
+    RunRawRead | { status: "failed" } | { status: "not-yet"; line: string } | null
+  >(null);
   const reading = useRef(false);
   const [retrying, setRetrying] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -158,7 +161,11 @@ export function TurnError({
       void send({ type: "readRunRaw", key: env.taskKey, runId: row.runId })
         .then(
           (answer) => mounted.current && setRead(answer ?? { status: "not-kept", holds: null }),
-          () => mounted.current && setRead({ status: "failed" }),
+          (error: unknown) => {
+            if (!mounted.current) return;
+            const line = notAvailable(W.raw, error);
+            setRead(line ? { status: "not-yet", line } : { status: "failed" });
+          },
         )
         .finally(() => {
           reading.current = false;
@@ -371,6 +378,10 @@ export function TurnError({
             (read?.status === "failed" ? (
               <Txt testID="run-raw-error" color="text-muted">
                 Couldn't read Raw.
+              </Txt>
+            ) : read?.status === "not-yet" ? (
+              <Txt testID="run-raw-not-yet" color="text-muted">
+                {read.line}
               </Txt>
             ) : (
               <RunRaw read={read} />

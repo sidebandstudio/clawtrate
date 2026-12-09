@@ -1168,3 +1168,101 @@ it("on the engine the profile has no Usage row, since one bot's usage is counts 
     client.stop();
   }
 });
+
+it("on the engine, the profile names the model, shows no Effort it doesn't report, and shows a skill by name and description alone", async () => {
+  const { client, open } = fixture();
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    // What `engine-profile.ts` answers: the engine's model by its name, a skill with no state.
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    vi.spyOn(client, "readProfileSettings").mockResolvedValue({
+      model: { text: "codex/garden-small", cut: false },
+      hasOwnModel: true,
+      fast: false,
+      gatewayFast: null,
+      effort: { text: "", cut: false },
+    });
+    vi.spyOn(client, "readProfileModel").mockResolvedValue({
+      provider: "codex",
+      id: "garden-small",
+      name: "Garden Small",
+      available: true,
+      levels: [],
+      defaultLevel: null,
+      supportsFast: false,
+    });
+    vi.spyOn(client, "readProfileInstruction").mockResolvedValue({ text: "Water.", cut: false });
+    vi.spyOn(client, "readProfileSkills").mockResolvedValue({
+      rows: [
+        {
+          key: "prune",
+          name: { text: "prune", cut: false },
+          description: { text: "Cuts back what has overgrown.", cut: false },
+          enabled: null,
+          hasCard: false,
+          path: null,
+        },
+      ],
+      truncated: false,
+    });
+    const card = vi.spyOn(client, "readProfileSkillCard");
+    const file = vi.spyOn(client, "readProfileSkillFile");
+    const session = createBridgeSession(client);
+    runtime.mockReturnValue({
+      client,
+      send: session.apply.bind(session),
+      redact: String,
+      redactExcerpt: String,
+      engine: true,
+    });
+    function Live() {
+      const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+      return createElement(BotProfile, {
+        bot: { ...state.bots[0]!, model: "garden-small" },
+        state,
+        stamp,
+        left: 0,
+        reader: createProfileReader(),
+        visible: true,
+        preview: null,
+        onBack: vi.fn(),
+        onRoutines: vi.fn(),
+        onUsage: vi.fn(),
+        onFiles: vi.fn(),
+      });
+    }
+    await act(async () => {
+      view = create(
+        createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Live)),
+      );
+    });
+    const tree = () =>
+      JSON.stringify(view!.toJSON(), (key, value: unknown) =>
+        key === "refreshControl" ? undefined : value,
+      );
+    await act(() => until(() => tree().includes("Garden Small")));
+    const value = view!.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
+    );
+    expect(value.props.children).toBe("Garden Small");
+    expect(tree()).not.toContain('"Effort"');
+    expect(tree()).not.toContain("bot-fast-mode");
+    const skill = view!.root.find(
+      (node) =>
+        node.type === ("Pressable" as ReactTestInstance["type"]) &&
+        node.props.accessibilityLabel === "prune, Cuts back what has overgrown.",
+    );
+    expect(tree()).not.toContain("Status unavailable");
+    await act(async () => skill.props.onPress({ nativeEvent: {} }));
+    expect(tree()).toContain("Use when…");
+    expect(tree()).toContain("Cuts back what has overgrown.");
+    expect(tree()).not.toContain("Instructions for this skill");
+    expect(tree()).not.toContain("doesn't include instructions");
+    expect(card).not.toHaveBeenCalled();
+    expect(file).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => view?.unmount());
+    client.stop();
+  }
+});

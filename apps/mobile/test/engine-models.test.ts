@@ -1,0 +1,204 @@
+// A task's model on the engine: each model by the name its agent's list gives it, never its id;
+// the agent's default first, saying what it runs today; Effort only where the model reports one;
+// the bot's own model by the bot's name.
+import {
+  createStore,
+  initialState,
+  type BridgeCommand,
+  type CatalogModel,
+  type Bot,
+  type Task,
+} from "@clawtrate/core";
+import { createElement, useSyncExternalStore } from "react";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, expect, it, vi } from "vitest";
+import { modelChanges, taskModelSummary } from "../src/presentation/task-model.ts";
+import { TaskModel } from "../src/screens/TaskModel.tsx";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
+
+const { useRuntime } = vi.hoisted(() => ({ useRuntime: vi.fn() }));
+vi.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibilityWithOptions: vi.fn() },
+  Pressable: "Pressable",
+  Switch: "Switch",
+  Text: "Text",
+  TextInput: "TextInput",
+  View: "View",
+  useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
+}));
+vi.mock("../src/runtime.ts", () => ({ useRuntime }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const bot: Bot = {
+  id: "ada",
+  name: "Ada",
+  avatarUrl: null,
+  theme: null,
+  emoji: null,
+  model: null,
+  isDefault: false,
+};
+const efforts = { levels: ["low", "medium", "high"], defaultLevel: "medium" };
+/** The agent's models as the engine's client folds them. */
+const MODELS: CatalogModel[] = [
+  {
+    provider: "codex",
+    id: "default",
+    name: "Codex's default",
+    available: true,
+    ...efforts,
+    supportsFast: true,
+    today: "Garden Large",
+  },
+  {
+    provider: "codex",
+    id: "garden-large",
+    name: "Garden Large",
+    available: true,
+    ...efforts,
+    supportsFast: true,
+  },
+  {
+    provider: "codex",
+    id: "garden-small",
+    name: "Garden Small",
+    available: true,
+    levels: [],
+    defaultLevel: null,
+    supportsFast: false,
+  },
+];
+const stamp = { gatewayId: "engine", target: 1 };
+const read = { ...stamp, connectedAt: 12 };
+const own: Task = {
+  key: "task-1",
+  botId: bot.id,
+  sessionId: "task-1",
+  title: "Water the beds",
+  preview: null,
+  updatedAt: 1,
+  status: "idle",
+  unread: false,
+  inheritedModel: "codex/default",
+  fast: { mode: false, from: "none" },
+};
+const small: Task = { ...own, modelOverride: "codex/garden-small" };
+
+let view: ReactTestRenderer | undefined;
+afterEach(async () => {
+  await act(async () => view?.unmount());
+  view = undefined;
+});
+
+async function picker(task: Task, engine = true) {
+  const store = createStore({
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      ...read,
+      status: "connected" as const,
+      canWrite: true,
+      ...(engine && { engine: true as const }),
+    },
+    discovery: { ...initialState.discovery, botsRead: read, tasksRead: read },
+    accounts: { ...initialState.accounts, models: MODELS },
+    bots: [bot],
+    tasksByBot: { [bot.id]: [task] },
+  });
+  const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
+    if (command.type === "listTaskModels") return { status: "ready", models: MODELS };
+    if (command.type === "setTaskModel")
+      return { at: 5, patch: command.patch, previousEffort: null };
+    throw new Error(`unexpected ${command.type}`);
+  });
+  const runtime = {
+    client: { store, readProfileSettings: async () => ({ fast: false }) },
+    send,
+    redact: (text: string) => text,
+  };
+  useRuntime.mockReturnValue(runtime);
+  function Screen() {
+    const { connection } = useSyncExternalStore(store.subscribe, store.get);
+    return createElement(TaskModel, {
+      task,
+      bot,
+      opened: stamp,
+      connection,
+      waiting: false,
+      onSaved: () => {},
+    });
+  }
+  await act(async () => {
+    view = create(
+      createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Screen)),
+    );
+  });
+  return { send, runtime };
+}
+
+const byId = (id: string) =>
+  view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+const textOf = (node: ReactTestInstance): string =>
+  node.children.map((each) => (typeof each === "string" ? each : textOf(each))).join("");
+const words = () => textOf(view!.root);
+const choices = () => byId("task-model-choice").map((each) => each.props.accessibilityLabel);
+
+it("lists the agent's models by name, its default first with what it runs today", async () => {
+  await picker(own);
+  expect(choices()).toEqual([
+    "Codex's default, Garden Large today",
+    "Garden Large",
+    "Garden Small",
+  ]);
+  expect(words()).not.toContain("garden-");
+  // The default row is checked, and no other row says "default".
+  expect(byId("task-model-choice")[0]!.props.accessibilityState.checked).toBe(true);
+  expect(words().match(/default/g)).toHaveLength(1);
+  // Its efforts, and the button back to the bot's own by the bot's name.
+  expect(byId("task-effort-choice").map((each) => textOf(each))).toEqual(["Low", "Medium", "High"]);
+  expect(byId("task-model-inherit")[0]!.props.accessibilityLabel).toBe("Use Ada's own");
+});
+
+it("saves a model alone, by its name, and the bot's own model as the bot's choice again", async () => {
+  const first = await picker(own);
+  await act(async () => byId("task-model-choice")[2]!.props.onPress());
+  expect(first.send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "setTaskModel", patch: { model: "codex/garden-small" } }),
+  );
+  expect(modelChanges(first.runtime).get().at(-1)?.text).toBe(
+    "Model changed to Garden Small · from the next turn",
+  );
+  await act(async () => view?.unmount());
+  const back = await picker(small);
+  await act(async () => byId("task-model-choice")[0]!.props.onPress());
+  expect(back.send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "setTaskModel", patch: { model: null } }),
+  );
+  expect(modelChanges(back.runtime).get().at(-1)?.text).toBe(
+    "Back to Ada's own model · from the next turn",
+  );
+});
+
+it("shows no Effort and no fast switch for a model that reports neither", async () => {
+  await picker(small);
+  expect(byId("task-model-choice")[2]!.props.accessibilityState.checked).toBe(true);
+  expect(byId("task-effort-choice")).toHaveLength(0);
+  expect(words()).not.toContain("Effort");
+  expect(byId("task-fast-mode")).toHaveLength(0);
+});
+
+it("keeps a gateway's words: its ids, its provider and Not offered", async () => {
+  await picker(small, false);
+  expect(choices()).toEqual(["default", "garden-large", "garden-small"]);
+  expect(words()).toContain("Codex");
+  expect(words()).toContain("Not offered");
+});
+
+it("names the Model row's model on the engine, with the task's own effort", () => {
+  expect(taskModelSummary(own, "Ada", undefined, MODELS)).toBe("Codex's default");
+  expect(taskModelSummary({ ...small, effort: "medium" }, "Ada", undefined, MODELS)).toBe(
+    "Garden Small · Medium",
+  );
+  // On a gateway the bot's own takes the bot's name.
+  expect(taskModelSummary({}, "Ada")).toBe("Ada's own");
+});
