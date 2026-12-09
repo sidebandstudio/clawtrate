@@ -38,7 +38,7 @@ import {
 } from "./bot.ts";
 import type { BotFailure, BotStatus, ShellBot } from "../wire/frames.ts";
 import { BotError, isDeviceName } from "./files.ts";
-import { checkInstructions } from "./index.ts";
+import { checkInstructions, checkSoul } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
@@ -329,13 +329,18 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         throw new BotError("too-large", "the job is too long");
       }
       const instructions = instructionsOf(state, payload);
+      const soul = payload.soul == null ? undefined : checkSoul(payload.soul);
       const { picture, stored } = storedPicture(payload.picture);
       const carried =
         (typeof stored?.bytes === "string" ? stored.bytes.length : 0) +
         onWire(payload.job) +
-        (typeof instructions.instructions === "string" ? onWire(instructions.instructions) : 0);
+        (typeof instructions.instructions === "string" ? onWire(instructions.instructions) : 0) +
+        (soul === undefined ? 0 : onWire(soul));
       if (carried > BOT_CREATE_CONTENT_MAX_BYTES) {
-        throw new BotError("too-large", "the picture, job and instructions are too large together");
+        throw new BotError(
+          "too-large",
+          "the picture, job, instructions and soul are too large together",
+        );
       }
       const agent = checkOneOf(AGENTS, payload.agent, "agent");
       const subscription = subscriptionFor(state, payload.subscription, agent);
@@ -350,8 +355,16 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "full", "permissions"),
         createdAt: command.at,
       };
-      // The job and the instructions stay in the work's payload until it settles, never in an event.
-      const work = { ...bot, botId: bot.id, job: payload.job, picture: stored, ...instructions };
+      // The job, the instructions and the soul stay in the work's payload until it settles, never
+      // in an event.
+      const work = {
+        ...bot,
+        botId: bot.id,
+        job: payload.job,
+        picture: stored,
+        ...instructions,
+        ...(soul === undefined ? {} : { soul }),
+      };
       return {
         events: [
           { kind: "bot.reserved", payload: { bot, subscription } },

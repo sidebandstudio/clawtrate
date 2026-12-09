@@ -28,6 +28,7 @@ import {
   BOT_CREATE_CONTENT_MAX_BYTES,
   MAX_CLIENT_FRAME_BYTES,
   PICTURE_MAX_BYTES,
+  SOUL_MAX_BYTES,
   type EffectHandler,
   type EngineRecord,
   type Shell,
@@ -734,7 +735,7 @@ describe("a bot made with its instructions", () => {
     const over = { ...NOTES, picture: { bytes }, instructions: `${instructions}x` };
     expect(await e.command("bot.create", over)).toMatchObject({
       ok: false,
-      reason: "The picture, job and instructions are too large together.",
+      reason: "The picture, job, instructions and soul are too large together.",
     });
     const largestPair = { ...NOTES, picture: { bytes }, instructions };
     expect(await e.command("bot.create", largestPair)).toMatchObject({ ok: true });
@@ -967,6 +968,112 @@ describe("a bot made with its instructions", () => {
       await w.worker.drain();
       expect(w.status("notes")).toEqual(["ready", null]);
       expect(Object.values(stored()).join()).not.toContain(secret);
+      expect(said.join()).not.toContain(secret);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it("starts SOUL.md with the soul given, exactly, beside the instructions given or copied", async () => {
+    const w = worked();
+    const soul = `${MARKED}Not the job.`;
+    commit(w.record, "bot.create", { ...NOTES, instructions: "Mine." });
+    commit(w.record, "bot.create", { ...NOTES, name: "Plain" }, "c-plain");
+    commit(w.record, "bot.create", { ...NOTES, name: "Soul", soul }, "c-soul");
+    commit(w.record, "bot.create", { ...NOTES, name: "Null", soul: null }, "c-null");
+    const given = { ...NOTES, name: "Given", soul, instructions: "Given." };
+    commit(w.record, "bot.create", given, "c-given");
+    await w.worker.drain();
+    const copied = { ...NOTES, name: "Copied", soul, instructionsFrom: "notes" };
+    commit(w.record, "bot.create", copied, "c-copied");
+    await w.worker.drain();
+    const file = (id: string, name: string) => readFileSync(join(w.root, id, name), "utf8");
+    for (const id of ["plain", "soul", "null", "given", "copied"]) {
+      expect(w.status(id)).toEqual(["ready", null]);
+    }
+    expect(file("plain", "SOUL.md")).toBe("Keeps notes.\n");
+    expect(file("null", "SOUL.md")).toBe("Keeps notes.\n");
+    expect(readFileSync(join(w.root, "soul", "SOUL.md")).equals(Buffer.from(soul))).toBe(true);
+    expect([file("soul", "AGENTS.md"), file("soul", "MEMORY.md")]).toEqual(["", ""]);
+    expect([file("given", "SOUL.md"), file("given", "AGENTS.md")]).toEqual([soul, "Given."]);
+    expect([file("copied", "SOUL.md"), file("copied", "AGENTS.md")]).toEqual([soul, "Mine."]);
+  });
+
+  it("refuses a soul as it refuses instructions, at its own limit and in the total", async () => {
+    const e = await engine();
+    const refusals = [
+      [42, "A bot's soul is text."],
+      ["half \ud800 a pair", "A bot's soul is text."],
+      [
+        "a\u0000b",
+        "A bot's soul cannot hold a control character other than a tab or a line break.",
+      ],
+      [
+        "a\u0085b",
+        "A bot's soul cannot hold a control character other than a tab or a line break.",
+      ],
+      [`${"x".repeat(SOUL_MAX_BYTES - 1)}é`, "The soul is too long."],
+    ] as const;
+    for (const [soul, reason] of refusals) {
+      expect(await e.command("bot.create", { ...NOTES, soul })).toMatchObject({
+        ok: false,
+        reason,
+      });
+    }
+    // At its limit, it is taken; with the picture and the instructions, it counts in the total.
+    const largest = '"'.repeat(SOUL_MAX_BYTES);
+    expect(await e.command("bot.create", { ...NOTES, soul: largest })).toMatchObject({ ok: true });
+    expect(await e.settle("notes")).toMatchObject({ status: "ready" });
+    expect(statSync(join(e.root, "notes", "SOUL.md")).size).toBe(SOUL_MAX_BYTES);
+    const picture = new Uint8Array(PICTURE_MAX_BYTES);
+    picture.set(PNG);
+    const bytes = Buffer.from(picture).toString("base64");
+    const left = BOT_CREATE_CONTENT_MAX_BYTES - bytes.length - NOTES.job.length - 10;
+    const fits = { ...NOTES, picture: { bytes }, instructions: "i".repeat(10) };
+    const over = { ...fits, soul: "s".repeat(left + 1) };
+    expect(await e.command("bot.create", over)).toMatchObject({
+      ok: false,
+      reason: "The picture, job, instructions and soul are too large together.",
+    });
+    expect(await e.command("bot.create", { ...fits, soul: "s".repeat(left) })).toMatchObject({
+      ok: true,
+    });
+    expect(await e.settle("notes-2")).toMatchObject({ status: "ready" });
+  });
+
+  it("keeps the soul only in the work's payload until it settles: no event, receipt or log line", async () => {
+    const said: string[] = [];
+    const spies = [
+      ...(["log", "info", "warn", "error", "debug"] as const).map((level) =>
+        vi.spyOn(console, level).mockImplementation((...args) => void said.push(String(args))),
+      ),
+      ...[process.stdout, process.stderr].map((stream) =>
+        vi.spyOn(stream, "write").mockImplementation((chunk) => said.push(String(chunk)) > 0),
+      ),
+    ];
+    try {
+      const w = worked();
+      const secret = `Soul ${randomUUID()}`;
+      const stored = () => {
+        const db = new DatabaseSync(w.path);
+        try {
+          return ["effects", "events", "receipts", "bots", "tasks", "messages"].map((table) =>
+            JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all()),
+          );
+        } finally {
+          db.close();
+        }
+      };
+      w.hook.before = () => {
+        const [effects, ...rest] = stored();
+        expect(effects).toContain(secret);
+        expect(rest.join()).not.toContain(secret);
+      };
+      commit(w.record, "bot.create", { ...NOTES, soul: secret });
+      await w.worker.drain();
+      expect(w.status("notes")).toEqual(["ready", null]);
+      expect(readFileSync(join(w.root, "notes", "SOUL.md"), "utf8")).toBe(secret);
+      expect(stored().join()).not.toContain(secret);
       expect(said.join()).not.toContain(secret);
     } finally {
       for (const spy of spies) spy.mockRestore();

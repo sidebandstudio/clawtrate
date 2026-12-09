@@ -405,6 +405,10 @@ A bot's skills are the folders that hold a `SKILL.md` in its own `skills/` folde
 
 That each program loads a skill from its working folder's place, follows a link to its folder and sees a change while it runs is its maker's documented behaviour. No test here runs a real program to show it.
 
+### A new bot's files
+
+`bot.create` starts the bot's `SOUL.md` with `soul`, exactly as given, or else with its `job`; `soul` is checked as `instructions` is, at most `SOUL_MAX_BYTES` (1 MiB), counts in `BOT_CREATE_CONTENT_MAX_BYTES` with the picture, the job and the instructions, and like them is in no event, receipt or log line.
+
 ### Who made a check-in
 
 A check-in's `madeBy` is the engine's to say, from how its command came in: a client's `checkin.create` is the person's (or the import's when it names a `source`, as the import does), and one a bot schedules with its `schedule_check_in` tool is that bot's. A `checkin.create` or `checkin.update` that names `madeBy` is refused.

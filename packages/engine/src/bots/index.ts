@@ -93,6 +93,8 @@ export const BOT_JSON_MAX_BYTES = 64 * 1024;
 export const BOT_FILE_MAX_BYTES = 1024 * 1024;
 /** The longest `AGENTS.md` a new bot starts with, given or copied: as long as any file of its own. */
 export const INSTRUCTIONS_MAX_BYTES = BOT_FILE_MAX_BYTES;
+/** The longest `SOUL.md` a new bot starts with, given or copied: as long as its `AGENTS.md`. */
+export const SOUL_MAX_BYTES = INSTRUCTIONS_MAX_BYTES;
 /** How much of `MEMORY.md` the start-of-turn text carries. */
 export const TURN_MEMORY_MAX_BYTES = 16 * 1024;
 /** A file in a bot's folder past this many bytes is described, never read. */
@@ -134,6 +136,8 @@ export interface NewBot {
   instructions?: string;
   /** Another bot whose `AGENTS.md` the first one copies, as it is when the folder is made. */
   instructionsFrom?: string;
+  /** The first `SOUL.md`, exactly as given; the job by default. */
+  soul?: string;
   agent: BotAgent;
   picture?: PictureInput | null;
   model?: string | null;
@@ -391,25 +395,31 @@ function removeStaleCreates(root: string): void {
 // eslint-disable-next-line no-control-regex
 const NOT_IN_INSTRUCTIONS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 
-/**
- * Text a new bot's `AGENTS.md` can start with: well-formed, no control character but a tab or a
- * line break, at most `INSTRUCTIONS_MAX_BYTES`. It is a file's content, so it is never changed.
- */
-export function checkInstructions(text: unknown): string {
+/** Text a new bot's file starts with, checked as `checkInstructions` says, named `what`. */
+function fileText(text: unknown, what: string, verb: "is" | "are", max: number): string {
   if (typeof text !== "string" || !text.isWellFormed()) {
-    throw new BotError("invalid", "a bot's instructions are text");
+    throw new BotError("invalid", `a bot's ${what} ${verb} text`);
   }
   if (NOT_IN_INSTRUCTIONS.test(text)) {
     throw new BotError(
       "invalid",
-      "a bot's instructions cannot hold a control character other than a tab or a line break",
+      `a bot's ${what} cannot hold a control character other than a tab or a line break`,
     );
   }
-  if (Buffer.byteLength(text) > INSTRUCTIONS_MAX_BYTES) {
-    throw new BotError("too-large", "the instructions are too long");
-  }
+  if (Buffer.byteLength(text) > max)
+    throw new BotError("too-large", `the ${what} ${verb} too long`);
   return text;
 }
+
+/**
+ * Text a new bot's `AGENTS.md` can start with: well-formed, no control character but a tab or a
+ * line break, at most `INSTRUCTIONS_MAX_BYTES`. It is a file's content, so it is never changed.
+ */
+export const checkInstructions = (text: unknown): string =>
+  fileText(text, "instructions", "are", INSTRUCTIONS_MAX_BYTES);
+
+/** Text a new bot's `SOUL.md` can start with: checked as instructions are, at most `SOUL_MAX_BYTES`. */
+export const checkSoul = (text: unknown): string => fileText(text, "soul", "is", SOUL_MAX_BYTES);
 
 /** The bot's `AGENTS.md` as it is now, its bytes; empty when it has none. Never through a link. */
 function instructionsOf(root: string, id: string): Uint8Array {
@@ -419,7 +429,8 @@ function instructionsOf(root: string, id: string): Uint8Array {
 
 /**
  * Makes a bot, all at once: it is built under a temporary name and renamed into place. Its
- * `AGENTS.md` starts with `instructions`, or a copy of the bot `instructionsFrom`'s, or empty.
+ * `AGENTS.md` starts with `instructions`, or a copy of the bot `instructionsFrom`'s, or empty, and
+ * its `SOUL.md` with `soul`, or the job.
  */
 export function createBot(root: string, input: NewBot, given: Partial<FolderCalls> = {}): Bot {
   return guard("creating a bot", () => {
@@ -433,6 +444,7 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
     }
     const instructions =
       input.instructions === undefined ? "" : checkInstructions(input.instructions);
+    const soul = input.soul === undefined ? undefined : checkSoul(input.soul);
     const picture = input.picture == null ? undefined : checkPicture(input.picture);
     const createdAt = input.at ?? Date.now();
     checkTime(createdAt);
@@ -457,7 +469,7 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
         "AGENTS.md",
         from === undefined ? instructions : instructionsOf(root, from),
       );
-      writeNewFile(temp, "SOUL.md", job === "" ? "" : `${job}\n`);
+      writeNewFile(temp, "SOUL.md", soul ?? (job === "" ? "" : `${job}\n`));
       writeNewFile(temp, "MEMORY.md", "");
       if (picture?.bytes !== undefined) {
         writeNewFile(temp, picture.picture as string, picture.bytes);

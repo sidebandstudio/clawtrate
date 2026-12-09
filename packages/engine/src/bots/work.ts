@@ -98,6 +98,7 @@ export function botEffectHandlers(
           ...(typeof payload.instructionsFrom === "string" && {
             instructionsFrom: payload.instructionsFrom,
           }),
+          ...(typeof payload.soul === "string" && { soul: payload.soul }),
           agent: payload.agent as Bot["agent"],
           picture: pictureInput(payload.picture),
           model: payload.model as string | null,
