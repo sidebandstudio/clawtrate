@@ -23,6 +23,7 @@ import {
 } from "react";
 import { clockTime } from "../format.ts";
 import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from "../icons.tsx";
+import { hostReadsSave } from "../BotFiles.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys } from "./FileRow.tsx";
@@ -422,6 +423,7 @@ export function FilesTab({
           transcript={transcript}
           now={now}
           sent={sent}
+          hostReads={hostReadsSave(bridge, connection.engine === true)}
           onOpenSent={openSent}
           onOpen={(file) =>
             push(
@@ -631,6 +633,7 @@ function TaskLevel({
   transcript,
   now,
   sent,
+  hostReads,
   onOpenSent,
   onOpen,
   onWorkspace,
@@ -642,6 +645,8 @@ function TaskLevel({
   transcript: Transcript | undefined;
   now: number;
   sent: SentList;
+  /** The host saves a handed file by its ids, as the conversation's row does (`hostReadsSave`). */
+  hostReads: boolean;
   onOpenSent: (row: SentRow) => void;
   onOpen: (file: TaskFile) => void;
   onWorkspace: () => void;
@@ -675,7 +680,9 @@ function TaskLevel({
   const sentRows = sent.rows.filter((row) => !query || row.file.name.toLowerCase().includes(query));
   const total = all.length + writingNew.length + sent.rows.length;
   // The first group: what the bot handed over in this task (F-635).
-  const sentGroup = <SentInChat list={sent} rows={sentRows} now={now} onOpen={onOpenSent} />;
+  const sentGroup = (
+    <SentInChat list={sent} rows={sentRows} now={now} hostReads={hostReads} onOpen={onOpenSent} />
+  );
   const commands =
     list && transcript && commandsSince(transcript, list.checkedAt)
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`

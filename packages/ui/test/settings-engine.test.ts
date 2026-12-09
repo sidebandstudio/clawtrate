@@ -130,23 +130,35 @@ describe("Settings on the engine", () => {
       expect(html).toContain('<h3 id="b-section-title" tabindex="-1">Computer');
   });
 
-  it("General: no other chats, bot voice, skills or bot guides; turn limit and check-ins say they aren't available yet", () => {
+  it("General: no other chats, bot voice, check-ins, skills or bot guides; the turn limit is set as on a gateway", () => {
     const gateway = draw("general", false);
     for (const row of ["Other chats", "Bot voice", "Skills", "Turn time limit", "Check-ins"])
       expect(gateway).toContain(row);
     expect(gateway).toContain('data-testid="turn-limit"');
 
     const html = draw("general", true);
-    for (const row of ["Other chats", "Bot voice", "Skills", "skill library", "AGENTS.md"])
+    for (const row of [
+      "Other chats",
+      "Bot voice",
+      "Check-ins",
+      "Skills",
+      "skill library",
+      "AGENTS.md",
+    ])
       expect(html).not.toContain(row);
-    expect(html).not.toContain('data-testid="turn-limit"');
-    expect(html).toContain("Turn time limit isn't available yet.");
-    expect(html).toContain("Check-ins aren't available yet.");
+    // The engine keeps the limit and stops a turn at it: the same control as a gateway's.
+    expect(html).toContain('data-testid="turn-limit"');
+    expect(html).not.toContain("Turn time limit isn't available yet.");
+    expect(html).not.toContain("Check-ins aren't available yet.");
+    // The engine stops every turn at it, whichever device started it.
+    expect(html).toContain(
+      "Stops any bot's turn that runs this long, whichever device started it.",
+    );
+    expect(gateway).toContain("Stops a turn started on this device when it runs this long.");
     // The line names the thing itself: no title over it.
     expect(html).not.toContain("<span>Turn time limit</span>");
-    expect(html).not.toContain("<span>Check-ins</span>");
-    // Every card keeps a row: Conversation's switches, and Bots' Check-ins.
-    expect(groups(html)).toEqual(["Conversation", "Bots"]);
+    // Bots has no row left on the engine, so no card.
+    expect(groups(html)).toEqual(["Conversation"]);
   });
 
   it("Computer: this Mac, running, and connecting a phone not available yet; nothing of a gateway's", () => {

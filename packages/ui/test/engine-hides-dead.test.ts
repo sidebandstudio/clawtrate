@@ -232,6 +232,11 @@ describe("the main window and a task on the engine", () => {
     expect(text(draw(false, undefined, listed))).toContain('aria-label="Model: default"');
   });
 
+  it("offers no Change picture on the engine, where a saved picture isn't shown yet", () => {
+    expect(text(draw(true))).not.toContain("Change Ada's picture");
+    expect(text(draw(false))).toContain('aria-label="Change Ada\'s picture"');
+  });
+
   it("draws no full-control offer", () => {
     expect(draw(true)).not.toContain("full control");
   });
@@ -397,6 +402,52 @@ describe("a task's turn errors and file changes on the engine", () => {
     expect(engine).not.toContain("refused the request");
     const gateway = card(false);
     expect(gateway).toContain("The model's provider refused the request.");
+  });
+
+  it("draws no Raw for a failed run on the engine; a gateway's keeps it", () => {
+    const card = (engine: boolean) => {
+      const run: Run = {
+        ...newRun("run-1", { state: "running", origin: "local", bound: true }, 1_000),
+        state: "failed",
+        outcomeKnown: true,
+        reportedStartAt: 1_000,
+        endedAt: 1_300,
+        error: { message: "", kind: "failed", raw: { holds: "chat-event", chars: 120 } },
+      };
+      const transcript = {
+        ...emptyActivity,
+        sessionKey: TASK,
+        status: "ready",
+        items: [],
+        runs: [run],
+        error: null,
+        hasMore: false,
+      } as unknown as Transcript;
+      const state = {
+        ...initialState,
+        connection: {
+          ...initialState.connection,
+          status: "connected",
+          ...(engine ? { engine: true as const } : {}),
+        },
+      };
+      return renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: {
+            getState: () => state,
+            info: { readOnly: false },
+          } as unknown as ClawtrateBridge,
+          children: createElement(RunEnding, {
+            run,
+            bot: { id: "ada", name: "Ada" } as Bot,
+            transcript,
+            taskKey: TASK,
+          }),
+        }),
+      );
+    };
+    expect(card(true)).not.toMatch(/>Raw</);
+    expect(card(false)).toMatch(/>Raw</);
   });
 
   it("doesn't compare a file in the task's checkout", () => {

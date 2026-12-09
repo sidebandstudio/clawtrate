@@ -37,6 +37,7 @@ import { foldUsage } from "./fold/usage.ts";
 import { loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { OutcomeUnknownError } from "./errors.ts";
+import { keepRoutines } from "./commands/routines.ts";
 import { createRequests, type Committed } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
 
@@ -154,7 +155,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const setRecord = (taskId: string, record: TaskRecord) => {
     if (records.get(taskId) === record) return;
     records.set(taskId, record);
-    setTranscript(taskId, transcriptOf(taskId, record, clock.now()));
+    const limit = store.get().turnLimitMinutes;
+    setTranscript(taskId, transcriptOf(taskId, record, clock.now(), limit));
   };
 
   /** A frame's change, folded as news. */
@@ -495,5 +497,6 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     return Object.fromEntries([...follows.keys()].map((key) => [key, loadingTranscript(key)]));
   }
 
+  keepRoutines(client);
   return client;
 }

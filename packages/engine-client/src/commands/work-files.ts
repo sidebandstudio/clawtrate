@@ -233,8 +233,14 @@ export const WORK_FILE_COMMANDS = {
     const marks = marksOf(viewer);
     const after = offset === 0 ? null : marks.get(pageKey(botId, path, offset));
     if (after === undefined) throw new Error(GATEWAY_CHANGED_MESSAGE);
-    const page = await folderPage(client, holdHere(client), botId, path, after);
-    const entries = page.entries.map(entryOf);
+    const hold = holdHere(client);
+    // The engine's own entries (`bot.json`, `CLAUDE.md`, its skill links) are not a person's to
+    // see; a page of only those is passed over, so each page moves on.
+    let page = await folderPage(client, hold, botId, path, after);
+    while (page.next !== null && page.entries.every((entry) => entry.engine)) {
+      page = await folderPage(client, hold, botId, path, page.next);
+    }
+    const entries = page.entries.filter((entry) => !entry.engine).map(entryOf);
     const nextOffset = offset + entries.length;
     if (page.next !== null) marks.set(pageKey(botId, path, nextOffset), page.next);
     return {
@@ -309,6 +315,7 @@ export async function fileMentionRows(
       reads += 1;
       const page = await folderPage(client, hold, botId, path, after);
       for (const entry of page.entries) {
+        if (entry.engine) continue;
         if (entry.kind === "file") offer(entry.path);
         else if (entry.kind === "folder" && !entry.name.startsWith(".")) folders.push(entry.path);
       }

@@ -601,7 +601,21 @@ export type TranscriptItem = {
   sessionNoticeAfter?: number;
   /** Paths of fields cut to their bound; `readHistoryItem` reads the item whole, keeping nothing. */
   cut?: string[];
+  /**
+   * On the engine, a system line the screen draws from these fields, in its own words; the item
+   * has no blocks. Only the engine sets it, and only for a kind this build draws.
+   */
+  engineLine?: EngineLine;
 };
+
+/**
+ * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
+ * it was (`in-the-way` at a skill's name, or the `place` itself), with the path in the bot's
+ * folder; `skills-left`, how many more a turn left than it named.
+ */
+export type EngineLine =
+  | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
+  | { kind: "skills-left"; count: number };
 
 /** A reply's reference to the message it answers, as the gateway stores it (F-067). */
 export type ReplyReference = {

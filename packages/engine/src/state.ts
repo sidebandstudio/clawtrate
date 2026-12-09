@@ -7,7 +7,7 @@ import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
-import { linkFiles, PUT_PROJECTORS, putView } from "./tools/put.ts";
+import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import { queueTurn, refreshTask, TURN_PROJECTORS, turnView } from "./turns/state.ts";
 import type {
@@ -128,6 +128,16 @@ export function stateView(db: DatabaseSync): StateView {
       const row = db.prepare("SELECT handed_at FROM messages WHERE id = ?").get(id);
       return row?.handed_at != null;
     },
+    heldFile(taskId, id) {
+      const row = db
+        .prepare(
+          `SELECT files.* FROM files
+             JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
+           WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`,
+        )
+        .get(id, taskId);
+      return row === undefined ? undefined : toStored(row);
+    },
     sentByClient(id) {
       return db.prepare("SELECT by_client FROM messages WHERE id = ?").get(id)?.by_client === 1;
     },
@@ -246,6 +256,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.byClient === true ? 1 : 0,
       event.payload.line == null ? null : JSON.stringify(event.payload.line),
     );
+    copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
     // A check-in's message is sent by itself, not by a person reading the task.

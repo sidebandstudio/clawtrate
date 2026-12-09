@@ -4,8 +4,15 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Takes the picture count's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_PICTURE_REV = `
+  ALTER TABLE bots DROP COLUMN picture_rev;
+  DROP TABLE purged_picture_revs;
+`;
+
 /** Takes the kept commands' migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_KEPT_COMMANDS = `
+  ${BEFORE_PICTURE_REV}
   ALTER TABLE bots DROP COLUMN label;
   ALTER TABLE messages DROP COLUMN reactions_json;
   DROP TABLE settings;

@@ -1,6 +1,7 @@
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { cutAtWord, graphemes } from "../tasks/commands.ts";
 import { sendToTask } from "../turns/commands.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import type {
   Command,
   Decider,
@@ -16,7 +17,7 @@ import type { CheckIn, CheckInRun, CheckInTarget, RunStatus } from "./state.ts";
 /** A check-in's name is at most this many characters, as a person sees them. */
 export const CHECKIN_NAME_MAX_CHARS = 80;
 const NAME_REFUSED =
-  `A check-in's name is one line of at most ${CHECKIN_NAME_MAX_CHARS} characters, ` +
+  `A routine's name is one line of at most ${CHECKIN_NAME_MAX_CHARS} characters, ` +
   "with no control or hidden characters.";
 
 /** `value` as a check-in's name, or undefined when it is not one. Every maker's is held to this. */
@@ -78,7 +79,7 @@ export function clockTime(at: number, timeZone: string): string {
 /** The line a run of missed runs leaves in the check-in's task. */
 export function missedLine(checkIn: CheckIn, slot: number): string {
   const when = clockTime(slot, lineZone(checkIn.schedule));
-  return `The check-in "${checkIn.name}" was missed at ${when}.`;
+  return `The routine "${checkIn.name}" was missed at ${when}.`;
 }
 
 /**
@@ -179,16 +180,16 @@ function fieldsOf(
 ): { name?: string; text?: string; schedule?: Schedule; target?: CheckInTarget } | string {
   const out: { name?: string; text?: string; schedule?: Schedule; target?: CheckInTarget } = {};
   if ("name" in payload || !partial) {
-    if (text(payload, "name") === undefined) return "A check-in needs a name.";
+    if (text(payload, "name") === undefined) return "A routine needs a name.";
     const name = checkInName(payload.name);
     if (name === undefined) return NAME_REFUSED;
     out.name = name;
   }
   if ("text" in payload || !partial) {
     const value = text(payload, "text");
-    if (value === undefined) return "A check-in needs text.";
+    if (value === undefined) return "A routine needs text.";
     if (Buffer.byteLength(value) > CHECKIN_TEXT_MAX_BYTES) return "That text is too long.";
-    if (value.includes("\u0000")) return "A check-in's text cannot hold a NUL character.";
+    if (value.includes("\u0000")) return "A routine's text cannot hold a NUL character.";
     out.text = value;
   }
   if ("schedule" in payload || !partial) {
@@ -214,45 +215,70 @@ function checkInOf(state: StateView, command: Command): CheckIn | undefined {
   return id === undefined ? undefined : state.checkIn(id);
 }
 
-const GONE = { refused: "That check-in does not exist." };
+const GONE = { refused: "That routine does not exist." };
 
 /** The next run of a check-in that has just fired at `due`: none left for a `once`. */
 const afterFiring = (checkIn: CheckIn, at: number): number | null =>
   checkIn.schedule.kind === "once" ? null : nextRun(checkIn.schedule, at);
 
+/** Why a client's command that names who made a check-in is refused. */
+const MADE_BY_REFUSED = "Who made a routine is not given: the engine sets it.";
+/** Why a client's `checkin.create` that names a source is refused: only the import gives one. */
+const SOURCE_REFUSED = "A routine's source is the import's to give, not a client's.";
+
+/**
+ * A check-in from a command's payload, made by `by`; one with a `source` is the import's. Only the
+ * engine says who made one: `checkin.create` is a person's, or the import's when the import
+ * commits it, and a bot's own comes from its tool.
+ */
+export function createCheckIn(
+  state: StateView,
+  command: Command,
+  newId: () => string,
+  by: "person" | "bot",
+): Decision {
+  const { payload, at } = command;
+  const botId = text(payload, "botId");
+  if (botId === undefined || !ready(state, botId)) return { refused: NOT_READY };
+  const fields = fieldsOf(payload, false);
+  if (typeof fields === "string") return { refused: fields };
+  const sourceId = text(payload, "source") ?? null;
+  // Importing the same schedule again makes nothing.
+  if (sourceId !== null && state.checkInOfSource(sourceId) !== undefined) return NOTHING;
+  // Nor one the person removed.
+  if (sourceId !== null && state.checkInSourceRemoved(sourceId)) return NOTHING;
+  const schedule = fields.schedule as Schedule;
+  // An imported schedule never fires until a person turns it on.
+  const imported = sourceId !== null;
+  const next = imported ? null : firstRun(schedule, at);
+  if (typeof next === "string") return { refused: next };
+  const checkIn = {
+    ...fields,
+    id: newId(),
+    botId,
+    enabled: !imported,
+    pausedReason: imported ? "imported" : null,
+    nextRunAt: next,
+    madeBy: imported ? "import" : by,
+    sourceId,
+  };
+  return { events: [{ kind: "checkin.created", payload: { checkIn } }], effects: [] };
+}
+
 /** The check-in commands. */
 export const CHECKIN_DECIDERS: Record<string, Decider> = {
   "checkin.create"(state, command, newId) {
-    const { payload, at } = command;
-    const botId = text(payload, "botId");
-    if (botId === undefined || !ready(state, botId)) return { refused: NOT_READY };
-    const fields = fieldsOf(payload, false);
-    if (typeof fields === "string") return { refused: fields };
-    const sourceId = text(payload, "source") ?? null;
-    // Importing the same schedule again makes nothing.
-    if (sourceId !== null && state.checkInOfSource(sourceId) !== undefined) return NOTHING;
-    // Nor one the person removed.
-    if (sourceId !== null && state.checkInSourceRemoved(sourceId)) return NOTHING;
-    const schedule = fields.schedule as Schedule;
-    // An imported schedule never fires until a person turns it on.
-    const imported = sourceId !== null;
-    const next = imported ? null : firstRun(schedule, at);
-    if (typeof next === "string") return { refused: next };
-    const checkIn = {
-      ...fields,
-      id: newId(),
-      botId,
-      enabled: !imported,
-      pausedReason: imported ? "imported" : null,
-      nextRunAt: next,
-      madeBy: imported ? "import" : payload.madeBy === "bot" ? "bot" : "person",
-      sourceId,
-    };
-    return { events: [{ kind: "checkin.created", payload: { checkIn } }], effects: [] };
+    if ("madeBy" in command.payload) return { refused: MADE_BY_REFUSED };
+    // The import commits under the engine's own ids, which no client may send.
+    if ("source" in command.payload && !command.id.startsWith(REPORT_ID_PREFIX)) {
+      return { refused: SOURCE_REFUSED };
+    }
+    return createCheckIn(state, command, newId, "person");
   },
 
   /** Changes only the fields given. */
   "checkin.update"(state, command) {
+    if ("madeBy" in command.payload) return { refused: MADE_BY_REFUSED };
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
     const given = fieldsOf(command.payload, true);

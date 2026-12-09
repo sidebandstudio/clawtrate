@@ -7,7 +7,7 @@ export * from "./frames.ts";
 const FRAME_ROOM_BYTES = 64 * 1024;
 /**
  * After `hello`, a client frame over this many bytes is refused as malformed. The largest command
- * is a new bot with its picture, job and instructions (`BOT_CREATE_CONTENT_MAX_BYTES` together)
- * and the rest of the frame.
+ * is a new bot with its picture, job, instructions and soul (`BOT_CREATE_CONTENT_MAX_BYTES`
+ * together) and the rest of the frame.
  */
 export const MAX_CLIENT_FRAME_BYTES = BOT_CREATE_CONTENT_MAX_BYTES + FRAME_ROOM_BYTES;

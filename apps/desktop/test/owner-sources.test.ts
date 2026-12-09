@@ -359,6 +359,8 @@ const ALLOWED: Record<string, string> = {
   // Hosts.
   "apps/desktop/src/main/index.ts:main>sessions":
     "one bridge session per open window, removed when it closes",
+  "apps/desktop/src/main/index.ts:main>handedSaves":
+    "one save of a handed file at a time, keyed by its task and file, removed when that save ends",
   "apps/desktop/src/web-host/server.ts:<anonymous>>chunks":
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
   "apps/desktop/src/web-host/server.ts:startWebHost>ownOrigins":

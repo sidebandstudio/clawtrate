@@ -17,10 +17,13 @@ import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
 import { FILE_COMMANDS } from "./commands/files.ts";
+import { EXTRA_COMMANDS } from "./commands/extras.ts";
 import { HANDED_COMMANDS } from "./commands/handed.ts";
+import { RETRY_COMMANDS } from "./commands/retry.ts";
 import { LINK_COMMANDS } from "./commands/links.ts";
 import { MENU_COMMANDS } from "./commands/menus.ts";
 import { MODEL_COMMANDS } from "./commands/models.ts";
+import { ROUTINE_COMMANDS } from "./commands/routines.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
 import { USAGE_COMMANDS } from "./commands/usage.ts";
@@ -45,10 +48,17 @@ export interface Viewer {
   created(make: () => Promise<string>): Promise<{ key: string }>;
   /** The engine's id of each file put for a message and not sent yet, by the host's attachment id. */
   put: Map<string, string>;
+  /**
+   * The files a take-back gave back to the composer: put and not sent again on the engine, and
+   * named by their engine ids, so a message sends them without putting them again.
+   */
+  taken: Set<string>;
   /** Pictures on their way to this viewer, a chunk at a time. */
   transfers: FileTransfers;
   /** The engine's mark for each folder page this viewer may ask for next, on one connection. */
   pages: { stamp: GatewayStamp | null; marks: Map<string, string> };
+  /** Aborted once the viewer has gone: what waits for it stops. */
+  signal: AbortSignal;
 }
 
 export type Handlers = {
@@ -61,6 +71,8 @@ export const ANSWERED: Handlers = {
   ...TASK_COMMANDS,
   ...FILE_COMMANDS,
   ...HANDED_COMMANDS,
+  ...EXTRA_COMMANDS,
+  ...RETRY_COMMANDS,
   ...LINK_COMMANDS,
   ...WORK_FILE_COMMANDS,
   ...TASK_LIST_COMMANDS,
@@ -69,6 +81,7 @@ export const ANSWERED: Handlers = {
   ...ACCOUNT_COMMANDS,
   ...MODEL_COMMANDS,
   ...MENU_COMMANDS,
+  ...ROUTINE_COMMANDS,
 };
 
 export function createEngineSession(
@@ -80,6 +93,7 @@ export function createEngineSession(
   let creating = 0;
   let inFlight = 0;
   let disposed = false;
+  const gone = new AbortController();
 
   const checkRoom = () => {
     if (opened.size + creating >= limit) {
@@ -119,8 +133,10 @@ export function createEngineSession(
       return { key };
     },
     put: new Map(),
+    taken: new Set(),
     transfers: new FileTransfers(() => Date.now()),
     pages: { stamp: null, marks: new Map() },
+    signal: gone.signal,
   };
 
   return {
@@ -146,6 +162,7 @@ export function createEngineSession(
       opened.clear();
       viewer.transfers.release(viewer);
       viewer.pages.marks.clear();
+      gone.abort();
     },
   };
 }

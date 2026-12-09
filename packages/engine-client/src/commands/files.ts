@@ -68,7 +68,7 @@ const sizeOf = (base64: string) =>
  * Files put and not sent, removed; one already gone or sent stays as it is. Never waited on: after
  * a drop they go once the connection is back, and the engine removes any left after an hour.
  */
-const drop = (client: EngineClient, fileIds: readonly string[]) => {
+export const drop = (client: EngineClient, fileIds: readonly string[]) => {
   for (const fileId of fileIds) client.call("file.drop", { fileId }).catch(() => {});
 };
 
@@ -93,21 +93,46 @@ function dropLost(client: EngineClient, uploadId: string, engineId: string | nul
   check();
 }
 
+/** A file's content in pieces of at most the engine's, each its own base64. */
+function* slices(content: string) {
+  for (let at = 0; at < content.length; at += PIECE_CHARS)
+    yield content.slice(at, at + PIECE_CHARS);
+}
+
+async function* toAsync<T>(items: Iterable<T>) {
+  yield* items;
+}
+
 /** One file put in the task, in order from its first byte: the engine's id for it. */
-async function put(client: EngineClient, taskId: string, file: OutgoingAttachment) {
-  const { fileName: name, mimeType: type, content } = file;
+const put = (client: EngineClient, taskId: string, file: OutgoingAttachment) =>
+  putPieces(
+    client,
+    taskId,
+    { name: file.fileName, type: file.mimeType, size: sizeOf(file.content) },
+    slices(file.content),
+  );
+
+/**
+ * One file put in the task from its pieces in order, each base64 of at most the engine's piece:
+ * the engine's id for it. No piece is held longer than it takes to put it.
+ */
+export async function putPieces(
+  client: EngineClient,
+  taskId: string,
+  file: { name: string; type: string; size: number },
+  pieces: Iterable<string> | AsyncIterable<string>,
+) {
+  const { name, type, size } = file;
   const engineId = client.state.connection.gatewayId;
+  const next = (Symbol.asyncIterator in pieces ? pieces : toAsync(pieces))[Symbol.asyncIterator]();
+  // Its first piece is there before the upload begins: a file that can't be read begins none.
+  let piece = await next.next();
   try {
-    const begun = await client.call("file.put.begin", {
-      taskId,
-      name,
-      size: sizeOf(content),
-      type,
-    });
+    const begun = await client.call("file.put.begin", { taskId, name, size, type });
     const { uploadId } = begun as { uploadId: string };
-    for (let at = 0; at < content.length; at += PIECE_CHARS) {
-      const bytes = content.slice(at, at + PIECE_CHARS);
-      await client.call("file.put.piece", { uploadId, offset: (at / 4) * 3, bytes });
+    for (let offset = 0; piece.done !== true; piece = await next.next()) {
+      await client.call("file.put.piece", { uploadId, offset, bytes: piece.value });
+      offset += sizeOf(piece.value);
     }
     const ended = client.call("file.put.end", { uploadId }) as Promise<{ fileId: string }>;
     ended.catch((error: unknown) => {
@@ -131,32 +156,38 @@ export async function sendWithFiles(
   ids: readonly string[],
   linkKeys?: readonly string[],
 ): Promise<string> {
-  const { client, put: held, policy } = viewer;
+  const { client, put: held, policy, taken } = viewer;
   const store = policy.attachments;
   if (store === undefined) throw new Error(NO_FILES);
   if (ids.length > MAX_MESSAGE_FILES) throw new Error(TOO_MANY_FILES);
-  const files = store.get(ids);
+  // A file taken back is on the engine already, under the id the composer names it by.
+  const own = ids.filter((id) => !taken.has(id));
+  const files = store.get(own);
   const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
   const fileIds: string[] = [];
+  /** What this send put, by the host's id: the composer may let a file go meanwhile. */
+  const putAs = new Map<string, string>();
   try {
     for (const [index, file] of files.entries()) {
       const fileId = await put(client, taskId, file);
       fileIds.push(fileId);
-      held.set(ids[index]!, fileId);
+      putAs.set(own[index]!, fileId);
+      held.set(own[index]!, fileId);
     }
     const { made } = await client.command("message.send", {
       taskId,
       text,
-      files: fileIds,
+      files: ids.map((id) => putAs.get(id) ?? id),
       ...links,
     });
-    store.release(ids);
+    store.release(own);
+    for (const id of ids) taken.delete(id);
     return made[0]!;
   } catch (error) {
     drop(client, fileIds);
     throw error;
   } finally {
-    for (const id of ids) held.delete(id);
+    for (const id of own) held.delete(id);
   }
 }
 
@@ -183,9 +214,11 @@ export async function readWhole(
 }
 
 export const FILE_COMMANDS = {
-  async releaseAttachments(command, { client, policy, put: held }) {
+  async releaseAttachments(command, { client, policy, put: held, taken }) {
     policy.attachments?.release(command.attachmentIds);
-    const fileIds = command.attachmentIds.flatMap((id) => held.get(id) ?? []);
+    const fileIds = command.attachmentIds.flatMap((id) =>
+      taken.delete(id) ? [id] : (held.get(id) ?? []),
+    );
     for (const id of command.attachmentIds) held.delete(id);
     drop(client, fileIds);
   },

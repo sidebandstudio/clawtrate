@@ -17,6 +17,7 @@ import {
   type Routine,
   type RoutineRun,
   type RoutineRuns,
+  type Task,
   MAX_SHOWN_RUNS,
   withOlderRuns,
 } from "@clawtrate/core";
@@ -113,7 +114,11 @@ function useNow(): number {
   return now;
 }
 
-function lastWords(routine: Routine, now: number): { text: string; failed: boolean } {
+function lastWords(
+  routine: Routine,
+  now: number,
+  engine: boolean,
+): { text: string; failed: boolean } {
   if (routine.lastRunAt === null) return { text: "No runs yet", failed: false };
   const day = when(routine.lastRunAt, now, zoneOf(routine)).replace(/ \d+:\d+\s[AP]M$/u, "");
   const outcome =
@@ -121,7 +126,9 @@ function lastWords(routine: Routine, now: number): { text: string; failed: boole
       ? "failed"
       : routine.lastStatus === "skipped"
         ? "skipped"
-        : "succeeded";
+        : engine
+          ? "started"
+          : "succeeded";
   return { text: `Last ${day}, ${outcome}`, failed: routine.lastStatus === "error" };
 }
 
@@ -135,7 +142,7 @@ function rowSchedule(routine: Routine): string {
 const CUSTOM_SCHEDULE = "Custom schedule";
 
 /** Line two of a row: running, paused, or schedule, next and last (section 5). */
-function RowLine({ routine, now }: { routine: Routine; now: number }) {
+function RowLine({ routine, now, engine }: { routine: Routine; now: number; engine: boolean }) {
   const sched = rowSchedule(routine);
   if (routine.runningAt !== null)
     return (
@@ -144,7 +151,7 @@ function RowLine({ routine, now }: { routine: Routine; now: number }) {
       </span>
     );
   if (!routine.enabled) return <span className="r-row-line">Paused · {sched}</span>;
-  const last = lastWords(routine, now);
+  const last = lastWords(routine, now, engine);
   return (
     <span className="r-row-line">
       {sched}
@@ -162,13 +169,13 @@ function RowLine({ routine, now }: { routine: Routine; now: number }) {
   );
 }
 
-function rowLabel(routine: Routine, bot: string, now: number): string {
+function rowLabel(routine: Routine, bot: string, now: number, engine: boolean): string {
   const schedule = rowSchedule(routine);
   if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
   if (!routine.enabled) return `${routine.name}, ${bot}, paused, ${schedule}`;
   const next =
     routine.nextRunAt === null ? "" : `, next run ${when(routine.nextRunAt, now, zoneOf(routine))}`;
-  return `${routine.name}, ${bot}, ${schedule}${next}, ${lastWords(routine, now).text.toLowerCase()}`;
+  return `${routine.name}, ${bot}, ${schedule}${next}, ${lastWords(routine, now, engine).text.toLowerCase()}`;
 }
 
 function Mark({ routine }: { routine: Routine }) {
@@ -191,6 +198,7 @@ function List({
   onMenu,
   announce,
   create,
+  engine,
 }: {
   routines: Routine[];
   bots: Bot[];
@@ -204,6 +212,8 @@ function List({
   announce: (text: string) => void;
   /** "New routine", with admin: in the empty state and under one bot's routines. */
   create: ((botId: string | null) => void) | null;
+  /** On the engine a run says it started, not how it ended. */
+  engine: boolean;
 }) {
   const groups = owners(bots, routines)
     .filter((each) => bot === null || each.id === bot)
@@ -270,7 +280,7 @@ function List({
                   <button
                     type="button"
                     className="r-row-main"
-                    aria-label={rowLabel(routine, each.name, now)}
+                    aria-label={rowLabel(routine, each.name, now, engine)}
                     title={routine.name}
                     onClick={() => onOpen(routine.id)}
                     onContextMenu={(event: MouseEvent) => {
@@ -290,7 +300,7 @@ function List({
                     </span>
                     <span className="r-row-text">
                       <span className="r-row-name">{routine.name}</span>
-                      <RowLine routine={routine} now={now} />
+                      <RowLine routine={routine} now={now} engine={engine} />
                     </span>
                     {/* The row opens the routine's page (rule 10). */}
                     <ChevronIcon className="icon r-chevron r-row-chevron" />
@@ -422,6 +432,40 @@ function runsIn(routine: Routine, bot: string): string {
   return "The conversation it was made in";
 }
 
+/**
+ * On the engine, where a routine that runs in one task runs: that task, which opens, while it is
+ * listed; before its first run, or once it is archived or gone, a line.
+ */
+function OneTask({
+  routine,
+  tasks,
+  onOpenTask,
+}: {
+  routine: Routine;
+  tasks: Task[];
+  onOpenTask: (botId: string, key: string) => void;
+}) {
+  const key = routine.sharedSessionKey;
+  const task = key === undefined ? undefined : tasks.find((each) => each.key === key);
+  if (task === undefined)
+    return (
+      <p className="r-hint" data-testid="routine-task">
+        {key === undefined ? "Runs in one task, made at its first run." : "Runs in one task."}
+      </p>
+    );
+  return (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      data-testid="routine-task"
+      onClick={() => onOpenTask(routine.botId, task.key)}
+    >
+      Runs in &ldquo;{task.title}&rdquo;
+    </button>
+  );
+}
+
 function resultsWords(routine: Routine): string {
   if (routine.delivery === "none") return "Kept with the run";
   if (routine.deliveryChannel) return `Sent to ${routine.deliveryChannel}`;
@@ -459,6 +503,8 @@ function Page({
   now,
   onRun,
   hooks,
+  engine,
+  oneTask,
 }: {
   routine: Routine;
   runs: Read<RoutineRuns>;
@@ -469,6 +515,10 @@ function Page({
   onRun: (run: RoutineRun) => void;
   /** With admin: the gateway's hook address, under Triggers (F-349). */
   hooks: ReactNode;
+  /** On the engine: no webhooks, no delivery, and no gateway keeping runs for a time. */
+  engine: boolean;
+  /** On the engine, where a routine that runs in one task runs (`OneTask`). */
+  oneTask: ReactNode;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   const olderRef = useRef<HTMLButtonElement>(null);
@@ -575,23 +625,28 @@ function Page({
               <dd>As the gateway decides, from a check or spacing set on it</dd>
             </div>
           )}
-          <div>
-            <dt>Runs in</dt>
-            <dd>{runsIn(routine, bot.name)}</dd>
-          </div>
-          <div>
-            <dt>Results</dt>
-            <dd>{resultsWords(routine)}</dd>
-          </div>
-          <div>
-            <dt>Triggers</dt>
-            <dd>
-              {triggerWords(routine)}
-              <small>This gateway&apos;s webhooks start a bot directly, not a routine.</small>
-              {hooks}
-            </dd>
-          </div>
+          {!engine && (
+            <>
+              <div>
+                <dt>Runs in</dt>
+                <dd>{runsIn(routine, bot.name)}</dd>
+              </div>
+              <div>
+                <dt>Results</dt>
+                <dd>{resultsWords(routine)}</dd>
+              </div>
+              <div>
+                <dt>Triggers</dt>
+                <dd>
+                  {triggerWords(routine)}
+                  <small>This gateway&apos;s webhooks start a bot directly, not a routine.</small>
+                  {hooks}
+                </dd>
+              </div>
+            </>
+          )}
         </dl>
+        {oneTask}
       </section>
       <section className="r-section" aria-labelledby="r-runs">
         <h3 id="r-runs">Runs</h3>
@@ -621,7 +676,7 @@ function Page({
               </li>
             )}
             {runs.value.runs.map((run) => {
-              const outcome = runOutcome(run);
+              const outcome = runOutcome(run, engine);
               const at = when(run.runAt, now, viewer);
               return (
                 <li key={runKey(run.jobId, run.runId, run.runAt)}>
@@ -695,11 +750,13 @@ function Page({
             runs.
           </p>
         )}
-        <p className="r-foot-note">
-          The list starts with up to 20 runs that finished most recently. By default the gateway
-          keeps 7 days of runs, and each run&apos;s conversation for 24 hours; it can be set to keep
-          them longer.
-        </p>
+        {!engine && (
+          <p className="r-foot-note">
+            The list starts with up to 20 runs that finished most recently. By default the gateway
+            keeps 7 days of runs, and each run&apos;s conversation for 24 hours; it can be set to
+            keep them longer.
+          </p>
+        )}
       </section>
     </>
   );
@@ -712,6 +769,7 @@ function RunView({
   bot,
   mainKey,
   onOpenTask,
+  engine,
 }: {
   gateway: string;
   routine: Routine;
@@ -719,10 +777,16 @@ function RunView({
   bot: Bot;
   mainKey: string;
   onOpenTask: (botId: string, key: string) => void;
+  /**
+   * On the engine a run that sent its message is read in its task, whichever task that is; one that
+   * did not shows the engine's reason.
+   */
+  engine: boolean;
 }) {
   const bridge = useBridge();
   // The run's own session says it was an agent turn, whatever the routine was edited to since.
-  const isolated = run.sessionKey?.includes(`:cron:${run.jobId}:run:`) === true;
+  const isolated = engine || run.sessionKey?.includes(`:cron:${run.jobId}:run:`) === true;
+  const unsent = engine && run.status !== "ok";
   // A recorded session outranks what the routine runs now: an edit to a command
   // later does not take an earlier run's conversation away.
   const command = routine.payload === "other" && run.sessionKey === null;
@@ -738,7 +802,7 @@ function RunView({
       ? `the shared conversation (${session})`
       : "a shared conversation";
   const [read, retry] = useKeyedRead(
-    command || shared || run.sessionKey === null
+    command || shared || unsent || run.sessionKey === null
       ? null
       : `${gateway}:${routine.id}:${run.runId ?? run.runAt}`,
     () =>
@@ -750,7 +814,7 @@ function RunView({
         sessionKey: run.sessionKey,
       }),
   );
-  const outcome = runOutcome(run);
+  const outcome = runOutcome(run, engine);
   const facts = [
     run.provider && run.model ? `${run.provider}/${run.model}` : run.model,
     run.inputTokens !== null && run.outputTokens !== null
@@ -769,7 +833,14 @@ function RunView({
   const returned = summaryLine("What the run returned:");
   return (
     <div className="r-convo" data-testid="run-view">
-      {command || shared ? (
+      {unsent ? (
+        <Note testId="run-not-kept">
+          <p>
+            <strong>{run.status === "error" ? "Failed" : "Skipped"}</strong>
+          </p>
+          {run.error !== null && <p data-testid="run-summary">{run.error}</p>}
+        </Note>
+      ) : command || shared ? (
         <Note testId="run-not-kept">
           <p>
             {command ? (
@@ -861,9 +932,11 @@ function RunView({
         </Note>
       )}
       <div className="r-run-foot">
-        This run has finished. A run can&apos;t be answered; to change what it does, edit the
-        routine.{" "}
-        <span data-tone={outcome.mark === "failed" ? "danger" : undefined}>{outcome.text}</span>
+        {!engine && "This run has finished. "}A run can&apos;t be answered; to change what it does,
+        edit the routine.{" "}
+        {!unsent && (
+          <span data-tone={outcome.mark === "failed" ? "danger" : undefined}>{outcome.text}</span>
+        )}
         {facts.length > 0 && <span className="r-run-facts">{facts.join(" · ")}</span>}
         {/* A failed run's Get help (#1649, F-654): the routine's bot, and its recorded outcome. */}
         {outcome.mark === "failed" && (
@@ -948,6 +1021,7 @@ export function RoutinesView({
   const now = useNow();
   const bridge = useBridge();
   const { routines: store, bots } = state;
+  const engine = state.connection.engine === true;
   const gateway = state.connection.gatewayUrl ?? "";
   const [announcer, announce] = useAnnouncer();
   // Kept fewer routines than the gateway has: one bot's are read from the gateway when chosen.
@@ -1214,6 +1288,7 @@ export function RoutinesView({
                   mainTaskKey(shown.bot.id)
                 }
                 onOpenTask={onOpenTask}
+                engine={engine}
               />
             ) : running ? (
               <p className="r-hint" role="status" data-testid="run-starting">
@@ -1241,6 +1316,17 @@ export function RoutinesView({
                 onRun={(each) => onNav({ ...nav, run: each })}
                 hooks={
                   live && admin ? <GatewayHooks gatewayUrl={state.connection.gatewayUrl} /> : null
+                }
+                engine={engine}
+                oneTask={
+                  engine &&
+                  shown.routine.target === "other" && (
+                    <OneTask
+                      routine={shown.routine}
+                      tasks={state.tasksByBot[shown.routine.botId] ?? []}
+                      onOpenTask={onOpenTask}
+                    />
+                  )
                 }
               />
             </>
@@ -1322,7 +1408,8 @@ export function RoutinesView({
               />
             ) : mode === "list" ? (
               <>
-                {chosen && (
+                {/* The engine's check-ins are its routines: no check-ins of a bot's own above them. */}
+                {chosen && !engine && (
                   <section
                     className="r-checkins"
                     data-testid="routines-check-ins"
@@ -1344,6 +1431,7 @@ export function RoutinesView({
                   onMenu={(routine, at) => setMenu({ routine, ...at })}
                   announce={announce}
                   create={admin ? (botId) => edit({ mode: "new", botId }) : null}
+                  engine={engine}
                 />
               </>
             ) : (
@@ -1355,6 +1443,13 @@ export function RoutinesView({
                 now={now}
                 onOpen={(id) => onNav({ ...nav, routine: id, run: null })}
               />
+            )}
+            {/* An engine inside this app runs routines only while the app is open. */}
+            {engine && state.connection.scopes.includes("owner") && store.status === "loaded" && (
+              <p className="r-foot-note" data-testid="routines-local">
+                Routines on {state.connection.computer ?? "this computer"} run only while Clawtrate
+                is open.
+              </p>
             )}
           </>
         )}

@@ -1,0 +1,216 @@
+// Sending a message again on the engine, against a real engine in this process with its scripted
+// agent: a turn that failed is tried again with the same words, link and file; a message whose turn
+// never started is sent again and its copy that never ran removed, or dismissed.
+import { randomUUID } from "node:crypto";
+import {
+  AttachmentStore,
+  GATEWAY_CHANGED_MESSAGE,
+  validateAttachmentMeta,
+  type BridgeSession,
+} from "@clawtrate/core";
+import type { ScriptStep } from "@clawtrate/agents";
+import { describe, expect, it } from "vitest";
+import { readWhole } from "../src/commands/files.ts";
+import { FILES_GONE } from "../src/commands/retry.ts";
+import { OutcomeUnknownError } from "../src/errors.ts";
+import { createEngineSession } from "../src/index.ts";
+import { EngineRefusal } from "../src/requests.ts";
+import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+const NOTES = Buffer.from("Water the beds on Tuesday.\n");
+
+/** The host's store, as the desktop app's attach handler keeps a person's files. */
+class HostStore extends AttachmentStore {
+  constructor() {
+    super({ newId: randomUUID, maxTotalBytes: 16 * 1024 * 1024 });
+  }
+  override check(meta: { fileName: unknown; mimeType: unknown }) {
+    return validateAttachmentMeta(meta.fileName, meta.mimeType);
+  }
+}
+
+const FAIL: ScriptStep[] = [
+  { type: "end", outcome: "failed", failure: { kind: "other", message: "It broke." } },
+];
+const ANSWER: ScriptStep[] = [{ type: "say", pieces: ["Done."] }];
+
+/**
+ * A task whose first message, carrying a file and a link to another task, gets the first turn of
+ * `turns`; `start: false` makes the agent's program not start for it.
+ */
+async function sent(turns: ScriptStep[][], start = true) {
+  const { address, agent } = await engine(turns);
+  if (!start) {
+    const open = agent.openSession.bind(agent);
+    let refuse = true;
+    agent.openSession = (input) => {
+      if (!refuse) return open(input);
+      refuse = false;
+      return Promise.reject(new Error("The program didn't start."));
+    };
+  }
+  const me = await peer(address);
+  const botId = await bot(me);
+  const store = new HostStore();
+  const session: BridgeSession = createEngineSession(me.client, { attachments: store });
+  const other = (await session.apply({ type: "newTask", botId, label: "Bed notes" })).key;
+  const { key } = await session.apply({ type: "newTask", botId, label: "Plan" });
+  await session.apply({ type: "openSession", key });
+  const file = store.add({ fileName: "notes.txt", mimeType: "text/plain" }, NOTES.byteLength, () =>
+    NOTES.toString("base64"),
+  ).id;
+  const { messageId } = await session.apply({
+    type: "sendMessage",
+    key,
+    text: "Look at these",
+    mode: "auto",
+    attachmentIds: [file],
+    linkKeys: [other],
+  });
+  const turn = await until(me.client, () => {
+    const found = me.client.record(key)?.turns.find((each) => each.messageId === messageId);
+    return found?.status === "failed" && found;
+  });
+  return { me, session, key, other, messageId, turn };
+}
+
+const frames = (me: Peer, kind: string) =>
+  me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === kind);
+const persons = (me: Peer, key: string) =>
+  me.client.record(key)?.messages.filter((message) => message.role === "person") ?? [];
+const answered = (me: Peer, key: string) =>
+  until(me.client, () =>
+    me.client.record(key)?.messages.some((each) => each.role === "bot" && each.text === "Done."),
+  );
+
+describe("Try again on a turn that failed, on the engine", () => {
+  it("sends one new message with the same words, link and file bytes, and its turn answers", async () => {
+    const { me, session, key, other, messageId } = await sent([FAIL, ANSWER]);
+    const { messageId: again } = await session.apply({ type: "sendAgain", key, messageId });
+    expect(again).not.toBe(messageId);
+    expect(frames(me, "message.send")).toHaveLength(2);
+    const copy = await until(me.client, () => persons(me, key).find((each) => each.id === again));
+    expect(copy.text).toBe("Look at these");
+    expect(copy.links.map((link) => link.taskId)).toEqual([other]);
+    expect(copy.files.map((file) => file.name)).toEqual(["notes.txt"]);
+    const bytes = await readWhole(me.client, key, copy.files[0]!.id, copy.files[0]!.size);
+    expect(Buffer.from(bytes!)).toEqual(NOTES);
+    await answered(me, key);
+  });
+
+  it("sends once when the same Try again is pressed twice", async () => {
+    const { me, session, key, messageId } = await sent([FAIL, ANSWER]);
+    const [first, second] = await Promise.all([
+      session.apply({ type: "sendAgain", key, messageId }),
+      session.apply({ type: "sendAgain", key, messageId }),
+    ]);
+    expect(second).toEqual(first);
+    const third = await session.apply({ type: "sendAgain", key, messageId });
+    expect(third).toEqual(first);
+    expect(frames(me, "message.send")).toHaveLength(2);
+  });
+
+  it("never sends again a Try again whose send may have gone out", async () => {
+    const { me, session, key, messageId } = await sent([FAIL, ANSWER]);
+    const command = me.client.command.bind(me.client);
+    let cut = true;
+    // The copy reaches the engine; its answer is lost.
+    me.client.command = (kind, payload) => {
+      const going = command(kind, payload);
+      if (kind !== "message.send" || !cut) return going;
+      cut = false;
+      return going.then(() => Promise.reject(new OutcomeUnknownError()));
+    };
+    await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow();
+    await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow();
+    expect(frames(me, "message.send")).toHaveLength(2);
+    await until(me.client, () => persons(me, key).length === 2);
+  });
+
+  it("leaves out a link the person took back", async () => {
+    const { me, session, key, other, messageId } = await sent([FAIL, ANSWER]);
+    await me.client.command("message.unlink", { messageId, taskId: other });
+    // The record as the engine serves it when the task opens again.
+    await session.apply({ type: "closeSession", key });
+    await session.apply({ type: "openSession", key });
+    await until(me.client, () => persons(me, key)[0]?.links[0]?.state === "unlinked");
+    const { messageId: again } = await session.apply({ type: "sendAgain", key, messageId });
+    const copy = await until(me.client, () => persons(me, key).find((each) => each.id === again));
+    expect(copy.links).toEqual([]);
+    expect(frames(me, "message.send").at(-1)!.payload).not.toHaveProperty("links");
+  });
+
+  it("refuses a file the engine no longer has, and sends nothing", async () => {
+    const { me, session, key, messageId } = await sent([FAIL, ANSWER]);
+    const read = me.client.read.bind(me.client);
+    me.client.read = (kind, payload) =>
+      kind === "task.file"
+        ? Promise.reject(new EngineRefusal("That file is not in the task."))
+        : read(kind, payload);
+    await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow(FILES_GONE);
+    expect(frames(me, "message.send")).toHaveLength(1);
+    expect(frames(me, "file.put.begin")).toHaveLength(1);
+  });
+});
+
+describe("a message whose turn never started, on the engine", () => {
+  it("is sent again and its copy that never ran removed: the conversation keeps one row", async () => {
+    const { me, session, key, messageId, turn } = await sent([ANSWER], false);
+    await session.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(me.client) });
+    await until(
+      me.client,
+      () => persons(me, key).length === 1 && persons(me, key)[0]!.id !== messageId,
+    );
+    expect(persons(me, key)[0]!.files.map((file) => file.name)).toEqual(["notes.txt"]);
+    await answered(me, key);
+  });
+
+  it("never sends again when the removal after its copy didn't go", async () => {
+    const { me, session, key, messageId, turn } = await sent([ANSWER], false);
+    const command = me.client.command.bind(me.client);
+    me.client.command = (kind, payload) =>
+      kind === "message.delete"
+        ? Promise.reject(new OutcomeUnknownError())
+        : command(kind, payload);
+    const press = () =>
+      session.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(me.client) });
+    await expect(press()).rejects.toThrow();
+    await expect(press()).rejects.toThrow();
+    expect(frames(me, "message.send")).toHaveLength(2);
+    await until(me.client, () => persons(me, key).length === 2);
+    expect(persons(me, key).map((each) => each.id)).toContain(messageId);
+  });
+
+  it("is removed with its files when dismissed", async () => {
+    const { me, session, key, turn } = await sent([ANSWER], false);
+    const [file] = persons(me, key)[0]!.files;
+    await session.apply({ type: "dismissNotRun", key, runId: turn.id, stamp: stamp(me.client) });
+    await until(me.client, () => persons(me, key).length === 0);
+    await expect(
+      me.client.read("task.file", { taskId: key, fileId: file!.id, offset: 0 }),
+    ).rejects.toBeInstanceOf(EngineRefusal);
+    expect(frames(me, "message.send")).toHaveLength(1);
+  });
+
+  it("keeps both rows, in the engine's words, when the engine says its program had it", async () => {
+    const { me, session, key, turn } = await sent([FAIL, ANSWER]);
+    await expect(
+      session.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(me.client) }),
+    ).rejects.toThrow("The bot has already read this message.");
+    await until(me.client, () => persons(me, key).length === 2);
+    await answered(me, key);
+  });
+
+  it("sends nothing for a write held to an earlier engine", async () => {
+    const { me, session, key, turn } = await sent([ANSWER], false);
+    const earlier = { ...stamp(me.client), gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100" };
+    for (const type of ["retryNotRun", "dismissNotRun"] as const) {
+      await expect(session.apply({ type, key, runId: turn.id, stamp: earlier })).rejects.toThrow(
+        GATEWAY_CHANGED_MESSAGE,
+      );
+    }
+    expect(frames(me, "message.send")).toHaveLength(1);
+    expect(frames(me, "message.delete")).toHaveLength(0);
+    expect(frames(me, "file.put.begin")).toHaveLength(1);
+  });
+});

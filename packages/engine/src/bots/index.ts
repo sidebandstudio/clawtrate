@@ -51,6 +51,7 @@ import {
   readBytes,
   readFile,
   readPiece,
+  readSteadyBytes,
   seeFolder,
   walk,
   writeFile,
@@ -96,6 +97,21 @@ export const BOT_JSON_MAX_BYTES = 64 * 1024;
 export const BOT_FILE_MAX_BYTES = 1024 * 1024;
 /** The longest `AGENTS.md` a new bot starts with, given or copied: as long as any file of its own. */
 export const INSTRUCTIONS_MAX_BYTES = BOT_FILE_MAX_BYTES;
+/** The longest `SOUL.md` a new bot starts with, given or copied: as long as its `AGENTS.md`. */
+export const SOUL_MAX_BYTES = INSTRUCTIONS_MAX_BYTES;
+/** Why a job given beside a soul is refused: a bot's job is its `SOUL.md`, one text. */
+export const SOUL_IS_JOB = "a bot's soul is its job: give one or the other";
+/** The largest skill folder, all its files together, that is brought over or copied. */
+export const SKILL_MAX_BYTES = 8 * 1024 * 1024;
+/** A copy of a bot copies at most this many files and folders of its skills. */
+export const BOT_COPY_FILES_MAX = 500;
+/**
+ * And at most this many bytes, its `AGENTS.md`, `SOUL.md`, picture and skills together: four
+ * skills at their largest, with room for the rest.
+ */
+export const BOT_COPY_MAX_BYTES = 40 * 1024 * 1024;
+/** And goes at most this many folders below a skill's own folder. */
+export const BOT_COPY_DEPTH_MAX = 8;
 /** How much of `MEMORY.md` the start-of-turn text carries. */
 export const TURN_MEMORY_MAX_BYTES = 16 * 1024;
 /** A file in a bot's folder past this many bytes is described, never read. */
@@ -133,12 +149,20 @@ export interface NewBot {
   name: string;
   /** The line under its name; none by default. */
   label?: string | null;
-  /** Who the bot is and its job: the first `SOUL.md`. */
-  job: string;
+  /** Who the bot is and its job: the first `SOUL.md`; none by default. */
+  job?: string;
   /** The first `AGENTS.md`, exactly as given; empty by default. */
   instructions?: string;
   /** Another bot whose `AGENTS.md` the first one copies, as it is when the folder is made. */
   instructionsFrom?: string;
+  /** The first `SOUL.md`, exactly as given, in place of a job: none is taken beside it. */
+  soul?: string;
+  /**
+   * Another bot the new one is a copy of: its `AGENTS.md`, `SOUL.md`, picture and skills are
+   * copied as they are when the folder is made (see `readCopy`), in place of `job`,
+   * `instructions`, `instructionsFrom`, `soul` and `picture`.
+   */
+  copyOf?: string;
   agent: BotAgent;
   picture?: PictureInput | null;
   model?: string | null;
@@ -398,25 +422,31 @@ function removeStaleCreates(root: string): void {
 // eslint-disable-next-line no-control-regex
 const NOT_IN_INSTRUCTIONS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 
-/**
- * Text a new bot's `AGENTS.md` can start with: well-formed, no control character but a tab or a
- * line break, at most `INSTRUCTIONS_MAX_BYTES`. It is a file's content, so it is never changed.
- */
-export function checkInstructions(text: unknown): string {
+/** Text a new bot's file starts with, checked as `checkInstructions` says, named `what`. */
+function fileText(text: unknown, what: string, verb: "is" | "are", max: number): string {
   if (typeof text !== "string" || !text.isWellFormed()) {
-    throw new BotError("invalid", "a bot's instructions are text");
+    throw new BotError("invalid", `a bot's ${what} ${verb} text`);
   }
   if (NOT_IN_INSTRUCTIONS.test(text)) {
     throw new BotError(
       "invalid",
-      "a bot's instructions cannot hold a control character other than a tab or a line break",
+      `a bot's ${what} cannot hold a control character other than a tab or a line break`,
     );
   }
-  if (Buffer.byteLength(text) > INSTRUCTIONS_MAX_BYTES) {
-    throw new BotError("too-large", "the instructions are too long");
-  }
+  if (Buffer.byteLength(text) > max)
+    throw new BotError("too-large", `the ${what} ${verb} too long`);
   return text;
 }
+
+/**
+ * Text a new bot's `AGENTS.md` can start with: well-formed, no control character but a tab or a
+ * line break, at most `INSTRUCTIONS_MAX_BYTES`. It is a file's content, so it is never changed.
+ */
+export const checkInstructions = (text: unknown): string =>
+  fileText(text, "instructions", "are", INSTRUCTIONS_MAX_BYTES);
+
+/** Text a new bot's `SOUL.md` can start with: checked as instructions are, at most `SOUL_MAX_BYTES`. */
+export const checkSoul = (text: unknown): string => fileText(text, "soul", "is", SOUL_MAX_BYTES);
 
 /** The bot's `AGENTS.md` as it is now, its bytes; empty when it has none. Never through a link. */
 function instructionsOf(root: string, id: string): Uint8Array {
@@ -424,22 +454,133 @@ function instructionsOf(root: string, id: string): Uint8Array {
   return readBytes(folders, "AGENTS.md", INSTRUCTIONS_MAX_BYTES)?.bytes ?? new Uint8Array();
 }
 
+/** What a copy of a bot starts with, read from that bot's folder. */
+interface Copy {
+  agents: Uint8Array;
+  soul: Uint8Array;
+  picture: { picture: Bot["picture"]; bytes?: Uint8Array };
+  /** The skills' folders and files, each by its parts under the bot's folder, a folder first. */
+  skills: { parts: string[]; bytes?: Uint8Array }[];
+}
+
+/**
+ * Reads what a copy of the bot `id` starts with, writing nothing: its `AGENTS.md` and `SOUL.md`, its
+ * picture, and each skill of its `skills/` that `listBotFiles` lists, with every plain file and
+ * folder of it that has a plain name. Nothing is read through a link: a link, a file with a name
+ * elsewhere too (a hard link) or anything else that is not a plain file or a folder is skipped.
+ * Each file is read whole as `readSteadyBytes` reads one, so a file whose size or changed time
+ * moved while it was read fails the copy as changed. Past a bound (`SKILL_MAX_BYTES` a skill, `BOT_COPY_FILES_MAX` files and folders,
+ * `BOT_COPY_MAX_BYTES` in all, `BOT_COPY_DEPTH_MAX` folders below a skill's own) it fails as too
+ * large.
+ */
+function readCopy(root: string, id: string): Copy {
+  const { folder, folders, bot } = openBot(root, id);
+  let total = 0;
+  let count = 0;
+  const counted = (bytes: Uint8Array): Uint8Array => {
+    total += bytes.byteLength;
+    if (total > BOT_COPY_MAX_BYTES) throw new BotError("too-large", "the bot is too large to copy");
+    return bytes;
+  };
+  const read = (at: readonly Folder[], name: string, max: number) =>
+    readSteadyBytes(at, name, max) ?? new Uint8Array();
+  const agents = counted(read(folders, "AGENTS.md", INSTRUCTIONS_MAX_BYTES));
+  const soul = counted(read(folders, "SOUL.md", SOUL_MAX_BYTES));
+  // A picture file whose bytes are not the type its name claims is no picture, as `readBotPicture`.
+  let picture: Copy["picture"] = { picture: typeof bot.picture === "string" ? null : bot.picture };
+  if (typeof bot.picture === "string") {
+    const bytes = readSteadyBytes(folders, bot.picture, PICTURE_MAX_BYTES);
+    let type: Bot["picture"] = null;
+    try {
+      if (bytes !== undefined) type = checkPicture({ bytes }).picture;
+    } catch {
+      // Not a picture: none.
+    }
+    if (bytes !== undefined && type === bot.picture)
+      picture = { picture: type, bytes: counted(bytes) };
+  }
+  const skills: Copy["skills"] = [];
+  const plain = (name: string) => SEGMENT.test(name) && !isDeviceName(name);
+  const add = (entry: Copy["skills"][number]) => {
+    count += 1;
+    if (count > BOT_COPY_FILES_MAX) {
+      throw new BotError("too-large", "the bot has too many skill files to copy");
+    }
+    skills.push(entry);
+  };
+  /**
+   * Each plain file and folder below the folder at `parts`, the last of the checked folders `at`,
+   * with the bytes of the skill so far.
+   */
+  const copyFolder = (at: Folder[], parts: string[], size: number): number => {
+    if (parts.length - 2 > BOT_COPY_DEPTH_MAX) {
+      throw new BotError("too-large", "a skill's folders go too deep to copy");
+    }
+    add({ parts });
+    const entries = readdirSync(join(folder, ...parts), { withFileTypes: true })
+      .filter((entry) => plain(entry.name))
+      .sort((a, b) => (a.name < b.name ? -1 : 1));
+    for (const entry of entries) {
+      const path = [...parts, entry.name];
+      if (entry.isDirectory()) {
+        // Seen from its checked parent, and the folders above it checked again once.
+        const below = seeFolder(join(folder, ...path));
+        if (below === undefined) continue;
+        const chain = [...at, below];
+        confirmFolders(chain);
+        size = copyFolder(chain, path, size);
+        continue;
+      }
+      const seen = entryAt(join(folder, ...path));
+      if (seen?.isFile() !== true || seen.nlink !== 1) continue;
+      const bytes = readSteadyBytes(at, entry.name, SKILL_MAX_BYTES);
+      if (bytes === undefined) continue;
+      size += bytes.byteLength;
+      if (size > SKILL_MAX_BYTES) throw new BotError("too-large", "a skill is too large to copy");
+      add({ parts: path, bytes: counted(bytes) });
+    }
+    return size;
+  };
+  if (entryAt(join(folder, "skills"))?.isDirectory() === true) {
+    const names = readdirSync(join(folder, "skills"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && plain(entry.name))
+      .map((entry) => entry.name)
+      .sort();
+    let made = false;
+    for (const name of names) {
+      // A skill as `listBotFiles` lists one: a real folder holding a plain `SKILL.md`.
+      const head = entryAt(join(folder, "skills", name, "SKILL.md"));
+      if (head?.isFile() !== true || head.nlink !== 1) continue;
+      if (!made) add({ parts: ["skills"] });
+      made = true;
+      const skill = walk(folder, ["skills", name], false);
+      if (skill !== undefined) copyFolder(skill, ["skills", name], 0);
+    }
+  }
+  return { agents, soul, picture, skills };
+}
+
 /**
  * Makes a bot, all at once: it is built under a temporary name and renamed into place. Its
- * `AGENTS.md` starts with `instructions`, or a copy of the bot `instructionsFrom`'s, or empty.
+ * `AGENTS.md` starts with `instructions`, or a copy of the bot `instructionsFrom`'s, or empty, and
+ * its `SOUL.md` with `soul`, or the job. A copy of the bot `copyOf` starts with that bot's files.
  */
 export function createBot(root: string, input: NewBot, given: Partial<FolderCalls> = {}): Bot {
   return guard("creating a bot", () => {
     const calls = { ...SYSTEM_CALLS, ...given };
     checkRoot(root);
     const name = checkName(input.name);
-    if (typeof input.job !== "string") throw new BotError("invalid", "a bot's job is text");
-    const job = input.job.trim();
+    if (input.job !== undefined && typeof input.job !== "string") {
+      throw new BotError("invalid", "a bot's job is text");
+    }
+    const job = (input.job ?? "").trim();
     if (input.instructions !== undefined && input.instructionsFrom !== undefined) {
       throw new BotError("invalid", "a bot's instructions are given or copied, not both");
     }
     const instructions =
       input.instructions === undefined ? "" : checkInstructions(input.instructions);
+    const soul = input.soul === undefined ? undefined : checkSoul(input.soul);
+    if (soul !== undefined && job !== "") throw new BotError("invalid", SOUL_IS_JOB);
     const picture = input.picture == null ? undefined : checkPicture(input.picture);
     const createdAt = input.at ?? Date.now();
     checkTime(createdAt);
@@ -454,6 +595,10 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
       permissions: checkOneOf(PERMISSIONS, input.permissions ?? "full", "permissions"),
       createdAt,
     };
+    // Read whole before anything is made, so a copy that cannot be read leaves nothing.
+    const copy = input.copyOf === undefined ? undefined : readCopy(root, input.copyOf);
+    if (copy !== undefined) fields.picture = copy.picture.picture;
+    const pictureFile = copy === undefined ? picture : copy.picture;
     removeStaleCreates(root);
     const temp = join(root, `${CREATING}${randomUUID()}`);
     mkdirSync(temp);
@@ -463,12 +608,19 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
       writeNewFile(
         temp,
         "AGENTS.md",
-        from === undefined ? instructions : instructionsOf(root, from),
+        copy?.agents ?? (from === undefined ? instructions : instructionsOf(root, from)),
       );
-      writeNewFile(temp, "SOUL.md", job === "" ? "" : `${job}\n`);
+      writeNewFile(temp, "SOUL.md", copy?.soul ?? soul ?? (job === "" ? "" : `${job}\n`));
       writeNewFile(temp, "MEMORY.md", "");
-      if (picture?.bytes !== undefined) {
-        writeNewFile(temp, picture.picture as string, picture.bytes);
+      if (pictureFile?.bytes !== undefined) {
+        writeNewFile(temp, pictureFile.picture as string, pictureFile.bytes);
+      }
+      for (const { parts, bytes } of copy?.skills ?? []) {
+        if (bytes === undefined) mkdirSync(join(temp, ...parts));
+        else writeNewFile(join(temp, ...parts.slice(0, -1)), parts.at(-1) as string, bytes);
+      }
+      for (const { parts, bytes } of copy?.skills ?? []) {
+        if (bytes === undefined) flushFolder(join(temp, ...parts));
       }
       writeNewFile(temp, "CLAUDE.md", CLAUDE_MD);
       claim =
