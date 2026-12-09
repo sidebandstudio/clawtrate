@@ -528,6 +528,24 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE subscriptions ADD COLUMN home_changed INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 24,
+    // The line under a bot's name, as its `bot.json` keeps it beside the name. The emoji a person
+    // put on a message, in the order they were added; null for none. The engine's own settings,
+    // one row; and why a turn was stopped when the engine stopped it at its time limit. The index
+    // of a task's messages that carry a file its bot handed over, newest first.
+    sql: `
+      ALTER TABLE bots ADD COLUMN label TEXT;
+      ALTER TABLE messages ADD COLUMN reactions_json TEXT;
+      CREATE TABLE IF NOT EXISTS settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        turn_limit_minutes INTEGER NOT NULL
+      );
+      ALTER TABLE turns ADD COLUMN stop_reason TEXT CHECK (stop_reason IN ('limit'));
+      CREATE INDEX IF NOT EXISTS messages_handed ON messages (task_id, ordinal)
+        WHERE file_json IS NOT NULL;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

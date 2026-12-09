@@ -4,6 +4,7 @@ import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
+import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { linkFiles, PUT_PROJECTORS, putView } from "./tools/put.ts";
@@ -92,6 +93,7 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   })),
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
   line: row.line_json == null ? lineOf(row) : (JSON.parse(String(row.line_json)) as TaskLine),
+  reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
 });
@@ -172,6 +174,7 @@ export function stateView(db: DatabaseSync): StateView {
     ...putView(db),
     ...checkInView(db),
     ...subscriptionView(db),
+    ...settingsView(db),
   };
 }
 
@@ -269,6 +272,19 @@ export const PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE tasks SET last_sequence = ? WHERE id = ?").run(event.sequence, event.taskId);
     markRead(db, event);
   },
+  /** The person's reactions on the message, as they are now; none clears the column. */
+  "message.reacted"(db, event) {
+    const reactions = event.payload.reactions as string[];
+    const changed = db
+      .prepare("UPDATE messages SET reactions_json = ? WHERE id = ? AND task_id = ?")
+      .run(
+        reactions.length === 0 ? null : JSON.stringify(reactions),
+        text(event, "messageId"),
+        event.taskId,
+      );
+    if (changed.changes !== 1) throw new Error(`${event.kind} names no message`);
+    db.prepare("UPDATE tasks SET last_sequence = ? WHERE id = ?").run(event.sequence, event.taskId);
+  },
   ...TURN_PROJECTORS,
   /** The turn's input given to the agent's program, and the unlinks its note told. */
   "turn.handed"(db, event) {
@@ -306,4 +322,5 @@ export const PROJECTORS: Record<string, Projector> = {
   ...PUT_PROJECTORS,
   ...CHECKIN_PROJECTORS,
   ...SUBSCRIPTION_PROJECTORS,
+  ...SETTINGS_PROJECTORS,
 };
