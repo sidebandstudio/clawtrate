@@ -11642,6 +11642,8 @@ describe("the iOS app", () => {
           const joined = await engineLink(engine.url, engine.credential);
           await withSetupCode(`engine-join-fresh-${tag}`, joined, () =>
             steps(`engine-join-fresh-${tag}`, [
+              // At the largest text size the review has scrolled Back out of view.
+              scrollTo({ id: "setup-code-back" }, "UP"),
               tap({ id: "setup-code-back" }),
               waitFor({ id: "setup-code-field" }),
               ...enter(tag, joined),
