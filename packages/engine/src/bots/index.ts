@@ -74,6 +74,8 @@ export { BotError, type BotErrorCode } from "./files.ts";
 export const BOT_JSON_MAX_BYTES = 64 * 1024;
 /** The largest of the bot's own files that is read or written. */
 export const BOT_FILE_MAX_BYTES = 1024 * 1024;
+/** The longest `AGENTS.md` a new bot starts with, given or copied: as long as any file of its own. */
+export const INSTRUCTIONS_MAX_BYTES = BOT_FILE_MAX_BYTES;
 /** How much of `MEMORY.md` the start-of-turn text carries. */
 export const TURN_MEMORY_MAX_BYTES = 16 * 1024;
 /** A file in a bot's folder past this many bytes is described, never read. */
@@ -111,6 +113,10 @@ export interface NewBot {
   name: string;
   /** Who the bot is and its job: the first `SOUL.md`. */
   job: string;
+  /** The first `AGENTS.md`, exactly as given; empty by default. */
+  instructions?: string;
+  /** Another bot whose `AGENTS.md` the first one copies, as it is when the folder is made. */
+  instructionsFrom?: string;
   agent: BotAgent;
   picture?: PictureInput | null;
   model?: string | null;
@@ -363,7 +369,33 @@ function removeStaleCreates(root: string): void {
   }
 }
 
-/** Makes a bot, all at once: it is built under a temporary name and renamed into place. */
+/**
+ * Text a new bot's `AGENTS.md` can start with: well-formed, no NUL, at most
+ * `INSTRUCTIONS_MAX_BYTES`. It is a file's content, so it is never changed.
+ */
+export function checkInstructions(text: unknown): string {
+  if (typeof text !== "string" || !text.isWellFormed()) {
+    throw new BotError("invalid", "a bot's instructions are text");
+  }
+  if (text.includes("\0")) {
+    throw new BotError("invalid", "a bot's instructions cannot hold a NUL character");
+  }
+  if (Buffer.byteLength(text) > INSTRUCTIONS_MAX_BYTES) {
+    throw new BotError("too-large", "the instructions are too long");
+  }
+  return text;
+}
+
+/** The bot's `AGENTS.md` as it is now, its bytes; empty when it has none. Never through a link. */
+function instructionsOf(root: string, id: string): Uint8Array {
+  const { folders } = openBot(root, id);
+  return readBytes(folders, "AGENTS.md", INSTRUCTIONS_MAX_BYTES)?.bytes ?? new Uint8Array();
+}
+
+/**
+ * Makes a bot, all at once: it is built under a temporary name and renamed into place. Its
+ * `AGENTS.md` starts with `instructions`, or a copy of the bot `instructionsFrom`'s, or empty.
+ */
 export function createBot(root: string, input: NewBot, given: Partial<FolderCalls> = {}): Bot {
   return guard("creating a bot", () => {
     const calls = { ...SYSTEM_CALLS, ...given };
@@ -371,6 +403,11 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
     const name = checkName(input.name);
     if (typeof input.job !== "string") throw new BotError("invalid", "a bot's job is text");
     const job = input.job.trim();
+    if (input.instructions !== undefined && input.instructionsFrom !== undefined) {
+      throw new BotError("invalid", "a bot's instructions are given or copied, not both");
+    }
+    const instructions =
+      input.instructions === undefined ? "" : checkInstructions(input.instructions);
     const picture = input.picture == null ? undefined : checkPicture(input.picture);
     const createdAt = input.at ?? Date.now();
     checkTime(createdAt);
@@ -389,7 +426,12 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
     mkdirSync(temp);
     let claim: Claim | undefined;
     try {
-      writeNewFile(temp, "AGENTS.md", "");
+      const from = input.instructionsFrom;
+      writeNewFile(
+        temp,
+        "AGENTS.md",
+        from === undefined ? instructions : instructionsOf(root, from),
+      );
       writeNewFile(temp, "SOUL.md", job === "" ? "" : `${job}\n`);
       writeNewFile(temp, "MEMORY.md", "");
       if (picture?.bytes !== undefined) {
