@@ -1,7 +1,18 @@
 // The control socket: a socket file in the engine's home that `serve` opens for the person at this
 // computer. Being able to open it is the proof, as the home is this user's alone: no secret is
 // asked for or sent. One request, one answer, each one line of JSON, then the socket closes.
-import { chmodSync, lstatSync, unlinkSync } from "node:fs";
+// On Windows it is a named pipe instead, named in a file in the home with a key each request
+// carries (`startControlSocket` says why).
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  chmodSync,
+  lstatSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { ServerOwner } from "./server.ts";
@@ -37,6 +48,106 @@ export class ControlPathTooLongError extends Error {
 export function checkControlPath(path: string, platform: NodeJS.Platform): void {
   const limit = SOCKET_PATH_LIMIT[platform] ?? 104;
   if (Buffer.byteLength(path) >= limit) throw new ControlPathTooLongError();
+}
+
+/** On Windows, the file in the home that names the engine's pipe and holds the key. */
+export const CONTROL_PIPE_FILE = "control.pipe";
+/** Every pipe the engine makes is named with this, then a random part made at each start. */
+export const PIPE_PREFIX = "\\\\.\\pipe\\clawtrate-engine-";
+/** A pipe's name longer than this is refused. */
+export const PIPE_NAME_LIMIT = 128;
+/** The name file is never read past this many bytes. */
+const PIPE_FILE_LIMIT = 1024;
+
+/** The pipe one engine listens on, and the key a request to it carries. */
+export interface PipeEntry {
+  pipe: string;
+  key: string;
+}
+
+/** A new pipe's name and key, both random. */
+export const makePipeEntry = (): PipeEntry => ({
+  pipe: `${PIPE_PREFIX}${randomBytes(24).toString("hex")}`,
+  key: randomBytes(32).toString("base64url"),
+});
+
+const isPipeEntry = (value: unknown): value is PipeEntry => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const { pipe, key, ...rest } = value as Record<string, unknown>;
+  return (
+    Object.keys(rest).length === 0 &&
+    typeof pipe === "string" &&
+    pipe.startsWith(PIPE_PREFIX) &&
+    pipe.length <= PIPE_NAME_LIMIT &&
+    /^[A-Za-z0-9]+$/.test(pipe.slice(PIPE_PREFIX.length)) &&
+    typeof key === "string" &&
+    /^[A-Za-z0-9_-]{16,128}$/.test(key)
+  );
+};
+
+/**
+ * Writes the name file: made new beside it, then renamed into place, so a reader never sees half
+ * of one, and one a run that died left is replaced.
+ */
+export function writePipeFile(home: string, entry: PipeEntry): void {
+  const path = join(home, CONTROL_PIPE_FILE);
+  const part = `${path}.${randomBytes(6).toString("hex")}.part`;
+  try {
+    writeFileSync(part, `${JSON.stringify(entry)}\n`, { flag: "wx", mode: 0o600 });
+    renameSync(part, path);
+  } catch (error) {
+    rmSync(part, { force: true });
+    throw error;
+  }
+}
+
+/** The pipe and key the name file holds; with none there, `NoEngineError`. Anything else is refused. */
+export function readPipeFile(home: string): PipeEntry {
+  const path = join(home, CONTROL_PIPE_FILE);
+  const refused = new Error(`${path} does not name the engine's pipe; it is left as it is.`);
+  let text: string;
+  try {
+    const found = lstatSync(path);
+    if (!found.isFile() || found.size > PIPE_FILE_LIMIT) throw refused;
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new NoEngineError(`${path} is not there.`);
+    }
+    throw error;
+  }
+  let entry: unknown;
+  try {
+    entry = JSON.parse(text);
+  } catch {
+    throw refused;
+  }
+  if (!isPipeEntry(entry)) throw refused;
+  return entry;
+}
+
+const sameKey = (given: string, key: string): boolean => {
+  const a = Buffer.from(given);
+  const b = Buffer.from(key);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
+/**
+ * A request line to a pipe without its key, once the key is the engine's; a line that is not an
+ * object is passed on as it is, to be answered `malformed`.
+ */
+export function unkeyed(line: string, key: string): string | ControlAnswer {
+  let request: unknown;
+  try {
+    request = JSON.parse(line);
+  } catch {
+    return line;
+  }
+  if (typeof request !== "object" || request === null || Array.isArray(request)) return line;
+  const { key: given, ...rest } = request as Record<string, unknown>;
+  if (typeof given !== "string" || !sameKey(given, key))
+    return { ok: false, reason: "not allowed" };
+  return JSON.stringify(rest);
 }
 
 export type ControlRequest =
@@ -190,18 +301,41 @@ const socketAt = (path: string) => {
 /**
  * Listens at `<home>/control.sock`. Called only once the home's lock is held: a socket left by an
  * engine that died is removed then; a link or anything else at that path is refused.
+ *
+ * On Windows it listens on a named pipe whose name is new at each start, and writes that name, with
+ * a key, to `<home>/control.pipe` once it listens; the file is removed at the close. What such a
+ * pipe allows, as read in libuv's `src/win/pipe.c` (v1.x, `pipe_alloc_accept` and `uv_pipe_bind2`:
+ * https://github.com/libuv/libuv/blob/v1.x/src/win/pipe.c), Node's `server.listen` documentation
+ * (`readableAll` and `writableAll` are left off, so its access list is not changed:
+ * https://nodejs.org/api/net.html#serverlistenoptions-callback) and Microsoft's `CreateNamedPipeW`
+ * (https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-createnamedpipew)
+ * and "Named Pipe Security and Access Rights"
+ * (https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights):
+ * - libuv makes it with no security attributes, so it gets the default access list: full control
+ *   to LocalSystem, administrators and the user who made it; read only to Everyone and anonymous.
+ *   Another account on this computer may open it to read, but cannot write a request.
+ * - libuv does not pass `PIPE_REJECT_REMOTE_CLIENTS`, and the default is to accept them: the same
+ *   user or an administrator on another computer, signed in over the network, could write to it.
+ *   Node has no option to refuse them. So that only a program that can read this user's home can
+ *   ask, each request carries the key from the name file, and one without it is refused.
+ * - The first instance is made with `FILE_FLAG_FIRST_PIPE_INSTANCE`: when another process holds the
+ *   name already, the listen fails (`EADDRINUSE`) rather than share it. The name is random and
+ *   written only once the engine listens on it.
  */
 export async function startControlSocket(
   home: string,
   engine: ControlEngine,
   { clock, platform }: ControlOptions,
 ): Promise<ControlSocket> {
-  const path = controlPath(home);
-  checkControlPath(path, platform);
-  const found = socketAt(path);
-  if (found !== undefined) {
-    if (!found.isSocket()) throw new Error(`${path} is not a socket; it is left as it is.`);
-    unlinkSync(path);
+  const entry = platform === "win32" ? makePipeEntry() : undefined;
+  const path = entry?.pipe ?? controlPath(home);
+  if (entry === undefined) {
+    checkControlPath(path, platform);
+    const found = socketAt(path);
+    if (found !== undefined) {
+      if (!found.isSocket()) throw new Error(`${path} is not a socket; it is left as it is.`);
+      unlinkSync(path);
+    }
   }
 
   /** Every connection, to be cut when the socket closes. */
@@ -245,9 +379,13 @@ export async function startControlSocket(
           else finishConnection(socket, made, clock, release);
         });
     };
-    const take = (): void =>
+    const take = (): void => {
+      const line = Buffer.concat(chunks).toString("utf8");
+      const request = entry === undefined ? line : unkeyed(line, entry.key);
+      if (typeof request !== "string") return answer(request);
       // A record that could not answer (it was closed) is answered as failed.
-      answer(answerControl(engine, Buffer.concat(chunks).toString("utf8"), gone.signal, clock));
+      answer(answerControl(engine, request, gone.signal, clock));
+    };
     socket.on("data", (chunk: Buffer) => {
       if (asked) return;
       const end = chunk.indexOf(0x0a);
@@ -276,12 +414,14 @@ export async function startControlSocket(
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
     for (const socket of open) socket.destroy();
     await stopped;
+    if (entry !== undefined) rmSync(join(home, CONTROL_PIPE_FILE), { force: true });
     // Gone already when the server removed it itself.
-    if (socketAt(path)?.isSocket()) unlinkSync(path);
+    else if (socketAt(path)?.isSocket()) unlinkSync(path);
   };
   const close = () => (closing ??= shutDown());
   try {
-    chmodSync(path, 0o600);
+    if (entry === undefined) chmodSync(path, 0o600);
+    else writePipeFile(home, entry);
   } catch (error) {
     // Nothing is left listening, or at that path, by a start that failed.
     await close();
@@ -315,6 +455,24 @@ export function controlFailure(
 }
 
 /**
+ * Where a client reaches the engine serving `home`: its socket, or on Windows the pipe its name
+ * file names, with the key its requests carry. With neither there, `NoEngineError`.
+ */
+export function controlTarget(
+  home: string,
+  platform: NodeJS.Platform,
+): { path: string; key?: string } {
+  if (platform === "win32") {
+    const { pipe, key } = readPipeFile(home);
+    return { path: pipe, key };
+  }
+  const path = controlPath(home);
+  checkControlPath(path, platform);
+  if (socketAt(path)?.isSocket() !== true) throw new NoEngineError(`${path} is not a socket.`);
+  return { path };
+}
+
+/**
  * Sends `request` to the engine serving `home` and resolves with its answer. With no socket
  * there, or nothing listening on it, it rejects with `NoEngineError`.
  */
@@ -323,13 +481,14 @@ export function askControl(
   request: ControlRequest,
   platform: NodeJS.Platform,
 ): Promise<ControlAnswer> {
-  const path = controlPath(home);
+  let target: { path: string; key?: string };
   try {
-    checkControlPath(path, platform);
-    if (socketAt(path)?.isSocket() !== true) throw new NoEngineError(`${path} is not a socket.`);
+    target = controlTarget(home, platform);
   } catch (error) {
     return Promise.reject(error instanceof Error ? error : new Error(String(error)));
   }
+  const { path, key } = target;
+  const line = JSON.stringify(key === undefined ? request : { ...request, key });
   return new Promise((resolve, reject) => {
     const socket = connect(path);
     const chunks: Buffer[] = [];
@@ -338,7 +497,7 @@ export function askControl(
       CONTROL_WAIT_MS[request.request],
     );
     socket.once("close", () => clearTimeout(wait));
-    socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
+    socket.on("connect", () => socket.write(`${line}\n`));
     socket.on("data", (chunk: Buffer) => chunks.push(chunk));
     socket.on("error", (error: NodeJS.ErrnoException) => {
       const failure = controlFailure(error, chunks.length > 0);

@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -27,13 +28,21 @@ import {
   controlFailure,
   finishConnection,
   CONTROL_DEADLINE_MS,
+  CONTROL_PIPE_FILE,
   CONTROL_SOCKET,
+  controlTarget,
+  makePipeEntry,
   MAX_CONTROL_CONNECTIONS,
   MAX_CONTROL_REQUEST_BYTES,
+  PIPE_NAME_LIMIT,
+  PIPE_PREFIX,
+  readPipeFile,
+  unkeyed,
+  writePipeFile,
 } from "../src/control.ts";
 import {
   defaultServeHome,
-  personCommandUnavailable,
+  homeOutsideProfileLine,
   pairLink,
   runPair,
   runServe,
@@ -135,12 +144,37 @@ function output() {
   return Object.assign(out, { stream });
 }
 
-/** A person's home and an engine's home inside a folder this test owns. */
+const WINDOWS = process.platform === "win32";
+
+/** A person's home and an engine's home in it, inside a folder this test owns. */
 function homes() {
   const root = tempDir("serve-");
   const personHome = join(root, "person");
   mkdirSync(personHome);
-  return { personHome, home: join(root, "home") };
+  return { personHome, home: join(personHome, "engine") };
+}
+
+/** The file that is there while an engine listens in `home`: its socket, or its pipe's name file. */
+const controlFile = (home: string): string =>
+  join(home, WINDOWS ? CONTROL_PIPE_FILE : CONTROL_SOCKET);
+
+/** `text` with `key` added, when it is a request line that is an object and there is a key. */
+function withKey(text: string, key: string | undefined): string {
+  if (key === undefined) return text;
+  const end = text.endsWith("\n") ? "\n" : "";
+  try {
+    const request: unknown = JSON.parse(text);
+    if (typeof request !== "object" || request === null || Array.isArray(request)) return text;
+    return `${JSON.stringify({ ...request, key })}${end}`;
+  } catch {
+    return text;
+  }
+}
+
+/** Where the engine serving `home` listens, and a request line as a client sends it there. */
+function reach(home: string) {
+  const { path, key } = controlTarget(home, process.platform);
+  return { path, line: (text: string) => withKey(text, key) };
 }
 
 /** A stand-in for what starts a program: it records the launch and starts nothing. */
@@ -231,7 +265,7 @@ const codeOf = (text: string): string => /^Code: (\S+)$/m.exec(text)?.[1] ?? "";
 
 describe("serve", () => {
   it("has a default home of its own under the person's home", () => {
-    expect(defaultServeHome("/made-up/person")).toBe("/made-up/person/.clawtrate-engine");
+    expect(defaultServeHome("/made-up/person")).toBe(join("/made-up/person", ".clawtrate-engine"));
   });
 
   it("listens, says where, keeps its port, and stops on its signal", async () => {
@@ -247,9 +281,10 @@ describe("serve", () => {
         "",
       ].join("\n"),
     );
-    expect(statSync(home).mode & 0o777).toBe(0o700);
+    // Windows has no mode bits: Node's chmod there only sets a file read-only.
+    if (!WINDOWS) expect(statSync(home).mode & 0o777).toBe(0o700);
     await first.stop();
-    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+    expect(existsSync(controlFile(home))).toBe(false);
 
     // The next run takes the port the engine kept in its record, with no device paired: the
     // settings file holds no port.
@@ -274,7 +309,7 @@ describe("serve", () => {
     const serving = await serveIn(personHome, ["--port", String(port)]);
     expect(serving.out.text).toContain(`running in ${defaultServeHome(personHome)}.`);
     expect(serving.out.text).toContain("run: clawtrate-engine pair\n");
-    expect(existsSync(join(defaultServeHome(personHome), CONTROL_SOCKET))).toBe(true);
+    expect(existsSync(controlFile(defaultServeHome(personHome)))).toBe(true);
   });
 
   it("fails plainly on a port in use and never picks another", async () => {
@@ -286,7 +321,7 @@ describe("serve", () => {
     const given = serveIn(personHome, ["--home", home, "--port", String(port)]);
     await expect(given).rejects.toBeInstanceOf(PortTakenError);
     await expect(given).rejects.toThrow(portTaken(port));
-    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+    expect(existsSync(controlFile(home))).toBe(false);
   });
 
   it("counts a port as taken when another program listens on every address", async () => {
@@ -392,10 +427,12 @@ describe("the control socket", () => {
   it("refuses what it does not know and what carries more", async () => {
     const { personHome, home } = homes();
     await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
-    const path = join(home, CONTROL_SOCKET);
+    const { path, line } = reach(home);
     const refused = (reason: string) => `${JSON.stringify({ ok: false, reason })}\n`;
-    expect(await raw(path, '{"request":"secret"}\n')).toBe(refused("unknown request"));
-    expect(await raw(path, '{"request":"status","all":true}\n')).toBe(refused("unknown request"));
+    expect(await raw(path, line('{"request":"secret"}\n'))).toBe(refused("unknown request"));
+    expect(await raw(path, line('{"request":"status","all":true}\n'))).toBe(
+      refused("unknown request"),
+    );
     expect(await raw(path, "not json\n")).toBe(refused("malformed"));
     expect(await raw(path, `${"x".repeat(MAX_CONTROL_REQUEST_BYTES + 1)}`)).toBe(
       refused("too large"),
@@ -410,12 +447,12 @@ describe("the control socket", () => {
     async () => {
       const { personHome, home } = homes();
       await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
-      const path = join(home, CONTROL_SOCKET);
+      const { path, line } = reach(home);
       const silent = Array.from({ length: MAX_CONTROL_CONNECTIONS }, () => raw(path));
       // Past the limit, one is told the engine is busy.
       await new Promise((resolve) => setTimeout(resolve, 200));
       const began = Date.now();
-      expect(await raw(path, '{"request":"status"}\n')).toBe(
+      expect(await raw(path, line('{"request":"status"}\n'))).toBe(
         `${JSON.stringify({ ok: false, reason: "busy" })}\n`,
       );
       expect(Date.now() - began).toBeLessThan(CONTROL_DEADLINE_MS / 2);
@@ -431,7 +468,7 @@ describe("the control socket", () => {
   it("cuts a connection once it has its answer, and says when it is busy", async () => {
     const { personHome, home } = homes();
     await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
-    const path = join(home, CONTROL_SOCKET);
+    const { path, line } = reach(home);
     // Clients that read their answer and never close their side: each place is given back.
     for (let round = 0; round < 2; round++) {
       const answers = await Promise.all(
@@ -440,7 +477,7 @@ describe("the control socket", () => {
           () =>
             new Promise<string>((resolve, reject) => {
               const socket = connectSocket({ path, allowHalfOpen: true }, () =>
-                socket.write('{"request":"status"}\n'),
+                socket.write(line('{"request":"status"}\n')),
               );
               onTestFinished(() => void socket.destroy());
               let got = "";
@@ -479,45 +516,80 @@ describe("the control socket", () => {
   it("is this user's alone, and gone once the engine closes", async () => {
     const { personHome, home } = homes();
     const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
-    const path = join(home, CONTROL_SOCKET);
-    expect(lstatSync(path).isSocket()).toBe(true);
-    expect(lstatSync(path).mode & 0o777).toBe(0o600);
+    const path = controlFile(home);
+    if (WINDOWS) {
+      // A request without the name file's key is refused.
+      const refused = `${JSON.stringify({ ok: false, reason: "not allowed" })}\n`;
+      const { pipe } = readPipeFile(home);
+      expect(await raw(pipe, '{"request":"status"}\n')).toBe(refused);
+      expect(await raw(pipe, '{"request":"status","key":"not-the-key-at-all"}\n')).toBe(refused);
+    } else {
+      expect(lstatSync(path).isSocket()).toBe(true);
+      expect(lstatSync(path).mode & 0o777).toBe(0o600);
+    }
     await serving.stop();
     expect(existsSync(path)).toBe(false);
   });
 
-  it("replaces a socket a dead engine left, and refuses a link or a file", async () => {
+  it.runIf(WINDOWS)("replaces a name file a dead engine left", async () => {
     const { personHome, home } = homes();
-    mkdirSync(home, { mode: 0o700 });
-    const path = join(home, CONTROL_SOCKET);
-    // A socket file no one listens on any more.
-    const left: Server = createServer();
-    await new Promise<void>((resolve) => left.listen(join(home, "left.sock"), resolve));
-    renameSync(join(home, "left.sock"), path);
-    await new Promise((resolve) => left.close(resolve));
-    expect(lstatSync(path).isSocket()).toBe(true);
+    mkdirSync(home);
+    const left = makePipeEntry();
+    writePipeFile(home, left);
+    // A client finds no pipe behind it.
+    await expect(askControl(home, { request: "status" }, process.platform)).rejects.toMatchObject({
+      name: "NoEngineError",
+    });
     const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    expect(readPipeFile(home).pipe).not.toBe(left.pipe);
     expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
       ok: true,
     });
     await serving.stop();
-
-    const elsewhere = join(tempDir("serve-elsewhere-"), "target");
-    writeFileSync(elsewhere, "");
-    symlinkSync(elsewhere, path);
-    const port = String(await freePort());
-    await expect(serveIn(personHome, ["--home", home, "--port", port])).rejects.toThrow(
-      `${path} is not a socket; it is left as it is.`,
-    );
-    expect(lstatSync(path).isSymbolicLink()).toBe(true);
-
-    renameSync(path, join(home, "link"));
-    writeFileSync(path, "kept");
-    await expect(serveIn(personHome, ["--home", home, "--port", port])).rejects.toThrow(
-      "is not a socket",
-    );
-    expect(readFileSync(path, "utf8")).toBe("kept");
+    expect(existsSync(controlFile(home))).toBe(false);
   });
+
+  // Socket files and links: on Windows the engine listens on a pipe its name file names.
+  it.skipIf(WINDOWS)(
+    "replaces a socket a dead engine left, and refuses a link or a file",
+    async () => {
+      const { personHome, home } = homes();
+      mkdirSync(home, { mode: 0o700 });
+      const path = join(home, CONTROL_SOCKET);
+      // A socket file no one listens on any more.
+      const left: Server = createServer();
+      await new Promise<void>((resolve) => left.listen(join(home, "left.sock"), resolve));
+      renameSync(join(home, "left.sock"), path);
+      await new Promise((resolve) => left.close(resolve));
+      expect(lstatSync(path).isSocket()).toBe(true);
+      const serving = await serveIn(personHome, [
+        "--home",
+        home,
+        "--port",
+        String(await freePort()),
+      ]);
+      expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+        ok: true,
+      });
+      await serving.stop();
+
+      const elsewhere = join(tempDir("serve-elsewhere-"), "target");
+      writeFileSync(elsewhere, "");
+      symlinkSync(elsewhere, path);
+      const port = String(await freePort());
+      await expect(serveIn(personHome, ["--home", home, "--port", port])).rejects.toThrow(
+        `${path} is not a socket; it is left as it is.`,
+      );
+      expect(lstatSync(path).isSymbolicLink()).toBe(true);
+
+      renameSync(path, join(home, "link"));
+      writeFileSync(path, "kept");
+      await expect(serveIn(personHome, ["--home", home, "--port", port])).rejects.toThrow(
+        "is not a socket",
+      );
+      expect(readFileSync(path, "utf8")).toBe("kept");
+    },
+  );
 
   it("answers in full a client that reads only once the engine is done with it", async () => {
     const { home } = homes();
@@ -531,10 +603,11 @@ describe("the control socket", () => {
       control: { platform: process.platform },
     });
     onTestFinished(() => engine.close());
-    const socket = connectSocket(join(home, CONTROL_SOCKET));
+    const { path, line } = reach(home);
+    const socket = connectSocket(path);
     onTestFinished(() => void socket.destroy());
     socket.pause();
-    socket.write('{"request":"status"}\n');
+    socket.write(line('{"request":"status"}\n'));
     await new Promise((resolve) => setTimeout(resolve, 100));
     clock.advance(CONTROL_DRAIN_MS);
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -551,7 +624,7 @@ describe("the control socket", () => {
   it("says busy to a client whose request it never reads", async () => {
     const { personHome, home } = homes();
     await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
-    const path = join(home, CONTROL_SOCKET);
+    const { path } = reach(home);
     const silent = Array.from({ length: MAX_CONTROL_CONNECTIONS }, () => {
       const socket = connectSocket(path);
       onTestFinished(() => void socket.destroy());
@@ -644,7 +717,7 @@ describe("the control socket", () => {
     });
     onTestFinished(() => engine.close());
     stand.byHand(443, `http://127.0.0.1:${engine.port}`);
-    const path = join(home, CONTROL_SOCKET);
+    const { path, line } = reach(home);
 
     // Asked with no host, the code waits on the look for the tunnel's host; past the request's
     // deadline it is still answered.
@@ -657,7 +730,7 @@ describe("the control socket", () => {
     // The other places, taken by clients that close while their answers are made: each place is
     // held until its work has ended, and nothing reaches them.
     const closing = Array.from({ length: MAX_CONTROL_CONNECTIONS - 1 }, () => {
-      const socket = connectSocket(path, () => socket.write('{"request":"code"}\n'));
+      const socket = connectSocket(path, () => socket.write(line('{"request":"code"}\n')));
       let got = "";
       socket.on("data", (data) => (got += String(data)));
       return { socket, got: () => got };
@@ -693,10 +766,10 @@ describe("the control socket", () => {
       control: { platform: process.platform },
     });
     onTestFinished(() => engine.close());
-    const path = join(home, CONTROL_SOCKET);
+    const { path, line } = reach(home);
     // One after another, each sends its request and leaves.
     for (let each = 0; each < 30; each++) {
-      const socket = connectSocket(path, () => socket.write('{"request":"tunnel-on"}\n'));
+      const socket = connectSocket(path, () => socket.write(line('{"request":"tunnel-on"}\n')));
       socket.on("error", () => {});
       await new Promise((resolve) => setTimeout(resolve, 10));
       socket.destroy();
@@ -729,11 +802,11 @@ describe("the control socket", () => {
     });
     onTestFinished(() => engine.close());
     stand.byHand(443, `http://127.0.0.1:${engine.port}`);
-    const path = join(home, CONTROL_SOCKET);
+    const { path, line } = reach(home);
     /** As a pipe into a socket tool sends: the text, then the end of what it writes. */
     const piped = (text: string) =>
       new Promise<string>((resolve, reject) => {
-        const socket = connectSocket({ path, allowHalfOpen: true }, () => socket.end(text));
+        const socket = connectSocket({ path, allowHalfOpen: true }, () => socket.end(line(text)));
         onTestFinished(() => void socket.destroy());
         let got = "";
         socket.on("data", (data) => (got += String(data)));
@@ -775,7 +848,7 @@ describe("the control socket", () => {
     await engine.close();
     look.open();
     expect(await waiting).toBe("The engine's answer could not be read.");
-    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+    expect(existsSync(controlFile(home))).toBe(false);
   });
 
   it("cuts a silent connection by the engine's own clock", async () => {
@@ -790,7 +863,7 @@ describe("the control socket", () => {
       control: { platform: process.platform },
     });
     onTestFinished(() => engine.close());
-    const silent = raw(join(home, CONTROL_SOCKET));
+    const silent = raw(reach(home).path);
     await new Promise((resolve) => setTimeout(resolve, 50));
     clock.advance(CONTROL_DEADLINE_MS);
     const cut = await Promise.race([
@@ -817,7 +890,7 @@ describe("the control socket", () => {
     const { home } = homes();
     const engine = await startEngine({ home, ownerSecret: SECRET, agents: agents(), env: {} });
     onTestFinished(() => engine.close());
-    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+    expect(existsSync(controlFile(home))).toBe(false);
   });
 });
 
@@ -911,8 +984,11 @@ describe("how long a request waits", () => {
     // A stand-in engine that reads the request and never answers.
     const home = tempDir("wait-");
     const server = createServer((socket) => socket.on("data", () => heard.open()));
-    await new Promise<void>((resolve) => server.listen(join(home, CONTROL_SOCKET), resolve));
+    const entry = makePipeEntry();
+    const at = WINDOWS ? entry.pipe : join(home, CONTROL_SOCKET);
+    await new Promise<void>((resolve) => server.listen(at, resolve));
     onTestFinished(() => void server.close());
+    if (WINDOWS) writePipeFile(home, entry);
     let heard = gate();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => void vi.useRealTimers());
@@ -1239,6 +1315,8 @@ describe("pair", () => {
     mkdirSync(home, { mode: 0o700 });
     writeFileSync(join(home, CONTROL_SOCKET), "");
     await expect(run([])).rejects.toThrow(new Error(noEngine));
+    // A pipe's name does not grow with the home's path.
+    if (WINDOWS) return;
     // A home whose path is too long for a socket: the line `serve` gives, before any connect.
     const long = join(tempDir("serve-long-"), "h".repeat(120));
     await expect(
@@ -1251,7 +1329,8 @@ describe("pair", () => {
     ).rejects.toThrow("The home's path is too long for its control socket; use a shorter --home.");
   });
 
-  it.skipIf(process.getuid?.() === 0)(
+  // Windows has no mode bits to make a file unreadable with.
+  it.skipIf(process.getuid?.() === 0 || WINDOWS)(
     "says plainly that the home's settings file cannot be read",
     async () => {
       const { personHome, home } = homes();
@@ -1303,14 +1382,87 @@ describe("pair", () => {
 });
 
 describe("on Windows", () => {
-  it("says in one line that the commands are not available yet", () => {
-    expect(personCommandUnavailable("serve", "win32")).toBe(
-      "clawtrate-engine serve is not available on Windows yet.",
-    );
-    expect(personCommandUnavailable("pair", "win32")).toBe(
-      "clawtrate-engine pair is not available on Windows yet.",
-    );
-    expect(personCommandUnavailable("serve", "darwin")).toBeUndefined();
-    expect(personCommandUnavailable("pair", "linux")).toBeUndefined();
+  it("runs pair, status, sharing off and tunnel off through the pipe's name file", async () => {
+    const { personHome, home } = homes();
+    const noEngine = `No engine is running in ${home}; start one with: clawtrate-engine serve --home ${home}`;
+    const options = { argv: ["--home", home], personHome, platform: "win32" as const };
+    for (const run of [runPair, runStatus, runSharingOff, runTunnelOff]) {
+      const out = output();
+      await expect(run({ ...options, stdout: out.stream })).rejects.toThrow(new Error(noEngine));
+      expect(out.text).toBe("");
+    }
+  });
+
+  it("names each pipe with the prefix and a new random part, in a file made new", () => {
+    const home = tempDir("pipe-");
+    expect(() => readPipeFile(home)).toThrow(expect.objectContaining({ name: "NoEngineError" }));
+    const first = makePipeEntry();
+    expect(first.pipe.startsWith("\\\\.\\pipe\\clawtrate-engine-")).toBe(true);
+    expect(first.pipe.length).toBeLessThanOrEqual(PIPE_NAME_LIMIT);
+    writePipeFile(home, first);
+    expect(readPipeFile(home)).toEqual(first);
+    expect(controlTarget(home, "win32")).toEqual({ path: first.pipe, key: first.key });
+    // A file a run that died left is replaced whole, and nothing else is left beside it.
+    const second = makePipeEntry();
+    expect(second.pipe).not.toBe(first.pipe);
+    expect(second.key).not.toBe(first.key);
+    writePipeFile(home, second);
+    expect(readPipeFile(home)).toEqual(second);
+    expect(readdirSync(home)).toEqual([CONTROL_PIPE_FILE]);
+  });
+
+  it("refuses a name file that is not the engine's", () => {
+    const home = tempDir("pipe-");
+    const path = join(home, CONTROL_PIPE_FILE);
+    const { pipe, key } = makePipeEntry();
+    const refused = `${path} does not name the engine's pipe; it is left as it is.`;
+    const malformed = [
+      "not json",
+      "[]",
+      JSON.stringify({ pipe }),
+      JSON.stringify({ pipe, key, more: true }),
+      JSON.stringify({ pipe: "\\\\.\\pipe\\another-program", key }),
+      JSON.stringify({ pipe: "\\\\remote\\pipe\\clawtrate-engine-abc", key }),
+      JSON.stringify({ pipe: `${PIPE_PREFIX}${"a".repeat(PIPE_NAME_LIMIT)}`, key }),
+      JSON.stringify({ pipe: `${PIPE_PREFIX}abc\\..\\other`, key }),
+      JSON.stringify({ pipe, key: "short" }),
+      `${JSON.stringify({ pipe, key })}${" ".repeat(2000)}`,
+    ];
+    for (const text of malformed) {
+      writeFileSync(path, text);
+      expect(() => readPipeFile(home)).toThrow(new Error(refused));
+      expect(readFileSync(path, "utf8")).toBe(text);
+    }
+    rmSync(path);
+    mkdirSync(path);
+    expect(() => readPipeFile(home)).toThrow(new Error(refused));
+  });
+
+  it("takes a request only with the key, and passes it on without it", () => {
+    const { key } = makePipeEntry();
+    expect(unkeyed(JSON.stringify({ request: "status", key }), key)).toBe('{"request":"status"}');
+    for (const line of ['{"request":"status"}', `{"request":"status","key":"${key}x"}`]) {
+      expect(unkeyed(line, key)).toEqual({ ok: false, reason: "not allowed" });
+    }
+    expect(unkeyed('{"request":"status","key":5}', key)).toEqual({
+      ok: false,
+      reason: "not allowed",
+    });
+    // Not a request at all: answered as malformed by the engine.
+    expect(unkeyed("not json", key)).toBe("not json");
+  });
+
+  it("says once when the home is outside the person's own folder", () => {
+    const person = "C:\\made\\up\\person";
+    const insides = [person, `${person}\\.clawtrate-engine`, "c:/MADE/up/Person/..engine"];
+    for (const inside of insides) {
+      expect(homeOutsideProfileLine(inside, person, "win32")).toBeUndefined();
+    }
+    for (const outside of ["D:\\engine", "C:\\made\\up\\personal", "C:\\made\\up\\other"]) {
+      expect(homeOutsideProfileLine(outside, person, "win32")).toBe(
+        `Other accounts on this computer may be able to read ${outside}, as it is outside your user folder.`,
+      );
+    }
+    expect(homeOutsideProfileLine("/srv/engine", "/made-up/person", "linux")).toBeUndefined();
   });
 });

@@ -602,6 +602,68 @@ jobs:
           path: test-results/
           retention-days: 3
 
+  # The engine's and its agents' unit tests on Windows, then one run of the engine there with no
+  # agent program: serve in a temporary home, status, pair and sharing off from separate processes,
+  # then a stop by Ctrl+Break, after which the pipe's name file must be gone. No agent program is
+  # installed or started.
+  windows-engine:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run the engine's and the agents' tests on Windows
+        run: pnpm exec vitest run packages/engine/test packages/agents/test
+      # Python starts serve in a process group of its own, the one way a script can send it the
+      # Ctrl+Break a console gives.
+      - name: Serve, status, pair, sharing off and stop, on Windows
+        shell: python
+        run: |
+          import os, re, signal, subprocess, tempfile, time
+          home = os.path.join(tempfile.mkdtemp(), "engine")
+          name_file = os.path.join(home, "control.pipe")
+          engine = ["node", os.path.join("packages", "engine", "src", "bin.ts")]
+          serve = subprocess.Popen(
+              engine + ["serve", "--home", home],
+              creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+          )
+          try:
+              deadline = time.monotonic() + 60
+              while not os.path.exists(name_file):
+                  assert serve.poll() is None, f"serve exited with {serve.returncode}"
+                  assert time.monotonic() < deadline, "serve did not start within a minute"
+                  time.sleep(0.2)
+
+              def run(*args):
+                  done = subprocess.run(
+                      engine + list(args) + ["--home", home],
+                      capture_output=True, text=True, timeout=60,
+                  )
+                  print(done.stdout, done.stderr, sep="")
+                  assert done.returncode == 0, f"{' '.join(args)} exited with {done.returncode}"
+                  return done.stdout
+
+              assert re.search(r"^The engine \S+ listens on 127\.0\.0\.1:\d+\.$", run("status"), re.M)
+              assert re.search(r"^Code: [A-Z2-7]{20}$", run("pair", "--host", "engine.example"), re.M)
+              assert "Sharing is on, with 0 devices." in run("status")
+              assert run("sharing", "off") == "Sharing is off. Every device has to pair again.\n"
+              assert "Sharing is off." in run("status")
+              serve.send_signal(signal.CTRL_BREAK_EVENT)
+              assert serve.wait(timeout=60) == 0, f"serve exited with {serve.returncode}"
+          finally:
+              if serve.poll() is None:
+                  serve.kill()
+          assert not os.path.exists(name_file), "serve left its pipe's name file"
+          print("serve stopped and left no name file")
+
   # The packaged Keychain check (docs/development/packaging.md), by hand only: it needs a default
   # login keychain no person uses, so the job makes one on a runner that is discarded afterwards.
   keychain:

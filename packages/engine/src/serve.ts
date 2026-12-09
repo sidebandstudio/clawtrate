@@ -1,9 +1,10 @@
 // `clawtrate-engine serve`, `pair`, `status` and `sharing off`: the engine on a computer nobody
-// sits at. `serve` runs it in the foreground; the others reach it through its control socket.
+// sits at. `serve` runs it in the foreground; the others reach it through its control socket (a
+// named pipe on Windows).
 import { randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import type { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
@@ -127,6 +128,23 @@ const announced = (starter: TunnelStarter, stdout: Writable): TunnelStarter => (
   },
 });
 
+/**
+ * On Windows, the line for a home outside the person's own folder. The engine sets no access list
+ * there: inside the person's folder, the profile's own (the person, the system and administrators)
+ * keeps the home theirs; anywhere else, the folder's may not.
+ */
+export function homeOutsideProfileLine(
+  home: string,
+  personHome: string,
+  platform: NodeJS.Platform,
+): string | undefined {
+  if (platform !== "win32") return undefined;
+  const inside = win32.relative(win32.resolve(personHome), win32.resolve(home));
+  const out = inside === ".." || inside.startsWith("..\\") || win32.isAbsolute(inside);
+  if (!out) return undefined;
+  return `Other accounts on this computer may be able to read ${home}, as it is outside your user folder.`;
+}
+
 /** A secret for this run alone, in memory only: nothing ever needs it. */
 const runSecret = (): string => randomBytes(48).toString("base64url");
 
@@ -192,8 +210,10 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     if (options.stop.aborted) return close();
     options.stop.addEventListener("abort", close, { once: true });
   });
+  const outside = homeOutsideProfileLine(home, options.personHome, options.platform);
   options.stdout.write(
     [
+      ...(outside === undefined ? [] : [outside]),
       `The engine is running in ${home}.`,
       `It listens on 127.0.0.1:${engine.port}.`,
       `To let a device in, run: clawtrate-engine pair${values.home === undefined ? "" : ` --home ${values.home}`}`,
@@ -202,13 +222,6 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   );
   return { engine, closed };
 }
-
-/** The line for a command that is not available on `platform`; undefined where it is. */
-export const personCommandUnavailable = (
-  command: string,
-  platform: NodeJS.Platform,
-): string | undefined =>
-  platform === "win32" ? `clawtrate-engine ${command} is not available on Windows yet.` : undefined;
 
 export interface ControlCommandOptions {
   /** The arguments after the command. */

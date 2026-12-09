@@ -16,14 +16,7 @@ import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
 import { askControl } from "./control.ts";
 import { realEngineOptions } from "./real.ts";
-import {
-  personCommandUnavailable,
-  runPair,
-  runServe,
-  runSharingOff,
-  runStatus,
-  runTunnelOff,
-} from "./serve.ts";
+import { runPair, runServe, runSharingOff, runStatus, runTunnelOff } from "./serve.ts";
 import { runBounded, runService } from "./service.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
@@ -152,14 +145,20 @@ const fail = (error: unknown): never => {
 /** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
 async function personCommand(command: string, argv: readonly string[]): Promise<void> {
   const { platform } = process;
-  const unavailable = personCommandUnavailable(command, platform);
-  if (unavailable !== undefined) return fail(new Error(unavailable));
   const personHome = homedir();
   const { stdout } = process;
   if (command === "serve") {
     const stop = new AbortController();
     process.once("SIGTERM", () => stop.abort());
     process.once("SIGINT", () => stop.abort());
+    // A Windows console gives Ctrl+C (SIGINT), Ctrl+Break (SIGBREAK) and its closing (SIGHUP, after
+    // which Windows ends the process within seconds). Ending the process itself (the Task
+    // Manager's "End task" on it) gives none: the pipe goes with the process, the name file stays,
+    // a client then finds no pipe behind it and says no engine runs, and the next start replaces it.
+    if (platform === "win32") {
+      process.once("SIGBREAK", () => stop.abort());
+      process.once("SIGHUP", () => stop.abort());
+    }
     const real = realEngineOptions(process.env);
     const { closed } = await runServe({
       argv,

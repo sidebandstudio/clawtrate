@@ -29,29 +29,33 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 describe("the control socket", () => {
-  it("is closed and removed when its mode cannot be set", async () => {
-    const home = join(tempDir("control-mode-"), "home");
-    failing.on = true;
-    const start = startEngine({
-      home,
-      ownerSecret: SECRET,
-      agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
-      env: {},
-      control: { platform: process.platform },
-    });
-    await expect(start).rejects.toThrow("not permitted");
-    failing.on = false;
-    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
-    // The home is free again: the next engine starts and opens its socket.
-    const engine = await startEngine({
-      home,
-      ownerSecret: SECRET,
-      agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
-      env: {},
-      control: { platform: process.platform },
-    });
-    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(true);
-    await engine.close();
-    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
-  });
+  // Windows has no socket file whose mode is set: the engine listens on a named pipe there.
+  it.skipIf(process.platform === "win32")(
+    "is closed and removed when its mode cannot be set",
+    async () => {
+      const home = join(tempDir("control-mode-"), "home");
+      failing.on = true;
+      const start = startEngine({
+        home,
+        ownerSecret: SECRET,
+        agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+        env: {},
+        control: { platform: process.platform },
+      });
+      await expect(start).rejects.toThrow("not permitted");
+      failing.on = false;
+      expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+      // The home is free again: the next engine starts and opens its socket.
+      const engine = await startEngine({
+        home,
+        ownerSecret: SECRET,
+        agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+        env: {},
+        control: { platform: process.platform },
+      });
+      expect(existsSync(join(home, CONTROL_SOCKET))).toBe(true);
+      await engine.close();
+      expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+    },
+  );
 });
