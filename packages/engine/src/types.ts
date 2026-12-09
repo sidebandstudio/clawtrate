@@ -3,6 +3,7 @@ import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ImportView } from "./import/record.ts";
+import type { SettingsView } from "./settings.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type {
@@ -86,7 +87,8 @@ export interface Receipt {
 }
 
 /** What a decider may read. */
-export interface StateView extends BotView, MakeView, CheckInView, ImportView, SubscriptionView {
+export interface StateView
+  extends BotView, MakeView, CheckInView, ImportView, SubscriptionView, SettingsView {
   task(id: string): Task | undefined;
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;

@@ -4,8 +4,18 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Takes the kept commands' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_KEPT_COMMANDS = `
+  ALTER TABLE bots DROP COLUMN label;
+  ALTER TABLE messages DROP COLUMN reactions_json;
+  DROP TABLE settings;
+  ALTER TABLE turns DROP COLUMN stop_reason;
+  DROP INDEX messages_handed;
+`;
+
 /** Takes the home identity's migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_HOME_IDENTITY = `
+  ${BEFORE_KEPT_COMMANDS}
   ALTER TABLE subscriptions DROP COLUMN home_identity;
   ALTER TABLE subscriptions DROP COLUMN home_changed;
 `;
