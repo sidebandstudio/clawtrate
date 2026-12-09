@@ -475,10 +475,11 @@ describe("bots on another computer", () => {
       kind: "failed",
       name: "studio.example.net",
     });
-    // Paste gets a setup link from the clipboard, written again, and nothing else.
+    // Paste gets a setup link from the clipboard, written again, and nothing else: the host as
+    // written, the code in the engine's case.
     expect(
       pastedSetupLink(`  CLAWTRATE://pair?code=abcdefghijklmnopqrst&host=Studio.example.net `),
-    ).toBe("clawtrate://pair?host=studio.example.net&code=ABCDEFGHIJKLMNOPQRST");
+    ).toBe("clawtrate://pair?host=Studio.example.net&code=ABCDEFGHIJKLMNOPQRST");
     for (const other of [
       "my password",
       "ws://studio.example.net/ws",
