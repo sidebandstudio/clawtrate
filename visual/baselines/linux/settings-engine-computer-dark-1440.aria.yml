@@ -14,7 +14,7 @@
     - heading "Computer" [level=3]
     - text: This Mac Your bots run here. Running
     - button "Details"
-    - text: Paired devices isn't available yet.
+    - text: Connecting a phone isn't available yet.
   - status
 - navigation "Bots":
   - button "Routines"

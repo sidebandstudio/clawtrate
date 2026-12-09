@@ -91,7 +91,7 @@
           - radio "Work, Through Codex on this Mac." [checked]: Work Through Codex on this Mac.
         - listitem:
           - radio "Your Claude plan, Through Claude Code on this Mac., Not on this Mac" [disabled]: Your Claude plan Through Claude Code on this Mac. Not on this Mac
-    - paragraph: A run in progress finishes on Your ChatGPT plan. The next run uses Work.
+    - paragraph: A run in progress finishes on your ChatGPT plan. The next run uses Work.
     - button "Save"
     - button "Cancel"
   - status: Otto is no longer locked

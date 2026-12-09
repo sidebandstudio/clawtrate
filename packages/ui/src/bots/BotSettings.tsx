@@ -708,26 +708,38 @@ export function BotSettings({
               aria-label={`Account: ${[label, engine ? null : wordText].filter(Boolean).join(", ")}. Open.`}
               onClick={() => go("account")}
             >
-              <span>Account</span>
-              <span className="b-open-value">
-                {label && (
-                  <span className="b-ellipsis" title={label}>
-                    {label}
+              {engine ? (
+                // The account's name is never cut: it wraps, under "Account" when it doesn't fit
+                // beside it. Bound or locked is the gateway's account binding: not said here.
+                <span className="b-open-body">
+                  <span>Account</span>
+                  {label && (
+                    <span className="b-open-value">
+                      <span>{label}</span>
+                    </span>
+                  )}
+                </span>
+              ) : (
+                <>
+                  <span>Account</span>
+                  <span className="b-open-value">
+                    {label && (
+                      <span className="b-ellipsis" title={label}>
+                        {label}
+                      </span>
+                    )}
+                    <span
+                      className="b-state"
+                      data-tone={word === "stale" || word === "no-account" ? "warn" : undefined}
+                      data-testid="account-word"
+                    >
+                      {word === "locked" && <LockIcon />}
+                      {(word === "stale" || word === "no-account") && <WarnIcon />}
+                      {wordText}
+                    </span>
                   </span>
-                )}
-                {/* Bound or locked is the gateway's account binding: not said on the engine. */}
-                {!engine && (
-                  <span
-                    className="b-state"
-                    data-tone={word === "stale" || word === "no-account" ? "warn" : undefined}
-                    data-testid="account-word"
-                  >
-                    {word === "locked" && <LockIcon />}
-                    {(word === "stale" || word === "no-account") && <WarnIcon />}
-                    {wordText}
-                  </span>
-                )}
-              </span>
+                </>
+              )}
               <ChevronIcon />
             </button>
           </div>

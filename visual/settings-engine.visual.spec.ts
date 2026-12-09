@@ -184,15 +184,38 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page, true);
       const tab = page.getByTestId("bot-settings");
       const row = tab.locator('[data-bs="account"]');
-      // The plan's whole name, never cut; its line stays on the Account page.
-      const name = row.locator(".b-ellipsis");
+      // The plan's whole name; its line stays on the Account page.
+      const name = row.locator(".b-open-value > span");
       await expect(name).toHaveText("Your ChatGPT plan");
-      expect(await name.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
       await expect(row).not.toContainText("Through Codex on this Mac.");
       await expect(tab.getByTestId("account-word")).toHaveCount(0);
       await expect(tab.getByRole("switch", { name: /Fast mode/ })).toHaveCount(0);
       await expect(tab.getByText(/gateway/)).toHaveCount(0);
       await picture(page, `bot-settings-bound-engine-dark-${size.name}.png`);
+      // A subscription's longest name (60 characters) is never cut: it wraps, inside the row.
+      const long = "Work subscription for the client projects of the design team";
+      await page.evaluate((long) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "codex:codex" ? { ...each, label: long, title: long } : each,
+            ),
+          },
+        }));
+      }, long);
+      await expect(name).toHaveText(long);
+      expect(
+        await name.evaluate((each) => {
+          const box = each.getBoundingClientRect();
+          const button = each.closest("button")!.getBoundingClientRect();
+          return each.scrollWidth <= each.clientWidth && box.right <= button.right;
+        }),
+      ).toBe(true);
       // Its model menu keeps the one default: nothing to refresh or read more of.
       await tab.getByTestId("model-select").click();
       const menu = page.getByRole("menu", { name: "Model" });
@@ -226,22 +249,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(tab.locator('[data-bs="connect"]')).toHaveCount(0);
       await choices.getByRole("radio", { name: /^Work/ }).click();
       await picture(page, `bot-change-account-engine-dark-${size.name}.png`);
-      // With a run under way, the plan's title inside the sentence starts lower-case.
-      await page.evaluate(() => {
-        const { clawtrateFixture } = window as unknown as {
-          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-        };
-        clawtrateFixture.setState((state) => {
-          const key = "agent:otto:disk-space";
-          const kept = state.transcripts[key]!;
-          const runs = kept.runs.map((run, index) =>
-            index === kept.runs.length - 1
-              ? { ...run, state: "running" as const, endedAt: null }
-              : run,
-          );
-          return { ...state, transcripts: { ...state.transcripts, [key]: { ...kept, runs } } };
-        });
-      });
+      // A run is under way: the plan's title inside the sentence starts lower-case.
       await expect(
         tab.getByText("A run in progress finishes on your ChatGPT plan. The next run uses Work."),
       ).toBeVisible();

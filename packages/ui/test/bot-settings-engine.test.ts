@@ -197,7 +197,7 @@ describe("a bot's Settings on the engine", () => {
     // The plan's whole name, with no line under the row's name (the Account page keeps it); no
     // fast mode, which the engine doesn't answer yet.
     expect(html).toContain(
-      '<span class="b-ellipsis" title="Your ChatGPT plan">Your ChatGPT plan</span>',
+      '<span class="b-open-body"><span>Account</span><span class="b-open-value"><span>Your ChatGPT plan</span></span></span>',
     );
     expect(html).not.toContain("Through Codex on this Mac.");
     expect(html).not.toContain("Fast mode");
