@@ -75,6 +75,8 @@ export interface BotRow {
   renameId: string | null;
   /** Goes up each time the list of what its agent offers by name changes. */
   commandsRev: number;
+  /** Goes up each time its picture changes. */
+  pictureRev: number;
 }
 
 export interface BotView {
@@ -112,12 +114,13 @@ const toBot = (row: Row): BotRow => ({
   previousName: row.previous_name == null ? null : String(row.previous_name),
   renameId: row.rename_id == null ? null : String(row.rename_id),
   commandsRev: Number(row.commands_rev ?? 0),
+  pictureRev: Number(row.picture_rev ?? 0),
 });
 
 /** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
 const BOT_COLUMNS = `id, name, label, picture_json, agent, model, effort, fast, permissions, subscription,
   created_at, status, failure, removed_entry, pending, name_by, previous_name, rename_id,
-  commands_rev`;
+  commands_rev, picture_rev`;
 
 /** Every bot, oldest first. */
 export function listBotRows(db: DatabaseSync): BotRow[] {
@@ -126,7 +129,8 @@ export function listBotRows(db: DatabaseSync): BotRow[] {
 
 export const toShellBot = (row: BotRow): ShellBot => {
   const { id, name, label, picture, agent, model, effort, fast, permissions, subscription } = row;
-  const { createdAt, status, failure, nameBy, previousName, renameId, commandsRev } = row;
+  const { createdAt, status, failure, nameBy, previousName, renameId, commandsRev, pictureRev } =
+    row;
   return {
     id,
     name,
@@ -145,6 +149,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     previousName,
     renameId,
     commandsRev,
+    pictureRev,
   };
 };
 
@@ -281,6 +286,13 @@ export function removal(row: BotRow | undefined, at: number, extra: Payload = {}
     payload: { botId: bot.id, at, failed: bot.status === "failed", ...extra },
   }));
 }
+
+/**
+ * The count a bot's row takes when file work that settles now leaves it with `bot`'s picture: up
+ * by one when it has one, nothing to change when it has none.
+ */
+const pictured = (row: BotRow, bot: Bot | undefined): Payload =>
+  bot?.picture == null ? {} : { pictureRev: row.pictureRev + 1 };
 
 function settled(payload: Payload): Decision {
   return { events: [{ kind: "bot.settled", payload }], effects: [] };
@@ -565,26 +577,41 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
   "bot.settle"(state, command, newId) {
-    const { botId, work, ok, bot, entry, failure, rename, requestId, subscription, makeId } =
-      command.payload as {
-        botId: string;
-        work: BotWork;
-        ok: boolean;
-        bot?: Bot;
-        entry?: string | null;
-        failure?: BotFailure;
-        rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string; undoes?: string };
-        requestId?: string;
-        subscription?: string;
-        makeId?: string;
-      };
+    const {
+      botId,
+      work,
+      ok,
+      bot,
+      entry,
+      failure,
+      rename,
+      requestId,
+      subscription,
+      makeId,
+      pictureSet,
+    } = command.payload as {
+      botId: string;
+      work: BotWork;
+      ok: boolean;
+      bot?: Bot;
+      entry?: string | null;
+      failure?: BotFailure;
+      rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string; undoes?: string };
+      requestId?: string;
+      subscription?: string;
+      makeId?: string;
+      /** The work set, replaced or cleared the bot's picture. */
+      pictureSet?: true;
+    };
     const row = state.bot(botId);
     if (row === undefined) return NOTHING;
     const failed = ok ? null : (failure ?? "unavailable");
     if (work === "create") {
       if (row.status !== "creating") return NOTHING;
       return settled(
-        ok ? { botId, status: "ready", bot } : { botId, status: "failed", failure: failed },
+        ok
+          ? { botId, status: "ready", bot, ...pictured(row, bot) }
+          : { botId, status: "failed", failure: failed },
       );
     }
     if (work === "purge" && ok) {
@@ -595,6 +622,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     if (typeof requestId === "string") patch.requestId = requestId;
     if (ok && bot !== undefined) patch.bot = bot;
     if (ok && subscription !== undefined) patch.subscription = subscription;
+    if (ok && pictureSet === true) patch.pictureRev = row.pictureRev + 1;
     if (ok && work === "remove") Object.assign(patch, { status: "removed", entry: entry ?? null });
     if (ok && work === "restore") Object.assign(patch, { status: "ready", entry: null });
     // An undo's removal marks the line of the make undone in the write that removes the bot.
@@ -667,7 +695,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
       let patch: Payload = {};
       if ((row.status === "creating" || row.status === "failed") && bot !== undefined) {
-        patch = { status: "ready", bot, failure: null };
+        patch = { status: "ready", bot, failure: null, ...pictured(row, bot) };
       } else if (row.status === "creating") {
         patch = { status: "failed", failure: "interrupted" };
       } else if (row.status === "ready" && !present.has(row.id)) {
@@ -695,8 +723,9 @@ const insertBot = (
 ): void => {
   db.prepare(
     `INSERT INTO bots (id, name, label, picture_json, agent, model, effort, fast, permissions,
-       created_at, status, subscription)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       created_at, status, subscription, picture_rev)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+       COALESCE((SELECT rev + 1 FROM purged_picture_revs WHERE bot_id = ?), 0) + ?)`,
   ).run(
     bot.id,
     bot.name,
@@ -710,6 +739,9 @@ const insertBot = (
     bot.createdAt,
     status,
     subscription,
+    bot.id,
+    // A bot found ready has its picture already; one being made has it when its work settles.
+    status === "ready" && bot.picture !== null ? 1 : 0,
   );
 };
 
@@ -784,6 +816,12 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     if (typeof payload.subscription === "string") {
       db.prepare("UPDATE bots SET subscription = ? WHERE id = ?").run(payload.subscription, id);
     }
+    if (typeof payload.pictureRev === "number") {
+      db.prepare("UPDATE bots SET picture_rev = MAX(picture_rev, ?) WHERE id = ?").run(
+        payload.pictureRev,
+        id,
+      );
+    }
     keepSubscription(db, id);
     forgetCommandsOf(db, id);
     db.prepare(
@@ -824,6 +862,11 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
     }
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
+    // Kept, so a bot made later under its id counts on from it.
+    db.prepare(
+      `INSERT INTO purged_picture_revs (bot_id, rev) SELECT id, picture_rev FROM bots WHERE id = ?
+       ON CONFLICT (bot_id) DO UPDATE SET rev = excluded.rev`,
+    ).run(id);
     db.prepare("DELETE FROM bots WHERE id = ?").run(id);
     // Its makes go with it, made or making: their lines went with its tasks.
     db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);

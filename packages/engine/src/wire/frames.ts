@@ -368,6 +368,12 @@ export interface Turn {
    * end when it ended stopped. Null for a person's stop and every other end.
    */
   stopReason: StopReason | null;
+  /**
+   * Whether the message that started it was given to the agent's program: false until then, and
+   * for a turn that ended without it. A person's message whose turn ended with it false can be
+   * removed with `message.delete`; with it true it cannot.
+   */
+  handed: boolean;
 }
 
 export interface WorkItem {
@@ -453,6 +459,12 @@ export interface ShellBot {
   renameId: string | null;
   /** Goes up each time the list `bot.commands` answers changes: a client then reads it again. */
   commandsRev: number;
+  /**
+   * Goes up each time the bot's picture changes, its file replaced by one of the same name
+   * included: a client then reads `bot.picture` again. 1 for a bot made with a picture, 0 without;
+   * never down, and never a count an earlier bot of the same id had.
+   */
+  pictureRev: number;
 }
 
 /**

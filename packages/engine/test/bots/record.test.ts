@@ -41,11 +41,13 @@ import {
   type EngineRecord,
   type Shell,
   type ShellBot,
+  type StoredEvent,
 } from "../../src/index.ts";
 import { checkInstructions } from "../../src/bots/index.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
 import {
   BEFORE_KEPT_COMMANDS,
+  BEFORE_PICTURE_REV,
   createTask,
   recordPath,
   sendMessage,
@@ -224,6 +226,7 @@ describe("bots in the record", () => {
       "nextCheckInAt",
       "permissions",
       "picture",
+      "pictureRev",
       "previousName",
       "renameId",
       "status",
@@ -727,6 +730,106 @@ describe("bots in the record", () => {
     });
     expect(await resolve("nobody")).toBeUndefined();
     expect(await resolve("later")).toBeUndefined();
+  });
+});
+
+describe("a bot's picture count", () => {
+  const png = (last: number) => ({ bytes: Buffer.from([...PNG, last]).toString("base64") });
+  const rev = async (e: Awaited<ReturnType<typeof engine>>, id = "notes") =>
+    (await e.settle(id))?.pictureRev;
+
+  it("goes up as the picture is set, replaced under the same name and cleared, in the shell and the event", async () => {
+    const e = await engine();
+    const settled: StoredEvent[] = [];
+    e.record.subscribe((event) => {
+      if (event.kind === "bot.settled") settled.push(event);
+    });
+    await e.ready();
+    expect(await rev(e)).toBe(0);
+    const steps: [unknown, unknown][] = [
+      [png(1), "picture.png"],
+      [png(2), "picture.png"],
+      [
+        { creature: "owl", colour: "teal" },
+        { creature: "owl", colour: "teal" },
+      ],
+      [null, null],
+    ];
+    for (const [n, [picture, shown]] of steps.entries()) {
+      settled.length = 0;
+      await e.command("bot.picture", { botId: "notes", picture });
+      expect(await e.settle("notes")).toMatchObject({ picture: shown, pictureRev: n + 1 });
+      expect(settled.map((event) => event.payload.pictureRev)).toEqual([n + 1]);
+    }
+    expect(e.row("notes")).toMatchObject({ picture_rev: steps.length });
+    // A change that is not the picture leaves it.
+    await e.command("bot.rename", { botId: "notes", name: "Journal" });
+    expect(await rev(e)).toBe(steps.length);
+  });
+
+  it("is left as it was by a refused picture and by picture work that fails", async () => {
+    const e = await engine({
+      "bot.picture": async (effect) => ({
+        kind: "bot.settle",
+        payload: {
+          botId: effect.payload.botId,
+          work: "change",
+          ok: false,
+          failure: "unavailable",
+          requestId: effect.payload.requestId,
+        },
+      }),
+    });
+    await e.ready({ ...NOTES, picture: png(1) });
+    expect(await rev(e)).toBe(1);
+    expect(
+      await e.command("bot.picture", { botId: "notes", picture: { bytes: "not base64!" } }),
+    ).toMatchObject({ ok: false });
+    expect(await e.command("bot.picture", { botId: "notes", picture: png(2) })).toMatchObject({
+      ok: true,
+    });
+    expect(await e.settle("notes")).toMatchObject({ failure: "unavailable", pictureRev: 1 });
+  });
+
+  it("starts at 1 for a bot made with a picture and 0 without, and never repeats for a purged bot's id", async () => {
+    const e = await engine();
+    await e.ready({ ...NOTES, picture: png(1) });
+    await e.ready({ ...NOTES, name: "Diary" });
+    expect([await rev(e), await rev(e, "diary")]).toEqual([1, 0]);
+    await e.command("bot.picture", { botId: "notes", picture: png(2) });
+    expect(await rev(e)).toBe(2);
+
+    await e.command("bot.remove", { botId: "notes" });
+    await e.settle("notes");
+    await e.command("bot.purge", { botId: "notes" });
+    expect(await e.settle("notes")).toBeUndefined();
+    // Made again under the same id: on past the last count, with a picture or without.
+    await e.ready(NOTES);
+    expect(await rev(e)).toBe(3);
+    await e.command("bot.remove", { botId: "notes" });
+    await e.settle("notes");
+    await e.command("bot.purge", { botId: "notes" });
+    await e.settle("notes");
+    await e.ready({ ...NOTES, picture: png(3) });
+    expect(await rev(e)).toBe(5);
+  });
+
+  it("opens a record from before with 1 for a bot with a picture and 0 for one without", () => {
+    const path = recordPath();
+    testRecord(path).close();
+    const db = new DatabaseSync(path);
+    db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+      VALUES ('bot-2', 'Pic', '"picture.png"', 'codex', 'full', 1, 'ready')`);
+    db.exec(`${BEFORE_PICTURE_REV} UPDATE meta SET value = '24' WHERE key = 'schema_version';`);
+    db.close();
+    expect(
+      testRecord(path)
+        .shell()
+        .bots.map((bot) => [bot.id, bot.pictureRev]),
+    ).toEqual([
+      ["bot-1", 0],
+      ["bot-2", 1],
+    ]);
   });
 });
 
@@ -1343,6 +1446,9 @@ describe("a copy of a bot", () => {
       ...settings,
       createdAt: 1000,
     });
+    // The copy's picture is its own first one.
+    const revOf = (id: string) => w.record.shell().bots.find((bot) => bot.id === id)?.pictureRev;
+    expect([revOf("notes"), revOf("notes-copy")]).toEqual([1, 1]);
     const skills = (id: string) =>
       listBotFiles(w.root, id).filter((file) => file.name.startsWith("skills/"));
     expect(skills("notes-copy")).toEqual(skills("notes"));

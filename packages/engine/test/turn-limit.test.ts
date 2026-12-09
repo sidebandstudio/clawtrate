@@ -146,6 +146,7 @@ describe("the turn limit", () => {
     const events = e.record.eventsAfter(at, { taskId: e.taskId });
     expect(events.find((event) => event.kind === "turn.stopping")?.payload).toEqual({
       turnId: first?.id,
+      handed: true,
       reason: "limit",
     });
     expect(events.find((event) => event.kind === "turn.ended")?.payload).toMatchObject({

@@ -1,6 +1,6 @@
 import { cleanText } from "@clawtrate/agents";
 import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
-import { MAX_UNSENT_FILE_BYTES, messageFiles } from "../tools/put.ts";
+import { MAX_UNSENT_FILE_BYTES, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
   LINE_SKILL_CHARS,
   LINK_ARCHIVED,
@@ -30,7 +30,6 @@ import type {
   Payload,
   StateView,
   Task,
-  TaskFile,
   TaskLink,
   Turn,
 } from "../types.ts";
@@ -102,11 +101,19 @@ const startOf = (taskId: string, turnId: string, messageId: string): NewEffect =
   diesWithAgent: true,
 });
 
-/** A turn for the message, waiting in its task's lane. */
-function queueTurn(taskId: string, messageId: string, newId: () => string): Decided {
+/**
+ * A turn for the message, waiting in its task's lane. `handed`: whether the message was given to
+ * the agent's program already, which a new turn with no item or request has from its message.
+ */
+function queueTurn(
+  taskId: string,
+  messageId: string,
+  newId: () => string,
+  handed = false,
+): Decided {
   const turnId = newId();
   return {
-    events: [{ kind: "turn.queued", taskId, payload: { turnId, messageId } }],
+    events: [{ kind: "turn.queued", taskId, payload: { turnId, messageId, handed } }],
     effects: [startOf(taskId, turnId, messageId)],
   };
 }
@@ -125,7 +132,7 @@ export function sendToTask(
   from: {
     checkInId?: string;
     fromBot?: string;
-    files?: TaskFile[];
+    files?: NamedFile[];
     links?: TaskLink[];
     byClient?: true;
   } = {},
@@ -135,7 +142,15 @@ export function sendToTask(
   const ordinal = nextOrdinal(state, taskId);
   const { effects, events } = queueTurn(taskId, messageId, newId);
   const startsTurn = events[0]?.payload.turnId;
-  const sent = { messageId, role: "person", text: body, ordinal, startsTurn, ...from };
+  const sent = {
+    messageId,
+    role: "person",
+    text: body,
+    ordinal,
+    startsTurn,
+    ...from,
+    ...ownFiles(from.files, newId),
+  };
   const said = body !== "" ? body : (from.files ?? []).map((file) => file.name).join(", ");
   const named = from.checkInId === undefined ? titleEvents(task, said) : [];
   // Its bot's agent is asked for a better name, in a lane of its own so the turn never waits. A
@@ -258,17 +273,19 @@ function messageLinks(
 
 /**
  * A message a command gives for `taskId`, checked as every message is, whoever sends it: its words
- * (none only beside a file), the files put for that task and the tasks it links. What it carries,
- * or why it is refused, with the link refused when it is one.
+ * (none only beside a file), the files put for that task and the tasks it links. With `holds`
+ * (`message.send`'s), a file may also be one the task holds (`messageFiles`). What it carries, or
+ * why it is refused, with the link refused when it is one.
  */
 export function checkedMessage(
   state: StateView,
   taskId: string,
   payload: Payload,
+  holds = false,
 ):
-  | { body: string; carries: { files?: TaskFile[]; links?: TaskLink[] } }
+  | { body: string; carries: { files?: NamedFile[]; links?: TaskLink[] } }
   | { refused: string; refusedFor?: string } {
-  const carried = messageFiles(state, taskId, payload.files);
+  const carried = messageFiles(state, taskId, payload.files, holds);
   if ("refused" in carried) return carried;
   const { files } = carried;
   const given = payload.text;
@@ -318,7 +335,7 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
     return { events: [{ kind: "turn.cancelled", taskId, payload }], effects: [] };
   }
   if (turn.status !== "running" || turn.stopRequested) return NOTHING;
-  const payload = { turnId, ...(reason === undefined ? {} : { reason }) };
+  const payload = { turnId, handed: turn.handed, ...(reason === undefined ? {} : { reason }) };
   return {
     events: [{ kind: "turn.stopping", taskId, payload }],
     effects: [{ kind: "turn.interrupt", payload: { taskId, turnId } }],
@@ -345,7 +362,7 @@ const PERSON: Record<string, Decider> = {
     const task = taskId === undefined ? undefined : state.task(taskId);
     if (taskId === undefined || task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return { refused: ARCHIVED };
-    const checked = checkedMessage(state, taskId, command.payload);
+    const checked = checkedMessage(state, taskId, command.payload, true);
     if ("refused" in checked) return checked;
     const { body } = checked;
     // Sent by a client: the one kind of message that can run one of the agent's commands.
@@ -358,8 +375,9 @@ const PERSON: Record<string, Decider> = {
     const ordinal = nextOrdinal(state, taskId);
     const turnId = running.id;
     const sent = { messageId, role: "person", text: body, ordinal, status: "steered", turnId };
+    const own = ownFiles(carries.files, newId);
     return {
-      events: [{ kind: "message.sent", taskId, payload: { ...sent, ...carries } }],
+      events: [{ kind: "message.sent", taskId, payload: { ...sent, ...carries, ...own } }],
       effects: [{ kind: "turn.steer", payload: { taskId, turnId, messageId, text: body } }],
     };
   },
@@ -377,8 +395,9 @@ const PERSON: Record<string, Decider> = {
   },
 
   /**
-   * A person's message whose turn failed or was stopped before the agent's program was given it,
-   * removed with its turn, files and links. The program never had it, so nothing it keeps changes.
+   * A person's message whose turn ended before the agent's program was given it (its `handed` is
+   * false), removed with its turn, files and links. The program never had it, so nothing it keeps
+   * changes.
    */
   "message.delete"(state, command) {
     const message = state.message(text(command, "messageId") ?? "");
@@ -386,9 +405,9 @@ const PERSON: Record<string, Decider> = {
     if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
     const turn = state.turnOfMessage(message.id);
     if (turn?.status === "queued") return { refused: "That message is still waiting. Cancel it." };
-    const neverRan =
-      (turn?.status === "failed" || turn?.status === "stopped") && !state.turnRan(turn.id);
-    if (turn === undefined || !neverRan) return { refused: ALREADY_READ };
+    if (turn === undefined || turn.status === "running" || turn.handed) {
+      return { refused: ALREADY_READ };
+    }
     return { events: [removed(turn)], effects: [] };
   },
 
@@ -550,6 +569,7 @@ const RUNNER: Record<string, Decider> = {
       turnId: turn.id,
       canSteer: command.payload.canSteer === true,
       fastUnavailable: command.payload.fastUnavailable === true,
+      handed: turn.handed,
     };
     return { events: [{ kind: "turn.began", taskId: turn.taskId, payload }], effects: [] };
   },
@@ -559,7 +579,7 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const told = Array.isArray(command.payload.told) ? command.payload.told : [];
-    const payload = { turnId: turn.id, told };
+    const payload = { turnId: turn.id, told, handed: true };
     return { events: [{ kind: "turn.handed", taskId: turn.taskId, payload }], effects: [] };
   },
 
@@ -596,7 +616,7 @@ const RUNNER: Record<string, Decider> = {
         {
           kind: "turn.ended",
           taskId: turn.taskId,
-          payload: { turnId: turn.id, status, ...failure, ...why },
+          payload: { turnId: turn.id, status, ...failure, ...why, handed: turn.handed },
         },
       ],
       effects: [],
@@ -718,7 +738,7 @@ const RUNNER: Record<string, Decider> = {
   "message.requeue"(state, command, newId) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message?.status !== "steered") return NOTHING;
-    return queueTurn(message.taskId, message.id, newId);
+    return queueTurn(message.taskId, message.id, newId, state.given(message.id));
   },
 
   /** An answer the turn was no longer there to take. */
@@ -738,7 +758,12 @@ const RUNNER: Record<string, Decider> = {
       events.push({
         kind: "turn.ended",
         taskId,
-        payload: { turnId, status: "stopped", failureKind: "engine-restarted" },
+        payload: {
+          turnId,
+          status: "stopped",
+          failureKind: "engine-restarted",
+          handed: turn.handed,
+        },
       });
       const ordinal = ordinals.get(taskId) ?? nextOrdinal(state, taskId);
       ordinals.set(taskId, ordinal + 1);

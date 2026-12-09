@@ -116,11 +116,6 @@ export interface StateView
   activeTurns(taskId: string): Turn[];
   turnOfMessage(messageId: string): Turn | undefined;
   /**
-   * Whether the turn's message was given to the agent's program (it has the handover mark), or
-   * the turn has an item or a request.
-   */
-  turnRan(turnId: string): boolean;
-  /**
    * Whether the message is a person's own: not a bot's, not a check-in's, not an imported one.
    * The same condition the reach of its links goes by.
    */
@@ -136,6 +131,11 @@ export interface StateView
   taskFileBytes(taskId: string): number;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
+  /**
+   * A file of the task `taskId` that a message of that task carries, where the message is a
+   * person's own that a client sent; undefined for any other id.
+   */
+  heldFile(taskId: string, id: string): StoredFile | undefined;
   /** The files put before `before` and not sent with a message, oldest first. */
   unsentFiles(before: number): StoredFile[];
   /** The bytes of every file put and not sent with a message, across the engine. */
