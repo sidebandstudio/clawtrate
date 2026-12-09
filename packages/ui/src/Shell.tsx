@@ -87,6 +87,7 @@ import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
+import { FirstRun } from "./setup/FirstRun.tsx";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
 import {
   askAnswered,
@@ -476,6 +477,14 @@ export function Shell({
         onlyBot.isDefault &&
         !onlyBot.ownerless &&
         (state.tasksByBot.main?.length ?? 0) === 0));
+  // On the engine, its owner's first run opens on what the bots run on (FirstRun): by itself, and
+  // again from the welcome's Get started; Start goes on to New bot.
+  const engineAgents =
+    state.connection.engine && state.connection.scopes.includes("owner")
+      ? (state.engineAgents ?? [])
+      : [];
+  const [agentsPage, setAgentsPage] = useState<boolean | null>(null);
+  const agentsPageOpen = interactive && engineAgents.length > 0 && (agentsPage ?? firstBotSetup);
   // Delete bot…: the bot as it was when chosen, so the result stays after it leaves the rail.
   const [deleting, setDeleting] = useState<{ id: string; name: string; isDefault: boolean } | null>(
     null,
@@ -498,6 +507,7 @@ export function Shell({
     exporting !== null ||
     importing ||
     botComputer !== null ||
+    agentsPageOpen ||
     deviceSheetOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
@@ -1557,7 +1567,13 @@ export function Shell({
                       inert={drawerOpen || inert || wideShown}
                       {...(state.connection.engine ? {} : { onShowComputer: showComputer })}
                       updatingWords={updating ? updatingStripWords(updating).text : null}
-                      onFirstBot={firstBotSetup ? openNewBot : null}
+                      onFirstBot={
+                        !firstBotSetup
+                          ? null
+                          : engineAgents.length > 0
+                            ? () => setAgentsPage(true)
+                            : openNewBot
+                      }
                       firstConversation={
                         firstConversation?.botId === bot?.id &&
                         firstConversation?.target === firstTarget
@@ -1708,6 +1724,18 @@ export function Shell({
               else selection.selectBot(id);
               openDetail({ composer: true });
             }}
+          />
+        )}
+        {agentsPageOpen && (
+          <FirstRun
+            agents={engineAgents}
+            accounts={state.accounts.accounts}
+            computer={state.connection.computer ?? "this computer"}
+            onStart={() => {
+              setAgentsPage(false);
+              openNewBot();
+            }}
+            onClose={() => setAgentsPage(false)}
           />
         )}
         {botComputer !== null && (
