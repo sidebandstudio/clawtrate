@@ -191,6 +191,12 @@ describe("Settings on the engine", () => {
       expect(html).not.toContain(offer);
     // A ready one offers no Look again.
     expect(draw("accounts", true)).not.toContain("Look again");
+    // A gateway's status of "unchecked" is nothing of the engine's: the row is as ever.
+    const { title: _title, detail: _detail, ...plain } = CODEX;
+    const gateway = draw("accounts", false, [{ ...plain, status: "unchecked" }]);
+    expect(gateway).not.toContain("Couldn't check");
+    expect(gateway).not.toContain("Look again");
+    expect(gateway).toBe(draw("accounts", false, [plain]));
   });
 
   it("Accounts: no sign-in or Claude plan of the gateway's; connecting and the default model aren't available yet", () => {
