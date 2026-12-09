@@ -11655,10 +11655,13 @@ describe("the iOS app", () => {
         await steps("engine-send-picture", [
           tap({ id: "attach" }),
           tap("Photos"),
-          waitFor("Photo.*", 30_000),
-          tap("Photo.*"),
-          tap("Add"),
-          waitFor({ id: "attached-file", text: ".*\\.png.*" }, 30_000),
+          // A photo's cell, not the picker's "Photos" title: "Photo, ‹when it was taken›".
+          waitFor("Photo, .*", 30_000),
+          tap("Photo, .*"),
+          // The picker's checkmark, which VoiceOver reads as Done.
+          tap({ id: "Add" }),
+          // The row's name and size are its child's words.
+          waitFor("garden\\.png, .*", 30_000),
         ]);
         await steps("engine-send-file", [
           tap({ id: "attach" }),
@@ -11670,7 +11673,7 @@ describe("the iOS app", () => {
           waitFor("roses.*", 30_000),
           tap("roses.*"),
           tap("Open"),
-          waitFor({ id: "attached-file", text: "roses\\.md.*" }, 30_000),
+          waitFor("roses\\.md, .*", 30_000),
         ]);
         await steps("engine-send-link", [
           typeInto("composer-field", "@Plan"),
@@ -11681,11 +11684,14 @@ describe("the iOS app", () => {
           tap({ id: "send" }),
           waitFor({ id: "sent-picture", text: "Your picture: .*\\.png" }, 120_000),
           see({ id: "sent-file", text: "roses\\.md.*" }),
-          waitFor(lit(ENGINE_REPLY), 120_000),
         ]);
         await shoot("engine-sent-files", "dark");
-        const sent = await engineSent(engine.url, engine.credential, key);
-        const last = sent.at(-1)!;
+        // The message as the engine keeps it; which of the scripted replies answers it depends on
+        // the turns before it, so none is waited for.
+        const last = await until("the engine's stored message", async () => {
+          const sent = await engineSent(engine.url, engine.credential, key);
+          return sent.at(-1)?.text.includes(words) ? sent.at(-1)! : null;
+        });
         expect(last.text).toContain(words);
         expect(last.files).toHaveLength(2);
         expect(last.files).toContain("roses.md");
@@ -11694,7 +11700,7 @@ describe("the iOS app", () => {
         launch({ engine: true });
         await steps("engine-sent-files-ax5", [
           ...card(),
-          scrollTo({ id: "sent-picture", text: "Your picture: .*\\.png" }, "UP"),
+          scrollTo({ id: "sent-picture", text: "Your picture: .*\\.png" }, "DOWN"),
         ]);
         await shoot("engine-sent-files-ax5", "dark");
       } finally {
@@ -11705,7 +11711,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: a bot's file and picture: a picture and a Markdown file the bot hands over show in the chat, the picture opens in the viewer and the file in its preview",
+    "on the engine: a bot's file and picture: a picture and a Markdown file the bot hands over show in the chat, the picture opens in the viewer and Save offers the file whole",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -11713,17 +11719,23 @@ describe("the iOS app", () => {
       const [fern] = await engineBots(engine.url, engine.credential, ["Fern"]);
       const key = await engineHandedFiles(engine.url, engine.credential, fern!);
       const task = { id: `task-${lit(key)}` };
-      const picture = { id: "bot-picture", text: "chart\\.png" };
+      // VoiceOver's words for any picture a bot hands over: one here.
+      const picture = { id: "bot-picture", text: "A picture the bot handed over" };
       const file = { id: "bot-file-info", text: "notes\\.md.*" };
-      const open = (): Step[] => [
+      const open = (largest = false): Step[] => [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-${fern}` }, 60_000),
         ...openBotTasks(fern!),
         waitFor(task, 60_000),
         tap(task),
-        waitFor(lit(ENGINE_HAND_OVER), 60_000),
-        scrollTo(file, "DOWN"),
-        waitFor(picture, 60_000),
+        // At the largest size the hand-over is below the screen the chat opens on.
+        ...(largest
+          ? [waitFor({ id: "transcript" }, 60_000), scrollTo(picture, "DOWN")]
+          : [
+              waitFor(lit(ENGINE_HAND_OVER), 60_000),
+              scrollTo(file, "DOWN"),
+              waitFor(picture, 60_000),
+            ]),
       ];
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
@@ -11735,22 +11747,29 @@ describe("the iOS app", () => {
           waitFor({ id: "picture-viewer-close" }, 30_000),
         ]);
         await shoot("engine-bot-picture-open", "dark");
+        // On iPhone a bot's file opens through Save: the share sheet holds the file the engine
+        // gave, named and sized by iOS from the copy the app wrote.
+        const save = { id: "bot-file-save", text: lit("Save notes.md") };
         await steps("engine-bot-file-open", [
           tap({ id: "picture-viewer-close" }),
           waitGone({ id: "picture-viewer-close" }, 20_000),
-          tap(file),
-          waitFor({ id: "document-preview-close" }, 60_000),
-          waitFor(".*Tomatoes first, then the beans\\..*", 30_000),
+          // The chat's end, so the row is above the composer, not behind it, when it is pressed.
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitGone({ id: "jump-to-latest" }, 20_000),
+          see(file),
+          tap(save),
+          waitFor("Save to Files", SHARE_SHEET_MS),
+          waitFor("notes", SHARE_SHEET_MS),
+          waitFor(`.* · ${HANDED["notes.md"].length} bytes`, SHARE_SHEET_MS),
         ]);
         await shoot("engine-bot-file-open", "dark");
-        expect(HANDED["notes.md"].toString()).toContain("Tomatoes first, then the beans.");
         await steps("engine-bot-file-closed", [
-          tap({ id: "document-preview-close" }),
-          waitGone({ id: "document-preview-close" }, 20_000),
+          ...tapUntilGone({ point: "75%,11%" }, "Save to Files", "Tap outside the share sheet"),
+          see(save),
         ]);
         textSize("accessibility-extra-extra-extra-large");
         launch({ engine: true });
-        await steps("engine-bot-picture-ax5", open());
+        await steps("engine-bot-picture-ax5", open(true));
         await shoot("engine-bot-picture-ax5", "dark");
       } finally {
         textSize("large");
@@ -11779,9 +11798,7 @@ describe("the iOS app", () => {
           typeInto("new-bot-name", name),
           typeInto("new-bot-job", job),
           "hideKeyboard",
-          tap({ id: "new-bot-next" }),
-          // Its look: the starter creature is kept.
-          scrollTo({ id: "creature-shellfolk" }, "DOWN"),
+          // Its look is on this page too: the starter creature is kept.
           tap({ id: "new-bot-next" }),
           waitFor({ id: "new-bot-create", text: "Create and set up" }, 60_000),
           tap(".*Codex.*"),
