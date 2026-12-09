@@ -277,21 +277,24 @@ export type TaskLine =
       count: number;
     }
   /**
-   * `agent-warning`: the agent's program warned, in `text`: its words, one line, a path in them
-   * named only as one, cut to `LINE_WARNING_CHARS`; shown, never followed. At most
-   * `WARNING_LINES_A_TURN` a turn.
+   * `agent-warning`: the program of the agent `agent` (one of `AGENTS`) warned, in `text`: its
+   * words, one line, a path in them named only as one, cut to `LINE_WARNING_CHARS`; shown, never
+   * followed. At most `WARNING_LINES_A_TURN` a turn. The sentence names the program by
+   * `AGENT_NAMES`.
    */
   | {
       kind: "agent-warning";
+      agent: BotAgent;
       text: string;
     }
-  /** `agent-warnings`: `count` more warnings in a turn than it names, said at its end. */
+  /** `agent-warnings`: `count` more warnings of `agent`'s program in a turn than it names, said at its end. */
   | {
       kind: "agent-warnings";
+      agent: BotAgent;
       count: number;
     }
   /**
-   * `tool-server-failed`: the agent's program said the tool server `name` did not start for the
+   * `tool-server-failed`: the bot's program said the tool server `name` did not start for the
    * bot's session, the engine's own or one of the person's; once a session. `name` is one line, a
    * path in it named only as one, cut to `LINE_TOOL_SERVER_CHARS`.
    */
@@ -438,6 +441,11 @@ export interface AgentRequest {
 
 export const AGENTS = ["codex", "claude"] as const;
 export type BotAgent = (typeof AGENTS)[number];
+/** Each agent's program as a person knows it: what a line in a task names it. */
+export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
+  codex: "Codex",
+  claude: "Claude Code",
+};
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
 export type BotPermissions = (typeof PERMISSIONS)[number];

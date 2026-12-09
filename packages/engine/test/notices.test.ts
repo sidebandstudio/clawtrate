@@ -1,10 +1,11 @@
-// What the agent's program says of itself, as lines in the task: a warning, at most one a turn and
+// What a bot's program says of itself, as lines in the task: a warning, at most one a turn and
 // the rest counted, and a tool server that did not start, once a session.
 import { randomUUID } from "node:crypto";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { createTurnRunner, Live, type BotSetup, type StoredEvent } from "../src/index.ts";
 import { LINE_TOOL_SERVER_CHARS, LINE_WARNING_CHARS } from "../src/wire/frames.ts";
+import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
@@ -60,7 +61,7 @@ const failed = (name: string): ScriptStep => ({
 });
 const say: ScriptStep = { type: "say", pieces: ["Hi."] };
 
-describe("what the agent's program says of itself", () => {
+describe("what a bot's program says of itself", () => {
   it("is one warning line a turn, its words with no path, and a count of the rest", async () => {
     const said =
       "Under-development features enabled. To suppress this warning, set it in " +
@@ -77,18 +78,18 @@ describe("what the agent's program says of itself", () => {
     await e.turn();
     const text = "Under-development features enabled. To suppress this warning, set it in [a path]";
     expect(e.lines()).toEqual([
-      { text: `The agent's program warned: ${text}`, line: { kind: "agent-warning", text } },
+      { text: `Codex warned: ${text}`, line: { kind: "agent-warning", agent: "codex", text } },
       {
-        text: "2 more warnings came from the agent's program.",
-        line: { kind: "agent-warnings", count: 2 },
+        text: "Codex gave 2 more warnings.",
+        line: { kind: "agent-warnings", agent: "codex", count: 2 },
       },
     ]);
     expect(JSON.stringify(e.lines())).not.toContain("/srv/person");
     await e.turn();
     expect(e.lines().slice(2)).toEqual([
       {
-        text: "The agent's program warned: Next turn's.",
-        line: { kind: "agent-warning", text: "Next turn's." },
+        text: "Codex warned: Next turn's.",
+        line: { kind: "agent-warning", agent: "codex", text: "Next turn's." },
       },
     ]);
     // Words with nothing in them make no line.
@@ -102,21 +103,44 @@ describe("what the agent's program says of itself", () => {
     await e.turn();
     expect(e.lines()).toEqual([
       {
-        text: "The agent's program warned: First.",
-        line: { kind: "agent-warning", text: "First." },
+        text: "Codex warned: First.",
+        line: { kind: "agent-warning", agent: "codex", text: "First." },
       },
       {
-        text: "1 more warning came from the agent's program.",
-        line: { kind: "agent-warnings", count: 1 },
+        text: "Codex gave 1 more warning.",
+        line: { kind: "agent-warnings", agent: "codex", count: 1 },
       },
     ]);
+  });
+
+  it("names the program a person knows, and makes no warning line for an agent it does not know", () => {
+    const record = testRecord(recordPath(), { newId: randomUUID });
+    const taskId = taskIdOf(createTask(record));
+    let n = 0;
+    const notice = (payload: Record<string, unknown>) =>
+      record.commit({
+        id: `${REPORT_ID_PREFIX}notice-${++n}`,
+        kind: "turn.notice",
+        payload: { taskId, ...payload },
+        at: 5000,
+      });
+    notice({ agent: "claude", warning: "Careful." });
+    notice({ agent: "claude", more: 3 });
+    notice({ agent: "scripted", warning: "Not shown." });
+    notice({ warning: "Not shown either." });
+    notice({ agent: "claude", more: 0 });
+    const texts = record
+      .snapshot(taskId)
+      .messages.filter((message) => message.role === "system")
+      .map((message) => message.text);
+    expect(texts).toEqual(["Claude Code warned: Careful.", "Claude Code gave 3 more warnings."]);
   });
 
   it("is a warning bounded to one line of its own length", async () => {
     const e = engine(new ScriptedAgent({ turns: [[warning(`a\nb ${"x".repeat(2_000)}`), say]] }));
     await e.turn();
     const [line] = e.lines();
-    expect(line?.line).toMatchObject({ kind: "agent-warning" });
+    expect(line?.line).toMatchObject({ kind: "agent-warning", agent: "codex" });
     const text = (line?.line as { text: string }).text;
     expect(text.startsWith("a b xxx")).toBe(true);
     expect([...text].length).toBeLessThanOrEqual(LINE_WARNING_CHARS);
@@ -135,11 +159,11 @@ describe("what the agent's program says of itself", () => {
     await e.turn();
     expect(e.lines()).toEqual([
       {
-        text: "The tool server clawtrate did not start.",
+        text: 'The tool server "clawtrate" didn\'t start.',
         line: { kind: "tool-server-failed", name: "clawtrate" },
       },
       {
-        text: "The tool server [a path] did not start.",
+        text: 'The tool server "[a path]" didn\'t start.',
         line: { kind: "tool-server-failed", name: "[a path]" },
       },
     ]);

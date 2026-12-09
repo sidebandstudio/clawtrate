@@ -307,8 +307,8 @@ interface Running {
   readonly asking: Set<string>;
   /** The lines about the bot's skills said so far this turn. */
   skillLines: number;
-  /** The program's warnings this turn: those said in a line, and those only counted. */
-  warnings: { said: number; more: number };
+  /** The program's warnings this turn: those said in a line, those only counted, and its agent. */
+  warnings: { said: number; more: number; agent?: string };
   /** When each streaming message was last written to the record. */
   readonly written: Map<string, number>;
   /** Messages stored whole: final, so later pieces for them are dropped. */
@@ -489,6 +489,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       commitAs(turn.taskId, `${turn.id}:warnings`, "turn.notice", {
         taskId: turn.taskId,
         more: turn.warnings.more,
+        agent: turn.warnings.agent,
       });
     }
     // Its open items and requests are settled in the same commit.
@@ -651,6 +652,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const turn = active.get(taskId);
     if (turn === undefined || turn.ended || (turn.session ?? held) !== held) return;
+    turn.warnings.agent = held.agent;
     // One past the turn's lines is only counted: its words are never cleaned, however long.
     if (turn.warnings.said >= WARNING_LINES_A_TURN) {
       turn.warnings.more += 1;
@@ -661,6 +663,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.warnings.said += 1;
     commitAs(taskId, `${turn.id}:warning:${turn.warnings.said}`, "turn.notice", {
       taskId,
+      agent: held.agent,
       warning: text,
     });
   };

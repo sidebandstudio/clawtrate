@@ -3,6 +3,9 @@ import { isId as isModelId } from "../agents/models.ts";
 import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
 import { MAX_UNSENT_FILE_BYTES, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
+  AGENT_NAMES,
+  AGENTS,
+  type BotAgent,
   LINE_SKILL_CHARS,
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
@@ -86,31 +89,34 @@ type NoticeLine = Extract<
 
 /** The line a `turn.notice` report gives, cut; undefined for one that is not. */
 function noticeLine(payload: Payload): NoticeLine | undefined {
-  const { warning, more, toolServer } = payload;
-  if (typeof more === "number") {
-    return Number.isSafeInteger(more) && more > 0
-      ? { kind: "agent-warnings", count: more }
-      : undefined;
-  }
+  const { warning, more, toolServer, agent } = payload;
   const shown = (value: unknown, max: number) =>
     typeof value === "string" ? cleanText(value, max) : "";
-  const said = shown(warning, LINE_WARNING_CHARS);
-  if (said !== "") return { kind: "agent-warning", text: said };
   const name = shown(toolServer, LINE_TOOL_SERVER_CHARS);
-  return name === "" ? undefined : { kind: "tool-server-failed", name };
+  if (name !== "") return { kind: "tool-server-failed", name };
+  // A warning's line names its program: an agent the engine knows, or no line.
+  if (!(AGENTS as readonly unknown[]).includes(agent)) return undefined;
+  const from = agent as BotAgent;
+  if (typeof more === "number") {
+    return Number.isSafeInteger(more) && more > 0
+      ? { kind: "agent-warnings", agent: from, count: more }
+      : undefined;
+  }
+  const said = shown(warning, LINE_WARNING_CHARS);
+  return said === "" ? undefined : { kind: "agent-warning", agent: from, text: said };
 }
 
-/** The one sentence of a notice's line, for each of its kinds. */
+/** The one sentence of a notice's line, for each of its kinds, naming the program by `AGENT_NAMES`. */
 export function noticeLineText(line: NoticeLine): string {
   switch (line.kind) {
     case "agent-warning":
-      return `The agent's program warned: ${line.text}`;
+      return `${AGENT_NAMES[line.agent]} warned: ${line.text}`;
     case "agent-warnings":
       return line.count === 1
-        ? "1 more warning came from the agent's program."
-        : `${line.count} more warnings came from the agent's program.`;
+        ? `${AGENT_NAMES[line.agent]} gave 1 more warning.`
+        : `${AGENT_NAMES[line.agent]} gave ${line.count} more warnings.`;
     case "tool-server-failed":
-      return `The tool server ${line.name} did not start.`;
+      return `The tool server "${line.name}" didn't start.`;
   }
 }
 

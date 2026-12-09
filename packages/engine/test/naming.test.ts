@@ -564,7 +564,7 @@ describe("task.name.again", () => {
   });
 
   it.each([
-    ["a warning of the program's", { warning: "Second warning." }],
+    ["a warning of the program's", { agent: "codex", warning: "Second warning." }],
     ["what was left in the bot's skills", { reason: "place", name: null, path: ".claude/skills" }],
   ])("names a task from the person and the bot past %s between them", async (_case, said) => {
     const name = heldName();
