@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { guardMarks, MARKS } from "../src/index.ts";
 import { withFiles } from "../src/files.ts";
@@ -8,7 +9,7 @@ import { withLinks } from "../src/links.ts";
 
 /**
  * Tags the code writes that no agent reads as a mark around words: placeholders in a recording,
- * the launch agent's property list, and paths named in comments.
+ * the launch agent's property list, and what a command line's usage takes.
  */
 const NOT_MARKS = new Set([
   "claude",
@@ -18,11 +19,18 @@ const NOT_MARKS = new Set([
   "dict",
   "plist",
   "key",
+  "string",
+  "array",
+  "integer",
   "home",
   "name",
+  "folder",
+  "n",
 ]);
 
 const PACKAGES = fileURLToPath(new URL("../../", import.meta.url));
+/** The one helper that puts a mark's tags together from its name, which the list types. */
+const HELPER = join(PACKAGES, "agents", "src", "marks.ts");
 
 function sources(folder: string): string[] {
   return readdirSync(folder).flatMap((entry) => {
@@ -32,13 +40,43 @@ function sources(folder: string): string[] {
   });
 }
 
+/** A tag in a text, anywhere in it. */
+const TAG = /<\/?([a-z][a-z0-9-]*)>/g;
+/** A text that ends where code goes on to put a tag's name after its `<`. */
+const OPENS_TAG = /<\/?$/;
+
+/**
+ * The tags a source writes in its strings and templates, wherever in them, and `built` for each
+ * whose name is put together in code: a template's `<${…}>` or a string ending in `<` that is
+ * added to.
+ */
+function tagsWritten(path: string, text: string): string[] {
+  const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    const filled = ts.isTemplateHead(node) || ts.isTemplateMiddle(node);
+    if (ts.isStringLiteralLike(node) || filled || ts.isTemplateTail(node)) {
+      for (const tag of node.text.matchAll(TAG)) found.push(tag[1]!);
+      const added =
+        ts.isStringLiteral(node) &&
+        ts.isBinaryExpression(node.parent) &&
+        node.parent.left === node &&
+        node.parent.operatorToken.kind === ts.SyntaxKind.PlusToken;
+      if ((added || filled) && OPENS_TAG.test(node.text)) found.push("built");
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
 describe("the application's marks", () => {
-  it("lists every mark the code writes", () => {
+  it("lists every mark the code writes, and only the list's helper puts one together", () => {
     const written = new Set<string>();
     for (const folder of ["agents/src", "engine/src"]) {
       for (const path of sources(join(PACKAGES, folder))) {
-        for (const found of readFileSync(path, "utf8").matchAll(/["'`]<\/?([a-z][a-z0-9-]*)>/g)) {
-          written.add(found[1]!);
+        for (const name of tagsWritten(path, readFileSync(path, "utf8"))) {
+          if (!(path === HELPER && name === "built")) written.add(name);
         }
       }
     }
@@ -46,6 +84,27 @@ describe("the application's marks", () => {
       (name) => !NOT_MARKS.has(name) && !(MARKS as readonly string[]).includes(name),
     );
     expect(unlisted).toEqual([]);
+  });
+
+  it("finds a tag however a source spells it out", () => {
+    const source = [
+      'const a = "Before <one-tag> after";',
+      "const b = `x </two-tag> ${a}`;",
+      "const c = `<${name}>`;",
+      "const d = `${a}</${name}>`;",
+      'const e = "<" + name + ">";',
+      'const f = "</" + name + ">";',
+      "// <not-in-a-string> is a comment",
+      "const g: Array<string> = [];",
+    ].join("\n");
+    expect(tagsWritten("sample.ts", source)).toEqual([
+      "one-tag",
+      "two-tag",
+      "built",
+      "built",
+      "built",
+      "built",
+    ]);
   });
 
   it("guards each mark, in any case and with what a reader skips between its characters", () => {
