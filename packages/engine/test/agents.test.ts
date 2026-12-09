@@ -17,7 +17,9 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
 import {
+  CLAUDE_SIGN_IN,
   ClaudeAdapter,
+  ScriptedAgent,
   type AgentAdapter,
   type ClaudeAdapterOptions,
   CodexAdapter,
@@ -857,11 +859,7 @@ describe("an install", () => {
       expect(await call("agent.install", { agent: "claude" })).toEqual({
         value: { result: "failed", reason: "not-supported" },
       });
-      // A sign-in's command is checked exactly where it is started as is: not on Windows.
-      expect(entry("claude")).toMatchObject({
-        canInstall: false,
-        canSignIn: platform !== "win32",
-      });
+      expect(entry("claude")).toMatchObject({ canInstall: false, canSignIn: true });
       expect(entry("claude").installCommand).toContain("https://claude.ai/install.");
       expect(fetcher.asked).toEqual([]);
       expect(stand.launches).toEqual([]);
@@ -1487,13 +1485,70 @@ describe("a sign-in's command", () => {
     for (const call of claude.state.calls) expect(call.env).toEqual(env);
     expect((codex.state.launches[0] as ProgramLaunch).env).toEqual(env);
   });
+});
 
-  it("is not started on Windows", async () => {
-    const { folder, stand, call } = setUpWork({ platform: "win32" });
-    placeProgram(folder, "claude");
-    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
-      value: { result: "failed", reason: "not-supported" },
+describe("a sign-in on Windows", () => {
+  const BIN = "C:\\made\\up\\person\\bin";
+  const env = { Path: BIN, PATHEXT: ".COM;.EXE;.BAT;.CMD" };
+
+  /** Claude Code found and not signed in, on a made-up Windows computer of `files`, whose sign-in starts `command`. */
+  function windowsWork(command: string, files: string[]) {
+    const scripted = new ScriptedAgent({ turns: [] });
+    const adapter: AgentAdapter = {
+      kind: "claude",
+      capabilities: () => scripted.capabilities(),
+      openSession: (input) => scripted.openSession(input),
+      look: () => Promise.resolve({ found: true, signedIn: false }),
+      signInLaunch: (input) =>
+        Promise.resolve({ command, args: CLAUDE_SIGN_IN, cwd: input.cwd, env: { ...input.env } }),
+    };
+    const stand = setUpStand();
+    const exists = (path: string) =>
+      files.some((file) => file.toLowerCase() === path.toLowerCase());
+    const work = createAgentWork({
+      record: testRecord(recordPath()),
+      agents: new Map([["claude", adapter]]),
+      env,
+      cwd: tempDir("engine-home-"),
+      clock: countingClock(),
+      setUp: { start: stand.start, platform: "win32", home: tempDir("person-"), files: { exists } },
     });
+    onTestFinished(() => work.close());
+    const signIn = () =>
+      work.callers["agent.sign-in"]!({ agent: "claude" }, new AbortController().signal);
+    const entry = () => work.list().find((each) => each.agent === "claude")!;
+    return { work, stand, signIn, entry };
+  }
+
+  it("starts the program a session starts, its path written in any case or separator", async () => {
+    for (const command of [`${BIN}\\claude.exe`, "c:/MADE/up/person/bin/CLAUDE.EXE"]) {
+      const { stand, signIn, work, entry } = windowsWork(command, [`${BIN}\\claude.exe`]);
+      await work.lookAll();
+      expect(entry()).toMatchObject({ canSignIn: true, signInCommand: "claude auth login" });
+      expect(await signIn()).toEqual({ value: { result: "started" } });
+      expect(stand.launches.map((launch) => launch.command)).toEqual([command]);
+    }
+  });
+
+  it("refuses another program, or one beside the program found", async () => {
+    for (const command of [`${BIN}\\other.exe`, `${BIN}\\claude.cmd`, "C:\\claude.exe"]) {
+      const { stand, signIn } = windowsWork(command, [`${BIN}\\claude.exe`]);
+      expect(await signIn()).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+      expect(stand.launches).toEqual([]);
+    }
+  });
+
+  it("offers none for a launcher that leads to no program, and keeps the row's command", async () => {
+    const { stand, signIn, work, entry } = windowsWork(`${BIN}\\claude.cmd`, [
+      `${BIN}\\claude.cmd`,
+    ]);
+    await work.lookAll();
+    expect(entry()).toMatchObject({
+      state: "not-signed-in",
+      canSignIn: false,
+      signInCommand: "claude auth login",
+    });
+    expect(await signIn()).toEqual({ value: { result: "failed", reason: "could-not-start" } });
     expect(stand.launches).toEqual([]);
   });
 });

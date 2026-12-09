@@ -11,9 +11,12 @@ import {
   CLAUDE_SIGN_IN,
   CODEX_HOME_VARIABLE,
   CODEX_SIGN_IN,
-  programOnPath,
+  sameProgram,
+  signInProgram,
+  THIS_HOST,
   type AgentAdapter,
   type AgentLook,
+  type LaunchHost,
   type ProgramLaunch,
 } from "@clawtrate/agents";
 import type { DirectCall } from "../server.ts";
@@ -116,6 +119,8 @@ export interface AgentSetUp {
   readonly fetch?: InstallerGet;
   /** Whether a program is there and may be run (`lockf`, `bash`); tests give a stand-in. */
   readonly canRun?: (path: string) => boolean;
+  /** On Windows, where a sign-in's program is looked for; tests give made-up files. */
+  readonly files?: Pick<LaunchHost, "exists" | "read">;
 }
 
 /** Whether `promise` settles within `ms`. */
@@ -268,6 +273,8 @@ interface LookResult extends Looked {
   facts?: ReadFacts;
   /** The rule chose to read them, rather than the program giving them at every look. */
   chosen?: boolean;
+  /** A sign-in could start its program here: on Windows, only a program found that is no launcher. */
+  signable?: boolean;
 }
 
 /** What the engine last saw of an agent's default subscription. */
@@ -275,6 +282,7 @@ interface Seen extends Looked {
   lookedAt: number;
   /** A start on record older than `INSTALL_HOLD_MS`, and no program found. */
   installUnfinished: boolean;
+  signable: boolean;
 }
 
 interface SignIn {
@@ -306,11 +314,9 @@ const isAgent = (value: unknown): value is BotAgent =>
   typeof value === "string" && (AGENTS as readonly string[]).includes(value);
 
 /** Each agent's own sign-in as a session's program is started for it. */
-const SIGN_INS: Readonly<
-  Record<BotAgent, { program: string; args: readonly string[]; homeVariable: string }>
-> = {
-  claude: { program: "claude", args: CLAUDE_SIGN_IN, homeVariable: CLAUDE_HOME_VARIABLE },
-  codex: { program: "codex", args: CODEX_SIGN_IN, homeVariable: CODEX_HOME_VARIABLE },
+const SIGN_INS: Readonly<Record<BotAgent, { args: readonly string[]; homeVariable: string }>> = {
+  claude: { args: CLAUDE_SIGN_IN, homeVariable: CLAUDE_HOME_VARIABLE },
+  codex: { args: CODEX_SIGN_IN, homeVariable: CODEX_HOME_VARIABLE },
 };
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean =>
@@ -330,8 +336,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const platform = setUp?.platform ?? process.platform;
   /** Installs are offered where the desktop app's install has been proven: macOS. */
   const canInstallHere = setUp !== undefined && platform === "darwin";
-  /** A sign-in is started only where its command can be checked exactly: not on Windows. */
-  const canSignInHere = setUp !== undefined && platform !== "win32";
+  const canSignInHere = setUp !== undefined;
+  /** Where a sign-in's program is found: this computer's files unless a test gives others. */
+  const host: LaunchHost = { ...THIS_HOST, ...setUp?.files, platform };
   const kinds = AGENTS.filter((agent) => agents.get(agent)?.look !== undefined);
   const defaults = new Map<BotAgent, Seen>();
   /** Named subscriptions' last looks, for `agents.look`. */
@@ -395,7 +402,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
         canInstall: canInstallHere,
-        canSignIn: canSignInHere && canSignIn,
+        canSignIn: canSignInHere && canSignIn && seen?.signable !== false,
         installCommand: line,
         signInCommand: canSignIn ? signInCommand(agent) : null,
         installing: installersRunning.has(agent),
@@ -485,7 +492,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const models = answer.found && answer.signedIn ? shellModels(answer.models) : null;
         const facts = seenThen ?? seenOf(answer.found ? answer : { signedIn: false });
         const chosen = seenThen !== undefined;
-        return { ...looked, finished: true, models, read, facts, chosen };
+        // On Windows a launcher found that leads to no program is shown, but no sign-in starts it.
+        const signable =
+          platform !== "win32" || (await signInProgram(target.agent, env, host)) !== undefined;
+        return { ...looked, finished: true, models, read, facts, chosen, signable };
       } finally {
         cancel();
         cut.abort();
@@ -493,7 +503,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       }
     })();
     looks.set(target.id, looking);
-    void looking.then(({ finished, models, read, facts, chosen, ...looked }) => {
+    void looking.then(({ finished, models, read, facts, chosen, signable, ...looked }) => {
       looks.delete(target.id);
       if (closed) return;
       const lookedAt = clock.now();
@@ -510,7 +520,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const installUnfinished = finished
         ? looked.state === "not-found" && recordState(target.agent) === "unfinished"
         : (before?.installUnfinished ?? false);
-      defaults.set(target.agent, { ...looked, lookedAt, installUnfinished });
+      defaults.set(target.agent, {
+        ...looked,
+        lookedAt,
+        installUnfinished,
+        signable: finished ? signable !== false : (before?.signable ?? true),
+      });
       changed();
     });
     return looking;
@@ -730,18 +745,19 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   /**
    * The check right before a sign-in's start: the program is the one a session of the agent starts
-   * (the first on the agents' PATH), the arguments exactly its sign-in's, the folder the engine's
-   * home, and the environment exactly a session's (the agents' own, with a named subscription's
-   * home variable). It throws before anything starts.
+   * (the first on the agents' PATH; on Windows, a program and never a launcher, its path compared
+   * as Windows compares paths), the arguments exactly its sign-in's, the folder the engine's home,
+   * and the environment exactly a session's (the agents' own, with a named subscription's home
+   * variable). It throws before anything starts.
    */
   const checkSignIn = async (target: Target, launch: ProgramLaunch): Promise<void> => {
     const sign = SIGN_INS[target.agent];
-    const program = await programOnPath(sign.program, env);
+    const program = await signInProgram(target.agent, env, host);
     const expected =
       target.home === undefined ? { ...env } : { ...env, [sign.homeVariable]: target.home };
     if (
       program === undefined ||
-      launch.command !== program ||
+      !sameProgram(launch.command, program, platform) ||
       !sameList(launch.args, sign.args) ||
       launch.cwd !== cwd ||
       launch.windowsVerbatimArguments !== undefined ||
@@ -855,6 +871,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           read: _read,
           facts: _facts,
           chosen: _chosen,
+          signable: _signable,
           ...state
         } = looked;
         return { value: subscriptionLook(target, state) };

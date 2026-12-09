@@ -38,7 +38,7 @@
 // refuses it), JSON output, the prompt on stdin.
 
 import { access } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { isAbsolute, win32 } from "node:path";
 import type {
   CanUseTool,
   EffortLevel,
@@ -51,7 +51,14 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { NameTaskInput, OpenSessionInput, PermissionMode } from "../adapter.ts";
-import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
+import {
+  isProgram,
+  programOnPath,
+  ProgramNotFoundError,
+  resolveOnWindows,
+  THIS_HOST,
+  type LaunchHost,
+} from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 
 /** What the adapter uses of the SDK's `Query`. */
@@ -95,24 +102,74 @@ function claudeMode(mode: PermissionMode = "full-access"): ClaudeMode {
   throw new Error(`Claude Code does not offer the "${mode}" permission mode`);
 }
 
+/** Windows launchers: none starts without a shell, and the SDK cannot take one. */
+const WINDOWS_LAUNCHER = /\.(cmd|bat|ps1)$/i;
+/**
+ * Where a launcher's package keeps the program, from the launcher's folder: npm's own program and
+ * its script (which the SDK runs with Node), and WinGet's, whose `Links` folder sits beside
+ * `Packages`.
+ */
+const LAUNCHER_ENTRIES: readonly (readonly string[])[] = [
+  ["node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"],
+  ["node_modules", "@anthropic-ai", "claude-code", "cli.js"],
+  ["..", "Packages", "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe", "claude.exe"],
+];
+/** pnpm's launcher names its package's folder, which has a hash in it, on one line of its own. */
+const PNPM_LAUNCHER_TARGET = /^@"%~dp0\\([^"%\r\n]+)"[ \t]+%\*[ \t]*\r?$/m;
+const PACKAGE_PROGRAM = "\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
+
+/**
+ * `command` as Windows finds it, a launcher taken to the program it starts: one of the listed
+ * entries, or the one pnpm's launcher names, each only when it is there and inside the folder the
+ * launcher's own folder sits in. Never the launcher itself; undefined when none is found.
+ * Follows T3 Code's `ClaudeExecutable.ts` (MIT).
+ */
+function claudeOnWindows(
+  command: string,
+  env: Readonly<Record<string, string>>,
+  host: LaunchHost,
+): string | undefined {
+  const found = resolveOnWindows(command, env, host);
+  if (!host.exists(found)) return undefined;
+  if (!WINDOWS_LAUNCHER.test(found)) return found;
+  const folder = win32.dirname(found);
+  const within = win32.dirname(folder);
+  const inside = (path: string): boolean => {
+    const relative = win32.relative(within, path);
+    return relative !== "" && !relative.startsWith("..") && !win32.isAbsolute(relative);
+  };
+  const named = PNPM_LAUNCHER_TARGET.exec(host.read?.(found) ?? "")?.[1];
+  const candidates = [
+    ...LAUNCHER_ENTRIES.map((entry) => win32.join(folder, ...entry)),
+    ...(named === undefined ? [] : [win32.join(folder, named)]).filter((path) =>
+      path.toLowerCase().endsWith(PACKAGE_PROGRAM),
+    ),
+  ];
+  return candidates.find((path) => inside(path) && host.exists(path));
+}
+
 /**
  * The `claude` to start: the absolute path given, or else the first `claude` on the session's PATH
- * that is a file Claude Code could be started from. This is also the program `readClaudeStatus` asks.
+ * that is a file Claude Code could be started from; on Windows, a launcher is taken to its
+ * program. This is also the program `readClaudeStatus` asks.
  */
 export async function findClaude(
   env: Readonly<Record<string, string>>,
   explicitPath?: string,
+  host: LaunchHost = THIS_HOST,
 ): Promise<string> {
-  if (explicitPath !== undefined && !isAbsolute(explicitPath)) {
+  const absolute = host.platform === "win32" ? win32.isAbsolute : isAbsolute;
+  if (explicitPath !== undefined && !absolute(explicitPath)) {
     throw new Error(`Claude Code's path must be absolute, not ${explicitPath}`);
   }
-  const name = process.platform === "win32" ? "claude.exe" : "claude";
   const found =
-    explicitPath === undefined
-      ? await programOnPath(name, env)
-      : (await isProgram(explicitPath))
-        ? explicitPath
-        : undefined;
+    host.platform === "win32"
+      ? claudeOnWindows(explicitPath ?? "claude", env, host)
+      : explicitPath === undefined
+        ? await programOnPath("claude", env)
+        : (await isProgram(explicitPath))
+          ? explicitPath
+          : undefined;
   if (found !== undefined) return found;
   throw new ProgramNotFoundError(
     explicitPath === undefined

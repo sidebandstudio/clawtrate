@@ -147,6 +147,11 @@
           "shipsIn": ["desktop", "mobile"]
         },
         {
+          "repoPath": "packages/agents/src/claude/launch.ts",
+          "upstream": "apps/server/src/provider/Drivers/ClaudeExecutable.ts (a Windows launcher taken to Claude Code's program: its entries and pnpm's launcher line, commit c1c461d0)",
+          "shipsIn": ["desktop"]
+        },
+        {
           "repoPath": "packages/engine/src/agents/installers.ts",
           "upstream": "packages/shared/src/vendorCliInstall.ts, packages/provider-core/src/server/instanceEnvironment.ts (the installers' lines and folders, commit c1c461d0)",
           "shipsIn": ["desktop"]

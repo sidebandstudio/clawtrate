@@ -4,7 +4,8 @@ export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
 export { MODELS_READ_MS } from "./models.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
-export { ProgramNotFoundError, programOnPath } from "./find.ts";
+export { ProgramNotFoundError, programOnPath, THIS_HOST, type LaunchHost } from "./find.ts";
+export { sameProgram, signInProgram } from "./sign-in.ts";
 export { CLAUDE_HOME_VARIABLE, CLAUDE_SIGN_IN } from "./claude/launch.ts";
 export { CODEX_HOME_VARIABLE, CODEX_PLANS, CODEX_SIGN_IN } from "./codex/launch.ts";
 export {

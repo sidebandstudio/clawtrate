@@ -1,9 +1,8 @@
 // How Codex is started. Nothing else in the adapter decides it.
 
-import { existsSync } from "node:fs";
 import { win32 } from "node:path";
 import type { NameTaskInput, OpenSessionInput } from "../adapter.ts";
-import { isProgram, programOnPath } from "../find.ts";
+import { isProgram, programOnPath, resolveOnWindows, THIS_HOST, type LaunchHost } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 import { CODEX_STANDARD_TIER } from "./models.ts";
 import type { PlanType } from "./protocol/PlanType.ts";
@@ -20,12 +19,7 @@ export interface CodexLaunch {
   readonly windowsVerbatimArguments?: true;
 }
 
-export interface LaunchHost {
-  readonly platform: NodeJS.Platform;
-  readonly exists: (path: string) => boolean;
-}
-
-const THIS_HOST: LaunchHost = { platform: process.platform, exists: existsSync };
+export type { LaunchHost };
 
 /** The variable Codex reads its home folder from: its settings, sign-in and conversations. */
 export const CODEX_HOME_VARIABLE = "CODEX_HOME";
@@ -245,29 +239,6 @@ export function refuseNul(launch: CodexLaunch): void {
   if (launch.command.includes("\0") || launch.cwd.includes("\0")) {
     throw new Error("the program or its folder holds a NUL byte");
   }
-}
-
-/** Windows finds only `.exe` and `.com` without a shell; npm installs Codex as `codex.cmd`. */
-export function resolveOnWindows(
-  command: string,
-  env: Readonly<Record<string, string>>,
-  host: LaunchHost,
-): string {
-  const variable = (name: string) =>
-    Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
-  const extensions = (variable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
-  const named = win32.extname(command) === "" ? extensions : ["", ...extensions];
-  const folders =
-    command.includes("\\") || command.includes("/")
-      ? [""]
-      : (variable("PATH") ?? "").split(";").filter(Boolean);
-  for (const folder of folders) {
-    for (const extension of named) {
-      const candidate = folder ? win32.join(folder, command + extension) : command + extension;
-      if (host.exists(candidate)) return candidate;
-    }
-  }
-  return command;
 }
 
 const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
