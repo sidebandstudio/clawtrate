@@ -1,21 +1,31 @@
 // Getting each agent's program ready on the engine's computer: a look at whether it is there and
 // signed in, an install with its maker's own installer, and the start of its own sign-in. The
-// engine never reads what an installer or a sign-in prints, and never sees a link, a code or a
-// credential: a look's checks answer only found, signed in, a known plan's name and the models the
-// program lists, which are kept in the record, one list a subscription, until a look replaces it.
+// engine never reads what an installer or a sign-in prints, and never sees a credential: a look's
+// checks answer only found, signed in, a known plan's name and the models the program lists, which
+// are kept in the record, one list a subscription, until a look replaces it. The one exception is
+// an away sign-in, for a person at another computer: of Claude Code's output only its sign-in
+// address is read, and of Codex's app-server only its device answer's three fields. The address
+// and the short code go in the one answer to who asked, and the code pasted back goes in one write
+// to the program; none of them is kept, shown, logged or put in an error.
 import { randomUUID } from "node:crypto";
-import { spawn as nodeSpawn } from "node:child_process";
+import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
 import {
   CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,
+  CLAUDE_SIGN_IN_AWAY,
+  claudeSignInAddress,
   CODEX_HOME_VARIABLE,
   CODEX_SIGN_IN,
   programOnPath,
+  SIGN_IN_ADDRESS_MAX_CHARS,
+  SIGN_IN_BROWSER,
   type AgentAdapter,
   type AgentLook,
+  type LookInput,
   type ProgramLaunch,
 } from "@clawtrate/agents";
+import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
 import { checkHome, homeChangedLine } from "../subscriptions/record.ts";
@@ -82,6 +92,17 @@ export const SIGN_IN_LIMIT_MS = 10 * 60_000;
 export const STOP_GRACE_MS = 2_000;
 /** When a sign-in is ended for its time: early enough that its program's end is over by the limit. */
 export const SIGN_IN_DEADLINE_MS = SIGN_IN_LIMIT_MS - 2 * STOP_GRACE_MS;
+/** An away sign-in's own limit, from its program's start: then its program is ended (`expired`). */
+export const AWAY_SIGN_IN_LIMIT_MS = 5 * 60_000;
+/** How long an away sign-in's program has to print its address; then it is ended (`no-address`). */
+export const SIGN_IN_ADDRESS_WAIT_MS = 30_000;
+/**
+ * How much of what an away sign-in's program prints is looked at for its address, in characters;
+ * past it, and once the address is found, the rest is dropped unread.
+ */
+export const SIGN_IN_OUTPUT_MAX_CHARS = 64 * 1024;
+/** The longest code an away sign-in takes, trimmed. */
+export const SIGN_IN_CODE_MAX_CHARS = 4_096;
 
 /**
  * How a started program ended, as its own handle said: an exit code, or a signal; or, when it
@@ -104,9 +125,25 @@ export interface SetUpChild {
 /** Starts an installer or a sign-in; tests give a stand-in. It may throw before anything starts. */
 export type StartSetUpProgram = (launch: ProgramLaunch) => SetUpChild;
 
+/** An away sign-in's program: the address it printed, and its standard input, once. */
+export interface AwayChild extends SetUpChild {
+  /** The first line `pick` takes; undefined once it ends or prints too much first. */
+  readonly address: Promise<string | undefined>;
+  /** Writes `text` to its standard input, which stays open; only the first write is made. */
+  write(text: string): boolean;
+}
+
+/** Starts an away sign-in's program; `pick` gives a line's address, or none. It may throw. */
+export type StartAwayProgram = (
+  launch: ProgramLaunch,
+  pick: (line: string) => string | undefined,
+) => AwayChild;
+
 /** What lets an engine install an agent's program and start its sign-in. */
 export interface AgentSetUp {
   readonly start: StartSetUpProgram;
+  /** Starts an away sign-in's program; `spawnAwayProgram` when not given. */
+  readonly startAway?: StartAwayProgram;
   /** The person's home folder: an installer's `HOME`, and where the lock every copy shares is. */
   readonly home: string;
   /** An installer's `LANG`; `en_US.UTF-8` when not given. */
@@ -136,43 +173,142 @@ const within = (promise: Promise<unknown>, ms: number): Promise<boolean> =>
  */
 export const setUpStarter =
   (spawn: typeof nodeSpawn = nodeSpawn): StartSetUpProgram =>
-  (launch) => {
+  (launch) =>
+    handleOf(
+      spawn(launch.command, [...launch.args], {
+        cwd: launch.cwd,
+        env: { ...launch.env },
+        stdio: ["ignore", "ignore", "ignore"],
+        detached: false,
+        shell: false,
+        ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      }),
+    );
+
+/** A started program's end, and its end by its own handle. */
+function handleOf(child: ChildProcess): SetUpChild {
+  let done = false;
+  const exited = new Promise<SetUpEnd>((resolve) => {
+    child.once("exit", (code, signal) => {
+      done = true;
+      resolve({ code, signal, started: true });
+    });
+    // Only an error before it ran is its end: one once it runs is a signal that could not be sent.
+    child.on("error", () => {
+      if (child.pid !== undefined) return;
+      done = true;
+      resolve({ code: null, signal: null, started: false });
+    });
+  });
+  let ending: Promise<void> | undefined;
+  return {
+    exited,
+    end: () =>
+      (ending ??= (async () => {
+        if (done) return;
+        child.kill("SIGTERM");
+        if (await within(exited, STOP_GRACE_MS)) return;
+        child.kill("SIGKILL");
+        await within(exited, STOP_GRACE_MS);
+      })()),
+  };
+}
+
+export const spawnSetUpProgram: StartSetUpProgram = setUpStarter();
+
+/**
+ * Starts an away sign-in's program as a plain child, as `setUpStarter` does, with its standard
+ * output read and its standard input open; its standard error is ignored. It has ended once it
+ * has exited and its output has closed, or `STOP_GRACE_MS` after its exit. Of its output only whole
+ * lines of at most `SIGN_IN_ADDRESS_MAX_CHARS` are given to `pick`, until it takes one or
+ * `SIGN_IN_OUTPUT_MAX_CHARS` have come; a line it does not take is dropped there, and everything
+ * after is dropped unread.
+ */
+export const awayStarter =
+  (spawn: typeof nodeSpawn = nodeSpawn): StartAwayProgram =>
+  (launch, pick) => {
     const child = spawn(launch.command, [...launch.args], {
       cwd: launch.cwd,
       env: { ...launch.env },
-      stdio: ["ignore", "ignore", "ignore"],
+      stdio: ["pipe", "pipe", "ignore"],
       detached: false,
       shell: false,
       ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
-    let done = false;
-    const exited = new Promise<SetUpEnd>((resolve) => {
-      child.once("exit", (code, signal) => {
-        done = true;
-        resolve({ code, signal, started: true });
-      });
-      // Only an error before it ran is its end: one once it runs is a signal that could not be sent.
-      child.on("error", () => {
-        if (child.pid !== undefined) return;
-        done = true;
-        resolve({ code: null, signal: null, started: false });
-      });
+    const handle = handleOf(child);
+    // A write after the program ended fails here instead of throwing.
+    child.stdin!.on("error", () => {});
+    let found!: (address: string | undefined) => void;
+    const address = new Promise<string | undefined>((resolve) => (found = resolve));
+    let looking = true;
+    let seen = 0;
+    let line = "";
+    /** The line under way is too long to be an address: it is dropped up to its end. */
+    let dropping = false;
+    const done = (given: string | undefined): void => {
+      looking = false;
+      line = "";
+      found(given);
+    };
+    const offer = (whole: string): boolean => {
+      const given = pick(whole);
+      if (given !== undefined) done(given);
+      return given !== undefined;
+    };
+    const stdout = child.stdout!;
+    stdout.setEncoding("utf8");
+    stdout.on("data", (chunk: string) => {
+      if (!looking) return;
+      seen += chunk.length;
+      let rest = chunk;
+      for (let end = rest.indexOf("\n"); end !== -1; end = rest.indexOf("\n")) {
+        const whole = dropping ? undefined : line + rest.slice(0, end);
+        line = "";
+        dropping = false;
+        rest = rest.slice(end + 1);
+        if (whole !== undefined && offer(whole)) return;
+      }
+      if (!dropping) line += rest;
+      // A line's end, a line break of two characters, is let past the address's own length.
+      if (line.length > SIGN_IN_ADDRESS_MAX_CHARS + 2) {
+        line = "";
+        dropping = true;
+      }
+      if (seen > SIGN_IN_OUTPUT_MAX_CHARS) done(undefined);
     });
-    let ending: Promise<void> | undefined;
+    stdout.on("close", () => {
+      if (!looking) return;
+      if (!dropping && line !== "" && offer(line)) return;
+      done(undefined);
+    });
+    void handle.exited.then(({ started }) => {
+      if (!started) done(undefined);
+    });
+    // Its end is seen once what it printed has been read too, so its address comes first.
+    const closed = new Promise<void>((resolve) => stdout.once("close", () => resolve()));
+    const exited = handle.exited.then(async (end) => {
+      if (end.started) await within(closed, STOP_GRACE_MS);
+      return end;
+    });
+    let written = false;
     return {
       exited,
-      end: () =>
-        (ending ??= (async () => {
-          if (done) return;
-          child.kill("SIGTERM");
-          if (await within(exited, STOP_GRACE_MS)) return;
-          child.kill("SIGKILL");
-          await within(exited, STOP_GRACE_MS);
-        })()),
+      end: handle.end,
+      address,
+      write(text) {
+        if (written) return false;
+        written = true;
+        try {
+          child.stdin!.write(text);
+          return true;
+        } catch {
+          return false;
+        }
+      },
     };
   };
 
-export const spawnSetUpProgram: StartSetUpProgram = setUpStarter();
+export const spawnAwayProgram: StartAwayProgram = awayStarter();
 
 export type InstallAnswer =
   | { result: "already" | "installed" }
@@ -196,9 +332,26 @@ export type InstallAnswer =
 
 export type SignInAnswer =
   | { result: "started" | "already" }
+  /**
+   * An away sign-in under way, for the client that asked only: the page's address (and, the device
+   * way, the short code to type there). `expiresAt` is when the engine's own limit ends it, in
+   * milliseconds since the epoch.
+   */
+  | { result: "started"; way: "paste"; url: string; expiresAt: number }
+  | { result: "started"; way: "device"; url: string; code: string; expiresAt: number }
   | {
       result: "failed";
-      reason: "not-found" | "signing-in" | "could-not-start" | "not-supported";
+      /**
+       * Away only: `no-address`, the program printed no sign-in address within
+       * `SIGN_IN_ADDRESS_WAIT_MS`; `device-off`, the device way is not on for the account.
+       */
+      reason:
+        | "not-found"
+        | "signing-in"
+        | "could-not-start"
+        | "not-supported"
+        | "no-address"
+        | "device-off";
     };
 
 /** A subscription's look: its program's state, its own models as kept, and its sign-in's. */
@@ -283,9 +436,24 @@ interface Seen extends Looked {
   installUnfinished: boolean;
 }
 
+/** What the engine holds of an away sign-in: never its address or a code. */
+interface Away {
+  way: "paste" | "device";
+  /** The device session that started it, or null for the owner. */
+  by: string | null;
+  /** The paste way's program's standard input, once its address has been handed over. */
+  write?: (text: string) => boolean;
+  /** A code has been written to it. */
+  codeSent: boolean;
+}
+
 interface SignIn {
-  /** Set once its program has started: only then does it show, and only then is its end kept. */
-  child: SetUpChild | undefined;
+  /**
+   * Set once its program has started: only then does it show, and only then is its end kept.
+   * `exited` settles once it has ended, the device way with how.
+   */
+  child: { readonly exited: Promise<unknown>; end(): Promise<void> } | undefined;
+  away?: Away;
   over: boolean;
   cancel: (() => void)[];
   /** Ends every wait of it at once. */
@@ -311,11 +479,23 @@ const quietly = (step: () => void): void => {
 const isAgent = (value: unknown): value is BotAgent =>
   typeof value === "string" && (AGENTS as readonly string[]).includes(value);
 
-/** Each agent's own sign-in as a session's program is started for it. */
+/**
+ * Each agent's own sign-in as a session's program is started for it, and the way its away sign-in
+ * goes: Claude Code's prints an address and takes a pasted code (`away` its arguments); Codex's is
+ * the device way, in its own app-server.
+ */
 const SIGN_INS: Readonly<
-  Record<BotAgent, { program: string; args: readonly string[]; homeVariable: string }>
+  Record<
+    BotAgent,
+    { program: string; args: readonly string[]; homeVariable: string; away?: readonly string[] }
+  >
 > = {
-  claude: { program: "claude", args: CLAUDE_SIGN_IN, homeVariable: CLAUDE_HOME_VARIABLE },
+  claude: {
+    program: "claude",
+    args: CLAUDE_SIGN_IN,
+    homeVariable: CLAUDE_HOME_VARIABLE,
+    away: CLAUDE_SIGN_IN_AWAY,
+  },
   codex: { program: "codex", args: CODEX_SIGN_IN, homeVariable: CODEX_HOME_VARIABLE },
 };
 
@@ -330,6 +510,14 @@ const sameEnv = (
   Object.entries(a).every(([key, value]) => Object.hasOwn(b, key) && b[key] === value);
 
 const CLOSING = { refused: "The engine is closing." };
+/** Every refusal of a code that is not about the code itself: it tells nothing of the sign-in. */
+const NO_CODE_WAITED = { refused: "No sign-in of yours is waiting for a code." };
+const NOT_A_CODE = { refused: "That is not a code the sign-in can take." };
+const NOT_YOURS = { refused: "No sign-in of yours is running." };
+const AWAY_ELSEWHERE = { refused: "A sign-in from another computer is agent.sign-in.away." };
+
+/** Who started a call: a device session, or null for the owner. */
+const starterOf = (caller: Caller | undefined): string | null => caller?.deviceId ?? null;
 
 export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const { record, agents, env, cwd, clock, setUp } = options;
@@ -728,10 +916,27 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     });
   };
 
+  /**
+   * How a sign-in whose program ended, or whose login completed, ended when the look after says it
+   * is not signed in: an away one that took a code, `code-refused`; any other away one, `failed`
+   * or, when the program said its code ran out, `expired`.
+   */
+  const unready = (signIn: SignIn, how: unknown): SignInEnd => {
+    if (signIn.away === undefined) return "not-finished";
+    if (signIn.away.codeSent) return "code-refused";
+    return how === "expired" ? "expired" : "failed";
+  };
+
   /** Looks every few seconds until signed in, the program ends, it is stopped or its time is up. */
-  const waitForSignIn = (target: Target, signIn: SignIn, child: SetUpChild): void => {
+  const waitForSignIn = (
+    target: Target,
+    signIn: SignIn,
+    child: NonNullable<SignIn["child"]>,
+  ): void => {
     signIn.cancel.push(
-      clock.after(SIGN_IN_DEADLINE_MS, () => endSignIn(target, signIn, "not-finished", false)),
+      signIn.away === undefined
+        ? clock.after(SIGN_IN_DEADLINE_MS, () => endSignIn(target, signIn, "not-finished", false))
+        : clock.after(AWAY_SIGN_IN_LIMIT_MS, () => endSignIn(target, signIn, "expired", false)),
     );
     const next = (): void => {
       if (signIn.over) return;
@@ -747,13 +952,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       );
     };
     next();
-    // Once more after its program has ended, and then no more.
-    void child.exited.then(async () => {
+    // Once more after its program has ended (the device way: its login completed), then no more.
+    void child.exited.then(async (how) => {
       if (signIn.over) return;
       const looked = await look(target);
       if (signIn.over) return;
       const ready = looked.finished && looked.state === "ready";
-      endSignIn(target, signIn, ready ? "finished" : "not-finished", true);
+      endSignIn(target, signIn, ready ? "finished" : unready(signIn, how), true);
     });
   };
 
@@ -763,15 +968,23 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * home, and the environment exactly a session's (the agents' own, with a named subscription's
    * home variable). It throws before anything starts.
    */
-  const checkSignIn = async (target: Target, launch: ProgramLaunch): Promise<void> => {
+  const checkSignIn = async (
+    target: Target,
+    launch: ProgramLaunch,
+    away = false,
+  ): Promise<void> => {
     const sign = SIGN_INS[target.agent];
     const program = await programOnPath(sign.program, env);
-    const expected =
+    const session =
       target.home === undefined ? { ...env } : { ...env, [sign.homeVariable]: target.home };
+    // Away, its arguments are its away sign-in's, and nothing opens a browser here.
+    const expected = away ? { ...session, BROWSER: SIGN_IN_BROWSER } : session;
+    const args = away ? sign.away : sign.args;
     if (
       program === undefined ||
+      args === undefined ||
       launch.command !== program ||
-      !sameList(launch.args, sign.args) ||
+      !sameList(launch.args, args) ||
       launch.cwd !== cwd ||
       launch.windowsVerbatimArguments !== undefined ||
       !sameEnv(launch.env, expected)
@@ -779,10 +992,18 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       throw new Error("refusing a sign-in the engine doesn't start");
   };
 
-  const signIn = async (target: Target): Promise<SignInAnswer> => {
+  /**
+   * A sign-in of `target`; with `by`, an away one, which belongs to that device session (or, null,
+   * to the owner) from the start.
+   */
+  const signIn = async (target: Target, by?: string | null): Promise<SignInAnswer> => {
     if (signIns.has(target.id)) return { result: "failed", reason: "signing-in" };
     // Held from now, before any wait: a second call finds it. It shows once its program starts.
     const going: SignIn = { child: undefined, over: false, cancel: [], stop: () => {} };
+    if (by !== undefined) {
+      const way = agents.get(target.agent)?.deviceSignIn === undefined ? "paste" : "device";
+      going.away = { way, by, codeSent: false };
+    }
     const stopped = new Promise<"stopped">((resolve) => (going.stop = () => resolve("stopped")));
     signIns.set(target.id, going);
     const release = (): void => {
@@ -802,14 +1023,18 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     const adapter = agents.get(target.agent)!;
     const input = { env, cwd, signal: closing.signal };
+    const given = target.home === undefined ? input : { ...input, home: target.home };
+    if (going.away?.way === "device") return deviceSignIn(target, going, adapter, given, release);
+    const away = going.away !== undefined;
     const launch = await adapter
-      .signInLaunch?.(target.home === undefined ? input : { ...input, home: target.home })
+      .signInLaunch?.(away ? { ...given, away } : given)
       .catch(() => undefined);
     if (going.over || closed) return { result: "failed", reason: "could-not-start" };
     if (launch === undefined) {
       release();
       return { result: "failed", reason: "not-found" };
     }
+    if (away) return pasteSignIn(target, going, launch, release);
     try {
       await checkSignIn(target, launch);
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
@@ -821,6 +1046,74 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     changed();
     waitForSignIn(target, going, going.child);
     return { result: "started" };
+  };
+
+  /**
+   * Claude Code's away sign-in: its program started with its output read, then its address, the
+   * first line that is one, within `SIGN_IN_ADDRESS_WAIT_MS`. The address goes only in the answer.
+   */
+  const pasteSignIn = async (
+    target: Target,
+    going: SignIn,
+    launch: ProgramLaunch,
+    release: () => void,
+  ): Promise<SignInAnswer> => {
+    let child: AwayChild;
+    try {
+      await checkSignIn(target, launch, true);
+      if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+      child = (setUp!.startAway ?? spawnAwayProgram)(launch, claudeSignInAddress);
+    } catch {
+      release();
+      return { result: "failed", reason: "could-not-start" };
+    }
+    going.child = child;
+    const expiresAt = clock.now() + AWAY_SIGN_IN_LIMIT_MS;
+    changed();
+    waitForSignIn(target, going, child);
+    let cancel = (): void => {};
+    const late = new Promise<undefined>((resolve) => {
+      cancel = clock.after(SIGN_IN_ADDRESS_WAIT_MS, () => resolve(undefined));
+    });
+    const over = new Promise<undefined>((resolve) => going.cancel.push(() => resolve(undefined)));
+    const url = await Promise.race([child.address, late, over]);
+    cancel();
+    if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+    if (url === undefined) {
+      endSignIn(target, going, "failed", false);
+      return { result: "failed", reason: "no-address" };
+    }
+    going.away!.write = (text) => child.write(text);
+    return { result: "started", way: "paste", url, expiresAt };
+  };
+
+  /** Codex's away sign-in, the device way: its page and short code go only in the answer. */
+  const deviceSignIn = async (
+    target: Target,
+    going: SignIn,
+    adapter: AgentAdapter,
+    input: LookInput,
+    release: () => void,
+  ): Promise<SignInAnswer> => {
+    const answer = await adapter.deviceSignIn!(input).catch(
+      () => ({ failed: "could-not-start" }) as const,
+    );
+    if ("failed" in answer) {
+      const over = going.over || closed;
+      release();
+      return { result: "failed", reason: over ? "could-not-start" : answer.failed };
+    }
+    const device = answer.started;
+    if (going.over || closed) {
+      void device.stop();
+      return { result: "failed", reason: "could-not-start" };
+    }
+    going.child = { exited: device.ended, end: () => device.stop() };
+    const expiresAt = clock.now() + AWAY_SIGN_IN_LIMIT_MS;
+    changed();
+    waitForSignIn(target, going, going.child);
+    const { url, code } = device;
+    return { result: "started", way: "device", url, code, expiresAt };
   };
 
   const subscriptionLook = (target: Target, looked: Looked): SubscriptionLook => ({
@@ -915,6 +1208,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       async "agent.sign-in"(payload) {
         if (closed) return CLOSING;
         if (setUp === undefined) return notAvailable;
+        if (payload.away !== undefined) return AWAY_ELSEWHERE;
         const target = signInTarget(payload);
         if (typeof target === "string") return { refused: target };
         if (agents.get(target.agent)?.signInLaunch === undefined) return notAvailable;
@@ -929,6 +1223,49 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (typeof target === "string") return { refused: target };
         const going = signIns.get(target.id);
         if (going === undefined) return { value: { result: "none" } };
+        endSignIn(target, going, "not-finished", false);
+        return { value: { result: "stopped" } };
+      },
+      // A sign-in for a person at another computer: nothing opens here, and what the person needs
+      // goes in this answer, to whoever asked, who alone may send its code.
+      async "agent.sign-in.away"(payload, _signal, caller) {
+        if (closed) return CLOSING;
+        if (setUp === undefined) return notAvailable;
+        const target = signInTarget(payload);
+        if (typeof target === "string") return { refused: target };
+        const adapter = agents.get(target.agent);
+        const way = adapter?.deviceSignIn ?? SIGN_INS[target.agent].away;
+        if (adapter?.signInLaunch === undefined || way === undefined) return notAvailable;
+        if (!canSignInHere) return { value: { result: "failed", reason: "not-supported" } };
+        const answer = await signIn(target, starterOf(caller));
+        return closed ? CLOSING : { value: answer };
+      },
+      // Untraced and never kept: the code is in this frame and in one write to the program.
+      async "agent.sign-in.code"(payload, _signal, caller) {
+        if (closed) return CLOSING;
+        if (setUp === undefined) return notAvailable;
+        const target = signInTarget(payload);
+        if (typeof target === "string") return { refused: target };
+        const code = typeof payload.code === "string" ? payload.code.trim() : "";
+        if (code === "" || code.length > SIGN_IN_CODE_MAX_CHARS || /[\s\p{Cc}]/u.test(code))
+          return NOT_A_CODE;
+        const away = signIns.get(target.id)?.away;
+        if (away?.write === undefined || away.codeSent || away.by !== starterOf(caller))
+          return NO_CODE_WAITED;
+        away.codeSent = true;
+        if (!away.write(`${code}\n`)) return NO_CODE_WAITED;
+        return { value: { result: "sent" } };
+      },
+      // Its starter's, or the owner's: `agent.sign-in.stop` stays the owner's alone.
+      async "agent.sign-in.away.stop"(payload, _signal, caller) {
+        if (closed) return CLOSING;
+        if (setUp === undefined) return notAvailable;
+        const target = signInTarget(payload);
+        if (typeof target === "string") return { refused: target };
+        const going = signIns.get(target.id);
+        if (going === undefined) return { value: { result: "none" } };
+        const by = starterOf(caller);
+        if (going.away === undefined || (by !== null && going.away.by !== by)) return NOT_YOURS;
         endSignIn(target, going, "not-finished", false);
         return { value: { result: "stopped" } };
       },

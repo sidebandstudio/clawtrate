@@ -14,7 +14,14 @@ export {
 } from "./commands.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
 export { ProgramNotFoundError, programOnPath } from "./find.ts";
-export { CLAUDE_HOME_VARIABLE, CLAUDE_SIGN_IN } from "./claude/launch.ts";
+export {
+  CLAUDE_HOME_VARIABLE,
+  CLAUDE_SIGN_IN,
+  CLAUDE_SIGN_IN_AWAY,
+  claudeSignInAddress,
+  SIGN_IN_ADDRESS_MAX_CHARS,
+  SIGN_IN_BROWSER,
+} from "./claude/launch.ts";
 export { CODEX_HOME_VARIABLE, CODEX_PLANS, CODEX_SIGN_IN } from "./codex/launch.ts";
 export {
   cleanName,
