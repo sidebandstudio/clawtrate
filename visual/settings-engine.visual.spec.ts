@@ -126,11 +126,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`Settings on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("General: no gateway rows; turn limit not available yet; no check-ins row", async ({
+    test("General: no gateway rows; the turn limit set here; no check-ins row", async ({
       page,
     }) => {
       const settings = await openSettings(page, "General");
-      await expect(settings.getByText("Turn time limit isn't available yet.")).toBeVisible();
+      await expect(settings.getByTestId("turn-limit")).toBeVisible();
       await expect(settings.getByText(/check-ins/i)).toHaveCount(0);
       for (const gone of ["Other chats", "Bot voice", "Skills"])
         await expect(settings.getByRole("button", { name: new RegExp(`^${gone}`) })).toHaveCount(0);

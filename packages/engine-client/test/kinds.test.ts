@@ -23,7 +23,7 @@ const EVERY: Record<Kind, 0> = {
   activateSkillLibrary: 0, setShowChannelChats: 0, setShowOtherToolSessions: 0,
   setShowGatewayBot: 0, readComposerMenu: 0, linkTasks: 0, attachLibrarySkill: 0,
   detachLibrarySkill: 0, retryMessage: 0, deleteMessage: 0, cancelQueued: 0, sendQueuedNow: 0,
-  takeBackMessage: 0, sendAgain: 0, retryNotRun: 0, dismissNotRun: 0, changeNotRunComputerUse: 0,
+  takeBackMessage: 0, unlinkThread: 0, sendAgain: 0, retryNotRun: 0, dismissNotRun: 0, changeNotRunComputerUse: 0,
   createTask: 0, stopRun: 0, answerQuestion: 0, dismissQuestion: 0, resolveApproval: 0,
   readApprovalText: 0, checkApproval: 0, readHistoryItem: 0, readStepRaw: 0, readRunRaw: 0,
   releaseAttachments: 0, retryCreation: 0, dismissCreation: 0, listTaskFiles: 0,
