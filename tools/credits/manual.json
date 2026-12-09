@@ -147,6 +147,16 @@
           "shipsIn": ["desktop", "mobile"]
         },
         {
+          "repoPath": "packages/agents/src/claude/launch.ts",
+          "upstream": "apps/server/src/provider/ClaudeAuth.ts (claudeSignInUrl, the sign-in address a sign-in prints, commit c1c461d0)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "packages/agents/src/codex/account.ts",
+          "upstream": "apps/server/src/provider/CodexCliAuth.ts (Codex's words when device code sign-in is off, commit c1c461d0)",
+          "shipsIn": ["desktop"]
+        },
+        {
           "repoPath": "packages/engine/src/agents/installers.ts",
           "upstream": "packages/shared/src/vendorCliInstall.ts, packages/provider-core/src/server/instanceEnvironment.ts (the installers' lines and folders, commit c1c461d0)",
           "shipsIn": ["desktop"]
