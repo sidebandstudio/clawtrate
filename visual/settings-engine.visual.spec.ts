@@ -167,6 +167,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-accounts-dark-${size.name}.png`);
     });
 
+    test("Accounts: an agent that couldn't be checked, with Look again", async ({ page }) => {
+      const settings = await openSettings(page, "Accounts");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) => ({ ...each, status: "unchecked" })),
+          },
+        }));
+      });
+      await expect(settings.getByText("Couldn't check Codex.")).toBeVisible();
+      await expect(settings.getByRole("button", { name: "Look again" })).toBeVisible();
+      await picture(page, `settings-engine-unchecked-dark-${size.name}.png`);
+    });
+
     test("Usage: the limits alone", async ({ page }) => {
       const settings = await openSettings(page, "Usage");
       await expect(settings.getByRole("heading", { name: "Limits" })).toBeVisible();

@@ -285,6 +285,21 @@ describe("accounts on the engine", () => {
     await until(me.client, () => codex() === "not-found");
   });
 
+  it("shows an agent whose look was cut short as unchecked, not missing, until a look again finds it", async () => {
+    let look: () => Promise<AgentLook> = async () => {
+      throw new Error("The look was cut short.");
+    };
+    const { address } = await engine([], { look: () => look() });
+    const me = await peer(address);
+    const codex = () => me.client.state.accounts.accounts.find((each) => each.id === "codex:codex");
+    await until(me.client, () => codex()?.status === "unchecked");
+    expect(engineState(codex()!, "this Mac")).toBe("Couldn't check Codex.");
+
+    look = async () => ({ found: true, signedIn: true });
+    await me.apply({ type: "refreshAccounts" });
+    await until(me.client, () => codex()?.status === "ok");
+  });
+
   it("shows a turn that ended because the agent's program is missing as that failure", async () => {
     const { address } = await engine([
       [{ type: "end", outcome: "failed", failure: { kind: "not_found", message: "No codex." } }],

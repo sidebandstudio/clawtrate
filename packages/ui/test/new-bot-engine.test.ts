@@ -203,6 +203,24 @@ afterEach(() => {
 });
 
 describe("New bot on the engine", () => {
+  it("shows an agent that couldn't be checked as such, not chosen, with Look again", () => {
+    const html = draw({ engine: true }, [{ ...CODEX, status: "unchecked" }]).replaceAll(
+      "&#x27;",
+      "'",
+    );
+    expect(radios(html)).toEqual([
+      {
+        name: "Your ChatGPT plan, Through Codex on this Mac., Couldn't check Codex.",
+        checked: false,
+        disabled: true,
+      },
+    ]);
+    expect(html).toContain(">Look again</button>");
+    for (const offer of ["Not on this Mac", "Not signed in", "Install", "Sign in"])
+      expect(html).not.toContain(offer);
+    expect(draw({ engine: true })).not.toContain("Look again");
+  });
+
   it("shows each account's title and line, why one can't answer, and the model as words", () => {
     const html = draw({ engine: true, chosen: "codex:codex" });
     expect(radios(html)).toEqual([

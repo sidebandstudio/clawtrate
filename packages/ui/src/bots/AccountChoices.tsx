@@ -6,7 +6,8 @@
 // and can't be chosen.
 
 import { labelKey, type AccountsState, type Bot, type GatewayAccount } from "@clawtrate/core";
-import { useRef, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
+import { useBridge } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon } from "../icons.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
 import { StateDot } from "./parts.tsx";
@@ -198,6 +199,7 @@ export function AccountChoices({
                     name,
                     state,
                   )}
+                  {engine && account.status === "unchecked" && <LookAgain />}
                 </li>
               );
             })}
@@ -226,6 +228,31 @@ export function AccountChoices({
         </ul>
       )}
     </div>
+  );
+}
+
+/**
+ * On the engine, beside an account whose agent's program couldn't be checked: looks at the agents
+ * again, as Refresh does; the row changes with the answer.
+ */
+export function LookAgain() {
+  const bridge = useBridge();
+  const [looking, setLooking] = useState(false);
+  return (
+    <button
+      type="button"
+      className="button"
+      disabled={looking}
+      onClick={() => {
+        setLooking(true);
+        void bridge
+          .invoke({ type: "refreshAccounts" })
+          .catch(() => {})
+          .finally(() => setLooking(false));
+      }}
+    >
+      Look again
+    </button>
   );
 }
 
@@ -298,6 +325,7 @@ export function AccountRow({
         </span>
         <ChevronIcon />
       </button>
+      {account.status === "unchecked" && <LookAgain />}
     </li>
   );
 }
