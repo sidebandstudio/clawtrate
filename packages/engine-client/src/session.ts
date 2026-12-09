@@ -22,6 +22,7 @@ import { RETRY_COMMANDS } from "./commands/retry.ts";
 import { LINK_COMMANDS } from "./commands/links.ts";
 import { MENU_COMMANDS } from "./commands/menus.ts";
 import { MODEL_COMMANDS } from "./commands/models.ts";
+import { ROUTINE_COMMANDS } from "./commands/routines.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
 import { USAGE_COMMANDS } from "./commands/usage.ts";
@@ -50,6 +51,8 @@ export interface Viewer {
   transfers: FileTransfers;
   /** The engine's mark for each folder page this viewer may ask for next, on one connection. */
   pages: { stamp: GatewayStamp | null; marks: Map<string, string> };
+  /** Aborted once the viewer has gone: what waits for it stops. */
+  signal: AbortSignal;
 }
 
 export type Handlers = {
@@ -71,6 +74,7 @@ export const ANSWERED: Handlers = {
   ...ACCOUNT_COMMANDS,
   ...MODEL_COMMANDS,
   ...MENU_COMMANDS,
+  ...ROUTINE_COMMANDS,
 };
 
 export function createEngineSession(
@@ -82,6 +86,7 @@ export function createEngineSession(
   let creating = 0;
   let inFlight = 0;
   let disposed = false;
+  const gone = new AbortController();
 
   const checkRoom = () => {
     if (opened.size + creating >= limit) {
@@ -123,6 +128,7 @@ export function createEngineSession(
     put: new Map(),
     transfers: new FileTransfers(() => Date.now()),
     pages: { stamp: null, marks: new Map() },
+    signal: gone.signal,
   };
 
   return {
@@ -148,6 +154,7 @@ export function createEngineSession(
       opened.clear();
       viewer.transfers.release(viewer);
       viewer.pages.marks.clear();
+      gone.abort();
     },
   };
 }
