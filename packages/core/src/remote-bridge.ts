@@ -7,13 +7,14 @@ import { noDesktopUpdates } from "./no-desktop-updates.ts";
 // it reaches the socket.
 
 import type { AttachmentInfo } from "./attachments.ts";
-import type {
-  BridgeClientMessage,
-  BridgeCommand,
-  BridgeResultFor,
-  BridgeServerMessage,
-  ClawtrateBridge,
-  HostInfo,
+import {
+  bridgeError,
+  type BridgeClientMessage,
+  type BridgeCommand,
+  type BridgeResultFor,
+  type BridgeServerMessage,
+  type ClawtrateBridge,
+  type HostInfo,
 } from "./bridge.ts";
 import { utf8Length } from "./encoding.ts";
 import type { WebSocketLike } from "./host.ts";
@@ -144,7 +145,7 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
           if (message.ok) waiter?.resolve(message.value);
           else {
             waiter?.refused?.(message.error);
-            waiter?.reject(new Error(message.error));
+            waiter?.reject(bridgeError(message.error, message.taskId));
           }
         }
       };

@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import { createRequests, EngineRefusal } from "../src/requests.ts";
 
 describe("a refused command", () => {
-  it("is the engine's sentence alone to a client that reads no more of it", async () => {
+  it("is the engine's sentence, with the one linked task it was refused for", async () => {
     const requests = createRequests("client");
     let sent = "";
     const answer = requests.add("command", "message.send", { taskId: "t1" }, (frame) => {
       sent = frame.id;
       return true;
     });
-    // A refusal for one linked task names it in a field of its own, which this client leaves.
+    // A refusal for one linked task names it in a field of its own, which the error keeps.
     requests.settle({
       t: "result",
       id: sent,
@@ -21,5 +21,6 @@ describe("a refused command", () => {
     expect(refused).toBeInstanceOf(EngineRefusal);
     expect(refused).toMatchObject({ reason: "That thread is archived." });
     expect((refused as Error).message).toBe("That thread is archived.");
+    expect(refused).toMatchObject({ taskId: "t2" });
   });
 });

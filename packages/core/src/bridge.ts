@@ -1471,7 +1471,38 @@ export type BridgeServerMessage =
   | { type: "hello"; info: HostInfo; state: ClawtrateState }
   | { type: "state"; state: ClawtrateState }
   | { type: "result"; id: string; ok: true; value?: unknown }
-  | { type: "result"; id: string; ok: false; error: string };
+  /** `taskId`: the one task the command named that its refusal is for (`refusedTaskId`). */
+  | { type: "result"; id: string; ok: false; error: string; taskId?: string };
+
+/**
+ * The task a refused command named that its refusal is for, when the host said so (on the engine,
+ * a thread a message links that it can't); null for any other error, and always on a gateway.
+ * The one field a bridge error carries besides its words.
+ */
+export function refusedTaskId(error: unknown): string | null {
+  const taskId =
+    typeof error === "object" && error !== null ? (error as { taskId?: unknown }).taskId : null;
+  return typeof taskId === "string" && SESSION_KEY_PATTERN.test(taskId) ? taskId : null;
+}
+
+/**
+ * A refusal that names its task, as a value: how it crosses a host whose transport keeps only an
+ * error's words (Electron's IPC). The window throws it again with `bridgeError`.
+ */
+export type CrossedRefusal = { refusedFor: { error: string; taskId: string } };
+
+/** On such a host: a refusal that names its task as a value; any other error thrown as it is. */
+export function crossedRefusal(error: unknown): CrossedRefusal {
+  const taskId = refusedTaskId(error);
+  if (taskId === null) throw error;
+  return { refusedFor: { error: (error as Error).message, taskId } };
+}
+
+/** A bridge error as it arrives: its words, and the task it is for when one is named. */
+export function bridgeError(error: string, taskId?: unknown): Error {
+  const named = refusedTaskId({ taskId });
+  return named === null ? new Error(error) : Object.assign(new Error(error), { taskId: named });
+}
 
 /** Messages a renderer sends over a web bridge socket. */
 export type BridgeClientMessage = { type: "command"; id: string; command: BridgeCommand };

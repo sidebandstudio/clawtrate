@@ -13,6 +13,7 @@ import {
   type ClawtrateState,
   createBridgeSession,
   parseBridgeCommand,
+  refusedTaskId,
   type BridgeServerMessage,
 } from "@clawtrate/core";
 import { randomBytes } from "node:crypto";
@@ -782,13 +783,17 @@ export function startWebHost(options: WebHostOptions) {
                 : { type: "result", id, ok: true, value },
             );
           },
-          (error: unknown) =>
+          (error: unknown) => {
+            // The one task a refusal is for, when it names one (a thread a message can't link).
+            const taskId = refusedTaskId(error);
             channel.send({
               type: "result",
               id,
               ok: false,
               error: error instanceof Error ? error.message : String(error),
-            }),
+              ...(taskId === null ? {} : { taskId }),
+            });
+          },
         );
       } catch (error) {
         channel.send({

@@ -1,10 +1,23 @@
-import type { BridgeResultFor, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
+import {
+  bridgeError,
+  type BridgeResultFor,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type CrossedRefusal,
+} from "@clawtrate/core";
 import type { DesktopHostApi } from "../preload/index.ts";
 
 declare global {
   interface Window {
     clawtrateHost?: DesktopHostApi;
   }
+}
+
+/** A command's answer; a refusal that names its task (`CrossedRefusal`) thrown again as one. */
+function answered(value: unknown): unknown {
+  const refused = (value as Partial<CrossedRefusal> | null)?.refusedFor;
+  if (refused === undefined) return value;
+  throw bridgeError(refused.error, refused.taskId);
 }
 
 /** Bridge over Electron IPC, through the API the preload script exposes. */
@@ -25,9 +38,10 @@ export async function createDesktopBridge(api: DesktopHostApi): Promise<Clawtrat
       return () => listeners.delete(listener);
     },
     send: async (command) => {
-      await api.send(command);
+      answered(await api.send(command));
     },
-    invoke: (command) => api.send(command) as Promise<BridgeResultFor<typeof command>>,
+    invoke: (command) =>
+      api.send(command).then(answered) as Promise<BridgeResultFor<typeof command>>,
     attach: (file) => api.attach(file),
     save: (file) => api.save(file),
     openPicture: (file) => api.openPicture(file),

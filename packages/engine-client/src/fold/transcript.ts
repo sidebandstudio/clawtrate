@@ -3,10 +3,11 @@ import {
   emptyActivity,
   MAX_HISTORY_ITEMS,
   type OutgoingMessage,
+  type SentThreadLink,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import type { Message, Turn } from "@clawtrate/engine/wire";
+import { LINK_ARCHIVED, LINK_GONE, type Message, type Turn } from "@clawtrate/engine/wire";
 import { approvalCard, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
 import { runOf } from "./runs.ts";
@@ -23,6 +24,17 @@ const ROLES: Record<string, TranscriptItem["role"]> = {
 /** The files a person sent with a message, as a screen draws them. */
 const attachmentsOf = (message: Message) =>
   message.files.map((file) => ({ fileName: file.name, mimeType: file.type, sizeBytes: file.size }));
+
+/**
+ * The threads a person linked in a message, each as the engine served it: a message folded from
+ * a live event keeps the state it was sent with until the task is opened again.
+ */
+const linksOf = (message: Message): SentThreadLink[] =>
+  message.links.map(({ taskId, name, state }) => {
+    const now = state === "archived" || state === "gone" ? state : "open";
+    const line = now === "archived" ? LINK_ARCHIVED : now === "gone" ? LINK_GONE : null;
+    return { key: taskId, title: name, state: now, line };
+  });
 
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
@@ -46,6 +58,7 @@ function itemOf(message: Message): TranscriptItem {
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
+    ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
   };
   items.set(message, item);
   return item;

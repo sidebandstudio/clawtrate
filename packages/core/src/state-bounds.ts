@@ -262,6 +262,7 @@ import type {
   NameLine,
   NameRecordChange,
   SentAttachment,
+  SentThreadLink,
 } from "./types.ts";
 
 // Field caps, in JSON characters --------------------------------------------------
@@ -381,6 +382,8 @@ export const MAX_HISTORY_FILES = 40;
 /** Files a person's message names (`SentAttachment`), and across a task's history page. */
 export const MAX_ATTACHMENTS_PER_ITEM = 20;
 export const MAX_HISTORY_ATTACHMENTS = 40;
+/** Threads a person's message links (`SentThreadLink`): the most the engine lets one link. */
+export const MAX_SENT_LINKS_PER_ITEM = 8;
 
 /**
  * History's list of the files a person's message carried may have been cut to its bound (the
@@ -812,6 +815,7 @@ const sentAttachment = object<SentAttachment>()({
   mimeType: NAME,
   sizeBytes: NUMBER,
 });
+const sentLink = object<SentThreadLink>()({ key: ID, title: NAME, state: ENUM, line: NAME });
 // Each id with its two quotes, as bounds count JSON characters.
 const skillNoteSkill = object<SkillNoteSkill>()({
   name: id(MAX_SKILL_NAME_CHARS + 2),
@@ -832,6 +836,7 @@ const item = flagged<TranscriptItem>()({
   pictures: list(MAX_PICTURES_PER_ITEM, picture, { pool: "pictures" }),
   files: list(MAX_FILES_PER_ITEM, chatFile, { pool: "files" }),
   attachments: list(MAX_ATTACHMENTS_PER_ITEM, sentAttachment, { pool: "attachments" }),
+  links: list(MAX_SENT_LINKS_PER_ITEM, sentLink),
   truncated: FLAG,
   messageId: ID,
   replyTo: object<ReplyReference>()({

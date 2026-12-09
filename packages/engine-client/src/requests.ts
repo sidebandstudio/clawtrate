@@ -6,14 +6,19 @@ import { NotAvailable, OutcomeUnknownError } from "./errors.ts";
 
 export const NOT_CONNECTED = "Not connected to the engine.";
 
-/** The engine refused a command, a read or a call, in its own words. */
+/**
+ * The engine refused a command, a read or a call, in its own words; `taskId` when it was refused
+ * for one task the command named (a link a message can't make), as the command named it.
+ */
 export class EngineRefusal extends Error {
   readonly reason: string;
+  readonly taskId?: string;
 
-  constructor(reason: string) {
+  constructor(reason: string, taskId?: string) {
     super(reason);
     this.name = "EngineRefusal";
     this.reason = reason;
+    if (taskId !== undefined) this.taskId = taskId;
   }
 }
 
@@ -81,7 +86,10 @@ export function createRequests(prefix: string) {
       pending.delete(frame.id);
       if (!frame.ok) {
         const unknown = frame.reason === `unknown ${entry.frame.t}`;
-        return entry.reject(unknown ? new NotAvailable() : new EngineRefusal(frame.reason));
+        if (unknown) return entry.reject(new NotAvailable());
+        return entry.reject(
+          new EngineRefusal(frame.reason, frame.t === "result" ? frame.taskId : undefined),
+        );
       }
       if (frame.t === "answer") return entry.resolve(frame.value);
       entry.resolve({ sequence: frame.sequence, made: frame.made });

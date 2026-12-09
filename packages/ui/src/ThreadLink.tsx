@@ -8,6 +8,7 @@ import {
   THREAD_LINK_WORDS,
   threadChip,
   type Bot,
+  type SentThreadLink,
   type Task,
   type ThreadChip,
   type ThreadLink,
@@ -24,9 +25,14 @@ export type ThreadLinks = {
   tasks: readonly Pick<Task, "key" | "botId" | "title" | "updatedAt">[];
   open: (botId: string, key: string) => void;
   bot: (botId: string) => Bot | null;
+  /** Connected to the engine, whose person's message says which threads it links. */
+  engine?: boolean;
 };
 
 export const ThreadLinksContext = createContext<ThreadLinks | null>(null);
+
+/** Inside a person's message: the threads it linked with its chips (`TranscriptItem.links`). */
+export const SentLinksContext = createContext<readonly SentThreadLink[] | null>(null);
 
 /** A link's chip as the list holds it now; with no shell, as the link was written. */
 export function useThreadChip(link: ThreadLink, title: string): ThreadChip {
@@ -53,11 +59,30 @@ export function ThreadChipFace({ chip }: { chip: ThreadChip }) {
   );
 }
 
-/** A thread link in a message, as a chip; outside a conversation, where nothing opens a thread, its title only. */
+/**
+ * A thread link in a message, as a chip; outside a conversation, where nothing opens a thread, its
+ * title only. On the engine, a person's message draws a chip only for a thread it linked with one,
+ * as the engine served it; a link that is only in its words is its title.
+ */
 export function ThreadLinkChip({ link, title }: { link: ThreadLink; title: string }) {
   const links = useContext(ThreadLinksContext);
+  const sentLinks = useContext(SentLinksContext);
   const chip = useThreadChip(link, title);
   if (!links) return <>{title}</>;
+  if (links.engine && sentLinks !== null) {
+    const sent =
+      link.gateway === links.gatewayId
+        ? sentLinks.find((each) => each.key === link.key)
+        : undefined;
+    if (sent === undefined) return <>{title}</>;
+    if (sent.line !== null)
+      return (
+        <span className="thread-link" data-state={sent.state}>
+          <b>{sent.title}</b>
+          <span>{sent.line}</span>
+        </span>
+      );
+  }
   if (chip.state === "open")
     return (
       <button
