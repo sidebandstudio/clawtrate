@@ -350,6 +350,18 @@ describe("joining an engine, on screen", () => {
     expect(ids(renderer)).not.toContain("setup-code-advanced");
   });
 
+  it("names the computer it couldn't reach as the review showed it, not as a URL parser rewrites it", async () => {
+    // A parser would lower-case this host and drop its 443.
+    const host = "Studio.example.com:443";
+    const { renderer } = await pasteAndReview("unreachable", { host });
+    await press(renderer, "connect-setup-code");
+    expect(
+      renderer.root.find(
+        (node) => (node.type as unknown) === "Text" && node.props.testID === "setup-code-problem",
+      ).children,
+    ).toEqual([`Could not reach ${host} from your iPhone.`]);
+  });
+
   it("offers no Advanced after an engine's code is refused before joining, told by the link's form", async () => {
     // The runtime isn't on the engine until it joins.
     const { renderer } = await pasteAndReview("code-refused", { engine: false });
