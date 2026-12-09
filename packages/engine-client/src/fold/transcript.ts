@@ -7,6 +7,7 @@ import {
   type MessageReaction,
   MAX_HISTORY_ITEMS,
   MAX_PICTURE_BYTES,
+  parseThreadLinkMarkdown,
   type OutgoingMessage,
   type SentThreadLink,
   type Transcript,
@@ -127,11 +128,28 @@ function itemOf(message: Message): TranscriptItem {
   return item;
 }
 
+/** A link written as `threadLinkMarkdown` writes it, and a run of them, as `withThreadLinks` does. */
+const LINK = String.raw`\[[^[\]\\\r\n]*\]\([^()\s]+\)`;
+const LINKS_AFTER = new RegExp(String.raw`(?:^|\n\n)(${LINK}(?: ${LINK})*)$`);
+
+/**
+ * A message's words without the links its chips added after them: only a last run of links, each
+ * to a task the message links, so a link the person pasted into the words stays in them.
+ */
+export function wordsOf(message: Message): string {
+  const tail = LINKS_AFTER.exec(message.text);
+  if (tail === null) return message.text;
+  const keys = new Set(message.links.map((link) => link.taskId));
+  const links = tail[1]!.match(new RegExp(LINK, "g")) ?? [];
+  const chips = links.every((each) => keys.has(parseThreadLinkMarkdown(each)?.link.key ?? ""));
+  return chips ? message.text.slice(0, tail.index) : message.text;
+}
+
 /** A person's message waiting for the turn before it to end: it can still be taken back. */
 function outgoing(message: Message, turn: Turn): OutgoingMessage {
   return {
     id: message.id,
-    text: message.text,
+    text: wordsOf(message),
     mode: "queue",
     status: "queued",
     runId: turn.id,

@@ -4,6 +4,7 @@ import type { AgentRequest } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
+import { wordsOf } from "../fold/transcript.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo } from "./bots.ts";
 import { sendWithFiles } from "./files.ts";
@@ -11,6 +12,8 @@ import { botOf, checkedLinks } from "./links.ts";
 
 export const NOT_OPEN_QUESTION = "That question is no longer open.";
 export const ONE_ANSWER = "This question takes one answer.";
+/** The engine's words for a message that is no longer waiting to run. */
+export const NOT_WAITING = "That message is not waiting.";
 export const NO_SUCH_DECISION = "This approval doesn't offer that choice.";
 
 /** The open task's request a card was drawn from. */
@@ -145,6 +148,33 @@ export const TASK_COMMANDS = {
   async sendQueuedNow(command, { client, mine }) {
     mine(command.key);
     await client.command("queued.send-now", { messageId: command.messageId });
+  },
+  // Read before anything is sent: the engine gives nothing back but the files, under their ids.
+  async takeBackMessage(command, { client, mine, taken }) {
+    const key = mine(command.key);
+    const message = client.record(key)?.messages.find((each) => each.id === command.messageId);
+    if (message === undefined) throw new Error(NOT_WAITING);
+    await client.command("queued.take-back", { messageId: message.id });
+    for (const file of message.files) taken.add(file.id);
+    return {
+      text: wordsOf(message),
+      attachments: message.files.map((file) => ({
+        id: file.id,
+        fileName: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+      })),
+      links: message.links.map((link) => link.taskId),
+    };
+  },
+  // The chip's state comes from the engine's record, never from the press.
+  async unlinkThread(command, { client, mine }) {
+    mine(command.key);
+    heldTo(client, command.stamp);
+    await client.command("message.unlink", {
+      messageId: command.messageId,
+      taskId: command.taskId,
+    });
   },
 
   async answerQuestion(command, { client, mine }) {

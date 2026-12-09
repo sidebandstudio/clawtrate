@@ -48,6 +48,11 @@ export interface Viewer {
   created(make: () => Promise<string>): Promise<{ key: string }>;
   /** The engine's id of each file put for a message and not sent yet, by the host's attachment id. */
   put: Map<string, string>;
+  /**
+   * The files a take-back gave back to the composer: put and not sent again on the engine, and
+   * named by their engine ids, so a message sends them without putting them again.
+   */
+  taken: Set<string>;
   /** Pictures on their way to this viewer, a chunk at a time. */
   transfers: FileTransfers;
   /** The engine's mark for each folder page this viewer may ask for next, on one connection. */
@@ -128,6 +133,7 @@ export function createEngineSession(
       return { key };
     },
     put: new Map(),
+    taken: new Set(),
     transfers: new FileTransfers(() => Date.now()),
     pages: { stamp: null, marks: new Map() },
     signal: gone.signal,
