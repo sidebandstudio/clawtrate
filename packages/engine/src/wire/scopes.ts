@@ -14,6 +14,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "queued.take-back": "operate",
   "message.delete": "operate",
   "message.unlink": "operate",
+  "message.react": "operate",
   "request.answer": "operate",
   "request.skip": "operate",
   "task.rename": "operate",
@@ -46,6 +47,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.disable": "manage",
   "checkin.remove": "manage",
   "checkin.run": "operate",
+  "settings.set": "manage",
 };
 
 /** The scope each read kind needs. A kind not here is refused, as for commands. */
@@ -56,6 +58,10 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "tasks.archived": "read",
   "messages.search": "read",
   "task.history": "read",
+  // What the task's bot handed over with send_file, newest first: names, types and sizes.
+  "task.handed": "read",
+  // One step of a turn, with its detail as kept: what a snapshot carries of a newer one.
+  "task.item": "read",
   // They read another product's folder on this computer.
   "import.homes": "manage",
   "import.preview": "manage",
@@ -71,6 +77,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "task.files.file": "operate",
   "bot.workspace": "operate",
   "bot.workspace.file": "operate",
+  "bot.workspace.search": "operate",
   // What the bot's agent offers to run by name: names and the program's words for them.
   "bot.commands": "read",
   // A skill of the bot's own folder: its instruction file.

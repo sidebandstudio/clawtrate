@@ -42,6 +42,14 @@ export {
   type StreamName,
 } from "./wire/protocol.ts";
 export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
+export { TURN_LIMIT_REFUSED } from "./settings.ts";
+export {
+  TURN_LIMIT_DEFAULT_MINUTES,
+  TURN_LIMIT_MAX_MINUTES,
+  TURN_LIMIT_MIN_MINUTES,
+  type EngineSettings,
+  type StopReason,
+} from "./wire/frames.ts";
 export {
   DEVICE_SCOPES,
   DEVICE_SESSION_TTL_MS,
@@ -63,6 +71,7 @@ export {
 export {
   DEFAULT_PAGE,
   EXCERPT_CHARS,
+  ITEM_DETAIL_MAX_BYTES,
   MAX_PAGE,
   PREVIEW_MAX_CHARS,
   SEARCH_SCAN_ROWS,
@@ -73,6 +82,7 @@ export {
   FRESH_CONVERSATION_LINE,
   MODEL_REFUSED_LINE,
   SESSION_IDLE_MS,
+  TURN_LIMIT_CHECK_MS,
   SESSION_OPEN_WAIT_MS,
   STREAM_WRITE_MS,
   type BotSetup,
@@ -97,6 +107,7 @@ export {
   botCallers,
   botEffectHandlers,
   botReaders,
+  SEARCH_QUERY_REFUSED,
   STILL_READING,
   checkBots,
   createBotResolver,

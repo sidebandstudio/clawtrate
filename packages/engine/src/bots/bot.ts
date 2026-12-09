@@ -1,4 +1,11 @@
-import { AGENTS, NOT_ONE_LINE, PERMISSIONS, PICTURE_FILES } from "../wire/frames.ts";
+import { cleanText } from "@clawtrate/agents";
+import {
+  AGENTS,
+  BOT_LABEL_MAX_CHARS,
+  NOT_ONE_LINE,
+  PERMISSIONS,
+  PICTURE_FILES,
+} from "../wire/frames.ts";
 import type {
   BotAgent,
   BotPermissions,
@@ -8,7 +15,7 @@ import type {
 } from "../wire/frames.ts";
 import { BotError } from "./files.ts";
 
-export { AGENTS, NOT_ONE_LINE, PERMISSIONS, PICTURE_FILES };
+export { AGENTS, BOT_LABEL_MAX_CHARS, NOT_ONE_LINE, PERMISSIONS, PICTURE_FILES };
 export type { BotAgent, BotPermissions, BotPicture, PictureDescription, PictureFile };
 
 /** A bot's folder name, which is also its id. */
@@ -35,6 +42,8 @@ export type PictureInput = PictureDescription | { bytes: Uint8Array };
 export interface Bot {
   id: string;
   name: string;
+  /** The line under its name; absent when it has none. */
+  label?: string;
   picture: BotPicture | null;
   agent: BotAgent;
   model: string | null;
@@ -75,6 +84,25 @@ export function checkName(name: unknown): string {
     throw new BotError("invalid", "a bot's name is one line of text");
   return trimmed;
 }
+
+/**
+ * A bot's label, on every path that sets one: made one line and cut to `BOT_LABEL_MAX_CHARS`
+ * characters as a person sees them (`cleanText`); null, or nothing left once cleaned, is none.
+ */
+export function checkLabel(label: unknown): string | null {
+  if (label === null) return null;
+  if (typeof label !== "string") throw new BotError("invalid", "a bot's label is text");
+  const cleaned = cleanText(label, BOT_LABEL_MAX_CHARS);
+  return cleaned === "" ? null : cleaned;
+}
+
+/** A label as `checkLabel` leaves one: what a `bot.json` may hold. */
+const isLabel = (value: unknown): value is string =>
+  typeof value === "string" && value !== "" && checkLabel(value) === value;
+
+/** The label field of a `Bot`: there only when it has one. */
+export const withLabel = (label: string | null | undefined): { label?: string } =>
+  label == null ? {} : { label };
 
 export function checkSetting(value: unknown, what: string): string | null {
   if (value === null || isText(value, TEXT_MAX_CHARS)) return value;
@@ -152,6 +180,7 @@ export function parseBot(text: string, folder: string): Bot | undefined {
   }
   if (!isObject(value) || value.id !== folder) return undefined;
   const { name, agent, createdAt } = value;
+  const label = value.label ?? null;
   const picture = value.picture ?? null;
   const model = value.model ?? null;
   const effort = value.effort ?? null;
@@ -159,6 +188,7 @@ export function parseBot(text: string, folder: string): Bot | undefined {
   const permissions = value.permissions ?? "full";
   if (
     !isText(name, NAME_MAX_CHARS) ||
+    (label !== null && !isLabel(label)) ||
     !isOneOf(AGENTS, agent) ||
     !Number.isSafeInteger(createdAt) ||
     (picture !== null && !isPicture(picture)) ||
@@ -172,6 +202,7 @@ export function parseBot(text: string, folder: string): Bot | undefined {
   return {
     id: folder,
     name,
+    ...withLabel(label as string | null),
     picture,
     agent,
     model,
@@ -184,7 +215,18 @@ export function parseBot(text: string, folder: string): Bot | undefined {
 
 /** `bot.json` as the engine writes it. */
 export function botJson(bot: Bot): string {
-  const { id, name, picture, agent, model, effort, fast, permissions, createdAt } = bot;
-  const ordered = { id, name, picture, agent, model, effort, fast, permissions, createdAt };
+  const { id, name, label, picture, agent, model, effort, fast, permissions, createdAt } = bot;
+  const ordered = {
+    id,
+    name,
+    ...withLabel(label),
+    picture,
+    agent,
+    model,
+    effort,
+    fast,
+    permissions,
+    createdAt,
+  };
   return `${JSON.stringify(ordered, null, 2)}\n`;
 }

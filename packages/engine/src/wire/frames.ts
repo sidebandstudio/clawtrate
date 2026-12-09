@@ -86,7 +86,71 @@ export interface Message {
   checkInId: string | null;
   /** A system line's kind and fields, which the app draws it from; its text is a plain fallback. */
   line: TaskLine | null;
+  /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
+  reactions: string[];
   createdAt: number;
+  ordinal: number;
+}
+
+/** A reaction is at most this many bytes in UTF-8. */
+export const MAX_REACTION_BYTES = 64;
+/** A message has at most this many different reactions. */
+export const MAX_MESSAGE_REACTIONS = 8;
+/** Why a reaction is refused that is not one emoji, in the engine's words. */
+export const REACTION_NOT_ONE = "A reaction is one emoji.";
+/** Why one more reaction than `MAX_MESSAGE_REACTIONS` is refused. */
+export const REACTION_TOO_MANY = `A message has at most ${MAX_MESSAGE_REACTIONS} reactions.`;
+
+/**
+ * What an emoji is: a pictograph, with variation selector 16 or a skin tone after it, and more
+ * pictographs only after a zero-width joiner; or a pair of regional indicators (a country's flag);
+ * or a keycap (a digit, `#` or `*`, then the keycap mark); or the black flag with tag characters
+ * after it, ended by the cancel tag (a flag of a region). Nothing else, and nothing after it.
+ */
+const PICTOGRAPH = String.raw`\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|️)?`;
+const EMOJI = new RegExp(
+  [
+    `^${PICTOGRAPH}(?:\\u200d${PICTOGRAPH})*$`,
+    String.raw`^\p{Regional_Indicator}{2}$`,
+    String.raw`^[0-9#*]️?⃣$`,
+    String.raw`^\u{1f3f4}[\u{e0020}-\u{e007e}]+\u{e007f}$`,
+  ].join("|"),
+  "u",
+);
+const REACTION_PARTS = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** The bytes `text` takes in UTF-8. */
+function utf8Bytes(text: string): number {
+  let bytes = 0;
+  for (const char of text) {
+    const point = char.codePointAt(0) ?? 0;
+    bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+/**
+ * A reaction: one emoji, one character as a person sees it made only as `EMOJI` says, of at
+ * most `MAX_REACTION_BYTES` in UTF-8. Checked by the engine and by a client before it sends one.
+ */
+export function isReaction(value: unknown): value is string {
+  if (typeof value !== "string" || value === "") return false;
+  if (utf8Bytes(value) > MAX_REACTION_BYTES) return false;
+  if (!EMOJI.test(value)) return false;
+  return [...REACTION_PARTS.segment(value)].length === 1;
+}
+
+/**
+ * A file a task's bot handed over with `send_file`, as `task.handed` lists it; its bytes are read
+ * with `task.file`. `ordinal` is its message's, as `task.history` numbers the task's messages.
+ */
+export interface HandedFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** When it was handed over, in milliseconds since the epoch. */
+  at: number;
   ordinal: number;
 }
 
@@ -268,6 +332,9 @@ export type FailureKind =
   | "model-refused"
   | "other";
 
+/** Why the engine stopped a turn: `limit`, it ran for the engine's `turnLimitMinutes`. */
+export type StopReason = "limit";
+
 export interface Turn {
   id: string;
   taskId: string;
@@ -283,6 +350,11 @@ export interface Turn {
   failureMessage: string | null;
   /** When a usage limit resets, in milliseconds since the epoch. */
   resetsAt: number | null;
+  /**
+   * Set when the engine stopped it, not a person: kept from its stop being asked for, and on its
+   * end when it ended stopped. Null for a person's stop and every other end.
+   */
+  stopReason: StopReason | null;
 }
 
 export interface WorkItem {
@@ -336,10 +408,15 @@ export type BotStatus = "creating" | "ready" | "failed" | "removed";
  */
 export type BotFailure = BotErrorCode | "missing" | "interrupted";
 
+/** The line under a bot's name is at most this many characters, as a person sees them. */
+export const BOT_LABEL_MAX_CHARS = 40;
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
   id: string;
   name: string;
+  /** The line under its name, kept beside the name in `bot.json`; null when it has none. */
+  label: string | null;
   picture: BotPicture | null;
   agent: BotAgent;
   /** Null is the agent's own default. */
@@ -540,6 +617,21 @@ export interface ShellAgent {
   lastSignIn: SignInEnd | null;
 }
 
+/** A turn runs at most this many minutes, as `settings.set` takes it: whole minutes, 1 to 1,440. */
+export const TURN_LIMIT_MIN_MINUTES = 1;
+export const TURN_LIMIT_MAX_MINUTES = 1440;
+/** The turn limit the engine has before one is set. */
+export const TURN_LIMIT_DEFAULT_MINUTES = 50;
+
+/** The engine's own settings, which are no bot's. */
+export interface EngineSettings {
+  /**
+   * A turn that has run this long, from its start, waiting on a person included, is stopped as a
+   * person's Stop stops it, with `stopReason` `limit`.
+   */
+  turnLimitMinutes: number;
+}
+
 /** A task as the list shows it. */
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
@@ -566,6 +658,8 @@ export interface Shell {
   import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */
   subscriptions: ShellSubscription[];
+  /** The engine's own settings; absent from an engine before them. */
+  settings?: EngineSettings;
   /** Each agent program a bot can run on, as last looked at; absent from an engine that cannot look. */
   agents?: ShellAgent[];
   /** Whether other devices may connect, and how many hold a session; the server adds it. */

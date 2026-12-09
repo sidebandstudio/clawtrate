@@ -35,7 +35,14 @@ import {
 } from "../../src/index.ts";
 import { checkInstructions } from "../../src/bots/index.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
-import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "../helpers.ts";
+import {
+  BEFORE_KEPT_COMMANDS,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "../helpers.ts";
 import { connect, owner, SECRET, serve, type Frame } from "../socket.ts";
 
 // A caller with less than the owner's scopes, for the one test that needs one.
@@ -201,6 +208,7 @@ describe("bots in the record", () => {
       "failure",
       "fast",
       "id",
+      "label",
       "model",
       "name",
       "nameBy",
@@ -213,6 +221,81 @@ describe("bots in the record", () => {
       "subscription",
     ]);
     expect(JSON.stringify(e.shells)).not.toContain(".removed");
+  });
+
+  it("gives a bot a label beside its name, in bot.json and the shell, and clears it", async () => {
+    const e = await engine();
+    await e.ready();
+    const kept = () =>
+      JSON.parse(readFileSync(join(e.root, "notes", "bot.json"), "utf8")) as object;
+    expect(e.history("notes").at(-1)).toMatchObject({ label: null });
+    expect(Object.keys(kept())).not.toContain("label");
+
+    await e.command("bot.update", { botId: "notes", label: "  Keeps the weekly notes  " });
+    expect(await e.settle("notes")).toMatchObject({
+      name: "Notes",
+      label: "Keeps the weekly notes",
+    });
+    expect(Object.keys(kept()).slice(0, 3)).toEqual(["id", "name", "label"]);
+    expect(e.row("notes")).toMatchObject({ label: "Keeps the weekly notes" });
+    // Another change keeps it.
+    await e.command("bot.update", { botId: "notes", model: "m-1" });
+    expect(await e.settle("notes")).toMatchObject({
+      label: "Keeps the weekly notes",
+      model: "m-1",
+    });
+
+    // Made one line and cut to 40 characters as a person sees them, as an import's label is.
+    const thumbs = (count: number) => "\u{1f44d}".repeat(count);
+    const cleaned: [unknown, string | null][] = [
+      ["x".repeat(41), "x".repeat(40)],
+      ["Two\nlines", "Two lines"],
+      ["Tab\there", "Tab here"],
+      ["a b", "a b"],
+      ["‮evil", "evil"],
+      ["a​b", "a b"],
+      [thumbs(21), thumbs(21)],
+      [thumbs(41), thumbs(40)],
+      ["​\n", null],
+    ];
+    for (const [label, expected] of cleaned) {
+      await e.command("bot.update", { botId: "notes", label: "Back" });
+      await e.settle("notes");
+      expect(await e.command("bot.update", { botId: "notes", label })).toMatchObject({ ok: true });
+      expect(await e.settle("notes"), JSON.stringify(label)).toMatchObject({ label: expected });
+    }
+    // A label of wide characters is read back from bot.json by the next change.
+    await e.command("bot.update", { botId: "notes", label: thumbs(21) });
+    await e.settle("notes");
+    await e.command("bot.update", { botId: "notes", model: "m-2" });
+    expect(await e.settle("notes")).toMatchObject({
+      label: thumbs(21),
+      model: "m-2",
+      failure: null,
+    });
+    expect(await e.command("bot.update", { botId: "notes", label: 5 })).toMatchObject({
+      ok: false,
+      reason: "A bot's label is text.",
+    });
+    // A new bot's label is cleaned the same.
+    await e.ready({ ...NOTES, name: "Diary", label: "Keeps the diary​" });
+    expect(await e.settle("diary")).toMatchObject({ label: "Keeps the diary" });
+    for (const label of ["", null]) {
+      await e.command("bot.update", { botId: "notes", label: "Back" });
+      await e.settle("notes");
+      await e.command("bot.update", { botId: "notes", label });
+      expect(await e.settle("notes")).toMatchObject({ label: null });
+      expect(Object.keys(kept())).not.toContain("label");
+    }
+  });
+
+  it("opens a record from before labels with none", () => {
+    const path = recordPath();
+    testRecord(path).close();
+    const db = new DatabaseSync(path);
+    db.exec(`${BEFORE_KEPT_COMMANDS} UPDATE meta SET value = '23' WHERE key = 'schema_version';`);
+    db.close();
+    expect(testRecord(path).shell().bots).toMatchObject([{ id: "bot-1", label: null }]);
   });
 
   it("renames, updates and gives a picture, each with one write, shown in the shell", async () => {
