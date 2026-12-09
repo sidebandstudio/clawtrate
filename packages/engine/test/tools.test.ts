@@ -869,6 +869,88 @@ describe("tools for agents", () => {
     expect(await reply).toEqual({ text: "Done", error: false });
   });
 
+  it("refuses a new task of a bot closed to the sender in one sentence, and lets others through", async () => {
+    const e = await engine();
+    for (const name of ["Cy", "Dee"]) e.commit("bot.create", { name, job: "", agent: "codex" });
+    e.commit("bot.update", { botId: "bo", closedTo: ["ada"] });
+    await e.worker.drain();
+    const shown = (id: string) => e.record.shell().bots.find((bot) => bot.id === id);
+    expect(shown("bo")).toMatchObject({ closedTo: ["ada"] });
+    const boTasks = () =>
+      e.record.shell().tasks.filter((task) => task.botId === "bo" && !task.isMain);
+
+    const ada = await e.working("ada");
+    const { call } = await e.client(ada.token);
+    const closed = { text: "You can't message Bo.", error: true };
+    expect(await call("message_bot", { bot: "Bo", message: "Hi" })).toEqual(closed);
+    expect(await call("message_bot", { bot: "bo", message: "Hi", wait: true })).toEqual(closed);
+    // Every way a tool starts a task of Bo's from Ada's task meets the same refusal.
+    const started = e.commit("task.start", {
+      botId: "bo",
+      text: "Hi",
+      startedBy: { botId: "ada", taskId: ada.taskId },
+    });
+    expect(started.receipt).toMatchObject({ status: "refused", error: "You can't message Bo." });
+    expect(boTasks()).toEqual([]);
+
+    // Another bot still gets through.
+    const cy = await e.client((await e.working("cy")).token);
+    const sent = await cy.call("message_bot", { bot: "Bo", message: "Hi" });
+    expect(sent).toMatchObject({ text: expect.stringMatching(/^Started task \S+ of Bo\.$/) });
+    e.commit("bot.update", { botId: "bo", closedTo: "all" });
+    await vi.waitFor(() => expect(shown("bo")).toMatchObject({ closedTo: "all" }));
+    expect(await cy.call("message_bot", { bot: "Bo", message: "Hi" })).toEqual(closed);
+
+    // Opened again, and closed only to a bot since removed: Ada gets through.
+    e.commit("bot.update", { botId: "bo", closedTo: [] });
+    await vi.waitFor(() => expect(Object.keys(shown("bo") ?? {})).not.toContain("closedTo"));
+    expect((await call("message_bot", { bot: "Bo", message: "Again" })).error).toBe(false);
+    e.commit("bot.remove", { botId: "dee" });
+    e.commit("bot.update", { botId: "bo", closedTo: ["dee"] });
+    await vi.waitFor(() => {
+      expect(shown("dee")).toMatchObject({ status: "removed" });
+      expect(shown("bo")).toMatchObject({ closedTo: ["dee"] });
+    });
+    expect((await call("message_bot", { bot: "Bo", message: "Once more" })).error).toBe(false);
+    expect(boTasks()).toHaveLength(3);
+  });
+
+  it("never refuses a person's task, a routine's run or a bot's own task, and a started task replies", async () => {
+    const e = await engine();
+    const shown = (id: string) => e.record.shell().bots.find((bot) => bot.id === id);
+    const { call } = await e.client((await e.working("ada")).token);
+    const reply = call("message_bot", { bot: "Bo", message: "Say done", wait: true });
+    await vi.waitFor(() =>
+      expect(e.record.shell().tasks.filter((task) => task.botId === "bo")).toHaveLength(2),
+    );
+
+    // Closed while Ada's task of Bo's was already started.
+    e.commit("bot.update", { botId: "bo", closedTo: "all" });
+    await vi.waitFor(() => expect(shown("bo")).toMatchObject({ closedTo: "all" }));
+    expect(await call("message_bot", { bot: "Bo", message: "Hi" })).toEqual({
+      text: "You can't message Bo.",
+      error: true,
+    });
+
+    // The person's task of Bo's runs, and Bo starts a task of its own from it.
+    const bo = await e.working("bo");
+    const own = await (await e.client(bo.token)).call("start_task", { message: "Mine" });
+    expect(own).toMatchObject({ error: false, text: expect.stringMatching(/^Started task /) });
+    // So does a routine's run.
+    const made = e.commit("checkin.create", {
+      botId: "bo",
+      name: "Daily",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    const checkInId = (made.events[0]?.payload.checkIn as { id: string }).id;
+    expect(e.commit("checkin.run", { checkInId }).receipt.status).toBe("accepted");
+    await vi.waitFor(() => expect(e.given).toContain("Plan the day."));
+
+    e.release();
+    expect(await reply).toEqual({ text: "Done", error: false });
+  });
+
   it("answers a call at the address it gave the agent when the allowed hosts do not name it", async () => {
     const e = await engine({ allowedHosts: ["engine.example:443"] });
     const { taskId, token, url } = await e.working();

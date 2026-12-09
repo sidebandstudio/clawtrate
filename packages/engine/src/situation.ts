@@ -1,6 +1,7 @@
 // What a bot is told of where it is, whatever agent runs it: the text its session opens with, after
 // the bot's own files, and a short note ahead of each turn's message with the date and time and
 // whatever changed since the session was last told.
+import { isClosedTo } from "./bots/bot.ts";
 import { BOT_ENGINE_FILES, BOT_OWN_FILES, BOT_OWN_FOLDERS, readBotFile } from "./bots/index.ts";
 import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
@@ -280,7 +281,10 @@ export function createSituation(options: {
   };
   const told = (task: Task): Told => {
     const bots = record.shell().bots.filter((bot) => bot.status !== "removed");
-    const others = bots.filter((bot) => bot.id !== task.botId);
+    // A bot closed to this one is not told of, so it is not asked to message it.
+    const others = bots.filter(
+      (bot) => bot.id !== task.botId && !isClosedTo(bot.closedTo, task.botId),
+    );
     return {
       name: bots.find((bot) => bot.id === task.botId)?.name ?? task.botId,
       title: task.title,
