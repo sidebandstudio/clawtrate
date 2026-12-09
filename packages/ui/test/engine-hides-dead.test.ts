@@ -177,6 +177,43 @@ describe("the main window and a task on the engine", () => {
     expect(draw(false)).toContain('aria-label="Attach files"');
   });
 
+  it("offers a task's model and effort in its Details, by the names the agent gives", () => {
+    // The model menu measures the window it opens in.
+    vi.stubGlobal("innerHeight", 900);
+    const listed = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        models: [
+          {
+            provider: "codex",
+            id: "default",
+            name: "Codex's default",
+            available: true,
+            levels: ["low", "high"],
+            defaultLevel: "high",
+            supportsFast: true,
+          },
+        ],
+      },
+      tasksByBot: {
+        ada: state.tasksByBot.ada!.map((task) => ({
+          ...task,
+          inheritedModel: "codex/default",
+          fast: { mode: false, from: "none" as const },
+        })),
+      },
+    });
+    const html = text(draw(true, undefined, listed));
+    expect(html).toContain(
+      'aria-label="Model: Codex\'s default" disabled="" data-testid="task-model-select"',
+    );
+    expect(html).toContain('data-testid="task-effort-select"');
+    expect(html).toContain('data-testid="task-fast-mode-switch"');
+    // On a gateway the model goes by its id, as before.
+    expect(text(draw(false, undefined, listed))).toContain('aria-label="Model: default"');
+  });
+
   it("draws no full-control offer", () => {
     expect(draw(true)).not.toContain("full control");
   });
@@ -288,6 +325,60 @@ describe("a task's turn errors and file changes on the engine", () => {
     }
     expect(notRunCard(false, true)).toContain("Turn off Computer Use on this gateway");
     expect(notRunCard(false, false)).toContain("Request admin access");
+  });
+
+  it("says the engine's words for a turn its agent wouldn't run on its model, once", () => {
+    const words = "The agent would not run this model or effort. Pick another one and send again.";
+    const card = (engine: boolean) => {
+      const run: Run = {
+        ...newRun("run-1", { state: "running", origin: "local", bound: true }, 1_000),
+        state: "failed",
+        outcomeKnown: true,
+        reportedStartAt: 1_000,
+        endedAt: 1_300,
+        error: { message: words, kind: "model-refused" },
+      };
+      const transcript = {
+        ...emptyActivity,
+        sessionKey: TASK,
+        status: "ready",
+        items: [],
+        runs: [run],
+        error: null,
+        hasMore: false,
+      } as unknown as Transcript;
+      const state = {
+        ...initialState,
+        connection: {
+          ...initialState.connection,
+          status: "connected",
+          ...(engine ? { engine: true as const } : {}),
+        },
+      };
+      return text(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: {
+              getState: () => state,
+              info: { readOnly: false },
+            } as unknown as ClawtrateBridge,
+            children: createElement(RunEnding, {
+              run,
+              bot: { id: "ada", name: "Ada" } as Bot,
+              transcript,
+              taskKey: TASK,
+            }),
+          }),
+        ),
+      );
+    };
+    const engine = card(true);
+    expect(engine).toContain("Ada couldn't finish");
+    expect(engine).toContain(`<p class="turn-error-reason">${words}</p>`);
+    expect(engine.split(words)).toHaveLength(2);
+    expect(engine).not.toContain("refused the request");
+    const gateway = card(false);
+    expect(gateway).toContain("The model's provider refused the request.");
   });
 
   it("doesn't compare a file in the task's checkout", () => {

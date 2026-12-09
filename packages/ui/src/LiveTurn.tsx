@@ -326,8 +326,12 @@ export function RunEnding({
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  const { notRun, repeated, cause, title, retry, resend, reason, details, resentAway } =
-    turnErrorOf(run, ending, transcript, taskKey, bot.name);
+  const error = turnErrorOf(run, ending, transcript, taskKey, bot.name);
+  // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
+  const refused = connection?.engine === true && run.error?.kind === "model-refused";
+  const { notRun, repeated, cause, title, retry, resend, reason, details, resentAway } = refused
+    ? { ...error, reason: run.error?.message ?? error.reason, details: null }
+    : error;
   if (resentAway) return null;
   const computerUse = cause?.kind === "computer-use-timeout";
   const canAdmin =

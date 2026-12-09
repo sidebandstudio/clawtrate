@@ -127,6 +127,13 @@ export function TaskModel({
   const bridge = useBridge();
   const { discovery, accounts } = useClawtrateState();
   const ref = taskModelRef(task);
+  // On the engine a model goes by the name its agent gives it; on a gateway, by its id.
+  const engine = connection.engine === true;
+  const nameOf = (model: string) => {
+    if (!engine) return model;
+    const id = parseModelRef(model)?.model ?? model;
+    return modelsOf(accounts, ref?.provider ?? "").find((m) => m.id === id)?.name ?? id;
+  };
   // The models read for this task on this connection, by the key they were read under: an answer
   // under another key is not this one's, and reads as loading.
   const [held, setHeld] = useState<{
@@ -140,7 +147,7 @@ export function TaskModel({
   };
   // The row on screen, where it was read: the stamp every read and change from here carries. A
   // row with no session id can't be written with its session's guard, so it is not offered.
-  const read = connection.engine ? null : paneRead(target, discovery.tasksRead, connection);
+  const read = paneRead(target, discovery.tasksRead, connection);
   const scope = scopeOf(target, read);
   // A pending choice and its status belong to their scope: drawn only there, and an answer that
   // comes back after it changed marks nothing.
@@ -208,7 +215,8 @@ export function TaskModel({
         stamp,
         at: receipt.at,
         text: modelChangeWords(
-          patch,
+          // On the engine a model goes by its name (rule 18).
+          engine && patch.model ? { ...patch, model: nameOf(patch.model) } : patch,
           bot.name,
           receipt.previousEffort,
           now.effort ?? null,
@@ -291,7 +299,7 @@ export function TaskModel({
           <div>
             <dt>Model</dt>
             {/* Its short name, as the menu shows it where it can be changed (rule 18). */}
-            <dd>{ref.model}</dd>
+            <dd>{nameOf(ref.model)}</dd>
           </div>
           <div>
             <dt>Effort</dt>
@@ -313,10 +321,10 @@ export function TaskModel({
   const row = list.find((m) => m.id === ref.model);
   const modelChoices = [
     // The chosen model always has a checked row, listed or not.
-    ...(row ? [] : [{ value: ref.model, label: ref.model }]),
+    ...(row ? [] : [{ value: ref.model, label: nameOf(ref.model) }]),
     ...list.map((m) => ({
       value: m.id,
-      label: m.id,
+      label: (engine && m.name) || m.id,
       ...(m.available ? {} : { disabled: true, note: "Not available" }),
     })),
   ];
@@ -355,7 +363,11 @@ export function TaskModel({
           testId="task-model-select"
           onChoose={(value) => {
             if (value === ref.model) return;
-            void save({ model: `${ref.provider}/${value}` });
+            const model = `${ref.provider}/${value}`;
+            // On the engine the bot's own model is the bot's choice again, as "Use its own" is.
+            if (engine && model === task.inheritedModel)
+              void save({ model: null, thinkingLevel: null });
+            else void save({ model });
           }}
         />
         <Select

@@ -1750,6 +1750,8 @@ export function NewBot({
           )
         : null;
     const who = provider ? providerName(provider) : null;
+    // On the engine, an agent that listed its models offers them as a gateway's are.
+    const listed = engine !== null && provider !== null && modelsOf(accounts, provider).length > 1;
     // "No accounts yet", or, beside the plan found first, only a quiet Connect an account: one
     // element whichever, its button in one place, so a check that answers while it has focus
     // changes only its look.
@@ -1872,7 +1874,7 @@ export function NewBot({
         {draft.account !== null && draft.account === defaultAccount(accounts) && (
           <p className="b-hint">Chosen because the gateway's default model names it.</p>
         )}
-        {provider && who && engine && (
+        {provider && who && engine && !listed && (
           // The one model an account has on the engine, in words: nothing to open.
           <>
             <h4 className="b-group">Model</h4>
@@ -1881,7 +1883,7 @@ export function NewBot({
             </p>
           </>
         )}
-        {provider && who && !engine && (
+        {provider && who && (!engine || listed) && (
           <>
             <h4 className="b-group">Model</h4>
             <ModelPair
@@ -1899,11 +1901,13 @@ export function NewBot({
               }
               onEffort={(effort) => setDraft((was) => ({ ...was, effort }))}
             />
-            <p className="b-hint">
-              {who}'s models, as the gateway lists them. Which ones{" "}
-              {draft.account === GATEWAY_CHOICE ? "an account" : "this account"} may use is {who}'s
-              decision. Change either later in {name}'s settings.
-            </p>
+            {!engine && (
+              <p className="b-hint">
+                {who}'s models, as the gateway lists them. Which ones{" "}
+                {draft.account === GATEWAY_CHOICE ? "an account" : "this account"} may use is {who}
+                's decision. Change either later in {name}'s settings.
+              </p>
+            )}
           </>
         )}
       </>

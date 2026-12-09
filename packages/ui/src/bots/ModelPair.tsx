@@ -536,17 +536,22 @@ export function ModelPair({
   const shownName = (each: CatalogModel) => (state.connection.engine && each.name) || each.id;
   // What a Refresh found: one line under the row, the rest behind "Why". Nothing before a
   // press, so the menu at rest has no paragraph; the config's model list is said with a result.
+  // On the engine, only what was found: the reasons are the gateway's.
+  const engine = state.connection.engine === true;
+  const sentences = (said: RefreshSaid): RefreshSaid => (engine ? { ...said, reasons: [] } : said);
   const shownResult =
     found && found.status !== "looking"
       ? refreshLines(
-          refreshSentences(
-            found,
-            who,
-            note?.offer ? update : null,
-            note !== null && !note.offer,
-            !wildcardLimits(accounts, provider, state.connection.serverVersion),
+          sentences(
+            refreshSentences(
+              found,
+              who,
+              note?.offer ? update : null,
+              note !== null && !note.offer,
+              !wildcardLimits(accounts, provider, state.connection.serverVersion),
+            ),
           ),
-          allowlistLine(accounts, provider, state.connection.serverVersion),
+          engine ? null : allowlistLine(accounts, provider, state.connection.serverVersion),
         )
       : null;
   // The first line is said once, politely, when it arrives; focus stays where it was.
@@ -622,25 +627,23 @@ export function ModelPair({
       onSelect: () => {},
     });
   const looking = found?.status === "looking";
-  // On the engine a model list is its agent's one default: nothing to refresh or read more of.
-  const engine = state.connection.engine === true;
-  if (!engine)
-    rows.push({
-      label: "Refresh",
-      note: looking ? "Looking…" : "Look for new models",
-      ...(looking ? { disabled: true } : {}),
-      ...(shownResult
-        ? {
-            line: shownResult.line,
-            ...(shownResult.more.length > 0
-              ? { more: { label: shownResult.label, lines: shownResult.more } }
-              : {}),
-          }
-        : {}),
-      onSelect: () => list.lookAgain(),
-    });
+  rows.push({
+    label: "Refresh",
+    note: looking ? "Looking…" : "Look for new models",
+    ...(looking ? { disabled: true } : {}),
+    ...(shownResult
+      ? {
+          line: shownResult.line,
+          ...(shownResult.more.length > 0
+            ? { more: { label: shownResult.label, lines: shownResult.more } }
+            : {}),
+        }
+      : {}),
+    onSelect: () => list.lookAgain(),
+  });
   let section: SelectSection | undefined;
   if (held === null) {
+    // On the engine the menu is the agent's whole list: there is nothing more to read.
     if (!engine) rows.push({ label: "View more", expands: true, onSelect: () => list.ask() });
   } else if (held.status === "loading")
     rows.push({ label: "View more", note: "Loading…", disabled: true, onSelect: () => {} });
