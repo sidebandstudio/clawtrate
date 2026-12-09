@@ -401,7 +401,7 @@ A new adapter would provide:
 
 Where the engine writes its own words around words an agent is given, it marks them with a tag. `MARKS` in `packages/agents/src/marks.ts` is the one list: `clawtrate-note` (the note at each turn), `bot-message` (another bot's message, or a check-in's text), `attached-files`, `linked-tasks` and `conversation` (what a task is named from). `mark(name)` is the only code that puts a mark's tags together.
 
-`guardMarks` changes the `<` of anything in a text that reads as one of the listed marks: in any case, with control, format or space characters between its letters, or, up to a near `>`, in letters of other scripts that look like a mark's. Every word an agent is given that the engine did not write itself goes through it.
+`guardMarks` changes the `<` of anything in a text that reads as one of the listed marks: in any case, with control, format or space characters between its letters, or, up to a near `>`, in letters of other scripts that look like a mark's. The words the engine hands an agent go through it where the engine did not write them itself: a message's text (a person's, another bot's, a check-in's), a steered message, a tool's answer, and each name the engine puts in a line of its own (a bot, a file, a linked task). What an agent reads with its own tools does not, a bot's instruction files included.
 
 A mark not in the list is not guarded. So a new mark joins `MARKS`: `packages/agents/test/marks.test.ts` reads the strings in the sources of `packages/agents/src` and `packages/engine/src`, and fails on a tag the code writes that is neither in the list nor one of the tags it knows are not marks (`NOT_MARKS`).
 
