@@ -11777,6 +11777,15 @@ describe("the iOS app", () => {
       const spare = mkdtempSync(join(tmpdir(), "clawtrate-ios-spare-"));
       await engineSubscription(url, credential, "Spare", spare);
       const fast = { id: "bot-fast-mode" };
+      // The profile's very top. Scrolling up stops once the name counts as in view, which it can
+      // do under the header; two more swipes down take it to the top, where they only bounce.
+      const pullDown: Step = { swipe: { start: "50%,35%", end: "50%,85%", duration: 400 } };
+      const profileTop: Step[] = [
+        scrollTo({ id: "profile-name" }, "UP", SETTINGS_SCROLL_MS),
+        pullDown,
+        pullDown,
+        still,
+      ];
       const openTask: Step[] = [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-${ada}` }, 60_000),
@@ -11906,7 +11915,7 @@ describe("the iOS app", () => {
           await steps(`engine-profile-instruction-${tag}`, [
             // From the profile's top down to it, so the row comes in from below, clear of the
             // header: scrolled up to, it can stop under the header and Back.
-            scrollTo({ id: "profile-name" }, "UP", SETTINGS_SCROLL_MS),
+            ...profileTop,
             scrollTo({ id: "profile-AGENTS.md" }, "DOWN", SETTINGS_SCROLL_MS),
             still,
             ...tapUntilShown(
@@ -11921,8 +11930,7 @@ describe("the iOS app", () => {
           await shoot(`engine-profile-instruction-${tag}`, "dark");
           await steps(`engine-profile-routines-${tag}`, [
             // To the profile's top: a row just under the header counts as in view but isn't pressable.
-            scrollTo({ id: "profile-name" }, "UP", SETTINGS_SCROLL_MS),
-            still,
+            ...profileTop,
             // A tap while the long scroll still settles only stops it: tapped again, as a person would.
             ...tapUntilShown(
               { id: "profile-routines" },
