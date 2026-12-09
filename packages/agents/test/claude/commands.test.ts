@@ -223,6 +223,33 @@ describe("the kinds of Claude Code's list that are kept", () => {
     ]);
   });
 
+  it("leave out a name Claude Code runs its own for, whatever else shares it", async () => {
+    // A skill of the bot's or the person's named like Claude Code's own, and an older Claude Code's
+    // list that names "model" twice: the marked row is what "/model" runs.
+    const shadowed = [
+      row("baseline-ui"),
+      row("clear", true),
+      row("standup"),
+      row("model"),
+      row("review", true),
+      row("model", true),
+      row("init", true),
+    ];
+    const recording = offering({
+      start: shadowed,
+      names: ["baseline-ui", "clear", "standup", "model", "review", "init"],
+      skills: ["baseline-ui", "clear", "review"],
+    });
+    const [list] = commandsOf(await played(recording));
+    expect(list!.map((entry) => [entry.name, entry.kind])).toEqual([
+      ["baseline-ui", "skill"],
+      ["standup", "command"],
+      // A skill named like one of Claude Code's own that is kept stays, as a skill.
+      ["review", "skill"],
+      ["init", "command"],
+    ]);
+  });
+
   it("count every command as Claude Code's own when nothing in the list is marked", async () => {
     const bare = offering({ names, skills });
     const [list] = commandsOf(await played(bare));

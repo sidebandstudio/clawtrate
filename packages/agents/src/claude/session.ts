@@ -387,10 +387,10 @@ export class ClaudeSession implements AgentSession {
    * report: its full rows (from the start request's answer, then from each change) or, until it
    * has given them, the names that frame lists. A name the frame lists among its skills is a
    * skill; one it says only works in its own terminal is left out. A row marked `builtin` is
-   * Claude Code's own; a row without it is the person's, the bot's, a plugin's or a tool server's,
-   * but only when some row in the list is marked: a list that marks none (names alone, or a
-   * Claude Code that does not mark) counts every command in it as Claude Code's own. Of those only
-   * the ones `KEPT_OWN_COMMANDS` names are kept.
+   * Claude Code's own, a skill too; a row without it is the person's, the bot's, a plugin's or a
+   * tool server's, but only when some row in the list is marked: a list that marks none (names
+   * alone, or a Claude Code that does not mark) counts every command in it, though no skill and
+   * no plugin's `plugin:name`, as Claude Code's own. Of its own only the names `KEPT_OWN_COMMANDS` gives are kept.
    */
   #offered() {
     const { rows, names } = this.#offers;
@@ -411,7 +411,9 @@ export class ClaudeSession implements AgentSession {
               kind: skills.has(row.name) ? "skill" : "command",
               description: row.description,
               hint: row.argumentHint,
-              builtin: marked ? row.builtin === true : true,
+              builtin: marked
+                ? row.builtin === true
+                : !skills.has(row.name) && !row.name.includes(":"),
             },
           ],
     );

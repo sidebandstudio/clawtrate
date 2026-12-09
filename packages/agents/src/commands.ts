@@ -4,8 +4,7 @@
 //
 // Only kinds that do their work inside a turn are kept: a skill; a plugin's command
 // (`plugin:name`); a command that is not the program's own (one the person or the bot keeps as a
-// prompt, or a tool server's); and a command of the program's own only when `KEPT_OWN_COMMANDS`
-// names it. Whatever else the program offers (changing the session, its settings, its sign-in or
+// prompt, or a tool server's); and the program's own only when `KEPT_OWN_COMMANDS` names it. Whatever else the program offers (changing the session, its settings, its sign-in or
 // its tools, or ending it) is left out, so a person never runs it behind the engine's record.
 import type { AgentCommand } from "./adapter.ts";
 import { cleanText } from "./text.ts";
@@ -41,23 +40,29 @@ export const isCommandName = (value: unknown): value is string =>
 
 /**
  * The list as it is kept: each name once, in the program's order, its texts cleaned, and only the
- * kinds kept. An entry marked `builtin` that is neither a skill nor a plugin's is kept only when
- * `keptOwn` (the program's own in `KEPT_OWN_COMMANDS`) names it; what is kept is never marked.
+ * kinds kept. An entry marked `builtin` is the program's own whatever its kind, and the program
+ * runs its own for a name it marks, whatever else shares that name: so a name with any marked
+ * entry that `keptOwn` (the program's own in `KEPT_OWN_COMMANDS`) does not name is left out
+ * outright, every entry of that name with it. What is kept is never marked.
  */
 export function agentCommands(given: unknown, keptOwn: readonly string[] = []): AgentCommand[] {
   if (!Array.isArray(given)) return [];
+  const entries = (given as readonly unknown[]).flatMap((entry) =>
+    typeof entry === "object" && entry !== null
+      ? [entry as Partial<Record<keyof OfferedCommand, unknown>>]
+      : [],
+  );
+  const dropped = new Set(
+    entries.flatMap(({ name, builtin }) =>
+      builtin === true && isCommandName(name) && !keptOwn.includes(name) ? [name] : [],
+    ),
+  );
   const commands: AgentCommand[] = [];
   const seen = new Set<string>();
-  for (const entry of given as readonly unknown[]) {
+  for (const { name, kind, description, hint } of entries) {
     if (commands.length === COMMANDS_MAX) break;
-    if (typeof entry !== "object" || entry === null) continue;
-    const { name, kind, description, hint, builtin } = entry as Partial<
-      Record<keyof OfferedCommand, unknown>
-    >;
-    if (!isCommandName(name) || seen.has(name)) continue;
+    if (!isCommandName(name) || seen.has(name) || dropped.has(name)) continue;
     if (kind !== "command" && kind !== "skill") continue;
-    const own = kind === "command" && builtin === true && !name.includes(":");
-    if (own && !keptOwn.includes(name)) continue;
     seen.add(name);
     const about =
       typeof description === "string" ? cleanText(description, COMMAND_TEXT_MAX_CHARS) : "";
