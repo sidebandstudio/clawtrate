@@ -79,7 +79,6 @@ import {
 import { OpenedPictures } from "./open-picture.ts";
 import { answerPhoneCommand, isPhoneCommand } from "./phone-commands.ts";
 import { answerSetupCodeCommand, isSetupCodeCommand } from "./setup-code-commands.ts";
-import { answerOtherComputerCommand, isOtherComputerCommand } from "./other-computer-commands.ts";
 import {
   answerOtherComputerCommand,
   isOtherComputerCommand,
