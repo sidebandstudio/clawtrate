@@ -11,7 +11,7 @@ const CODE = /^[A-Z2-7]{20}$/;
  * out 443, as a Tailscale address has none. Loopback always has its port.
  */
 const HOST =
-  /^(\[[0-9a-f:]+\]|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*)(?::([1-9]\d{0,4}))?$/;
+  /^(\[[0-9a-f:]+\]|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*)(?::([1-9]\d{0,4}))?$/i;
 /** This device's own address, in these spellings alone: any other is another computer's. */
 const LOOPBACK: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"]);
 /** An IPv4 address as a URL parser writes one: four parts of 0 to 255, with no leading zero. */
@@ -54,7 +54,7 @@ function readAsWritten(computer: string): boolean {
   if (computer.startsWith("["))
     return ipv6AsWritten(computer.slice(1, -1)) === computer.slice(1, -1);
   const last = computer.slice(computer.lastIndexOf(".") + 1);
-  return !/^(?:\d+|0x.*)$/.test(last) || IPV4.test(computer);
+  return !/^(?:\d+|0x.*)$/i.test(last) || IPV4.test(computer);
 }
 
 export type EngineLink = { host: string; code: string; url: string; loopback: boolean };
@@ -77,14 +77,30 @@ export function parseEngineLink(value: string): EngineLink | null {
     return null;
   }
   if (query.getAll("host").length !== 1 || query.getAll("code").length !== 1) return null;
-  const host = query.get("host")!.toLowerCase();
+  // The host as written: a different case is another spelling, not this device.
+  const host = query.get("host")!;
   const code = query.get("code")!.toUpperCase();
-  const match = HOST.exec(host);
-  if (!match || !CODE.test(code) || !readAsWritten(computerOf(host))) return null;
-  const port = match[5];
-  if (port === undefined ? isLoopback(host) : Number(port) > 65_535) return null;
+  if (!CODE.test(code) || !hostAsWritten(host)) return null;
   return { host, code, url: engineUrl(host), loopback: isLoopback(host) };
 }
+
+/**
+ * Whether a host is one the phone may dial as written: a name or an address in the form a URL
+ * parser keeps, with a port that can be one. This device's own address always has its port.
+ */
+function hostAsWritten(host: string): boolean {
+  const match = HOST.exec(host);
+  if (!match || !readAsWritten(computerOf(host))) return false;
+  const port = match[5];
+  return port === undefined ? !isLoopback(host) : Number(port) <= 65_535;
+}
+
+/**
+ * The address a saved engine is dialled at, its host checked as a new link's is: null for a host
+ * no link may give now, or for this device's own address anywhere but the Simulator.
+ */
+export const savedEngineUrl = (host: string, simulator: boolean): string | null =>
+  hostAsWritten(host) && (simulator || !isLoopback(host)) ? engineUrl(host) : null;
 
 /** Whether a host is this device's own address: `127.0.0.1`, `localhost` or `[::1]` exactly. */
 export const isLoopback = (host: string): boolean => LOOPBACK.has(computerOf(host));

@@ -30,7 +30,7 @@ import { engineClient, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin } from "./engine-join.ts";
 import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
 import { ENGINE_CODE } from "./host/secrets.ts";
-import { computerOf, engineUrl } from "./engine-link.ts";
+import { computerOf, engineUrl, savedEngineUrl } from "./engine-link.ts";
 import type { EngineSession } from "./host/engine-session.ts";
 import { manageGateways, type Gateways } from "./gateways.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
@@ -164,7 +164,9 @@ export function startRuntime(): Runtime {
   if (runtime) return runtime;
   removeLegacyConversationSettings();
   const ios = createIosHost();
-  const joined = ios.devEngine ? null : ios.engineSessions.read();
+  const saved = ios.devEngine ? null : ios.engineSessions.read();
+  // A saved engine is dialled only at a host a link could give it now.
+  const joined = saved && savedEngineUrl(saved.host, ios.simulator) !== null ? saved : null;
   runtime = createRuntime(ios, ios.devEngine ?? (joined && { joined }));
   return runtime;
 }
