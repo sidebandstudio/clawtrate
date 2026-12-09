@@ -1,6 +1,8 @@
-// Whether Codex is signed in, its limits and its models. Reads only: it never starts a sign-in.
+// Whether Codex is signed in, its limits and its models; and the one sign-in it starts, the device
+// way for a person at another computer, whose short code and page are handed over and nothing
+// comes back.
 
-import type { AgentModel } from "../adapter.ts";
+import type { AgentModel, DeviceSignIn, DeviceSignInStart } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { MODELS_READ_MS } from "../models.ts";
 import type { AgentTransport } from "../transport.ts";
@@ -9,7 +11,8 @@ import type { GetAccountRateLimitsResponse } from "./protocol/v2/GetAccountRateL
 import type { GetAccountResponse } from "./protocol/v2/GetAccountResponse.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import { readCodexModels } from "./models.ts";
-import { handshake, Rpc, SYSTEM_CLOCK } from "./rpc.ts";
+import { handshake, Rpc, RpcError, SYSTEM_CLOCK } from "./rpc.ts";
+import type { CodexProcess } from "./transport.ts";
 
 export interface CodexAccount {
   readonly signedIn: boolean;
@@ -65,4 +68,112 @@ export async function readCodexAccount(
   } finally {
     rpc.detach();
   }
+}
+
+/** The longest short code taken, trimmed. */
+export const DEVICE_CODE_MAX_CHARS = 256;
+
+/**
+ * Codex's words when the device way is not on for the account. As T3 Code reads them
+ * (`apps/server/src/provider/CodexCliAuth.ts`, commit c1c461d0; MIT, Copyright (c) 2026 T3
+ * Tools Inc.).
+ */
+const DEVICE_OFF =
+  /device code login is not enabled|device code request failed with status 40[34]/iu;
+/** Codex's words when a login ended because its code ran out. */
+const EXPIRED = /expired/iu;
+
+/** The three typed fields of `account/login/start`'s device answer; anything else is none. */
+function deviceAnswer(answer: unknown): { loginId: string; code: string; url: string } | undefined {
+  const { type, loginId, userCode, verificationUrl } = (answer ?? {}) as Record<string, unknown>;
+  if (type !== "chatgptDeviceCode" || typeof loginId !== "string") return undefined;
+  if (typeof userCode !== "string" || typeof verificationUrl !== "string") return undefined;
+  const code = userCode.trim();
+  if (code === "" || code.length > DEVICE_CODE_MAX_CHARS) return undefined;
+  if (!verificationUrl.startsWith("https://")) return undefined;
+  return { loginId, code, url: verificationUrl };
+}
+
+/**
+ * Over a fresh `codex app-server`: the handshake, then `account/login/start` the device way. It
+ * owns the program from here: on any answer but a start it ends it. Nothing Codex says is kept or
+ * passed on but the three fields and how the login ended.
+ */
+export async function startCodexDeviceSignIn(
+  process: CodexProcess,
+  version = "0.0.0",
+  clock: Clock = SYSTEM_CLOCK,
+): Promise<DeviceSignInStart> {
+  /** Set once the start's answer names the login: completions are matched against it. */
+  const login: { id?: string } = {};
+  let pending = true;
+  let finish!: (end: "completed" | "expired" | "failed") => void;
+  const ended = new Promise<"completed" | "expired" | "failed">((resolve) => (finish = resolve));
+  /** Completions that came before the start's answer named its login. */
+  const early: unknown[] = [];
+  const completed = (params: unknown): void => {
+    const { loginId: id, success, error } = (params ?? {}) as Record<string, unknown>;
+    if (id !== login.id || typeof success !== "boolean") return;
+    pending = false;
+    finish(
+      success
+        ? "completed"
+        : typeof error === "string" && EXPIRED.test(error)
+          ? "expired"
+          : "failed",
+    );
+  };
+  const rpc = new Rpc(
+    process.transport,
+    {
+      notification(method, params) {
+        if (method !== "account/login/completed") return;
+        if (login.id === undefined) early.push(params);
+        else completed(params);
+      },
+      request() {},
+      exit() {
+        pending = false;
+        finish("failed");
+      },
+    },
+    clock,
+  );
+  const end = (): void => {
+    rpc.detach();
+    process.stop();
+  };
+  let answer: unknown;
+  try {
+    await handshake(rpc, version);
+    answer = await rpc.request("account/login/start", { type: "chatgptDeviceCode" });
+  } catch (error) {
+    end();
+    const off = error instanceof RpcError && DEVICE_OFF.test(error.message);
+    return { failed: off ? "device-off" : "could-not-start" };
+  }
+  const given = deviceAnswer(answer);
+  if (given === undefined) {
+    end();
+    return { failed: "could-not-start" };
+  }
+  login.id = given.loginId;
+  const { loginId } = given;
+  for (const params of early.splice(0)) completed(params);
+  let stopping: Promise<void> | undefined;
+  const signIn: DeviceSignIn = {
+    url: given.url,
+    code: given.code,
+    ended,
+    stop: () =>
+      (stopping ??= (async () => {
+        if (pending) {
+          pending = false;
+          await rpc.request("account/login/cancel", { loginId }).catch(() => undefined);
+        }
+        end();
+        finish("failed");
+      })()),
+  };
+  return { started: signIn };
 }

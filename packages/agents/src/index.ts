@@ -46,7 +46,12 @@ export {
   type ReplayPlayer,
 } from "./replay/player.ts";
 export { CodexAdapter, type CodexAdapterOptions } from "./codex/adapter.ts";
-export { readCodexAccount, type CodexAccount } from "./codex/account.ts";
+export {
+  DEVICE_CODE_MAX_CHARS,
+  readCodexAccount,
+  startCodexDeviceSignIn,
+  type CodexAccount,
+} from "./codex/account.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
 export {
   CLAUDE_PLANS,

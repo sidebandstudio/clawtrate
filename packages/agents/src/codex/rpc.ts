@@ -30,6 +30,8 @@ export const ANSWER_DEADLINES_MS: Readonly<Record<string, number>> = {
   "turn/interrupt": 30_000,
   "account/read": 30_000,
   "account/rateLimits/read": 30_000,
+  "account/login/start": 30_000,
+  "account/login/cancel": 5_000,
 };
 
 /** Codex did not answer `step` within its deadline. */
