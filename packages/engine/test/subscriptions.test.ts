@@ -316,7 +316,8 @@ function agentByHome(scripts: Scripts) {
  * subscription's scripts once it has made its home.
  */
 function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
   const root = tempDir("bots-");
   const clock = manualClock();
   clock.advance(10_000);
@@ -363,7 +364,20 @@ function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
   };
   const lines = (taskId: string) =>
     record.snapshot(taskId).messages.filter((message) => message.role === "system");
-  return { record, clock, worker, opened, named, scripts, subscription, bot, send, turn, lines };
+  return {
+    record,
+    path,
+    clock,
+    worker,
+    opened,
+    named,
+    scripts,
+    subscription,
+    bot,
+    send,
+    turn,
+    lines,
+  };
 }
 
 const SAY: ScriptStep = { type: "say", pieces: ["Hi."] };
@@ -390,6 +404,40 @@ describe("a bot behind a subscription", () => {
     await e.turn(taskId);
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
     expect(e.opened).toEqual([]);
+  });
+
+  it("checks its folder before every turn, and another folder made at the path is not it", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const old = e.subscription("Old");
+    e.scripts[work.home] = [[SAY], [SAY]];
+    e.scripts[old.home] = [[SAY], [SAY]];
+    const onWork = await e.bot("Ada", work.id);
+    const onOld = await e.bot("Bob", old.id);
+    // A subscription added before its folder's identity was kept.
+    const db = new DatabaseSync(e.path);
+    onTestFinished(() => db.close());
+    const identityOf = (id: string) =>
+      db.prepare("SELECT home_identity FROM subscriptions WHERE id = ?").get(id)?.home_identity;
+    db.prepare("UPDATE subscriptions SET home_identity = NULL WHERE id = ?").run(old.id);
+    await e.turn(onWork);
+    await e.turn(onOld);
+    expect(e.opened.map((input) => input.home)).toEqual([work.home, old.home]);
+    expect(identityOf(work.id)).toEqual(expect.any(String));
+    // Kept at its first turn.
+    expect(identityOf(old.id)).toEqual(expect.any(String));
+
+    // Each session is still open; the folder at each path is another one now.
+    for (const home of [work.home, old.home]) {
+      rmSync(home, { recursive: true });
+      mkdirSync(home);
+    }
+    await e.turn(onWork);
+    await e.turn(onOld);
+    const failed = { status: "failed", failureMessage: SUBSCRIPTION_HOME_CHANGED };
+    expect(e.record.snapshot(onWork).turns.at(-1)).toMatchObject(failed);
+    expect(e.record.snapshot(onOld).turns.at(-1)).toMatchObject(failed);
+    expect(e.opened).toHaveLength(2);
   });
 
   it("names each bot's task under its own subscription, and not on a folder that has moved", async () => {

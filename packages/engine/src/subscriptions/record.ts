@@ -2,7 +2,7 @@
 // own, signed in by the person outside the app. The engine only starts the program with that home;
 // it never signs anything in and never reads inside one. Each agent kind also has its default
 // subscription, the program on its own default home, which is not a row and is always listed.
-import { realpathSync, statSync, type Stats } from "node:fs";
+import { realpathSync, statSync, type BigIntStats } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { shownList } from "../agents/models.ts";
@@ -22,6 +22,8 @@ export interface Subscription {
   name: string;
   /** Null for a default one: the program uses its own. */
   home: string | null;
+  /** Which folder the home is beyond its path (`ownHome`); null for a default, or until kept. */
+  homeIdentity: string | null;
   isDefault: boolean;
 }
 
@@ -51,6 +53,7 @@ const DEFAULTS: Subscription[] = AGENTS.map((agent) => ({
   agent,
   name: DEFAULT_SUBSCRIPTION_NAME,
   home: null,
+  homeIdentity: null,
   isDefault: true,
 }));
 
@@ -59,6 +62,7 @@ const toSubscription = (row: Row): Subscription => ({
   agent: String(row.agent) as BotAgent,
   name: String(row.name),
   home: String(row.home),
+  homeIdentity: row.home_identity == null ? null : String(row.home_identity),
   isDefault: false,
 });
 
@@ -179,32 +183,56 @@ const isInside = (path: string, folder: string): boolean =>
   path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
 
 /**
- * The folder at `path` as the system names it, every link followed and in its true case, when it
- * is a folder still named so: undefined otherwise.
+ * Which folder this is beyond its path: its device and inode, as the bot folders compare them, and
+ * its birth time, which tells apart a folder made later that the file system gave the same inode.
+ * Where the system keeps no birth time, Node gives 0 or the change time, which moves as files are
+ * made inside: a birth time equal to the change time is kept as 0, and a 0 leaves the device and
+ * the inode.
  */
-export function ownFolder(path: string): string | undefined {
+const identityOf = (found: BigIntStats): string =>
+  `${found.dev}:${found.ino}:${found.birthtimeNs === found.ctimeNs ? 0n : found.birthtimeNs}`;
+
+const isIdentity = (kept: string, found: BigIntStats): boolean => {
+  const [dev, ino, birth] = kept.split(":");
+  return (
+    dev === String(found.dev) &&
+    ino === String(found.ino) &&
+    (birth === "0" || birth === String(found.birthtimeNs))
+  );
+};
+
+/**
+ * The home at `path` when it is still the folder that was added: a folder the system names so,
+ * every link followed and in its true case, and, once its identity is kept, that same folder. It
+ * answers the folder's identity, to keep when none is yet; undefined when it is not the folder.
+ * One resolve and one stat.
+ */
+export function ownHome(path: string, kept: string | null): string | undefined {
   try {
     const real = realpathSync.native(path);
-    return real === path && statSync(real).isDirectory() ? real : undefined;
+    if (real !== path) return undefined;
+    const found = statSync(real, { bigint: true });
+    if (!found.isDirectory() || (kept !== null && !isIdentity(kept, found))) return undefined;
+    return identityOf(found);
   } catch {
     return undefined;
   }
 }
 
-/** The folder a home names, as the system resolves it, or why it cannot be one. */
-function resolvedFolder(home: string): string {
+/** The folder a home names, as the system resolves it, and its identity; or why it cannot be one. */
+function resolvedFolder(home: string): { folder: string; identity: string } {
   let real: string;
-  let found: Stats;
+  let found: BigIntStats;
   try {
     real = realpathSync.native(home);
-    found = statSync(real);
+    found = statSync(real, { bigint: true });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     const missing = code === "ENOENT" || code === "ENOTDIR";
     throw new Refusal(missing ? "That folder does not exist." : "That folder cannot be opened.");
   }
   if (!found.isDirectory()) throw new Refusal("That is not a folder.");
-  return real;
+  return { folder: real, identity: identityOf(found) };
 }
 
 /** The engine's own home as the system names it; as given when it cannot be resolved. */
@@ -272,14 +300,21 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         if (typeof home !== "string" || !isAbsolute(home) || CONTROL.test(home)) {
           throw new Refusal("The home is the full path of a folder.");
         }
-        const folder = resolvedFolder(home);
+        const { folder, identity } = resolvedFolder(home);
         if (engineHome !== undefined && isInside(folder, realOrGiven(engineHome))) {
           throw new Refusal("The home cannot be in the app's own folder.");
         }
         if (all.some((each) => each.agent === agent && each.home === folder)) {
           throw new Refusal("Another subscription of that agent has that home.");
         }
-        const subscription = { id: newId(), agent, name, home: folder, createdAt: command.at };
+        const subscription = {
+          id: newId(),
+          agent,
+          name,
+          home: folder,
+          homeIdentity: identity,
+          createdAt: command.at,
+        };
         return { events: [{ kind: "subscription.added", payload: { subscription } }], effects: [] };
       }),
 
@@ -358,6 +393,16 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       return { events: [{ kind: "subscription.models.seen", payload }], effects: [] };
     },
 
+    /** The turn runner found its home the folder it was: its identity, kept once, when none is. */
+    "subscription.home"(state, command) {
+      const { subscriptionId, identity } = command.payload;
+      if (typeof subscriptionId !== "string" || typeof identity !== "string") return NOTHING;
+      const found = state.subscription(subscriptionId);
+      if (found === undefined || found.isDefault || found.homeIdentity !== null) return NOTHING;
+      const payload = { subscriptionId, identity };
+      return { events: [{ kind: "subscription.home.kept", payload }], effects: [] };
+    },
+
     /** A turn on it got an answer: a usage limit it was marked with is over. */
     "subscription.back"(state, command) {
       const { subscriptionId } = command.payload;
@@ -372,10 +417,23 @@ const idOf = (payload: Payload): string => String(payload.subscriptionId);
 
 export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
   "subscription.added"(db, event) {
-    const { id, agent, name, home, createdAt } = event.payload.subscription as Row;
+    const { id, agent, name, home, homeIdentity, createdAt } = event.payload.subscription as Row;
     db.prepare(
-      "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES (?, ?, ?, ?, ?)",
-    ).run(String(id), String(agent), String(name), String(home), Number(createdAt));
+      `INSERT INTO subscriptions (id, agent, name, home, home_identity, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(
+      String(id),
+      String(agent),
+      String(name),
+      String(home),
+      typeof homeIdentity === "string" ? homeIdentity : null,
+      Number(createdAt),
+    );
+  },
+  "subscription.home.kept"(db, event) {
+    db.prepare(
+      "UPDATE subscriptions SET home_identity = ? WHERE id = ? AND home_identity IS NULL",
+    ).run(String(event.payload.identity), idOf(event.payload));
   },
   "subscription.renamed"(db, event) {
     db.prepare("UPDATE subscriptions SET name = ? WHERE id = ?").run(

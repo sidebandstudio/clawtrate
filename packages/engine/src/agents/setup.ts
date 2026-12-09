@@ -18,7 +18,7 @@ import {
 } from "@clawtrate/agents";
 import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
-import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
+import { ownHome, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
 import type { TurnClock } from "../turns/runner.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
@@ -559,7 +559,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return "That subscription does not exist.";
     if (subscription.home === null) return defaultTarget(subscription.agent);
     // The program never starts on a home that is no longer the folder that was added.
-    if (ownFolder(subscription.home) === undefined) return SUBSCRIPTION_HOME_CHANGED;
+    if (ownHome(subscription.home, subscription.homeIdentity) === undefined) {
+      return SUBSCRIPTION_HOME_CHANGED;
+    }
     return { id, agent: subscription.agent, home: subscription.home };
   };
 

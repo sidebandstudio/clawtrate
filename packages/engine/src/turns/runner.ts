@@ -19,7 +19,7 @@ import {
 } from "@clawtrate/agents";
 import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
-import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
+import { ownHome, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task, TaskLink } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
@@ -419,6 +419,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (marked) commitAs(turn.taskId, `${turn.id}:back`, "subscription.back", { subscriptionId });
   };
 
+  /**
+   * Before every turn, on a session open or not: the program never runs on a home that is no longer
+   * the folder that was added. A home whose identity is not yet kept has it kept now.
+   */
+  const checkHome = (turn: Running, bot: BotSetup): void => {
+    if (bot.home === undefined) return;
+    const subscriptionId = bot.subscription ?? bot.agent;
+    const kept = record.view((state) => state.subscription(subscriptionId)?.homeIdentity ?? null);
+    const identity = ownHome(bot.home, kept);
+    if (identity === undefined) throw new Error(SUBSCRIPTION_HOME_CHANGED);
+    if (kept === null) {
+      commitAs(turn.taskId, `${turn.id}:home`, "subscription.home", { subscriptionId, identity });
+    }
+  };
+
   /** The files the message carries, as the turn's agent is handed them. */
   const given = (turn: Running, message: Message) =>
     files === undefined || message.files.length === 0
@@ -564,10 +579,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (kept !== undefined) await closeSession(task.id, kept);
     if (closing) throw new EngineClosingError();
     const subscription = bot.subscription ?? bot.agent;
-    // The program never starts on a home that is no longer the folder that was added.
-    if (bot.home !== undefined && ownFolder(bot.home) === undefined) {
-      throw new Error(SUBSCRIPTION_HOME_CHANGED);
-    }
     const earlier = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
     // A conversation made under one home cannot be carried on under another.
     const moved = earlier !== null && task.agentSubscription !== subscription;
@@ -665,6 +676,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (!begun?.events.length) return;
     active.set(turn.taskId, turn);
     try {
+      checkHome(turn, bot);
       const held = (turn.session = await sessionFor(task, messages, bot, adapter, choice));
       if (turn.stopRequested) return finish(turn, "stopped");
       // A message a client sent that runs one of the agent's own commands reaches it as written,

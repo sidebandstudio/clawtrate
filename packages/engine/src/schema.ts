@@ -497,6 +497,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         SELECT 1 FROM turns WHERE turns.message_id = messages.id AND turns.status = 'queued');
     `,
   },
+  {
+    version: 23,
+    // Which folder a subscription's home is beyond its path, so another folder made at the path
+    // is not taken for it. One added before is kept at its next turn.
+    sql: "ALTER TABLE subscriptions ADD COLUMN home_identity TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
