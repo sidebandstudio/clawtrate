@@ -195,6 +195,25 @@ describe("a refused link, on the engine", () => {
     expect(sends(me)).toEqual([]);
   });
 
+  it("is refused for a send when its task is no longer listed, and is none while not connected", async () => {
+    const { me, others } = await tasks(2);
+    await me.apply({ type: "archiveTask", key: others[0]!, stop: false, stamp: stamp(me.client) });
+    await until(
+      me.client,
+      (state) =>
+        !Object.values(state.tasksByBot)
+          .flat()
+          .some((task) => task.key === others[0]),
+    );
+    const read = { type: "linkTasks", keys: others, refuseUnlisted: true } as const;
+    const refused = await me.apply(read).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ message: LINK_ARCHIVED, taskId: others[0] });
+    // Without the flag it is left out, as before.
+    expect((await chips(me, others)).map(({ link }) => link.key)).toEqual([others[1]]);
+    me.client.disconnect();
+    expect(await me.apply(read)).toEqual([]);
+  });
+
   it("starts no new task with an archived chip: nothing is sent", async () => {
     const { me, others } = await tasks(1);
     const linked = await chips(me, others);

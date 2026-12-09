@@ -347,7 +347,15 @@ export type BridgeCommand =
    * The links of these tasks for a message or a copy (`linkTasks`): only those the sidebar lists on
    * the connected gateway whose titles carry no credential the client holds.
    */
-  | { type: "linkTasks"; keys: string[] }
+  | {
+      type: "linkTasks";
+      keys: string[];
+      /**
+       * For a send on the engine: a key its list no longer holds is refused, naming it
+       * (`refusedTaskId`), instead of left out. A gateway leaves it out as ever.
+       */
+      refuseUnlisted?: true;
+    }
   /** Attach the person's own library skill a "/" row offers to the task, at that revision (F-071). */
   | { type: "attachLibrarySkill"; key: string; skillId: string; revision: string }
   /** Take a library skill off the task again: the attach line's Undo (F-071). */
@@ -2891,7 +2899,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "linkTasks":
       if (!Array.isArray(command.keys) || command.keys.length > MAX_LINKED_TASKS)
         throw new Error("invalid task list");
-      return { type: "linkTasks", keys: command.keys.map(sessionKey) };
+      if (command.refuseUnlisted !== undefined && command.refuseUnlisted !== true)
+        throw new Error("invalid task list");
+      return {
+        type: "linkTasks",
+        keys: command.keys.map(sessionKey),
+        ...(command.refuseUnlisted ? { refuseUnlisted: true as const } : {}),
+      };
     case "attachLibrarySkill":
       return {
         type: "attachLibrarySkill",

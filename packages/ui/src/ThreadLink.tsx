@@ -62,7 +62,8 @@ export function ThreadChipFace({ chip }: { chip: ThreadChip }) {
 /**
  * A thread link in a message, as a chip; outside a conversation, where nothing opens a thread, its
  * title only. On the engine, a person's message draws a chip only for a thread it linked with one,
- * as the engine served it; a link that is only in its words is its title.
+ * named and stated as the engine served it, opening it when the list holds it; a link that is
+ * only in its words is its title.
  */
 export function ThreadLinkChip({ link, title }: { link: ThreadLink; title: string }) {
   const links = useContext(ThreadLinksContext);
@@ -82,6 +83,22 @@ export function ThreadLinkChip({ link, title }: { link: ThreadLink; title: strin
           <span>{sent.line}</span>
         </span>
       );
+    if (chip.state !== "open")
+      return (
+        <span className="thread-link">
+          <LinkIcon />
+          <b>{sent.title}</b>
+        </span>
+      );
+    return (
+      <button
+        type="button"
+        className="thread-link"
+        onClick={() => links.open(chip.botId, chip.key)}
+      >
+        <ThreadChipFace chip={{ ...chip, title: sent.title }} />
+      </button>
+    );
   }
   if (chip.state === "open")
     return (

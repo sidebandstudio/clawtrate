@@ -15,6 +15,7 @@ import {
   quotedMessage,
   refusedTaskId,
   type AttachmentInfo,
+  type LinkedThread,
   type Bot,
   type MenuRow,
   type OutgoingMessage,
@@ -626,13 +627,29 @@ export function Composer({
       const words = text;
       const chips = tokens;
       // The tasks as they stand now, after any wait: the draft's keys and the client's list read
-      // again, and each link built by the client. What is cleared is exactly what is sent.
+      // again, and each link built by the client. What is cleared is exactly what is sent, and
+      // what the message links is exactly what its text shows. On the engine every chip goes, or
+      // the message waits: a chip whose task the list no longer holds says why on itself.
       const keysNow = readDraftTasks(draftKey);
-      const sent =
-        keysNow.length === 0
-          ? []
-          : await bridge.invoke({ type: "linkTasks", keys: keysNow }).catch(() => null);
-      if (sent === null) {
+      const engine = threadLinks?.engine === true;
+      let sent: LinkedThread[] | null | undefined = [];
+      if (keysNow.length > 0) {
+        const read = { type: "linkTasks", keys: keysNow } as const;
+        sent = await bridge
+          .invoke(engine ? { ...read, refuseUnlisted: true } : read)
+          .catch((error: unknown) => {
+            const key = refusedTaskId(error);
+            if (key === null || !keysNow.includes(key)) return null;
+            setRefusedLinks((current) => ({ ...current, [key]: (error as Error).message }));
+            return undefined;
+          });
+      }
+      if (sent === undefined) {
+        submitting.current = false;
+        send.settle(false);
+        return;
+      }
+      if (sent === null || (engine && sent.length < keysNow.length)) {
         submitting.current = false;
         send.settle(false);
         onNotice({
@@ -688,9 +705,8 @@ export function Composer({
         ...taken.flatMap((file) => (file.info ? [file.info.id] : [])),
         ...(asked ? [asked.id] : []),
       ];
-      // The chips' tasks, only when there are any: a send without chips is the command it was. The
-      // engine's client is given every chip, and refuses one whose task its list no longer holds.
-      const linkKeys = threadLinks?.engine ? keysNow : sentKeys;
+      // The chips' tasks, only when there are any: a send without chips is the command it was.
+      const linkKeys = sentKeys;
       const links = linkKeys.length > 0 ? { linkKeys } : {};
       try {
         if (how === "new-task") {

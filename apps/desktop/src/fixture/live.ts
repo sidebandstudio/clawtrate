@@ -31,7 +31,6 @@ import {
   type TranscriptItem,
   withoutHeld,
 } from "@clawtrate/core";
-import { LINK_OWN_TASK } from "@clawtrate/engine/wire";
 import { OPEN_TASK } from "./data.ts";
 
 export const LIVE_SCENES = [
@@ -1381,6 +1380,15 @@ export function liveScene(
 /** What the fixture stands in for a credential the client holds, in a task's title. */
 export const FIXTURE_HELD = "held-credential";
 
+/**
+ * The engine's refusal of a link, naming its task, in its own words. The wire is loaded only when
+ * asked: its text module needs `Intl.Segmenter` as it loads, which some scenes take away.
+ */
+async function refusedFor(key: string, why: "LINK_OWN_TASK" | "LINK_GONE"): Promise<never> {
+  const wire = await import("@clawtrate/engine/wire");
+  throw bridgeError(wire[why], key);
+}
+
 export function liveCommand(
   command: BridgeCommand,
   get: () => ClawtrateState,
@@ -1416,7 +1424,7 @@ export function liveCommand(
     case "sendMessage": {
       // As the engine refuses a message that links its own thread: the refusal names that task.
       if (get().connection.engine && command.linkKeys?.includes(command.key))
-        return Promise.reject(bridgeError(LINK_OWN_TASK, command.key));
+        return refusedFor(command.key, "LINK_OWN_TASK");
       const id = `msg-${Math.random().toString(36).slice(2, 8)}`;
       const attachments = command.attachmentIds.flatMap((each) => {
         const file = files.get(each);
@@ -1694,6 +1702,13 @@ export function liveCommand(
       const { connection, tasksByBot } = get();
       const tasks = Object.values(tasksByBot).flat();
       const gateway = connection.gatewayId;
+      // On the engine, as its client: none while not connected, and for a send a chip whose task
+      // the list no longer holds is refused, naming it.
+      if (connection.engine && connection.status !== "connected") return Promise.resolve([]);
+      const gone = command.refuseUnlisted
+        ? command.keys.find((key) => !tasks.some((task) => task.key === key))
+        : undefined;
+      if (gone !== undefined) return refusedFor(gone, "LINK_GONE");
       return Promise.resolve(
         gateway === null
           ? []

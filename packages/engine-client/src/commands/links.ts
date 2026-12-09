@@ -63,12 +63,19 @@ export async function checkedLinks(
 }
 
 export const LINK_COMMANDS = {
-  /** The links of these tasks, for a chip: each a task the list holds on this engine. */
+  /**
+   * The links of these tasks, for a chip: each a task the list holds on this engine; none while
+   * not connected. For a send (`refuseUnlisted`), one it no longer holds is refused, naming it.
+   */
   async linkTasks(command, { client }): Promise<LinkedThread[]> {
     const { connection, tasksByBot } = client.state;
     const engineId = connection.gatewayId;
     if (connection.status !== "connected" || engineId === null) return [];
     const tasks = Object.values(tasksByBot).flat();
+    const gone = command.refuseUnlisted
+      ? command.keys.find((key) => !tasks.some((task) => task.key === key))
+      : undefined;
+    if (gone !== undefined) throw new EngineRefusal(await unlisted(client, undefined, gone), gone);
     return command.keys.flatMap((key) => {
       const task = tasks.find((each) => each.key === key);
       if (task === undefined) return [];
