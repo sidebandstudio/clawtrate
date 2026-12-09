@@ -2,6 +2,7 @@
 // again when a person asks. It never holds up the task's turns: the effect has a lane of its own.
 import { randomUUID } from "node:crypto";
 import type { AgentAdapter } from "@clawtrate/agents";
+import type { KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { checkHome } from "../subscriptions/record.ts";
 import type { BotSetup } from "../turns/runner.ts";
@@ -44,10 +45,12 @@ type NameAnswer = { value: NameOutcome } | { refused: string };
 
 /**
  * What the agent names the task from: what the person asked and how the bot began. In a task
- * holding a conversation brought over, only what came after its last line counts.
+ * holding a conversation brought over, only what came after its last `fresh-start` line counts;
+ * every other line is passed over, as the engine's and never the person's or the bot's.
  */
 function nameFrom(all: readonly Message[]): string | undefined {
-  const messages = all.slice(all.findLastIndex((message) => message.line !== null) + 1);
+  const fresh = all.findLastIndex((message) => message.line?.kind === "fresh-start");
+  const messages = all.slice(fresh + 1);
   const asked = messages.find((message) => message.role === "person");
   if (asked === undefined || asked.text.trim() === "") return undefined;
   const reply = messages.find(
@@ -148,6 +151,14 @@ export function createNamer(options: NamerOptions): Namer {
       const subscription = record.view((state) =>
         state.subscription(bot.subscription ?? bot.agent),
       );
+      // The list a turn of the bot's goes by, so the agent can pick a light model from it.
+      const models = record.view((state) => {
+        const stored =
+          state.subscriptionState(bot.subscription ?? bot.agent)?.models ??
+          state.subscriptionState(bot.agent)?.models ??
+          null;
+        return stored === null ? undefined : (JSON.parse(stored) as KeptModel[]);
+      });
       const report = (payload: Payload) =>
         record.commit({
           id: `${REPORT_ID_PREFIX}home:${randomUUID()}`,
@@ -168,6 +179,8 @@ export function createNamer(options: NamerOptions): Namer {
         cwd: bot.folder,
         signal,
         maxChars: TITLE_MAX_CHARS,
+        ...(bot.model === undefined ? {} : { model: bot.model }),
+        ...(models === undefined ? {} : { models }),
       });
       answer = await unlessStopped(asked, signal);
     } catch {

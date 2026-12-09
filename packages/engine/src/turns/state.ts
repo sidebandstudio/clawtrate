@@ -41,6 +41,7 @@ export const toTurn = (row: Row): Turn => ({
   endedAt: orNull(row.ended_at, Number),
   failureKind: orNull(row.failure_kind, String) as FailureKind | null,
   failureMessage: orNull(row.failure_message, String),
+  ...(row.failure_detail == null ? {} : { failureDetail: String(row.failure_detail) }),
   resetsAt: orNull(row.resets_at, Number),
   stopReason: row.stop_reason === "limit" ? "limit" : null,
   handed: row.handed === 1,
@@ -224,12 +225,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     const turnId = value(event, "turnId");
     db.prepare(
       `UPDATE turns SET status = ?, ended_at = ?, failure_kind = ?, failure_message = ?,
-         resets_at = ?, stop_reason = ? WHERE id = ?`,
+         failure_detail = ?, resets_at = ?, stop_reason = ? WHERE id = ?`,
     ).run(
       value(event, "status"),
       event.occurredAt,
       orNullValue(event, "failureKind") as string | null,
       orNullValue(event, "failureMessage") as string | null,
+      orNullValue(event, "failureDetail") as string | null,
       orNullValue(event, "resetsAt") as number | null,
       event.payload.stopReason === "limit" ? "limit" : null,
       turnId,

@@ -133,8 +133,38 @@ export function codexLaunch(
   };
 }
 
-/** A task's name is asked of the person's default model, at this reasoning effort. */
+/** The effort a task's name is asked at when no list says the model's lowest. */
 export const CODEX_NAME_EFFORT = "low";
+/**
+ * The light families a task's name is asked of, as words in a model's id: Codex's list says no
+ * size or price, so the first model of the list whose id holds one of these is taken.
+ */
+export const CODEX_LIGHT_FAMILIES: readonly string[] = ["luna", "mini", "nano"];
+
+/**
+ * The model and effort a task's name is asked of: the first model of the program's list, in its
+ * order, whose id holds one of `CODEX_LIGHT_FAMILIES`; when none does or no list was read, the
+ * bot's own model (the program's default when it has none). At the lowest effort that model
+ * lists, its first; `CODEX_NAME_EFFORT` when no list says it, and none when the model lists none.
+ */
+export function codexNameModel(input: Pick<NameTaskInput, "model" | "models">): {
+  model?: string;
+  effort?: string;
+} {
+  const { models, model } = input;
+  const light = models?.find((each) =>
+    CODEX_LIGHT_FAMILIES.some((family) => each.id.toLowerCase().includes(family)),
+  );
+  const chosen = light?.id ?? model;
+  if (models === undefined)
+    return { ...(chosen === undefined ? {} : { model: chosen }), effort: CODEX_NAME_EFFORT };
+  const entry = models.find((each) => (chosen === undefined ? each.isDefault : each.id === chosen));
+  const effort = entry === undefined ? CODEX_NAME_EFFORT : entry.efforts[0];
+  return {
+    ...(chosen === undefined ? {} : { model: chosen }),
+    ...(effort === undefined ? {} : { effort }),
+  };
+}
 /** How long listing the person's tool servers may take before the name call goes on without. */
 export const CODEX_TOOL_SERVER_LIST_MS = 10_000;
 
@@ -194,9 +224,10 @@ export function enabledToolServers(stdout: string): string[] {
 
 /**
  * One `codex exec` that answers with a task's name, with the prompt on stdin and the answer as
- * its last message on stdout: from the same `codex` and environment a session uses, the person's
- * default model (a fixed small one may not run on their sign-in) at standard speed, so a model
- * whose own default tier is the faster one does not run in it, nothing saved (`--ephemeral`), a
+ * its last message on stdout: from the same `codex` and environment a session uses, the model and
+ * effort `codexNameModel` picks from the list (a fixed one may not run on their sign-in) at
+ * standard speed, so a model whose own default tier is the faster one does not run in it, nothing
+ * saved (`--ephemeral`), a
  * read-only sandbox, and no hooks, plugins, apps or connectors. No tool server is given to it, and
  * each of the person's own, `toolServers`, is turned off by name for this call: in one table
  * (which adds to theirs, never replaces it), and again one flag each for a name a flag can hold.
@@ -208,6 +239,7 @@ export function codexNameCall(
   host: LaunchHost = THIS_HOST,
 ): ProgramCall {
   const table = toolServers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",");
+  const { model, effort } = codexNameModel(input);
   const args = [
     "exec",
     ...(toolServers.length === 0 ? [] : ["-c", `mcp_servers={${table}}`]),
@@ -220,8 +252,8 @@ export function codexNameCall(
     "--skip-git-repo-check",
     "-s",
     "read-only",
-    "-c",
-    `model_reasoning_effort="${CODEX_NAME_EFFORT}"`,
+    ...(model === undefined ? [] : ["-c", `model=${JSON.stringify(model)}`]),
+    ...(effort === undefined ? [] : ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`]),
     "-c",
     `service_tier="${CODEX_STANDARD_TIER}"`,
     "-c",

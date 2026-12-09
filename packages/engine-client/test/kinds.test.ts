@@ -16,6 +16,8 @@ const EVERY: Record<Kind, 0> = {
   connect: 0, connectDevGateway: 0, disconnect: 0, nameGateway: 0, setupLook: 0, setupCancel: 0,
   setupConnect: 0, setupStart: 0, setupReset: 0, setupReadCode: 0, setupConnectCode: 0,
   setupCancelCode: 0, setupInstall: 0, setupInstalled: 0, setupRemove: 0, setupCloseRemoval: 0,
+  otherComputerRead: 0, otherComputerConnect: 0, otherComputerUse: 0, otherComputerForget: 0,
+  otherComputerPhoneCode: 0,
   suspend: 0, retry: 0, helpCheck: 0, helpRepair: 0, helpClose: 0, openSession: 0, closeSession: 0,
   reloadSession: 0, loadEarlier: 0, requestAccess: 0, requestFullControl: 0, dismissFullControl: 0,
   sendMessage: 0, answerLateQuestion: 0, setReaction: 0, setTurnLimit: 0, readBotVoice: 0,

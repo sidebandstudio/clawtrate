@@ -64,6 +64,7 @@ import {
   subscriptionDeciders,
   type ShellAgent,
 } from "../src/index.ts";
+import { MODEL_DESCRIPTION_MAX_CHARS } from "../src/wire/frames.ts";
 import { callScope } from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
@@ -75,6 +76,12 @@ const CODEX_LINE = "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_
 
 type Signed = "yes" | "no" | "slow";
 
+/** `security list-keychains` as a session at the screen prints it, and as a background one does. */
+const SCREEN_KEYCHAINS =
+  '    "/Volumes/Homes/someone/Library/Keychains/login.keychain-db"\n    "/Library/Keychains/System.keychain"\n';
+const BACKGROUND_KEYCHAINS =
+  '    "/Library/Keychains/System.keychain"\n    "/Library/Keychains/System.keychain"\n';
+
 /** A file named like the program, which nothing runs. */
 function placeProgram(folder: string, name: string): string {
   const path = join(folder, name);
@@ -84,8 +91,9 @@ function placeProgram(folder: string, name: string): string {
 }
 
 /**
- * Claude Code's two checks, answered by a stand-in: `--version`, then `auth status --json`; and
- * the query a look opens for the models, which reports `models` or, unset, none.
+ * Claude Code's two checks, answered by a stand-in: `--version`, then `auth status --json`; the
+ * keychain list a signed-out look asks on macOS, counted apart; and the query a look opens for the
+ * models, which reports `models` or, unset, none.
  */
 function claudeChecks() {
   const state = {
@@ -100,6 +108,8 @@ function claudeChecks() {
     plan: "max",
     /** The look's waits for the models, each released by the test. */
     waits: [] as (() => void)[],
+    keychains: SCREEN_KEYCHAINS,
+    keychainLists: 0,
   };
   const clock = { sleep: () => new Promise<void>((wake) => state.waits.push(wake)) };
   const run: NonNullable<ClaudeAdapterOptions["run"]> = () => {
@@ -119,6 +129,10 @@ function claudeChecks() {
     };
   };
   const start: StartProgram = (call) => {
+    if (call.command === "/usr/bin/security" && call.args.join(" ") === "list-keychains") {
+      state.keychainLists += 1;
+      return { ended: Promise.resolve({ code: 0, stdout: state.keychains }), stop() {} };
+    }
     state.calls.push(call);
     if (call.args[0] === "--version") {
       const stdout = `${state.version} (Claude Code)\n`;
@@ -419,6 +433,43 @@ describe("the models a look finds", () => {
     expect(JSON.stringify([answer, rows])).not.toContain("priority");
   });
 
+  it("leaves out a model its program hides, and carries each one's description, one line and cut", async () => {
+    const { work, folder, claude, codex, entry } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    claude.state.signed = "yes";
+    codex.state.signed = "yes";
+    claude.state.models = [
+      { value: "opus", displayName: "Opus", description: "Most capable\nfor long work" },
+    ];
+    codex.state.models = [
+      codexModel("gpt-a", { isDefault: true, description: "x".repeat(500) }),
+      codexModel("gpt-hidden", { hidden: true, description: "Not offered" }),
+      codexModel("gpt-b", { hidden: false, description: "" }),
+    ];
+    await work.lookAll();
+    expect(entry("claude").models).toMatchObject([
+      { id: "opus", description: "Most capable for long work" },
+    ]);
+    const codexModels = entry("codex").models;
+    expect(codexModels.map((each) => each.id)).toEqual(["gpt-a", "gpt-b"]);
+    expect(codexModels[0]?.description).toBe("x".repeat(MODEL_DESCRIPTION_MAX_CHARS));
+    expect(codexModels[1]).not.toHaveProperty("description");
+  });
+
+  it("shows the program's version on its row where the look learns it, and none where it does not", async () => {
+    const { work, folder, claude, codex, entry } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    codex.state.signed = "yes";
+    // Signed out, the row has its version and nothing more.
+    claude.state.signed = "no";
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({ state: "not-signed-in", version: "2.1.326" });
+    expect(entry("codex")).toMatchObject({ state: "ready" });
+    expect(entry("codex")).not.toHaveProperty("version");
+  });
+
   it("shows each agent's list in its row, keeps it for a later start, and a new look replaces it", async () => {
     const { work, record, folder, claude, codex, cwd, env, clock, entry, call } = setUpWork();
     placeProgram(folder, "claude");
@@ -573,7 +624,8 @@ describe("when a look reads the models again", () => {
     set.claude.state.signed = "yes";
     await set.work.lookAll();
     expect(set.claude.state.queries).toBe(1);
-    expect(set.entry("claude")).toMatchObject({ modelsListed: false, modelsAt: 0 });
+    // No list read: no time either.
+    expect(set.entry("claude")).toMatchObject({ modelsListed: false, modelsAt: null });
     set.clock.advance(FOLLOW_LOOK_MS);
     set.work.followed();
     await until(() => expect(set.entry("claude").lookedAt).toBe(FOLLOW_LOOK_MS));
@@ -627,6 +679,65 @@ describe("the look at the agents' programs", () => {
     expect(entry("codex")).toMatchObject({ state: "ready", plan: "plus" });
     expect(codex.state.stops).toBe(2);
     expect(JSON.stringify(work.list())).not.toContain(PRINTED);
+  });
+
+  it("says a signed-out Claude's sign-in can't be reached from this session, on its row and a subscription's, until signed in", async () => {
+    const folder = tempDir("agents-path-");
+    placeProgram(folder, "claude");
+    const cwd = tempDir("engine-home-");
+    const record = testRecord(recordPath(), {
+      deciders: subscriptionDeciders({ engineHome: cwd }),
+    });
+    const claude = claudeChecks();
+    const clock = countingClock();
+    const adapter = new ClaudeAdapter({
+      ...claude,
+      startProgram: claude.start,
+      platform: "darwin",
+    });
+    const work = createAgentWork({
+      record,
+      agents: new Map<string, AgentAdapter>([["claude", adapter]]),
+      env: { PATH: folder },
+      cwd,
+      clock,
+    });
+    onTestFinished(() => work.close());
+    const entry = () => work.list().find((each) => each.agent === "claude")!;
+    const { receipt } = record.commit({
+      id: "add-claude",
+      kind: "subscription.add",
+      payload: { agent: "claude", name: "Work", home: realpathSync(tempDir("claude-home-")) },
+      at: 1,
+    });
+    const subscription = receipt.made[0] as string;
+    const lookAtIt = () =>
+      work.callers["agents.look"]!({ subscription }, new AbortController().signal);
+
+    // At the screen, the login keychain is on the list: signed out, as today.
+    await work.lookAll();
+    expect(entry().state).toBe("not-signed-in");
+    expect(entry()).not.toHaveProperty("signedOutBecause");
+    expect(claude.state.keychainLists).toBe(1);
+
+    claude.state.keychains = BACKGROUND_KEYCHAINS;
+    await work.lookAll();
+    expect(entry()).toMatchObject({ state: "not-signed-in", signedOutBecause: "unreachable" });
+    expect(await lookAtIt()).toMatchObject({
+      value: { subscription, state: "not-signed-in", signedOutBecause: "unreachable" },
+    });
+
+    claude.state.signed = "yes";
+    clock.advance(LOOK_AGAIN_MS);
+    const ready = work.lookAll();
+    for (const wake of claude.state.waits.splice(0)) wake();
+    await ready;
+    expect(entry().state).toBe("ready");
+    expect(entry()).not.toHaveProperty("signedOutBecause");
+    const signedIn = await lookAtIt();
+    expect(signedIn).toMatchObject({ value: { state: "ready" } });
+    expect(signedIn).not.toHaveProperty("value.signedOutBecause");
+    expect(claude.state.keychainLists).toBe(3);
   });
 
   it("asks each check of the program found, in the engine's folder, with the given environment", async () => {
