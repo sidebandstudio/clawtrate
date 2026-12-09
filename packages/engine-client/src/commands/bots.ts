@@ -7,7 +7,6 @@ import {
   jobDigest,
   NEEDS_A_JOB,
   gatewayStamp,
-  ROOT_MEMORY,
   sameStamp,
   type GatewayStamp,
   type InstructionFile,
@@ -145,8 +144,8 @@ async function instruction(client: EngineClient, botId: string, name: Instructio
   return read;
 }
 
-const isMemory = (name: string) =>
-  ROOT_MEMORY.some((root) => root === name) || name.startsWith("memory/");
+/** A note in the bot's `memory/` folder, as a gateway lists them: the roots are read on their own. */
+const isNote = (name: string) => /^memory\/.+\.md$/i.test(name);
 
 export const BOT_COMMANDS = {
   async createBot(command, { client }) {
@@ -203,7 +202,7 @@ export const BOT_COMMANDS = {
       files: FileEntry[];
     };
     const memory: MemoryFile[] = files
-      .filter((file) => isMemory(file.name))
+      .filter((file) => isNote(file.name))
       .map((file) => ({ path: file.name, hash: file.hash, modifiedAt: null }));
     return { files: memory, notesError: null, truncated: false };
   },
