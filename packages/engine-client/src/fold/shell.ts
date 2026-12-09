@@ -22,13 +22,15 @@ const TASK_STATUS: Record<string, TaskStatus> = {
   stopped: "stopped",
 };
 
-export function botOf(bot: ShellBot): Bot {
+/** A bot as the screens draw it; `avatarUrl` its picture file as last read, null for none. */
+export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
   return {
     id: bot.id,
     name: bot.name,
     emoji: null,
-    avatarUrl: null,
-    theme: null,
+    avatarUrl,
+    // The line under its name, as a gateway's bot gives it.
+    theme: bot.label,
     model: bot.model,
     isDefault: false,
   };
@@ -108,8 +110,14 @@ function keep<T extends object>(held: readonly T[] | undefined, next: T[], id: (
 export const shownBots = (shell: Shell): ShellBot[] =>
   shell.bots.filter((bot) => bot.status === "ready" || bot.status === "failed");
 
-export function foldShell(state: ClawtrateState, shell: Shell, read: ReadStamp): ClawtrateState {
-  const bots = keep(state.bots, shownBots(shell).map(botOf), (bot) => bot.id);
+export function foldShell(
+  state: ClawtrateState,
+  shell: Shell,
+  read: ReadStamp,
+  pictureOf: (bot: ShellBot) => string | null = () => null,
+): ClawtrateState {
+  const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
+  const bots = keep(state.bots, shown, (bot) => bot.id);
   const grouped: Record<string, Task[]> = {};
   for (const bot of bots) grouped[bot.id] = [];
   const byId = new Map(shell.bots.map((bot) => [bot.id, bot]));
@@ -139,11 +147,15 @@ export function foldShell(state: ClawtrateState, shell: Shell, read: ReadStamp):
     same(held.tasksRead, read) &&
     held.botsRead != null &&
     same(held.botsRead, read);
-  if (bots === state.bots && sameTasks && sameDiscovery) return state;
+  // The engine's turn limit, which the engine keeps and enforces: Settings reads it here.
+  const minutes = shell.settings?.turnLimitMinutes;
+  const sameLimit = minutes === undefined || minutes === state.turnLimitMinutes;
+  if (bots === state.bots && sameTasks && sameDiscovery && sameLimit) return state;
   return {
     ...state,
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,
+    ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
   };
 }

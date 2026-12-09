@@ -383,6 +383,11 @@ export type BridgeCommand =
   | { type: "sendQueuedNow"; key: string; messageId: string }
   /** Take a held or queued message back to edit it: its words and files, files held again under new ids. */
   | { type: "takeBackMessage"; key: string; messageId: string }
+  /**
+   * On the engine: end a sent message's link to a thread (`taskId`), held to where the chip was
+   * drawn (`stamp`). The message stays; its chip says the thread is no longer linked.
+   */
+  | { type: "unlinkThread"; key: string; messageId: string; taskId: string; stamp: GatewayStamp }
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
   | { type: "sendAgain"; key: string; messageId: string }
   | { type: "retryNotRun" | "dismissNotRun"; key: string; runId: string; stamp?: GatewayStamp }
@@ -1200,7 +1205,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   deleteMessage: void;
   cancelQueued: void;
   sendQueuedNow: void;
-  takeBackMessage: { text: string; attachments: AttachmentInfo[] };
+  /** `links`: on the engine, the threads the message linked, by key, to put back as chips. */
+  takeBackMessage: { text: string; attachments: AttachmentInfo[]; links?: string[] };
+  unlinkThread: void;
   sendAgain: { messageId: string };
   retryNotRun: void;
   dismissNotRun: void;
@@ -3033,9 +3040,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         key: sessionKey(command.key),
         runId: id(command.runId, "run id"),
-        ...(command.type === "retryNotRun" && command.stamp !== undefined
-          ? { stamp: gatewayStampOf(command.stamp) }
-          : {}),
+        ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
       };
     case "retryMessage":
     case "deleteMessage":
@@ -3047,6 +3052,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         key: sessionKey(command.key),
         messageId: id(command.messageId, "message id"),
+      };
+    case "unlinkThread":
+      return {
+        type: "unlinkThread",
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
+        taskId: sessionKey(command.taskId),
+        stamp: gatewayStampOf(command.stamp),
       };
     case "createTask": {
       if (typeof command.botId !== "string" || !BOT_ID_PATTERN.test(command.botId)) {
@@ -4317,6 +4330,9 @@ class ViewerSession implements BridgeSession {
         return client.sendQueuedNow(this.mine(command.key), command.messageId);
       case "sendAgain":
         return { messageId: client.sendAgain(this.mine(command.key), command.messageId) };
+      case "unlinkThread":
+        // Only the engine keeps a sent link apart from the message's words.
+        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "changeNotRunComputerUse":
         return client.changeNotRunComputerUse(
           this.mine(command.key),

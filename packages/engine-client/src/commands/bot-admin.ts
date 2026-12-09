@@ -14,26 +14,17 @@ import {
   type BotDeleteRead,
 } from "@clawtrate/core";
 import type { EngineClient } from "../client.ts";
+import { pictureUrl, type PictureRead } from "../pictures.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo, pictureOf, untilBot } from "./bots.ts";
 
 export const NOT_CONFIRMED = "What was typed isn't the bot's name, so nothing was deleted.";
 
-const TYPES: Record<string, string> = {
-  "picture.png": "image/png",
-  "picture.jpg": "image/jpeg",
-  "picture.webp": "image/webp",
-};
-
 /** The digest of the bot's picture file as the engine has it now, as Edit picture compares it. */
 async function pictureNow(client: EngineClient, botId: string): Promise<string | null> {
-  const read = (await client.read("bot.picture", { botId })) as {
-    file: string;
-    bytes: string;
-  } | null;
-  if (read === null) return null;
-  return pictureDigest(`data:${TYPES[read.file] ?? "image/png"};base64,${read.bytes}`);
+  const read = (await client.read("bot.picture", { botId })) as PictureRead | null;
+  return read === null ? null : pictureDigest(pictureUrl(read));
 }
 
 /** What the delete dialog shows of a bot, from the engine's latest shell. */

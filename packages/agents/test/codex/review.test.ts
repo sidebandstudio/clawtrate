@@ -76,6 +76,7 @@ describe("the Codex adapter's turns", () => {
       status: "ready",
       agentSessionId: "019a0000-0000-7000-8000-000000000005",
       conversationGone: true,
+      model: "gpt-6-luna",
     });
     play.player.release("thread/started");
     await play.events.until(closed);

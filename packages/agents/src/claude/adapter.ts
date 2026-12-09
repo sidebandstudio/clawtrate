@@ -11,6 +11,7 @@ import type {
   NameTaskInput,
   OpenSessionInput,
   ProgramLaunch,
+  SignInInput,
 } from "../adapter.ts";
 import { COULD_NOT_LOOK } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
@@ -21,6 +22,7 @@ import { readClaudeStatus } from "./status.ts";
 import {
   CLAUDE_PERMISSION_MODES,
   CLAUDE_SIGN_IN,
+  CLAUDE_SIGN_IN_AWAY,
   claudeEnv,
   claudeNameCall,
   claudeNameOf,
@@ -29,6 +31,7 @@ import {
   loadQuery,
   modelsQueryOptions,
   NO_SESSION_PERSISTENCE_REFUSED,
+  SIGN_IN_BROWSER,
   type RunQuery,
 } from "./launch.ts";
 import { readClaudeModels } from "./models.ts";
@@ -136,12 +139,18 @@ export class ClaudeAdapter implements AgentAdapter {
     }
   }
 
-  /** `claude auth login` of the `claude` a session would start. */
-  async signInLaunch(input: LookInput): Promise<ProgramLaunch | undefined> {
+  /**
+   * `claude auth login` of the `claude` a session would start; with `away`, its subscription's
+   * sign-in with `BROWSER` a program that does nothing.
+   */
+  async signInLaunch(input: SignInInput): Promise<ProgramLaunch | undefined> {
     const executable = await findClaude(input.env, this.#options.claudePath).catch(() => undefined);
     if (executable === undefined) return undefined;
     const env = claudeEnv(input.env, input.home);
-    return { command: executable, args: CLAUDE_SIGN_IN, cwd: input.cwd, env };
+    if (input.away !== true)
+      return { command: executable, args: CLAUDE_SIGN_IN, cwd: input.cwd, env };
+    const away = { ...env, BROWSER: SIGN_IN_BROWSER };
+    return { command: executable, args: CLAUDE_SIGN_IN_AWAY, cwd: input.cwd, env: away };
   }
 
   /** Asks the `claude` a session would start, found the same way. */

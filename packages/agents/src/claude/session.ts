@@ -342,7 +342,18 @@ export class ClaudeSession implements AgentSession {
         this.#deps.log(`Claude Code could not reach tool server "${TOOL_SERVER_NAME}"`);
       }
       if (message.session_id !== this.#state.agentSessionId) {
-        this.#emit({ type: "session", status: "ready", agentSessionId: message.session_id });
+        // What it said it runs on: its model, and its fast mode's state as its tier; no effort.
+        const { model, fast_mode_state: tier } = message as {
+          model?: unknown;
+          fast_mode_state?: unknown;
+        };
+        this.#emit({
+          type: "session",
+          status: "ready",
+          agentSessionId: message.session_id,
+          ...(typeof model === "string" && model !== "" ? { model } : {}),
+          ...(typeof tier === "string" && tier !== "" ? { tier } : {}),
+        });
       }
       const listed = (value: unknown) => (Array.isArray(value) ? (value as string[]) : null);
       this.#offers.names = listed(message.slash_commands);

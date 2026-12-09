@@ -327,7 +327,14 @@ export function RunEnding({
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  const error = turnErrorOf(run, ending, transcript, taskKey, bot.name);
+  const error = turnErrorOf(
+    run,
+    ending,
+    transcript,
+    taskKey,
+    bot.name,
+    connection?.engine === true,
+  );
   // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
   const refused = connection?.engine === true && run.error?.kind === "model-refused";
   const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused
@@ -487,8 +494,15 @@ export function RunEnding({
         title="Dismiss this error"
         onClick={() => {
           toggle(true);
-          if (notRun && (retry?.kind === "retained" || retry?.kind === "again"))
-            void bridge.send({ type: "dismissNotRun", key: taskKey, runId: run.id });
+          // On the engine, a message that never ran is removed with its card.
+          if (notRun && (again !== null || retry?.kind === "retained" || retry?.kind === "again"))
+            void bridge.send({
+              type: "dismissNotRun",
+              key: taskKey,
+              runId: run.id,
+              // Held to the engine the card was drawn from, as its other writes are.
+              ...(again !== null ? { stamp: gatewayStamp(connection) } : {}),
+            });
         }}
       >
         <CloseIcon />

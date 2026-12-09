@@ -49,6 +49,13 @@ export type BotFileView = {
 export const canLoadFiles = (gatewayUrl: string | null): boolean =>
   gatewayOrigin(gatewayUrl ?? "")?.startsWith("https:") === true;
 
+/**
+ * Whether a bot's files can be read on this runtime: on the engine they come over the session's
+ * own socket, so its address decides nothing; on a gateway, `canLoadFiles`.
+ */
+export const canLoadHere = (engine: boolean, gatewayUrl: string | null): boolean =>
+  engine || canLoadFiles(gatewayUrl);
+
 /** The row for `file` in `phase`, at a connection that can (or can't) load files. */
 export function botFileView(file: ChatFile, phase: BotFilePhase, canLoad: boolean): BotFileView {
   const W = BOT_FILE_WORDS;

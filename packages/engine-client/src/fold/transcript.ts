@@ -4,8 +4,10 @@ import {
   emptyActivity,
   type EngineLine,
   isShownPictureType,
+  type MessageReaction,
   MAX_HISTORY_ITEMS,
   MAX_PICTURE_BYTES,
+  parseThreadLinkMarkdown,
   type OutgoingMessage,
   type SentThreadLink,
   type Transcript,
@@ -76,10 +78,6 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
       };
 }
 
-/** The engine's sentence with the screens' word for its check-ins: a person reads "routine". */
-export const routineWords = (text: string) =>
-  text.replace(/check-in/g, "routine").replace(/Check-in/g, "Routine");
-
 /**
  * The line a system message carries, as this build draws it; null for a kind it does not draw,
  * which is left out, never shown as its fallback text. A kind it draws is one case more here.
@@ -103,15 +101,16 @@ function itemOf(message: Message): TranscriptItem {
   if (known !== undefined) return known;
   const role = ROLES[message.role] ?? "system";
   const bot = role === "assistant";
-  // A routine's line in its task (a missed run) is the engine's, in the screens' word.
-  const missed = message.role === "system" && message.checkInId !== null;
-  const text = missed ? routineWords(message.text) : message.text;
   const line = message.line === null ? null : drawnLine(message.line);
   const item: TranscriptItem = {
     id: message.id,
     role,
     timestamp: message.createdAt,
-    blocks: [bot ? { kind: "text", text, messageId: message.id } : { kind: "text", text }],
+    blocks: [
+      bot
+        ? { kind: "text", text: message.text, messageId: message.id }
+        : { kind: "text", text: message.text },
+    ],
     model: null,
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
@@ -126,11 +125,28 @@ function itemOf(message: Message): TranscriptItem {
   return item;
 }
 
+/** A link written as `threadLinkMarkdown` writes it, and a run of them, as `withThreadLinks` does. */
+const LINK = String.raw`\[[^[\]\\\r\n]*\]\([^()\s]+\)`;
+const LINKS_AFTER = new RegExp(String.raw`(?:^|\n\n)(${LINK}(?: ${LINK})*)$`);
+
+/**
+ * A message's words without the links its chips added after them: only a last run of links, each
+ * to a task the message links, so a link the person pasted into the words stays in them.
+ */
+export function wordsOf(message: Message): string {
+  const tail = LINKS_AFTER.exec(message.text);
+  if (tail === null) return message.text;
+  const keys = new Set(message.links.map((link) => link.taskId));
+  const links = tail[1]!.match(new RegExp(LINK, "g")) ?? [];
+  const chips = links.every((each) => keys.has(parseThreadLinkMarkdown(each)?.link.key ?? ""));
+  return chips ? message.text.slice(0, tail.index) : message.text;
+}
+
 /** A person's message waiting for the turn before it to end: it can still be taken back. */
 function outgoing(message: Message, turn: Turn): OutgoingMessage {
   return {
     id: message.id,
-    text: message.text,
+    text: wordsOf(message),
     mode: "queue",
     status: "queued",
     runId: turn.id,
@@ -154,7 +170,29 @@ function writing(record: TaskRecord, turn: Turn): { messageId: string; text: str
   return stored === undefined ? null : { messageId: stored.id, text: stored.text };
 }
 
-export function transcriptOf(key: string, record: TaskRecord, loadedAt: number | null): Transcript {
+/**
+ * The emoji a person put on each message, by the message's id, as a gateway counts them: every one
+ * on the engine is the person's own.
+ */
+function reactionsOf(record: TaskRecord): Record<string, MessageReaction[]> {
+  const reactions: Record<string, MessageReaction[]> = {};
+  for (const message of record.messages) {
+    if (message.reactions.length === 0) continue;
+    reactions[message.id] = message.reactions.map((emoji) => ({ emoji, count: 1, mine: true }));
+  }
+  return reactions;
+}
+
+/**
+ * `turnLimitMinutes` is the engine's turn limit now: a turn the engine stopped at its limit
+ * (`stopReason` `limit`, nothing else) is drawn as one the limit stopped.
+ */
+export function transcriptOf(
+  key: string,
+  record: TaskRecord,
+  loadedAt: number | null,
+  turnLimitMinutes?: number,
+): Transcript {
   const running = record.turns.some((turn) => turn.status === "running");
   const waiting = new Map<string, Turn>();
   for (const turn of record.turns) {
@@ -174,14 +212,17 @@ export function transcriptOf(key: string, record: TaskRecord, loadedAt: number |
     else if (message.line && drawnLine(message.line) === null) continue;
     else if (message.role !== "bot" || message.status !== "streaming") shown.push(itemOf(message));
   }
-  const runs = record.turns.map((turn) =>
-    runOf(
+  const runs = record.turns.map((turn) => {
+    const run = runOf(
       turn,
       record.items.filter((item) => item.turnId === turn.id).sort((a, b) => a.ordinal - b.ordinal),
       record.requests.filter((request) => request.turnId === turn.id),
       writing(record, turn),
-    ),
-  );
+    );
+    return turn.stopReason === "limit" && turnLimitMinutes !== undefined
+      ? { ...run, turnLimit: turnLimitMinutes }
+      : run;
+  });
   const active = runs.find((run) => run.text !== "" && !run.textComplete);
   const botId = record.task?.botId ?? null;
   const requests = (kind: string) => record.requests.filter((request) => drawnAs(request) === kind);
@@ -206,6 +247,7 @@ export function transcriptOf(key: string, record: TaskRecord, loadedAt: number |
     linkedRuns: {},
     interSession: [],
     mcpTools: {},
+    reactions: reactionsOf(record),
     loadedAt,
   };
 }

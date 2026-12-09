@@ -1,17 +1,18 @@
 // Sending a message again on the engine, against a real engine in this process with its scripted
-// agent: a turn that failed is tried again with the same words, link and file; a message whose turn
-// never started is sent again and its copy that never ran removed, or dismissed.
+// agent: a turn that failed is tried again with the same words, link and file, the file by its id;
+// a message whose turn never started is sent again and its copy that never ran removed, or
+// dismissed.
 import { randomUUID } from "node:crypto";
 import {
   AttachmentStore,
   GATEWAY_CHANGED_MESSAGE,
+  parseBridgeCommand,
   validateAttachmentMeta,
   type BridgeSession,
 } from "@clawtrate/core";
 import type { ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it } from "vitest";
 import { readWhole } from "../src/commands/files.ts";
-import { FILES_GONE } from "../src/commands/retry.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { createEngineSession } from "../src/index.ts";
 import { EngineRefusal } from "../src/requests.ts";
@@ -86,9 +87,13 @@ const answered = (me: Peer, key: string) =>
 describe("Try again on a turn that failed, on the engine", () => {
   it("sends one new message with the same words, link and file bytes, and its turn answers", async () => {
     const { me, session, key, other, messageId } = await sent([FAIL, ANSWER]);
+    const [held] = persons(me, key)[0]!.files;
     const { messageId: again } = await session.apply({ type: "sendAgain", key, messageId });
     expect(again).not.toBe(messageId);
+    // The file goes by the id the engine holds it under: one send, and nothing put again.
     expect(frames(me, "message.send")).toHaveLength(2);
+    expect(frames(me, "message.send").at(-1)!.payload).toMatchObject({ files: [held!.id] });
+    expect(frames(me, "file.put.begin")).toHaveLength(1);
     const copy = await until(me.client, () => persons(me, key).find((each) => each.id === again));
     expect(copy.text).toBe("Look at these");
     expect(copy.links.map((link) => link.taskId)).toEqual([other]);
@@ -140,15 +145,16 @@ describe("Try again on a turn that failed, on the engine", () => {
     expect(frames(me, "message.send").at(-1)!.payload).not.toHaveProperty("links");
   });
 
-  it("refuses a file the engine no longer has, and sends nothing", async () => {
+  it("says the engine's words for a file it no longer holds, and sends nothing", async () => {
     const { me, session, key, messageId } = await sent([FAIL, ANSWER]);
-    const read = me.client.read.bind(me.client);
-    me.client.read = (kind, payload) =>
-      kind === "task.file"
-        ? Promise.reject(new EngineRefusal("That file is not in the task."))
-        : read(kind, payload);
-    await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow(FILES_GONE);
-    expect(frames(me, "message.send")).toHaveLength(1);
+    const command = me.client.command.bind(me.client);
+    // The file named is one the engine doesn't hold in the task.
+    me.client.command = (kind, payload) =>
+      command(kind, kind === "message.send" ? { ...payload, files: [randomUUID()] } : payload);
+    await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow(
+      "That file is not in this task.",
+    );
+    expect(persons(me, key)).toHaveLength(1);
     expect(frames(me, "file.put.begin")).toHaveLength(1);
   });
 });
@@ -205,9 +211,9 @@ describe("a message whose turn never started, on the engine", () => {
     const { me, session, key, turn } = await sent([ANSWER], false);
     const earlier = { ...stamp(me.client), gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100" };
     for (const type of ["retryNotRun", "dismissNotRun"] as const) {
-      await expect(session.apply({ type, key, runId: turn.id, stamp: earlier })).rejects.toThrow(
-        GATEWAY_CHANGED_MESSAGE,
-      );
+      // As the card sends it, through the bridge's check of a command.
+      const command = parseBridgeCommand({ type, key, runId: turn.id, stamp: earlier });
+      await expect(session.apply(command)).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
     }
     expect(frames(me, "message.send")).toHaveLength(1);
     expect(frames(me, "message.delete")).toHaveLength(0);

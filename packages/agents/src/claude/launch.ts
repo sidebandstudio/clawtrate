@@ -130,6 +130,45 @@ export async function findClaude(
 /** Claude Code's own sign-in, with no flags. */
 export const CLAUDE_SIGN_IN: readonly string[] = ["auth", "login"];
 
+/**
+ * Claude Code's sign-in with its subscription, for a person at another computer: it prints the
+ * page's address, and takes the code that page shows on its standard input.
+ */
+export const CLAUDE_SIGN_IN_AWAY: readonly string[] = ["auth", "login", "--claudeai"];
+
+/**
+ * That sign-in's `BROWSER`: a program that does nothing, so nothing opens on this computer. By its
+ * full path, so no other program of that name on the PATH is run with the address.
+ */
+export const SIGN_IN_BROWSER = "/usr/bin/true";
+
+/** The longest sign-in address taken; a longer line is not one. */
+export const SIGN_IN_ADDRESS_MAX_CHARS = 16_384;
+
+const SIGN_IN_HOSTS = /(?:^|\.)(?:claude\.ai|claude\.com|anthropic\.com)$/u;
+
+/**
+ * The line, when it is Claude Code's sign-in address: `https://`, no whitespace or control
+ * character, at most `SIGN_IN_ADDRESS_MAX_CHARS`, no user, password or port, on one of its three
+ * hosts or under one. What is given is the address as it was read here, never the line as printed.
+ * Ported from T3 Code's `claudeSignInUrl` (`apps/server/src/provider/ClaudeAuth.ts`, commit
+ * c1c461d0; MIT, Copyright (c) 2026 T3 Tools Inc.).
+ */
+export function claudeSignInAddress(line: string): string | undefined {
+  const text = line.trim();
+  if (!text.startsWith("https://")) return undefined;
+  if (text.length > SIGN_IN_ADDRESS_MAX_CHARS || /[\s\p{Cc}]/u.test(text)) return undefined;
+  const url = URL.parse(text);
+  return url?.protocol === "https:" &&
+    url.username === "" &&
+    url.password === "" &&
+    url.port === "" &&
+    SIGN_IN_HOSTS.test(url.hostname) &&
+    url.href.length <= SIGN_IN_ADDRESS_MAX_CHARS
+    ? url.href
+    : undefined;
+}
+
 /** The variable Claude Code reads its configuration folder from: its settings and sign-in. */
 export const CLAUDE_HOME_VARIABLE = "CLAUDE_CONFIG_DIR";
 

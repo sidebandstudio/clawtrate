@@ -486,6 +486,8 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   const send = useCommand();
   const state = useClawtrateState();
   const minutes = state.turnLimitMinutes ?? 50;
+  // On the engine the limit is the engine's, for every turn whichever device started it.
+  const engine = state.connection.engine === true;
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const commit = () => {
@@ -513,7 +515,11 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
             </label>
             <InfoTip id="turn-limit-note" about="Turn time limit" />
           </span>
-          <small>Stops a turn started on this device when it runs this long.</small>
+          <small>
+            {engine
+              ? "Stops any bot's turn that runs this long, whichever device started it."
+              : "Stops a turn started on this device when it runs this long."}
+          </small>
         </span>
         <span className="turn-limit-field">
           <input
@@ -1766,11 +1772,7 @@ export function Settings({
               <h4 className="b-group">Conversation</h4>
               <div className="facts settings-card">
                 <ShownSwitches announce={announce} />
-                {engine ? (
-                  <NotYetRow thing="Turn time limit" />
-                ) : (
-                  <TurnLimitRow announce={announce} />
-                )}
+                <TurnLimitRow announce={announce} />
               </div>
               {/* None of these rows is the engine's, whose check-ins are its routines. */}
               {!engine && (

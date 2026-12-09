@@ -808,7 +808,7 @@ function shade(hex        , amount        )         {
 
 
 
-                
+
 
 
 
@@ -946,7 +946,7 @@ const AVATAR_MOTIONS                                         = {
 
 
 
-                                                                                       
+
 
 
 
