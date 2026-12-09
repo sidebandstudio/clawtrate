@@ -97,6 +97,14 @@ export const SETUP_CODE_WORDS = {
   } satisfies Record<SetupCodeProblem, string>,
 } as const;
 
+/**
+ * An address as drawn where it may wrap: after a dot or the colon, never inside a part (a word
+ * joiner holds a hyphen to what follows it), so it is never cut. Only for what is drawn: what is
+ * read aloud and the address used stay as they are.
+ */
+export const breakableAddress = (address: string): string =>
+  address.replace(/[.:]/g, "$&\u200B").replace(/-/g, "-\u2060");
+
 /** An engine's code where its words differ from a gateway's (`engine-join.ts`). */
 export const ENGINE_CODE_WORDS = {
   expired: "This code has expired. Make a new one in Clawtrate on your computer.",

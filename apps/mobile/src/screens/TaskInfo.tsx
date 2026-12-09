@@ -46,6 +46,7 @@ import { Button, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
+import { notAvailable, NOT_YET } from "../not-available.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import {
   changeMarks,
@@ -75,6 +76,8 @@ type ReadState<T> = {
   readOn: number | null;
   loading: boolean;
   error: string | null;
+  /** The engine doesn't answer it yet (`not-available.ts`). */
+  notYet: boolean;
 };
 type Loader<T> = (current: () => boolean) => Promise<T | null>;
 
@@ -84,6 +87,7 @@ function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number)
     readOn: null,
     loading: false,
     error: null,
+    notYet: false,
   });
   const { connectedAt, current } = scope;
   const request = useRef<object | null>(null);
@@ -107,7 +111,7 @@ function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number)
         (value) => {
           if (!live() || value === null) return;
           failed.current = null;
-          setState({ value, readOn: connectedAt, loading: false, error: null });
+          setState({ value, readOn: connectedAt, loading: false, error: null, notYet: false });
         },
         (error: unknown) => {
           if (!live()) return;
@@ -116,6 +120,7 @@ function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number)
             ...previous,
             loading: false,
             error: error instanceof Error ? error.message : String(error),
+            notYet: notAvailable(error),
           }));
         },
       );
@@ -793,7 +798,8 @@ export function TaskInfo({
           />
         ) : task ? (
           <>
-            <Txt>{redact(bot.name)}</Txt>
+            {/* A main conversation is titled with the bot's name: its line never says it again. */}
+            {!task.isMain && <Txt>{redact(bot.name)}</Txt>}
             {canChooseModel ? (
               <Pressable
                 testID="task-model-row"
@@ -850,16 +856,22 @@ export function TaskInfo({
                 ))}
               </View>
             )}
-            <ListingControls
-              sort={sort}
-              setSort={setSort}
-              online={online}
-              checkedAt={list?.checkedAt ?? null}
-              busy={listing.loading}
-              refresh={() => listing.refresh()}
-              command={!!(list && transcript && commandsSince(transcript, list.checkedAt))}
-            />
-            {listing.error !== null && (
+            {listing.notYet ? (
+              <Txt color="text-muted" testID="task-files-not-yet">
+                {NOT_YET.taskFiles}
+              </Txt>
+            ) : (
+              <ListingControls
+                sort={sort}
+                setSort={setSort}
+                online={online}
+                checkedAt={list?.checkedAt ?? null}
+                busy={listing.loading}
+                refresh={() => listing.refresh()}
+                command={!!(list && transcript && commandsSince(transcript, list.checkedAt))}
+              />
+            )}
+            {listing.error !== null && !listing.notYet && (
               <Trouble
                 text={redact(`Couldn't load this task's files. ${listing.error}`)}
                 preview={preview}

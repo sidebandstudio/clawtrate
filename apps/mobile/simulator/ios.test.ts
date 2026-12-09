@@ -261,6 +261,9 @@ import {
   ENGINE_WORKING,
   engineBots,
   engineLink,
+  engineSubscription,
+  engineTask,
+  refusedLink,
   revokeDevices,
 } from "./engine-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
@@ -11574,13 +11577,178 @@ describe("the iOS app", () => {
           await steps(`engine-hidden-usage-${tag}`, [
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
-            waitFor({ text: "Provider limits" }, 20_000),
+            waitFor({ text: "Limits" }, 20_000),
             notSee({ id: "usage-period-week" }),
             notSee({ id: "usage-all-total" }),
           ]);
           await shoot(`engine-hidden-usage-${tag}`, "dark");
         }
       } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: not available yet: Usage shows each subscription's limits and Task details its files, neither with Try again; a main conversation's name shows once; the Model row lists the engine's models, saves a choice and shows fast mode; a long address wraps and a refused scanned code offers Scan a setup code",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const ada = (await engineBots(engine.url, engine.credential, ["Ada"]))[0]!;
+      const work = mkdtempSync(join(tmpdir(), "clawtrate-ios-work-"));
+      const retries = [notSee("Try again"), notSee({ id: "task-files-error" })];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        // A second subscription of Ada's agent, with no limits; Ada's own says them on its reply.
+        await engineSubscription(engine.url, engine.credential, "Work", work);
+        const task = await engineTask(engine.url, engine.credential, ada, "Water the beds");
+        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          launch({ fresh: true, engine: true });
+          await steps(`engine-not-yet-main-${tag}`, [
+            waitFor({ id: "home" }, 120_000),
+            waitFor({ id: `bot-${ada}` }, 60_000),
+            tap({ id: `bot-${ada}` }),
+            waitFor({ id: "composer-field" }, 60_000),
+            ...chatAction("Task details"),
+            waitFor({ id: "task-info" }, 20_000),
+            scrollTo({ text: "No files yet" }, "DOWN"),
+            ...retries,
+            notSee({ id: "task-files-not-yet" }),
+          ]);
+          await shoot(`engine-not-yet-main-${tag}`, "dark");
+          // The bot's own model runs fast; the other one can't, so its switch goes.
+          await steps(`engine-not-yet-model-${tag}`, [
+            scrollTo({ id: "task-model-row" }, "UP"),
+            tap({ id: "task-model-row" }),
+            waitFor({ id: "task-model-page" }, 20_000),
+            see({ id: "task-model-choice", text: "garden-small" }),
+            scrollTo({ id: "task-fast-mode" }, "DOWN"),
+          ]);
+          await shoot(`engine-not-yet-model-${tag}`, "dark");
+          if (tag === "default") {
+            await steps("engine-not-yet-model-saved", [
+              scrollTo({ id: "task-model-choice", text: "garden-small" }, "UP"),
+              tap({ id: "task-model-choice", text: "garden-small" }),
+              waitFor({ id: "task-model-row", text: ".*codex/garden-small.*" }, 30_000),
+              tap({ id: "task-model-row" }),
+              waitFor({ id: "task-model-page" }, 20_000),
+              notSee({ id: "task-fast-mode" }),
+              tap({ id: "task-model-choice", text: "garden-large" }),
+              waitFor({ id: "task-model-row", text: ".*codex/garden-large.*" }, 30_000),
+            ]);
+            await shoot("engine-not-yet-model-saved", "dark");
+          }
+          launch({ engine: true });
+          await steps(`engine-not-yet-task-${tag}`, [
+            waitFor({ id: "home" }, 120_000),
+            ...openBotTasks(ada),
+            waitFor({ id: `task-${task}` }, 60_000),
+            tap({ id: `task-${task}` }),
+            waitFor(lit(ENGINE_REPLY), 120_000),
+            ...chatAction("Task details"),
+            waitFor({ id: "task-info" }, 20_000),
+            see({ text: "Ada" }),
+            scrollTo({ id: "task-folder-row", text: ".*Ada.s workspace.*" }, "DOWN"),
+            ...retries,
+            notSee({ id: "task-files-not-yet" }),
+          ]);
+          await shoot(`engine-not-yet-task-${tag}`, "dark");
+          launch({ engine: true });
+          await steps(`engine-not-yet-usage-${tag}`, [
+            waitFor({ id: "home" }, 120_000),
+            ...openSettings,
+            waitFor({ id: "usage-open" }),
+            tap({ id: "usage-open" }),
+            waitFor({ id: "usage-screen" }, 20_000),
+            waitFor({ text: "Limits" }, 20_000),
+            waitFor({ text: "Codex.s .*limit: 42% used.*" }, 20_000),
+            scrollTo({ text: "Codex.s .*limit: 18% used.*" }, "DOWN"),
+            scrollTo({ text: lit("Work: no limits reported.") }, "DOWN"),
+            notSee({ id: "usage-limits-retry" }),
+            notSee({ id: "usage-limits-not-yet" }),
+          ]);
+          await shoot(`engine-not-yet-usage-${tag}`, "dark");
+        }
+        // The joining screens at the largest size: an address as long as a tailnet name wraps
+        // whole, and a scanned code the engine refuses offers another scan.
+        const host = "garden-mac.home.example.net";
+        const enter = (link: string): Step[] => [
+          typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+          waitFor({ id: "review-setup-code", enabled: true }),
+          { pressKey: "Enter" },
+          waitFor({ id: "setup-code-review" }),
+        ];
+        const fromScan: Step[] = [
+          waitFor({ id: "welcome" }, 120_000),
+          scrollTo({ id: "scan-setup-code" }, "DOWN"),
+          tap({ id: "scan-setup-code" }),
+          // A Simulator with a camera asks for it first; either way the code is typed.
+          {
+            runFlow: {
+              when: { visible: { text: "Don.t Allow" } },
+              commands: [tap({ text: "Don.t Allow" })],
+            },
+          },
+          {
+            runFlow: {
+              when: { visible: { id: "scan-setup-code-paste" } },
+              commands: [tap({ id: "scan-setup-code-paste" })],
+            },
+          },
+          waitFor({ id: "setup-code-paste" }, 20_000),
+          scrollTo({ id: "setup-code-field" }, "DOWN"),
+        ];
+        launch({ fresh: true, engine: "joined" });
+        await steps("engine-not-yet-long-host", [
+          ...fromScan,
+          ...enter(`clawtrate://pair?host=${host}&code=ABCDEFGHIJKLMNOPQRST`),
+          scrollTo({ id: "setup-code-back" }, "UP"),
+          see(lit(SETUP_CODE_WORDS.connectTo(host))),
+        ]);
+        await shoot("engine-not-yet-long-host-ax5", "dark");
+        await steps("engine-not-yet-refused", [
+          tap({ id: "setup-code-back" }),
+          waitFor({ id: "setup-code-paste" }, 20_000),
+          scrollTo({ id: "setup-code-field" }, "DOWN"),
+          ...enter(refusedLink(engine.url)),
+          scrollTo({ id: "connect-setup-code" }, "DOWN"),
+          tap({ id: "connect-setup-code" }),
+          {
+            scrollUntilVisible: {
+              element: { id: "setup-code-problem" },
+              direction: "DOWN",
+              visibilityPercentage: 10,
+              timeout: 60_000,
+            },
+          },
+          scrollTo({ text: lit(SETUP_CODE_WORDS.scan) }, "DOWN"),
+          notSee("Try again"),
+        ]);
+        await shoot("engine-not-yet-refused-ax5", "dark");
+        await steps("engine-not-yet-scan-again", [
+          tap({ text: lit(SETUP_CODE_WORDS.scan) }),
+          {
+            runFlow: {
+              when: { visible: { text: "Don.t Allow" } },
+              commands: [tap({ text: "Don.t Allow" })],
+            },
+          },
+          // The scanner opens again; with no camera it falls back at once, and says why.
+          {
+            runFlow: {
+              when: { visible: { id: "scan-setup-code-paste" } },
+              commands: [tap({ id: "scan-setup-code-paste" })],
+            },
+          },
+          waitFor({ id: "setup-code-paste" }, 20_000),
+          notSee({ id: "setup-code-problem" }),
+        ]);
+      } finally {
+        rmSync(work, { recursive: true, force: true });
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
