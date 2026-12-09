@@ -350,13 +350,34 @@ function documented(agent: BotAgent, home: string): string[] {
   const own =
     agent === "claude"
       ? [".local/bin/claude", ".local/share/claude", ".claude", ".claude.json"]
-      : [".local/bin/codex", ".codex"];
+      : // Its programs, its home, and the one shell profile it adds its folder to PATH in.
+        [
+          ".local/bin/codex",
+          ".local/bin/codex-code-mode-host",
+          ".codex",
+          ".zprofile",
+          ".bash_profile",
+          ".profile",
+        ];
   const lock = installLockFile(home, INSTALLERS[agent]);
   return [
     ...own.map((path) => join(home, path)),
     lock,
     join(dirname(lock), INSTALLERS[agent].starts),
   ];
+}
+
+/** Folders the system's own programs write in while the runner runs, whatever a job does. */
+const SYSTEM_OWN = ["Library/Caches/CloudKit"];
+
+/** `paths` counted by their first three folders under `home`. */
+function grouped(home: string, paths: readonly string[]): string {
+  const counts = new Map<string, number>();
+  for (const path of paths) {
+    const key = `~/${relative(home, path).split(sep).slice(0, 3).join("/")}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts].map(([key, count]) => `${key} (${count})`).join(", ");
 }
 
 /** Within `path`, or `path` itself. */
@@ -383,7 +404,8 @@ function changedSince(root: string, since: number, skip: readonly string[]): str
         continue;
       }
       if (stat.isDirectory()) walk(path);
-      else if (Math.max(stat.ctimeMs, stat.mtimeMs, stat.birthtimeMs) >= since) found.push(path);
+      // The status change time, which no program can set: some caches stamp times to come.
+      else if (stat.ctimeMs >= since) found.push(path);
     }
   };
   walk(root);
@@ -475,14 +497,19 @@ async function installing(home: string): Promise<void> {
     );
 
     const allowed = documented(agent, person);
-    const left = changedSince(person, since, skip);
+    const changed = changedSince(person, since, skip);
+    const system = SYSTEM_OWN.map((path) => join(person, path));
+    const meanwhile = changed.filter((path) => system.some((each) => inside(path, each)));
+    if (meanwhile.length > 0) {
+      said(
+        `${meanwhile.length} files of the system's own changed meanwhile, under ${grouped(person, meanwhile)}`,
+      );
+    }
+    const left = changed.filter((path) => !meanwhile.includes(path));
     const outside = left.filter((path) => !allowed.some((each) => inside(path, each)));
     hold(
       outside.length === 0,
-      `the install of ${agent} left ${outside.length} paths outside its own: ${outside
-        .slice(0, 12)
-        .map((path) => `~/${relative(person, path)}`)
-        .join(", ")}`,
+      `the install of ${agent} left ${outside.length} paths outside its own: ${grouped(person, outside)}`,
     );
     const where = [
       ...new Set(
