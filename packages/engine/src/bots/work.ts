@@ -9,7 +9,7 @@ import type { BotSetup } from "../turns/runner.ts";
 import { typeOf } from "../tools/send-file.ts";
 import type { Payload } from "../types.ts";
 import { TASK_FILES_PAGE } from "../turns/changes.ts";
-import type { FolderFilePiece, TaskChangedFile } from "../wire/frames.ts";
+import type { BotCommand, FolderFilePiece, TaskChangedFile } from "../wire/frames.ts";
 import type { EffectHandler, EffectReport } from "../worker.ts";
 import type { Bot, BotChange } from "./index.ts";
 import {
@@ -23,11 +23,13 @@ import {
   listBotFolder,
   listBots,
   moveBot,
+  ownSkills,
   purgeRemovedBot,
   readBot,
   readBotFile,
   readBotPicture,
   readBotPiece,
+  readBotSkill,
   removeBot,
   restoreBot,
   setPicture,
@@ -50,8 +52,12 @@ function report(
 ): EffectHandler {
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
-    const { requestId } = effect.payload;
-    const asked = typeof requestId === "string" ? { requestId } : {};
+    const { requestId, makeId } = effect.payload;
+    const asked = {
+      ...(typeof requestId === "string" ? { requestId } : {}),
+      // An undo's removal: its report marks the make's line undone.
+      ...(typeof makeId === "string" ? { makeId } : {}),
+    };
     try {
       const done = await run(effect.payload);
       return { kind: "bot.settle", payload: { botId, work, ok: true, ...asked, ...done } };
@@ -280,12 +286,31 @@ export function folderFile(
   return read({ ...payload, botId }) as { value: FolderFilePiece } | { refused: string };
 }
 
+/** Why `bot.skill` refuses a skill whose file is not in the bot's own folder, or a command. */
+const AGENTS_OWN_SKILL = "that skill is the agent's own; its text stays with the agent";
+
 /** The reads of a ready bot's own files. A read writes nothing. */
 export function botReaders(options: {
   record: EngineRecord;
   botsRoot: string;
 }): Record<string, DirectRequest | DirectCall> {
   const { record, botsRoot } = options;
+  /**
+   * The list the record keeps, each entry with where it lives, worked out from the bot's folder
+   * as it is now: `bot` for a skill of the folder's own `skills/`, `agent` for anything else.
+   */
+  const commands = (payload: Payload) => {
+    const kept = record.readers()["bot.commands"]?.(payload) ?? { refused: BAD_READ };
+    if (!("value" in kept)) return kept;
+    const { commands: listed, at } = kept.value as { commands: BotCommand[]; at: number | null };
+    const skills = listed.map((entry) => (entry.kind === "skill" ? entry.name : ""));
+    const own = ownSkills(botsRoot, String(payload.botId), skills);
+    const sourced = listed.map((entry, index): BotCommand => ({
+      ...entry,
+      source: own[index] ? "bot" : "agent",
+    }));
+    return { value: { commands: sourced, at } };
+  };
   /** The connections, by their signal, with a folder being read. */
   const reading = new WeakSet<AbortSignal>();
   /** What the folder's page asks for, checked before anything is read. */
@@ -307,6 +332,20 @@ export function botReaders(options: {
     "bot.file": aboutReadyBot(record, (botId, payload) =>
       readBotFile(botsRoot, botId, payloadText(payload, "name")),
     ),
+    "bot.commands": commands,
+    // Only a skill of the bot's own folder: the engine reads nothing inside the agent's home.
+    "bot.skill": aboutReadyBot(record, (botId, payload) => {
+      const name = payloadText(payload, "name");
+      const listed = commands({ botId });
+      const entry =
+        "value" in listed
+          ? (listed.value.commands as BotCommand[]).find((each) => each.name === name)
+          : undefined;
+      if (entry === undefined) throw new BotError("not-found", "that bot has no such skill");
+      const text = entry.source === "bot" ? readBotSkill(botsRoot, botId, name) : undefined;
+      if (text === undefined) throw new BotError("invalid", AGENTS_OWN_SKILL);
+      return { name, description: entry.description ?? "", text };
+    }),
     // One folder of the bot's folder a level at a time, and a piece of a file in it.
     // One read of a folder at a time a connection: a second is refused while the first reads.
     async "bot.workspace"(payload: Payload, signal: AbortSignal) {
@@ -358,7 +397,11 @@ export function botCallers(options: {
         throw new BotError("invalid", "the hash is the one the file was read with, or null");
       }
       const name = payloadText(payload, "name");
-      return { hash: writeBotFile(botsRoot, botId, name, payloadText(payload, "text"), hash) };
+      const written = writeBotFile(botsRoot, botId, name, payloadText(payload, "text"), hash);
+      // A bot a bot made can no longer be undone once a client has written to it.
+      const id = `bot-file-written:${randomUUID()}`;
+      record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+      return { hash: written };
     }),
   };
 }

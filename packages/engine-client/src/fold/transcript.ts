@@ -1,12 +1,16 @@
 // A followed task's record as the transcript an open task draws.
 import {
+  cleanFileName,
   emptyActivity,
+  isShownPictureType,
   MAX_HISTORY_ITEMS,
+  MAX_PICTURE_BYTES,
   type OutgoingMessage,
+  type SentThreadLink,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import type { Message, Turn } from "@clawtrate/engine/wire";
+import type { Message, TaskFile, Turn } from "@clawtrate/engine/wire";
 import { approvalCard, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
 import { runOf } from "./runs.ts";
@@ -23,6 +27,53 @@ const ROLES: Record<string, TranscriptItem["role"]> = {
 /** The files a person sent with a message, as a screen draws them. */
 const attachmentsOf = (message: Message) =>
   message.files.map((file) => ({ fileName: file.name, mimeType: file.type, sizeBytes: file.size }));
+
+/**
+ * The threads a person linked in a message, each as the engine served it: a message folded from
+ * a live event keeps the state it was sent with until the task is opened again.
+ */
+const linksOf = (message: Message): SentThreadLink[] =>
+  message.links.map(({ taskId, name, state }) => ({
+    key: taskId,
+    title: name,
+    state: state === "archived" || state === "gone" || state === "unlinked" ? state : "open",
+  }));
+
+/**
+ * Whether a file a bot handed over is drawn as a picture: a type a conversation draws (the engine
+ * gives an SVG as text, never as one), at a size it shows. Anything else is a file.
+ */
+export const isHandedPicture = (file: TaskFile) =>
+  isShownPictureType(file.type) && file.size <= MAX_PICTURE_BYTES;
+
+/**
+ * The file a bot's message hands over, as a gateway's bot gives one: a picture, or a file to open
+ * or save. Its id is the one `readChatPicture` and `readChatFile` read it by.
+ */
+function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> {
+  const file = message.role === "bot" ? message.file : null;
+  if (file === null) return {};
+  const sent = { sentAt: message.createdAt, messageId: message.id };
+  const name = cleanFileName(file.name);
+  return isHandedPicture(file)
+    ? {
+        pictures: [
+          {
+            artifactId: file.id,
+            alt: name,
+            prompt: null,
+            mimeType: file.type,
+            width: null,
+            height: null,
+            sizeBytes: file.size,
+            ...sent,
+          },
+        ],
+      }
+    : {
+        files: [{ artifactId: file.id, name, mimeType: file.type, sizeBytes: file.size, ...sent }],
+      };
+}
 
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
@@ -46,6 +97,8 @@ function itemOf(message: Message): TranscriptItem {
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
+    ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
+    ...handedOf(message),
   };
   items.set(message, item);
   return item;

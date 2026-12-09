@@ -139,9 +139,9 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         if (options.portTaken?.(taken) === true) start();
         return;
       }
-      // Unasked: again, with the same home and secret, after a wait that grows to a cap. Only an
-      // engine that stayed up a while starts the wait over; one that ends soon after it listens
-      // waits longer each time.
+      // Unasked: again, in the same home with a secret of its own, after a wait that grows to a
+      // cap. Only an engine that stayed up a while starts the wait over; one that ends soon after
+      // it listens waits longer each time.
       if (upAt !== null && clock.now() - upAt >= STEADY_MS) attempt = 0;
       upAt = null;
       const delay = Math.min(RETRY_FIRST_MS * 2 ** attempt, RETRY_MAX_MS);

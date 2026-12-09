@@ -76,6 +76,7 @@ export {
   SESSION_OPEN_WAIT_MS,
   STREAM_WRITE_MS,
   type BotSetup,
+  type BotSkills,
   type ToolGrants,
   type TurnClock,
   type TurnRunner,
@@ -126,8 +127,8 @@ export * from "./tools/index.ts";
 export * from "./checkins/index.ts";
 export {
   DEFAULT_SUBSCRIPTION_NAME,
-  SUBSCRIPTION_HOME_CHANGED,
   SUBSCRIPTION_NAME_MAX_CHARS,
+  homeChangedLine,
   subscriptionDeciders,
   type Subscription,
   type SubscriptionOptions,

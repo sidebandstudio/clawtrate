@@ -72,7 +72,8 @@ export interface AgentAdapter {
   nameTask?(input: NameTaskInput): Promise<string>;
   /**
    * Whether the agent's program is on this computer, found as a session finds it, and signed in,
-   * on `home` when one is given. Never rejects: a check that fails or is stopped is not signed in.
+   * on `home` when one is given. Never rejects: a check that fails or is stopped could not look
+   * (`COULD_NOT_LOOK`); only the program's own answer that it is signed out is not signed in.
    * Nothing the program printed is in the answer.
    */
   look?(input: LookInput): Promise<AgentLook>;
@@ -88,7 +89,7 @@ export interface LookInput {
   /** A subscription's home, passed as a session is given it; the program's own when not given. */
   readonly home?: string;
   readonly cwd: string;
-  /** Ends the look's checks; the look then answers not signed in. */
+  /** Ends the look's checks; the look then answers that it could not look. */
   readonly signal: AbortSignal;
   /**
    * Asked once the version and the sign-in are known, by an adapter whose models need a program
@@ -109,6 +110,11 @@ export interface ProgramSeen {
 export type AgentLook =
   | { readonly found: false }
   /**
+   * The program is there but could not be looked at: it did not start, ended badly or answered
+   * nothing usable. It says nothing of the sign-in.
+   */
+  | { readonly found: true; readonly couldNotLook: true }
+  /**
    * `plan` is the plan's short name, only when the program reports a known one. `models` is the
    * program's own list, as it gave it, only when it gave one.
    */
@@ -118,6 +124,9 @@ export type AgentLook =
       readonly plan?: string;
       readonly models?: readonly AgentModel[];
     };
+
+/** What a look answers when the program is there but could not be looked at. */
+export const COULD_NOT_LOOK: AgentLook = { found: true, couldNotLook: true };
 
 /** A model the agent's program offers, in its own words: data to show, never instructions. */
 export interface AgentModel {

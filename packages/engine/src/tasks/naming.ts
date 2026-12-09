@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentAdapter } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
-import { ownFolder } from "../subscriptions/record.ts";
+import { checkHome } from "../subscriptions/record.ts";
 import type { BotSetup } from "../turns/runner.ts";
 import type { Message, Payload } from "../types.ts";
 import { REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
@@ -145,7 +145,20 @@ export function createNamer(options: NamerOptions): Namer {
         return { status: "failed", reason: "noModel" };
       }
       // Under the bot's subscription, as its sessions run; never on a folder that moved or changed.
-      if (bot.home !== undefined && ownFolder(bot.home) === undefined) {
+      const subscription = record.view((state) =>
+        state.subscription(bot.subscription ?? bot.agent),
+      );
+      const report = (payload: Payload) =>
+        record.commit({
+          id: `${REPORT_ID_PREFIX}home:${randomUUID()}`,
+          kind: "subscription.home",
+          payload,
+          at: now(),
+        });
+      if (
+        bot.home !== undefined &&
+        (subscription === undefined || !checkHome(subscription, report))
+      ) {
         return { status: "failed", reason: "noModel" };
       }
       const asked = adapter.nameTask({

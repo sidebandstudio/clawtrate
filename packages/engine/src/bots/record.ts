@@ -27,6 +27,7 @@ import {
   checkPicture,
   checkSetting,
   folderFor,
+  BOT_CREATE_CONTENT_MAX_BYTES,
   PERMISSIONS,
   PICTURE_MAX_BASE64,
   type Bot,
@@ -252,6 +253,14 @@ function request(
   };
 }
 
+/** A ready or failed bot's removal at `at`: its folder moves into the removed bots' place. */
+export function removal(row: BotRow | undefined, at: number, extra: Payload = {}): Decision {
+  return request(row, ["ready", "failed"], (bot) => ({
+    kind: "bot.remove",
+    payload: { botId: bot.id, at, failed: bot.status === "failed", ...extra },
+  }));
+}
+
 function settled(payload: Payload): Decision {
   return { events: [{ kind: "bot.settled", payload }], effects: [] };
 }
@@ -287,6 +296,9 @@ function subscriptionFor(state: StateView, value: unknown, agent: BotAgent): str
   return found.id;
 }
 
+/** The bytes text takes in a frame, as JSON writes it, without its quotes. */
+const onWire = (text: string): number => Buffer.byteLength(JSON.stringify(text)) - 2;
+
 /**
  * What a new bot's `AGENTS.md` starts with, as its file work carries it: the text given, the id of
  * a ready bot whose file it copies, or nothing.
@@ -318,6 +330,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
       const instructions = instructionsOf(state, payload);
       const { picture, stored } = storedPicture(payload.picture);
+      const carried =
+        (typeof stored?.bytes === "string" ? stored.bytes.length : 0) +
+        onWire(payload.job) +
+        (typeof instructions.instructions === "string" ? onWire(instructions.instructions) : 0);
+      if (carried > BOT_CREATE_CONTENT_MAX_BYTES) {
+        throw new BotError("too-large", "the picture, job and instructions are too large together");
+      }
       const agent = checkOneOf(AGENTS, payload.agent, "agent");
       const subscription = subscriptionFor(state, payload.subscription, agent);
       const bot: Bot = {
@@ -425,10 +444,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     decide(() => {
       const botId = botIdOf(command);
       if (state.botTurnRunning(botId)) return { refused: WORKING };
-      return request(state.bot(botId), ["ready", "failed"], (row) => ({
-        kind: "bot.remove",
-        payload: { botId: row.id, at: command.at, failed: row.status === "failed" },
-      }));
+      return removal(state.bot(botId), command.at);
     }),
 
   "bot.restore": (state, command) =>
@@ -455,7 +471,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
   "bot.settle"(state, command, newId) {
-    const { botId, work, ok, bot, entry, failure, rename, requestId, subscription } =
+    const { botId, work, ok, bot, entry, failure, rename, requestId, subscription, makeId } =
       command.payload as {
         botId: string;
         work: BotWork;
@@ -466,6 +482,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string };
         requestId?: string;
         subscription?: string;
+        makeId?: string;
       };
     const row = state.bot(botId);
     if (row === undefined) return NOTHING;
@@ -486,6 +503,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     if (ok && subscription !== undefined) patch.subscription = subscription;
     if (ok && work === "remove") Object.assign(patch, { status: "removed", entry: entry ?? null });
     if (ok && work === "restore") Object.assign(patch, { status: "ready", entry: null });
+    // An undo's removal marks the line of the make undone in the write that removes the bot.
+    const make =
+      ok && work === "remove" && makeId !== undefined ? state.botMake(makeId) : undefined;
+    if (make !== undefined && state.message(make.messageId) !== undefined) {
+      const undone = { kind: "bot.make.undone", taskId: make.taskId, payload: { makeId } };
+      return { events: [{ kind: "bot.settled", payload: patch }, undone], effects: [] };
+    }
     if (!ok || rename === undefined || bot === undefined) return settled(patch);
     // An undo cannot itself be undone; any other rename keeps the name it replaced.
     const undone = rename.by === "undo";
@@ -679,5 +703,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     }
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM bots WHERE id = ?").run(id);
+    // Its makes go with it, made or making: their lines went with its tasks.
+    db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);
   },
 };

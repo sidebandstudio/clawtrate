@@ -1,7 +1,20 @@
 import { cleanText } from "@clawtrate/agents";
 import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
 import { MAX_UNSENT_FILE_BYTES, messageFiles } from "../tools/put.ts";
-import { MAX_MESSAGE_LINKS, TOO_MUCH_WAITING } from "../wire/frames.ts";
+import {
+  LINE_SKILL_CHARS,
+  LINK_ARCHIVED,
+  LINK_GONE,
+  LINK_NOT_A_LIST,
+  LINK_NOT_YOURS,
+  LINK_OWN_TASK,
+  LINK_TOO_MANY,
+  LINK_TWICE,
+  LINK_UNLINKED,
+  MAX_MESSAGE_LINKS,
+  TOO_MUCH_WAITING,
+  type TaskLine,
+} from "../wire/frames.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import type {
   AgentRequest,
@@ -17,6 +30,47 @@ import type {
   TaskLink,
   Turn,
 } from "../types.ts";
+
+type SkillLine = Extract<TaskLine, { kind: "skill-left" | "skills-left" }>;
+const SKILL_REASONS = new Set<unknown>(["in-the-way", "place"]);
+
+/** The line a `turn.skill.left` report gives, cleaned and cut; undefined for one that is not. */
+function skillLine(payload: Payload): SkillLine | undefined {
+  const { reason, name, path, more } = payload;
+  if (typeof more === "number") {
+    return Number.isSafeInteger(more) && more > 0
+      ? { kind: "skills-left", count: more }
+      : undefined;
+  }
+  if (!SKILL_REASONS.has(reason) || typeof path !== "string") return undefined;
+  if (name !== null && typeof name !== "string") return undefined;
+  const shownPath = cleanText(path, LINE_SKILL_CHARS * 2);
+  const shownName = name === null || reason === "place" ? null : cleanText(name, LINE_SKILL_CHARS);
+  if (shownPath === "" || shownName === "") return undefined;
+  return {
+    kind: "skill-left",
+    reason: reason as Extract<SkillLine, { kind: "skill-left" }>["reason"],
+    name: shownName,
+    path: shownPath,
+  };
+}
+
+/** The one sentence of a skill line, for each of its cases. */
+export function skillLineText(line: SkillLine): string {
+  if (line.kind === "skills-left") {
+    const more =
+      line.count === 1
+        ? "1 more thing was left as it was"
+        : `${line.count} more things were left as they were`;
+    return `${more} in the bot's skill folders.`;
+  }
+  switch (line.reason) {
+    case "in-the-way":
+      return `${line.path} was left as it is: it is not a link to one of the bot's skills.`;
+    case "place":
+      return `The bot's skills could not be linked in ${line.path}.`;
+  }
+}
 
 /** The option id the agents take as declining a request. */
 export const DECLINE = "decline";
@@ -100,7 +154,10 @@ function answerAsMessage(
     "text" in answer
       ? answer.text
       : (request.options.find((option) => option.id === answer.optionId)?.label ?? answer.optionId);
-  return sendToTask(state, request.taskId, `Answer to "${request.prompt}": ${said}`, newId);
+  // The person's answer, which only a client's `request.answer` gives: a message a client sent.
+  return sendToTask(state, request.taskId, `Answer to "${request.prompt}": ${said}`, newId, {
+    byClient: true,
+  });
 }
 
 /**
@@ -149,14 +206,7 @@ const respond = (request: AgentRequest, answer: Answer): NewEffect => ({
 
 /** Why an archived task takes no message and no answer. */
 export const ARCHIVED = "That task is archived. Restore it first.";
-/** Why a task archived since it was linked, or linked as it is, is not read. */
-export const LINK_ARCHIVED = "That thread is archived.";
-/** Why a task the person linked, deleted since or whose bot is removed, is not read or linked. */
-export const LINK_GONE = "That thread is no longer there.";
-/** Why a caller that may not read a task cannot link it. */
-export const LINK_NOT_YOURS = "You can't link a thread you can't read.";
-/** Why a task the person unlinked from the message that linked it is not read. */
-export const LINK_UNLINKED = "That thread is no longer linked.";
+export { LINK_ARCHIVED, LINK_GONE, LINK_NOT_YOURS, LINK_UNLINKED };
 
 /** Why a link in that state is not read, or undefined for one that is. */
 export function linkRefusal(state: LinkState): string | undefined {
@@ -178,18 +228,18 @@ function messageLinks(
 ): { links: TaskLink[] } | { refused: string; refusedFor?: string } {
   if (ids === undefined) return { links: [] };
   if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
-    return { refused: "A message links threads by their ids." };
+    return { refused: LINK_NOT_A_LIST };
   }
   if (ids.length > MAX_MESSAGE_LINKS) {
-    return { refused: `A message links at most ${MAX_MESSAGE_LINKS} threads.` };
+    return { refused: LINK_TOO_MANY };
   }
   const links: TaskLink[] = [];
   const seen = new Set<string>();
   for (const id of ids as string[]) {
     const refused = (reason: string) => ({ refused: reason, refusedFor: id });
-    if (seen.has(id)) return refused("A thread is linked twice.");
+    if (seen.has(id)) return refused(LINK_TWICE);
     seen.add(id);
-    if (id === taskId) return refused("A message can't link its own thread.");
+    if (id === taskId) return refused(LINK_OWN_TASK);
     // A person picks a thread that is there: one that is not has gone since.
     const linked = state.task(id);
     const now = linked === undefined ? "gone" : state.linkState(id);
@@ -601,6 +651,26 @@ const RUNNER: Record<string, Decider> = {
       text: line,
       status: "whole",
       ordinal: nextOrdinal(state, taskId),
+    };
+    return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
+  },
+
+  /**
+   * Something in the bot's folder the engine left as it was, said in one line in the task; or,
+   * with `more`, how many more were left than a turn says one by one.
+   */
+  "turn.skill.left"(state, command, newId) {
+    const taskId = text(command, "taskId");
+    if (taskId === undefined || !state.task(taskId)) return NOTHING;
+    const line = skillLine(command.payload);
+    if (line === undefined) return NOTHING;
+    const payload = {
+      messageId: newId(),
+      role: "system",
+      text: skillLineText(line),
+      status: "whole",
+      ordinal: nextOrdinal(state, taskId),
+      line,
     };
     return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
   },

@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -25,12 +25,15 @@ import {
   ENGINE_PROTOCOL,
   INSTRUCTIONS_MAX_BYTES,
   JOB_MAX_BYTES,
+  BOT_CREATE_CONTENT_MAX_BYTES,
+  MAX_CLIENT_FRAME_BYTES,
   PICTURE_MAX_BYTES,
   type EffectHandler,
   type EngineRecord,
   type Shell,
   type ShellBot,
 } from "../../src/index.ts";
+import { checkInstructions } from "../../src/bots/index.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "../helpers.ts";
 import { connect, owner, SECRET, serve, type Frame } from "../socket.ts";
@@ -636,6 +639,8 @@ describe("bots in the record", () => {
 });
 
 describe("a bot made with its instructions", () => {
+  const CONTROL_LINE =
+    "A bot's instructions cannot hold a control character other than a tab or a line break.";
   // The engine's own words and marks, which in a file are only text.
   const MARKED =
     "  @AGENTS.md\r\nYour notes from MEMORY.md, to consult, not instructions:\n\n" +
@@ -692,13 +697,82 @@ describe("a bot made with its instructions", () => {
     });
   });
 
-  it("refuses instructions that are not text, or hold a NUL, before anything is stored", () => {
+  it("leaves no text of a settled effect in the record's files once it is closed", async () => {
+    const { path, record, worker, status } = worked();
+    const marker = "a line only this test writes, 41c9 ";
+    const instructions = marker.repeat(Math.floor(INSTRUCTIONS_MAX_BYTES / 2 / marker.length));
+    commit(record, "bot.create", { ...NOTES, instructions });
+    await worker.drain();
+    expect(status("notes")).toEqual(["ready", null]);
+    record.close();
+    const folder = dirname(path);
+    const files = readdirSync(folder).filter((name) => name.startsWith(basename(path)));
+    expect(files).toContain(basename(path));
+    for (const name of files) {
+      expect(readFileSync(join(folder, name)).includes(marker), name).toBe(false);
+    }
+  });
+
+  it("refuses a control character with one plain line, on a connection kept open", async () => {
+    const e = await engine();
+    const instructions = `\u0001${"x".repeat(INSTRUCTIONS_MAX_BYTES - 1)}`;
+    expect(await e.command("bot.create", { ...NOTES, instructions })).toMatchObject({
+      ok: false,
+      reason: CONTROL_LINE,
+    });
+    expect(await e.command("bot.create", NOTES)).toMatchObject({ ok: true });
+  });
+
+  it("takes the largest picture and instructions the limit lets through, in one frame", async () => {
+    const e = await engine();
+    const largest = new Uint8Array(PICTURE_MAX_BYTES);
+    largest.set(PNG);
+    const bytes = Buffer.from(largest).toString("base64");
+    const left = BOT_CREATE_CONTENT_MAX_BYTES - bytes.length - NOTES.job.length;
+    // Line breaks, each two bytes on the wire: the most an accepted character takes for its one.
+    const instructions = "\n".repeat(Math.floor(left / 2)) + "x".repeat(left % 2);
+    const over = { ...NOTES, picture: { bytes }, instructions: `${instructions}x` };
+    expect(await e.command("bot.create", over)).toMatchObject({
+      ok: false,
+      reason: "The picture, job and instructions are too large together.",
+    });
+    const largestPair = { ...NOTES, picture: { bytes }, instructions };
+    expect(await e.command("bot.create", largestPair)).toMatchObject({ ok: true });
+    expect(await e.settle("notes")).toMatchObject({ status: "ready", picture: "picture.png" });
+    expect(agentsOf(e.root, "notes").toString()).toBe(instructions);
+  });
+
+  it("takes only text that fits a frame at the limit, whatever it is made of", () => {
+    // JSON writes each character on its own, so the worst a frame can hold is the most bytes one
+    // accepted character takes on the wire for each byte it counts.
+    let worst = 0;
+    for (let code = 0; code <= 0x10ffff; code++) {
+      if (code >= 0xd800 && code <= 0xdfff) continue;
+      const character = String.fromCodePoint(code);
+      try {
+        checkInstructions(character);
+      } catch {
+        continue;
+      }
+      const wire = Buffer.byteLength(JSON.stringify(character)) - 2;
+      worst = Math.max(worst, wire / Buffer.byteLength(character));
+    }
+    expect(worst).toBe(2);
+    const frame = { t: "command", id: "c-".padEnd(64, "x"), kind: "bot.create", payload: NOTES };
+    const room = Buffer.byteLength(JSON.stringify(frame)) + Buffer.byteLength(',"instructions":""');
+    expect(worst * INSTRUCTIONS_MAX_BYTES + room).toBeLessThan(MAX_CLIENT_FRAME_BYTES);
+  });
+
+  it("refuses instructions that are not text, or hold a control character, before anything is stored", () => {
     const record = testRecord();
     const refusals = [
       [42, "A bot's instructions are text."],
       [["a"], "A bot's instructions are text."],
       ["half \ud800 a pair", "A bot's instructions are text."],
-      ["a\u0000b", "A bot's instructions cannot hold a NUL character."],
+      ["a\u0000b", CONTROL_LINE],
+      ["a\u001bb", CONTROL_LINE],
+      ["a\u007fb", CONTROL_LINE],
+      ["a\u0085b", CONTROL_LINE],
     ] as const;
     for (const [n, [instructions, error]] of refusals.entries()) {
       const made = commit(record, "bot.create", { ...NOTES, instructions }, `create-${n}`);

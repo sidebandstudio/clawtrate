@@ -62,7 +62,8 @@ const lineEvent = (taskId: string, given: LineFor, ordinal: number, at: number, 
 /** A message row's line, read from its source: only a system line of an import has one. */
 export function lineOf(row: Record<string, unknown>): TaskLine | null {
   if (row.role !== "system" || typeof row.source !== "string") return null;
-  const product = LINE_SOURCE.exec(row.source)?.[1] as TaskLine["product"] | undefined;
+  const product = LINE_SOURCE.exec(row.source)?.[1] as
+    Extract<TaskLine, { kind: "fresh-start" }>["product"] | undefined;
   return product === undefined
     ? null
     : { kind: "fresh-start", product, at: Number(row.created_at) };
