@@ -170,7 +170,8 @@ export function WorkPanel({
   const [pictureSession, setPictureSession] = useState<PictureSession | null>(null);
   const tokens = useRef(0);
   const current = useRef<number | null>(null);
-  const canEditPicture = connection.canAdmin && online;
+  // Not on the engine yet: a picture saved there isn't shown, so changing it would look broken.
+  const canEditPicture = connection.canAdmin && online && connection.engine !== true;
   const gatewayKey = connection.gatewayUrl;
   // The name and the label (F-038, F-039): edited in place on a live admin connection of a host
   // that writes, and only on the bot list's own read of that connection (`botListStamp`). Below
