@@ -762,8 +762,10 @@ export function BotSettings({
                   const was = binding.effort;
                   const effort = effortFor(row, was);
                   if (was && levels.length > 0 && !levels.includes(was) && effort) {
+                    // On the engine a model goes by its name (rule 18).
+                    const named = (engine && row?.name) || next;
                     setEffortNote(
-                      `Effort is now ${levelWord(effort)}: ${next} doesn't offer ${levelWord(was)}.`,
+                      `Effort is now ${levelWord(effort)}: ${named} doesn't offer ${levelWord(was)}.`,
                     );
                     setTimeout(() => setEffortNote(null), 4000);
                   }
@@ -796,12 +798,16 @@ export function BotSettings({
             <UpdateOpenClawNote />
           </>
         )}
-        {/* A model the gateway confirms fast mode does nothing for shows no switch. */}
-        {!engine && rowFor(accounts, provider, model, mainModels)?.supportsFast !== false && (
+        {/* A model the gateway confirms fast mode does nothing for shows no switch; on the engine,
+            only a model whose list says it can run fast shows one. */}
+        {(engine
+          ? rowFor(accounts, provider, model, mainModels)?.supportsFast === true
+          : rowFor(accounts, provider, model, mainModels)?.supportsFast !== false) && (
           <BotFastMode
             binding={binding}
             gatewayDefault={accounts.defaults?.fast ?? null}
             admin={admin}
+            model={(engine && rowFor(accounts, provider, model, mainModels)?.name) || model || ""}
             save={async (on) => {
               await bridge.invoke({
                 type: "setBotFastMode",

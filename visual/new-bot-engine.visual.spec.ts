@@ -9,9 +9,12 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fix
 
 const newBot = (page: Page) => page.getByTestId("new-bot");
 
-/** The fixture as the engine's client has it: its accounts and their one model each. */
-async function onEngine(page: Page) {
-  await page.evaluate(() => {
+/**
+ * The fixture as the engine's client has it: its accounts and their one model each, or with
+ * `listed`, the models Codex lists after its default.
+ */
+async function onEngine(page: Page, listed = false) {
+  await page.evaluate((listed) => {
     const { clawtrateFixture } = window as unknown as {
       clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
     };
@@ -28,14 +31,16 @@ async function onEngine(page: Page) {
       logoutSupported: false,
       ...more,
     });
-    const model = (provider: string, name: string) => ({
+    const model = (provider: string, name: string, id = "default", levels: string[] = []) => ({
       provider,
-      id: "default",
+      id,
       name,
       available: true,
-      levels: [],
-      defaultLevel: null,
+      levels,
+      defaultLevel: levels.length > 0 ? "medium" : null,
+      supportsFast: levels.length > 0,
     });
+    const efforts = ["low", "medium", "high"];
     clawtrateFixture.setState((state) => ({
       ...state,
       connection: { ...state.connection, engine: true, computer: "this Mac" },
@@ -63,10 +68,17 @@ async function onEngine(page: Page) {
             status: "missing",
           }),
         ],
-        models: [model("codex", "Codex's default"), model("claude", "Claude Code's default")],
+        models: listed
+          ? [
+              model("codex", "Codex's default", "default", efforts),
+              model("codex", "GPT-5.5", "gpt-5.5", efforts),
+              model("codex", "GPT-5.5 mini", "gpt-5.5-mini"),
+              model("claude", "Claude Code's default"),
+            ]
+          : [model("codex", "Codex's default"), model("claude", "Claude Code's default")],
       },
     }));
-  });
+  }, listed);
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -95,6 +107,30 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-engine-dark-${size.name}.png`);
+    });
+
+    test("New bot's Account step on an agent that lists its models: model and effort", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
+      await onEngine(page, true);
+      await page.keyboard.press("ControlOrMeta+n");
+      await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+      await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+      await page.getByRole("button", { name: "Next" }).click();
+      const choices = newBot(page).getByRole("radiogroup", { name: "Accounts" });
+      await choices.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+      await expect(newBot(page).getByTestId("model-plain")).toHaveCount(0);
+      await expect(newBot(page).getByTestId("model-select")).toHaveAccessibleName(
+        "Model: Codex's default",
+      );
+      await expect(newBot(page).getByTestId("effort-select")).toHaveAccessibleName(
+        "Effort: Medium",
+      );
+      await expect(newBot(page).getByText(/gateway/i)).toHaveCount(0);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-models-engine-dark-${size.name}.png`);
     });
 
     test("first-bot setup lists every account, one that can't answer saying why", async ({
