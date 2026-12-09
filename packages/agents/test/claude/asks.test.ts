@@ -156,12 +156,33 @@ describe("an approval of a file", () => {
     });
   });
 
-  it("cuts a path past the bound, made one line", async () => {
+  it("cuts a path past the bound in the middle, keeping its start and its file's name", async () => {
     const { events, asks } = asking();
-    const long = `/${"a".repeat(APPROVAL_PATH_MAX_CHARS * 2)}`;
+    const long = `/srv/${"a".repeat(APPROVAL_PATH_MAX_CHARS * 2)}/probe-lines.txt`;
     const request = await decided(asks, events, 1, "Read", { file_path: long });
-    expect(request).toMatchObject({ prompt: `Read: ${long.slice(0, APPROVAL_PATH_MAX_CHARS)}` });
-    const broken = await decided(asks, events, 2, "Write", { file_path: "/tmp/a\nb.txt" });
-    expect(broken).toMatchObject({ prompt: "Write: /tmp/a b.txt" });
+    const prompt = (request as RequestEvent).prompt.slice("Read: ".length);
+    expect([...prompt]).toHaveLength(APPROVAL_PATH_MAX_CHARS);
+    expect(prompt.startsWith("/srv/aaa")).toBe(true);
+    expect(prompt.endsWith("aaa/probe-lines.txt")).toBe(true);
+    expect(prompt).toContain("…");
+    // One at the bound is shown whole.
+    const fits = `/${"b".repeat(APPROVAL_PATH_MAX_CHARS - 1)}`;
+    expect(await decided(asks, events, 2, "Read", { file_path: fits })).toMatchObject({
+      prompt: `Read: ${fits}`,
+    });
+  });
+
+  it("keeps Claude Code's title for a path it cannot show as it is", async () => {
+    const { events, asks } = asking();
+    const title = "Write broken.txt";
+    for (const [n, file_path] of [
+      "/tmp/a\nb.txt",
+      "/tmp/a\u0007b.txt",
+      "/tmp/a\u202eb.txt",
+    ].entries()) {
+      expect(await decided(asks, events, n, "Write", { file_path }, { title })).toMatchObject({
+        prompt: title,
+      });
+    }
   });
 });

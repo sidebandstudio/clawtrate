@@ -6,7 +6,7 @@
 import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { isFileInside } from "../paths.ts";
-import { cleanText } from "../text.ts";
+import { graphemes, NOT_ONE_LINE } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
@@ -16,7 +16,7 @@ const DECLINE_OPTION: RequestOption = { id: DECLINE, label: "Decline" };
 const ALLOW_ONCE: RequestOption = { id: "allow_once", label: "Allow" };
 const ALWAYS_ALLOW: RequestOption = { id: "always_allow", label: "Always allow" };
 
-/** The longest file path an approval names; a longer one is cut. */
+/** The longest file path an approval names; a longer one is cut in the middle. */
 export const APPROVAL_PATH_MAX_CHARS = 1024;
 
 /** Claude Code's tool that reads one file, by its absolute `file_path`. */
@@ -206,9 +206,23 @@ function readQuestions(input: Record<string, unknown>): Question[] {
 }
 
 /**
+ * A file's path as an approval names it: as given, or with its middle cut to "…" when it is
+ * longer than `APPROVAL_PATH_MAX_CHARS`, so its start and its file's name both show. None for a
+ * path that is blank or holds a control character or a line break: it cannot be shown as it is.
+ */
+function shownPath(path: unknown): string | undefined {
+  if (typeof path !== "string" || path.trim() === "" || NOT_ONE_LINE.test(path)) return undefined;
+  const chars = graphemes(path);
+  if (chars.length <= APPROVAL_PATH_MAX_CHARS) return path;
+  const head = Math.ceil((APPROVAL_PATH_MAX_CHARS - 1) / 2);
+  const tail = APPROVAL_PATH_MAX_CHARS - 1 - head;
+  return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
+}
+
+/**
  * The command itself when there is one, and the tool and the file's full path for one that reads,
- * writes or edits a file (cut to `APPROVAL_PATH_MAX_CHARS`): the person approves what runs or what
- * is opened, not a summary of it. Claude Code's own title only when the input names neither.
+ * writes or edits a file (see `shownPath`): the person approves what runs or what is opened, not a
+ * summary of it. Claude Code's own title when the input names neither, or a path it cannot show.
  */
 function approvalPrompt(
   toolName: string,
@@ -216,9 +230,8 @@ function approvalPrompt(
   options: ToolOptions,
 ): string {
   if (typeof input.command === "string" && input.command.trim() !== "") return input.command;
-  const path =
-    typeof input.file_path === "string" ? cleanText(input.file_path, APPROVAL_PATH_MAX_CHARS) : "";
-  if (path !== "") return `${toolName}: ${path}`;
+  const path = shownPath(input.file_path);
+  if (path !== undefined) return `${toolName}: ${path}`;
   if (options.title) return options.title;
   const named = [options.displayName, options.description].filter(Boolean).join(": ");
   return named || toolName;
