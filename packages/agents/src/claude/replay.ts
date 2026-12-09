@@ -12,6 +12,9 @@
 // - out `query.flag_settings` {settings}: `applyFlagSettings`
 // - out `query.supported_models`; in `supported.models` {models}: `supportedModels`; none answered
 //   rejects
+// - in `initialize.result` {commands, ...}: what `initializationResult` gives, the answer to the
+//   start request the query sent when it opened, so asking for it sends nothing; none answered
+//   rejects
 // - in `permission.request` {toolName, input, options}: Claude Code calls `canUseTool`, once the
 //   messages before it have been read; out `permission.response` {result}: what it returned
 // - in `stderr` {data}: a piece of Claude Code's standard error, given to the `stderr` option
@@ -23,6 +26,7 @@
 import type {
   ModelInfo,
   Options,
+  SDKControlInitializeResponse,
   SDKControlInterruptResponse,
   SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -129,6 +133,12 @@ export function replayClaudeQuery(transport: AgentTransport): ClaudeReplay {
         const models = (await answer)?.models;
         if (!Array.isArray(models)) throw new Error("no models were reported");
         return models as ModelInfo[];
+      },
+      initializationResult: async () => {
+        const frame = await awaitAnswer("initialize.result");
+        if (!frame) throw new Error("Claude Code gave no answer to its start");
+        const { type: _type, ...rest } = frame;
+        return rest as unknown as SDKControlInitializeResponse;
       },
       close: () => {
         closed = true;

@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { sep } from "node:path";
 import {
+  cleanText,
   ProgramNotFoundError,
+  type AgentCommand,
   type AgentAdapter,
   type AgentEvent,
   type AgentSession,
@@ -14,7 +16,7 @@ import {
   type TurnChoice,
   type TurnFailure,
 } from "@clawtrate/agents";
-import { cleanText, entryFor, type KeptModel } from "../agents/models.ts";
+import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
@@ -22,6 +24,7 @@ import type { CommitResult, FailureKind, Message, Payload, Task } from "../types
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { shownName } from "../bots/index.ts";
+import { runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { TaskFiles } from "./files.ts";
 import type { Live } from "./live.ts";
@@ -223,6 +226,8 @@ interface Held {
   /** The bot's setup it was opened with; a change opens a new one. */
   readonly key: string;
   readonly botId: string;
+  /** The bot's agent it runs, which what it offers by name is about. */
+  readonly agent: string;
   /** The bot's folder it runs in, and that folder with its links resolved, as a program may name it. */
   readonly folder: string;
   readonly realFolder: string | undefined;
@@ -464,6 +469,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
       return;
     }
+    if (event.type === "commands") {
+      // The record keeps the bot's last list, when it is still the bot's agent and subscription.
+      commitAs(taskId, `commands:${randomUUID()}`, "bot.commands.report", {
+        botId: held.botId,
+        agent: held.agent,
+        subscription: held.subscription,
+        commands: [...event.commands],
+      });
+      return;
+    }
     const turn = active.get(taskId);
     // Work that outlives its turn is not the next turn's.
     if (turn === undefined || turn.session !== held || event.turnId !== turn.id) return;
@@ -574,6 +589,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           session,
           key,
           botId,
+          agent: bot.agent,
           folder: bot.folder,
           realFolder: realFolderOf(bot.folder),
           subscription,
@@ -637,7 +653,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     try {
       const held = (turn.session = await sessionFor(task, messages, bot, adapter, choice));
       if (turn.stopRequested) return finish(turn, "stopped");
-      const note = situation?.note(task, held.told);
+      // A message that runs one of the agent's own commands reaches it as written, with no note
+      // ahead: the program takes it as the command only at the start.
+      const listed = record.readers()["bot.commands"]?.({ botId: task.botId });
+      const offered =
+        listed !== undefined && "value" in listed
+          ? (listed.value as { commands: AgentCommand[] }).commands
+          : [];
+      const command =
+        !message.fromBot && message.checkInId === null && runsCommand(message.text, offered);
+      const note = command ? undefined : situation?.note(task, held.told);
       if (note !== undefined) turn.told = note.told;
       // A message another bot's agent sent says whose it is, even once that bot is gone; a run of
       // a check-in the bot scheduled is its own words from before.

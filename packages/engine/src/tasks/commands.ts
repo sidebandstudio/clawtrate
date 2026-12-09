@@ -1,3 +1,4 @@
+import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
 import { stopTurn } from "../turns/commands.ts";
@@ -9,11 +10,7 @@ export const TITLE_MAX_CHARS = 60;
 /** The title of a task whose first message has no words. */
 export const UNTITLED = "New task";
 
-const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-/** The characters of `text` as a person sees them: an accented letter or a joined emoji is one. */
-export const graphemes = (text: string): string[] =>
-  Array.from(GRAPHEMES.segment(text), (part) => part.segment);
+export { graphemes };
 
 const isSpace = (grapheme: string | undefined): boolean =>
   grapheme !== undefined && /^\s+$/u.test(grapheme);

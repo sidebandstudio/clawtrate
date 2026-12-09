@@ -292,6 +292,28 @@ export interface LimitsEvent {
   readonly limits: AgentLimits;
 }
 
+/**
+ * Something the agent's program runs when a message starts with its name after a "/", in the
+ * program's own words: data to show, never instructions.
+ */
+export interface AgentCommand {
+  readonly name: string;
+  /** A skill is one the program says is a skill; every other entry is a command. */
+  readonly kind: "command" | "skill";
+  readonly description?: string;
+  /** What the program says the entry takes after its name. */
+  readonly hint?: string;
+}
+
+/**
+ * The commands and skills the program offers, whole, when a session first learns them and whenever
+ * the program says they changed; each report replaces the one before.
+ */
+export interface CommandsEvent {
+  readonly type: "commands";
+  readonly commands: readonly AgentCommand[];
+}
+
 export type TurnFailure =
   /** `resetsAt` is an ISO 8601 time, when the agent gives one. */
   | { readonly kind: "usage_limit"; readonly resetsAt?: string; readonly message?: string }
@@ -325,4 +347,5 @@ export type AgentEvent =
   | WorkItemEvent
   | RequestEvent
   | TurnEndedEvent
-  | LimitsEvent;
+  | LimitsEvent
+  | CommandsEvent;
