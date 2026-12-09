@@ -93,7 +93,9 @@ describe("a sent message's link chip on the engine", () => {
       },
       [open],
     );
-    expect(listed).toMatch(/^<span class="thread-link-sent"><button/);
+    expect(listed).toMatch(
+      /^<span class="thread-link"><button type="button" class="thread-link-open"/,
+    );
     expect(listed).toContain("Bed notes");
   });
 
@@ -120,12 +122,17 @@ describe("Unlink on a sent message's link chip, on the engine", () => {
     tasks: [{ key: KEY, botId: "pip", title: "Bed notes", updatedAt: null }],
   };
 
-  it("is beside an open or archived chip, never inside the chip's button", () => {
+  it("is the chip's own ✕ at its end, never inside the button that opens its thread", () => {
     const open = drawn(listed, [{ key: KEY, title: "Bed notes", state: "open" }]);
-    // The chip's own button ends before Unlink's begins.
+    // One chip: the press that opens the thread, closed before Unlink begins, then Unlink.
+    expect(open).toMatch(/^<span class="thread-link"><button[^>]*class="thread-link-open"/);
     expect(open.indexOf("</button>")).toBeLessThan(open.indexOf(UNLINK));
-    expect(open).toContain(UNLINK);
-    expect(drawn(listed, [{ key: KEY, title: "Bed notes", state: "archived" }])).toContain(UNLINK);
+    expect(open).toMatch(
+      new RegExp(`<button[^>]*class="chip-remove"[^>]*${UNLINK}.*</button></span>$`),
+    );
+    const archived = drawn(listed, [{ key: KEY, title: "Bed notes", state: "archived" }]);
+    expect(archived).toMatch(/^<span class="thread-link" data-state="archived"/);
+    expect(archived).toMatch(new RegExp(`${UNLINK}.*</button></span>$`));
   });
 
   it("is not on a thread no longer there or no longer linked", () => {

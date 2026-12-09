@@ -132,29 +132,9 @@ export function ThreadLinkChip({ link, title }: { link: ThreadLink; title: strin
   if (!links) return <>{title}</>;
   if (links.engine && sentLinks !== null) {
     if (sent === undefined) return <>{title}</>;
-    const face =
-      sent.state !== "open" ? (
-        <span className="thread-link" data-state={sent.state} ref={own} tabIndex={-1}>
-          <ThreadStateFace title={sent.title} state={sent.state} />
-        </span>
-      ) : chip.state !== "open" ? (
-        <span className="thread-link">
-          <LinkIcon />
-          <b>{sent.title}</b>
-        </span>
-      ) : (
-        <button
-          type="button"
-          className="thread-link"
-          onClick={() => links.open(chip.botId, chip.key)}
-        >
-          <ThreadChipFace chip={{ ...chip, title: sent.title }} />
-        </button>
-      );
     const { messageId, taskKey } = sentLinks;
-    if (!bridge || !actions?.canWrite || messageId === null || !UNLINKABLE.has(sent.state))
-      return face;
     const unlink = () => {
+      if (!bridge || !actions || messageId === null) return;
       unlinked = which;
       bridge
         .invoke({
@@ -172,10 +152,9 @@ export function ThreadLinkChip({ link, title }: { link: ThreadLink; title: strin
           });
         });
     };
-    // Beside the chip, never inside it: the chip still opens its thread.
-    return (
-      <span className="thread-link-sent">
-        {face}
+    // Unlink is the chip's own ✕ at its end, the composer chip's part: a button of its own.
+    const remove =
+      bridge && actions?.canWrite && messageId !== null && UNLINKABLE.has(sent.state) ? (
         <button
           type="button"
           className="chip-remove"
@@ -184,6 +163,38 @@ export function ThreadLinkChip({ link, title }: { link: ThreadLink; title: strin
         >
           <CloseIcon />
         </button>
+      ) : null;
+    if (sent.state !== "open")
+      return (
+        <span className="thread-link" data-state={sent.state} ref={own} tabIndex={-1}>
+          <ThreadStateFace title={sent.title} state={sent.state} />
+          {remove}
+        </span>
+      );
+    if (chip.state !== "open")
+      return (
+        <span className="thread-link">
+          <LinkIcon />
+          <b>{sent.title}</b>
+          {remove}
+        </span>
+      );
+    const face = <ThreadChipFace chip={{ ...chip, title: sent.title }} />;
+    const open = () => links.open(chip.botId, chip.key);
+    if (remove === null)
+      return (
+        <button type="button" className="thread-link" onClick={open}>
+          {face}
+        </button>
+      );
+    // The chip still opens its thread: that press and the ✕ are two buttons inside the one chip,
+    // never one inside the other.
+    return (
+      <span className="thread-link">
+        <button type="button" className="thread-link-open" onClick={open}>
+          {face}
+        </button>
+        {remove}
       </span>
     );
   }
