@@ -46,6 +46,20 @@ export function taskModelRef(task: Pick<Task, "modelOverride" | "inheritedModel"
   return parseModelRef(task.modelOverride ?? task.inheritedModel ?? null);
 }
 
+/**
+ * What choosing a model in the menu writes: the model alone, the task's own effort kept. On the
+ * engine the model the task inherits is its bot's choice again.
+ */
+export function chosenModel(
+  engine: boolean,
+  provider: string,
+  value: string,
+  inherited: string | undefined,
+): TaskModelPatch {
+  const model = `${provider}/${value}`;
+  return { model: engine && model === inherited ? null : model };
+}
+
 /** Whether a turn of the task is under way, waiting on the person included, so a change waits. */
 export const running = (transcript: Pick<Transcript, "runs"> | undefined) =>
   transcript?.runs.some(
@@ -366,12 +380,8 @@ export function TaskModel({
           disabled={busy || read === null || models.status !== "ready"}
           testId="task-model-select"
           onChoose={(value) => {
-            if (value === ref.model) return;
-            const model = `${ref.provider}/${value}`;
-            // On the engine the bot's own model is the bot's choice again, as "Use its own" is.
-            if (engine && model === task.inheritedModel)
-              void save({ model: null, thinkingLevel: null });
-            else void save({ model });
+            if (value !== ref.model)
+              void save(chosenModel(engine, ref.provider, value, task.inheritedModel));
           }}
         />
         <Select

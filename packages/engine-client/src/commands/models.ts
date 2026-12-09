@@ -17,6 +17,9 @@ import { agentOf, heldTo } from "./bots.ts";
 const foldedModels = (client: EngineClient, agent: string): CatalogModel[] =>
   client.state.accounts.models.filter((each) => each.provider === agent);
 
+/** Fast mode turned on for a bot whose model, by its agent's list, can't run fast. */
+export const NO_FAST = "The bot's model doesn't offer it.";
+
 /** The models a look found that the list before it did not have, by name, and how many. */
 function newIn(now: readonly CatalogModel[], before: readonly CatalogModel[]) {
   const had = new Set(before.map((each) => each.id));
@@ -65,6 +68,13 @@ export const MODEL_COMMANDS = {
   },
   async setBotFastMode(command, { client }) {
     heldTo(client, command.stamp);
+    if (command.on) {
+      const bot = client.bot(command.botId);
+      if (bot === undefined) throw new Error("This bot no longer exists.");
+      const model = bot.model ?? DEFAULT_MODEL;
+      const row = foldedModels(client, bot.agent).find((each) => each.id === model);
+      if (row?.supportsFast !== true) throw new Error(NO_FAST);
+    }
     await client.command("bot.update", { botId: command.botId, fast: command.on });
   },
   async listTaskModels(command, { client }) {

@@ -218,7 +218,9 @@ export function modelChangeWords(
     ? " · a message already waiting ran first, so from the turn after it"
     : " · from the next turn";
   if (patch.fastMode !== undefined) return `${fastModeStateWords(fast)}${next}`;
-  if (patch.model === null) return `Back to ${botName}'s own model and effort${next}`;
+  // The bot's model alone, its effort kept (the engine's model menu), or both ("Use its own").
+  if (patch.model === null)
+    return `Back to ${botName}'s own model${patch.thinkingLevel === null ? " and effort" : ""}${next}`;
   const effortWord = effort ? levelWord(effort) : `${botName}'s own`;
   if (patch.model !== undefined) {
     const followed = patch.thinkingLevel !== undefined || effort !== previousEffort;

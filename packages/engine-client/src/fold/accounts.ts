@@ -108,8 +108,8 @@ const catalogOf = (agent: BotAgent, model: ShellModel): CatalogModel => ({
  * An agent's models: its own default first, which takes the efforts and speed of the model its
  * program marks as its default, then each model the program listed, in its order. A program that
  * listed none offers its default alone, with no effort and no fast mode, as a turn runs it. A
- * named subscription's list is not on the wire: its turns run by the agent's list, and so does
- * this.
+ * named subscription's turns run by its own stored list when it has one, but the wire carries
+ * only the agent's: a named subscription's accounts offer the agent's list, which may differ.
  */
 export function agentModels(agent: BotAgent, shell: Shell): CatalogModel[] {
   const found = shell.agents?.find((each) => each.agent === agent);

@@ -6,6 +6,7 @@ import type { ClawtrateState, Transcript } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
 import { MODEL_REFUSED_LINE } from "../../engine/src/turns/runner.ts";
+import { NO_FAST } from "../src/commands/models.ts";
 import { bot, engine, peer, stamp, until } from "./engine.ts";
 
 const LISTED: AgentModel[] = [
@@ -160,7 +161,7 @@ describe("models on the engine", () => {
     await until(me.client, () => me.client.bot(botId)?.fast === true && binding()?.fast === true);
   });
 
-  it("writes only the model when a bot or a task changes it: their fast mode stays", async () => {
+  it("writes only the model when a bot or a task changes it; fast on only where it runs", async () => {
     const { address } = await engine([], listing(LISTED));
     const me = await peer(address);
     await until(me.client, (state) => codexModels(state).length === 3);
@@ -198,6 +199,28 @@ describe("models on the engine", () => {
     await until(me.client, () => me.client.bot(botId)?.model === "gpt-b");
     expect(me.client.bot(botId)?.fast).toBe(true);
     expect(row()).toMatchObject({ modelOverride: "codex/gpt-b", fast: { mode: true, own: true } });
+
+    // Back to the bot's model alone: the task's own effort stays.
+    await me.apply({
+      type: "setTaskModel",
+      task,
+      stamp: stamp(me.client),
+      patch: { thinkingLevel: "low" },
+    });
+    const mark = sent("task.model.set").length;
+    await me.apply({ type: "setTaskModel", task, stamp: stamp(me.client), patch: { model: null } });
+    expect(sent("task.model.set").slice(mark)).toEqual([{ taskId: key, model: null }]);
+    expect(row()?.modelOverride).toBeUndefined();
+    expect(row()?.effort).toBe("low");
+
+    // Fast mode on for a bot whose model can't run fast is refused, and nothing goes; off goes.
+    const updates = sent("bot.update").length;
+    await expect(
+      me.apply({ type: "setBotFastMode", botId, on: true, stamp: stamp(me.client) }),
+    ).rejects.toThrow(NO_FAST);
+    expect(sent("bot.update").length).toBe(updates);
+    await me.apply({ type: "setBotFastMode", botId, on: false, stamp: stamp(me.client) });
+    expect(sent("bot.update").slice(updates)).toEqual([{ botId, fast: false }]);
   });
 
   it("refreshes an agent's models with a look, and says what it found", async () => {
