@@ -265,9 +265,10 @@ describe("a message that links tasks", () => {
     const sender = await connect(port);
     sender.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SENDER });
     expect(await sender.next()).toMatchObject({ t: "welcome", scopes: ["operate"] });
-    expect(
-      await command(sender, "message.send", { taskId, text: "See", links: [other] }),
-    ).toMatchObject({ ok: false, reason: LINK_NOT_YOURS, taskId: other });
+    const refused = await command(sender, "message.send", { taskId, text: "See", links: [other] });
+    expect(refused).toMatchObject({ ok: false, reason: LINK_NOT_YOURS });
+    // It is about every link the caller sent, so it names none.
+    expect(refused).not.toHaveProperty("taskId");
     expect(await command(sender, "message.send", { taskId, text: "See" })).toMatchObject({
       ok: true,
     });
@@ -413,9 +414,9 @@ describe("a task made with its first message", () => {
     const sender = await connect(port);
     sender.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SENDER });
     await until(sender, (frame) => frame.t === "welcome");
-    expect(
-      await command(sender, "task.create", { botId, text: "See", links: [other] }),
-    ).toMatchObject({ ok: false, reason: LINK_NOT_YOURS, taskId: other });
+    const refused = await command(sender, "task.create", { botId, text: "See", links: [other] });
+    expect(refused).toMatchObject({ ok: false, reason: LINK_NOT_YOURS });
+    expect(refused).not.toHaveProperty("taskId");
     expect(await shellNow(peer)).toEqual(before);
   });
 
