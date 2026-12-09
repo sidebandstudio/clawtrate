@@ -93,7 +93,7 @@ function namesIn(folders: Folder[]): string[] {
 }
 
 /** The bot's skills: each folder in `skills/` with a plain name that holds a plain `SKILL.md`. */
-function ownSkills(folder: string): Set<string> {
+function skillsOf(folder: string): Set<string> {
   let folders: Folder[] | undefined;
   try {
     folders = walk(folder, ["skills"], false);
@@ -129,7 +129,7 @@ interface Tally {
 function eachFile(
   folder: string,
   parts: readonly string[],
-  each: (folders: Folder[], name: string, path: string, size: number) => void,
+  each: (folders: Folder[], name: string, path: string) => void,
   tally: Tally = { bytes: 0, entries: 0 },
   below: readonly string[] = [],
 ): Tally {
@@ -146,7 +146,7 @@ function eachFile(
       throw new BotError("too-large", "the skill is too large");
     }
     if (entry.isDirectory()) eachFile(folder, parts, each, tally, [...below, name]);
-    else each(folders, name, [...below, name].join("/"), entry.size);
+    else each(folders, name, [...below, name].join("/"));
   }
   return tally;
 }
@@ -279,17 +279,17 @@ function linkPlace(
         }
       }
       // Anything else is the agent's own: a skill it made comes back after its turn.
-    } catch (error) {
-      // A folder that changed under us stops this place; one entry's failure leaves it for next time.
-      if (error instanceof BotError && error.code === "invalid") throw error;
+    } catch {
+      // One entry's failure leaves it for the next time; a place that changed stops here.
+      confirmFolders(folders);
     }
   }
   for (const name of skills) {
     if (there.has(name)) continue;
     try {
       putSkill(folder, folders, name, calls);
-    } catch (error) {
-      if (error instanceof BotError && error.code === "invalid") throw error;
+    } catch {
+      confirmFolders(folders);
     }
   }
 }
@@ -299,7 +299,7 @@ function linkPlace(
  * It writes only where something differs. Answers what it left as it was.
  */
 export function linkSkills(folder: string, calls: SkillCalls = SYSTEM_CALLS): LeftSkill[] {
-  const skills = ownSkills(folder);
+  const skills = skillsOf(folder);
   const left: LeftSkill[] = [];
   for (const place of SKILL_PLACES) {
     try {
@@ -327,7 +327,7 @@ function bytesOf(folder: string, name: string): number {
  * is left where it is and answered.
  */
 export function gatherSkills(folder: string, calls: SkillCalls = SYSTEM_CALLS): LeftSkill[] {
-  const skills = ownSkills(folder);
+  const skills = skillsOf(folder);
   const left: LeftSkill[] = [];
   let total: number | undefined;
   let moved = false;

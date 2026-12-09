@@ -376,7 +376,7 @@ What is refused or held back:
 - `task.files.file` reads only a path the task's list names inside the folder; any other is refused with "That file is not one the task changed."
 - A read refuses a link at any part of its path, as `bots/files.ts` checks one. Each folder on the way must still be the same real folder after every open, and the last part is opened with `O_NOFOLLOW` (on Windows, checked after the open). A link put in place of a folder and taken out again between two checks isn't seen; `files.ts` says what that window allows. A link, a folder, a pipe or a socket is refused as "Not a plain file."; a link in the way as "A folder in the way is not a folder."
 - A file past `FOLDER_FILE_MAX_BYTES` (32 MiB) gives its facts and `bytes: null`.
-- `bot.workspace` lists a link as a link and never follows it. A connection reads one folder at a time; a second is refused with `STILL_READING`. `engine` marks `bot.json` and `CLAUDE.md`, the engine's own files.
+- `bot.workspace` lists a link as a link and never follows it. A connection reads one folder at a time; a second is refused with `STILL_READING`. `engine` marks `bot.json` and `CLAUDE.md`, the engine's own files, and each link or copy the engine made in `.claude/skills` and `.agents/skills` (see [A bot's own skills](#a-bots-own-skills)).
 - A read writes nothing.
 
 ### Commands and skills
@@ -386,6 +386,18 @@ What a bot's agent offers to run by name (`bots/agent-commands.ts`). A session r
 A message runs as a command when a client sent it (`message.send` or `task.create`, first, queued or steered) and its text starts with `/` and a listed name, then a space or nothing. It then goes to the agent as written, with no note ahead. How the message came into the record decides, never how it reads: a task a bot started, a bot's message, a check-in's run and an import never run one.
 
 The Claude adapter reports the list. The Codex adapter reports none yet, so a Codex bot's list stays empty.
+
+### A bot's own skills
+
+A bot's skills are the folders in its own `skills/` folder that hold a `SKILL.md` and have a plain name (as `addSkillFile` takes one); that folder is the one source (`bots/skills.ts`). The engine's rules tell the bot that a skill of its own goes there.
+
+- **Before a session of the bot opens**, the engine puts each skill in both places the agents' programs look for a working folder's skills: `.claude/skills/<name>` and `.agents/skills/<name>`, each a relative link to `../../skills/<name>`. Both are made for every bot, whatever its agent, so a bot whose agent changes keeps its skills. A link whose skill is gone from `skills/` is removed. A link that points anywhere else is never followed: it is replaced when its name is one of the bot's skills, and otherwise left as it is. A bot with no skills gets no new folder. Only what differs is written: a session start with 50 skills and nothing changed is one listing of `skills/` and two `lstat`s a skill, then one listing of each place and an `lstat` and a `readlink` an entry: about 300 file-system calls and no write.
+- **Where the system refuses a link** (a permission, a file system without links), the engine copies the skill's folder instead, with a mark file of its own, `.clawtrate-copy`, holding a hash of what was copied. The copy is made again at a session start when the skill changed, and removed with the skill. The engine decides by trying to make the link. Only a folder holding the mark is replaced; a real folder without it is the agent's.
+- **After each turn of the bot**, a skill the agent made itself as a real folder in either place (not a link, not the engine's copy, holding a `SKILL.md`) is moved into `skills/<name>` by a rename inside the bot's folder, then linked in both places, so the app lists it with the bot's files. It stays where it is when its name is refused or is already one of the bot's skills, when it holds anything but plain folders and plain files (a link among them), or when it passes `SKILL_MAX_BYTES` (8 MiB) or `SKILL_MAX_ENTRIES` (1000 files and folders), or would take the bot's skills past `BOT_SKILLS_MAX_BYTES` (64 MiB). A copy holds no more than one skill's limits.
+- **What is left as it is** is said once in the task whose session or turn found it: a system line of kind `skill-left` with `name` (the skill's folder name, one line, at most `LINE_SKILL_CHARS`, 100 characters; null when a place itself is a link or a file, so nothing is put through it) and `path`, where it is in the bot's folder as `bot.workspace` takes it. The same entry is not said again.
+- Every step uses the bot folder's file code (`bots/files.ts`): no link is followed at any part of a path read or written, each folder is checked again after each change, with the window that file describes. The engine writes nothing outside the bot's folder, and in `.claude/` and `.agents/` nothing but the entries of the `skills/` folder in each: never `CLAUDE.md`, `AGENTS.md`, `bot.json` or a settings file. It passes no new option to either program and reads or writes nothing in a program's own home; a skill an agent writes there stays that program's own.
+
+That each program loads a skill from its working folder's place, follows a link to its folder and sees a change while it runs is its maker's documented behaviour. No test here runs a real program to show it.
 
 ## How an adapter starts an agent
 
