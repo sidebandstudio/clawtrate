@@ -1,0 +1,402 @@
+// Bots on another computer: the app works with this computer's engine, or with one other
+// computer's, paired by the setup link a phone uses, and never mixes the two. The window's client
+// and sessions follow whichever is in use; switching deletes nothing, and the other computer's
+// session is kept, sealed, until Forget.
+
+import {
+  createStore,
+  type BridgePolicy,
+  type BridgeSession,
+  type ClawtrateState,
+  type OtherComputer,
+  type OtherComputerAnswer,
+  type OtherComputerPhoneCode,
+  type OtherComputerRead,
+  type Store,
+} from "@clawtrate/core";
+import type { SecretBox } from "@clawtrate/core/node";
+import {
+  computerOf,
+  createEngineClient,
+  DEVICE_SESSION_ENDED,
+  ENGINE_SEND_LIMITS,
+  engineLink,
+  engineUrl,
+  handedForSave,
+  PAIR_CODE_REFUSED,
+  parseEngineLink,
+  type EngineClient,
+  type EngineSocket,
+  type PairedDevice,
+} from "@clawtrate/engine-client";
+import { isDeviceName } from "@clawtrate/engine/wire";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { windowSession } from "./engine-runtime.ts";
+import type { EngineHostRuntime } from "./runtime.ts";
+
+/** A code lasts five minutes from when its computer made it: one held longer has surely expired. */
+export const ENGINE_CODE_MS = 5 * 60_000;
+/** How long a pairing waits for the hello to go, and then for the engine's welcome. */
+export const JOIN_WAIT_MS = 20_000;
+/** How long Forget waits for the other engine, to be let in and to take the revoke. */
+export const REVOKE_WAIT_MS = 5_000;
+
+/** What is kept of the other computer: its address, this device's session there, and its name. */
+export type KeptComputer = {
+  host: string;
+  device: PairedDevice;
+  /** The name its engine reported, once it has. */
+  name: string | null;
+  current: boolean;
+};
+
+/** Where the kept computer lives between starts. */
+export interface ComputerStore {
+  load(): Promise<KeptComputer | null>;
+  save(kept: KeptComputer | null): Promise<void>;
+}
+
+const isKept = (value: unknown): value is KeptComputer => {
+  const kept = value as Partial<KeptComputer> | null;
+  return (
+    typeof kept?.host === "string" &&
+    // A host a link could carry.
+    parseEngineLink(engineLink(kept.host, "A".repeat(20))) !== null &&
+    typeof kept.device?.id === "string" &&
+    typeof kept.device.token === "string" &&
+    (kept.name === null || typeof kept.name === "string") &&
+    typeof kept.current === "boolean"
+  );
+};
+
+/**
+ * The kept computer sealed by the system's secure storage in one file of the app's data folder,
+ * never in plain text. Without secure storage it is kept only while the app runs.
+ */
+export function sealedComputerStore(path: string, box: SecretBox | null): ComputerStore {
+  let held: KeptComputer | null = null;
+  let writes: Promise<void> = Promise.resolve();
+  const sealed = async () => box !== null && (await box.available().catch(() => false));
+  return {
+    async load() {
+      if (!(await sealed())) return held;
+      try {
+        const kept: unknown = JSON.parse(await box!.decrypt(await readFile(path)));
+        return isKept(kept) ? kept : null;
+      } catch {
+        return null;
+      }
+    },
+    // One write at a time, in the order asked: a later one is never overtaken by an earlier.
+    save(kept) {
+      held = kept;
+      const write = async () => {
+        if (!(await sealed())) return;
+        if (kept === null) return rm(path, { force: true });
+        const next = `${path}.next`;
+        await writeFile(next, await box!.encrypt(JSON.stringify(kept)), { mode: 0o600 });
+        await rename(next, path);
+      };
+      const written = writes.then(write);
+      writes = written.catch(() => {});
+      return written;
+    },
+  };
+}
+
+/** The name this device gives the other engine: the computer's own, else the app's. */
+export function deviceNameOf(hostname: string): string {
+  const name = hostname.replace(/\.local\.?$/i, "").trim();
+  return isDeviceName(name) ? name : "Clawtrate Desktop";
+}
+
+export type OtherComputerOptions = {
+  /** This computer's engine, as the host started it. */
+  local: EngineHostRuntime;
+  store: ComputerStore;
+  /** A socket with the browser's shape. */
+  open(url: string): EngineSocket;
+  /** The name this device gives the other engine. */
+  deviceName: string;
+  now?: () => number;
+  joinWaitMs?: number;
+  revokeWaitMs?: number;
+};
+
+/** The runtime the windows use, and what only the host's own page may ask of it. */
+export type OtherComputerRuntime = EngineHostRuntime & {
+  read(text: string): OtherComputerRead;
+  connect(text: string): Promise<OtherComputerAnswer>;
+  use(computer: "this" | "other"): Promise<void>;
+  forget(): Promise<void>;
+  phoneCode(): Promise<OtherComputerPhoneCode>;
+};
+
+export async function withOtherComputer(
+  options: OtherComputerOptions,
+): Promise<OtherComputerRuntime> {
+  const { local, store: kept$, open, deviceName } = options;
+  const now = options.now ?? Date.now;
+  const joinWaitMs = options.joinWaitMs ?? JOIN_WAIT_MS;
+  const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
+  const localClient = local.client as EngineClient;
+  let kept = await kept$.load();
+  let remote: EngineClient | null = null;
+  /** When each code was first seen here: one refused past its five minutes has expired. */
+  const seen = new Map<string, number>();
+  let pairing = false;
+
+  const deviceClient = (device: PairedDevice) =>
+    createEngineClient({ device, open, fileLimits: ENGINE_SEND_LIMITS });
+  const current = (): EngineClient => (kept?.current && remote) || localClient;
+
+  /** What the windows see: the client in use, and the other computer, when there is one. */
+  const shown = (): ClawtrateState => {
+    const state = current().state;
+    if (kept === null) return state;
+    const on = kept.current && remote !== null;
+    const name = (on && remote!.state.connection.gatewayName) || kept.name || computerOf(kept.host);
+    const otherComputer: OtherComputer = { name, host: kept.host, current: on };
+    const connection = on
+      ? // Its engine, said by its name, before its first welcome too.
+        { ...state.connection, engine: true as const, computer: name, otherComputer }
+      : { ...state.connection, otherComputer };
+    return { ...state, connection };
+  };
+  const store: Store<ClawtrateState> = createStore(shown());
+  const refresh = () => store.set(shown());
+  let unfollow = (): void => {};
+  /** Follows the client in use, and keeps the name its engine reports. */
+  const follow = () => {
+    unfollow();
+    const client = current();
+    unfollow = client.store.subscribe(() => {
+      const named = client === remote ? client.state.connection.gatewayName : null;
+      if (kept !== null && named && named !== kept.name) {
+        kept = { ...kept, name: named };
+        void kept$.save(kept).catch(() => {});
+      }
+      refresh();
+    });
+    refresh();
+  };
+
+  /** Each window's session, moved to the client in use on a switch. */
+  const sessions = new Set<{ inner: BridgeSession; policy: BridgePolicy }>();
+  const sessionOf = (policy: BridgePolicy) =>
+    current() === localClient ? local.session(policy) : windowSession(current(), policy, true);
+  const switched = () => {
+    for (const held of sessions) {
+      held.inner.dispose();
+      held.inner = sessionOf(held.policy);
+    }
+    follow();
+  };
+
+  const startRemote = (device: PairedDevice, host: string) => {
+    remote?.stop();
+    remote = deviceClient(device);
+    void remote.connect({ url: engineUrl(host) });
+  };
+  const keep = async (next: KeptComputer | null) => {
+    kept = next;
+    await kept$.save(next);
+  };
+
+  /** Lets go of a session: the revoke goes once it is let in, within the wait; nothing waits on its answer. */
+  const revoke = async (client: EngineClient, deviceId: string) => {
+    const { status } = client.state.connection;
+    if (status !== "connected") client.retry();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gone = new Promise<void>((resolve) => (timer = setTimeout(resolve, revokeWaitMs)));
+    const connected = new Promise<void>((resolve) => {
+      const check = () => {
+        if (client.state.connection.status !== "connected") return;
+        stop();
+        resolve();
+      };
+      const stop = client.store.subscribe(check);
+      check();
+      void gone.then(stop);
+    });
+    await Promise.race([
+      connected.then(() => client.call("device.revoke", { deviceId })).catch(() => {}),
+      gone,
+    ]);
+    clearTimeout(timer);
+    client.stop();
+  };
+
+  /** Pairs with a link's code on a connection of its own, which never dials twice. */
+  const pair = (url: string, code: string, name: string) =>
+    new Promise<PairedDevice | Exclude<OtherComputerAnswer, { kind: "connected" }>>((resolve) => {
+      let sent = false;
+      let paired: PairedDevice | null = null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const refusedOrDropped = (): Exclude<OtherComputerAnswer, { kind: "connected" }> =>
+        !sent
+          ? { kind: "unreachable", name }
+          : now() - (seen.get(code) ?? now()) > ENGINE_CODE_MS
+            ? { kind: "expired" }
+            : { kind: "used" };
+      const limit = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => end(refusedOrDropped()), joinWaitMs);
+      };
+      const client = createEngineClient({
+        open: (address) => {
+          const socket = open(address);
+          const send = socket.send.bind(socket);
+          // The hello carries the code: once it went, the code may be used up.
+          socket.send = (data) => {
+            if (!sent) {
+              sent = true;
+              limit();
+            }
+            send(data);
+          };
+          return socket;
+        },
+        reconnect: false,
+        pair: { code, name: deviceName },
+        onPaired: (device) => (paired = device),
+      });
+      let done = false;
+      const end = (outcome: Awaited<ReturnType<typeof pair>>) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        stop();
+        client.stop();
+        resolve(outcome);
+      };
+      const stop = client.store.subscribe(() => {
+        const { status, error } = client.state.connection;
+        if (status === "connected" && paired) end(paired);
+        else if (status === "error")
+          end(error?.code === PAIR_CODE_REFUSED ? refusedOrDropped() : { kind: "failed" });
+        else if (status === "reconnecting") end(refusedOrDropped());
+      });
+      limit();
+      void client.connect({ url }).catch(() => end({ kind: "failed" }));
+    });
+
+  if (kept?.current) startRemote(kept.device, kept.host);
+  follow();
+
+  const runtime: OtherComputerRuntime = {
+    client: {
+      store,
+      get state() {
+        return store.get();
+      },
+      handlingEvent: () => current().handlingEvent(),
+      start: async () => {},
+      stop: () => {},
+      connect: async () => {},
+      savedSettings: async () => null,
+    },
+    info: local.info,
+    policy: local.policy,
+    session(policy) {
+      const held = { inner: sessionOf(policy), policy };
+      sessions.add(held);
+      return {
+        apply: (command) => held.inner.apply(command),
+        openTasks: () => held.inner.openTasks(),
+        computerViewer: () => null,
+        dispose() {
+          sessions.delete(held);
+          held.inner.dispose();
+        },
+      };
+    },
+    handedFile: (stamp, taskId, fileId) =>
+      current() === localClient
+        ? local.handedFile(stamp, taskId, fileId)
+        : handedForSave(current(), stamp, taskId, fileId),
+    reattach: (engine) => local.reattach(engine),
+    detach: () => local.detach(),
+    async stop() {
+      unfollow();
+      remote?.stop();
+      await local.stop();
+    },
+
+    read(text) {
+      const link = parseEngineLink(text);
+      if (link === null) return { kind: "invalid" };
+      if (!seen.has(link.code)) seen.set(link.code, now());
+      return { kind: "read", host: link.host, here: link.loopback };
+    },
+    async connect(text) {
+      const link = parseEngineLink(text);
+      if (link === null) return { kind: "invalid" };
+      if (pairing) return { kind: "failed" };
+      if (!seen.has(link.code)) seen.set(link.code, now());
+      pairing = true;
+      let outcome: Awaited<ReturnType<typeof pair>>;
+      try {
+        outcome = await pair(link.url, link.code, computerOf(link.host));
+      } finally {
+        pairing = false;
+      }
+      if (!("token" in outcome)) return outcome;
+      seen.delete(link.code);
+      // One other computer: a new one takes the last one's place, which is let go there.
+      const before =
+        kept !== null && remote !== null ? { client: remote, id: kept.device.id } : null;
+      remote = null;
+      if (before) void revoke(before.client, before.id);
+      await keep({ host: link.host, device: outcome, name: null, current: true });
+      startRemote(outcome, link.host);
+      switched();
+      return { kind: "connected" };
+    },
+    async use(computer) {
+      if (computer === "this") {
+        if (kept === null || !kept.current) return;
+        // A session that engine ended is of no more use: it goes with the way back.
+        const ended = remote?.state.connection.error?.code === DEVICE_SESSION_ENDED;
+        remote?.stop();
+        remote = null;
+        await keep(ended ? null : { ...kept, current: false });
+        return switched();
+      }
+      if (kept === null || kept.current) return;
+      await keep({ ...kept, current: true });
+      startRemote(kept.device, kept.host);
+      switched();
+    },
+    async forget() {
+      if (kept === null) return;
+      const { device, host } = kept;
+      const client = remote ?? deviceClient(device);
+      if (remote === null) void client.connect({ url: engineUrl(host) });
+      remote = null;
+      // What this app keeps goes first, whatever else happens.
+      await keep(null);
+      switched();
+      await revoke(client, device.id);
+    },
+    async phoneCode() {
+      if (!kept?.current || remote?.state.connection.status !== "connected")
+        return { kind: "failed" };
+      try {
+        const made = (await remote.call("device.code.create", {})) as {
+          code: string;
+          host: string;
+          expiresAt: number;
+        };
+        return {
+          kind: "made",
+          link: engineLink(made.host, made.code),
+          expiresAtMs: made.expiresAt,
+        };
+      } catch {
+        return { kind: "failed" };
+      }
+    },
+  };
+  return runtime;
+}

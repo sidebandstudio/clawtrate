@@ -80,6 +80,13 @@ import {
   type ShownRequest,
 } from "./device-approval.ts";
 import type { PhoneCodeAnswer, PhoneCodeRead, PhoneCodeRemoval } from "./phone-code.ts";
+import {
+  MAX_OTHER_COMPUTER_LINK_CHARS,
+  NO_OTHER_COMPUTER,
+  type OtherComputerAnswer,
+  type OtherComputerPhoneCode,
+  type OtherComputerRead,
+} from "./other-computer.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -221,6 +228,16 @@ export type BridgeCommand =
   /** Connect with the code the read `readId` found, and no other (`SetupCodeRead`). */
   | { type: "setupConnectCode"; readId: string }
   | { type: "setupCancelCode" }
+  /**
+   * Bots on another computer (`other-computer.ts`), answered by the desktop host on its engine:
+   * read a pasted setup link, connect with it, go back to this computer's bots or to the other's,
+   * forget the other, and make a phone's code there.
+   */
+  | { type: "otherComputerRead"; text: string }
+  | { type: "otherComputerConnect"; text: string }
+  | { type: "otherComputerUse"; computer: "this" | "other" }
+  | { type: "otherComputerForget" }
+  | { type: "otherComputerPhoneCode" }
   /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
   | { type: "setupInstall"; action?: InstallAction }
   /** The OpenClaw Clawtrate set up on the host's computer, by its records (F-514). */
@@ -1139,6 +1156,11 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setupReadCode: SetupCodeRead;
   setupConnectCode: SetupCodeAnswer;
   setupCancelCode: SetupCodeAnswer;
+  otherComputerRead: OtherComputerRead;
+  otherComputerConnect: OtherComputerAnswer;
+  otherComputerUse: void;
+  otherComputerForget: void;
+  otherComputerPhoneCode: OtherComputerPhoneCode;
   setupInstall: void;
   setupInstalled: InstalledOpenClaw | null;
   setupRemove: void;
@@ -2784,6 +2806,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.text !== "string" || command.text.length > MAX_SETUP_CODE_TEXT_CHARS)
         throw new Error("That isn't a setup code Clawtrate can use.");
       return { type: "setupReadCode", text: command.text };
+    case "otherComputerRead":
+    case "otherComputerConnect":
+      if (typeof command.text !== "string" || command.text.length > MAX_OTHER_COMPUTER_LINK_CHARS)
+        throw new Error("That isn't a setup code Clawtrate can use.");
+      return { type: command.type, text: command.text };
+    case "otherComputerUse":
+      return {
+        type: "otherComputerUse",
+        computer: oneOf(command.computer, ["this", "other"] as const, "computer"),
+      };
+    case "otherComputerForget":
+    case "otherComputerPhoneCode":
+      return { type: command.type };
     case "setupInstall":
       if (command.action === undefined) return { type: "setupInstall" };
       if (command.action === "continue" || command.action === "replace")
@@ -4004,6 +4039,13 @@ class ViewerSession implements BridgeSession {
       case "signInClaudeCode":
       case "setUpClaudeCode":
         throw new Error(CLAUDE_CODE_ELSEWHERE);
+      // Only the desktop host on its engine works with another computer.
+      case "otherComputerRead":
+      case "otherComputerConnect":
+      case "otherComputerUse":
+      case "otherComputerForget":
+      case "otherComputerPhoneCode":
+        throw new Error(NO_OTHER_COMPUTER);
       case "cancelClaudeCodeSignIn":
         return;
       case "claudeCodeSetUp":

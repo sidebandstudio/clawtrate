@@ -8,6 +8,7 @@
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { T3CodeView } from "./t3-code.ts";
 import type { T3CodeState } from "./t3-sign-in.ts";
+import type { OtherComputer } from "./other-computer.ts";
 import {
   MAX_UPDATE_NOTE_CHARS,
   MAX_UPDATE_REASON_CHARS,
@@ -997,6 +998,11 @@ const connection = object<ConnectionState>()({
   paired: FLAG,
   engine: FLAG,
   computer: NAME,
+  otherComputer: object<OtherComputer>()({
+    name: NAME,
+    host: text(MAX_GATEWAY_URL_CHARS),
+    current: FLAG,
+  }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,
     fileBytes: NUMBER,

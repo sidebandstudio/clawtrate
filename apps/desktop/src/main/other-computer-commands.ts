@@ -1,0 +1,55 @@
+// Bots on another computer's commands on the desktop host. A setup link is a credential, so these
+// are answered here and not by a window's session: only for the app's own page while it is still
+// there (`caller`), and always as a value. Nothing is thrown out of the IPC handler.
+
+import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
+import type { OtherComputerRuntime } from "../host/other-computer.ts";
+
+export type OtherComputerCommand = Extract<
+  BridgeCommand,
+  {
+    type:
+      | "otherComputerRead"
+      | "otherComputerConnect"
+      | "otherComputerUse"
+      | "otherComputerForget"
+      | "otherComputerPhoneCode";
+  }
+>;
+
+export const isOtherComputerCommand = (command: BridgeCommand): command is OtherComputerCommand =>
+  command.type.startsWith("otherComputer");
+
+/** One of them, for the page `caller` says is still the app's own; refused on a host without the engine. */
+export async function answerOtherComputerCommand<C extends OtherComputerCommand>(
+  command: C,
+  computers: OtherComputerRuntime | null,
+  caller: () => boolean,
+): Promise<BridgeResultFor<C>> {
+  type Answer = BridgeResultFor<C>;
+  // Refused, as a value of the command's own kind.
+  const refused = () =>
+    (command.type === "otherComputerRead"
+      ? { kind: "invalid" }
+      : command.type === "otherComputerConnect" || command.type === "otherComputerPhoneCode"
+        ? { kind: "failed" }
+        : undefined) as Answer;
+  if (computers === null || !caller()) return refused();
+  try {
+    switch (command.type) {
+      case "otherComputerRead":
+        return computers.read(command.text) as Answer;
+      case "otherComputerConnect":
+        return (await computers.connect(command.text)) as Answer;
+      case "otherComputerUse":
+        return (await computers.use(command.computer)) as Answer;
+      case "otherComputerForget":
+        return (await computers.forget()) as Answer;
+      default:
+        return (await computers.phoneCode()) as Answer;
+    }
+  } catch {
+    // Nothing of the error: its words may be the engine's.
+    return refused();
+  }
+}
