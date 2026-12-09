@@ -1177,7 +1177,10 @@ describe("tools for agents", () => {
     await vi.waitFor(() => expect(e.record.snapshot(taskId).turns[0]?.status).toBe("failed"));
     launch = true;
     const opened = e.opening.length;
-    const began = until(e.record, (event) => event.kind === "turn.began" && event.taskId === taskId);
+    const began = until(
+      e.record,
+      (event) => event.kind === "turn.began" && event.taskId === taskId,
+    );
     const read = e.commit("message.send", { taskId, text: "Read me" }).receipt.made[0];
     await began;
     const { call } = await e.client(String(e.opening[opened]?.toolServer?.bearerToken));

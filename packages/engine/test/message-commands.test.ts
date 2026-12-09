@@ -237,7 +237,12 @@ describe("taking a queued message back", () => {
     expect(e.record.view((state) => state.unsentFileBytes())).toBe(0);
     e.clock.advance(60_000);
 
-    const back = { t: "command", id: "back-1", kind: "queued.take-back", payload: { messageId: queued } };
+    const back = {
+      t: "command",
+      id: "back-1",
+      kind: "queued.take-back",
+      payload: { messageId: queued },
+    };
     peer.send(back);
     const answer = await peer.next();
     expect(answer).toEqual({
@@ -254,7 +259,9 @@ describe("taking a queued message back", () => {
     // No receipt, event, row or effect keeps its words.
     const db = new DatabaseSync(e.path);
     for (const table of ["receipts", "events", "messages", "effects"]) {
-      expect(JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all()), table).not.toContain(words);
+      expect(JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all()), table).not.toContain(
+        words,
+      );
     }
     db.close();
     // Put and not sent, kept from now as a file just put is.
@@ -387,10 +394,7 @@ describe("unlinking a thread from a sent message", () => {
     for (const [payload, reason] of [
       [{ messageId: "no-such", taskId: budget }, "That message does not exist."],
       [{ messageId: reply?.id, taskId: budget }, NOT_YOURS],
-      [
-        { messageId: waiting, taskId: budget },
-        "That message is still waiting.",
-      ],
+      [{ messageId: waiting, taskId: budget }, "That message is still waiting."],
       [{ messageId, taskId: e.taskId }, "That message doesn't link that thread."],
     ] as const) {
       expect(refusal(e.commit("message.unlink", payload)), JSON.stringify(payload)).toBe(reason);

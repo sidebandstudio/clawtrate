@@ -67,9 +67,7 @@ export function page(
   const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false, given = false } = options;
   // With `given`, only what a bot's agent program was given: no message of a person's (sent here,
   // not imported) that has no handover mark.
-  const ungiven = given
-    ? "AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)"
-    : "";
+  const ungiven = given ? "AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)" : "";
   const rows = db
     .prepare(
       `SELECT * FROM messages WHERE task_id = ? AND ordinal < ? ${ungiven}
