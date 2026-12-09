@@ -992,6 +992,7 @@ export function Composer({
       )}
       {at && (
         <ComposerMenu
+          bot={bot.name}
           trigger={at.trigger}
           query={at.query}
           rows={menuRows?.filter(skill.available) ?? null}

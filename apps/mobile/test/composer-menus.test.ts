@@ -12,6 +12,7 @@ import {
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
+  type MenuRow,
   type Task,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore } from "react";
@@ -210,6 +211,8 @@ type Screen = {
   redact?: (text: string) => string;
   /** The app runs on an engine (`Runtime.engine`). */
   engine?: boolean;
+  /** The task's bot, `BOT` unless named. */
+  bot?: typeof BOT;
 };
 type Drawn = {
   renderer: ReactTestRenderer;
@@ -242,14 +245,14 @@ async function draw(
     drafts,
     attached: createAttached(attachments, { read: async () => "", remove: () => {} }),
   } as unknown as Runtime;
-  function Live({ task, newTask, state: shape }: Screen) {
+  function Live({ task, newTask, state: shape, bot = BOT }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
     const body = newTask
-      ? createElement(NewTask, { state, bot: BOT, onBack: () => {}, onCreated: () => {} })
+      ? createElement(NewTask, { state, bot, onBack: () => {}, onCreated: () => {} })
       : createElement(Chat, {
           state,
-          bot: BOT,
+          bot,
           task: task ?? TASK,
           now: 0,
           onBack: () => {},
@@ -722,6 +725,81 @@ describe('the "/" menu on iPhone (F-071)', () => {
       expect(rows(drawn)).toContain(SLASH_ROWS[0]);
       if (engine)
         expect(drawn.commands.map(({ type }) => type)).not.toContain("attachLibrarySkill");
+      client.stop();
+    }
+  });
+
+  // The engine's "/" rows (`slashRows`): the bot's own skills first, then the agent's, each saying whose.
+  const ENGINE_ROWS: MenuRow[] = [
+    { kind: "skill", name: "tidy", description: "Tidy the desk.", insert: "/tidy", source: "bot" },
+    { kind: "skill", name: "review", description: null, insert: "/review", source: "agent" },
+    { kind: "command", name: "compact", description: null, insert: "/compact", source: "agent" },
+  ];
+  const ownMarks = (drawn: Drawn) => all(drawn, "composer-menu-own").map(textOf);
+
+  it("on the engine marks the bot's own skill with its name and \"'s own\", and the agent's rows not at all, in the engine's order; a gateway's rows keep their tags", async () => {
+    for (const engine of [false, true]) {
+      const { client, gateway } = await openTask();
+      lists(gateway);
+      if (engine) vi.spyOn(client, "readComposerMenu").mockResolvedValue(ENGINE_ROWS);
+      const drawn = await draw(client, { engine });
+      await focus(drawn);
+      await typeAt(drawn, "/");
+      await flush();
+      if (engine) {
+        expect(rows(drawn)).toEqual(["/tidy, Otto's own, Tidy the desk.", "/review", "/compact"]);
+        expect(ownMarks(drawn)).toEqual(["Otto's own"]);
+      } else {
+        expect(rows(drawn)).toEqual(SLASH_ROWS);
+        expect(ownMarks(drawn)).toEqual([]);
+      }
+      client.stop();
+    }
+  });
+
+  it('on the engine cuts a long bot name with "…" and never "\'s own"', async () => {
+    const { client, gateway } = await openTask();
+    lists(gateway);
+    vi.spyOn(client, "readComposerMenu").mockResolvedValue(ENGINE_ROWS);
+    const name = "Bartholomew the Exceedingly Thorough Quarterly Reconciler";
+    const drawn = await draw(client, { engine: true, bot: { ...BOT, name } });
+    await focus(drawn);
+    await typeAt(drawn, "/");
+    await flush();
+    const [bot, mark] = one(drawn, "composer-menu-own").findAllByType("Text" as never);
+    expect(textOf(bot!)).toBe(name);
+    expect(bot!.props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
+    expect(textOf(mark!)).toBe("'s own");
+    expect(mark!.props.numberOfLines).toBeUndefined();
+    expect(mark!.props.style).toContainEqual({ flexShrink: 0 });
+    expect(rows(drawn)[0]).toBe(`/tidy, ${name}'s own, Tidy the desk.`);
+    client.stop();
+  });
+
+  it('on the engine a chosen skill\'s chip reads "Skill", whoever\'s it is, and a command keeps "Command"; a gateway\'s skill keeps "Bot skill"', async () => {
+    const chipWords = (drawn: Drawn) =>
+      textOf(one(drawn, "token-chip").findAllByType("Text" as never)[0]!);
+    for (const engine of [false, true]) {
+      const { client, gateway } = await openTask();
+      lists(gateway);
+      if (engine) vi.spyOn(client, "readComposerMenu").mockResolvedValue(ENGINE_ROWS);
+      const drawn = await draw(client, { engine });
+      await focus(drawn);
+      const picks = engine
+        ? [
+            ["/tidy, Otto's own, Tidy the desk.", "Skill, /tidy"],
+            ["/review", "Skill, /review"],
+            ["/compact", "Command, /compact"],
+          ]
+        : [["/weather, Bot skill, Get the weather.", "Bot skill, /weather"]];
+      for (const [row, label] of picks) {
+        await typeAt(drawn, "/");
+        await flush();
+        await choose(drawn, row!);
+        expect(chip(drawn)).toBe(label);
+        expect(chipWords(drawn)).toBe(label!.split(", ")[0]);
+        await press(one(drawn, "token-chip-remove"));
+      }
       client.stop();
     }
   });
