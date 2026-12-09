@@ -18,6 +18,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { FILE_NOT_HERE } from "../src/tools/put.ts";
 import { servedType } from "../src/tools/send-file.ts";
 import {
   FILE_TYPES,
@@ -29,14 +30,16 @@ import {
   MAX_MESSAGE_FILES,
   MAX_PUT_PIECE_BYTES,
   MAX_SENT_FILE_BYTES,
+  MAX_TASK_FILE_BYTES,
   PUT_FILE_KEEP_MINUTES,
   READ_SCOPES,
   startEngine,
+  type TaskFile,
   UPLOAD_IDLE_SECONDS,
   UPLOAD_OPEN_MINUTES,
 } from "../src/index.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
-import { createTask, taskIdOf, testRecord } from "./helpers.ts";
+import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may read and not operate.
@@ -688,7 +691,7 @@ describe("a message that carries files", () => {
     release();
   });
 
-  it("refuses a file that does not exist, is another task's, or was sent", async () => {
+  it("refuses a file that does not exist or is another task's", async () => {
     const { port } = await started();
     const peer = await owner(port);
     const { botId, taskId } = await botAndTask(peer);
@@ -713,10 +716,6 @@ describe("a message that carries files", () => {
     });
     expect(await send([])).toMatchObject({ ok: false, reason: "A message needs text or a file." });
     expect(await send([mine])).toMatchObject({ ok: true });
-    expect(await send([mine], "again")).toMatchObject({
-      ok: false,
-      reason: "That file was sent already.",
-    });
     // A file a message carries stays: file.drop does not remove it.
     expect(await call(peer, "file.drop", { fileId: mine })).toMatchObject({ ok: false });
     expect(await readAll(peer, taskId, mine)).toMatchObject({ bytes: TEXT.toString("base64") });
@@ -982,5 +981,274 @@ describe("the agent's files", () => {
       expect(text).not.toContain("made-up line");
       expect(text).not.toContain(unique.toString("base64").slice(0, 24));
     }
+  });
+});
+
+const TOO_MUCH_WAITING = "Too many files are waiting to be sent. Send or remove some first.";
+/** A turn its program was given and failed. */
+const FAIL: ScriptStep[] = [{ type: "end", outcome: "failed", failure: { kind: "other" } }];
+/** Some bytes that are neither a picture nor text. */
+const DATA = Buffer.from([0, 1, 2, 3, 254, 255, 7, 7, 7]);
+
+/** A result frame without its command's id, to compare two answers whole. */
+const answerOf = ({ id: _id, ...rest }: Frame) => rest;
+
+describe("a file the task holds, sent again by its id", () => {
+  it("carries a failed message's files again byte for byte, each its own, as put files reach the agent", async () => {
+    const { home, port, given } = await started({ turns: [FAIL, SAY] });
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const first = [
+      await putFile(peer, taskId, "photo.png", PICTURE),
+      await putFile(peer, taskId, "notes.txt", TEXT),
+      await putFile(peer, taskId, "data.bin", DATA),
+    ];
+    await command(peer, "message.send", { taskId, text: "Look", files: first });
+    await vi.waitFor(async () =>
+      expect(((await snapshot(peer, taskId)).turns as Frame[])[0]?.status).toBe("failed"),
+    );
+    const again = await command(peer, "message.send", { taskId, text: "Look", files: first });
+    expect(again).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(given).toHaveLength(2));
+    const [sent, resent] = messagesOf(await snapshot(peer, taskId)).filter(
+      (each) => each.role === "person",
+    );
+    const files = resent?.files as TaskFile[];
+    // Each its own id, with the first one's name, type and size.
+    expect(files.map((file) => file.id).filter((id) => first.includes(id))).toEqual([]);
+    expect(files.map(({ id: _id, ...facts }) => facts)).toEqual(
+      (sent?.files as TaskFile[]).map(({ id: _id, ...facts }) => facts),
+    );
+    for (const [n, bytes] of [PICTURE, TEXT, DATA].entries()) {
+      expect(await readAll(peer, taskId, files[n]!.id)).toMatchObject({
+        bytes: bytes.toString("base64"),
+      });
+    }
+    // The agent is given each as it was given the put one: a copy under the file's own id.
+    const folder = join(home, "task-files", taskId);
+    expect(given[1]?.files).toEqual(
+      given[0]?.files.map((file, n) => ({
+        ...file,
+        path: join(folder, files[n]!.id, file.path.split("/").at(-1)!),
+      })),
+    );
+  });
+
+  it("leaves the other message's file whole when either message is removed", async () => {
+    const { home, port, release, engine: running } = await started({ turns: [HOLD, SAY, SAY] });
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    await command(peer, "message.send", { taskId, text: "First" });
+    const original = await putFile(peer, taskId, "notes.txt", TEXT);
+    const carried = (result: Frame) => sentId(result);
+    const filesOf = async (messageId: string) =>
+      (messagesOf(await snapshot(peer, taskId)).find((each) => each.id === messageId)?.files ??
+        []) as TaskFile[];
+    const one = carried(await command(peer, "message.send", { taskId, files: [original] }));
+    const two = carried(await command(peer, "message.send", { taskId, files: [original] }));
+    const copy = (await filesOf(two))[0]!.id;
+
+    // The second removed: the first's file is whole.
+    expect(await command(peer, "queued.cancel", { messageId: two })).toMatchObject({ ok: true });
+    expect(await readAll(peer, taskId, copy)).toMatchObject({ ok: false });
+    expect(await readAll(peer, taskId, original)).toMatchObject({ bytes: TEXT.toString("base64") });
+
+    // The first removed: the second's file is whole.
+    const three = carried(await command(peer, "message.send", { taskId, files: [original] }));
+    const later = (await filesOf(three))[0]!.id;
+    expect(await command(peer, "queued.cancel", { messageId: one })).toMatchObject({ ok: true });
+    expect(await readAll(peer, taskId, original)).toMatchObject({ ok: false });
+    expect(await readAll(peer, taskId, later)).toMatchObject({ bytes: TEXT.toString("base64") });
+    expect(listed(join(home, "files"))).toHaveLength(1);
+
+    // No message holds them: the bytes go.
+    expect(await command(peer, "queued.cancel", { messageId: three })).toMatchObject({ ok: true });
+    expect(listed(join(home, "files"))).toEqual([]);
+    // A removed message's stored event names no file: not its own copy, not the one it copied.
+    release();
+    await running.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+    onTestFinished(() => db.close());
+    const sent = db
+      .prepare("SELECT payload_json AS text FROM events WHERE kind = 'message.sent'")
+      .all()
+      .map((row) => String(row.text))
+      .join("\n");
+    for (const id of [original, copy, later]) expect(sent).not.toContain(id);
+  });
+
+  it("answers an id that does not exist and another task's with the same whole answer", async () => {
+    const { port } = await started();
+    const peer = await owner(port);
+    const { botId, taskId } = await botAndTask(peer);
+    const other = await newTask(peer, botId);
+    const theirs = await putFile(peer, other, "theirs.txt", TEXT);
+    await command(peer, "message.send", { taskId: other, files: [theirs] });
+    const missing = await command(peer, "message.send", { taskId, files: ["no-such-file"] });
+    const another = await command(peer, "message.send", { taskId, files: [theirs] });
+    expect(answerOf(another)).toEqual(answerOf(missing));
+    expect(answerOf(missing)).toEqual({ t: "result", ok: false, reason: FILE_NOT_HERE });
+  });
+
+  it("keeps the bytes a row holds after a stop between a row's removal and the sweep", async () => {
+    const home = join(tempDir("engine-files-"), "home");
+    const first = await engine({ home });
+    const peer = await owner(first.engine.port);
+    const { taskId } = await botAndTask(peer);
+    const original = await putFile(peer, taskId, "notes.txt", TEXT);
+    await command(peer, "message.send", { taskId, files: [original] });
+    const resent = await command(peer, "message.send", { taskId, files: [original] });
+    await ended(peer, taskId, 2);
+    const copy = (
+      messagesOf(await snapshot(peer, taskId)).find((each) => each.id === sentId(resent))
+        ?.files as TaskFile[]
+    )[0]!.id;
+    await first.engine.close();
+    const removeRow = (id: string) => {
+      const db = new DatabaseSync(join(home, "record.sqlite"));
+      try {
+        db.prepare("DELETE FROM files WHERE id = ?").run(id);
+      } finally {
+        db.close();
+      }
+    };
+
+    // As a run that stopped after the first message's row went and before its bytes were looked at.
+    removeRow(original);
+    const second = await engine({ home });
+    const again = await owner(second.engine.port);
+    expect(await readAll(again, taskId, copy)).toMatchObject({ bytes: TEXT.toString("base64") });
+    await second.engine.close();
+
+    // The last row gone the same way: bytes with no row, removed at the next start.
+    removeRow(copy);
+    expect(listed(join(home, "files"))).toHaveLength(1);
+    await engine({ home });
+    expect(listed(join(home, "files"))).toEqual([]);
+  });
+
+  /** A record with two tasks, and files put and messages sent in it as the calls commit them. */
+  function held() {
+    const path = recordPath();
+    const record = testRecord(path);
+    let n = 0;
+    const commit = (kind: string, payload: Frame, id = `held-${++n}`) =>
+      record.commit({ id, kind, payload, at: 3000 + n });
+    const taskId = taskIdOf(createTask(record));
+    const other = taskIdOf(createTask(record, "create-2"));
+    const put = (name: string, size = 10, inTask = taskId) => {
+      const payload = { taskId: inTask, name, type: "text/plain", size, hash: "a".repeat(64) };
+      const result = commit("file.put", payload);
+      expect(result.receipt.error).toBeNull();
+      return String((result.events[0]?.payload.file as TaskFile).id);
+    };
+    const send = (files: string[], inTask = taskId, id?: string) =>
+      commit("message.send", { taskId: inTask, text: "Hi", files }, id);
+    /** A message that carries `files`, sent: its id. */
+    const sent = (files: string[], inTask = taskId) => {
+      const result = send(files, inTask);
+      expect(result.receipt.error).toBeNull();
+      return String(result.receipt.made[0]);
+    };
+    const reason = (result: ReturnType<typeof send>) => result.receipt.error ?? "accepted";
+    const sql = (statement: string, ...values: string[]) => {
+      const db = new DatabaseSync(path);
+      try {
+        return db.prepare(statement).all(...values);
+      } finally {
+        db.close();
+      }
+    };
+    return { record, commit, taskId, other, put, send, sent, reason, sql };
+  }
+
+  it("refuses every file but one a person's own client-sent message of the task carries, with one sentence", () => {
+    const { commit, taskId, other, put, send, sent, reason, sql } = held();
+    const ofOther = put("other.txt", 10, other);
+    sent([ofOther], other);
+    const linking = commit("message.send", { taskId, text: "See", links: [other] });
+    expect(linking.receipt.error).toBeNull();
+    const handed = commit("file.send", {
+      taskId,
+      name: "report.pdf",
+      type: "application/pdf",
+      size: 10,
+      hash: "b".repeat(64),
+    }).events[0]?.payload.file as TaskFile;
+    const noClient = put("no-client.txt");
+    sql("UPDATE messages SET by_client = 0 WHERE id = ?", sent([noClient]));
+    const fromBot = put("from-bot.txt");
+    sql("UPDATE messages SET from_bot = 'bot-2' WHERE id = ?", sent([fromBot]));
+    const removed = put("removed.txt");
+    const cancelled = sent([removed]);
+    commit("queued.cancel", { messageId: cancelled });
+
+    for (const [name, id] of [
+      ["does not exist", "no-such-file"],
+      ["another task's, which this one links", ofOther],
+      ["a bot handed over", handed.id],
+      ["a message no client sent", noClient],
+      ["another bot's message", fromBot],
+      ["a removed message's", removed],
+    ] as const) {
+      expect(reason(send([id])), name).toBe(FILE_NOT_HERE);
+    }
+  });
+
+  it("holds the count and a file named twice, mixes kinds, and one command makes one message", () => {
+    const { taskId, put, send, sent, reason, sql } = held();
+    const ten = Array.from({ length: MAX_MESSAGE_FILES }, (_, n) => put(`${n}.txt`));
+    sent(ten);
+    expect(reason(send(ten))).toBe("accepted");
+    expect(reason(send([...ten, put("eleventh.txt")]))).toBe(
+      `A message carries at most ${MAX_MESSAGE_FILES} files.`,
+    );
+    expect(reason(send([ten[0]!, ten[0]!]))).toBe("A file is named twice.");
+
+    // A put file is carried as itself, a held one as its own copy.
+    const fresh = put("fresh.txt");
+    const mixed = send([fresh, ten[0]!], taskId, "mixed");
+    const files = mixed.events[0]?.payload.files as TaskFile[];
+    expect(files[0]).toEqual({ id: fresh, name: "fresh.txt", type: "text/plain", size: 10 });
+    expect(files[1]).toMatchObject({ name: "0.txt", type: "text/plain", size: 10 });
+    expect(files[1]?.id).not.toBe(ten[0]);
+    // The same command again makes no second message and no second copy.
+    const rows = () => sql("SELECT id FROM files WHERE task_id = ?", taskId).length;
+    const messages = () => sql("SELECT id FROM messages WHERE task_id = ?", taskId).length;
+    const before = [rows(), messages()];
+    expect(send([fresh, ten[0]!], taskId, "mixed")).toMatchObject({ committed: false });
+    expect([rows(), messages()]).toEqual(before);
+  });
+
+  it("holds the task's room and the files waiting as a put file of its size", () => {
+    const { record, commit, taskId, other, put, send, sent, reason } = held();
+    const putOf = (inTask: string, size: number) =>
+      commit("file.put", {
+        taskId: inTask,
+        name: "more.bin",
+        type: "application/octet-stream",
+        size,
+        hash: "c".repeat(64),
+      }).receipt.error ?? "accepted";
+    // A task at its room takes neither.
+    const full = Array.from({ length: MAX_TASK_FILE_BYTES / MAX_SENT_FILE_BYTES }, (_, n) =>
+      put(`${n}.bin`, MAX_SENT_FILE_BYTES),
+    );
+    sent(full);
+    expect(putOf(taskId, MAX_SENT_FILE_BYTES)).toBe("This task has no room for more files.");
+    expect(reason(send([full[0]!]))).toBe("This task has no room for more files.");
+
+    // The files waiting one file short of their limit take it, and one byte more takes neither.
+    const big = put("big.bin", MAX_SENT_FILE_BYTES, other);
+    sent([big], other);
+    const third = taskIdOf(createTask(record, "create-3"));
+    const fourth = taskIdOf(createTask(record, "create-4"));
+    for (let n = 0; n < MAX_UNSENT_FILE_BYTES / MAX_SENT_FILE_BYTES - 1; n++) {
+      put(`w${n}.bin`, MAX_SENT_FILE_BYTES, n % 2 === 0 ? third : fourth);
+    }
+    expect(reason(send([big], other))).toBe("accepted");
+    put("byte.bin", 1, fourth);
+    expect(putOf(other, MAX_SENT_FILE_BYTES)).toBe(TOO_MUCH_WAITING);
+    expect(reason(send([big], other))).toBe(TOO_MUCH_WAITING);
   });
 });

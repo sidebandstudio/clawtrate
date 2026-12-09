@@ -14,8 +14,6 @@
     - text: Each action a bot takes, as its own card.
     - switch "Show commands"
     - text: Turn time limit isn't available yet.
-    - heading "Bots" [level=4]
-    - text: Check-ins aren't available yet.
   - status
 - region "Conversation":
   - button "Back to bots"

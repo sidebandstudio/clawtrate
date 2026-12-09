@@ -130,6 +130,7 @@ export function botEffectHandlers(
     })),
     "bot.picture": report("change", (payload) => ({
       bot: setPicture(botsRoot, text(payload, "botId"), pictureInput(payload.picture)),
+      pictureSet: true,
     })),
     "bot.remove": report("remove", async (payload) => {
       const botId = text(payload, "botId");
