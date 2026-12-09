@@ -167,6 +167,82 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-accounts-dark-${size.name}.png`);
     });
 
+    test("Accounts: an agent that couldn't be checked, with Look again", async ({ page }) => {
+      const settings = await openSettings(page, "Accounts");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) => ({ ...each, status: "unchecked" })),
+          },
+        }));
+      });
+      await expect(settings.getByText("Couldn't check Codex.")).toBeVisible();
+      await expect(settings.getByRole("button", { name: "Look again" })).toBeVisible();
+      await picture(page, `settings-engine-unchecked-dark-${size.name}.png`);
+    });
+
+    test("Accounts: Look again keeps focus while it looks, then gives it to the row", async ({
+      page,
+    }) => {
+      const settings = await openSettings(page, "Accounts");
+      // Codex couldn't be checked, and the look Look again asks for waits until the test ends it.
+      await page.evaluate(() => {
+        const fixture = (window as unknown as { clawtrateFixture: Record<string, unknown> })
+          .clawtrateFixture as {
+          invoke(command: { type: string }): Promise<unknown>;
+          setState(change: (state: ClawtrateState) => ClawtrateState): void;
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        const shown = window as unknown as { looks: number; endLook: () => void };
+        shown.looks = 0;
+        fixture.invoke = (command) => {
+          if (command.type !== "refreshAccounts") return invoke(command);
+          shown.looks += 1;
+          return new Promise((resolve) => (shown.endLook = () => resolve(undefined)));
+        };
+        fixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) => ({ ...each, status: "unchecked" })),
+          },
+        }));
+      });
+      const look = settings.getByRole("button", { name: "Look again for Codex" });
+      await look.focus();
+      await page.keyboard.press("Enter");
+      await expect(look).toHaveAttribute("aria-busy", "true");
+      await expect(look).toHaveAttribute("aria-disabled", "true");
+      await expect(look).toBeFocused();
+      // Pressed again while it looks: nothing more is asked.
+      await page.keyboard.press("Enter");
+      expect(await page.evaluate(() => (window as unknown as { looks: number }).looks)).toBe(1);
+      // The look finds Codex: the button goes, and its focus goes to Codex's row.
+      await page.evaluate(() => {
+        const shown = window as unknown as {
+          clawtrateFixture: {
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+          };
+          endLook: () => void;
+        };
+        shown.clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) => ({ ...each, status: "ok" })),
+          },
+        }));
+        shown.endLook();
+      });
+      await expect(look).toHaveCount(0);
+      await expect(settings.locator('[data-account="codex:codex"]')).toBeFocused();
+    });
+
     test("Usage: the limits alone", async ({ page }) => {
       const settings = await openSettings(page, "Usage");
       await expect(settings.getByRole("heading", { name: "Limits" })).toBeVisible();
