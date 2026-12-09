@@ -243,17 +243,27 @@ function linkPlace(
   const at = last(folders);
   const byFold = new Map([...wanted.keys()].map((name) => [folded(name), name]));
   const taken = new Set<string>();
-  const inTheWay = (name: string, entry: { dev: number; ino: number }) =>
-    left.push({ reason: "in-the-way", name, path: `${where}/${name}`, key: keyOf(entry) });
+  const inTheWay = (name: string, entry: { dev: number; ino: number } | undefined) =>
+    left.push({
+      reason: "in-the-way",
+      name,
+      path: `${where}/${name}`,
+      key: entry === undefined ? "listed" : keyOf(entry),
+    });
   const listed = namesIn(folders, calls);
   // Past the bound, the place gets no links: what is beyond the names read is not known.
   if (listed.more) throw new BotError("too-large", "too many entries in the place");
   for (const name of listed.names) {
     taken.add(folded(name));
-    const target = wanted.get(name) ?? (byFold.has(folded(name)) ? null : undefined);
-    if (target === undefined) continue; // Not a name a link goes at: the agent's own.
+    const target = wanted.get(name);
     const entry = entryAt(join(at, name));
-    if (entry === undefined) continue;
+    if (target === undefined) {
+      // Another case or form of a name a link goes at is a clash on every system, whatever an
+      // `lstat` of it finds where case is ignored (the entry with the link's name) or kept.
+      if (byFold.has(folded(name))) inTheWay(name, entry);
+      continue; // Any other name is the agent's own.
+    }
+    if (entry === undefined) continue; // Gone since it was listed.
     const linked = entry.isSymbolicLink() && readlinkSync(join(at, name)) === target;
     if (!linked) inTheWay(name, entry);
   }
@@ -313,13 +323,15 @@ export function linkSkills(folder: string, calls: SkillCalls = SYSTEM_CALLS): Le
 
 /**
  * The skills the agent wrote as folders of their own in either place, as the bot's own files name
- * them: `<place>/<name>/SKILL.md`.
+ * them: `<place>/<name>/SKILL.md`; none at a name of the bot's own skills, in any case or form.
  */
 export function agentSkillFiles(folder: string): string[] {
+  // A folder at a name of the bot's skills, in any case or form, is in the way: not the agent's skill.
+  const own = new Set(skillsIn(folder, ["skills"], SYSTEM_CALLS).skills.map(folded));
   return SKILL_PLACES.flatMap((place) =>
-    skillsIn(folder, place, SYSTEM_CALLS).skills.map((name) =>
-      [...place, name, "SKILL.md"].join("/"),
-    ),
+    skillsIn(folder, place, SYSTEM_CALLS)
+      .skills.filter((name) => !own.has(folded(name)))
+      .map((name) => [...place, name, "SKILL.md"].join("/")),
   );
 }
 

@@ -398,32 +398,48 @@ describe("a bot's skills where its agent finds them", () => {
   });
 });
 
+// Two names that differ only by case are one entry where case is ignored and two where it is kept,
+// so no test here makes two such names on the real disk: the listing's stand-in plays each system,
+// and each asserts the same.
 describe("names that differ only in case or form", () => {
-  it("leaves an agent's folder at a skill's name in another case, on a system that ignores case", () => {
+  it("leaves an agent's folder at another case of a skill's name, and takes it for no skill of its own", () => {
     const { root, id, folder } = setUp(["pdf"]);
+    // Only `PDF` is made, before any link, so the disk holds one name either way.
     const theirs = join(folder, ".claude", "skills", "PDF");
     agentSkill(theirs);
     writeFileSync(join(theirs, "form.md"), "fields");
     expect(shape(linkBotSkills(root, id))).toEqual([["in-the-way", "PDF", ".claude/skills/PDF"]]);
     expect(readdirSync(theirs).sort()).toEqual(["SKILL.md", "form.md"]);
     expect(linkAt(folder, ".agents/skills/pdf")).toBe("../../skills/pdf");
+    expect(readdirSync(join(folder, ".agents", "skills"))).toEqual(["pdf"]);
+    expect(listBotFiles(root, id).map((file) => file.name)).not.toContain(
+      ".claude/skills/PDF/SKILL.md",
+    );
   });
 
-  it("removes nothing at a name in another case or form, as a system that keeps case lists it", () => {
-    const { root, id, folder } = setUp(["pdf"]);
-    linkBotSkills(root, id);
-    const place = join(folder, ".claude", "skills");
-    mkdirSync(join(place, "ｐｄｆ"));
-    const keepsCase: SkillCalls = {
-      ...SYSTEM,
-      list: (path) => (path === place ? ["PDF", ...readdirSync(path)] : readdirSync(path)),
-    };
-    expect(shape(linkBotSkills(root, id, keepsCase))).toEqual([
-      ["in-the-way", "PDF", ".claude/skills/PDF"],
-      ["in-the-way", "ｐｄｆ", ".claude/skills/ｐｄｆ"],
-    ]);
-    expect(linkAt(folder, ".claude/skills/pdf")).toBe("../../skills/pdf");
-  });
+  // What an `lstat` of `PDF` finds differs: where case is ignored it is the `pdf` link, where it is
+  // kept the agent's own entry, here nothing at all. The line does not depend on it.
+  for (const [system, extra] of [
+    ["keeps case", ["PDF"]],
+    ["ignores case and lists another form", []],
+  ] as const) {
+    it(`removes nothing at a name in another case or form, as a system that ${system} lists it`, () => {
+      const { root, id, folder } = setUp(["pdf"]);
+      linkBotSkills(root, id);
+      const place = join(folder, ".claude", "skills");
+      mkdirSync(join(place, "ｐｄｆ"));
+      const listing: SkillCalls = {
+        ...SYSTEM,
+        list: (path) => (path === place ? [...extra, ...readdirSync(path)] : readdirSync(path)),
+      };
+      expect(shape(linkBotSkills(root, id, listing))).toEqual([
+        ...extra.map((name) => ["in-the-way", name, `.claude/skills/${name}`]),
+        ["in-the-way", "ｐｄｆ", ".claude/skills/ｐｄｆ"],
+      ]);
+      expect(linkAt(folder, ".claude/skills/pdf")).toBe("../../skills/pdf");
+      expect(readdirSync(join(folder, ".agents", "skills"))).toEqual(["pdf"]);
+    });
+  }
 });
 
 describe("a skill the agent wrote where its program looks", () => {
