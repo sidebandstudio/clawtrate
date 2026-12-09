@@ -40,3 +40,9 @@ export async function seedBot(url: string, name: string): Promise<string> {
   }));
   return botId;
 }
+
+/** A task of the bot `botId` named `label`, made as New task makes one; its id. */
+export async function seedTask(url: string, botId: string, label: string): Promise<string> {
+  const { key } = await command<{ key: string }>(url, () => ({ type: "newTask", botId, label }));
+  return key;
+}

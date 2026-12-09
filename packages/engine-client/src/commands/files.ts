@@ -21,6 +21,7 @@ import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
+import { linksOf } from "./links.ts";
 
 /** The words a screen already shows for a file this host cannot send. */
 export const NO_FILES = "This host does not take files.";
@@ -128,6 +129,7 @@ export async function sendWithFiles(
   taskId: string,
   text: string,
   ids: readonly string[],
+  linkKeys?: readonly string[],
 ): Promise<string> {
   const { client, put: held, policy } = viewer;
   const store = policy.attachments;
@@ -141,7 +143,12 @@ export async function sendWithFiles(
       fileIds.push(fileId);
       held.set(ids[index]!, fileId);
     }
-    const { made } = await client.command("message.send", { taskId, text, files: fileIds });
+    const { made } = await client.command("message.send", {
+      taskId,
+      text,
+      files: fileIds,
+      ...linksOf(linkKeys),
+    });
     store.release(ids);
     return made[0]!;
   } catch (error) {

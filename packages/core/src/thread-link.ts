@@ -1,5 +1,6 @@
 // A thread's link, `clawtrate://thread/<gateway identity>/<session key>`, written into text as a
 // Markdown link with the thread's title: `[Weekend trip](clawtrate://thread/<64 hex>/agent:pip:…)`.
+// On the engine the identity is the engine's id, a lower-case UUID, and the key is the task's id.
 // The tail is the gateway's own session key, so whoever has the link has the key and nothing
 // else is kept: a key the gateway makes (`agent:<bot>:dashboard:<uuid>`, `agent:<bot>:main`)
 // stands in it unchanged, and only a character a link can't carry is written as a UTF-8 escape.
@@ -20,7 +21,9 @@ export const MAX_THREAD_LINK_BYTES = 8192;
 /** A thread link's two parts: the gateway's identity, and the thread's session key as the gateway gives it. */
 export type ThreadLink = { gateway: string; key: string };
 
-const GATEWAY_ID = /^[0-9a-f]{64}$/;
+/** A gateway's identity (64 hex) or an engine's id (a lower-case UUID). */
+const GATEWAY_ID =
+  /^(?:[0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 /** Characters a key keeps as they are in a link: they need no escape in a URL or a Markdown link. */
 const KEPT = /^[A-Za-z0-9._~:@+-]$/;
 const TAIL = /^(?:[A-Za-z0-9._~:@+-]|%[0-9A-F]{2})+$/;
@@ -56,9 +59,10 @@ export function threadLinkHref(link: ThreadLink): string | null {
 export function parseThreadLink(href: string): ThreadLink | null {
   if (href.length > MAX_THREAD_LINK_BYTES || !href.startsWith(THREAD_LINK_PREFIX)) return null;
   const rest = href.slice(THREAD_LINK_PREFIX.length);
-  const gateway = rest.slice(0, 64);
-  const tail = rest.slice(65);
-  if (!GATEWAY_ID.test(gateway) || rest[64] !== "/" || !TAIL.test(tail)) return null;
+  const slash = rest.indexOf("/");
+  const gateway = rest.slice(0, slash);
+  const tail = rest.slice(slash + 1);
+  if (slash < 0 || !GATEWAY_ID.test(gateway) || !TAIL.test(tail)) return null;
   let key: string;
   try {
     key = decodeURIComponent(tail);

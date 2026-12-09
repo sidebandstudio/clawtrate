@@ -5,6 +5,7 @@ import type { EngineClient } from "../client.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
 import type { Handlers } from "../session.ts";
 import { sendWithFiles } from "./files.ts";
+import { linksOf } from "./links.ts";
 
 export const NOT_OPEN_QUESTION = "That question is no longer open.";
 export const ONE_ANSWER = "This question takes one answer.";
@@ -28,8 +29,13 @@ function answerOf(request: AgentRequest, given: QuestionAnswer | { text: string 
 }
 
 /** The first message of a new task, or of an empty one. */
-async function send(client: EngineClient, taskId: string, text: string): Promise<string> {
-  const { made } = await client.command("message.send", { taskId, text });
+async function send(
+  client: EngineClient,
+  taskId: string,
+  text: string,
+  linkKeys?: readonly string[],
+): Promise<string> {
+  const { made } = await client.command("message.send", { taskId, text, ...linksOf(linkKeys) });
   return made[0]!;
 }
 
@@ -69,7 +75,7 @@ export const TASK_COMMANDS = {
   // Followed before its first message, so nothing of the reply is missed.
   async createTask(command, { client, created }) {
     const task = await created(() => newTask(client, command.botId, command.label));
-    if (command.text !== "") await send(client, task.key, command.text);
+    if (command.text !== "") await send(client, task.key, command.text, command.linkKeys);
     return task;
   },
   async newTask(command, { client }) {
@@ -84,9 +90,11 @@ export const TASK_COMMANDS = {
   },
   async sendMessage(command, viewer) {
     const key = viewer.mine(command.key);
-    const ids = command.attachmentIds;
-    if (ids.length === 0) return { messageId: await send(viewer.client, key, command.text) };
-    return { messageId: await sendWithFiles(viewer, key, command.text, ids) };
+    const { attachmentIds: ids, linkKeys } = command;
+    if (ids.length === 0) {
+      return { messageId: await send(viewer.client, key, command.text, linkKeys) };
+    }
+    return { messageId: await sendWithFiles(viewer, key, command.text, ids, linkKeys) };
   },
   async stopRun(command, { client, mine }) {
     mine(command.key);
