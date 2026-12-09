@@ -11762,7 +11762,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: the bot profile: fast mode saves with no failure, the instruction and skills show, a skill's card has its text or says it is the agent's, Usage says the silent limits in one line, Task details names the models, Routines say they aren't available yet, and a long reply is whole with no Show all",
+    "on the engine: the bot profile: fast mode saves with no failure, the instruction and skills show, a skill's card has its text or says it is the agent's, Usage says the silent limits in one line, Task details names the models, Routines opens on the engine's list, and a long reply is whole with no Show all",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -11929,10 +11929,9 @@ describe("the iOS app", () => {
               { id: "routines-screen" },
               "Open Routines",
             ),
-            waitFor(
-              { id: "routines-not-yet", text: lit("Routines aren't available yet.") },
-              30_000,
-            ),
+            // The engine lists routines now: this bot has none yet.
+            waitFor({ id: "routines-empty" }, 30_000),
+            notSee({ id: "routines-not-yet" }),
             notSee("Try again"),
             notSee({ text: "Loading routines.*" }),
           ]);

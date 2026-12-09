@@ -315,7 +315,7 @@ function RoutineDetail({
   covered: boolean;
 }) {
   const { c } = useTheme();
-  const { client, send, redact, redactExcerpt } = useRuntime();
+  const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { id } = routine;
   const { connection } = state;
   const words = routineRow(routine, now, redact, redactExcerpt);
@@ -493,7 +493,8 @@ function RoutineDetail({
           )}
           {history.runs.map((run) => {
             const at = runTime(run.runAt, now, viewerZone());
-            const outcome = runOutcome(run);
+            // On the engine a run that sent its message says it started, not how the turn went.
+            const outcome = runOutcome(run, engine === true);
             const how = redactExcerpt(outcome.text);
             const key = runKey(run.jobId, run.runId, run.runAt);
             return (

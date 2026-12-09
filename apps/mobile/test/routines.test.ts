@@ -945,6 +945,14 @@ it("on the engine, Routines and a routine's run history say in one quiet line th
   expect(tree()).not.toContain("Try again");
 });
 
+it("on the engine, a run that sent its message says it started, in no tone of its own", async () => {
+  onEngine = true;
+  send.mockResolvedValue({ runs: [run(NOW)], nextOffset: null });
+  await render(fixture(), active.id);
+  expect(tree()).toContain("Started");
+  expect(tree()).not.toContain("Succeeded");
+});
+
 it("on a gateway, a failed read of the runs keeps its words and Try again", async () => {
   send.mockRejectedValue(new Error("Read failed."));
   await render(fixture(), active.id);
