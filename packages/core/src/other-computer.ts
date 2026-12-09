@@ -29,7 +29,8 @@ export type OtherComputerAnswer =
   | { kind: "used" }
   /** Nothing answered at its address. */
   | { kind: "unreachable"; name: string }
-  | { kind: "failed" };
+  /** It didn't connect for another reason: the link's computer, and the reason when there is one. */
+  | { kind: "failed"; name: string; reason?: string };
 
 /** "Connect a phone" there: a link to that computer, made by its engine. */
 export type OtherComputerPhoneCode =
