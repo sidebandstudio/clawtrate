@@ -14,7 +14,7 @@ export function turnFailure(
   const said = message ? { message } : {};
   const info = error?.codexErrorInfo ?? null;
   if (info === "unauthorized") return { kind: "not_signed_in", ...said };
-  if (info === "modelNotFound") return { kind: "model_refused" };
+  if (info === "modelNotFound") return { kind: "model_refused", ...said };
   if (info === "usageLimitExceeded" || info === "rateLimitExceeded" || httpStatus(info) === 429) {
     const resetsAt = limitResetsAt(limits);
     return { kind: "usage_limit", ...(resetsAt ? { resetsAt } : {}), ...said };
@@ -24,7 +24,7 @@ export function turnFailure(
 
 /**
  * Whether Codex refused a turn's start for its model, effort or speed: a request it calls invalid
- * that names one of them. Only that is read of its words; they are not passed on.
+ * that names one of them.
  */
 export function refusedChoice(error: unknown): boolean {
   return (

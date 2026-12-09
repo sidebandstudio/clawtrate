@@ -275,12 +275,41 @@ export type TaskLine =
   | {
       kind: "skills-left";
       count: number;
+    }
+  /**
+   * `agent-warning`: the agent's program warned, in `text`: its words, one line, a path in them
+   * named only as one, cut to `LINE_WARNING_CHARS`; shown, never followed. At most
+   * `WARNING_LINES_A_TURN` a turn.
+   */
+  | {
+      kind: "agent-warning";
+      text: string;
+    }
+  /** `agent-warnings`: `count` more warnings in a turn than it names, said at its end. */
+  | {
+      kind: "agent-warnings";
+      count: number;
+    }
+  /**
+   * `tool-server-failed`: the agent's program said the tool server `name` did not start for the
+   * bot's session, the engine's own or one of the person's; once a session. `name` is one line, a
+   * path in it named only as one, cut to `LINE_TOOL_SERVER_CHARS`.
+   */
+  | {
+      kind: "tool-server-failed";
+      name: string;
     };
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
 export const LINE_SKILL_CHARS = 100;
 /** At most this many `skill-left` lines a turn; one `skills-left` line counts the rest. */
 export const SKILL_LINES_A_TURN = 5;
+/** The most characters of a warning an `agent-warning` line shows. */
+export const LINE_WARNING_CHARS = 300;
+/** At most this many `agent-warning` lines a turn; one `agent-warnings` line counts the rest. */
+export const WARNING_LINES_A_TURN = 1;
+/** The most characters of a tool server's name a `tool-server-failed` line shows. */
+export const LINE_TOOL_SERVER_CHARS = 100;
 
 /**
  * A file a task's agent made, changed or removed, with what happened to it last: what `task.files`
@@ -361,6 +390,12 @@ export interface Turn {
   endedAt: number | null;
   failureKind: FailureKind | null;
   failureMessage: string | null;
+  /**
+   * For `model-refused`, the program's own words beside `failureMessage`, which is the line a person
+   * reads: one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS`. Not there
+   * when it gave none.
+   */
+  failureDetail?: string;
   /** When a usage limit resets, in milliseconds since the epoch. */
   resetsAt: number | null;
   /**

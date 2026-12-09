@@ -38,7 +38,22 @@ interface Calls {
   "thread/resume": [ThreadResumeParams, ThreadStartResponse];
   "turn/start": [TurnStartParams, TurnStartResponse];
 }
+/**
+ * Two notifications the vendored protocol has no type for, shaped from what Codex sends: a
+ * warning's words, and a tool server's start status by its name.
+ */
+interface WarningNotification {
+  message: string;
+}
+interface McpServerStartupStatusNotification {
+  threadId?: string | null;
+  name: string;
+  status: "starting" | "ready" | "failed";
+  error?: string | null;
+}
 interface Notifications {
+  warning: WarningNotification;
+  "mcpServer/startupStatus/updated": McpServerStartupStatusNotification;
   "thread/started": ThreadStartedNotification;
   "turn/started": TurnStartedNotification;
   "turn/completed": TurnCompletedNotification;
@@ -530,6 +545,48 @@ function fileChanges(): Entry[] {
   ];
 }
 
+/**
+ * What Codex says of itself: a warning and tool servers' start statuses while the conversation
+ * starts, before anyone listens, then two more warnings and a tool server of another conversation
+ * during the turn.
+ */
+function programNotices(): Entry[] {
+  const { threadId, turnId } = ids(8);
+  const both = { threadId, turnId };
+  const open = opening(threadId);
+  const server = (name: string, status: McpServerStartupStatusNotification["status"]) =>
+    note("mcpServer/startupStatus/updated", { threadId, name, status, error: null });
+  return [
+    ...open.slice(0, -1),
+    note("warning", {
+      message:
+        "Under-development features enabled: concurrent_reasoning_summaries. To suppress this " +
+        "warning, set `suppress_unstable_features_warning = true` in /home/person/.codex/config.toml.",
+    }),
+    open.at(-1)!,
+    server("clawtrate", "starting"),
+    server("docs", "starting"),
+    server("clawtrate", "ready"),
+    note("mcpServer/startupStatus/updated", {
+      threadId,
+      name: "docs",
+      status: "failed",
+      error: "connection refused",
+    }),
+    ...startTurn(3, threadId, turnId, "Say hi.", { approvalPolicy: "never", sandboxPolicy: FULL }),
+    note("warning", { message: "Second warning." }),
+    note("warning", { message: "Third warning." }),
+    note("mcpServer/startupStatus/updated", {
+      threadId: "019a0000-0000-7000-8000-0000000000ff",
+      name: "elsewhere",
+      status: "failed",
+    }),
+    note("item/completed", { item: message("msg-1", "Hi."), ...both, completedAtMs: later() }),
+    note("turn/completed", { threadId, turn: turn(turnId, "completed") }),
+    exit("success"),
+  ];
+}
+
 export const HAND_MADE: Record<
   string,
   { readonly description: string; readonly entries: () => Entry[] }
@@ -568,6 +625,11 @@ export const HAND_MADE: Record<
   secrets_in_output: {
     description: "Secrets in a command's output and in streamed text split across two pieces.",
     entries: secretsInOutput,
+  },
+  program_notices: {
+    description:
+      "Warnings and tool servers' start statuses, before anyone listens and during a turn.",
+    entries: programNotices,
   },
 };
 

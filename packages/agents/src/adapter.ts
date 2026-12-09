@@ -349,8 +349,8 @@ export type TurnFailure =
       readonly kind: "not_found" | "not_signed_in" | "process_ended" | "other";
       readonly message?: string;
     }
-  /** The program would not run the turn's model, effort or speed. Its own words are not kept. */
-  | { readonly kind: "model_refused" }
+  /** The program would not run the turn's model, effort or speed; `message`, its own words. */
+  | { readonly kind: "model_refused"; readonly message?: string }
   /** The agent did not answer this step of the protocol in time. */
   | { readonly kind: "no_answer"; readonly step: string; readonly message?: string };
 
@@ -367,6 +367,18 @@ export type TurnEndedEvent =
       readonly failure: TurnFailure;
     };
 
+/**
+ * What the agent's program said of itself and not of a turn, in its own words: a warning, or that
+ * a tool server of the session did not start. One said before anyone listened is given to the
+ * first listener.
+ */
+export interface NoticeEvent {
+  readonly type: "notice";
+  readonly notice:
+    | { readonly kind: "warning"; readonly text: string }
+    | { readonly kind: "tool_server_failed"; readonly name: string };
+}
+
 export type AgentEvent =
   | SessionEvent
   | TurnStartedEvent
@@ -375,4 +387,5 @@ export type AgentEvent =
   | RequestEvent
   | TurnEndedEvent
   | LimitsEvent
-  | CommandsEvent;
+  | CommandsEvent
+  | NoticeEvent;

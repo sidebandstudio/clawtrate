@@ -28,6 +28,9 @@ import { notificationEffect } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
 import { newTurn, type Turn } from "./turn.ts";
 
+/** At most this many notices are kept for a session's first listener. */
+const UNHEARD_NOTICES = 16;
+
 export class CodexSession implements AgentSession {
   readonly #process: CodexProcess;
   readonly #input: OpenSessionInput;
@@ -43,6 +46,8 @@ export class CodexSession implements AgentSession {
   #limits: RateLimitSnapshot | null = null;
   /** The limits last reported, so an update that changes nothing reports nothing. */
   #shownLimits = "";
+  /** Notices said before anyone listened, at most `UNHEARD_NOTICES`, for the first listener. */
+  #unheard: AgentEvent[] = [];
 
   constructor(process: CodexProcess, input: OpenSessionInput, clock?: Clock) {
     this.#process = process;
@@ -84,6 +89,7 @@ export class CodexSession implements AgentSession {
     // What Codex has said of its limits so far, sent before anyone was listening included.
     const known = this.#limits && codexLimits(this.#limits);
     if (known) listener({ type: "limits", limits: known });
+    for (const notice of this.#unheard.splice(0)) listener(notice);
     return () => this.#listeners.delete(listener);
   }
 
@@ -118,7 +124,7 @@ export class CodexSession implements AgentSession {
         error instanceof NoAnswerError
           ? { kind: "no_answer", step: error.step, message }
           : refusedChoice(error)
-            ? { kind: "model_refused" }
+            ? { kind: "model_refused", message }
             : { kind: "other", message };
       this.#end(turn, { failure });
     }
@@ -195,6 +201,7 @@ export class CodexSession implements AgentSession {
         this.#emit({ type: "limits", limits });
       }
     }
+    for (const event of effect.notices ?? []) this.#emit(event);
     const turn = this.#turn;
     if (effect.resolvedRequest !== undefined) {
       for (const event of this.#asks.dismiss(effect.resolvedRequest)) this.#emit(event);
@@ -275,6 +282,10 @@ export class CodexSession implements AgentSession {
     }
     this.#open.track(shown);
     if (shown.type === "session") this.#state = shown;
+    if (shown.type === "notice" && this.#listeners.size === 0) {
+      if (this.#unheard.length < UNHEARD_NOTICES) this.#unheard.push(shown);
+      return;
+    }
     for (const listener of [...this.#listeners]) listener(shown);
   }
 }

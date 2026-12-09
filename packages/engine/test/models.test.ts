@@ -227,6 +227,29 @@ describe("what a turn runs on", () => {
       failureKind: "model-refused",
       failureMessage: MODEL_REFUSED_LINE,
     });
+    expect(e.record.snapshot(e.taskId).turns[0]).not.toHaveProperty("failureDetail");
+  });
+
+  it("keeps a refused model's own words beside its line, one line, bounded, with no path", async () => {
+    const said = `model 'nope' is not supported; see /srv/person/codex/config.toml\n${"x".repeat(900)}`;
+    const refused: ScriptStep[] = [
+      { type: "end", outcome: "failed", failure: { kind: "model_refused", message: said } },
+    ];
+    const other: ScriptStep[] = [
+      { type: "end", outcome: "failed", failure: { kind: "other", message: said } },
+    ];
+    const e = engine(new ScriptedAgent({ turns: [refused, other] }));
+    const ended = await e.turn();
+    const detail = String(ended.payload.failureDetail);
+    expect(ended.payload.failureMessage).toBe(MODEL_REFUSED_LINE);
+    expect(detail.startsWith("model 'nope' is not supported; see [a path] xxx")).toBe(true);
+    expect(detail).not.toMatch(/[\n\r]|srv|person/);
+    expect([...detail].length).toBeLessThanOrEqual(FAILURE_TEXT_MAX_CHARS);
+    expect(e.record.snapshot(e.taskId).turns[0]?.failureDetail).toBe(detail);
+    // Only a refused model keeps them there: another failure's words are its message.
+    const next = await e.turn();
+    expect(next.payload).not.toHaveProperty("failureDetail");
+    expect(e.record.snapshot(e.taskId).turns[1]).not.toHaveProperty("failureDetail");
   });
 });
 

@@ -454,7 +454,8 @@ Each run that `checkin.runs` gives has `turn`: `{ state, failureKind?, failureMe
 - A task's name is asked of a small model. Claude Code's call runs on its fixed small model (`CLAUDE_NAME_MODEL`); Codex's on the first model of the list a look kept whose id holds one of `CODEX_LIGHT_FAMILIES` (`luna`, `mini`, `nano`), or the bot's own model when none does or no list was read, at the lowest effort that model lists and at standard speed (`codexNameModel`).
 - `openSession` takes the bot's folder (`cwd`), the instructions to append, the environment, a subscription's `home`, the engine's tool server and its token, a session id to resume, the model, effort, speed and permission mode, and values no event may show.
 - `AgentSession`: `subscribe`, `startTurn`, `steerTurn`, `interruptTurn` (stop), `respond` (answer a question or an approval) and `close`.
-- Events: `session` (starting, ready, closed, with the agent's own session id), `turn_started`, `message` (the whole text so far), `work_item`, `request`, `turn_ended` (finished, stopped, or failed with a kind such as `usage_limit`, `not_signed_in` or `model_refused`), `limits` (see [Subscriptions](#subscriptions)) and `commands` (see [Commands and skills](#commands-and-skills)).
+- Events: `session` (starting, ready, closed, with the agent's own session id), `turn_started`, `message` (the whole text so far), `work_item`, `request`, `turn_ended` (finished, stopped, or failed with a kind such as `usage_limit`, `not_signed_in` or `model_refused`), `limits` (see [Subscriptions](#subscriptions)), `commands` (see [Commands and skills](#commands-and-skills)) and `notice` (a `warning` or a `tool_server_failed`, in the program's words; one said before anyone listened is given to the first listener).
+- What the program says of itself is a line in the task. A warning is a line of kind `agent-warning` with `text`, one line, a path in it named only as one, cut to `LINE_WARNING_CHARS` (300), at most `WARNING_LINES_A_TURN` (1) a turn and only while a turn of the session runs; a line of kind `agent-warnings` counts the rest at the turn's end. A tool server the program says did not start, the engine's own or one of the person's, is a line of kind `tool-server-failed` with `name`, cleaned the same way and cut to `LINE_TOOL_SERVER_CHARS` (100), once a session. The Codex adapter reads Codex's `warning` and a `failed` status of `mcpServer/startupStatus/updated`; every other notification it does not handle is dropped.
 - Capabilities: `canSteer`, `canResumeAfterRestart`, `permissionModes` and `hasSpeedOption`. An adapter offers only permission modes the agent enforces itself.
 
 The two adapters:
@@ -494,7 +495,7 @@ What a turn runs on is the task's choice over the bot's, field by field (`choice
 
 Fast is off unless a client turned it on, with `bot.create`, `bot.update` or `task.model.set`; no tool of a bot's agent sets it. Even then it goes to the agent only when the kept list says the model can run fast; when it can't, the task's `fastUnavailable` says so.
 
-A program that will not run the turn's model, effort or speed fails the turn with `failureKind` `model-refused` and `failureMessage` `MODEL_REFUSED_LINE`.
+A program that will not run the turn's model, effort or speed fails the turn with `failureKind` `model-refused` and `failureMessage` `MODEL_REFUSED_LINE`, the line a person reads. When the program gave its own words, the turn also has `failureDetail`: those words on one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS` (300), so a wrong reading of them can be seen (schema 26). No other failure has it.
 
 ### Subscriptions
 

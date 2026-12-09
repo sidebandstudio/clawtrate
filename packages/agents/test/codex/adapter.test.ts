@@ -319,6 +319,31 @@ describe("the Codex adapter", () => {
     ]);
   });
 
+  it("passes on Codex's warnings and a tool server that failed to start, nothing for one that started", async () => {
+    // Hand-made from what Codex sends: the vendored protocol has no type for either notification.
+    const play = playCodex("program_notices");
+    const session = await play.open();
+    await session.startTurn(turn("Say hi."));
+    await play.events.until(ended);
+    await play.events.until(closed);
+    play.player.finish();
+    expect(play.events.of("notice")).toEqual([
+      // Said while the conversation started, before anyone listened.
+      {
+        type: "notice",
+        notice: {
+          kind: "warning",
+          text:
+            "Under-development features enabled: concurrent_reasoning_summaries. To suppress this " +
+            "warning, set `suppress_unstable_features_warning = true` in /home/person/.codex/config.toml.",
+        },
+      },
+      { type: "notice", notice: { kind: "tool_server_failed", name: "docs" } },
+      { type: "notice", notice: { kind: "warning", text: "Second warning." } },
+      { type: "notice", notice: { kind: "warning", text: "Third warning." } },
+    ]);
+  });
+
   it("starts Codex with its home set to the session's, on top of the environment as given", async () => {
     const play = playCodex("simple");
     const home = "/tmp/codex-adapter-test-home";
