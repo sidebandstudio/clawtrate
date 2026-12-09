@@ -16,7 +16,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../../ui/src/bridge.tsx";
 import { openMadeBot } from "../../ui/src/bots/NewBotLine.tsx";
-import { setSetupAskHandler, type SetupAsk } from "../../ui/src/bots/setup-ask.ts";
+import { MADE_SETUP_ASK, setSetupAskHandler, type SetupAsk } from "../../ui/src/bots/setup-ask.ts";
 import { EngineLine } from "../../ui/src/EngineLine.tsx";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -195,7 +195,7 @@ describe("the line a bot made a bot, on the engine", () => {
     expect(sent.filter((frame) => frame.kind === "bot.make.undo")).toEqual([]);
   });
 
-  it("opens with the ask to set up, made from the whole job read from the bot", async () => {
+  it("opens with the ask to set up, that sentence alone, and the whole job read from the bot", async () => {
     const { me, make } = await ada();
     const line = await make();
     const asks: SetupAsk[] = [];
@@ -206,8 +206,16 @@ describe("the line a bot made a bot, on the engine", () => {
       forget();
     }
     expect(asks).toEqual([
-      { botId: line.botId, text: setupMessage(JOB), stamp: null, state: "unasked" },
+      { botId: line.botId, text: MADE_SETUP_ASK, stamp: null, state: "unasked", job: JOB },
     ]);
+    expect(MADE_SETUP_ASK).toBe("Set yourself up for the job you were made for.");
+  });
+
+  it("leaves a gateway's ask as it was: the job in it, cut to 400 characters", () => {
+    const long = "Finds flights. ".repeat(100).trim();
+    expect(setupMessage(long)).toBe(
+      `What you're for: ${long.slice(0, 400).trim()}\n\nPlease set yourself up for this. Say back in a few lines what you understood, ask me what you still need to know, and keep your job in your own files.`,
+    );
   });
 });
 

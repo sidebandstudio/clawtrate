@@ -18,7 +18,7 @@ import { useContext, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { OpenTaskContext, type OpenTask } from "../cards/context.tsx";
 import { CloseIcon } from "../icons.tsx";
-import { requestSetupAsk, setupAskFor } from "./setup-ask.ts";
+import { MADE_SETUP_ASK, requestSetupAsk, type SetupAsk } from "./setup-ask.ts";
 
 export const OPEN = "Open";
 export const UNDO = "Undo";
@@ -103,9 +103,9 @@ export function NewBotLines({ bot }: { bot: Bot }) {
 }
 
 /**
- * On the engine, Open: the new bot's main conversation, offering to ask it to set up with the
- * whole job read from the bot (its "What it's for"), never the line's cut one. With no job read,
- * the conversation opens with nothing offered.
+ * On the engine, Open: the new bot's main conversation, offering to ask it to set up, with the
+ * whole job read from the bot (its "What it's for") shown before the press, never the line's cut
+ * one. With no job read, the conversation opens with nothing offered.
  */
 export async function openMadeBot(
   bridge: Pick<ClawtrateBridge, "invoke">,
@@ -117,7 +117,10 @@ export async function openMadeBot(
     (read) => read.job,
     () => null,
   );
-  const ask = job === null ? undefined : setupAskFor(botId, job, null);
+  const ask: SetupAsk | null =
+    job === null || job.trim() === ""
+      ? null
+      : { botId, text: MADE_SETUP_ASK, stamp: null, state: "unasked", job };
   if (ask && requestSetupAsk(ask)) return;
   openTask?.(botId, mainKey);
 }

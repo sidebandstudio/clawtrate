@@ -3,7 +3,7 @@
 // both undone, as the record says it. The items are the engine client's (packages/engine-client/
 // src/fold/transcript.ts); Undo's answer is the fixture's.
 import { test, type Page } from "@playwright/test";
-import { setupMessage, type ClawtrateState, type EngineLine } from "../packages/core/src/index.ts";
+import type { ClawtrateState, EngineLine } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
@@ -99,10 +99,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 test.describe("Open on the made line", () => {
   test.use(contextFor(SIZES[0]!));
 
-  test("shows the whole ask, a long job uncut, before it is pressed", async ({ page }) => {
-    // The bot's own job, read on Open: longer than the line keeps (300), within what an ask holds.
-    const job = `${JOB}. It also keeps a list of the airports I like and the ones I avoid.`;
-    expect(job.length).toBeGreaterThan(300);
+  test("shows the whole job before the ask is pressed, and the ask is that sentence alone", async ({
+    page,
+  }) => {
+    // The bot's own job, read on Open: a few thousand characters, in paragraphs.
+    const job = Array.from({ length: 12 }, (_, n) => `${n + 1}. ${JOB}.`).join("\n\n");
+    expect(job.length).toBeGreaterThan(3000);
     const shown = (await withLines(page, false)).first();
     await page.evaluate((job) => {
       const fixture = (
@@ -123,13 +125,24 @@ test.describe("Open on the made line", () => {
     await shown.getByRole("button", { name: "Open" }).click();
     const ask = page.getByRole("button", { name: "Ask Pip to set up" });
     await expect(ask).toBeVisible();
-    const text = page.getByTestId("setup-ask-text");
-    await expect(text).toHaveText(setupMessage(job), { useInnerText: true });
-    await expect(text).toContainText(job);
-    const sent = await page.evaluate(
-      () => (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent,
-    );
-    expect(sent.filter((command) => command.type === "sendSetupMessage")).toEqual([]);
+    const shownJob = page.getByTestId("setup-ask-job");
+    await expect(shownJob.getByRole("heading")).toHaveText("What it's for");
+    await expect(shownJob.locator("p")).toHaveText(job, { useInnerText: true });
+    // It scrolls in its box: the button stays on the screen.
+    const box = await shownJob.locator("p").evaluate((p) => [p.scrollHeight, p.clientHeight]);
+    expect(box[0]).toBeGreaterThan(box[1]!);
+    await expect(ask).toBeInViewport();
+    const sends = () =>
+      page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter(
+          (command) => command.type === "sendSetupMessage",
+        ),
+      );
+    expect(await sends()).toEqual([]);
+    await ask.click();
+    await expect
+      .poll(async () => (await sends()).map((each) => "text" in each && each.text))
+      .toEqual(["Set yourself up for the job you were made for."]);
   });
 });
 

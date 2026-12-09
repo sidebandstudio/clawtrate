@@ -54,7 +54,7 @@ import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
 import { NewBotLines } from "./bots/NewBotLine.tsx";
-import { askWords, notAskedWords, type SetupAsk } from "./bots/setup-ask.ts";
+import { askWords, JOB_ROW, notAskedWords, type SetupAsk } from "./bots/setup-ask.ts";
 import { useClawtrateState, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
@@ -868,7 +868,7 @@ function EmptyState({
   body,
   busy = false,
   children,
-  text,
+  job,
   note,
 }: {
   bot?: Bot | undefined;
@@ -876,8 +876,8 @@ function EmptyState({
   body: string | null;
   busy?: boolean;
   children?: ReactNode;
-  /** Text shown whole and as written, above its action. */
-  text?: string | undefined;
+  /** A bot's whole job, as written, above its action: "What it's for". */
+  job?: string | undefined;
   /** What became of its action, under it. */
   note?: string | undefined;
 }) {
@@ -889,10 +889,12 @@ function EmptyState({
             {bot && <Avatar bot={bot} />}
             <h1 tabIndex={-1}>{title}</h1>
             {body && <p>{body}</p>}
-            {text && (
-              <p className="empty-text" data-testid="setup-ask-text">
-                {text}
-              </p>
+            {job && (
+              <section className="empty-job" aria-label={JOB_ROW} data-testid="setup-ask-job">
+                <h2>{JOB_ROW}</h2>
+                {/* Read-only, never cut: a long one scrolls in its box, reached by keyboard too. */}
+                <p tabIndex={0}>{job}</p>
+              </section>
             )}
             {children && <div className="empty-actions">{children}</div>}
             {note && <p role="alert">{note}</p>}
@@ -1262,13 +1264,13 @@ export function Conversation({
   /**
    * A bot made with New bot, in its main conversation: its first message to send once the
    * conversation is open (`send`), or, not sent, the line with a button that asks it (#1444).
-   * On the engine, `text` is the ask as it will be sent, shown whole before it is pressed.
+   * On the engine, `job` is a made bot's whole job, shown before the ask is pressed.
    */
   setupAsk?: {
     state: SetupAsk["state"];
     ask: () => void;
     refused?: string | undefined;
-    text?: string;
+    job?: string;
   } | null;
   transcript: Transcript | undefined;
   /** Why the host refused to open this task, while this view doesn't hold it. */
@@ -1645,7 +1647,7 @@ export function Conversation({
         bot={bot}
         title={notAskedWords(bot.name)}
         body={null}
-        text={connection.engine ? setupAsk.text : undefined}
+        job={connection.engine ? setupAsk.job : undefined}
         note={connection.engine ? setupAsk.refused : undefined}
       >
         <button
