@@ -47,7 +47,9 @@ export function ProfileIdentity({
 }) {
   const [opened, setOpened] = useState<Opened | null>(null);
   if (opened?.field === "name" && (!shown || !sameShown(opened.shown, shown))) setOpened(null);
-  const { redact } = useRuntime();
+  const { redact, engine } = useRuntime();
+  // The engine client gives no bot picture yet, so a picture saved here could never be shown.
+  const canPicture = shown !== null && !engine;
   const safeBot =
     bot.avatarUrl && redact(bot.avatarUrl) !== bot.avatarUrl ? { ...bot, avatarUrl: null } : bot;
   const picture = <Avatar bot={safeBot} size={S["avatar-hero"]} primary={bot.isDefault} centred />;
@@ -65,7 +67,7 @@ export function ProfileIdentity({
           justifyContent: "space-between",
         }}
       >
-        {shown ? (
+        {canPicture ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Change ${name}'s picture`}
