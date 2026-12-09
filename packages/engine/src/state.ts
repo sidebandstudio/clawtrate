@@ -254,7 +254,10 @@ export const PROJECTORS: Record<string, Projector> = {
   /** The turn's input given to the agent's program, and the unlinks its note told. */
   "turn.handed"(db, event) {
     TURN_PROJECTORS["turn.handed"]?.(db, event);
-    for (const { messageId, taskId } of event.payload.told as { messageId: string; taskId: string }[]) {
+    for (const { messageId, taskId } of event.payload.told as {
+      messageId: string;
+      taskId: string;
+    }[]) {
       const row = db.prepare("SELECT links_json FROM messages WHERE id = ?").get(messageId);
       if (row === undefined) continue;
       const links = keptLinks(row).map((link) =>

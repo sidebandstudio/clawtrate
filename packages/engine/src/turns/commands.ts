@@ -330,7 +330,8 @@ const PERSON: Record<string, Decider> = {
     if (!state.sentByClient(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
     const turn = state.turnOfMessage(message.id);
     if (turn?.status === "queued") return { refused: "That message is still waiting. Cancel it." };
-    const neverRan = (turn?.status === "failed" || turn?.status === "stopped") && !state.turnRan(turn.id);
+    const neverRan =
+      (turn?.status === "failed" || turn?.status === "stopped") && !state.turnRan(turn.id);
     if (turn === undefined || !neverRan) return { refused: ALREADY_READ };
     return { events: [removed(turn)], effects: [] };
   },
@@ -348,7 +349,11 @@ const PERSON: Record<string, Decider> = {
     if (bytes > 0 && state.unsentFileBytes() + bytes > MAX_UNSENT_FILE_BYTES) {
       return { refused: TOO_MUCH_WAITING };
     }
-    const returned = { kind: "files.returned", taskId: turn.taskId, payload: { messageId: message.id } };
+    const returned = {
+      kind: "files.returned",
+      taskId: turn.taskId,
+      payload: { messageId: message.id },
+    };
     const answer = {
       text: message.text,
       links: message.links.map((link) => link.taskId),

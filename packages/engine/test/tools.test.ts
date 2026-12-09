@@ -1145,6 +1145,27 @@ describe("tools for agents", () => {
     await expectState("gone");
   });
 
+  it("refuses a thread the person unlinked, unless another message of the task still links it", async () => {
+    const { e, linked, mine, call } = await linking();
+    const sent = e.commit("message.send", { taskId: mine.taskId, text: "See", links: [linked] });
+    const again = e.commit("message.send", { taskId: mine.taskId, text: "Also", links: [linked] });
+    const [first, second] = [sent, again].map((each) => each.receipt.made[0]);
+    e.release();
+    await e.worker.drain();
+    const UNLINKED = { text: "That thread is no longer linked.", error: true };
+
+    e.commit("message.unlink", { messageId: first, taskId: linked });
+    // The other message still links it.
+    expect((await call("read_task", { task_id: linked })).error).toBe(false);
+    e.commit("message.unlink", { messageId: second, taskId: linked });
+    expect(await call("read_task", { task_id: linked })).toEqual(UNLINKED);
+    // Unlinked wins over what became of the thread.
+    e.commit("task.delete", { taskId: linked });
+    expect(await call("read_task", { task_id: linked })).toEqual(UNLINKED);
+    const shown = e.record.snapshot(mine.taskId).messages.flatMap((each) => each.links);
+    expect(shown.map((link) => link.state)).toEqual(["unlinked", "unlinked"]);
+  });
+
   // Both are meant: a link is the linking task's, whoever's turn reads it, and lasts as long as
   // its message is there.
   it("lets a check-in's turn in the linking task read a linked task, and a restore bring it back", async () => {
