@@ -16,6 +16,19 @@ type Row = Record<string, unknown>;
 const orNull = <T>(value: unknown, as: (value: unknown) => T): T | null =>
   value === null || value === undefined ? null : as(value);
 
+/**
+ * Whether a turn's message was given to the agent's program (it has the handover mark), or the
+ * turn has an item or a request: the one rule a turn's `handed` and `message.delete` go by.
+ */
+const HANDED = `(EXISTS (SELECT 1 FROM messages
+    WHERE messages.id = turns.message_id AND messages.handed_at IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM items WHERE items.turn_id = turns.id)
+  OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id))`;
+
+/** The turns' rows as `toTurn` reads them, each with its `handed`. */
+export const TURNS = `SELECT turns.*, ${HANDED} AS handed FROM turns`;
+
+/** A row of `TURNS`. */
 export const toTurn = (row: Row): Turn => ({
   id: String(row.id),
   taskId: String(row.task_id),
@@ -30,6 +43,7 @@ export const toTurn = (row: Row): Turn => ({
   failureMessage: orNull(row.failure_message, String),
   resetsAt: orNull(row.resets_at, Number),
   stopReason: row.stop_reason === "limit" ? "limit" : null,
+  handed: row.handed === 1,
 });
 
 export const toItem = (row: Row): WorkItem => ({
@@ -56,7 +70,7 @@ export const toRequest = (row: Row): AgentRequest => ({
 });
 
 export const turnsOf = (db: DatabaseSync, taskId: string): Turn[] =>
-  db.prepare("SELECT * FROM turns WHERE task_id = ? ORDER BY rowid").all(taskId).map(toTurn);
+  db.prepare(`${TURNS} WHERE task_id = ? ORDER BY rowid`).all(taskId).map(toTurn);
 
 export const itemsOf = (db: DatabaseSync, taskId: string): WorkItem[] =>
   db.prepare("SELECT * FROM items WHERE task_id = ? ORDER BY rowid").all(taskId).map(toItem);
@@ -70,7 +84,6 @@ type TurnView = Pick<
   | "runningTurn"
   | "activeTurns"
   | "turnOfMessage"
-  | "turnRan"
   | "request"
   | "openRequests"
   | "unfinishedTurns"
@@ -82,26 +95,15 @@ export function turnView(db: DatabaseSync): TurnView {
     return row === undefined ? undefined : toTurn(row);
   };
   return {
-    turn: (id) => turn("SELECT * FROM turns WHERE id = ?", id),
+    turn: (id) => turn(`${TURNS} WHERE id = ?`, id),
     runningTurn: (taskId) =>
-      turn("SELECT * FROM turns WHERE task_id = ? AND status = 'running' LIMIT 1", taskId),
+      turn(`${TURNS} WHERE task_id = ? AND status = 'running' LIMIT 1`, taskId),
     activeTurns: (taskId) =>
       db
-        .prepare(
-          "SELECT * FROM turns WHERE task_id = ? AND status IN ('queued', 'running') ORDER BY rowid",
-        )
+        .prepare(`${TURNS} WHERE task_id = ? AND status IN ('queued', 'running') ORDER BY rowid`)
         .all(taskId)
         .map(toTurn),
-    turnOfMessage: (messageId) => turn("SELECT * FROM turns WHERE message_id = ?", messageId),
-    turnRan: (turnId) =>
-      db
-        .prepare(
-          `SELECT 1 FROM turns WHERE id = ? AND (EXISTS (SELECT 1 FROM messages
-               WHERE messages.id = turns.message_id AND messages.handed_at IS NOT NULL)
-             OR EXISTS (SELECT 1 FROM items WHERE turn_id = turns.id)
-             OR EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id))`,
-        )
-        .get(turnId) !== undefined,
+    turnOfMessage: (messageId) => turn(`${TURNS} WHERE message_id = ?`, messageId),
     request(turnId, id) {
       const row = db.prepare("SELECT * FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id);
       return row === undefined ? undefined : toRequest(row);
@@ -114,7 +116,7 @@ export function turnView(db: DatabaseSync): TurnView {
     unfinishedTurns: () =>
       db
         .prepare(
-          `SELECT * FROM turns WHERE status = 'running' OR (status = 'queued' AND NOT EXISTS (
+          `${TURNS} WHERE status = 'running' OR (status = 'queued' AND NOT EXISTS (
              SELECT 1 FROM effects WHERE effects.kind = 'turn.start' AND effects.status = 'pending'
                AND json_extract(effects.payload_json, '$.turnId') = turns.id))
            ORDER BY rowid`,

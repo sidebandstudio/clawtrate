@@ -44,6 +44,7 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
     failureMessage: null,
     resetsAt: null,
     stopReason: null,
+    handed: false,
   };
 }
 
@@ -142,6 +143,8 @@ export const PROJECT: Record<string, Projector> = {
         createdAt: at,
         startedAt: at,
         endedAt: at,
+        // As the engine reads it: a turn with a work item reached the agent.
+        handed: (items ?? []).some((item) => String(item.turnId) === String(each.id)),
       };
     });
     const written: Message[] = (messages ?? []).map((each) => {

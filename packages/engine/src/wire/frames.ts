@@ -355,6 +355,12 @@ export interface Turn {
    * end when it ended stopped. Null for a person's stop and every other end.
    */
   stopReason: StopReason | null;
+  /**
+   * Whether the message that started it was given to the agent's program: false until then, and
+   * for a turn that ended without it. A person's message whose turn ended with it false can be
+   * removed with `message.delete`; with it true it cannot.
+   */
+  handed: boolean;
 }
 
 export interface WorkItem {

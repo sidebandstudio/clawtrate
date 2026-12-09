@@ -116,11 +116,6 @@ export interface StateView
   activeTurns(taskId: string): Turn[];
   turnOfMessage(messageId: string): Turn | undefined;
   /**
-   * Whether the turn's message was given to the agent's program (it has the handover mark), or
-   * the turn has an item or a request.
-   */
-  turnRan(turnId: string): boolean;
-  /**
    * Whether the message is a person's own: not a bot's, not a check-in's, not an imported one.
    * The same condition the reach of its links goes by.
    */

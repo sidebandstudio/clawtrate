@@ -102,11 +102,19 @@ const startOf = (taskId: string, turnId: string, messageId: string): NewEffect =
   diesWithAgent: true,
 });
 
-/** A turn for the message, waiting in its task's lane. */
-function queueTurn(taskId: string, messageId: string, newId: () => string): Decided {
+/**
+ * A turn for the message, waiting in its task's lane. `handed`: whether the message was given to
+ * the agent's program already, which a new turn with no item or request has from its message.
+ */
+function queueTurn(
+  taskId: string,
+  messageId: string,
+  newId: () => string,
+  handed = false,
+): Decided {
   const turnId = newId();
   return {
-    events: [{ kind: "turn.queued", taskId, payload: { turnId, messageId } }],
+    events: [{ kind: "turn.queued", taskId, payload: { turnId, messageId, handed } }],
     effects: [startOf(taskId, turnId, messageId)],
   };
 }
@@ -318,7 +326,7 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
     return { events: [{ kind: "turn.cancelled", taskId, payload }], effects: [] };
   }
   if (turn.status !== "running" || turn.stopRequested) return NOTHING;
-  const payload = { turnId, ...(reason === undefined ? {} : { reason }) };
+  const payload = { turnId, handed: turn.handed, ...(reason === undefined ? {} : { reason }) };
   return {
     events: [{ kind: "turn.stopping", taskId, payload }],
     effects: [{ kind: "turn.interrupt", payload: { taskId, turnId } }],
@@ -377,8 +385,9 @@ const PERSON: Record<string, Decider> = {
   },
 
   /**
-   * A person's message whose turn failed or was stopped before the agent's program was given it,
-   * removed with its turn, files and links. The program never had it, so nothing it keeps changes.
+   * A person's message whose turn ended before the agent's program was given it (its `handed` is
+   * false), removed with its turn, files and links. The program never had it, so nothing it keeps
+   * changes.
    */
   "message.delete"(state, command) {
     const message = state.message(text(command, "messageId") ?? "");
@@ -386,9 +395,9 @@ const PERSON: Record<string, Decider> = {
     if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
     const turn = state.turnOfMessage(message.id);
     if (turn?.status === "queued") return { refused: "That message is still waiting. Cancel it." };
-    const neverRan =
-      (turn?.status === "failed" || turn?.status === "stopped") && !state.turnRan(turn.id);
-    if (turn === undefined || !neverRan) return { refused: ALREADY_READ };
+    if (turn === undefined || turn.status === "running" || turn.handed) {
+      return { refused: ALREADY_READ };
+    }
     return { events: [removed(turn)], effects: [] };
   },
 
@@ -550,6 +559,7 @@ const RUNNER: Record<string, Decider> = {
       turnId: turn.id,
       canSteer: command.payload.canSteer === true,
       fastUnavailable: command.payload.fastUnavailable === true,
+      handed: turn.handed,
     };
     return { events: [{ kind: "turn.began", taskId: turn.taskId, payload }], effects: [] };
   },
@@ -559,7 +569,7 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const told = Array.isArray(command.payload.told) ? command.payload.told : [];
-    const payload = { turnId: turn.id, told };
+    const payload = { turnId: turn.id, told, handed: true };
     return { events: [{ kind: "turn.handed", taskId: turn.taskId, payload }], effects: [] };
   },
 
@@ -596,7 +606,7 @@ const RUNNER: Record<string, Decider> = {
         {
           kind: "turn.ended",
           taskId: turn.taskId,
-          payload: { turnId: turn.id, status, ...failure, ...why },
+          payload: { turnId: turn.id, status, ...failure, ...why, handed: turn.handed },
         },
       ],
       effects: [],
@@ -718,7 +728,7 @@ const RUNNER: Record<string, Decider> = {
   "message.requeue"(state, command, newId) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message?.status !== "steered") return NOTHING;
-    return queueTurn(message.taskId, message.id, newId);
+    return queueTurn(message.taskId, message.id, newId, state.given(message.id));
   },
 
   /** An answer the turn was no longer there to take. */
@@ -738,7 +748,12 @@ const RUNNER: Record<string, Decider> = {
       events.push({
         kind: "turn.ended",
         taskId,
-        payload: { turnId, status: "stopped", failureKind: "engine-restarted" },
+        payload: {
+          turnId,
+          status: "stopped",
+          failureKind: "engine-restarted",
+          handed: turn.handed,
+        },
       });
       const ordinal = ordinals.get(taskId) ?? nextOrdinal(state, taskId);
       ordinals.set(taskId, ordinal + 1);
