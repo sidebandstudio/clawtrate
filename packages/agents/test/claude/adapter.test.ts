@@ -729,4 +729,41 @@ describe("a person's files, sent to Claude Code", () => {
       text: "steering fixture observed",
     });
   });
+
+  const links = [
+    { taskId: "task-1", name: "Plan" },
+    { taskId: "task-2", name: "Notes" },
+  ];
+  const linked =
+    "<linked-tasks>The person linked tasks you may read with read_task: " +
+    '"Plan" with task_id "task-1"; "Notes" with task_id "task-2"</linked-tasks>';
+
+  it("names the tasks the person linked after the files and ahead of the words", async () => {
+    const recording = expecting(
+      "simple/claude_transcript.ndjson",
+      "prompt.offer:1",
+      (text) => `${line(notes)}\n\n${linked}\n\n${text}`,
+    );
+    const played = play(recording);
+    const watched = await open(played);
+    const [text] = prompts(loadRecording("simple/claude_transcript.ndjson"));
+    await watched.session.startTurn({ turnId: "t1", text: text!, files: [notes], links });
+    await watched.closed();
+    played.player.finish();
+  });
+
+  it("carries a steer's links into the running turn", async () => {
+    const recording = expecting(
+      "message_steering/claude_transcript.ndjson",
+      "prompt.offer:2",
+      (text) => `${linked}\n\n${text}`,
+    );
+    const played = play(recording);
+    const [initial, steer] = prompts(recording);
+    const watched = await open(played);
+    await watched.session.startTurn({ turnId: "t1", text: initial!, files: [] });
+    await watched.session.steerTurn({ text: steer!, links });
+    expect(await watched.ended("t1")).toMatchObject({ outcome: "finished" });
+    played.player.finish();
+  });
 });

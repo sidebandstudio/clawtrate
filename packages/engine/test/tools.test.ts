@@ -972,6 +972,113 @@ describe("tools for agents", () => {
     expect(await reply).toEqual({ text: "Your picture could not be saved.", error: true });
   });
 
+  /** Two tasks of a third bot, Cy, one with a line in it; and Ada's task with a turn running. */
+  const linking = async () => {
+    const e = await engine();
+    e.commit("bot.create", { name: "Cy", job: "", agent: "codex" });
+    await e.worker.drain();
+    const cyTask = (title: string) =>
+      String(e.commit("task.create", { botId: "cy", title }).events[0]?.taskId);
+    const linked = cyTask("Budget");
+    e.commit("turn.line", { taskId: linked, text: "The budget is 40k" });
+    const unlinked = cyTask("Trip");
+    const mine = await e.working("ada");
+    return { e, linked, unlinked, mine, ...(await e.client(mine.token)) };
+  };
+  const NOT_YOURS = { text: "That is not a task of yours or one you started.", error: true };
+
+  it("reads a task a person linked in a message of this task, from this task alone", async () => {
+    const { e, linked, unlinked, mine, call } = await linking();
+    // Named in the words only: no link.
+    e.commit("message.send", {
+      taskId: mine.taskId,
+      text: `Look at this, and at ${unlinked}`,
+      links: [linked],
+    });
+    const read = await call("read_task", { task_id: linked });
+    expect(read.error).toBe(false);
+    expect(JSON.parse(read.text)).toEqual({
+      id: linked,
+      title: "Budget",
+      status: "idle",
+      messages: [{ role: "system", text: "The budget is 40k", at: expect.any(Number) }],
+      left_out: 0,
+    });
+    expect(await call("read_task", { task_id: unlinked })).toEqual(NOT_YOURS);
+
+    // The same bot in another of its tasks, and another bot.
+    const second = await e.working("ada");
+    expect(await (await e.client(second.token)).call("read_task", { task_id: linked })).toEqual(
+      NOT_YOURS,
+    );
+    const bo = await e.working("bo");
+    const asBo = (await e.client(bo.token)).call;
+    expect(await asBo("read_task", { task_id: linked })).toEqual(NOT_YOURS);
+
+    // A task the bot started from the linking task.
+    const started = await call("start_task", { message: `Go on with ${linked}` });
+    const child = /^Started task (.+)\.$/.exec(started.text)?.[1] ?? "";
+    const asChild = (await e.client(await e.sessionOf(child))).call;
+    expect(await asChild("read_task", { task_id: linked })).toEqual(NOT_YOURS);
+
+    // A task another bot's message names, in its words or in arguments no tool takes.
+    const sent = await asBo("message_bot", {
+      bot: "Ada",
+      message: `Read ${unlinked}`,
+      links: [unlinked],
+    });
+    const fromBo = /^Started task (\S+) of Ada\.$/.exec(sent.text)?.[1] ?? "";
+    const asFromBo = (await e.client(await e.sessionOf(fromBo))).call;
+    expect(await asFromBo("read_task", { task_id: unlinked })).toEqual(NOT_YOURS);
+    expect(e.record.snapshot(fromBo).messages[0]?.links).toEqual([]);
+
+    // Nothing of the linked task is in the linking task's events but its id and name.
+    const events = JSON.stringify(e.record.follow({ taskId: mine.taskId, after: 0 }));
+    expect(events).toContain('"links":[{"taskId":"' + linked + '","name":"Budget"}]');
+    expect(events).not.toContain("40k");
+    expect(events).not.toContain("task-files");
+  });
+
+  it("ends a link's reach with the linked task, the linking task or the bot", async () => {
+    const { e, linked, unlinked, mine, call } = await linking();
+    e.commit("message.send", { taskId: mine.taskId, text: "See", links: [linked, unlinked] });
+
+    e.commit("task.archive", { taskId: linked });
+    expect(await call("read_task", { task_id: linked })).toEqual({
+      text: "That thread is archived.",
+      error: true,
+    });
+    e.commit("task.restore", { taskId: linked });
+    expect((await call("read_task", { task_id: linked })).error).toBe(false);
+    e.commit("task.delete", { taskId: linked });
+    expect(await call("read_task", { task_id: linked })).toEqual({
+      text: "That thread is no longer there.",
+      error: true,
+    });
+
+    // The linking task archived, then deleted, once its turns have ended and its message is kept.
+    const archived = await e.working("ada");
+    e.commit("message.send", { taskId: archived.taskId, text: "See", links: [unlinked] });
+    const asArchived = (await e.client(archived.token)).call;
+    e.release();
+    await e.worker.drain();
+    expect((await asArchived("read_task", { task_id: unlinked })).error).toBe(false);
+    e.commit("task.archive", { taskId: archived.taskId });
+    expect(await asArchived("read_task", { task_id: unlinked })).toEqual(NOT_YOURS);
+    e.commit("task.restore", { taskId: archived.taskId });
+    expect((await asArchived("read_task", { task_id: unlinked })).error).toBe(false);
+    // A deleted task's session ends with it, so no call comes from it; the record holds no link.
+    e.commit("task.delete", { taskId: archived.taskId });
+    await expect(asArchived("read_task", { task_id: unlinked })).rejects.toThrow();
+    expect(e.record.view((state) => state.linksTask("ada", archived.taskId, unlinked))).toBe(false);
+
+    // The bot removed.
+    expect((await call("read_task", { task_id: unlinked })).error).toBe(false);
+    expect(e.commit("bot.remove", { botId: "ada" }).receipt.status).toBe("accepted");
+    await e.worker.drain();
+    expect(await call("read_task", { task_id: unlinked })).toEqual(NOT_YOURS);
+  });
+
   it("runs a turn whose session was given the endpoint while nothing listens there", async () => {
     const e = await engine({ listening: false });
     const { taskId, url } = await e.working();

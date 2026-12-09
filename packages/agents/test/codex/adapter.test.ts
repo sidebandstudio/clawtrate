@@ -476,5 +476,50 @@ describe("the Codex adapter", () => {
         { type: "localImage", path: picture.path },
       ]);
     });
+
+    const links = [
+      { taskId: "task-1", name: "Plan" },
+      { taskId: "task-2", name: "Notes" },
+    ];
+    const linked =
+      "<linked-tasks>The person linked tasks you may read with read_task: " +
+      '"Plan" with task_id "task-1"; "Notes" with task_id "task-2"</linked-tasks>';
+    /** Compared with the recording as the person's words alone. */
+    const wordsOnly = (method: string) => (frame: unknown) => {
+      const copy = normalize(frame) as { method?: string; params?: { input?: Frame[] } };
+      if (copy.method !== method || copy.params?.input === undefined) return copy;
+      copy.params.input = copy.params.input.map((item) => ({
+        ...item,
+        text: String(item.text).replace(/^(?:<attached-files>.*\n\n)?<linked-tasks>.*\n\n/, ""),
+      }));
+      return copy;
+    };
+
+    it("names the tasks the person linked after the files and ahead of the words", async () => {
+      const play = playCodex("simple", { normalize: wordsOnly("turn/start") });
+      const session = await play.open();
+      const text = recordedText(play.recording, "turn/start");
+      await session.startTurn({ ...turn(text), files: [notes], links });
+      await play.events.until(ended);
+      await play.events.until(closed);
+      play.player.finish();
+      expect(play.sent.find((frame) => frame.method === "turn/start")?.params?.input).toEqual([
+        { type: "text", text: `${named(notes)}\n\n${linked}\n\n${text}`, text_elements: [] },
+      ]);
+    });
+
+    it("carries a steer's links into the running turn", async () => {
+      const play = playCodex("message_steering", { normalize: wordsOnly("turn/steer") });
+      const session = await play.open();
+      await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+      const text = recordedText(play.recording, "turn/steer");
+      await session.steerTurn({ text, links });
+      expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+      await play.events.until(closed);
+      play.player.finish();
+      expect(play.sent.find((frame) => frame.method === "turn/steer")?.params?.input).toEqual([
+        { type: "text", text: `${linked}\n\n${text}`, text_elements: [] },
+      ]);
+    });
   });
 });
