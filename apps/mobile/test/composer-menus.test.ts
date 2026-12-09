@@ -325,7 +325,7 @@ describe("F-649: task keys in the iPhone composer", () => {
   const backupRow = "Backups, Task, Otto";
   const tripRow = "Travel plans, Task, Otto";
 
-  async function taskPicker() {
+  async function taskPicker(screen: Screen = {}) {
     const gateway = identifiedGateway(identity);
     const tasks = new Map(
       [TASK, OTHER, trip].map((task) => [
@@ -341,9 +341,15 @@ describe("F-649: task keys in the iPhone composer", () => {
       session: tasks.get((params as { key: string }).key) ?? null,
     });
     lists(gateway);
+    let made = 0;
+    gateway.handlers["sessions.create"] = () => ({
+      ok: true,
+      key: `agent:otto:fresh-${++made}`,
+      sessionId: `s-${made}`,
+    });
     const { client } = await openTask({ gateway });
     const store = memoryStorage();
-    const drawn = await draw(client, {}, createDrafts(store, client.store));
+    const drawn = await draw(client, screen, createDrafts(store, client.store));
     await focus(drawn);
     return {
       drawn,
@@ -392,6 +398,60 @@ describe("F-649: task keys in the iPhone composer", () => {
     ).toHaveLength(0);
     await press(one(drawn, "composer-task-remove"));
     expect(drawn.drafts.taskKeys(key)).toEqual([]);
+    client.stop();
+  });
+
+  /** Each command of this type that was sent, by the tasks it links: "none" without the field. */
+  const linkKeysOf = (drawn: Drawn, type: "sendMessage" | "createTask") =>
+    drawn.commands.flatMap((command) =>
+      command.type === type ? ["linkKeys" in command ? command.linkKeys : "none"] : [],
+    );
+  /** Send's sheet, opened with a long press, and the choice made from it. */
+  const fromSendSheet = async (drawn: Drawn, choice: string) => {
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
+    const sheet = native.sheets.at(-1)!;
+    await act(async () => sheet.choose(sheet.options.options.indexOf(choice)));
+    await flush();
+  };
+
+  it("names the chips' tasks on a send and on Start as new task, and only with chips", async () => {
+    const { drawn, client } = await taskPicker();
+    const linkBackups = async (words: string) => {
+      await typeAt(drawn, "@Back");
+      await flush();
+      await choose(drawn, backupRow);
+      await typeAt(drawn, words);
+      await flush();
+    };
+    await typeAt(drawn, "Plain words");
+    await press(one(drawn, "send"));
+    await flush();
+    await linkBackups("Read this");
+    await press(one(drawn, "send"));
+    await flush();
+    expect(linkKeysOf(drawn, "sendMessage")).toEqual(["none", [OTHER.key]]);
+
+    await typeAt(drawn, "A fresh start");
+    await fromSendSheet(drawn, "Start as new task");
+    await linkBackups("A fresh start with this");
+    await fromSendSheet(drawn, "Start as new task");
+    expect(linkKeysOf(drawn, "createTask")).toEqual(["none", [OTHER.key]]);
+    client.stop();
+  });
+
+  it("names the chips' tasks on a new task's first message, and only with chips", async () => {
+    const { drawn, client } = await taskPicker({ newTask: true });
+    await typeAt(drawn, "Plain words");
+    await press(one(drawn, "send"));
+    await flush();
+    await typeAt(drawn, "@Back");
+    await flush();
+    await choose(drawn, backupRow);
+    await typeAt(drawn, "Read this");
+    await flush();
+    await press(one(drawn, "send"));
+    await flush();
+    expect(linkKeysOf(drawn, "createTask")).toEqual(["none", [OTHER.key]]);
     client.stop();
   });
 

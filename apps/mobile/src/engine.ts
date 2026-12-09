@@ -2,10 +2,16 @@
 // start (`runtime.ts`). What the screens call on core's client directly is sent here as its bridge
 // command, which the session answers or refuses, or is refused at once when it has none.
 
-import type { BridgeCommand, BridgeSession, ClawtrateClient } from "@clawtrate/core";
+import type {
+  AttachmentStore,
+  BridgeCommand,
+  BridgeSession,
+  ClawtrateClient,
+} from "@clawtrate/core";
 import {
   createEngineClient,
   createEngineSession,
+  ENGINE_SEND_LIMITS,
   NotAvailable,
   type EngineClient,
   type EngineSocket,
@@ -57,12 +63,14 @@ function closedSocket(): EngineSocket {
 /**
  * The engine at `url` alone hears the credential, the owner's or a device session's: a connect to
  * any other address, typed or saved, is refused before the engine's client sees it. `dials` limits
- * how many more times the client may dial, from when a session is let go (`forgetEngine`).
+ * how many more times the client may dial, from when a session is let go (`forgetEngine`). A
+ * message's files are held in `attachments`, made with the engine's limits (`ENGINE_ATTACHMENTS`).
  */
 export function engineClient(
   open: (url: string) => EngineSocket,
   url: string,
   as: { credential: string } | { device: PairedDevice },
+  attachments: AttachmentStore,
 ): {
   client: PhoneClient;
   session: BridgeSession;
@@ -76,8 +84,9 @@ export function engineClient(
     left -= 1;
     return open(address);
   };
-  const engine = createEngineClient({ open: gated, ...as });
-  const engineSession = createEngineSession(engine);
+  // The composer checks a message against the limits `attachments` holds files to.
+  const engine = createEngineClient({ open: gated, ...as, fileLimits: ENGINE_SEND_LIMITS });
+  const engineSession = createEngineSession(engine, { attachments });
   const elsewhere = (command: BridgeCommand) => command.type === "connect" && command.url !== url;
   const session: BridgeSession = {
     ...engineSession,
