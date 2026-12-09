@@ -17,6 +17,7 @@ import {
 } from "@clawtrate/core";
 import { ENSEMBLE, showEnsemble } from "../presentation/ensemble.ts";
 import {
+  breakableAddress,
   CLEARTEXT_WORDS,
   codeProblemWords,
   CONNECT_WORDS as W,
@@ -55,6 +56,7 @@ import { addressAttemptInProgress, addressSubmission } from "../address.ts";
 import { Creature } from "../components/Creature.tsx";
 import { BackIcon, EyeIcon } from "../components/icons.tsx";
 import { SwipeBack } from "../components/SwipeBack.tsx";
+import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
 import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
 import { savedConnectAddress } from "../host/gateways.ts";
 import { checkPairing } from "../gateway-actions.ts";
@@ -863,9 +865,12 @@ export function SetupCodeEntry({
         accessibilityRole="header"
         weight="strong"
         size={S["text-title"]}
+        // As large as a header grows: larger, no part of an address fits on a line.
+        maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
         style={paste && { textAlign: "center" }}
+        {...(address && { accessibilityLabel: C.connectTo(address) })}
       >
-        {address ? C.connectTo(address) : page.name === "scan" ? C.scan : C.paste}
+        {address ? C.connectTo(breakableAddress(address)) : page.name === "scan" ? C.scan : C.paste}
       </Txt>
       {page.name === "scan" && (
         <>
@@ -912,8 +917,13 @@ export function SetupCodeEntry({
             onPress={() => inspect("paste", value)}
             testID="review-setup-code"
           />
+          {/* A refused engine code is spent: only another code can follow. */}
           {page.problem && source === "scan" && (
-            <Button label={W.tryAgain} large onPress={restart} />
+            <Button
+              label={page.engineHost === undefined ? W.tryAgain : C.scan}
+              large
+              onPress={restart}
+            />
           )}
           {!engine && (
             <Button
@@ -928,8 +938,11 @@ export function SetupCodeEntry({
       )}
       {page.name === "review" && address && (
         <>
-          <Txt testID="setup-code-address">
-            {isLoopback(address) ? C.addressHere(address) : C.address(address)}
+          <Txt
+            testID="setup-code-address"
+            accessibilityLabel={(isLoopback(address) ? C.addressHere : C.address)(address)}
+          >
+            {(isLoopback(address) ? C.addressHere : C.address)(breakableAddress(address))}
           </Txt>
           {/* An engine's link says only where it leads: when its code was made, the phone can't tell. */}
           {!page.engine && (

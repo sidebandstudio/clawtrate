@@ -3,6 +3,7 @@ import {
   gatewayStamp,
   sameStamp,
   type ClawtrateState,
+  type ProviderLimit,
   type ProviderLimits,
   type UsagePeriod,
   type UsageReport,
@@ -49,6 +50,7 @@ import { useInFront } from "../components/motion.ts";
 import { SettingsDivider, SettingsGroup, settingsRowStyle } from "../components/SettingsRows.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
+import { NOT_YET } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import {
@@ -98,10 +100,17 @@ function Bar({ width, limit, warning }: { width: number; limit?: boolean; warnin
   );
 }
 
+/** Each entry's key: its agent and name, or its place where another entry has both. */
+function entryKeys(providers: readonly ProviderLimit[]): string[] {
+  const named = providers.map((each) => JSON.stringify([each.provider, each.displayName]));
+  return named.map((key, at) => (named.indexOf(key) === named.lastIndexOf(key) ? key : `${at}`));
+}
+
 function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: string) => string }) {
-  const windows = limits.providers.flatMap((provider) =>
+  const keys = entryKeys(limits.providers);
+  const windows = limits.providers.flatMap((provider, at) =>
     provider.windows.map((window, index) => ({
-      id: `${provider.provider}:${index}`,
+      id: `${keys[at]}:${index}`,
       ...limitWords(
         clean(provider.displayName),
         { ...window, label: clean(window.label) },
@@ -142,16 +151,17 @@ function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: st
           <Bar width={window.width} limit warning={window.tone === "warn"} />
         </View>
       ))}
-      {limits.providers
-        .filter((provider) => provider.windows.length === 0)
-        .map((provider) => (
-          <Note key={provider.provider}>
-            {silentLimit(
-              clean(provider.displayName),
-              provider.error === null ? null : clean(provider.error),
-            )}
-          </Note>
-        ))}
+      {limits.providers.map(
+        (provider, at) =>
+          provider.windows.length === 0 && (
+            <Note key={keys[at]}>
+              {silentLimit(
+                clean(provider.displayName),
+                provider.error === null ? null : clean(provider.error),
+              )}
+            </Note>
+          ),
+      )}
     </>
   );
 }
@@ -167,7 +177,8 @@ function ReportNotice({
 }) {
   if (!result) return <Note>{name === null ? USAGE_LOADING : botUsageLoading(name)}</Note>;
   if (result.status === "unavailable") return <Note>{TOO_OLD}</Note>;
-  if (result.status === "ready") return null;
+  // The engine keeps no counts: its report is never read.
+  if (result.status === "ready" || result.status === "not-yet") return null;
   const message =
     result.status === "busy"
       ? "Clawtrate is reading other usage from the gateway first."
@@ -438,7 +449,7 @@ export function Usage({
     >
       {botId === null ? (
         <>
-          <Heading>Provider limits</Heading>
+          <Heading>Limits</Heading>
           {fresh?.limits?.status === "ready" ? (
             <LimitList
               limits={fresh.limits.value}
@@ -446,6 +457,8 @@ export function Usage({
             />
           ) : fresh?.limits?.status === "unavailable" ? (
             <Note>This gateway doesn't report provider limits.</Note>
+          ) : fresh?.limits?.status === "not-yet" ? (
+            <Note testID="usage-limits-not-yet">{NOT_YET.limits}</Note>
           ) : fresh?.limits?.status === "error" ? (
             <>
               <Note>{`${LIMITS_ERROR} ${fresh.limits.message}`}</Note>

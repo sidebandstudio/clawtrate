@@ -7,6 +7,7 @@ import {
   type UsagePeriod,
   type UsageReport,
 } from "@clawtrate/core";
+import { notAvailable } from "./not-available.ts";
 
 type Send = <C extends BridgeCommand>(
   command: C,
@@ -23,6 +24,8 @@ type Request = {
 export type UsageResult<T> =
   | { status: "ready"; value: T }
   | { status: "unavailable" }
+  /** The engine doesn't answer it yet (`not-available.ts`). */
+  | { status: "not-yet" }
   | { status: "error"; message: string }
   | { status: "busy" };
 
@@ -59,6 +62,7 @@ async function result<T>(
   try {
     return { status: "ready", value: await read() };
   } catch (error) {
+    if (notAvailable(error)) return { status: "not-yet" };
     const message = safeError(error);
     if (
       (typeof error === "object" &&

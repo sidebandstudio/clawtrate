@@ -642,7 +642,9 @@ describe("the keyboard and the app's appearance", () => {
     expect(redeem).not.toHaveBeenCalled();
     expect(onConnect).not.toHaveBeenCalled();
     expect(JSON.stringify(renderer.toJSON())).not.toContain(candidate);
-    expect(element("Text", "setup-code-address").children.join("")).toContain("gateway.example");
+    expect(element("Text", "setup-code-address").props.accessibilityLabel).toContain(
+      "gateway.example",
+    );
     expect(element("Text", "setup-code-expiry").children.join("")).toMatch(/^Expires at /);
     await act(async () =>
       element("Pressable", "connect-setup-code").props.onPress({ nativeEvent: {} }),
