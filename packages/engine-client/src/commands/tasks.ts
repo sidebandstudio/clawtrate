@@ -5,6 +5,7 @@ import type { EngineClient } from "../client.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
 import type { Handlers } from "../session.ts";
 import { sendWithFiles } from "./files.ts";
+import { linksOf } from "./links.ts";
 
 export const NOT_OPEN_QUESTION = "That question is no longer open.";
 export const ONE_ANSWER = "This question takes one answer.";
@@ -29,7 +30,7 @@ function answerOf(request: AgentRequest, given: QuestionAnswer | { text: string 
 
 /** The first message of a new task, or of an empty one. */
 async function send(client: EngineClient, taskId: string, text: string): Promise<string> {
-  const { made } = await client.command("message.send", { taskId, text });
+  const { made } = await client.command("message.send", { taskId, text, ...linksOf(client, text) });
   return made[0]!;
 }
 

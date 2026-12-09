@@ -16,6 +16,7 @@ import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
 import { FILE_COMMANDS } from "./commands/files.ts";
+import { LINK_COMMANDS } from "./commands/links.ts";
 import { MODEL_COMMANDS } from "./commands/models.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
@@ -53,6 +54,7 @@ export const ANSWERED: Handlers = {
   ...USAGE_COMMANDS,
   ...TASK_COMMANDS,
   ...FILE_COMMANDS,
+  ...LINK_COMMANDS,
   ...TASK_LIST_COMMANDS,
   ...BOT_COMMANDS,
   ...BOT_ADMIN_COMMANDS,

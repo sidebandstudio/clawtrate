@@ -74,6 +74,32 @@ describe("thread links", () => {
     expect(taskLinkMarkdown({ key: KEY, title: "Trip" }, null), "an unknown gateway").toBeNull();
   });
 
+  it("writes and reads an engine's link, its id a lower-case UUID and its key a task's id", () => {
+    const engine = "3f2a9c1e-8b7d-4e6f-a5c4-1b2d3e4f5a6b";
+    const task = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
+    const link = threadLinkHref({ gateway: engine, key: task });
+    expect(link).toBe(`clawtrate://thread/${engine}/${task}`);
+    expect(parseThreadLink(link!)).toEqual({ gateway: engine, key: task });
+    expect(parseThreadLinkMarkdown(`[Trip](${link})`)).toEqual({
+      link: { gateway: engine, key: task },
+      title: "Trip",
+    });
+    // A gateway's link reads as it always has.
+    expect(parseThreadLink(href(KEY))).toEqual({ gateway: GATEWAY, key: KEY });
+    for (const id of [
+      engine.toUpperCase(),
+      engine.replaceAll("-", ""),
+      `{${engine}}`,
+      engine.slice(1),
+      `${engine}0`,
+      "3f2a9c1e-8b7d-4e6f-a5c4-1b2d3e4f5a6g",
+      "3f2a9c1e8-b7d-4e6f-a5c4-1b2d3e4f5a6b",
+    ]) {
+      expect(threadLinkHref({ gateway: id, key: task }), id).toBeNull();
+      expect(parseThreadLink(`clawtrate://thread/${id}/${task}`), id).toBeNull();
+    }
+  });
+
   it("reads anything not written exactly as a link writes it as plain text", () => {
     const base = `clawtrate://thread/${GATEWAY}/`;
     for (const raw of [
