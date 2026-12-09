@@ -65,6 +65,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "task.files.file": "operate",
   "bot.workspace": "operate",
   "bot.workspace.file": "operate",
+  // What the bot's agent offers to run by name: names and the program's words for them.
+  "bot.commands": "read",
 };
 
 /**

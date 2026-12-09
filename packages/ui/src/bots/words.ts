@@ -487,6 +487,9 @@ export function effortFor(model: CatalogModel | undefined, keep?: string | null)
   return levels[Math.floor((levels.length - 1) / 2)]!;
 }
 
+/** Under an agent's default in a model menu, the model it runs now: "GPT A today". */
+export const todayNote = (name: string): string => `${name} today`;
+
 /** A level as shown: "Low". */
 export function levelWord(level: string | null): string {
   if (!level) return "Not offered";

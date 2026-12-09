@@ -3,7 +3,11 @@
 // grey line, and nothing empty is left. The fixture's state is made the engine's by its one flag;
 // the accounts are made up, as the engine's client folds them (packages/engine-client/src/fold).
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
+import {
+  NO_FAST_MODE,
+  type ClawtrateState,
+  type GatewayAccount,
+} from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
@@ -12,10 +16,11 @@ const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 /**
  * The fixture as the engine's client has it: its flag and its accounts, each in its own words.
  * `bound`: Otto has the binding the client fills, its kind's account and its one default model;
- * otherwise no bot has one.
+ * otherwise no bot has one. `listed`: Codex lists its models after its default.
  */
-async function onEngine(page: Page, bound = false) {
-  await page.evaluate((bound) => {
+async function onEngine(page: Page, bound = false, listed = false) {
+  const shown = { bound, listed };
+  await page.evaluate(({ bound, listed }) => {
     const { clawtrateFixture } = window as unknown as {
       clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
     };
@@ -58,13 +63,25 @@ async function onEngine(page: Page, bound = false) {
         modelsStatus: "ready",
         error: null,
         accounts,
-        models: ["codex", "claude"].map((provider) => ({
-          provider,
-          id: "default",
-          name: provider === "codex" ? "Codex's default" : "Claude Code's default",
+        models: [
+          ["codex", "default", "Codex's default", listed],
+          ["claude", "default", "Claude Code's default", false],
+          ...(listed
+            ? [
+                ["codex", "gpt-5.5", "GPT-5.5", true],
+                ["codex", "gpt-5.5-mini", "GPT-5.5 mini", false],
+              ]
+            : []),
+        ].map(([provider, id, name, efforts]) => ({
+          provider: provider as string,
+          id: id as string,
+          name: name as string,
           available: true,
-          levels: [],
-          defaultLevel: null,
+          levels: efforts ? ["low", "medium", "high"] : [],
+          defaultLevel: efforts ? "medium" : null,
+          supportsFast: Boolean(efforts),
+          // The agent marks GPT-5.5 as its default.
+          ...(listed && provider === "codex" && id === "default" ? { today: "GPT-5.5" } : {}),
         })),
         bindings: bound
           ? state.accounts.bindings
@@ -87,7 +104,7 @@ async function onEngine(page: Page, bound = false) {
           : [],
       },
     }));
-  }, bound);
+  }, shown);
 }
 
 async function openSettings(page: Page, ...path: string[]) {
@@ -216,12 +233,58 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           return each.scrollWidth <= each.clientWidth && box.right <= button.right;
         }),
       ).toBe(true);
-      // Its model menu keeps the one default: nothing to refresh or read more of.
+      // Its model menu: the one default and Refresh; nothing more to read.
       await tab.getByTestId("model-select").click();
       const menu = page.getByRole("menu", { name: "Model" });
-      await expect(menu.getByRole("menuitemradio", { name: "Codex's default" })).toBeVisible();
-      for (const gone of ["Refresh", "View more"])
-        await expect(menu.getByRole("menuitem", { name: gone })).toHaveCount(0);
+      // An agent that marks no default: no detail under it.
+      await expect(menu.getByRole("menuitemradio", { name: "Codex's default" })).toHaveText(
+        "Codex's default",
+      );
+      await expect(menu.getByRole("menuitem", { name: /^Refresh/ })).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "View more" })).toHaveCount(0);
+    });
+
+    test("a bound bot whose agent lists its models: model, effort and fast mode", async ({
+      page,
+    }) => {
+      await openFixture(page, PANE);
+      await onEngine(page, true, true);
+      const tab = page.getByTestId("bot-settings");
+      await expect(tab.getByTestId("effort-select")).toHaveAccessibleName("Effort: Medium");
+      await expect(tab.getByRole("switch", { name: "Fast mode" })).not.toBeChecked();
+      await expect(tab.getByText(/gateway/)).toHaveCount(0);
+      await picture(page, `bot-settings-models-engine-dark-${size.name}.png`);
+      // Closed, the agent's default alone; open, the model it runs today under it.
+      await expect(tab.getByTestId("model-select")).toHaveAccessibleName("Model: Codex's default");
+      await expect(tab.getByTestId("model-select")).not.toContainText("today");
+      await tab.getByTestId("model-select").click();
+      const menu = page.getByRole("menu", { name: "Model" });
+      await expect(menu.getByRole("menuitemradio")).toHaveText([
+        "Codex's defaultGPT-5.5 today",
+        "GPT-5.5",
+        "GPT-5.5 mini",
+      ]);
+      await expect(menu.getByRole("menuitem", { name: "View more" })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+
+      // A press the engine's client refuses because the model can't run fast: one line, in the
+      // switch's place.
+      await page.evaluate((refused) => {
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+          }
+        ).clawtrateFixture;
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = (command) =>
+          command.type === "setBotFastMode" ? Promise.reject(new Error(refused)) : invoke(command);
+      }, NO_FAST_MODE);
+      await tab.getByRole("switch", { name: "Fast mode" }).click();
+      await expect(tab.getByTestId("bot-fast-mode-refused")).toHaveText(
+        "Codex's default doesn't offer fast mode.",
+      );
+      await expect(tab.getByRole("switch", { name: "Fast mode" })).toHaveCount(0);
+      await expect(tab).not.toContainText("Couldn't change fast mode");
     });
 
     test("a bound bot's Account page: the account and Change account alone", async ({ page }) => {

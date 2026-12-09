@@ -4,6 +4,7 @@
 import type {
   AgentAdapter,
   AgentCapabilities,
+  AgentCommand,
   AgentEvent,
   AgentLimits,
   AgentSession,
@@ -46,6 +47,8 @@ export type ScriptStep =
   | { readonly type: "pause"; readonly ms: number }
   /** Reports limits, as a program does when it learns them. */
   | { readonly type: "limits"; readonly limits: AgentLimits }
+  /** Reports what it offers by name, as a program does when it learns it or it changes. */
+  | { readonly type: "commands"; readonly commands: readonly AgentCommand[] }
   | { readonly type: "end"; readonly outcome: "finished" | "stopped" }
   | { readonly type: "end"; readonly outcome: "failed"; readonly failure: TurnFailure };
 
@@ -235,6 +238,8 @@ class ScriptedSession implements AgentSession {
         turn.wake = null;
       } else if (step.type === "limits") {
         this.#emit({ type: "limits", limits: step.limits });
+      } else if (step.type === "commands") {
+        this.#emit({ type: "commands", commands: step.commands });
       } else {
         await this.#options.clock!.sleep(step.ms);
       }

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
@@ -160,6 +161,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ),
   ...TASK_PROJECTORS,
   ...BOT_PROJECTORS,
+  ...BOT_COMMANDS_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...TOOL_PROJECTORS,
   ...PUT_PROJECTORS,

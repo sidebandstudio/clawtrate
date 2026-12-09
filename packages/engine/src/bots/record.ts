@@ -4,6 +4,7 @@
 // counted in `pending` until it is written.
 import type { DatabaseSync } from "node:sqlite";
 import { botChanged } from "../checkins/state.ts";
+import { forgetCommandsOf } from "./agent-commands.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import type {
@@ -65,6 +66,8 @@ export interface BotRow {
   previousName: string | null;
   /** The command id of the last rename: what `bot.rename.undo` names. */
   renameId: string | null;
+  /** Goes up each time the list of what its agent offers by name changes. */
+  commandsRev: number;
 }
 
 export interface BotView {
@@ -96,6 +99,7 @@ const toBot = (row: Row): BotRow => ({
   nameBy: row.name_by === "person" || row.name_by === "bot" ? row.name_by : null,
   previousName: row.previous_name == null ? null : String(row.previous_name),
   renameId: row.rename_id == null ? null : String(row.rename_id),
+  commandsRev: Number(row.commands_rev ?? 0),
 });
 
 /** Every bot, oldest first. */
@@ -105,7 +109,7 @@ export function listBotRows(db: DatabaseSync): BotRow[] {
 
 export const toShellBot = (row: BotRow): ShellBot => {
   const { id, name, picture, agent, model, effort, fast, permissions, subscription } = row;
-  const { createdAt, status, failure, nameBy, previousName, renameId } = row;
+  const { createdAt, status, failure, nameBy, previousName, renameId, commandsRev } = row;
   return {
     id,
     name,
@@ -122,6 +126,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     nameBy,
     previousName,
     renameId,
+    commandsRev,
   };
 };
 
@@ -566,6 +571,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       String(event.payload.subscription),
       String(event.payload.botId),
     );
+    forgetCommandsOf(db, String(event.payload.botId));
   },
   "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready"),
   "bot.requested"(db, event) {
@@ -597,6 +603,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       db.prepare("UPDATE bots SET subscription = ? WHERE id = ?").run(payload.subscription, id);
     }
     keepSubscription(db, id);
+    forgetCommandsOf(db, id);
     db.prepare(
       `UPDATE bots SET status = COALESCE(?, status), pending = MAX(0, pending - ?),
          failure = CASE WHEN ? THEN ? ELSE failure END,

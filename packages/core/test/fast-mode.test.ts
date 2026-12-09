@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   botFastWords,
   FAST_MODE_COST,
+  noFastModeWords,
   readCatalog,
   taskFastOf,
   taskFastWords,
@@ -214,5 +215,9 @@ describe("the bot's switch writes `agents.entries.<bot>.fastModeDefault` and not
       "Fast mode is quicker and costs more: on a plan it uses your limit faster.",
     );
     expect(FAST_MODE_COST).not.toMatch(/\d/);
+  });
+
+  it("a press refused because the model can't run fast: the model by its shown name, alone", () => {
+    expect(noFastModeWords("Codex's default")).toBe("Codex's default doesn't offer fast mode.");
   });
 });
