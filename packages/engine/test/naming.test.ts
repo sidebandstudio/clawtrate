@@ -563,6 +563,33 @@ describe("task.name.again", () => {
     await expect(again("no-such-task")).resolves.toEqual({ refused: "That task does not exist." });
   });
 
+  it.each([
+    ["a warning of the program's", { warning: "Second warning." }],
+    ["what was left in the bot's skills", { reason: "place", name: null, path: ".claude/skills" }],
+  ])("names a task from the person and the bot past %s between them", async (_case, said) => {
+    const name = heldName();
+    const { record, worker, again } = engine(name.nameTask);
+    const taskId = taskIdOf(createTask(record, `create-${++commands}`));
+    send(record, taskId, "plan the garden beds");
+    // Said before the turn runs, so its line sits between the person's message and the reply.
+    const kind = "warning" in said ? "turn.notice" : "turn.skill.left";
+    record.commit({
+      id: `${REPORT_ID_PREFIX}line-${++commands}`,
+      kind,
+      payload: { taskId, ...said },
+      at: 5000,
+    });
+    await worker.drain();
+    const roles = record.snapshot(taskId).messages.map((message) => message.role);
+    expect(roles).toEqual(["person", "system", "bot"]);
+    const pressed = again(taskId);
+    await name.called();
+    expect(name.asked[0]?.text).toContain("The person wrote:\nplan the garden beds");
+    expect(name.asked[0]?.text).toContain("The bot replied:\nSure, on it.");
+    name.answer("Garden beds");
+    await expect(pressed).resolves.toEqual({ value: { status: "renamed", name: "Garden beds" } });
+  });
+
   it("names a task holding a conversation brought over only from what came after it", async () => {
     const name = heldName();
     const { record, worker, again } = engine(name.nameTask);
