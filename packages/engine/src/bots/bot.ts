@@ -1,3 +1,4 @@
+import { cleanText } from "@clawtrate/agents";
 import {
   AGENTS,
   BOT_LABEL_MAX_CHARS,
@@ -84,18 +85,20 @@ export function checkName(name: unknown): string {
   return trimmed;
 }
 
-/** A bot's label, checked as its name is; null, or empty once trimmed, is none. */
+/**
+ * A bot's label, on every path that sets one: made one line and cut to `BOT_LABEL_MAX_CHARS`
+ * characters as a person sees them (`cleanText`); null, or nothing left once cleaned, is none.
+ */
 export function checkLabel(label: unknown): string | null {
-  const trimmed = typeof label === "string" ? label.trim() : label;
-  if (trimmed === null || trimmed === "") return null;
-  if (!isText(trimmed, BOT_LABEL_MAX_CHARS)) {
-    throw new BotError(
-      "invalid",
-      `a bot's label is one line of at most ${BOT_LABEL_MAX_CHARS} characters`,
-    );
-  }
-  return trimmed;
+  if (label === null) return null;
+  if (typeof label !== "string") throw new BotError("invalid", "a bot's label is text");
+  const cleaned = cleanText(label, BOT_LABEL_MAX_CHARS);
+  return cleaned === "" ? null : cleaned;
 }
+
+/** A label as `checkLabel` leaves one: what a `bot.json` may hold. */
+const isLabel = (value: unknown): value is string =>
+  typeof value === "string" && value !== "" && checkLabel(value) === value;
 
 /** The label field of a `Bot`: there only when it has one. */
 export const withLabel = (label: string | null | undefined): { label?: string } =>
@@ -185,7 +188,7 @@ export function parseBot(text: string, folder: string): Bot | undefined {
   const permissions = value.permissions ?? "full";
   if (
     !isText(name, NAME_MAX_CHARS) ||
-    (label !== null && !isText(label, BOT_LABEL_MAX_CHARS)) ||
+    (label !== null && !isLabel(label)) ||
     !isOneOf(AGENTS, agent) ||
     !Number.isSafeInteger(createdAt) ||
     (picture !== null && !isPicture(picture)) ||

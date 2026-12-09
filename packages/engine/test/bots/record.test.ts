@@ -245,15 +245,41 @@ describe("bots in the record", () => {
       model: "m-1",
     });
 
-    const refusal = "A bot's label is one line of at most 40 characters.";
-    for (const label of ["x".repeat(41), "Two\nlines", 5, "Tab\there"]) {
-      expect(await e.command("bot.update", { botId: "notes", label })).toMatchObject({
-        ok: false,
-        reason: refusal,
-      });
+    // Made one line and cut to 40 characters as a person sees them, as an import's label is.
+    const thumbs = (count: number) => "\u{1f44d}".repeat(count);
+    const cleaned: [unknown, string | null][] = [
+      ["x".repeat(41), "x".repeat(40)],
+      ["Two\nlines", "Two lines"],
+      ["Tab\there", "Tab here"],
+      ["a b", "a b"],
+      ["‮evil", "evil"],
+      ["a​b", "a b"],
+      [thumbs(21), thumbs(21)],
+      [thumbs(41), thumbs(40)],
+      ["​\n", null],
+    ];
+    for (const [label, expected] of cleaned) {
+      await e.command("bot.update", { botId: "notes", label: "Back" });
+      await e.settle("notes");
+      expect(await e.command("bot.update", { botId: "notes", label })).toMatchObject({ ok: true });
+      expect(await e.settle("notes"), JSON.stringify(label)).toMatchObject({ label: expected });
     }
-    await e.command("bot.update", { botId: "notes", label: "x".repeat(40) });
-    expect(await e.settle("notes")).toMatchObject({ label: "x".repeat(40) });
+    // A label of wide characters is read back from bot.json by the next change.
+    await e.command("bot.update", { botId: "notes", label: thumbs(21) });
+    await e.settle("notes");
+    await e.command("bot.update", { botId: "notes", model: "m-2" });
+    expect(await e.settle("notes")).toMatchObject({
+      label: thumbs(21),
+      model: "m-2",
+      failure: null,
+    });
+    expect(await e.command("bot.update", { botId: "notes", label: 5 })).toMatchObject({
+      ok: false,
+      reason: "A bot's label is text.",
+    });
+    // A new bot's label is cleaned the same.
+    await e.ready({ ...NOTES, name: "Diary", label: "Keeps the diary​" });
+    expect(await e.settle("diary")).toMatchObject({ label: "Keeps the diary" });
     for (const label of ["", null]) {
       await e.command("bot.update", { botId: "notes", label: "Back" });
       await e.settle("notes");

@@ -398,7 +398,7 @@ What is refused or held back:
 
 ### A bot's label
 
-The line under a bot's name. `bot.update` (and `bot.create`) take `label`: one line of at most `BOT_LABEL_MAX_CHARS` (40) characters, trimmed and checked as a name is; `null` or empty clears it. It is kept on the bot's row and beside the name in `bot.json` (absent there while there is none), and the shell's bot carries `label`, `null` for none. An import gives a bot the line its source shows under the name (an OpenClaw bot's `theme`), made one line and cut to fit. No tool of a bot's agent sets it.
+The line under a bot's name. `bot.update` (and `bot.create`) take `label`: text, made one line and cut to `BOT_LABEL_MAX_CHARS` (40) characters as a person sees them, as the engine cleans a program's text (`cleanText`); `null`, or nothing left once cleaned, clears it. Any other value is refused. It is kept on the bot's row and beside the name in `bot.json` (absent there while there is none), and the shell's bot carries `label`, `null` for none. An import gives a bot the line its source shows under the name (the reader's `theme`), cleaned the same. No tool of a bot's agent sets it.
 
 ### Commands and skills
 

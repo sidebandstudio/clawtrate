@@ -378,7 +378,7 @@ export type BotStatus = "creating" | "ready" | "failed" | "removed";
  */
 export type BotFailure = BotErrorCode | "missing" | "interrupted";
 
-/** The line under a bot's name is at most this many characters. */
+/** The line under a bot's name is at most this many characters, as a person sees them. */
 export const BOT_LABEL_MAX_CHARS = 40;
 
 /** What the shell carries of a bot. */
