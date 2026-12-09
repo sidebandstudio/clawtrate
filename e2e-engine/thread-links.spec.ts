@@ -28,10 +28,11 @@ async function openTask(page: Page, bot: string, title: string): Promise<void> {
   await expect(field(page)).toBeVisible();
 }
 
-/** A chip for the task titled `title`, from "@" and its first word. */
+/** A chip for the task titled `title`, from "@" and its first word, once the composer shows it. */
 async function chip(page: Page, title: string): Promise<void> {
   await field(page).fill(`@${title.split(" ")[0]}`);
   await page.getByRole("option", { name: new RegExp(title) }).click();
+  await expect(chips(page).filter({ hasText: title })).toBeVisible();
 }
 
 async function send(page: Page, words: string): Promise<void> {
