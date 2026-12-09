@@ -1,0 +1,85 @@
+name: engine-proofs
+
+# The engine against the real programs, on GitHub's hosted runners, which are discarded after each
+# job: `serve` and `pair`, the install of each agent's program (macOS), the start and stop of its
+# own sign-in, and the service (`packages/engine/proofs/clean-runner.ts`). The first step refuses
+# anywhere else, before anything is checked out, installed or run, and the script asks again. The
+# installers are fetched only by the engine's own install. Not required.
+
+on:
+  pull_request:
+    branches: [clawtrate-engine-v2]
+    paths:
+      - "packages/engine/src/agents/**"
+      - "packages/engine/src/service.ts"
+      - "packages/engine/src/serve.ts"
+      - "packages/engine/src/control.ts"
+      - "packages/engine/src/bin.ts"
+      - "packages/agents/src/**/launch.ts"
+      - "packages/engine/proofs/**"
+      - ".github/workflows/engine-proofs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-proofs-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  proofs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - name: Refuse anywhere but a GitHub-hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          refuse() { echo "refusing to run: $1" >&2; exit 1; }
+          [ "${GITHUB_ACTIONS:-}" = "true" ] || refuse "not GitHub Actions"
+          [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ] || refuse "not a GitHub-hosted runner"
+          [ "$(id -un)" = "runner" ] || refuse "not the runner's own account"
+          case "${RUNNER_OS:-}" in
+            macOS) homes=/Users ;;
+            Linux) homes=/home ;;
+            *) refuse "not a macOS or Linux runner" ;;
+          esac
+          [ "${HOME:-}" = "$homes/runner" ] || refuse "not the runner's own home"
+          echo "A GitHub-hosted $RUNNER_OS runner."
+      # Downloaded code runs in this job: no git credential is left on the runner for it.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The service needs the runner's user manager: started by lingering, the runner's account
+      # only, and its address given to the steps after this one.
+      - name: A user service manager (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -uo pipefail
+          id=$(id -u)
+          echo "XDG_RUNTIME_DIR is ${XDG_RUNTIME_DIR:-not set}."
+          echo "Lingering for runner: $(loginctl show-user runner --property=Linger --value 2>&1 || true)."
+          if [ ! -S "/run/user/$id/bus" ]; then
+            echo "No user bus at /run/user/$id/bus; turning lingering on for runner."
+            sudo loginctl enable-linger runner
+            for _ in $(seq 1 30); do [ -S "/run/user/$id/bus" ] && break; sleep 1; done
+          fi
+          echo "XDG_RUNTIME_DIR=/run/user/$id" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$id/bus" >> "$GITHUB_ENV"
+          XDG_RUNTIME_DIR="/run/user/$id" systemctl --user is-system-running || true
+      - name: The proofs
+        run: node packages/engine/proofs/clean-runner.ts
