@@ -283,9 +283,7 @@ export function OwnRenameLine({ line }: { line: Extract<EngineLine, { kind: "bot
   const bridge = useBridge();
   const canRename = useCanRename();
   // What this view's Undo of this line came to: running, or refused in the engine's words.
-  const [pressed, setPressed] = useState<{ renameId: string; refused: string | null } | null>(
-    null,
-  );
+  const [pressed, setPressed] = useState<{ renameId: string; refused: string | null } | null>(null);
   const mine = pressed?.renameId === line.renameId ? pressed : null;
   const undoing = !line.undone && mine !== null && mine.refused === null;
   const refused = line.undone ? null : (mine?.refused ?? null);

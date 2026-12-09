@@ -1845,7 +1845,7 @@ button.reaction {
   margin-block: 4px;
 }
 
-.engine-note .name-line-words {
+.made-line .name-line-words {
   display: grid;
   gap: 2px;
 }

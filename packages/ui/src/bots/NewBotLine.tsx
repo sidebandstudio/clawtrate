@@ -177,7 +177,7 @@ export function MadeLine({
       : `${maker} made ${line.name}.`;
   return (
     <section
-      className="c-composer-note name-line engine-note"
+      className="c-composer-note name-line engine-note made-line"
       data-tone="neutral"
       aria-label={`A new bot from ${maker}`}
       data-testid="engine-line"

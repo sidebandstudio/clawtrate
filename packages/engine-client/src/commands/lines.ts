@@ -61,15 +61,13 @@ export const LINE_COMMANDS = {
       { makeId },
       botId,
       (bot) =>
-        (bot === undefined || bot.status === "removed") &&
-        undoneOrUnseen(shownLine(client, made)),
+        (bot === undefined || bot.status === "removed") && undoneOrUnseen(shownLine(client, made)),
     );
   },
   async undoBotName(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, run: renameId } = command;
-    const renamed = (line: EngineLine) =>
-      line.kind === "bot-renamed" && line.renameId === renameId;
+    const renamed = (line: EngineLine) => line.kind === "bot-renamed" && line.renameId === renameId;
     await undo(
       client,
       "bot.rename.undo",
