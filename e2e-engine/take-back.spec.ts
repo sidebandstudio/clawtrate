@@ -23,7 +23,7 @@ test("Edit on a queued message puts it back above the draft, with its file and t
   page,
 }) => {
   const botId = await seedBot(URL, "Hazel");
-  await seedTask(URL, botId, "Bed notes");
+  await seedTask(URL, botId, "Greenhouse rota");
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
@@ -35,8 +35,8 @@ test("Edit on a queued message puts it back above the draft, with its file and t
   await field(page).fill("Please wait");
   await field(page).press("Enter");
   await expect(page.getByTestId("transcript").getByText("Working on it.")).toBeVisible();
-  await field(page).fill("@Bed");
-  await page.getByRole("option", { name: /Bed notes/ }).click();
+  await field(page).fill("@Greenhouse");
+  await page.getByRole("option", { name: /Greenhouse rota/ }).click();
   await paste(page, "seeds.txt");
   await field(page).fill("Then check the beds");
   await field(page).press("Alt+Enter");
@@ -53,9 +53,14 @@ test("Edit on a queued message puts it back above the draft, with its file and t
   await expect(field(page)).toHaveValue("Then check the beds\n\nAnd the shed");
   await expect(attached(page)).toContainText("shed.txt");
   await expect(attached(page)).toContainText("seeds.txt");
-  await expect(page.locator(".composer").getByTestId("thread-chip")).toContainText("Bed notes");
+  await expect(page.locator(".composer").getByTestId("thread-chip")).toContainText(
+    "Greenhouse rota",
+  );
   await expect(field(page)).toBeFocused();
   expect(await field(page).evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe(
     "Then check the beds".length,
   );
+  // The turn it waited behind is stopped, so no other check waits on it.
+  await page.getByRole("button", { name: "Stop Hazel" }).click();
+  await expect(page.getByRole("button", { name: "Stop Hazel" })).toHaveCount(0);
 });
