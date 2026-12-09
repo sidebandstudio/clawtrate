@@ -14,6 +14,12 @@ type Projector = (record: TaskRecord, event: StoredEvent) => TaskRecord;
 
 const text = (payload: Payload, key: string): string => String(payload[key] ?? "");
 const orNull = <T>(value: unknown): T | null => (value === undefined ? null : (value as T));
+/**
+ * Whether the turn's message has reached the agent's program, as the event says it was at that
+ * moment; an event that doesn't say keeps what the turn had.
+ */
+const handedBy = (payload: Payload, turn: Turn): boolean =>
+  typeof payload.handed === "boolean" ? payload.handed : turn.handed;
 
 /** `list` with each row `match` takes changed; the same list when none changed. */
 function change<T>(list: readonly T[], match: (row: T) => boolean, edit: (row: T) => T) {
@@ -30,6 +36,7 @@ function change<T>(list: readonly T[], match: (row: T) => boolean, edit: (row: T
 const byOrdinal = (a: Message, b: Message) => a.ordinal - b.ordinal;
 
 function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
+  // A steered message queued again may already have been given to the program.
   return {
     id,
     taskId: event.taskId ?? "",
@@ -44,7 +51,7 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
     failureMessage: null,
     resetsAt: null,
     stopReason: null,
-    handed: false,
+    handed: event.payload.handed === true,
   };
 }
 
@@ -214,9 +221,20 @@ export const PROJECT: Record<string, Projector> = {
       status: "running",
       startedAt: event.occurredAt,
       canSteer: event.payload.canSteer === true,
+      handed: handedBy(event.payload, turn),
+    })),
+  // The turn's message was given to the agent's program: from here it can't be removed.
+  "turn.handed": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => ({
+      ...turn,
+      handed: handedBy(event.payload, turn),
     })),
   "turn.stopping": (record, event) =>
-    editTurn(record, text(event.payload, "turnId"), (turn) => ({ ...turn, stopRequested: true })),
+    editTurn(record, text(event.payload, "turnId"), (turn) => ({
+      ...turn,
+      stopRequested: true,
+      handed: handedBy(event.payload, turn),
+    })),
   "turn.ended"(record, event) {
     const { payload } = event;
     const turnId = text(payload, "turnId");
@@ -227,6 +245,7 @@ export const PROJECT: Record<string, Projector> = {
       failureKind: orNull(payload.failureKind),
       failureMessage: orNull(payload.failureMessage),
       resetsAt: orNull(payload.resetsAt),
+      handed: handedBy(payload, turn),
     }));
     // Whatever the turn left open ends with it, but a question: it never expires.
     return {
