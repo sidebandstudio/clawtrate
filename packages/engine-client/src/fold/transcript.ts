@@ -2,6 +2,7 @@
 import {
   cleanFileName,
   emptyActivity,
+  type EngineLine,
   isShownPictureType,
   MAX_HISTORY_ITEMS,
   MAX_PICTURE_BYTES,
@@ -79,6 +80,21 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
 export const routineWords = (text: string) =>
   text.replace(/check-in/g, "routine").replace(/Check-in/g, "Routine");
 
+/**
+ * The line a system message carries, as this build draws it; null for a kind it does not draw,
+ * which is left out, never shown as its fallback text. A kind it draws is one case more here.
+ */
+function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
+  switch (line.kind) {
+    case "skill-left":
+      return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
+    case "skills-left":
+      return { kind: line.kind, count: line.count };
+    default:
+      return null;
+  }
+}
+
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
 
@@ -90,6 +106,7 @@ function itemOf(message: Message): TranscriptItem {
   // A routine's line in its task (a missed run) is the engine's, in the screens' word.
   const missed = message.role === "system" && message.checkInId !== null;
   const text = missed ? routineWords(message.text) : message.text;
+  const line = message.line === null ? null : drawnLine(message.line);
   const item: TranscriptItem = {
     id: message.id,
     role,
@@ -102,6 +119,8 @@ function itemOf(message: Message): TranscriptItem {
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
     ...handedOf(message),
+    // A line is drawn from its fields alone, never its fallback text.
+    ...(line === null ? {} : { blocks: [], engineLine: line }),
   };
   items.set(message, item);
   return item;
@@ -150,9 +169,9 @@ export function transcriptOf(key: string, record: TaskRecord, loadedAt: number |
     // (a check-in's) waits there only while a turn runs.
     const own = message.role === "person" && message.checkInId === null;
     if (turn !== undefined && (running || own)) outbox.push(outgoing(message, turn));
-    // A system line (an import's fresh start) is drawn from its fields, which an item has no
-    // place for yet: it is left out, never shown as its fallback text.
-    else if (message.line) continue;
+    // A system line is drawn from its fields, in place: one of a kind this build does not draw
+    // is left out (`drawnLine`).
+    else if (message.line && drawnLine(message.line) === null) continue;
     else if (message.role !== "bot" || message.status !== "streaming") shown.push(itemOf(message));
   }
   const runs = record.turns.map((turn) =>

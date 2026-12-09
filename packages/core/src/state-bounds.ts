@@ -244,6 +244,7 @@ import type {
   QuietTail,
   ReadStamp,
   DiscoveryState,
+  EngineLine,
   MessageReaction,
   PairingRequest,
   ReplyReference,
@@ -827,6 +828,19 @@ const skillNote = object<SkillNote>()({
   agentId: id(MAX_SKILL_NOTE_AGENT_CHARS + 2),
   after: NUMBER,
 });
+// The engine cuts a line's name to 100 characters and its path to 200.
+const engineLine = union<EngineLine, "kind">("kind")({
+  "skill-left": object<Extract<EngineLine, { kind: "skill-left" }>>()({
+    kind: ENUM,
+    reason: ENUM,
+    name: NAME,
+    path: NAME,
+  }),
+  "skills-left": object<Extract<EngineLine, { kind: "skills-left" }>>()({
+    kind: ENUM,
+    count: NUMBER,
+  }),
+});
 const item = flagged<TranscriptItem>()({
   id: ID,
   role: ENUM,
@@ -858,6 +872,7 @@ const item = flagged<TranscriptItem>()({
   gatewayEvent: FLAG,
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,
+  engineLine,
 });
 const reaction = object<MessageReaction>()({
   emoji: id(MAX_EMOJI_CHARS),
