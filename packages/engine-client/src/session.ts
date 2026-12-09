@@ -20,6 +20,7 @@ import { FILE_COMMANDS } from "./commands/files.ts";
 import { LINK_COMMANDS } from "./commands/links.ts";
 import { MENU_COMMANDS } from "./commands/menus.ts";
 import { MODEL_COMMANDS } from "./commands/models.ts";
+import { ROUTINE_COMMANDS } from "./commands/routines.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
 import { USAGE_COMMANDS } from "./commands/usage.ts";
@@ -67,6 +68,7 @@ export const ANSWERED: Handlers = {
   ...ACCOUNT_COMMANDS,
   ...MODEL_COMMANDS,
   ...MENU_COMMANDS,
+  ...ROUTINE_COMMANDS,
 };
 
 export function createEngineSession(
