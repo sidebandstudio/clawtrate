@@ -77,7 +77,13 @@ describe("a bot copied, exported and imported on the engine", () => {
     const at = stamp(me.client);
     const agents = { type: "writeBotInstruction", botId: source, name: "AGENTS.md" } as const;
     await me.apply({ ...agents, content: "Be brief.\n", expectedHash: null, stamp: at });
-    await me.apply({ type: "setBotLabel", botId: source, label: "Gardener", stamp: at });
+    await me.apply({
+      type: "setBotLabel",
+      botId: source,
+      label: "Gardener",
+      seen: null,
+      stamp: at,
+    });
     await me.apply({
       type: "setBotModel",
       botId: source,

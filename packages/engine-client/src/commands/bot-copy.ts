@@ -236,7 +236,7 @@ export const BOT_COPY_COMMANDS = {
   async importBot(command, { client, policy }) {
     const notSent = (message: string): BotCopyOutcome => ({ kind: "not-sent", message });
     // The file the viewer attached leaves the store, and is read again here, in its order.
-    let bytes: Uint8Array | null = null;
+    let bytes: Uint8Array | null;
     try {
       const taken = policy.attachments?.take([command.attachmentId]).attachments[0];
       bytes = taken ? fromBase64(taken.content) : null;
