@@ -11911,7 +11911,8 @@ describe("the iOS app", () => {
           ]);
           await shoot(`engine-profile-instruction-${tag}`, "dark");
           await steps(`engine-profile-routines-${tag}`, [
-            scrollTo({ id: "profile-routines" }, "UP", SETTINGS_SCROLL_MS),
+            // To the profile's top: a row just under the header counts as in view but isn't pressable.
+            scrollTo({ id: "profile-name" }, "UP", SETTINGS_SCROLL_MS),
             tap({ id: "profile-routines" }),
             waitFor({ id: "routines-screen" }, 20_000),
             waitFor(
