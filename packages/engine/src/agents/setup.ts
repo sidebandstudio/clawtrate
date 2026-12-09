@@ -18,7 +18,7 @@ import {
 } from "@clawtrate/agents";
 import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
-import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
+import { checkHome, homeChangedLine } from "../subscriptions/record.ts";
 import type { TurnClock } from "../turns/runner.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
@@ -292,7 +292,7 @@ interface SignIn {
   stop: () => void;
 }
 
-const stateOf = (look: AgentLook): Looked =>
+const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
   !look.found
     ? { state: "not-found" }
     : look.signedIn
@@ -492,8 +492,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           .look(isDefault ? input : { ...input, home: target.home! })
           .catch(() => "failed" as const);
         const answer = await Promise.race([seen, cutShort]);
-        // Cut short, by its deadline or the close, or failed: it says nothing of the sign-in.
+        // Cut short, by its deadline or the close, failed, or the program could not be looked at:
+        // it says nothing of the sign-in.
         if (answer === "cut" || answer === "failed" || cut.signal.aborted) return unfinished();
+        if ("couldNotLook" in answer) return unfinished();
         const looked = stateOf(answer);
         if (records !== undefined && looked.state !== "not-found")
           quietly(() => records.remove(before));
@@ -559,7 +561,19 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return "That subscription does not exist.";
     if (subscription.home === null) return defaultTarget(subscription.agent);
     // The program never starts on a home that is no longer the folder that was added.
-    if (ownFolder(subscription.home) === undefined) return SUBSCRIPTION_HOME_CHANGED;
+    const report = (payload: Record<string, unknown>) => {
+      try {
+        record.commit({
+          id: `${REPORT_ID_PREFIX}home:${id}:${randomUUID()}`,
+          kind: "subscription.home",
+          payload,
+          at: clock.now(),
+        });
+      } catch {
+        // The record is closed: this process is ending.
+      }
+    };
+    if (!checkHome(subscription, report)) return homeChangedLine(subscription.name);
     return { id, agent: subscription.agent, home: subscription.home };
   };
 

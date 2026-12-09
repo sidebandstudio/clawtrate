@@ -27,6 +27,7 @@ import {
   checkPicture,
   checkSetting,
   folderFor,
+  BOT_CREATE_CONTENT_MAX_BYTES,
   PERMISSIONS,
   PICTURE_MAX_BASE64,
   type Bot,
@@ -295,6 +296,9 @@ function subscriptionFor(state: StateView, value: unknown, agent: BotAgent): str
   return found.id;
 }
 
+/** The bytes text takes in a frame, as JSON writes it, without its quotes. */
+const onWire = (text: string): number => Buffer.byteLength(JSON.stringify(text)) - 2;
+
 /**
  * What a new bot's `AGENTS.md` starts with, as its file work carries it: the text given, the id of
  * a ready bot whose file it copies, or nothing.
@@ -326,6 +330,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
       const instructions = instructionsOf(state, payload);
       const { picture, stored } = storedPicture(payload.picture);
+      const carried =
+        (typeof stored?.bytes === "string" ? stored.bytes.length : 0) +
+        onWire(payload.job) +
+        (typeof instructions.instructions === "string" ? onWire(instructions.instructions) : 0);
+      if (carried > BOT_CREATE_CONTENT_MAX_BYTES) {
+        throw new BotError("too-large", "the picture, job and instructions are too large together");
+      }
       const agent = checkOneOf(AGENTS, payload.agent, "agent");
       const subscription = subscriptionFor(state, payload.subscription, agent);
       const bot: Bot = {

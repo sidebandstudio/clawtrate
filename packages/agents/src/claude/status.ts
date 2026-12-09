@@ -16,7 +16,11 @@ export interface ClaudeStatus {
   readonly installed: boolean;
   /** What `claude --version` printed first, such as `2.1.111`. */
   readonly version?: string;
-  readonly signedIn: boolean;
+  /**
+   * Null when it could not be looked at: it did not start, ended badly with no answer, or answered
+   * nothing usable. False only when it says it is signed out.
+   */
+  readonly signedIn: boolean | null;
   /** The plan's short name, one of `CLAUDE_PLANS`, when signed in to one. */
   readonly plan?: string;
 }
@@ -30,28 +34,33 @@ export async function readClaudeStatus(
   run: RunClaudeCommand,
 ): Promise<ClaudeStatus> {
   const version = await run(claudePath, ["--version"]).catch(() => null);
-  if (version === null || version.exitCode !== 0) return { installed: false, signedIn: false };
+  if (version === null || version.exitCode !== 0) return { installed: false, signedIn: null };
   const status = await run(claudePath, ["auth", "status", "--json"]).catch(() => null);
   const number = version.stdout.trim().split(/\s+/)[0];
-  const signedIn = status !== null && status.exitCode === 0 ? signedInAs(status.stdout) : null;
+  const answer = status === null ? null : signedInAs(status);
   return {
     installed: true,
     ...(number ? { version: number } : {}),
-    signedIn: signedIn !== null,
-    ...(signedIn?.plan === undefined ? {} : { plan: signedIn.plan }),
+    signedIn: answer === null ? null : answer !== false,
+    ...(answer || {}),
   };
 }
 
-/** Signed in, with a known plan when through claude.ai; null when not. Nothing else is read. */
-function signedInAs(stdout: string): { plan?: string } | null {
+/**
+ * Signed in, with a known plan when through claude.ai; false when the program says it is signed
+ * out, whatever its exit; null for any other answer. Nothing else is read.
+ */
+function signedInAs(status: ClaudeCommandResult): { plan?: string } | false | null {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(stdout);
+    parsed = JSON.parse(status.stdout);
   } catch {
     return null;
   }
-  if (typeof parsed !== "object" || parsed === null || Reflect.get(parsed, "loggedIn") !== true)
-    return null;
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const loggedIn: unknown = Reflect.get(parsed, "loggedIn");
+  if (loggedIn === false) return false;
+  if (loggedIn !== true || status.exitCode !== 0) return null;
   const plan: unknown = Reflect.get(parsed, "subscriptionType");
   return Reflect.get(parsed, "authMethod") === "claude.ai" &&
     typeof plan === "string" &&

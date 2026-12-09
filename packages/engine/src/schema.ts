@@ -518,6 +518,16 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE messages ADD COLUMN line_json TEXT;
     `,
   },
+  {
+    version: 23,
+    // Which folder a subscription's home is beyond its path, so another folder made at the path
+    // is not taken for it, and whether its last check failed. One added before is kept at its
+    // next turn.
+    sql: `
+      ALTER TABLE subscriptions ADD COLUMN home_identity TEXT;
+      ALTER TABLE subscriptions ADD COLUMN home_changed INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
@@ -586,6 +596,10 @@ export function openDatabase(path: string, options: { exclusive?: boolean } = {}
     const found = storedVersion(db);
     if (found > SCHEMA_VERSION) throw new RecordTooNewError(path, found);
     db.exec("PRAGMA journal_mode = WAL");
+    // What is deleted or cleared is overwritten with zeros, so a settled effect's text (a bot's job
+    // or instructions) cannot be read from the file's bytes. Not FAST: it leaves the freelist pages,
+    // where a long text's overflow pages go, as they were.
+    db.exec("PRAGMA secure_delete = ON");
     transaction(db, () => {
       db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
       // Read again inside the write lock: another process may have migrated meanwhile.

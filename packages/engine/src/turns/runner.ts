@@ -19,7 +19,7 @@ import {
 } from "@clawtrate/agents";
 import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
-import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
+import { checkHome as homeChecked, homeChangedLine } from "../subscriptions/record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task, TaskLink } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
@@ -222,6 +222,9 @@ const turnLinks = (links: readonly TaskLink[]): TurnLink[] =>
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** A turn that could not start, in the engine's own line for the person, which is kept as it is. */
+class LineError extends Error {}
+
 /** A turn that could not run: its agent's program is not on this computer, or the error's words. */
 const failureOf = (error: unknown): TurnFailure =>
   error instanceof ProgramNotFoundError
@@ -319,10 +322,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /** Each session closing, until it has closed: `close()` waits for them. */
   const ending = new Set<Promise<void>>();
   let closing = false;
-  /** Tasks deleted while this process runs: nothing more is reported of them. */
-  const deleted = new Set<string>();
-  /** Bots purged while this process runs: a session of theirs still opening is closed. */
-  const purged = new Set<string>();
+  /**
+   * A task deleted, by itself or with its purged bot, is gone from the record: nothing more is
+   * reported of it, and a session of it still opening is closed. The record is asked, never a list
+   * kept, so a bot made again with a purged bot's name runs at once.
+   */
+  const deleted = (taskId: string): boolean =>
+    record.view((state) => state.task(taskId) === undefined);
 
   /**
    * Internal commands carry the worker's report prefix, which no client may send. One about a
@@ -334,8 +340,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     kind: string,
     payload: Payload,
   ): CommitResult | undefined => {
-    if (deleted.has(taskId)) return undefined;
     try {
+      if (deleted(taskId)) return undefined;
       return record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
     } catch {
       return undefined; // The record is closed: this process is ending.
@@ -351,7 +357,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     kind: string,
     payload: Payload,
   ): CommitResult | undefined =>
-    deleted.has(taskId)
+    deleted(taskId)
       ? undefined
       : record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
   const report = (turn: Running, kind: string, payload: Payload) =>
@@ -376,6 +382,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn: Running,
     status: "finished" | "stopped" | "failed",
     failure?: TurnFailure,
+    line?: string,
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
@@ -384,7 +391,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
-        failure.kind === "model_refused" ? MODEL_REFUSED_LINE : failureText(failure.message),
+        line ??
+        (failure.kind === "model_refused" ? MODEL_REFUSED_LINE : failureText(failure.message)),
       resetsAt: Number.isFinite(resetsAt) ? resetsAt : null,
     };
     // Its open items and requests are settled in the same commit.
@@ -406,6 +414,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.markEnded();
   };
 
+  /** A turn ended by an error: the engine's own line as it is, any other error's words cleaned. */
+  const failed = (turn: Running, error: unknown): void =>
+    finish(
+      turn,
+      "failed",
+      failureOf(error),
+      error instanceof LineError ? error.message : undefined,
+    );
+
   /** Once a turn has an answer, a usage limit its subscription was marked with is over. */
   const markAnswered = (turn: Running): void => {
     if (turn.answered || turn.session === undefined) return;
@@ -414,6 +431,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Read first, so a turn on a subscription in use writes nothing more.
     const marked = record.view((state) => state.subscriptionState(subscriptionId)?.outAt != null);
     if (marked) commitAs(turn.taskId, `${turn.id}:back`, "subscription.back", { subscriptionId });
+  };
+
+  /**
+   * Before every turn, on a session open or not: the program never runs on a home that is no longer
+   * the folder that was added. A home whose identity is not yet kept has it kept now.
+   */
+  const checkHome = (turn: Running, bot: BotSetup): void => {
+    if (bot.home === undefined) return;
+    const subscription = record.view((state) => state.subscription(bot.subscription ?? bot.agent));
+    const report = (payload: Payload) =>
+      commitAs(turn.taskId, `${turn.id}:home`, "subscription.home", payload);
+    if (subscription === undefined || !homeChecked(subscription, report)) {
+      throw new LineError(homeChangedLine(subscription?.name ?? bot.agent, true));
+    }
   };
 
   /** The files the message carries, as the turn's agent is handed them. */
@@ -561,10 +592,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (kept !== undefined) await closeSession(task.id, kept);
     if (closing) throw new EngineClosingError();
     const subscription = bot.subscription ?? bot.agent;
-    // The program never starts on a home that is no longer the folder that was added.
-    if (bot.home !== undefined && ownFolder(bot.home) === undefined) {
-      throw new Error(SUBSCRIPTION_HOME_CHANGED);
-    }
     const earlier = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
     // A conversation made under one home cannot be carried on under another.
     const moved = earlier !== null && task.agentSubscription !== subscription;
@@ -585,7 +612,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
       ...(secrets.length === 0 ? {} : { secrets }),
     });
-    const gone = () => closing || deleted.has(task.id) || purged.has(task.botId);
+    const gone = () => closing || deleted(task.id);
     // Held the moment it opens, so a close or a delete from then on closes it with the others.
     let held: Held | undefined;
     const settled = opened.then(
@@ -662,6 +689,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (!begun?.events.length) return;
     active.set(turn.taskId, turn);
     try {
+      checkHome(turn, bot);
       const held = (turn.session = await sessionFor(task, messages, bot, adapter, choice));
       if (turn.stopRequested) return finish(turn, "stopped");
       // A message a client sent that runs one of the agent's own commands reaches it as written,
@@ -705,7 +733,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
       held.choice = choice;
     } catch (error) {
-      if (!(error instanceof EngineClosingError)) return finish(turn, "failed", failureOf(error));
+      if (!(error instanceof EngineClosingError)) return failed(turn, error);
       finish(turn, "stopped");
       throw error;
     }
@@ -723,7 +751,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       await run(turn);
     } catch (error) {
       if (error instanceof EngineClosingError) throw error;
-      finish(turn, "failed", failureOf(error));
+      failed(turn, error);
     }
     return undefined;
   };
@@ -809,14 +837,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   // A deleted task's turn ends here and its session closes at once; a purged bot's sessions too.
   const unsubscribe = record.subscribe((event) => {
     if (event.kind === "bot.purged") {
-      const botId = String(event.payload.botId);
-      purged.add(botId);
-      void closeBot(botId);
+      void closeBot(String(event.payload.botId));
       return;
     }
     if (event.kind !== "task.deleted" || event.taskId === null) return;
     const { taskId } = event;
-    deleted.add(taskId);
     const turn = active.get(taskId);
     if (turn !== undefined) finish(turn, "stopped");
     const held = sessions.get(taskId);

@@ -20,7 +20,22 @@ export interface CodexAccount {
   readonly models: AgentModel[] | null;
 }
 
-/** Over a fresh `codex app-server`'s transport; the caller ends the program afterwards. */
+/** The answer to `account/read` as Codex documents it; anything else is not an answer. */
+function documented(answer: unknown): GetAccountResponse {
+  const { account, requiresOpenaiAuth } = (answer ?? {}) as Record<string, unknown>;
+  const isAccount =
+    account === null ||
+    (typeof account === "object" && typeof Reflect.get(account, "type") === "string");
+  if (!isAccount || typeof requiresOpenaiAuth !== "boolean") {
+    throw new Error("Codex answered account/read with what it does not document");
+  }
+  return answer as GetAccountResponse;
+}
+
+/**
+ * Over a fresh `codex app-server`'s transport; the caller ends the program afterwards. Rejects
+ * when Codex ends, does not answer, or answers the account's read with what it does not document.
+ */
 export async function readCodexAccount(
   transport: AgentTransport,
   version = "0.0.0",
@@ -29,9 +44,8 @@ export async function readCodexAccount(
   const rpc = new Rpc(transport, { notification() {}, request() {}, exit() {} }, clock);
   try {
     await handshake(rpc, version);
-    const { account, requiresOpenaiAuth } = await rpc.request<GetAccountResponse>(
-      "account/read",
-      {},
+    const { account, requiresOpenaiAuth } = documented(
+      await rpc.request<GetAccountResponse>("account/read", {}),
     );
     const signedIn = account !== null || !requiresOpenaiAuth;
     const limits = signedIn

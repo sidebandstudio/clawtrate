@@ -194,7 +194,7 @@ describe("readClaudeStatus", () => {
     expect(calls).toEqual([`${claude.path} --version`, `${claude.path} auth status --json`]);
   });
 
-  it("reads a signed-out one, and one whose status cannot be read, as not signed in", async () => {
+  it("reads a signed-out one as not signed in, whatever its exit, and one whose status cannot be read as unknown", async () => {
     const out = runner({
       "--version": { exitCode: 0, stdout: "2.1.326 (Claude Code)" },
       "auth status --json": { exitCode: 1, stdout: '{"loggedIn":false}' },
@@ -207,12 +207,12 @@ describe("readClaudeStatus", () => {
       "--version": { exitCode: 0, stdout: "2.1.326" },
       "auth status --json": { exitCode: 0, stdout: "not json" },
     });
-    expect(await readClaudeStatus(claude.path, garbled.run)).toMatchObject({ signedIn: false });
+    expect(await readClaudeStatus(claude.path, garbled.run)).toMatchObject({ signedIn: null });
   });
 
   it("reads a missing Claude Code without asking about its sign-in", async () => {
     const { run, calls } = runner({});
-    expect(await readClaudeStatus(claude.path, run)).toEqual({ installed: false, signedIn: false });
+    expect(await readClaudeStatus(claude.path, run)).toEqual({ installed: false, signedIn: null });
     expect(calls).toEqual([`${claude.path} --version`]);
   });
 });

@@ -12,6 +12,7 @@ import type {
   OpenSessionInput,
   ProgramLaunch,
 } from "../adapter.ts";
+import { COULD_NOT_LOOK } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { MODELS_READ_MS } from "../models.ts";
@@ -94,6 +95,7 @@ export class ClaudeAdapter implements AgentAdapter {
       const { code, stdout } = await runProgram(start, call, "Claude Code", input.signal);
       return { exitCode: code ?? -1, stdout };
     });
+    if (status.signedIn === null) return COULD_NOT_LOOK;
     const seen = {
       ...(status.version === undefined ? {} : { version: status.version }),
       signedIn: status.signedIn,
