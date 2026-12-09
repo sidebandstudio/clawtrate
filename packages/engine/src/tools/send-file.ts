@@ -1,11 +1,8 @@
 import { basename } from "node:path";
 import { z } from "zod";
 import { readBotBytes } from "../bots/index.ts";
-import { MAX_TASK_FILE_BYTES } from "./record.ts";
+import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { defineTool, refuse } from "./tool.ts";
-
-/** One file handed over is at most this many bytes. */
-export const MAX_SENT_FILE_BYTES = 32 * 1024 * 1024;
 
 const MB = 1024 * 1024;
 

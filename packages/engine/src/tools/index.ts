@@ -12,24 +12,25 @@ export { MAX_TASKS_PER_TURN } from "./tool.ts";
 export { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 export { READ_TASK_MESSAGE_CHARS, READ_TASK_MESSAGES } from "./read-task.ts";
 
-export { MAX_BOT_CHECKINS, MAX_TASK_CHAIN, MAX_TASK_FILE_BYTES } from "./record.ts";
-export { FILE_TYPES, MAX_SENT_FILE_BYTES } from "./send-file.ts";
+export { MAX_BOT_CHECKINS, MAX_TASK_CHAIN } from "./record.ts";
+export { FILE_TYPES } from "./send-file.ts";
 export { MAX_REPLY_CHARS, MAX_WAITING_CALLS } from "./message-bot.ts";
 export { TASK_FILE_CHUNK_BYTES } from "./files.ts";
-export {
-  MAX_FILE_NAME_BYTES,
-  MAX_MESSAGE_FILES,
-  MAX_UNSENT_FILE_BYTES,
-  PUT_FILE_KEEP_MINUTES,
-  type StoredFile,
-} from "./put.ts";
+export { MAX_UNSENT_FILE_BYTES, PUT_FILE_KEEP_MINUTES, type StoredFile } from "./put.ts";
 export {
   MAX_CONNECTION_UPLOADS,
   MAX_ENGINE_UPLOADS,
-  MAX_PUT_PIECE_BYTES,
   UPLOAD_IDLE_SECONDS,
   UPLOAD_OPEN_MINUTES,
 } from "./uploads.ts";
+export {
+  MAX_FILE_NAME_BYTES,
+  MAX_MESSAGE_FILES,
+  MAX_PUT_PIECE_BYTES,
+  MAX_SENT_FILE_BYTES,
+  MAX_TASK_FILE_BYTES,
+  TOO_MUCH_WAITING,
+} from "../wire/frames.ts";
 
 /** What an agent is told of the engine's tools, for the start to append to the engine's rules. */
 export const TOOLS_RULES =
