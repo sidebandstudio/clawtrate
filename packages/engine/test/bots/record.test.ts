@@ -1284,6 +1284,23 @@ describe("a copy of a bot", () => {
     expect(readdirSync(w.root).sort()).toEqual([...folders, "later"].sort());
   });
 
+  it("refuses a source while a turn of its tasks is queued or running", async () => {
+    const w = worked();
+    await w.source();
+    const task = commit(w.record, "task.create", { botId: "notes", title: "Plan" }, "task-1");
+    const taskId = String(task.events[0]?.taskId);
+    // No handler starts the turn, so it stays queued.
+    const sent = commit(w.record, "message.send", { taskId, text: "Hello" }, "send-1");
+    expect(w.duplicate({ botId: "notes", name: "Copy" }).receipt).toMatchObject({
+      status: "refused",
+      error: "That bot is working on a task. Try again when it is done.",
+    });
+    commit(w.record, "queued.cancel", { messageId: sent.receipt.made[0] }, "cancel-1");
+    w.duplicate({ botId: "notes", name: "Copy" });
+    await w.worker.drain();
+    expect(w.status("copy")).toEqual(["ready", null]);
+  });
+
   it("refuses a caller without manage", async () => {
     const record = testRecord();
     const { port } = await serve(record);

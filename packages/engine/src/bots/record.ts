@@ -266,6 +266,7 @@ function settled(payload: Payload): Decision {
 }
 
 const WORKING = "That bot is working on a task. Stop it first.";
+const BUSY_SOURCE = "That bot is working on a task. Try again when it is done.";
 const NOTHING_TO_UNDO = "The name has changed since, so there is nothing to undo.";
 
 /**
@@ -386,6 +387,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (source === undefined) return { refused: "That bot does not exist." };
       if (source.status === "creating") return { refused: "That bot is still being made." };
       if (source.status !== "ready") return { refused: `That bot is ${source.status}.` };
+      // Its files are read as they are: never while its agent may be writing them.
+      if (state.botTurnRunning(source.id)) return { refused: BUSY_SOURCE };
       const name = checkName(command.payload.name);
       const { picture, agent, model, effort, fast, permissions } = source;
       const bot: Bot = {

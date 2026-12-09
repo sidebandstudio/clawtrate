@@ -48,6 +48,7 @@ import {
   readBytes,
   readFile,
   readPiece,
+  readSteadyBytes,
   seeFolder,
   walk,
   writeFile,
@@ -457,9 +458,9 @@ interface Copy {
  * Reads what a copy of the bot `id` starts with, writing nothing: its `AGENTS.md` and `SOUL.md`, its
  * picture, and each skill of its `skills/` that `listBotFiles` lists, with every plain file and
  * folder of it that has a plain name. Nothing is read through a link: a link, a file with a name
- * elsewhere too (a hard link) or anything else that is not a plain file or a folder is skipped. A
- * file of a skill is read as `readBytes` reads one, and a file that changes as it is read fails
- * the copy. Past a bound (`SKILL_MAX_BYTES` a skill, `BOT_COPY_FILES_MAX` files and folders,
+ * elsewhere too (a hard link) or anything else that is not a plain file or a folder is skipped.
+ * Each file is read whole as `readSteadyBytes` reads one, so a file whose size or changed time
+ * moved while it was read fails the copy as changed. Past a bound (`SKILL_MAX_BYTES` a skill, `BOT_COPY_FILES_MAX` files and folders,
  * `BOT_COPY_MAX_BYTES` in all, `BOT_COPY_DEPTH_MAX` folders below a skill's own) it fails as too
  * large.
  */
@@ -472,13 +473,23 @@ function readCopy(root: string, id: string): Copy {
     if (total > BOT_COPY_MAX_BYTES) throw new BotError("too-large", "the bot is too large to copy");
     return bytes;
   };
-  const agents = counted(instructionsOf(root, id));
-  const soul = counted(readBytes(folders, "SOUL.md", SOUL_MAX_BYTES)?.bytes ?? new Uint8Array());
-  const file = typeof bot.picture === "string" ? readBotPicture(root, id) : undefined;
-  const picture =
-    file === undefined
-      ? { picture: typeof bot.picture === "string" ? null : bot.picture }
-      : { picture: file.file, bytes: counted(file.bytes) };
+  const read = (at: readonly Folder[], name: string, max: number) =>
+    readSteadyBytes(at, name, max) ?? new Uint8Array();
+  const agents = counted(read(folders, "AGENTS.md", INSTRUCTIONS_MAX_BYTES));
+  const soul = counted(read(folders, "SOUL.md", SOUL_MAX_BYTES));
+  // A picture file whose bytes are not the type its name claims is no picture, as `readBotPicture`.
+  let picture: Copy["picture"] = { picture: typeof bot.picture === "string" ? null : bot.picture };
+  if (typeof bot.picture === "string") {
+    const bytes = readSteadyBytes(folders, bot.picture, PICTURE_MAX_BYTES);
+    let type: Bot["picture"] = null;
+    try {
+      if (bytes !== undefined) type = checkPicture({ bytes }).picture;
+    } catch {
+      // Not a picture: none.
+    }
+    if (bytes !== undefined && type === bot.picture)
+      picture = { picture: type, bytes: counted(bytes) };
+  }
   const skills: Copy["skills"] = [];
   const plain = (name: string) => SEGMENT.test(name) && !isDeviceName(name);
   const add = (entry: Copy["skills"][number]) => {
@@ -513,11 +524,11 @@ function readCopy(root: string, id: string): Copy {
       }
       const seen = entryAt(join(folder, ...path));
       if (seen?.isFile() !== true || seen.nlink !== 1) continue;
-      const read = readBytes(at, entry.name, SKILL_MAX_BYTES);
-      if (read === undefined) continue;
-      size += read.bytes.byteLength;
+      const bytes = readSteadyBytes(at, entry.name, SKILL_MAX_BYTES);
+      if (bytes === undefined) continue;
+      size += bytes.byteLength;
       if (size > SKILL_MAX_BYTES) throw new BotError("too-large", "a skill is too large to copy");
-      add({ parts: path, bytes: counted(read.bytes) });
+      add({ parts: path, bytes: counted(bytes) });
     }
     return size;
   };
