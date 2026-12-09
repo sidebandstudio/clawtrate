@@ -651,12 +651,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const turn = active.get(taskId);
     if (turn === undefined || turn.ended || (turn.session ?? held) !== held) return;
-    const text = failureText(notice.text, LINE_WARNING_CHARS);
-    if (text === null) return;
+    // One past the turn's lines is only counted: its words are never cleaned, however long.
     if (turn.warnings.said >= WARNING_LINES_A_TURN) {
       turn.warnings.more += 1;
       return;
     }
+    const text = failureText(notice.text, LINE_WARNING_CHARS);
+    if (text === null) return;
     turn.warnings.said += 1;
     commitAs(taskId, `${turn.id}:warning:${turn.warnings.said}`, "turn.notice", {
       taskId,

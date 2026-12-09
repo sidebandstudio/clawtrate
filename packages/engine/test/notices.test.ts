@@ -96,6 +96,22 @@ describe("what the agent's program says of itself", () => {
     expect(e.lines()).toHaveLength(3);
   });
 
+  it("counts a warning past the turn's line without making a line of it, however large", async () => {
+    const huge = `${"/srv/person/a b\n".repeat(200_000)}end`;
+    const e = engine(new ScriptedAgent({ turns: [[warning("First."), warning(huge), say]] }));
+    await e.turn();
+    expect(e.lines()).toEqual([
+      {
+        text: "The agent's program warned: First.",
+        line: { kind: "agent-warning", text: "First." },
+      },
+      {
+        text: "1 more warning came from the agent's program.",
+        line: { kind: "agent-warnings", count: 1 },
+      },
+    ]);
+  });
+
   it("is a warning bounded to one line of its own length", async () => {
     const e = engine(new ScriptedAgent({ turns: [[warning(`a\nb ${"x".repeat(2_000)}`), say]] }));
     await e.turn();
