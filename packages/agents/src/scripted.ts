@@ -7,6 +7,7 @@ import type {
   AgentEvent,
   AgentLimits,
   AgentSession,
+  ChangedFile,
   NameTaskInput,
   OpenSessionInput,
   RequestEvent,
@@ -31,6 +32,7 @@ export type ScriptStep =
       readonly title: string;
       readonly detail?: string;
       readonly status?: WorkItemStatus;
+      readonly changes?: readonly ChangedFile[];
     }
   /** Asks, and waits for the answer before the next step. */
   | {
@@ -202,10 +204,19 @@ class ScriptedSession implements AgentSession {
       if (step.type === "end") return this.#end(turn, step);
       if (step.type === "say") this.#say(turn, step);
       else if (step.type === "work") {
-        const { id, kind, title, detail } = step;
+        const { id, kind, title, detail, changes } = step;
         const status = step.status ?? "running";
-        const shown = { type: "work_item", turnId: turn.id, id, kind, status, title } as const;
-        this.#emitFor(turn, detail === undefined ? shown : { ...shown, detail });
+        const shown = {
+          type: "work_item",
+          turnId: turn.id,
+          id,
+          kind,
+          status,
+          title,
+          ...(detail === undefined ? {} : { detail }),
+          ...(changes === undefined ? {} : { changes }),
+        } as const;
+        this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
         const { id, kind, prompt, options = [] } = step;
         turn.asking = {

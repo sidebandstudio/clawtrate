@@ -82,6 +82,7 @@ export {
   type TurnRunnerOptions,
 } from "./turns/runner.ts";
 export { DECLINE, RESTARTED_LINE } from "./turns/commands.ts";
+export { TASK_FILES_PAGE } from "./turns/changes.ts";
 export { Live, type LiveListener, type LivePiece } from "./turns/live.ts";
 export * from "./bots/index.ts";
 export {
@@ -95,6 +96,7 @@ export {
   botCallers,
   botEffectHandlers,
   botReaders,
+  STILL_READING,
   checkBots,
   createBotResolver,
   type DirectRequest,

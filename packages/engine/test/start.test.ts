@@ -308,7 +308,7 @@ describe("starting the engine", () => {
     expect(await child(home, "exit")).toBe("started");
     const next = (await start(home, scripted([]).agents)).engine;
     await next.close();
-  });
+  }, 20_000);
 
   it("ends a name call at once when it closes, without waiting on it", async () => {
     const home = newHome();

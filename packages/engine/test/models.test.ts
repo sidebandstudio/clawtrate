@@ -10,6 +10,7 @@ import {
   FAILURE_TEXT_MAX_CHARS,
   Live,
   MODEL_REFUSED_LINE,
+  SCHEMA_VERSION,
   type BotSetup,
   type EngineRecord,
   type StoredEvent,
@@ -278,7 +279,7 @@ describe("a record from before models", () => {
       )
       .run(taskId);
     expect(after.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-      value: "16",
+      value: String(SCHEMA_VERSION),
     });
   });
 });

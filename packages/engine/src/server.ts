@@ -88,7 +88,7 @@ export interface EngineServerOptions {
    */
   allowedHosts?: readonly string[];
   /** One a read kind, besides the record's own; a kind with none is refused. */
-  readers?: Readonly<Record<string, DirectRequest>>;
+  readers?: Readonly<Record<string, DirectRequest | DirectCall>>;
   /** One a call kind; a kind with none is refused. One that returns a promise answers when it settles. */
   callers?: Readonly<Record<string, DirectRequest | DirectCall>>;
   clock?: ServerClock;
@@ -246,7 +246,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   });
   const deviceConnected = (id: string): boolean =>
     [...connections].some((connection) => connection.deviceId === id && !connection.refused);
-  const readTable: Readonly<Record<string, DirectRequest>> = {
+  const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...record.readers(),
     "devices.list": () => ({ value: devices.list(deviceConnected) }),
     ...readers,

@@ -438,6 +438,28 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // reads them again only when the list could have changed.
     sql: "ALTER TABLE subscription_state ADD COLUMN models_seen_json TEXT;",
   },
+  {
+    version: 17,
+    // What a task's agent made, changed or removed, one row a file with what happened to it last.
+    // A change takes a new id, so the newest change has the highest. The task's row counts the
+    // files, goes up a revision at each change of its list, and notes a list cut short.
+    sql: `
+      CREATE TABLE IF NOT EXISTS task_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        path TEXT NOT NULL,
+        outside INTEGER NOT NULL,
+        change TEXT NOT NULL CHECK (change IN ('made', 'changed', 'removed')),
+        turn_id TEXT NOT NULL,
+        changed_at INTEGER NOT NULL,
+        UNIQUE (task_id, outside, path)
+      );
+      CREATE INDEX IF NOT EXISTS task_changes_by_task ON task_changes (task_id, id);
+      ALTER TABLE tasks ADD COLUMN changed_files INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN files_rev INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN files_cut INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

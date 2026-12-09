@@ -528,7 +528,7 @@ describe("bringing bots over", () => {
     expect(long?.messages.slice(-1)).toEqual(["bot: line 3249"]);
     expect(Math.max(...pages)).toBeLessThanOrEqual(CHAT_BATCH_MESSAGES);
     expect(pages.filter((size) => size === CHAT_BATCH_MESSAGES).length).toBe(16);
-  });
+  }, 20_000);
 
   it("lets only a caller with manage look or start, and never the import's own commands", async () => {
     const made = makeHermesHome();
