@@ -35,8 +35,20 @@ import {
   UPLOAD_IDLE_SECONDS,
   UPLOAD_OPEN_MINUTES,
 } from "../src/index.ts";
+import type * as Scopes from "../src/wire/scopes.ts";
 import { createTask, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+// A second credential that may read and not operate.
+const READER = "reader-secret-2b8e-4c1d-9f60-3a7e";
+vi.mock("../src/wire/scopes.ts", async (actual) => {
+  const real = await actual<typeof Scopes>();
+  return {
+    ...real,
+    credentialScopes: (credential: string, ownerSecret: string) =>
+      credential === READER ? ["read"] : real.credentialScopes(credential, ownerSecret),
+  };
+});
 
 const MINUTE = 60_000;
 /** The first bytes of a PNG, and a few more: a made-up picture. */
@@ -167,6 +179,17 @@ async function put(
   bytes: Buffer,
   options: { pieces?: number; type?: string } = {},
 ): Promise<Frame> {
+  return (await upload(peer, taskId, name, bytes, options)).end;
+}
+
+/** As `put`, with the upload's id. */
+async function upload(
+  peer: Peer,
+  taskId: string,
+  name: string,
+  bytes: Buffer,
+  options: { pieces?: number; type?: string } = {},
+): Promise<{ uploadId: string; end: Frame }> {
   const begun = await call(peer, "file.put.begin", {
     taskId,
     name,
@@ -182,7 +205,7 @@ async function put(
     const answer = await call(peer, "file.put.piece", { uploadId, offset, bytes: piece });
     expect(answer).toMatchObject({ ok: true });
   }
-  return call(peer, "file.put.end", { uploadId });
+  return { uploadId, end: await call(peer, "file.put.end", { uploadId }) };
 }
 
 /** A file put and ready to send: its id. */
@@ -507,6 +530,66 @@ describe("putting a file", () => {
     clock.advance(3 * MINUTE);
     expect(await readAll(peer, taskId, kept)).toMatchObject({ ok: false });
     expect(listed(join(home, "files"))).toEqual([]);
+  });
+});
+
+describe("an end said again", () => {
+  const NOT_OPEN = { ok: false, reason: "That upload is not open." };
+
+  it("answers the same file on any connection that may operate, as one file, event and count", async () => {
+    const { home, port, engine: running } = await started();
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const { uploadId, end } = await upload(peer, taskId, "notes.txt", TEXT);
+    expect(end).toMatchObject({ ok: true });
+    const again = (on: Peer) => call(on, "file.put.end", { uploadId });
+    expect((await again(peer)).value).toEqual(end.value);
+    expect((await again(peer)).value).toEqual(end.value);
+    const other = await owner(port);
+    expect((await again(other)).value).toEqual(end.value);
+
+    const reader = await connect(port);
+    reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: READER });
+    expect(await reader.next()).toMatchObject({ t: "welcome", scopes: ["read"] });
+    expect(await again(reader)).toMatchObject({ ok: false, reason: "not allowed" });
+    expect(await call(peer, "file.put.end", { uploadId: "no-such-upload" })).toMatchObject(
+      NOT_OPEN,
+    );
+
+    const fileId = (end.value as { fileId: string }).fileId;
+    expect(await readAll(peer, taskId, fileId)).toMatchObject({ bytes: TEXT.toString("base64") });
+    await running.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+    onTestFinished(() => db.close());
+    const count = (sql: string) => Number(db.prepare(sql).get()?.count);
+    expect(count("SELECT COUNT(*) AS count FROM events WHERE kind = 'file.put'")).toBe(1);
+    expect(count("SELECT COUNT(*) AS count FROM files")).toBe(1);
+    expect(count("SELECT COALESCE(SUM(size), 0) AS count FROM files")).toBe(TEXT.byteLength);
+    expect(listed(join(home, "files"))).toHaveLength(1);
+    // Its upload's id is kept nowhere in the record.
+    const kept = db.prepare("SELECT payload_json AS text FROM events").all();
+    expect(kept.map((row) => String(row.text)).join("\n")).not.toContain(uploadId);
+  });
+
+  it("is refused once the file is sent, dropped or removed for its age", async () => {
+    const { port, clock } = await started();
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const sent = await upload(peer, taskId, "sent.txt", TEXT);
+    const dropped = await upload(peer, taskId, "dropped.txt", TEXT);
+    const aged = await upload(peer, taskId, "aged.txt", TEXT);
+    const again = ({ uploadId }: { uploadId: string }) => call(peer, "file.put.end", { uploadId });
+    const idOf = ({ end }: { end: Frame }) => (end.value as { fileId: string }).fileId;
+
+    expect(await command(peer, "message.send", { taskId, files: [idOf(sent)] })).toMatchObject({
+      ok: true,
+    });
+    expect(await again(sent)).toMatchObject(NOT_OPEN);
+    expect(await call(peer, "file.drop", { fileId: idOf(dropped) })).toMatchObject({ ok: true });
+    expect(await again(dropped)).toMatchObject(NOT_OPEN);
+    expect((await again(aged)).value).toEqual(aged.end.value);
+    clock.advance((PUT_FILE_KEEP_MINUTES + 2) * MINUTE);
+    expect(await again(aged)).toMatchObject(NOT_OPEN);
   });
 });
 

@@ -1,0 +1,39 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import * as wire from "@clawtrate/engine/wire";
+import * as engine from "../src/index.ts";
+
+const LIMITS = [
+  "MAX_SENT_FILE_BYTES",
+  "MAX_TASK_FILE_BYTES",
+  "MAX_PUT_PIECE_BYTES",
+  "MAX_MESSAGE_FILES",
+  "MAX_FILE_NAME_BYTES",
+  "TOO_MUCH_WAITING",
+] as const;
+
+const SOURCE = fileURLToPath(new URL("../src/", import.meta.url));
+const sources = (folder: string): string[] =>
+  readdirSync(folder).flatMap((entry) => {
+    const path = join(folder, entry);
+    if (statSync(path).isDirectory()) return sources(path);
+    return path.endsWith(".ts") ? [path] : [];
+  });
+
+describe("the limits a client must know", () => {
+  it("come from the wire entry, and the engine's own modules define none of them again", () => {
+    for (const name of LIMITS) {
+      expect(wire[name], name).toBeDefined();
+      expect(engine[name], name).toBe(wire[name]);
+    }
+    const defined = sources(SOURCE)
+      .filter((path) => !path.endsWith(join("wire", "frames.ts")))
+      .flatMap((path) => {
+        const text = readFileSync(path, "utf8");
+        return LIMITS.filter((name) => new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`).test(text));
+      });
+    expect(defined).toEqual([]);
+  });
+});

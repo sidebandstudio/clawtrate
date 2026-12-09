@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
 import { CodexAdapter, type AgentEvent, type RequestEvent } from "../../src/index.ts";
 import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
+import { HEADERS, pictureCases } from "../pictures.ts";
 import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
 
 const turn = (text: string) => ({ turnId: "turn-1", text, files: [] });
@@ -368,19 +372,36 @@ describe("the Codex adapter", () => {
   });
 
   describe("a person's files", () => {
-    const picture = { path: "/tmp/turn-files/t1/f1/photo.png", mimeType: "image/png" };
-    const notes = { path: "/tmp/turn-files/t1/f2/notes.txt", mimeType: "text/plain" };
-    const drawing = { path: "/tmp/turn-files/t1/f3/drawing.svg", mimeType: "image/svg+xml" };
-    const line =
-      '<attached-files>The person attached: "notes.txt" at "/tmp/turn-files/t1/f2/notes.txt"; ' +
-      '"drawing.svg" at "/tmp/turn-files/t1/f3/drawing.svg"</attached-files>';
+    // Made-up bytes in a folder of this test's own.
+    const folder = mkdtempSync(join(tmpdir(), "codex-files-test-"));
+    afterAll(() => rmSync(folder, { recursive: true, force: true }));
+    const write = (name: string, bytes: Buffer) => {
+      writeFileSync(join(folder, name), bytes);
+      return join(folder, name);
+    };
+    const picture = { path: write("photo.png", HEADERS.png(640, 480)), mimeType: "image/png" };
+    const notes = { path: write("notes.txt", Buffer.from("notes\n")), mimeType: "text/plain" };
+    const drawing = {
+      path: write("drawing.svg", Buffer.from("<svg/>")),
+      mimeType: "image/svg+xml",
+    };
+    const named = (...files: { path: string }[]) =>
+      "<attached-files>The person attached: " +
+      files
+        .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
+        .join("; ") +
+      "</attached-files>";
+    const line = named(notes, drawing);
     /** Compared with the recording as the person's words alone; what was sent is checked after. */
     const asRecorded = (method: string) => (frame: unknown) => {
       const copy = normalize(frame) as { method?: string; params?: { input?: Frame[] } };
       if (copy.method !== method || copy.params?.input === undefined) return copy;
       copy.params.input = copy.params.input
         .filter((item) => item.type === "text")
-        .map((item) => ({ ...item, text: String(item.text).replace(`${line}\n\n`, "") }));
+        .map((item) => ({
+          ...item,
+          text: String(item.text).replace(/^<attached-files>.*\n\n/, ""),
+        }));
       return copy;
     };
 
@@ -395,6 +416,24 @@ describe("the Codex adapter", () => {
       expect(play.sent.find((frame) => frame.method === "turn/start")?.params?.input).toEqual([
         { type: "text", text: `${line}\n\n${text}`, text_elements: [] },
         { type: "localImage", path: picture.path },
+      ]);
+    });
+
+    it("names a picture past the size limit or with a cut header by its path", async () => {
+      const cases = pictureCases().map((each) => ({ ...each, path: write(each.name, each.bytes) }));
+      const play = playCodex("simple", { normalize: asRecorded("turn/start") });
+      const session = await play.open();
+      const text = recordedText(play.recording, "turn/start");
+      await session.startTurn({ ...turn(text), files: cases });
+      await play.events.until(ended);
+      await play.events.until(closed);
+      play.player.finish();
+      const others = cases.filter((each) => !each.picture);
+      expect(play.sent.find((frame) => frame.method === "turn/start")?.params?.input).toEqual([
+        { type: "text", text: `${named(...others)}\n\n${text}`, text_elements: [] },
+        ...cases
+          .filter((each) => each.picture)
+          .map((each) => ({ type: "localImage", path: each.path })),
       ]);
     });
 

@@ -1,6 +1,6 @@
 // What a turn's input becomes for Codex, and what Codex's work items become for us.
 
-import type { SteerInput, TurnInput, WorkItemKind, WorkItemStatus } from "../adapter.ts";
+import type { SteerInput, TurnFile, TurnInput, WorkItemKind, WorkItemStatus } from "../adapter.ts";
 import { withContext } from "../context.ts";
 import { isPicture, withFiles } from "../files.ts";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
@@ -15,9 +15,9 @@ export function textInput(text: string): UserInput {
  * line, then the person's words; each picture goes as a picture Codex reads itself.
  */
 export function turnInput(input: SteerInput & Pick<TurnInput, "context">): UserInput[] {
-  const files = input.files ?? [];
-  const pictures = files.filter(isPicture);
-  const others = files.filter((file) => !isPicture(file));
+  const pictures: TurnFile[] = [];
+  const others: TurnFile[] = [];
+  for (const file of input.files ?? []) (isPicture(file) ? pictures : others).push(file);
   const text = withContext({ ...input, text: withFiles(input.text, others) });
   return [
     ...(text === "" ? [] : [textInput(text)]),

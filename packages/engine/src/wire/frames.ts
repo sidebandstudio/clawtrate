@@ -93,6 +93,19 @@ export interface TaskFile {
   size: number;
 }
 
+/** One file, a person's put or a bot's handed over, is at most this many bytes. */
+export const MAX_SENT_FILE_BYTES = 32 * 1024 * 1024;
+/** The files of one task add up to at most this many bytes. */
+export const MAX_TASK_FILE_BYTES = 256 * 1024 * 1024;
+/** One piece of a `file.put.piece` is at most this many bytes (before base64). */
+export const MAX_PUT_PIECE_BYTES = 1024 * 1024;
+/** A message carries at most this many files. */
+export const MAX_MESSAGE_FILES = 10;
+/** A file's name is at most this many bytes in UTF-8. */
+export const MAX_FILE_NAME_BYTES = 255;
+/** Why a file is refused when the files put and not sent across the engine reach their limit. */
+export const TOO_MUCH_WAITING = "Too many files are waiting to be sent. Send or remove some first.";
+
 /**
  * `fresh-start`: what is above it in the task was brought over by an import from `product`, and the
  * bot starts fresh from here. `at` is when the import wrote it.

@@ -2,7 +2,9 @@
 // `file.put.end`, which stores it in the engine's file store and puts it in its task, ready for a
 // message to carry. An upload belongs to the connection that began it; its bytes wait in
 // `<home>/uploads` until it ends, and nothing of an unfinished one outlives its connection, its
-// time, its task or the engine.
+// time, its task or the engine. Once it has ended, its end may be said again, by any caller who
+// may operate its task and from any connection, and answers the same file while that file is put
+// and not sent: an answer lost on the way leaves no file the client cannot name.
 import { createHash, randomUUID, type Hash } from "node:crypto";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,16 +16,13 @@ import { ARCHIVED } from "../turns/commands.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
 import {
-  MAX_UNSENT_FILE_BYTES,
-  nameRefusal,
-  PUT_FILE_KEEP_MINUTES,
+  MAX_PUT_PIECE_BYTES,
+  MAX_SENT_FILE_BYTES,
+  MAX_TASK_FILE_BYTES,
   TOO_MUCH_WAITING,
-} from "./put.ts";
-import { MAX_TASK_FILE_BYTES } from "./record.ts";
-import { MAX_SENT_FILE_BYTES, typeOf } from "./send-file.ts";
-
-/** One piece of an upload is at most this many bytes (before base64). */
-export const MAX_PUT_PIECE_BYTES = 1024 * 1024;
+} from "../wire/frames.ts";
+import { MAX_UNSENT_FILE_BYTES, nameRefusal, PUT_FILE_KEEP_MINUTES } from "./put.ts";
+import { typeOf } from "./send-file.ts";
 /** One connection has at most this many uploads open at once. */
 export const MAX_CONNECTION_UPLOADS = 4;
 /** The engine has at most this many uploads open at once. */
@@ -40,6 +39,8 @@ const MINUTE_MS = 60_000;
 const MB = 1024 * 1024;
 /** What a type is told from: a file's first bytes. */
 const HEAD_BYTES = 16;
+/** The events after which a file put may no longer be put and not sent. */
+const FILE_LEAVES = new Set(["file.dropped", "message.sent", "task.deleted", "bot.purged"]);
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 export interface UploadsOptions {
@@ -77,12 +78,22 @@ interface Upload {
 
 type Answered = { value: unknown } | { refused: string };
 
+/** What an ended upload answered: its file, while that file is put and not sent. */
+interface Ended {
+  readonly fileId: string;
+  readonly answer: { fileId: string; name: string; type: string; size: number };
+}
+
+const NOT_OPEN = "That upload is not open.";
+
 export function createUploads(options: UploadsOptions): Uploads {
   const { record, files, sweep, home, clock } = options;
   const folder = join(home, "uploads");
   // What a run that ended left unfinished.
   rmSync(folder, { recursive: true, force: true });
   const open = new Map<string, Upload>();
+  /** Each ended upload whose file is put and not sent, by its id; nothing of it is kept after. */
+  const ended = new Map<string, Ended>();
   let closed = false;
 
   const remove = (upload: Upload): void => {
@@ -178,7 +189,7 @@ export function createUploads(options: UploadsOptions): Uploads {
 
   const piece = (payload: Payload, owner: AbortSignal): Answered => {
     const upload = uploadOf(payload, owner);
-    if (upload === undefined) return { refused: "That upload is not open." };
+    if (upload === undefined) return { refused: NOT_OPEN };
     const { offset, bytes } = payload;
     if (typeof bytes !== "string" || bytes === "" || !BASE64.test(bytes)) {
       return refuse(upload, "A piece is its bytes in base64.");
@@ -210,9 +221,19 @@ export function createUploads(options: UploadsOptions): Uploads {
     return { value: { received: upload.received } };
   };
 
+  /** Whether the file is in its task and not sent with a message. */
+  const unsent = (fileId: string): boolean =>
+    record.view((state) => state.storedFile(fileId)?.messageId === null);
+
   const end = (payload: Payload, owner: AbortSignal): Answered => {
+    const again = ended.get(String(payload.uploadId));
+    if (again !== undefined) {
+      if (unsent(again.fileId)) return { value: again.answer };
+      ended.delete(String(payload.uploadId));
+      return { refused: NOT_OPEN };
+    }
     const upload = uploadOf(payload, owner);
-    if (upload === undefined) return { refused: "That upload is not open." };
+    if (upload === undefined) return { refused: NOT_OPEN };
     if (upload.received !== upload.size) return refuse(upload, "Not all of the file has come.");
     open.delete(upload.id);
     upload.stop();
@@ -225,7 +246,10 @@ export function createUploads(options: UploadsOptions): Uploads {
       const result = commit("file.put", { taskId, name, type, size, hash });
       if (result.receipt.status === "refused")
         return { refused: result.receipt.error ?? "Refused." };
-      return { value: { fileId: result.receipt.made[0], name, type, size } };
+      const fileId = result.receipt.made[0] as string;
+      const answer = { fileId, name, type, size };
+      ended.set(upload.id, { fileId, answer });
+      return { value: answer };
     } finally {
       files.release(hash);
       // A refused file is not kept.
@@ -257,8 +281,11 @@ export function createUploads(options: UploadsOptions): Uploads {
   };
   expire();
 
-  // An unfinished upload goes with its task.
+  // An unfinished upload goes with its task; an ended one's id, once its file is sent or gone.
   const unsubscribe = record.subscribe((event) => {
+    if (FILE_LEAVES.has(event.kind)) {
+      for (const [id, { fileId }] of ended) if (!unsent(fileId)) ended.delete(id);
+    }
     if (event.kind !== "task.deleted" && event.kind !== "bot.purged") return;
     for (const upload of [...open.values()]) {
       if (record.view((state) => state.task(upload.taskId)) === undefined) remove(upload);
@@ -282,6 +309,7 @@ export function createUploads(options: UploadsOptions): Uploads {
       stopExpiring();
       unsubscribe();
       for (const upload of [...open.values()]) remove(upload);
+      ended.clear();
     },
   };
 }
