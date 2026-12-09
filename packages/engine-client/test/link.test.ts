@@ -58,11 +58,11 @@ describe("an engine's link", () => {
   });
 
   it("is dialled unencrypted only on loopback", () => {
-    expect(engineUrl("10.0.0.2:4410")).toBe("wss://10.0.0.2:4410/ws");
+    expect(engineUrl("studio.example.net:4410")).toBe("wss://studio.example.net:4410/ws");
     expect(engineUrl("127.0.0.1:4410")).toBe("ws://127.0.0.1:4410/ws");
     expect(isLoopback("127.0.0.1:1")).toBe(true);
-    expect(isLoopback("128.0.0.1:1")).toBe(false);
-    expect(computerOf("devbox1.example.net:8443")).toBe("devbox1.example.net");
+    expect(isLoopback("studio.example.net:1")).toBe(false);
+    expect(computerOf("studio.example.net:8443")).toBe("studio.example.net");
   });
 
   it("is written as the engine writes it", () => {

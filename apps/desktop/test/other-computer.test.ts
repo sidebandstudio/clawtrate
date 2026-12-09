@@ -17,7 +17,9 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { answerOtherComputerCommand } from "../src/main/other-computer-commands.ts";
 import {
+  deviceNameOf,
   ENGINE_CODE_MS,
   sealedComputerStore,
   withOtherComputer,
@@ -89,7 +91,7 @@ async function otherComputer(home = join(tempDir("other-"), "home"), port?: numb
     ownerSecret: SECRET,
     agents: agents(),
     env: {},
-    computer: { host: "devbox1", os: "macOS 26.1", arch: "arm64" },
+    computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
     ...(port === undefined ? {} : { port }),
   });
   onTestFinished(() => engine.close());
@@ -174,16 +176,16 @@ describe("bots on another computer", () => {
     const link = await other.link();
     expect(runtime.read(link)).toEqual({ kind: "read", host: other.host, here: true });
     expect(await runtime.connect(link)).toEqual({ kind: "connected" });
-    await connectedTo(runtime, "devbox1");
+    await connectedTo(runtime, "studio");
     await until(
       runtime.client.store,
       (state) => state.bots.length === 1 && state.bots[0]!.name === "Ada",
     );
     const shown = runtime.client.state;
     expect(shown.connection.engine).toBe(true);
-    expect(shown.connection.computer).toBe("devbox1");
+    expect(shown.connection.computer).toBe("studio");
     expect(shown.connection.otherComputer).toEqual({
-      name: "devbox1",
+      name: "studio",
       host: other.host,
       current: true,
     });
@@ -211,7 +213,7 @@ describe("bots on another computer", () => {
     await runtime.use("this");
     expect(botNames(runtime.client.state)).toEqual(["Mia"]);
     expect(runtime.client.state.connection.otherComputer).toEqual({
-      name: "devbox1",
+      name: "studio",
       host: other.host,
       current: false,
     });
@@ -227,7 +229,7 @@ describe("bots on another computer", () => {
 
     // And back, with the session it keeps: no new device.
     await runtime.use("other");
-    await connectedTo(runtime, "devbox1");
+    await connectedTo(runtime, "studio");
     await until(runtime.client.store, (state) => state.bots.length === 2);
     expect(await other.devices()).toHaveLength(1);
     session.dispose();
@@ -240,7 +242,7 @@ describe("bots on another computer", () => {
     const box = fakeBox();
     const first = await app(local, sealedComputerStore(path, box));
     expect(await first.runtime.connect(await other.link())).toEqual({ kind: "connected" });
-    await connectedTo(first.runtime, "devbox1");
+    await connectedTo(first.runtime, "studio");
     const [device] = await other.devices();
     // The file holds no token in plain text.
     expect(readFileSync(path, "utf8")).not.toContain(device!.id);
@@ -250,15 +252,15 @@ describe("bots on another computer", () => {
     const again = await app(local, sealedComputerStore(path, box));
     // Switched back to this Mac before the restart: it starts on this Mac, the other remembered.
     expect(again.runtime.client.state.connection.otherComputer).toMatchObject({
-      name: "devbox1",
+      name: "studio",
       current: false,
     });
     expect(again.dialled).toEqual([]);
     await again.runtime.use("other");
-    await connectedTo(again.runtime, "devbox1");
+    await connectedTo(again.runtime, "studio");
 
     const third = await app(local, sealedComputerStore(path, box));
-    await connectedTo(third.runtime, "devbox1");
+    await connectedTo(third.runtime, "studio");
     expect(third.dialled).toEqual([`ws://${other.host}/ws`]);
     expect(await other.devices()).toHaveLength(1);
   });
@@ -271,7 +273,7 @@ describe("bots on another computer", () => {
       sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
     );
     expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
-    await connectedTo(runtime, "devbox1");
+    await connectedTo(runtime, "studio");
     await other.owner.stop();
     await other.engine.close();
     await until(
@@ -279,10 +281,10 @@ describe("bots on another computer", () => {
       (state) =>
         state.connection.status === "reconnecting" && state.connection.otherComputer?.current,
     );
-    expect(runtime.client.state.connection.computer).toBe("devbox1");
+    expect(runtime.client.state.connection.computer).toBe("studio");
     const back = await otherComputer(other.home, other.engine.port);
     expect(back.host).toBe(other.host);
-    await connectedTo(runtime, "devbox1");
+    await connectedTo(runtime, "studio");
   });
 
   it("says this Mac is no longer let in when the other engine revokes it, and the way back drops it", async () => {
@@ -291,7 +293,7 @@ describe("bots on another computer", () => {
     const store = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
     const { runtime } = await app(local, store);
     expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
-    await connectedTo(runtime, "devbox1");
+    await connectedTo(runtime, "studio");
     const [device] = await other.devices();
     await other.owner.call("device.revoke", { deviceId: device!.id });
     await until(
@@ -311,7 +313,7 @@ describe("bots on another computer", () => {
     const store = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
     const { runtime } = await app(local, store);
     expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
-    await connectedTo(runtime, "devbox1");
+    await connectedTo(runtime, "studio");
     expect(await other.devices()).toHaveLength(1);
     await runtime.forget();
     expect(await other.devices()).toEqual([]);
@@ -328,9 +330,9 @@ describe("bots on another computer", () => {
     );
     const code = "ABCDEFGHIJKLMNOPQRST";
     for (const text of [
-      "ws://devbox1.example.net:80/ws",
-      `clawtrate://pair?host=ws://devbox1.example.net:80&code=${code}`,
-      "clawtrate://pair?host=devbox1.example.net",
+      "ws://studio.example.net:80/ws",
+      `clawtrate://pair?host=ws://studio.example.net:80&code=${code}`,
+      "clawtrate://pair?host=studio.example.net",
       `clawtrate://pair?host=127.0.0.1&code=${code}`,
       "eyJ1cmwiOiJ3c3M6Ly9nYXRld2F5In0",
     ]) {
@@ -338,9 +340,9 @@ describe("bots on another computer", () => {
       expect(await runtime.connect(text), text).toEqual({ kind: "invalid" });
     }
     // Any other host is dialled encrypted.
-    expect(runtime.read(engineLink("devbox1.example.net", code))).toEqual({
+    expect(runtime.read(engineLink("studio.example.net", code))).toEqual({
       kind: "read",
-      host: "devbox1.example.net",
+      host: "studio.example.net",
       here: false,
     });
     expect(dialled).toEqual([]);
@@ -357,7 +359,7 @@ describe("bots on another computer", () => {
     );
     const link = await other.link();
     expect(await runtime.connect(link)).toEqual({ kind: "connected" });
-    await connectedTo(runtime, "devbox1");
+    await connectedTo(runtime, "studio");
     // The same link again: the engine refuses it, and it was seen just now.
     expect(await runtime.connect(link)).toEqual({ kind: "used" });
     // A link held past its five minutes reads as expired.
@@ -386,7 +388,7 @@ describe("bots on another computer", () => {
     );
     expect(await runtime.phoneCode()).toEqual({ kind: "failed" });
     expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
-    await connectedTo(runtime, "devbox1");
+    await connectedTo(runtime, "studio");
     const made = await runtime.phoneCode();
     if (made.kind !== "made") throw new Error("no code");
     expect(made.link).toMatch(
@@ -399,5 +401,28 @@ describe("bots on another computer", () => {
     );
     expect(await phone.runtime.connect(made.link)).toEqual({ kind: "connected" });
     expect(await other.devices()).toHaveLength(2);
+  });
+
+  it("answers only the app's own page, and only with values; this Mac is named by its own name", async () => {
+    const local = await thisMac();
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), null),
+    );
+    const text = engineLink("studio.example.net", "ABCDEFGHIJKLMNOPQRST");
+    const read = { type: "otherComputerRead", text } as const;
+    expect(await answerOtherComputerCommand(read, runtime, () => true)).toMatchObject({
+      kind: "read",
+    });
+    expect(await answerOtherComputerCommand(read, runtime, () => false)).toEqual({
+      kind: "invalid",
+    });
+    expect(await answerOtherComputerCommand(read, null, () => true)).toEqual({ kind: "invalid" });
+    const connect = { type: "otherComputerConnect", text } as const;
+    expect(await answerOtherComputerCommand(connect, runtime, () => false)).toEqual({
+      kind: "failed",
+    });
+    expect(deviceNameOf("Studio-Mac.local")).toBe("Studio-Mac");
+    expect(deviceNameOf("\n")).toBe("Clawtrate Desktop");
   });
 });
