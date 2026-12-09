@@ -82,6 +82,8 @@ export interface Receipt {
   made: string[];
   /** For a refusal of one of the ids the command sent, that id; null otherwise. */
   refusedFor: string | null;
+  /** What the command gave back, for one that gives something; null otherwise. */
+  answer: Payload | null;
 }
 
 /** What a decider may read. */
@@ -97,18 +99,23 @@ export interface StateView extends BotView, CheckInView, ImportView, Subscriptio
    */
   sentByClient(id: string): boolean;
   /**
-   * Whether a person's message in the bot's task `taskId` links the task `linkedId` now: the task
-   * not archived and the bot not removed.
+   * What a person's message in the bot's task `taskId` that links the task `linkedId` lets its bot
+   * read now, by the rule `linkStateOf` holds: unlinked only when every such message's link is;
+   * undefined when none links it, or the task is archived or its bot removed.
    */
-  linksTask(botId: string, taskId: string, linkedId: string): boolean;
+  linkReach(botId: string, taskId: string, linkedId: string): LinkState | undefined;
   /** What has become of a task a message links, by the rule `linkStates` holds. */
   linkState(taskId: string): LinkState;
+  /** The links the person unlinked in the task's messages that no turn's note has told yet. */
+  untoldUnlinks(taskId: string): UntoldUnlink[];
   turn(id: string): Turn | undefined;
   /** The task's running turn, if it has one. */
   runningTurn(taskId: string): Turn | undefined;
   /** The task's turns running or queued, oldest first. */
   activeTurns(taskId: string): Turn[];
   turnOfMessage(messageId: string): Turn | undefined;
+  /** Whether the agent's program was given the turn's input, or it has an item or a request. */
+  turnRan(turnId: string): boolean;
   request(turnId: string, id: string): AgentRequest | undefined;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
@@ -124,9 +131,16 @@ export interface StateView extends BotView, CheckInView, ImportView, Subscriptio
   unsentFileBytes(): number;
 }
 
+/** A link the person unlinked, by its message and the task it linked, with that task's name. */
+export interface UntoldUnlink {
+  messageId: string;
+  taskId: string;
+  name: string;
+}
+
 export type Decision =
   /** `made`: ids the decider chose itself, given back before those `newId` made. */
-  | { events: NewEvent[]; effects: NewEffect[]; made?: string[] }
+  | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; answer?: Payload }
   /** `refusedFor`: when it is refused for one of the ids the command sent, that id. */
   | { refused: string; refusedFor?: string };
 

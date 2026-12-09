@@ -682,6 +682,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const checkIn = ownCheckIn
         ? record.view((state) => state.checkIn(message.checkInId as string))
         : undefined;
+      // Written before the program is given the input, so a message it may have is never deleted.
+      const told = (note?.unlinked ?? []).map(({ messageId, taskId }) => ({ messageId, taskId }));
+      mustCommit(turn.taskId, `${turn.id}:handed`, "turn.hand", { turnId: turn.id, told });
       await held.session.startTurn({
         turnId: turn.id,
         text: ownCheckIn

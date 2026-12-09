@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { cutAtWord } from "../tasks/commands.ts";
-import { LINK_ARCHIVED, LINK_GONE } from "../turns/commands.ts";
+import { LINK_GONE, linkRefusal } from "../turns/commands.ts";
 import type { Message } from "../types.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { defineTool, refuse } from "./tool.ts";
@@ -41,12 +41,11 @@ export const readTask = defineTool({
     const mine = task?.botId === botId || task?.startedBy?.botId === botId;
     // Read from the record at each call, never from what the agent was told.
     if (!mine) {
-      const linked = context.record.view((state) => state.linksTask(botId, taskId, id));
-      if (!linked) return refuse(NOT_YOURS);
-      // What has become of the task, as its link in the message shows it.
-      const now = context.record.view((state) => state.linkState(id));
-      if (now === "gone") return refuse(LINK_GONE);
-      if (now === "archived") return refuse(LINK_ARCHIVED);
+      // What has become of the link, as the message shows it.
+      const reach = context.record.view((state) => state.linkReach(botId, taskId, id));
+      if (reach === undefined) return refuse(NOT_YOURS);
+      const refusal = linkRefusal(reach);
+      if (refusal !== undefined) return refuse(refusal);
     }
     if (task === undefined) return refuse(LINK_GONE);
     const read =

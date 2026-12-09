@@ -104,15 +104,18 @@ export interface TaskLink {
   name: string;
   /** What has become of it, as the record has it when the message is served; never stored. */
   state: LinkState;
+  /** When the person unlinked it from the message, if they did. */
+  unlinkedAt?: number;
 }
 
 /**
- * What has become of a linked task: `gone` once it is deleted or its bot is removed or deleted
- * for good, `archived` while it is archived (of a bot that is not removed), else `open`. The same
- * as `read_task` answers the bot for it at that moment. A `message.sent` event's are as they were
- * when it was sent.
+ * What has become of a linked task: `unlinked` once the person unlinked it from the message,
+ * whatever became of the task since; else `gone` once it is deleted or its bot is removed or
+ * deleted for good, `archived` while it is archived (of a bot that is not removed), else `open`.
+ * The same as `read_task` answers the bot for it at that moment. A `message.sent` event's are as
+ * they were when it was sent.
  */
-export type LinkState = "open" | "archived" | "gone";
+export type LinkState = "open" | "archived" | "gone" | "unlinked";
 
 /** A message links at most this many tasks. */
 export const MAX_MESSAGE_LINKS = 8;
@@ -609,7 +612,16 @@ export type ServerFrame =
       computer?: { host: string; os: string; arch: string };
     }
   | { t: "refused"; reason: RefusedReason }
-  | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
+  /** `answer`: what the command gives back, for the one that gives something (`queued.take-back`). */
+  | {
+      t: "result";
+      id: string;
+      ok: true;
+      committed: boolean;
+      sequence: number;
+      made: string[];
+      answer?: Payload;
+    }
   /**
    * A refused command. `taskId`, when it was refused for one task it named (a link of
    * `message.send` that cannot be made), is that task's id as the command sent it.

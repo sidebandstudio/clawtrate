@@ -58,6 +58,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   error: row.error === null ? null : String(row.error),
   made: JSON.parse(String(row.made_json)) as string[],
   refusedFor: row.refused_for == null ? null : String(row.refused_for),
+  answer: row.answer_json == null ? null : (JSON.parse(String(row.answer_json)) as Payload),
 });
 
 export class EngineRecord {
@@ -238,6 +239,12 @@ export class EngineRecord {
       enqueueEffect(db, this.#newId(), command.id, effect, command.at);
     }
     settle.run("accepted", null, log.headSequence(db), JSON.stringify(made), null, command.id);
+    if (decision.answer !== undefined) {
+      db.prepare("UPDATE receipts SET answer_json = ? WHERE command_id = ?").run(
+        JSON.stringify(decision.answer),
+        command.id,
+      );
+    }
     return {
       result: { committed: true, receipt: this.#receipt(command.id), events },
       queued: decision.effects.length > 0,

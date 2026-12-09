@@ -1073,7 +1073,9 @@ describe("tools for agents", () => {
     // A deleted task's session ends with it, so no call comes from it; the record holds no link.
     e.commit("task.delete", { taskId: archived.taskId });
     await expect(asArchived("read_task", { task_id: unlinked })).rejects.toThrow();
-    expect(e.record.view((state) => state.linksTask("ada", archived.taskId, unlinked))).toBe(false);
+    expect(e.record.view((state) => state.linkReach("ada", archived.taskId, unlinked))).toBe(
+      undefined,
+    );
 
     // The bot removed.
     expect((await call("read_task", { task_id: unlinked })).error).toBe(false);

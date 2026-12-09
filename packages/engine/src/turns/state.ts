@@ -69,6 +69,7 @@ type TurnView = Pick<
   | "runningTurn"
   | "activeTurns"
   | "turnOfMessage"
+  | "turnRan"
   | "request"
   | "openRequests"
   | "unfinishedTurns"
@@ -91,6 +92,14 @@ export function turnView(db: DatabaseSync): TurnView {
         .all(taskId)
         .map(toTurn),
     turnOfMessage: (messageId) => turn("SELECT * FROM turns WHERE message_id = ?", messageId),
+    turnRan: (turnId) =>
+      db
+        .prepare(
+          `SELECT 1 FROM turns WHERE id = ? AND (handed_at IS NOT NULL
+             OR EXISTS (SELECT 1 FROM items WHERE turn_id = turns.id)
+             OR EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id))`,
+        )
+        .get(turnId) !== undefined,
     request(turnId, id) {
       const row = db.prepare("SELECT * FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id);
       return row === undefined ? undefined : toRequest(row);
@@ -192,6 +201,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     db.prepare("UPDATE tasks SET fast_unavailable = ? WHERE id = ?").run(
       event.payload.fastUnavailable === true ? 1 : 0,
       event.taskId,
+    );
+  },
+  "turn.handed"(db, event) {
+    db.prepare("UPDATE turns SET handed_at = ? WHERE id = ?").run(
+      event.occurredAt,
+      value(event, "turnId"),
     );
   },
   "turn.stopping"(db, event) {

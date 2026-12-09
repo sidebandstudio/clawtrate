@@ -486,6 +486,17 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE receipts ADD COLUMN refused_for TEXT;
     `,
   },
+  {
+    version: 21,
+    // When the agent's program was given the turn's input. A turn from before that is not
+    // waiting is taken as given, so none of its messages can be deleted. And what a command
+    // gives back, so a repeat answers with it too.
+    sql: `
+      ALTER TABLE turns ADD COLUMN handed_at INTEGER;
+      UPDATE turns SET handed_at = COALESCE(started_at, created_at) WHERE status <> 'queued';
+      ALTER TABLE receipts ADD COLUMN answer_json TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
