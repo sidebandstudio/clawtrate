@@ -39,7 +39,7 @@ export const scheduleCheckIn = defineTool({
     "true. This task shows a line saying what was scheduled. Returns the check-in's id and its " +
     `first run. You can hold at most ${MAX_BOT_CHECKINS} check-ins you scheduled, and none runs ` +
     `more often than every ${BOT_MIN_EVERY_MS / 60_000} minutes. Only the person changes or ` +
-    "removes a check-in.",
+    "removes a check-in. The person sees your check-ins as routines, on the Routines page.",
   input: {
     text: z.string().min(1).max(20_000).describe("What you are sent at each run."),
     at: z

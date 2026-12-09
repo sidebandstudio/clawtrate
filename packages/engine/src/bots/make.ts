@@ -17,6 +17,8 @@ import { BOT_DECIDERS, removal } from "./record.ts";
 export const MAX_MADE_CHAIN = 2;
 /** A bot has at most this many bots it made that are not removed and no person has used yet. */
 export const MAX_UNUSED_MADE = 3;
+/** A name in a line is cut to this many characters, as many as a name holds. */
+const LINE_NAME_CHARS = 80;
 /** The line saying a bot made a bot shows the job it was given cut to this many characters. */
 export const LINE_JOB_CHARS = 300;
 
@@ -126,8 +128,11 @@ const TOO_MANY =
   "The person can remove one or talk to it first.";
 const NO_JOB = "A new bot needs a job: say what it is for.";
 const NOTHING_TO_UNDO = "That bot has been removed already, so there is nothing to undo.";
-const USED =
-  "Someone has used that bot since it was made, so it cannot be undone. Remove it instead.";
+/** A bot's name as a line shows it: one line, cut to a name's length. */
+export const nameInLine = (name: string): string => cleanText(name, LINE_NAME_CHARS);
+/** Why the undo of a make is refused once a person has used the bot, named as it is now. */
+const usedRefusal = (name: string): string =>
+  `${nameInLine(name)} has been used since it was made, so this can't be undone. Remove it instead.`;
 const BUSY = "That bot is being changed or removed. Try again in a moment.";
 
 export const MAKE_DECIDERS: Record<string, Decider> = {
@@ -205,7 +210,7 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     if (make === undefined || row === undefined || row.status === "removed" || undone) {
       return { refused: NOTHING_TO_UNDO };
     }
-    if (state.usedByPerson(row.id)) return { refused: USED };
+    if (state.usedByPerson(row.id)) return { refused: usedRefusal(row.name) };
     if (row.pending > 0 || state.botWorkWaiting(row.id)) return { refused: BUSY };
     // A turn another bot's message or its own check-in started is stopped; its session closes
     // before the folder moves, as for any removal.
