@@ -32,6 +32,11 @@ export const NEVER_LINES = [
 ];
 export const CHANGED_SINCE =
   "The bot changed on the gateway since this was read. Review the new values before saving.";
+/** On the engine, Export's intro and its changed line: no gateway is named. */
+export const ENGINE_EXPORT_INTRO =
+  "A Clawtrate file: this app's own format, for another Clawtrate to read.";
+export const engineChangedSince = (bot: string) =>
+  `${bot} changed since this was read. Review the new values before saving.`;
 export const WAITING_SAVE = "Waiting for the save dialog…";
 
 /** The facts Export shows, as they will be written. */
@@ -97,7 +102,7 @@ export function exportFileLine(name: InstructionName, file: ExportFile, engine =
     case "too-large":
       return `${what} · larger than a Clawtrate file holds`;
     case "missing":
-      return `${what} · ${engine ? "not offered here" : "not on the gateway"}`;
+      return `${what} · ${engine ? "none" : "not on the gateway"}`;
   }
 }
 
@@ -229,6 +234,7 @@ export type SettingLine = { what: string; word: string };
 export function settingsRow(
   file: BotFile,
   check: ImportModelCheck | null,
+  engine = false,
 ): { title: string; lines: SettingLine[]; after: string | null } {
   const out: SettingLine[] = [];
   let after: string | null = null;
@@ -242,7 +248,10 @@ export function settingsRow(
         what: `Model: ${model}`,
         word: check.model === "unknown" ? "Not checked" : "Not available here, left out",
       });
-      after = `With its model left out, ${file.name} uses the gateway's default model, ${check.defaultModel ?? "none"}, until you choose one, and its effort is left out with it.`;
+      after =
+        engine && check.defaultModel !== null
+          ? `With its model left out, ${file.name} uses ${check.defaultModel}${check.today ? ` (${check.today} today)` : ""} until you choose one, and its effort is left out with it.`
+          : `With its model left out, ${file.name} uses the gateway's default model, ${check.defaultModel ?? "none"}, until you choose one, and its effort is left out with it.`;
     }
   }
   if (file.effort !== null) {
@@ -254,7 +263,9 @@ export function settingsRow(
           : check.effort === "offered"
             ? "Will be written"
             : check.effort === "refused"
-              ? `This gateway does not list that effort for ${model}. Left out.`
+              ? engine
+                ? `${model} doesn't offer that effort here, so it's left out.`
+                : `This gateway does not list that effort for ${model}. Left out.`
               : "Couldn't check this effort. Left out.";
     out.push({ what: `Effort: ${file.effort}`, word });
   }
@@ -279,6 +290,8 @@ export const WITHOUT_MODEL = "Add it without the model";
 export const NOT_CREATED_TITLE = "Not created · a Clawtrate file never carries these";
 export const NO_ACCOUNT_LINE =
   "Nor any account binding or sign-in store: the gateway chooses one of the provider's accounts for each run.";
+export const engineNoAccountLine = (name: string) =>
+  `Nor any sign-in: ${name} runs on the subscription new bots start on.`;
 export const ADD_NEEDS_ADMIN = "Adding a bot needs admin access.";
 
 /** Why Import a bot… isn't offered, in the menu's note: it adds a bot, so it needs admin. */

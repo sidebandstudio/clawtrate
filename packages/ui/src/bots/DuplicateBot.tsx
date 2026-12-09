@@ -26,6 +26,7 @@ import { useBridge } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
+  elsewhereLine,
   checklist,
   COPIED_HEADING,
   copyEnding,
@@ -298,11 +299,7 @@ export function DuplicateBot({
   if (elsewhere && phase.at !== "making") {
     body = (
       <Note tone="warn" testId="copy-elsewhere">
-        <p>
-          {elsewhere === "gateway"
-            ? "Clawtrate is now connected to another gateway, so this dialog no longer applies. Nothing more was sent."
-            : "The connection to the gateway changed since this dialog opened, so it no longer applies. Nothing more was sent."}
-        </p>
+        <p>{elsewhereLine(elsewhere, engine)}</p>
       </Note>
     );
     foot = <div className="b-actions b-delete-actions">{closeButton()}</div>;

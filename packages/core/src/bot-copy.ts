@@ -1521,6 +1521,8 @@ export type ImportModelCheck = {
   effort: "offered" | "refused" | "unknown" | "none";
   /** What a bot without its own model runs on here. */
   defaultModel: string | null;
+  /** On the engine, the model its agent's default is today, when its list names one. */
+  today?: string;
 };
 
 /** The gateway's models, as the account read found them: its rows, and the providers it cut. */

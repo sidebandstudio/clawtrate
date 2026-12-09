@@ -46,6 +46,7 @@ import {
   MODELS_UNREAD_LINE,
   NEVER_LINES,
   NO_ACCOUNT_LINE,
+  engineNoAccountLine,
   NOT_CREATED_TITLE,
   PICTURE_TOO_BIG,
   PICTURE_UNDECODED,
@@ -455,7 +456,7 @@ export function ImportBot({
     const file = chosen.file;
     const adding = phase.at === "adding";
     const check = phase.at === "review" ? phase.check : null;
-    const settings = settingsRow(file, check);
+    const settings = settingsRow(file, check, engine);
     const soul = engine ? soulOf(file) : null;
     // The file's `SOUL.md` shown as the job is not shown again among its files.
     const rows = fileRows(file).filter((row) => soul === null || row.name !== "SOUL.md");
@@ -577,7 +578,7 @@ export function ImportBot({
               {NEVER_LINES.map((line) => (
                 <li key={line}>{line}</li>
               ))}
-              <li>{NO_ACCOUNT_LINE}</li>
+              <li>{engine ? engineNoAccountLine(file.name) : NO_ACCOUNT_LINE}</li>
             </ul>
           </details>
         </div>

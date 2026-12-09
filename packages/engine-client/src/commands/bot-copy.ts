@@ -28,7 +28,7 @@ import {
 import { AGENTS, BOT_LABEL_MAX_CHARS, type BotAgent } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
-import { defaultModelName } from "../fold/accounts.ts";
+import { DEFAULT_MODEL, defaultModelName } from "../fold/accounts.ts";
 import { pictureUrl, type PictureRead } from "../pictures.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
@@ -92,6 +92,14 @@ async function text(client: EngineClient, botId: string, name: InstructionFile) 
   return hash === null ? null : text;
 }
 
+/** The model the agent's default is today, when the agent's list names one. */
+function todayOf(client: EngineClient, agent: BotAgent): { today?: string } {
+  const today = client.state.accounts.models.find(
+    (each) => each.provider === agent && each.id === DEFAULT_MODEL,
+  )?.today;
+  return today === undefined ? {} : { today };
+}
+
 /**
  * Which agent an imported bot runs on, and its model and effort as the agent's models list them:
  * the file's provider when it is an agent here, else the first subscription's agent.
@@ -118,6 +126,7 @@ function importModel(client: EngineClient, model: string | null, effort: string 
               ? "offered"
               : "refused",
     defaultModel: defaultModelName(agent),
+    ...todayOf(client, agent),
   };
   return {
     agent,

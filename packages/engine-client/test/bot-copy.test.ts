@@ -141,7 +141,12 @@ describe("a bot copied, exported and imported on the engine", () => {
     });
     expect(
       await session.apply({ type: "checkBotImport", model: "codex/gpt-a", effort: "high" }),
-    ).toEqual({ model: "listed", effort: "offered", defaultModel: "Codex's default" });
+    ).toEqual({
+      model: "listed",
+      effort: "offered",
+      defaultModel: "Codex's default",
+      today: "GPT A",
+    });
     const outcome = await importOf(session, me, id, "Ada two");
     if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
     expect(await botNow(me, outcome.plan.botId)).toEqual(await botNow(me, source));
@@ -176,7 +181,12 @@ describe("a bot copied, exported and imported on the engine", () => {
     const file = { ...FILE, model: "codex/gpt-z", effort: "high" };
     expect(
       await session.apply({ type: "checkBotImport", model: file.model, effort: file.effort }),
-    ).toEqual({ model: "unlisted", effort: "refused", defaultModel: "Codex's default" });
+    ).toEqual({
+      model: "unlisted",
+      effort: "refused",
+      defaultModel: "Codex's default",
+      today: "GPT A",
+    });
     const outcome = await importOf(session, me, attach(store, file), "Wren");
     if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
     const made = await botNow(me, outcome.plan.botId);
