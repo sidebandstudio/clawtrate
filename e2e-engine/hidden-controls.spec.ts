@@ -62,6 +62,47 @@ test("a message on the engine takes a file: Attach files, and a pasted one goes 
   await expect(page.locator(".composer .attachments")).toHaveCount(0);
 });
 
+test("a message on the engine takes the engine's file limits: a 7 MB picture, and no 11th file", async ({
+  page,
+}) => {
+  await seedBot(URL, "Moss");
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Moss\b/ })
+    .click();
+  const field = page.getByTestId("composer-input");
+  await expect(field).toBeVisible();
+  const attached = page.locator(".composer .attachments");
+  // A 7 MB picture, past the gateway's 6 MB, is taken and held.
+  await field.evaluate((input) => {
+    const bytes = new Uint8Array(7 * 1024 * 1024);
+    bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const data = new DataTransfer();
+    data.items.add(new File([bytes], "garden.png", { type: "image/png" }));
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+  });
+  await expect(attached.locator(".chip")).toHaveCount(1);
+  await expect(attached.locator("[aria-busy]")).toHaveCount(0);
+  await expect(attached.locator('[data-tone="danger"]')).toHaveCount(0);
+  await expect(page.locator(".attachments-note")).toHaveCount(0);
+  // Ten files in all are a message's most: the eleventh is refused as it is added.
+  const add = (count: number) =>
+    field.evaluate((input, count) => {
+      const data = new DataTransfer();
+      for (let n = 1; n <= count; n += 1)
+        data.items.add(new File(["n"], `note-${n}.txt`, { type: "text/plain" }));
+      input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+    }, count);
+  await add(9);
+  await expect(attached.locator(".chip")).toHaveCount(10);
+  await expect(page.locator(".attachments-note")).toHaveCount(0);
+  await add(1);
+  await expect(page.locator(".attachments-note")).toHaveText(
+    "11 files attached. A message can carry up to 10 files.",
+  );
+});
+
 /** The kinds of a menu's entries, in order: "rule" for a separator, else "item". */
 const kinds = (menu: Locator) =>
   menu

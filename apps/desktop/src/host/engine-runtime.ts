@@ -7,6 +7,8 @@ import { startEngine, type Engine } from "@clawtrate/engine";
 import {
   createEngineClient,
   createEngineSession,
+  ENGINE_ATTACHMENTS,
+  ENGINE_SEND_LIMITS,
   NotAvailable,
   type EngineClient,
 } from "@clawtrate/engine-client";
@@ -68,6 +70,8 @@ export async function startEngineRuntime(
     open: (url) => new WebSocket(url),
     // The host brings it back to an engine of its own process: it never dials the old address.
     reconnect: attached === null,
+    // The composer checks a message against the limits its store below holds files to.
+    fileLimits: ENGINE_SEND_LIMITS,
   });
   /** Connects to `next` with its secret, and keeps the client there only if that engine answers. */
   const attach = async (next: typeof listening) => {
@@ -111,7 +115,12 @@ export async function startEngineRuntime(
       deviceName: options.displayName,
       devGateway: null,
     },
-    policy: { devGateway: null, attachments: new AttachmentStore({ newId: randomUUID }) },
+    // The engine's file limits and words: the desktop window and the web host on the engine both
+    // hold their files here.
+    policy: {
+      devGateway: null,
+      attachments: new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }),
+    },
     session(policy): BridgeSession {
       const session = createEngineSession(client, policy);
       return {

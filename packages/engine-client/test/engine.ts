@@ -11,6 +11,7 @@ import type {
   BridgeResultFor,
   BridgeSession,
   ClawtrateState,
+  SendLimits,
 } from "@clawtrate/core";
 import { startEngine, type Computer } from "@clawtrate/engine";
 import { onTestFinished } from "vitest";
@@ -134,6 +135,7 @@ export async function peer(
     credential?: string;
     rewrite?: (frame: Record<string, unknown>) => void;
     reconnect?: boolean;
+    fileLimits?: SendLimits;
   } = {},
 ): Promise<Peer> {
   const clock = manualClock();
@@ -143,6 +145,7 @@ export async function peer(
     credential: options.credential ?? SECRET,
     clock,
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
+    ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
     open(url) {
       const socket = new WebSocket(url);
       const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
