@@ -156,32 +156,38 @@ export async function sendWithFiles(
   ids: readonly string[],
   linkKeys?: readonly string[],
 ): Promise<string> {
-  const { client, put: held, policy } = viewer;
+  const { client, put: held, policy, taken } = viewer;
   const store = policy.attachments;
   if (store === undefined) throw new Error(NO_FILES);
   if (ids.length > MAX_MESSAGE_FILES) throw new Error(TOO_MANY_FILES);
-  const files = store.get(ids);
+  // A file taken back is on the engine already, under the id the composer names it by.
+  const own = ids.filter((id) => !taken.has(id));
+  const files = store.get(own);
   const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
   const fileIds: string[] = [];
+  /** What this send put, by the host's id: the composer may let a file go meanwhile. */
+  const putAs = new Map<string, string>();
   try {
     for (const [index, file] of files.entries()) {
       const fileId = await put(client, taskId, file);
       fileIds.push(fileId);
-      held.set(ids[index]!, fileId);
+      putAs.set(own[index]!, fileId);
+      held.set(own[index]!, fileId);
     }
     const { made } = await client.command("message.send", {
       taskId,
       text,
-      files: fileIds,
+      files: ids.map((id) => putAs.get(id) ?? id),
       ...links,
     });
-    store.release(ids);
+    store.release(own);
+    for (const id of ids) taken.delete(id);
     return made[0]!;
   } catch (error) {
     drop(client, fileIds);
     throw error;
   } finally {
-    for (const id of ids) held.delete(id);
+    for (const id of own) held.delete(id);
   }
 }
 
@@ -208,9 +214,11 @@ export async function readWhole(
 }
 
 export const FILE_COMMANDS = {
-  async releaseAttachments(command, { client, policy, put: held }) {
+  async releaseAttachments(command, { client, policy, put: held, taken }) {
     policy.attachments?.release(command.attachmentIds);
-    const fileIds = command.attachmentIds.flatMap((id) => held.get(id) ?? []);
+    const fileIds = command.attachmentIds.flatMap((id) =>
+      taken.delete(id) ? [id] : (held.get(id) ?? []),
+    );
     for (const id of command.attachmentIds) held.delete(id);
     drop(client, fileIds);
   },

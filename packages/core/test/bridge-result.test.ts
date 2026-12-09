@@ -155,7 +155,7 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
         : C extends { type: "sendAgain" }
           ? { messageId: string }
           : C extends { type: "takeBackMessage" }
-            ? { text: string; attachments: AttachmentInfo[] }
+            ? { text: string; attachments: AttachmentInfo[]; links?: string[] }
             : C extends { type: "createTask" }
               ? { key: string }
               : C extends { type: "readStepRaw" }
@@ -402,6 +402,7 @@ type TypeBefore =
   | "cancelQueued"
   | "sendQueuedNow"
   | "takeBackMessage"
+  | "unlinkThread"
   | "sendAgain"
   | "retryNotRun"
   | "dismissNotRun"
