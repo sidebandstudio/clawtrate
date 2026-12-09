@@ -32,7 +32,14 @@ import {
   type EngineClient,
   type EngineSocket,
 } from "../../engine-client/src/index.ts";
-import { INSTALLERS, installLockFile, LOCKF, startRecord } from "../src/agents/install.ts";
+import {
+  httpsGet,
+  INSTALLERS,
+  installLockFile,
+  LOCKF,
+  startRecord,
+  type InstallerGet,
+} from "../src/agents/install.ts";
 import { installLine } from "../src/agents/installers.ts";
 import { setUpStarter, STOP_GRACE_MS } from "../src/agents/setup.ts";
 import { realEngineOptions } from "../src/real.ts";
@@ -51,8 +58,7 @@ const INSTALL_WAIT_MS = 5 * 60_000;
 const RESTART_MS = 5_000;
 const START_MS = 20_000;
 /** Words of an agent's sign-in page that only its own output could carry. */
-const SIGN_IN_WORDS =
-  /oauth|authorize|localhost:1455|auth\.openai\.com|claude\.ai\/|claude\.com\//i;
+const SIGN_IN_WORDS = /oauth|authorize|localhost:1455|auth\.openai\.com/i;
 
 class NotProven extends Error {}
 
@@ -289,6 +295,20 @@ async function owner(port: number, secret: string): Promise<Owner> {
   };
 }
 
+/** Each answer the installers' fetch got, as `host status [→ host]`: never a body. */
+const hops: string[] = [];
+
+/** The engine's own fetch, its default, with each answer's status and redirect kept. */
+const keptGet: InstallerGet = async (url, signal) => {
+  const answer = await httpsGet(url, signal).catch((error: unknown) => {
+    hops.push(`${url.host} ${(error as NodeJS.ErrnoException).code ?? "failed"}`);
+    throw error;
+  });
+  const to = answer.location === null ? "" : ` → ${new URL(answer.location, url).host}`;
+  hops.push(`${url.host} ${answer.status}${to}`);
+  return answer;
+};
+
 interface Running {
   engine: Engine;
   owner: Owner;
@@ -302,7 +322,7 @@ async function startAsTheApp(home: string, started: Started[]): Promise<Running>
     home,
     ownerSecret: secret,
     ...realEngineOptions(process.env),
-    setUp: { home: homedir(), start: setUpStarter(keeping(started)) },
+    setUp: { home: homedir(), start: setUpStarter(keeping(started)), fetch: keptGet },
   });
   const reached = await owner(engine.port, secret);
   // The first follow looks at each agent; the shell shows `looking` until it ends.
@@ -427,11 +447,12 @@ async function installing(home: string): Promise<void> {
     const lock = installLockFile(person, spec);
     const since = Date.now() - 1_000;
     const before = started.length;
+    hops.length = 0;
     const answer = await reached.call("agent.install", { agent }, INSTALL_WAIT_MS);
     const value = answer.value as { result?: string; reason?: string } | undefined;
     hold(
       answer.ok === true && value?.result === "installed",
-      `agent.install ${agent} answered ${JSON.stringify(answer.value ?? answer.reason)}`,
+      `agent.install ${agent} answered ${JSON.stringify(answer.value ?? answer.reason)}; its fetch got ${hops.join(", ") || "no answer"}`,
     );
     hold(
       reached.shells.some((shell) => shell.find((each) => each.agent === agent)?.installing),
