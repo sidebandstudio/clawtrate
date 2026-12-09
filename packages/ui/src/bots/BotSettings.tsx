@@ -807,6 +807,7 @@ export function BotSettings({
             binding={binding}
             gatewayDefault={accounts.defaults?.fast ?? null}
             admin={admin}
+            model={(engine && rowFor(accounts, provider, model, mainModels)?.name) || model || ""}
             save={async (on) => {
               await bridge.invoke({
                 type: "setBotFastMode",

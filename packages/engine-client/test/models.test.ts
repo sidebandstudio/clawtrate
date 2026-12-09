@@ -2,11 +2,10 @@
 // fast mode, Refresh and a turn the agent refused to run on its model, against a real engine in
 // this process.
 import type { AgentLook, AgentModel } from "@clawtrate/agents";
-import type { ClawtrateState, Transcript } from "@clawtrate/core";
+import { NO_FAST_MODE, type ClawtrateState, type Transcript } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
 import { MODEL_REFUSED_LINE } from "../../engine/src/turns/runner.ts";
-import { NO_FAST } from "../src/commands/models.ts";
 import { bot, engine, peer, stamp, until } from "./engine.ts";
 
 const LISTED: AgentModel[] = [
@@ -235,7 +234,7 @@ describe("models on the engine", () => {
     const updates = sent("bot.update").length;
     await expect(
       me.apply({ type: "setBotFastMode", botId, on: true, stamp: stamp(me.client) }),
-    ).rejects.toThrow(NO_FAST);
+    ).rejects.toThrow(NO_FAST_MODE);
     expect(sent("bot.update").length).toBe(updates);
     await me.apply({ type: "setBotFastMode", botId, on: false, stamp: stamp(me.client) });
     expect(sent("bot.update").slice(updates)).toEqual([{ botId, fast: false }]);

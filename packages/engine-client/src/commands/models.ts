@@ -4,6 +4,7 @@ import {
   GATEWAY_CHANGED_MESSAGE,
   MAX_REFRESH_NAME_CHARS,
   MAX_REFRESH_NAMES,
+  NO_FAST_MODE,
   type CatalogModel,
   type ModelRefresh,
 } from "@clawtrate/core";
@@ -16,9 +17,6 @@ import { agentOf, heldTo } from "./bots.ts";
 /** An agent's models as the accounts were last folded. */
 const foldedModels = (client: EngineClient, agent: string): CatalogModel[] =>
   client.state.accounts.models.filter((each) => each.provider === agent);
-
-/** Fast mode turned on for a bot whose model, by its agent's list, can't run fast. */
-export const NO_FAST = "The bot's model doesn't offer it.";
 
 /** The models a look found that the list before it did not have, by name, and how many. */
 function newIn(now: readonly CatalogModel[], before: readonly CatalogModel[]) {
@@ -73,7 +71,7 @@ export const MODEL_COMMANDS = {
       if (bot === undefined) throw new Error("This bot no longer exists.");
       const model = bot.model ?? DEFAULT_MODEL;
       const row = foldedModels(client, bot.agent).find((each) => each.id === model);
-      if (row?.supportsFast !== true) throw new Error(NO_FAST);
+      if (row?.supportsFast !== true) throw new Error(NO_FAST_MODE);
     }
     await client.command("bot.update", { botId: command.botId, fast: command.on });
   },

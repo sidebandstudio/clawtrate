@@ -3,7 +3,11 @@
 // grey line, and nothing empty is left. The fixture's state is made the engine's by its one flag;
 // the accounts are made up, as the engine's client folds them (packages/engine-client/src/fold).
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
+import {
+  NO_FAST_MODE,
+  type ClawtrateState,
+  type GatewayAccount,
+} from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
@@ -261,6 +265,26 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "GPT-5.5 mini",
       ]);
       await expect(menu.getByRole("menuitem", { name: "View more" })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+
+      // A press the engine's client refuses because the model can't run fast: one line, in the
+      // switch's place.
+      await page.evaluate((refused) => {
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+          }
+        ).clawtrateFixture;
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = (command) =>
+          command.type === "setBotFastMode" ? Promise.reject(new Error(refused)) : invoke(command);
+      }, NO_FAST_MODE);
+      await tab.getByRole("switch", { name: "Fast mode" }).click();
+      await expect(tab.getByTestId("bot-fast-mode-refused")).toHaveText(
+        "Codex's default doesn't offer fast mode.",
+      );
+      await expect(tab.getByRole("switch", { name: "Fast mode" })).toHaveCount(0);
+      await expect(tab).not.toContainText("Couldn't change fast mode");
     });
 
     test("a bound bot's Account page: the account and Change account alone", async ({ page }) => {
