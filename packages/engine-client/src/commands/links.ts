@@ -2,8 +2,7 @@
 // chip, and names the chips' tasks on the send (`linkKeys`). Only those are sent as `links`, which
 // the engine lets the task's bot read: a link in the text, typed or pasted, is text and grants
 // nothing.
-import { parseThreadLinkMarkdown, threadLinkMarkdown, type LinkedThread } from "@clawtrate/core";
-import type { EngineClient } from "../client.ts";
+import { threadLinkMarkdown, type LinkedThread } from "@clawtrate/core";
 import type { Handlers } from "../session.ts";
 
 /**
