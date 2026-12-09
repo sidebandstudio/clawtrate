@@ -56,10 +56,12 @@ describe("a bot's files on the engine", () => {
     ).rejects.toThrow(CHANGED_SINCE_READ);
     const now = await me.apply({ type: "readMemory", botId, path: "MEMORY.md" });
     expect(now.content).toBe("- Tomatoes by the wall.");
+    // The notes are the `memory/` folder's, as a gateway lists them: the roots are read on their own.
+    await me.apply({ ...write, path: "memory/beds.md", expectedHash: null, content: "- Raised." });
+    const note = await me.apply({ type: "readMemory", botId, path: "memory/beds.md" });
     const listed = await me.apply({ type: "listMemory", botId });
-    expect(listed.files.map((file) => [file.path, file.hash])).toContainEqual([
-      "MEMORY.md",
-      now.hash,
+    expect(listed.files.map((file) => [file.path, file.hash])).toEqual([
+      ["memory/beds.md", note.hash],
     ]);
 
     const changed = await me.apply({
