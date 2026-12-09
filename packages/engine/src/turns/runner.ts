@@ -19,7 +19,7 @@ import {
 } from "@clawtrate/agents";
 import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
-import { checkHome as homeChecked, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
+import { checkHome as homeChecked, homeChangedLine } from "../subscriptions/record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task, TaskLink } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
@@ -222,6 +222,9 @@ const turnLinks = (links: readonly TaskLink[]): TurnLink[] =>
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** A turn that could not start, in the engine's own line for the person, which is kept as it is. */
+class LineError extends Error {}
+
 /** A turn that could not run: its agent's program is not on this computer, or the error's words. */
 const failureOf = (error: unknown): TurnFailure =>
   error instanceof ProgramNotFoundError
@@ -379,6 +382,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn: Running,
     status: "finished" | "stopped" | "failed",
     failure?: TurnFailure,
+    line?: string,
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
@@ -387,7 +391,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
-        failure.kind === "model_refused" ? MODEL_REFUSED_LINE : failureText(failure.message),
+        line ??
+        (failure.kind === "model_refused" ? MODEL_REFUSED_LINE : failureText(failure.message)),
       resetsAt: Number.isFinite(resetsAt) ? resetsAt : null,
     };
     // Its open items and requests are settled in the same commit.
@@ -409,6 +414,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.markEnded();
   };
 
+  /** A turn ended by an error: the engine's own line as it is, any other error's words cleaned. */
+  const failed = (turn: Running, error: unknown): void =>
+    finish(
+      turn,
+      "failed",
+      failureOf(error),
+      error instanceof LineError ? error.message : undefined,
+    );
+
   /** Once a turn has an answer, a usage limit its subscription was marked with is over. */
   const markAnswered = (turn: Running): void => {
     if (turn.answered || turn.session === undefined) return;
@@ -429,7 +443,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const report = (payload: Payload) =>
       commitAs(turn.taskId, `${turn.id}:home`, "subscription.home", payload);
     if (subscription === undefined || !homeChecked(subscription, report)) {
-      throw new Error(SUBSCRIPTION_HOME_CHANGED);
+      throw new LineError(homeChangedLine(subscription?.name ?? bot.agent, true));
     }
   };
 
@@ -719,7 +733,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
       held.choice = choice;
     } catch (error) {
-      if (!(error instanceof EngineClosingError)) return finish(turn, "failed", failureOf(error));
+      if (!(error instanceof EngineClosingError)) return failed(turn, error);
       finish(turn, "stopped");
       throw error;
     }
@@ -737,7 +751,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       await run(turn);
     } catch (error) {
       if (error instanceof EngineClosingError) throw error;
-      finish(turn, "failed", failureOf(error));
+      failed(turn, error);
     }
     return undefined;
   };

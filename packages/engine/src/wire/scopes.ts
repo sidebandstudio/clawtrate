@@ -38,7 +38,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "subscription.add": "manage",
   "subscription.rename": "manage",
   "subscription.remove": "manage",
-  "subscription.home.confirm": "manage",
+  // It lets a program run on a folder again: the owner's own press, never a paired device's.
+  "subscription.home.confirm": "owner",
   "checkin.create": "manage",
   "checkin.update": "manage",
   "checkin.enable": "manage",

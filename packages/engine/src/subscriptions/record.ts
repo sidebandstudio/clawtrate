@@ -3,6 +3,7 @@
 // it never signs anything in and never reads inside one. Each agent kind also has its default
 // subscription, the program on its own default home, which is not a row and is always listed.
 import { realpathSync, statSync, type BigIntStats } from "node:fs";
+import { cleanText } from "@clawtrate/agents";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { shownList } from "../agents/models.ts";
@@ -11,9 +12,18 @@ import type { Command, Decider, Decision, Payload, Projector } from "../types.ts
 import type { LimitWindow, ShellSubscription, SubscriptionLimits } from "../wire/frames.ts";
 
 export const DEFAULT_SUBSCRIPTION_NAME = "Default";
-/** Why a turn on a subscription could not start: its home is no longer the folder it was. */
-export const SUBSCRIPTION_HOME_CHANGED = "This subscription's folder has moved or changed.";
 export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
+
+/**
+ * Why nothing started on a subscription whose home is no longer the folder it was, and what to do,
+ * naming it as kept, made one line as names in a line are: for a turn, that it did not run; for a
+ * look or a sign-in, the refusal. Shown to the person only, never given to an agent.
+ */
+export function homeChangedLine(name: string, turn = false): string {
+  const named = cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS);
+  const what = turn ? ", so this didn't run" : "";
+  return `${named}'s folder has moved or changed${what}. Confirm it under Accounts.`;
+}
 
 export interface Subscription {
   /** The agent kind for a default one. */

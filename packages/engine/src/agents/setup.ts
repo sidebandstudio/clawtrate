@@ -18,7 +18,7 @@ import {
 } from "@clawtrate/agents";
 import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
-import { checkHome, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
+import { checkHome, homeChangedLine } from "../subscriptions/record.ts";
 import type { TurnClock } from "../turns/runner.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
@@ -573,7 +573,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         // The record is closed: this process is ending.
       }
     };
-    if (!checkHome(subscription, report)) return SUBSCRIPTION_HOME_CHANGED;
+    if (!checkHome(subscription, report)) return homeChangedLine(subscription.name);
     return { id, agent: subscription.agent, home: subscription.home };
   };
 

@@ -60,7 +60,7 @@ import {
   ownEnvironment,
   SIGN_IN_LOOK_MS,
   startEngine,
-  SUBSCRIPTION_HOME_CHANGED,
+  homeChangedLine,
   subscriptionDeciders,
   type ShellAgent,
 } from "../src/index.ts";
@@ -747,7 +747,8 @@ describe("the look at the agents' programs", () => {
       work.id,
     );
     const calls = claude.state.calls.length;
-    const refused = { refused: SUBSCRIPTION_HOME_CHANGED };
+    const refused = { refused: "Work's folder has moved or changed. Confirm it under Accounts." };
+    expect(refused.refused).toBe(homeChangedLine("Work"));
     expect(await call("agents.look", { subscription: work.id })).toEqual(refused);
     expect(await call("agent.sign-in", { subscription: work.id })).toEqual(refused);
     expect(claude.state.calls).toHaveLength(calls);
