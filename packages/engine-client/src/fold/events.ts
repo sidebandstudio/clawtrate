@@ -5,6 +5,7 @@ import type {
   Message,
   Payload,
   StoredEvent,
+  TaskLink,
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
@@ -266,6 +267,22 @@ export const PROJECT: Record<string, Projector> = {
         record.messages,
         (message) => message.id === messageId,
         (message) => ({ ...message, status: "steered", turnId: text(payload, "turnId") }),
+      ),
+    };
+  },
+  // The link as the engine wrote it: unlinked, with when, whatever the task has become.
+  "message.unlinked"(record, event) {
+    const { payload } = event;
+    const link = payload.link as TaskLink;
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) => message.id === text(payload, "messageId"),
+        (message) => ({
+          ...message,
+          links: message.links.map((each) => (each.taskId === link.taskId ? link : each)),
+        }),
       ),
     };
   },
