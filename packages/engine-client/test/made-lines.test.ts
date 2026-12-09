@@ -226,7 +226,7 @@ describe("a bot's own rename on the engine", () => {
     const line = await lineOf(me, key, "bot-renamed");
     await until(me.client, (state) => state.bots.find((each) => each.id === adaId)?.renameId);
     expect(drawn(me.client.state, line)).toMatchObject({
-      words: "Ada renamed itself to Bea",
+      words: "Ada renamed itself to Bea.",
       buttons: ["Undo: back to Ada"],
     });
 

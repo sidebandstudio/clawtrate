@@ -45,7 +45,7 @@ export function engineLineWords(
           ? `Back to ${line.from}.`
           : working
             ? `Putting back ${line.from}…`
-            : `${line.from} renamed itself to ${line.to}`,
+            : `${line.from} renamed itself to ${line.to}.`,
       );
     default:
       return null;

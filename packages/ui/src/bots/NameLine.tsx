@@ -324,10 +324,10 @@ export function OwnRenameLine({ line }: { line: Extract<EngineLine, { kind: "bot
           <>Putting back {from}…</>
         ) : (
           <>
-            {from} renamed itself to <bdi className="name-line-name">{line.to}</bdi>
+            {from} renamed itself to <bdi className="name-line-name">{line.to}</bdi>.
           </>
         )}
-        {refused !== null && <span>. Undo didn't go through: {refused}</span>}
+        {refused !== null && <span> Undo didn't go through: {refused}</span>}
       </p>
       {undoable && (
         <div className="name-line-actions">

@@ -53,7 +53,7 @@ describe("the words of the engine's lines", () => {
   });
 
   it("says a bot renamed itself, while its name is put back, and once it is", () => {
-    expect(said(renamed)).toBe("Ada renamed itself to Bea");
+    expect(said(renamed)).toBe("Ada renamed itself to Bea.");
     expect(said(renamed, true)).toBe("Putting back Ada…");
     expect(said({ ...renamed, undone: true })).toBe("Back to Ada.");
   });
