@@ -1,7 +1,12 @@
 import { cleanText } from "@clawtrate/agents";
 import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
 import { MAX_UNSENT_FILE_BYTES, messageFiles } from "../tools/put.ts";
-import { LINE_SKILL_CHARS, MAX_MESSAGE_LINKS, TOO_MUCH_WAITING } from "../wire/frames.ts";
+import {
+  LINE_SKILL_CHARS,
+  MAX_MESSAGE_LINKS,
+  TOO_MUCH_WAITING,
+  type TaskLine,
+} from "../wire/frames.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import type {
   AgentRequest,
@@ -17,6 +22,49 @@ import type {
   TaskLink,
   Turn,
 } from "../types.ts";
+
+type SkillLine = Extract<TaskLine, { kind: "skill-left" | "skills-left" }>;
+const SKILL_REASONS = new Set<unknown>(["agent-skill", "in-the-way", "place"]);
+
+/** The line a `turn.skill.left` report gives, cleaned and cut; undefined for one that is not. */
+function skillLine(payload: Payload): SkillLine | undefined {
+  const { reason, name, path, more } = payload;
+  if (typeof more === "number") {
+    return Number.isSafeInteger(more) && more > 0
+      ? { kind: "skills-left", count: more }
+      : undefined;
+  }
+  if (!SKILL_REASONS.has(reason) || typeof path !== "string") return undefined;
+  if (name !== null && typeof name !== "string") return undefined;
+  const shownPath = cleanText(path, LINE_SKILL_CHARS * 2);
+  const shownName = name === null || reason === "place" ? null : cleanText(name, LINE_SKILL_CHARS);
+  if (shownPath === "" || shownName === "") return undefined;
+  return {
+    kind: "skill-left",
+    reason: reason as Extract<SkillLine, { kind: "skill-left" }>["reason"],
+    name: shownName,
+    path: shownPath,
+  };
+}
+
+/** The one sentence of a skill line, for each of its cases. */
+export function skillLineText(line: SkillLine): string {
+  if (line.kind === "skills-left") {
+    const more =
+      line.count === 1
+        ? "1 more thing was left as it was"
+        : `${line.count} more things were left as they were`;
+    return `${more} in the bot's skill folders.`;
+  }
+  switch (line.reason) {
+    case "agent-skill":
+      return `The skill ${line.name} that the agent made was left in ${line.path}: it could not be moved into the bot's skills.`;
+    case "in-the-way":
+      return `${line.path} was left as it is: it is not a link to one of the bot's skills.`;
+    case "place":
+      return `The bot's skills could not be linked in ${line.path}.`;
+  }
+}
 
 /** The option id the agents take as declining a request. */
 export const DECLINE = "decline";
@@ -608,26 +656,22 @@ const RUNNER: Record<string, Decider> = {
     return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
   },
 
-  /** A skill of the agent's that the engine left where it was, said in one line in the task. */
+  /**
+   * Something in the bot's folder the engine left as it was, said in one line in the task; or,
+   * with `more`, how many more were left than a turn says one by one.
+   */
   "turn.skill.left"(state, command, newId) {
     const taskId = text(command, "taskId");
-    const path = text(command, "path");
-    const given = command.payload.name;
-    if (taskId === undefined || path === undefined || !state.task(taskId)) return NOTHING;
-    if (given !== null && typeof given !== "string") return NOTHING;
-    const name = given === null ? null : cleanText(given, LINE_SKILL_CHARS);
-    const place = cleanText(path, LINE_SKILL_CHARS * 2);
-    const said =
-      name === null
-        ? `This bot's skills could not be put in ${place}.`
-        : `The skill ${name} was left in ${place}, outside this bot's skills.`;
+    if (taskId === undefined || !state.task(taskId)) return NOTHING;
+    const line = skillLine(command.payload);
+    if (line === undefined) return NOTHING;
     const payload = {
       messageId: newId(),
       role: "system",
-      text: said,
+      text: skillLineText(line),
       status: "whole",
       ordinal: nextOrdinal(state, taskId),
-      line: { kind: "skill-left", name, path },
+      line,
     };
     return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
   },

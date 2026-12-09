@@ -159,19 +159,32 @@ export type TaskLine =
       undone: boolean;
     }
   /**
-   * `skill-left`: the engine left a skill of the bot's agent where it was, outside the bot's
-   * `skills/` folder: `name` is the skill's folder name, one line, cut to `LINE_SKILL_CHARS`
-   * characters, or null when the place itself could not hold the bot's skills; `path` is where
-   * in the bot's folder, exactly, as `bot.workspace` takes it.
+   * `skill-left`: the engine left something in the bot's folder as it was. `reason` is
+   * `agent-skill` for a skill the agent made that could not come into the bot's `skills/`,
+   * `in-the-way` for something that is not the engine's link where one goes or beside one, and
+   * `place` for a place (`.claude/skills` or `.agents/skills`) that could not be made, listed or
+   * written, with no `name`. `name` and `path` (where in the bot's folder) are one line each, cut to
+   * `LINE_SKILL_CHARS` and twice that many characters: shown, never followed.
    */
   | {
       kind: "skill-left";
+      reason: "agent-skill" | "in-the-way" | "place";
       name: string | null;
       path: string;
+    }
+  /**
+   * `skills-left`: `count` more things left as they were than one turn says one by one
+   * (`SKILL_LINES_A_TURN`).
+   */
+  | {
+      kind: "skills-left";
+      count: number;
     };
 
-/** The most characters of a skill's name a `skill-left` line shows. */
+/** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
 export const LINE_SKILL_CHARS = 100;
+/** At most this many `skill-left` lines a turn; one `skills-left` line counts the rest. */
+export const SKILL_LINES_A_TURN = 5;
 
 /**
  * A file a task's agent made, changed or removed, with what happened to it last: what `task.files`
@@ -205,7 +218,7 @@ export interface FolderEntry {
   changedAt: number;
   /**
    * One of the engine's own, which a person does not edit: `bot.json` and `CLAUDE.md`, and in
-   * `.claude/skills` and `.agents/skills` each link or copy the engine made of one of the bot's skills.
+   * `.claude/skills` and `.agents/skills` each link the engine made to one of the bot's skills.
    */
   engine: boolean;
 }

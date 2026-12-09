@@ -1,7 +1,7 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
 import type { AgentAdapter } from "@clawtrate/agents";
 import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
-import { gatherBotSkills, linkBotSkills } from "./bots/index.ts";
+import { gatherBotSkills, linkBotSkills, newSkillMemory, type SkillMemory } from "./bots/index.ts";
 import {
   botCallers,
   botEffectHandlers,
@@ -311,6 +311,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // An import left running by a process that ended has stopped, whether or not this one imports.
     checkImports({ record, at: clock.now() });
     const { computer } = options;
+    // What each bot's turns' ends remember of its skills while this process runs.
+    const skillMemories = new Map<string, SkillMemory>();
+    const skillMemoryOf = (botId: string): SkillMemory => {
+      const kept = skillMemories.get(botId) ?? newSkillMemory();
+      skillMemories.set(botId, kept);
+      return kept;
+    };
     const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
     runner = createTurnRunner({
       record,
@@ -324,7 +331,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       files: (taskFiles = createTaskFiles(folder, record, files)),
       skills: {
         link: (botId) => linkBotSkills(botsRoot, botId),
-        gather: (botId) => gatherBotSkills(botsRoot, botId),
+        gather: (botId) => gatherBotSkills(botsRoot, botId, skillMemoryOf(botId)),
       },
     });
     const turns = runner;

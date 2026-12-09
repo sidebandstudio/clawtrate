@@ -64,6 +64,7 @@ import {
   linkSkills,
   type LeftSkill,
   type SkillCalls,
+  type SkillMemory,
 } from "./skills.ts";
 import type { FolderEntry } from "../wire/frames.ts";
 
@@ -80,12 +81,16 @@ export type {
 export { BotError, type BotErrorCode } from "./files.ts";
 export {
   BOT_SKILLS_MAX_BYTES,
-  SKILL_COPY_MARK,
+  GATHER_ENTRIES,
+  leftDigest,
+  newSkillMemory,
   SKILL_MAX_BYTES,
   SKILL_MAX_ENTRIES,
   SKILL_PLACES,
+  type LeftReason,
   type LeftSkill,
   type SkillCalls,
+  type SkillMemory,
 } from "./skills.ts";
 
 /** The largest `bot.json` that is read. */
@@ -733,10 +738,24 @@ export const linkBotSkills = (root: string, id: string, calls?: SkillCalls): Lef
 
 /**
  * After a turn of the bot: each skill its agent made in either place comes into its `skills/`
- * and is linked in both (see skills.ts). Answers what was left where it was.
+ * and is linked in both (see skills.ts). `memory` is the bot's, kept between its turns' ends.
+ * Answers what was left where it was.
  */
-export const gatherBotSkills = (root: string, id: string, calls?: SkillCalls): LeftSkill[] =>
-  guard(label(id), () => gatherSkills(openBot(root, id).folder, calls));
+export async function gatherBotSkills(
+  root: string,
+  id: string,
+  memory: SkillMemory,
+  calls?: SkillCalls,
+): Promise<LeftSkill[]> {
+  const folder = guard(label(id), () => openBot(root, id).folder);
+  try {
+    return await gatherSkills(folder, memory, calls);
+  } catch (error) {
+    return guard(label(id), () => {
+      throw error;
+    });
+  }
+}
 
 /** The parts of a path inside a bot's folder, with `/` between them; any other path is refused. */
 function partsInside(path: string): string[] {
