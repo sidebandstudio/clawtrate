@@ -6,7 +6,14 @@
 // Each title starts with the parity rows it proves on iOS.
 
 import { createHash, randomBytes } from "node:crypto";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -259,10 +266,14 @@ import {
   ENGINE_COMPUTER,
   ENGINE_REPLY,
   ENGINE_WORKING,
+  ENGINE_HAND_OVER,
   engineBots,
+  engineHandedFiles,
   engineLink,
+  engineSent,
   engineSubscription,
   engineTask,
+  HANDED,
   refusedLink,
   revokeDevices,
 } from "./engine-fixture.ts";
@@ -11585,6 +11596,205 @@ describe("the iOS app", () => {
         }
       } finally {
         textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: sends a file: a picture from Photos and a Markdown file from Files go with a thread-link chip on one message, its card shows both, and the engine's message names the linked task",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
+      const linked = await engineTask(engine.url, engine.credential, ada!, "Plan the roses");
+      const key = await engineTask(engine.url, engine.credential, ada!, "Water the beds");
+      // A picture in the Simulator's Photos, and a file in Files' On My iPhone.
+      const work = mkdtempSync(join(tmpdir(), "clawtrate-ios-send-"));
+      onTestFinished(() => rmSync(work, { recursive: true, force: true }));
+      const picture = join(work, "garden.png");
+      writeFileSync(
+        picture,
+        encodePng({
+          width: 8,
+          height: 8,
+          data: Uint8Array.from(Array.from({ length: 64 }, () => [...rgb("#2f9e44"), 255]).flat()),
+        }),
+      );
+      simctlOnce(["addmedia", env.device, picture]);
+      const groups = simctlOnce([
+        "get_app_container",
+        env.device,
+        "com.apple.DocumentsApp",
+        "groups",
+      ]);
+      const local = groups
+        .split("\n")
+        .find((line) => line.startsWith("group.com.apple.FileProvider.LocalStorage"))
+        ?.split("\t")[1]
+        ?.trim();
+      if (!local) throw new Error(`No On My iPhone folder in: ${groups}`);
+      const notes = "# Roses\n\nPrune the climbers in March.\n";
+      mkdirSync(join(local, "File Provider Storage"), { recursive: true });
+      writeFileSync(join(local, "File Provider Storage", "roses.md"), notes);
+      const words = "Here are the plans";
+      const task = { id: `task-${lit(key)}` };
+      const card = (): Step[] => [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${ada}` }, 60_000),
+        ...openBotTasks(ada!),
+        waitFor(task, 60_000),
+        tap(task),
+        waitFor({ id: "composer-field" }, 60_000),
+      ];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-send-open", card());
+        await steps("engine-send-picture", [
+          tap({ id: "attach" }),
+          tap("Photos"),
+          waitFor("Photo.*", 30_000),
+          tap("Photo.*"),
+          tap("Add"),
+          waitFor({ id: "attached-file", text: ".*\\.png.*" }, 30_000),
+        ]);
+        await steps("engine-send-file", [
+          tap({ id: "attach" }),
+          tap("Files"),
+          waitFor("Browse", 30_000),
+          tap("Browse"),
+          waitFor("On My iPhone", 30_000),
+          tap("On My iPhone"),
+          waitFor("roses.*", 30_000),
+          tap("roses.*"),
+          tap("Open"),
+          waitFor({ id: "attached-file", text: "roses\\.md.*" }, 30_000),
+        ]);
+        await steps("engine-send-link", [
+          typeInto("composer-field", "@Plan"),
+          waitFor({ id: "composer-menu-row", text: "Plan the roses, Task, Ada" }, 30_000),
+          tap({ id: "composer-menu-row", text: "Plan the roses, Task, Ada" }),
+          waitFor({ id: "composer-task-chip" }),
+          typeInto("composer-field", words),
+          tap({ id: "send" }),
+          waitFor({ id: "sent-picture", text: "Your picture: .*\\.png" }, 120_000),
+          see({ id: "sent-file", text: "roses\\.md.*" }),
+          waitFor(lit(ENGINE_REPLY), 120_000),
+        ]);
+        await shoot("engine-sent-files", "dark");
+        const sent = await engineSent(engine.url, engine.credential, key);
+        const last = sent.at(-1)!;
+        expect(last.text).toContain(words);
+        expect(last.files).toHaveLength(2);
+        expect(last.files).toContain("roses.md");
+        expect(last.links).toEqual([linked]);
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        await steps("engine-sent-files-ax5", [
+          ...card(),
+          scrollTo({ id: "sent-picture", text: "Your picture: .*\\.png" }, "UP"),
+        ]);
+        await shoot("engine-sent-files-ax5", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: a bot's file and picture: a picture and a Markdown file the bot hands over show in the chat, the picture opens in the viewer and the file in its preview",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [fern] = await engineBots(engine.url, engine.credential, ["Fern"]);
+      const key = await engineHandedFiles(engine.url, engine.credential, fern!);
+      const task = { id: `task-${lit(key)}` };
+      const picture = { id: "bot-picture", text: "chart\\.png" };
+      const file = { id: "bot-file-info", text: "notes\\.md.*" };
+      const open = (): Step[] => [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${fern}` }, 60_000),
+        ...openBotTasks(fern!),
+        waitFor(task, 60_000),
+        tap(task),
+        waitFor(lit(ENGINE_HAND_OVER), 60_000),
+        scrollTo(file, "DOWN"),
+        waitFor(picture, 60_000),
+      ];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-bot-picture", open());
+        await shoot("engine-bot-picture", "dark");
+        await steps("engine-bot-picture-open", [
+          tap(picture),
+          waitFor({ id: "picture-viewer-close" }, 30_000),
+        ]);
+        await shoot("engine-bot-picture-open", "dark");
+        await steps("engine-bot-file-open", [
+          tap({ id: "picture-viewer-close" }),
+          waitGone({ id: "picture-viewer-close" }, 20_000),
+          tap(file),
+          waitFor({ id: "document-preview-close" }, 60_000),
+          waitFor(".*Tomatoes first, then the beans\\..*", 30_000),
+        ]);
+        await shoot("engine-bot-file-open", "dark");
+        expect(HANDED["notes.md"].toString()).toContain("Tomatoes first, then the beans.");
+        await steps("engine-bot-file-closed", [
+          tap({ id: "document-preview-close" }),
+          waitGone({ id: "document-preview-close" }, 20_000),
+        ]);
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        await steps("engine-bot-picture-ax5", open());
+        await shoot("engine-bot-picture-ax5", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: New bot's set-up ask: Create and set up makes the bot and its main task opens with the ask to set itself up for its job",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // One bot already, so New bot is the regular one, with its job and account.
+      await engineBots(engine.url, engine.credential, ["Ada"]);
+      const name = "Bea";
+      const job = "Keeps my reading list.";
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-new-bot", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: "new-bot-open" }, 60_000),
+          tap({ id: "new-bot-open" }),
+          typeInto("new-bot-name", name),
+          typeInto("new-bot-job", job),
+          "hideKeyboard",
+          tap({ id: "new-bot-next" }),
+          // Its look: the starter creature is kept.
+          scrollTo({ id: "creature-shellfolk" }, "DOWN"),
+          tap({ id: "new-bot-next" }),
+          waitFor({ id: "new-bot-create", text: "Create and set up" }, 60_000),
+          tap(".*Codex.*"),
+          tap({ id: "new-bot-create", text: "Create and set up" }),
+          waitGone({ id: "new-bot" }, 120_000),
+          waitFor({ id: "transcript" }, 60_000),
+          see({ id: "title-pill", text: lit(name) }),
+          waitFor({ text: `(?s).*${lit(`What you're for: ${job}`)}.*` }, 90_000),
+          notSee({ id: "ask-to-set-up" }),
+          waitFor(lit(ENGINE_REPLY), 120_000),
+        ]);
+        await shoot("engine-new-bot-setup-ask", "dark");
+      } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
