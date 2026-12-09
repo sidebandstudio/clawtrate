@@ -213,8 +213,12 @@ function withoutPaths(
   return shownName(text.replace(/[\t\n]/g, " "), 2000);
 }
 
-/** A linked task as the agent is given it: its id and name, not what the app shows of it. */
-const turnLink = ({ taskId, name }: TaskLink): TurnLink => ({ taskId, name });
+/**
+ * The linked tasks as the agent is given them: each one's id and name, not what the app shows of
+ * it; one the person unlinked is left out.
+ */
+const turnLinks = (links: readonly TaskLink[]): TurnLink[] =>
+  links.filter((link) => link.state !== "unlinked").map(({ taskId, name }) => ({ taskId, name }));
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -682,6 +686,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const checkIn = ownCheckIn
         ? record.view((state) => state.checkIn(message.checkInId as string))
         : undefined;
+      // Written before the program is given the input, so a message it may have is never deleted.
+      const told = (note?.unlinked ?? []).map(({ messageId, taskId }) => ({ messageId, taskId }));
+      mustCommit(turn.taskId, `${turn.id}:handed`, "turn.hand", { turnId: turn.id, told });
+      const links = turnLinks(message.links);
       await held.session.startTurn({
         turnId: turn.id,
         text: ownCheckIn
@@ -690,7 +698,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? fromBotText(from?.name, body)
             : body,
         files: given(turn, message),
-        ...(message.links.length > 0 && { links: message.links.map(turnLink) }),
+        ...(links.length > 0 && { links }),
         ...(note === undefined ? {} : { context: note.context }),
         ...(command && { command }),
         choice,
@@ -748,12 +756,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // mid-turn.
             const message = record.view((state) => state.message(messageId));
             const steered = message === undefined ? [] : given(turn, message);
-            const links = (message?.links ?? []).map(turnLink);
+            const links = turnLinks(message?.links ?? []);
             const input = {
               text: guardMark(text),
               ...(steered.length > 0 && { files: steered }),
               ...(links.length > 0 && { links }),
             };
+            // Written before the program is given the words: from then on the message is given,
+            // whatever follows.
+            mustCommit(turn.taskId, `${messageId}:handed`, "message.hand", { messageId });
             await turn.session.session.steerTurn(input);
             return undefined;
           }

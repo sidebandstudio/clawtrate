@@ -329,20 +329,34 @@ The bytes are kept once a content in `<home>/files/<sha256>` (`tools/files.ts`),
 
 A PNG, JPEG, GIF or WebP whose header gives a width and height of at most `MAX_PICTURE_SIDE` (8000 pixels, `packages/agents/src/files.ts`) goes to the agent as a picture. A larger picture, one whose size can't be read, and every other file are named by path in a marked line ahead of the person's words, which the agent reads with its own tools.
 
+### A message the bot never had
+
+A message the bot's agent program was given is never removed or changed. The handover mark tells: `handed_at` on the message's row, written in a committed write just before the runner gives the program a turn's input (`turn.handed`) or a steered message's words (`message.handed`). A person's message from before the mark (schema 21) that was not waiting is taken as given. A message's turn has run when the message has the mark, or the turn has an item or a request.
+
+- `message.delete` `{ messageId }` (`operate`) removes a person's message whose own turn failed or was stopped and has not run, with its turn, files and links, in one write, as `queued.cancel` removes a waiting one. It is refused for a message that ran or is running, and for a steered one ("The bot has already read this message."), a waiting one ("That message is still waiting. Cancel it."), one that is not a person's ("That message is not yours to change.") and one that does not exist.
+- `queued.take-back` `{ messageId }` (`operate`) removes a waiting person's message with its turn, and puts its files back as put and not sent, under the same ids and kept from that moment, in the same write. It answers a plain `result`: the client already holds the message's words, files and links. It is refused for a message that is not waiting, one that is not a person's, and with `TOO_MUCH_WAITING` when its files would take the files put and not sent past `MAX_UNSENT_FILE_BYTES`.
+
+A message removed by either of them, or by `queued.cancel`, leaves its `message.sent` event with no text, files or links.
+
+`read_task` shows a bot only what its program was given: a message with the person role that was not imported and has no mark (still waiting, or one that could not be started; a check-in's run and another bot's message included) is left out, in a bot's own tasks, those it started and linked ones alike. The messages it gives, up to 20, and `left_out` count only the others.
+
 ### Linked tasks
 
 `message.send` and `task.create` take `links`: the ids of up to `MAX_MESSAGE_LINKS` (8) tasks. Only these ids link a task; the engine never reads a message's words for a link. Each link is refused, and the whole message with it, when it is not an id, is named twice, is the message's own task, is gone (`LINK_GONE`) or is archived (`LINK_ARCHIVED`). When the refusal is about one id (named twice, the message's own task, gone, archived), the `result` carries that `taskId` beside the `reason`, and a repeat of the command answers the same. A refusal of the list as a whole (not ids, more than 8) names none, and neither does `LINK_NOT_YOURS`, which a caller without `read` gets for any link.
 
-Each link in a message is `{ taskId, name, state }`. `state` is worked out when the message is served, never stored: `gone` once the task is deleted or its bot is removed or deleted for good, `archived` while it is archived, else `open` (`linkStates` in `state.ts`). A `message.sent` event's links are as they were when it was sent.
+Each link in a message is `{ taskId, name, state }`, with `unlinkedAt` once it is unlinked. `state` is worked out when the message is served, never stored: `unlinked` once the person unlinked it from that message, whatever became of the task since; else `gone` once the task is deleted or its bot is removed or deleted for good, `archived` while it is archived, else `open` (`linkStateOf` and `linkStates` in `state.ts`). A `message.sent` event's links are as they were when it was sent.
 
-The agent is told each linked task's name and id. `read_task` (`tools/read-task.ts`) then reads a linked task the bot could not otherwise read, from the record at each call, while all of these hold (`linksTask` in `state.ts`):
+The agent is told each linked task's name and id. `read_task` (`tools/read-task.ts`) then reads a linked task the bot could not otherwise read, from the record at each call, while all of these hold (`linkReach` in `state.ts`):
 
 - the call comes from a session of the linking task, of the same bot; another of its tasks, a task it started and another bot are refused;
-- the linking message is a person's, in that task, and still there; a queued message that is cancelled takes its links with it;
+- the linking message is a person's (`PERSON_WROTE` in `state.ts`: its role is person, and no other bot, check-in or import sent it), in that task, and still there; a queued message that is cancelled takes its links with it;
+- that message's link is not unlinked, or another such message of the task still links the same task. Otherwise it answers `LINK_UNLINKED`;
 - the linking task is not archived and its bot is not removed;
 - the linked task is `open`. An archived one answers `LINK_ARCHIVED`, a gone one `LINK_GONE`; a restore brings it back.
 
 There is no time limit beyond these. A link from another bot's message, or in a tool's arguments, links nothing.
+
+`message.unlink` `{ messageId, taskId }` (`operate`) is how a link's reach is taken back from a sent message. It marks that link unlinked, with the time, in one write (`message.unlinked`). The link stays on the message and shows what was linked; nothing else of the message changes. It can't be undone: to link the thread again, a person links it in a new message. The note ahead of the task's next turn says once that the person unlinked the thread. An unlinked link is left out of the links a turn or a steer hands the agent. A link already unlinked is accepted and nothing is written. It is refused for a message that does not exist, one that is not a person's ("That message is not yours to change."), one still waiting, queued or a steer not yet given to the program ("That message is still waiting."), and a task the message does not link.
 
 ### A task's changed files and the bot's folder
 

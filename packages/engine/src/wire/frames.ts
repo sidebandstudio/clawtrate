@@ -104,15 +104,18 @@ export interface TaskLink {
   name: string;
   /** What has become of it, as the record has it when the message is served; never stored. */
   state: LinkState;
+  /** When the person unlinked it from the message, if they did. */
+  unlinkedAt?: number;
 }
 
 /**
- * What has become of a linked task: `gone` once it is deleted or its bot is removed or deleted
- * for good, `archived` while it is archived (of a bot that is not removed), else `open`. The same
- * as `read_task` answers the bot for it at that moment. A `message.sent` event's are as they were
- * when it was sent.
+ * What has become of a linked task: `unlinked` once the person unlinked it from the message,
+ * whatever became of the task since; else `gone` once it is deleted or its bot is removed or
+ * deleted for good, `archived` while it is archived (of a bot that is not removed), else `open`.
+ * The same as `read_task` answers the bot for it at that moment. A `message.sent` event's are as
+ * they were when it was sent.
  */
-export type LinkState = "open" | "archived" | "gone";
+export type LinkState = "open" | "archived" | "gone" | "unlinked";
 
 /** A message links at most this many tasks. */
 export const MAX_MESSAGE_LINKS = 8;
