@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -42,27 +42,74 @@ function sources(folder: string): string[] {
 
 /** A tag in a text, anywhere in it. */
 const TAG = /<\/?([a-z][a-z0-9-]*)>/g;
-/** A text that ends where code goes on to put a tag's name after its `<`. */
+/** A piece that ends where code goes on to put a tag's name after its `<`. */
 const OPENS_TAG = /<\/?$/;
+/** A piece that starts where code put a tag's name before its `>`. */
+const CLOSES_TAG = /^\/?>/;
+
+const isConcat = (node: ts.Node): node is ts.CallExpression =>
+  ts.isCallExpression(node) &&
+  ts.isPropertyAccessExpression(node.expression) &&
+  node.expression.name.text === "concat";
+
+/** An array of pieces that is not only text, as one to be joined is. */
+const withCode = (array: ts.ArrayLiteralExpression): boolean =>
+  array.elements.some((element) => !ts.isStringLiteralLike(element));
+
+/** Something code puts together with `node` comes after it: added, in an array, concatenated. */
+function followed(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent)) return followed(parent);
+  if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    return parent.left === node || followed(parent);
+  }
+  if (ts.isArrayLiteralExpression(parent))
+    return withCode(parent) && parent.elements.at(-1) !== node;
+  if (ts.isPropertyAccessExpression(parent)) return isConcat(parent.parent);
+  if (isConcat(parent)) return parent.arguments.at(-1) !== node || followed(parent);
+  if (ts.isTemplateSpan(parent)) return true;
+  return false;
+}
+
+/** Something code puts together with `node` comes before it. */
+function preceded(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent)) return preceded(parent);
+  if (ts.isBinaryExpression(parent)) {
+    const kind = parent.operatorToken.kind;
+    if (kind === ts.SyntaxKind.PlusEqualsToken) return parent.right === node;
+    if (kind === ts.SyntaxKind.PlusToken) return parent.right === node || preceded(parent);
+  }
+  if (ts.isArrayLiteralExpression(parent)) return withCode(parent) && parent.elements[0] !== node;
+  if (isConcat(parent)) return parent.expression !== node;
+  if (ts.isTemplateSpan(parent)) return true;
+  return false;
+}
 
 /**
- * The tags a source writes in its strings and templates, wherever in them, and `built` for each
- * whose name is put together in code: a template's `<${…}>` or a string ending in `<` that is
- * added to.
+ * The tags a source writes in its strings and templates, wherever in them, and `built: <piece>`
+ * for each piece that begins or ends a tag code completes: a `<` or `</` followed by a value, or
+ * a `>` preceded by one, in a template, a sum, an array or a `concat`.
  */
 function tagsWritten(path: string, text: string): string[] {
   const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
   const visit = (node: ts.Node): void => {
-    const filled = ts.isTemplateHead(node) || ts.isTemplateMiddle(node);
-    if (ts.isStringLiteralLike(node) || filled || ts.isTemplateTail(node)) {
-      for (const tag of node.text.matchAll(TAG)) found.push(tag[1]!);
-      const added =
-        ts.isStringLiteral(node) &&
-        ts.isBinaryExpression(node.parent) &&
-        node.parent.left === node &&
-        node.parent.operatorToken.kind === ts.SyntaxKind.PlusToken;
-      if ((added || filled) && OPENS_TAG.test(node.text)) found.push("built");
+    const piece = ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node);
+    if (piece) {
+      const { text: said } = node as ts.LiteralLikeNode;
+      for (const tag of said.matchAll(TAG)) found.push(tag[1]!);
+      // The whole of the string or template the piece is in, as code puts it with others.
+      const whole = ts.isTemplateHead(node)
+        ? node.parent
+        : ts.isStringLiteralLike(node)
+          ? node
+          : node.parent.parent;
+      const after = ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || followed(whole);
+      const before = ts.isTemplateMiddle(node) || ts.isTemplateTail(node) || preceded(whole);
+      if ((after && OPENS_TAG.test(said)) || (before && CLOSES_TAG.test(said))) {
+        found.push(`built: ${said}`);
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -73,10 +120,12 @@ function tagsWritten(path: string, text: string): string[] {
 describe("the application's marks", () => {
   it("lists every mark the code writes, and only the list's helper puts one together", () => {
     const written = new Set<string>();
+    const built: string[] = [];
     for (const folder of ["agents/src", "engine/src"]) {
       for (const path of sources(join(PACKAGES, folder))) {
         for (const name of tagsWritten(path, readFileSync(path, "utf8"))) {
-          if (!(path === HELPER && name === "built")) written.add(name);
+          if (!name.startsWith("built: ")) written.add(name);
+          else if (path !== HELPER) built.push(`${relative(PACKAGES, path)} ${name.slice(7)}`);
         }
       }
     }
@@ -84,6 +133,8 @@ describe("the application's marks", () => {
       (name) => !NOT_MARKS.has(name) && !(MARKS as readonly string[]).includes(name),
     );
     expect(unlisted).toEqual([]);
+    // Every tag code completes comes from `mark(name)`: no place outside it begins or ends one.
+    expect(built).toEqual([]);
   });
 
   it("finds a tag however a source spells it out", () => {
@@ -94,16 +145,36 @@ describe("the application's marks", () => {
       "const d = `${a}</${name}>`;",
       'const e = "<" + name + ">";',
       'const f = "</" + name + ">";',
+      'const g = prefix + "<" + name + ">";',
+      "const h = `<` + name;",
+      'const i = "<".concat(name);',
+      'const j = ["<", name].join("");',
+      'const k = open + name + "/>";',
+      "const l = `${name}>`;",
       "// <not-in-a-string> is a comment",
-      "const g: Array<string> = [];",
+      "const m: Array<string> = [];",
+      'const n = a < b ? "<" : ">";',
+      'const o = "> " + quoted + " <";',
+      'const p = ["<", ">"];',
     ].join("\n");
     expect(tagsWritten("sample.ts", source)).toEqual([
       "one-tag",
       "two-tag",
-      "built",
-      "built",
-      "built",
-      "built",
+      "built: <",
+      "built: >",
+      "built: </",
+      "built: >",
+      "built: <",
+      "built: >",
+      "built: </",
+      "built: >",
+      "built: <",
+      "built: >",
+      "built: <",
+      "built: <",
+      "built: <",
+      "built: />",
+      "built: >",
     ]);
   });
 
