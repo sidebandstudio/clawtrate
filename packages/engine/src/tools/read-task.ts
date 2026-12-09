@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { cutAtWord } from "../tasks/commands.ts";
-import { LINK_ARCHIVED, LINK_GONE } from "../turns/commands.ts";
+import { LINK_ARCHIVED, LINK_GONE } from "../wire/frames.ts";
 import type { Message } from "../types.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { defineTool, refuse } from "./tool.ts";

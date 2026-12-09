@@ -49,3 +49,36 @@ describe("what is not one line", () => {
     expect(written).toEqual([join(agents, "text.ts")]);
   });
 });
+
+const LINK_REFUSALS = [
+  "LINK_NOT_A_LIST",
+  "LINK_TOO_MANY",
+  "LINK_TWICE",
+  "LINK_OWN_TASK",
+  "LINK_ARCHIVED",
+  "LINK_GONE",
+  "LINK_NOT_YOURS",
+] as const;
+
+describe("why a message's links are refused", () => {
+  it("is said by the wire entry alone: no other module defines or writes a sentence again", () => {
+    expect(wire.LINK_TOO_MANY).toBe(`A message links at most ${wire.MAX_MESSAGE_LINKS} threads.`);
+    const sentences = LINK_REFUSALS.map((name) => {
+      expect(typeof wire[name], name).toBe("string");
+      return wire[name];
+    });
+    expect(new Set(sentences).size).toBe(sentences.length);
+    const written = sources(SOURCE)
+      .filter((path) => !path.endsWith(join("wire", "frames.ts")))
+      .flatMap((path) => {
+        const text = readFileSync(path, "utf8");
+        return [
+          ...LINK_REFUSALS.filter((name) =>
+            new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`).test(text),
+          ),
+          ...sentences.filter((sentence) => text.includes(sentence.slice(0, 24))),
+        ].map((found) => `${path}: ${found}`);
+      });
+    expect(written).toEqual([]);
+  });
+});

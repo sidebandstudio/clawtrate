@@ -1,7 +1,16 @@
 import { cleanText } from "@clawtrate/agents";
 import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
 import { messageFiles } from "../tools/put.ts";
-import { MAX_MESSAGE_LINKS } from "../wire/frames.ts";
+import {
+  LINK_ARCHIVED,
+  LINK_GONE,
+  LINK_NOT_A_LIST,
+  LINK_NOT_YOURS,
+  LINK_OWN_TASK,
+  LINK_TOO_MANY,
+  LINK_TWICE,
+  MAX_MESSAGE_LINKS,
+} from "../wire/frames.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import type {
   AgentRequest,
@@ -148,12 +157,7 @@ const respond = (request: AgentRequest, answer: Answer): NewEffect => ({
 
 /** Why an archived task takes no message and no answer. */
 export const ARCHIVED = "That task is archived. Restore it first.";
-/** Why a task archived since it was linked, or linked as it is, is not read. */
-export const LINK_ARCHIVED = "That thread is archived.";
-/** Why a task the person linked, deleted since or whose bot is removed, is not read or linked. */
-export const LINK_GONE = "That thread is no longer there.";
-/** Why a caller that may not read a task cannot link it. */
-export const LINK_NOT_YOURS = "You can't link a thread you can't read.";
+export { LINK_ARCHIVED, LINK_GONE, LINK_NOT_YOURS };
 
 /**
  * The tasks a person's message to the task links, from their ids, each with its name as it is
@@ -167,18 +171,18 @@ function messageLinks(
 ): { links: TaskLink[] } | { refused: string; refusedFor?: string } {
   if (ids === undefined) return { links: [] };
   if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
-    return { refused: "A message links threads by their ids." };
+    return { refused: LINK_NOT_A_LIST };
   }
   if (ids.length > MAX_MESSAGE_LINKS) {
-    return { refused: `A message links at most ${MAX_MESSAGE_LINKS} threads.` };
+    return { refused: LINK_TOO_MANY };
   }
   const links: TaskLink[] = [];
   const seen = new Set<string>();
   for (const id of ids as string[]) {
     const refused = (reason: string) => ({ refused: reason, refusedFor: id });
-    if (seen.has(id)) return refused("A thread is linked twice.");
+    if (seen.has(id)) return refused(LINK_TWICE);
     seen.add(id);
-    if (id === taskId) return refused("A message can't link its own thread.");
+    if (id === taskId) return refused(LINK_OWN_TASK);
     // A person picks a thread that is there: one that is not has gone since.
     const linked = state.task(id);
     const now = state.linkState(id);
