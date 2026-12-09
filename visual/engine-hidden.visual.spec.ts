@@ -1,9 +1,11 @@
 // The main window and a task on the engine against approved baselines, dark, at 1440 and at phone
-// width: the Work pane with no Computer tab (a pane kept on Computer opens on Details), and the
-// rail's connection menu with nothing of OpenClaw and no naming of the connection. The fixture's
+// width: the Work pane with no Computer tab (a pane kept on Computer opens on Details), its Files
+// tab with the task's files and the bot's folder, and the rail's connection menu with nothing of
+// OpenClaw and no naming of the connection. The fixture's
 // connection is made the engine's as its client folds it (packages/engine-client/src/fold/connection.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { FILES, filesPanel, listed } from "./files-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 async function onEngine(page: Page) {
@@ -34,6 +36,33 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-work-pane-dark-${size.name}.png`);
+    });
+
+    test("the Files tab lists the task's files, then the bot's folder", async ({ page }) => {
+      await openFixture(page, `${FILES}&files=loaded`);
+      await onEngine(page);
+      await listed(page);
+      await expect(filesPanel(page).locator(".file-row").last()).toContainText("Otto's workspace");
+      await expect(filesPanel(page)).not.toContainText("available yet");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-files-dark-${size.name}.png`);
+    });
+
+    test("the bot's folder opens from the Files tab", async ({ page }) => {
+      await openFixture(page, `${FILES}&files=loaded`);
+      await onEngine(page);
+      await listed(page);
+      await filesPanel(page).locator(".file-row", { hasText: "Otto's workspace" }).click();
+      await expect(page.getByRole("heading", { name: "Otto's workspace" })).toBeVisible();
+      await expect(filesPanel(page).locator(".file-list .file-name")).toHaveText([
+        "charts",
+        "logs",
+        "notes",
+        "AGENTS.md",
+        "inventory.md",
+      ]);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-workspace-dark-${size.name}.png`);
     });
 
     test("the rail's connection menu names the computer, with nothing of the gateway", async ({

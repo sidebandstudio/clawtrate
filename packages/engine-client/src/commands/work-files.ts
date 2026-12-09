@@ -107,7 +107,7 @@ async function readFile(
   const { client, transfers, policy } = viewer;
   const hold = holdHere(client);
   const parts: Uint8Array[] = [];
-  let facts: FileFacts | null = null;
+  let facts: FileFacts | undefined;
   for (let at = 0; ;) {
     const piece = (await client.read(kind, { ...asked, offset: at })) as FolderFilePiece;
     hold();
