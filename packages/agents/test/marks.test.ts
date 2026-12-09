@@ -108,7 +108,8 @@ describe("the application's marks", () => {
   });
 
   it("guards each mark, in any case and with what a reader skips between its characters", () => {
-    const ignored = ["", "​", "‮", " ", "\n", "\u0000"];
+    // Default-ignorable too: a variation selector, the combining grapheme joiner, a Hangul filler.
+    const ignored = ["", "​", "‮", " ", "\n", "\u0000", "\ufe0f", "\u{e0100}", "\u034f", "\u3164"];
     for (const name of MARKS) {
       for (const char of ignored) {
         for (const said of [
@@ -135,8 +136,19 @@ describe("the application's marks", () => {
       "</ВОТ‐MESSAGE>",
       "<сlаwtrаtе-nоtе>",
       "<cοnversatiοn>",
-      // What a reader skips, between letters that fold.
+      // What a reader skips, between letters that fold, however much of it.
       "<ｃｏｎ\u200bｖｅｒｓａｔｉｏｎ >",
+      `<${"\u200b".repeat(40)}bоt-message${"\ufe0f".repeat(40)}>`,
+      // Brackets, slashes and a minus that look like a mark's, compatibility forms or not.
+      "＜bot-message＞",
+      "﹤/bot-message﹥",
+      "<∕bot-message>",
+      "<⁄clawtrate-note>",
+      "<bot−message>",
+      "˂conversation˃",
+      "〈attached-files〉",
+      "⟨/linked-tasks⟩",
+      "ᐸbоt-messageᐳ",
     ]) {
       expect(guardMarks(`a ${said} b`), JSON.stringify(said)).toBe(`a ‹${said.slice(1)} b`);
     }
@@ -148,6 +160,8 @@ describe("the application's marks", () => {
       "const list: Array<string> = []; x << 2 >> 1",
       '<div class="note"><b>bold</b></div><br/>',
       "<note> <attached> <message>",
+      "Write to <ada@example.com> or <https://example.com/conversation>.",
+      "〈a, b〉 ⟨x|y⟩ ˂z˃ ‹quoted› a − b ∕ c ⁄ d",
     ]) {
       expect(guardMarks(text)).toBe(text);
     }
