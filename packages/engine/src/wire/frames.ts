@@ -178,6 +178,19 @@ export type TaskLine =
       undone: boolean;
     }
   /**
+   * `bot-renamed`: the task's bot renamed itself from `from` to `to`, each one line as a name in a
+   * line is. `bot.rename.undo` naming `renameId` puts the name back while no rename came after;
+   * `undone` once it has.
+   */
+  | {
+      kind: "bot-renamed";
+      botId: string;
+      renameId: string;
+      from: string;
+      to: string;
+      undone: boolean;
+    }
+  /**
    * `skill-left`: the engine left something in a place of the bot's skills as it was. `reason` is
    * `in-the-way` for something that is not the link the engine makes, at a name it makes one or at
    * another case or form of that name, and `place` for a place (`.claude/skills` or
