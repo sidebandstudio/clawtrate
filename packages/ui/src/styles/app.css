@@ -1247,11 +1247,6 @@ button.thread-link:hover {
   overflow: visible;
 }
 
-/* A thread the person unlinked from the message: still named, dimmed. */
-.thread-link[data-state="unlinked"] {
-  opacity: 0.6;
-}
-
 .thread-link .thread-link-state::before {
   content: "· ";
 }
@@ -1271,13 +1266,20 @@ button.thread-link:hover {
   white-space: normal;
 }
 
+/* In a person's bubble its words are the bubble's text colour at full strength, at least 4.5:1 on
+   the fill in either message colour and theme; the title's weight sets it apart from its state. */
 .msg[data-role="user"] .thread-link {
-  background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
+  background: color-mix(in srgb, var(--bubble-user-text) 10%, transparent);
 }
 
 .msg[data-role="user"] .thread-link span {
   color: inherit;
-  opacity: 0.8;
+}
+
+/* A thread the person unlinked from the message: its words say so, on no fill, inside an edge. */
+.msg[data-role="user"] .thread-link[data-state="unlinked"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 .md blockquote {

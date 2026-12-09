@@ -18,6 +18,7 @@ import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
 import { FILE_COMMANDS } from "./commands/files.ts";
 import { HANDED_COMMANDS } from "./commands/handed.ts";
+import { RETRY_COMMANDS } from "./commands/retry.ts";
 import { LINK_COMMANDS } from "./commands/links.ts";
 import { MENU_COMMANDS } from "./commands/menus.ts";
 import { MODEL_COMMANDS } from "./commands/models.ts";
@@ -64,6 +65,7 @@ export const ANSWERED: Handlers = {
   ...TASK_COMMANDS,
   ...FILE_COMMANDS,
   ...HANDED_COMMANDS,
+  ...RETRY_COMMANDS,
   ...LINK_COMMANDS,
   ...WORK_FILE_COMMANDS,
   ...TASK_LIST_COMMANDS,
