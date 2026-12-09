@@ -26,7 +26,7 @@ import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from 
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys } from "./FileRow.tsx";
-import { shownFolder } from "./files-format.ts";
+import { folderOf, shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
 import { ArtifactReader, artifactBelongs, type ArtifactRequest } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
@@ -58,14 +58,15 @@ import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts"
 
 export type Level =
   | { kind: "task" }
-  /** `name`: on the engine, the folder's name as it gave it; its path is never shown. */
-  | { kind: "folder"; path: string; name?: string; from: string | null }
+  /** `shown`: on the engine, its path in the engine's names; the path itself is never shown. */
+  | { kind: "folder"; path: string; shown?: string; from: string | null }
   | {
       kind: "file";
       source: "task" | "workspace";
       path: string;
-      /** On the engine, the file's name as its list gave it. */
+      /** On the engine, its name and its folder in the engine's names (null: outside it). */
       name?: string;
+      folder?: string | null;
       size: number | null;
       view: View | null;
       stepId: string | null;
@@ -428,7 +429,12 @@ export function FilesTab({
                 kind: "file",
                 source: "task",
                 path: file.path,
-                ...(connection.engine ? { name: file.name } : {}),
+                ...(connection.engine
+                  ? {
+                      name: file.name,
+                      folder: file.workspacePath === null ? null : folderOf(file.workspacePath),
+                    }
+                  : {}),
                 size: file.size,
                 view: null,
                 stepId: null,
@@ -447,7 +453,7 @@ export function FilesTab({
           botId={botId}
           bot={bot}
           path={level.path}
-          name={level.name}
+          name={level.shown?.split("/").pop()}
           engine={connection.engine === true}
           online={online}
           marks={files.list?.folder.sameAsWorkspace ? marks : NO_MARKS}
@@ -462,7 +468,9 @@ export function FilesTab({
                   {
                     kind: "folder",
                     path: entry.path,
-                    ...(connection.engine ? { name: entry.name } : {}),
+                    ...(connection.engine
+                      ? { shown: level.shown ? `${level.shown}/${entry.name}` : entry.name }
+                      : {}),
                     from: null,
                   },
                   `folder:${entry.path}`,
@@ -472,7 +480,7 @@ export function FilesTab({
                     kind: "file",
                     source: "workspace",
                     path: entry.path,
-                    ...(connection.engine ? { name: entry.name } : {}),
+                    ...(connection.engine ? { name: entry.name, folder: level.shown ?? "" } : {}),
                     size: entry.size,
                     view: null,
                     stepId: null,
@@ -489,12 +497,19 @@ export function FilesTab({
           bridge={bridge}
           source={
             level.source === "task"
-              ? { kind: "task", key: taskKey, path: level.path, name: level.name }
+              ? {
+                  kind: "task",
+                  key: taskKey,
+                  path: level.path,
+                  name: level.name,
+                  folder: level.folder,
+                }
               : {
                   kind: "workspace",
                   botId,
                   path: level.path,
                   name: level.name,
+                  folder: level.folder,
                   size: level.size,
                   key: taskKey,
                 }
@@ -548,7 +563,7 @@ function backLabel(stack: Level[]): string {
   if (!above || above.kind === "task") return "Back to this task's files";
   if (above.kind === "folder")
     return above.path
-      ? `Back to ${above.name ?? above.path.split("/").pop()}`
+      ? `Back to ${(above.shown ?? above.path).split("/").pop()}`
       : "Back to the workspace";
   return "Back";
 }
@@ -794,10 +809,12 @@ function TaskLevel({
               onOpen={onOpen}
             />
           )}
-          {list && list.omitted > 0 && (
+          {list && (list.incomplete || list.omitted > 0) && (
             <p className="files-note">
-              {list.omitted} more of this task's files didn't fit here. The filter searches only the
-              files listed above.
+              {list.incomplete
+                ? "More of this task's files didn't fit here."
+                : `${list.omitted} more of this task's files didn't fit here.`}{" "}
+              The filter searches only the files listed above.
             </p>
           )}
         </div>
