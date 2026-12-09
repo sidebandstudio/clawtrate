@@ -9,11 +9,12 @@
 //   redirect and every byte, and the body is capped at `INSTALLER_MAX_BYTES`. Only a complete 200
 //   is written, to a file created by this attempt alone in a new 0700 folder.
 // - The start is `/usr/bin/lockf -k -s -t 0 <lock file> /bin/bash <this attempt's script>`, with
-//   only `HOME`, `LANG`, a fixed `PATH` and the agent's own variables: `lockf` takes the lock
-//   itself, without waiting, and holds it while bash runs the script; when it can't take the lock
-//   it starts nothing and exits 75. The lock file is one fixed path under the person's home for
-//   each agent, Claude Code's the very one the desktop app takes, so the app and an engine, or two
-//   engines, never install the same agent at once.
+//   only `HOME`, `LANG`, a fixed `PATH` (the system's folders, then the person's `~/.local/bin`)
+//   and the agent's own variables: `lockf` takes the lock itself, without waiting, and holds it
+//   while bash runs the script; when it can't take the lock it starts nothing and exits 75. The
+//   lock file is one fixed path under the person's home for each agent, Claude Code's the very one
+//   the desktop app takes, so the app and an engine, or two engines, never install the same agent
+//   at once.
 import { randomBytes } from "node:crypto";
 import {
   accessSync,
@@ -58,8 +59,8 @@ export const INSTALLERS: Readonly<Record<BotAgent, InstallerSpec>> = {
   },
   codex: {
     url: "https://chatgpt.com/codex/install.sh",
-    // Only the address's own host: nothing names another the script is served from.
-    hosts: ["chatgpt.com"],
+    // The address's own host, and the one it redirects to, which serves the script.
+    hosts: ["chatgpt.com", "releases.openai.com"],
     // Skips the script's question at its end.
     env: { CODEX_NON_INTERACTIVE: "1" },
     lock: "codex-install.lock",
@@ -67,8 +68,12 @@ export const INSTALLERS: Readonly<Record<BotAgent, InstallerSpec>> = {
   },
 };
 
-/** The most an installer may be, and how long the whole fetch may take, redirects included. */
-export const INSTALLER_MAX_BYTES = 64 * 1024;
+/**
+ * The most an installer may be: 256 KiB, room past the largest seen (Codex's, about 45,000 bytes)
+ * so that its growth never fails every install. How long the whole fetch may take, redirects
+ * included.
+ */
+export const INSTALLER_MAX_BYTES = 256 * 1024;
 export const INSTALLER_FETCH_MS = 60_000;
 const MAX_REDIRECTS = 5;
 
@@ -76,8 +81,25 @@ const MAX_REDIRECTS = 5;
 export const LOCKF = "/usr/bin/lockf";
 export const BASH = "/bin/bash";
 const LOCKF_FLAGS: readonly string[] = ["-k", "-s", "-t", "0"];
-/** The `PATH` an installer runs with, and nothing else of the engine's. */
-export const INSTALL_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+/** The system's folders, first on an installer's `PATH`. */
+export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/**
+ * The `PATH` an installer runs with, and nothing else of the engine's: the system's folders, then
+ * the person's own `~/.local/bin`, last. An installer that finds the folder it installs into
+ * already on `PATH` leaves the person's shell profiles alone; without it, Codex's adds a block to
+ * one, and can make a `~/.bash_profile` that stops a login shell reading `~/.profile`. What this
+ * gives up: a tool the installer runs that is found only in that folder is the one used. Whoever
+ * can write that folder can already replace the agent's program itself, which is put there.
+ */
+export const installPath = (home: string): string =>
+  `${SYSTEM_PATH}:${join(home, ".local", "bin")}`;
+
+/** Why `home` can't be put on an installer's `PATH`, as a line; undefined when it can. */
+export const installHomeRefused = (home: string): string | undefined =>
+  isAbsolute(home) && !home.includes(":")
+    ? undefined
+    : `The home folder ${JSON.stringify(home)} can't be put on an installer's PATH: it must be absolute and hold no ":".`;
 /** `lockf`'s answer when another holds the lock: the script was never run. */
 export const LOCK_BUSY = 75;
 /** `lockf`'s answer when its command did not exit normally (a signal, say). */
@@ -496,17 +518,17 @@ export const installLaunch = (
 ): ProgramLaunch => ({
   command: LOCKF,
   args: [...LOCKF_FLAGS, lockFile, BASH, script],
-  env: { HOME: home, LANG: lang, PATH: INSTALL_PATH, ...spec.env },
+  env: { HOME: home, LANG: lang, PATH: installPath(home), ...spec.env },
   cwd: dirname(script),
 });
 
 /**
  * The check of an install's start: exactly `lockf -k -s -t 0 <lockFile> /bin/bash <script>`, the
- * script an attempt's own in `root`, run in its folder, with only its variables. It throws before
- * anything starts.
+ * script an attempt's own in `root`, run in its folder, with only its variables, `HOME` the
+ * person's `home` and `PATH` the one `installPath` makes of it. It throws before anything starts.
  */
 export const installCheck =
-  (spec: InstallerSpec, lockFile: string, root: string) =>
+  (spec: InstallerSpec, lockFile: string, root: string, home: string) =>
   (launch: ProgramLaunch): void => {
     const script = launch.args[6];
     const fine =
@@ -527,7 +549,7 @@ export const installCheck =
     for (const [key, value] of Object.entries(launch.env))
       if (!keys.includes(key) || value.length > 4096 || control(value))
         throw new Error("refusing an environment variable the install doesn't pass");
-    if (launch.env.PATH !== INSTALL_PATH)
+    if (launch.env.HOME !== home || launch.env.PATH !== installPath(home))
       throw new Error("refusing an environment variable the install doesn't pass");
     for (const [key, value] of Object.entries(spec.env))
       if (launch.env[key] !== value)

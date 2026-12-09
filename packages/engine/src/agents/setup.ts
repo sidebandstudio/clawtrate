@@ -42,6 +42,7 @@ import {
   fetchInstaller,
   INSTALLERS,
   installCheck,
+  installHomeRefused,
   installLaunch,
   installLockFile,
   LOCK_BUSY,
@@ -629,7 +630,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     try {
       const launch = installLaunch(spec, lockFile, script, home, lang);
       // The starter is given only the command built here, with only its own variables.
-      installCheck(spec, lockFile, installRoot)(launch);
+      installCheck(spec, lockFile, installRoot, home)(launch);
       child = setUp!.start(launch);
     } catch {
       release();
@@ -865,6 +866,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const { agent } = payload;
         if (!isAgent(agent) || !kinds.includes(agent)) return { refused: "Name an agent." };
         if (!canInstallHere) return { value: { result: "failed", reason: "not-supported" } };
+        // Before anything is fetched: the installer's PATH is made of this home.
+        const homeRefused = installHomeRefused(setUp.home);
+        if (homeRefused !== undefined) return { refused: homeRefused };
         // One install of an agent at a time: a second call gets the first one's answer.
         let installing = installs.get(agent);
         if (installing === undefined) {
