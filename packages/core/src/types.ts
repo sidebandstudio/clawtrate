@@ -334,6 +334,8 @@ export type Task = {
    * set up (`stillSettingUp`, #1314), while the row says that run is its latest and failed.
    */
   stillSettingUp?: string;
+  /** On the engine, a number that goes up whenever the task's list of changed files does. */
+  filesRev?: number;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };

@@ -28,16 +28,42 @@ import { useCopyForm } from "./copy-form.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
 import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
-import { formatSize, limitSentence, shownFolder } from "./files-format.ts";
+import {
+  engineLimitSentence,
+  folderOf,
+  formatSize,
+  limitSentence,
+  outsideSentence,
+  shownFolder,
+} from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import { drawnKind, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
 
 /** Where the file is read from. */
+/**
+ * On the engine, `name` and `folder` are the file's name and its folder as the engine's names give
+ * them, from the row that opened it; its path is never shown. A `folder` of null is outside the
+ * bot's folder.
+ */
 export type ReaderSource =
-  | { kind: "task"; key: string; path: string }
-  | { kind: "workspace"; botId: string; path: string; size: number | null; key: string | null };
+  | {
+      kind: "task";
+      key: string;
+      path: string;
+      name?: string | undefined;
+      folder?: string | null | undefined;
+    }
+  | {
+      kind: "workspace";
+      botId: string;
+      path: string;
+      name?: string | undefined;
+      folder?: string | null | undefined;
+      size: number | null;
+      key: string | null;
+    };
 
 export type View = "preview" | "source" | "changes";
 
@@ -92,11 +118,15 @@ export function Reader({
 }) {
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
-  const name = nameOf(source.path);
+  const engine = bridge.getState().connection.engine === true;
+  const listed = list?.files.find((file) => file.path === source.path);
+  const name = source.name ?? (engine ? listed?.name : undefined) ?? nameOf(source.path);
+  // On the engine a changed file outside the bot's folder is never read.
+  const outside = engine && source.kind === "task" && source.folder === null;
   const [shown, setShown] = useState<Shown | null>(null);
   const [markdown, setMarkdown] = useState<MarkdownPreview | null>(null);
   const [outcome, setOutcome] = useState<FileRead | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!outside);
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const [note, setNote] = useState<Note>(null);
   const [actionNote, setActionNote] = useState<string | null>(null);
@@ -140,7 +170,7 @@ export function Reader({
           // A Markdown file's Preview is parsed off the page's thread before the file shows; while
           // it is, the reader shows what it shows while the file loads.
           const preview =
-            fresh && result.kind === "text" && isMarkdown(nameOf(source.path))
+            fresh && result.kind === "text" && isMarkdown(source.name ?? nameOf(source.path))
               ? await readMarkdownPreview(result.text ?? "", () => mine === generation.current)
               : null;
           if (mine !== generation.current) return;
@@ -169,13 +199,13 @@ export function Reader({
   useEffect(() => {
     let live = true;
     queueMicrotask(() => {
-      if (live) load();
+      if (live && !outside) load();
     });
     return () => {
       live = false;
       generation.current += 1;
     };
-  }, [load]);
+  }, [load, outside]);
 
   // While a file tool writes this path: say so; when its result lands, read it again.
   const path = source.path;
@@ -206,10 +236,18 @@ export function Reader({
     return () => clearTimeout(timer);
   }, [note]);
 
+  // Where it sits in the bot's workspace; never an absolute path (#1442). On the engine, only
+  // from the engine's names: the row that opened it, or the task's list.
+  const folder = !engine
+    ? shownFolder(path, listed?.workspacePath ?? null)
+    : source.folder !== undefined
+      ? source.folder
+      : listed
+        ? listed.workspacePath === null
+          ? null
+          : folderOf(listed.workspacePath)
+        : "";
   // A newer modified time in the list (a command changed it): read it again.
-  const listed = list?.files.find((file) => file.path === path);
-  // Where it sits in the bot's workspace; never an absolute path (#1442).
-  const folder = shownFolder(path, listed?.workspacePath ?? null);
   const listedAt = listed?.updatedAt ?? null;
   const loadedFor = shown?.facts.updatedAt ?? null;
   useEffect(() => {
@@ -408,7 +446,23 @@ export function Reader({
         onShowInChat={onShowInChat}
         facts={facts}
         folder={folder}
+        engine={engine}
       />
+      {outside && (
+        <div className="reader-cannot" data-testid="reader-cannot">
+          <FactsBlock
+            facts={{
+              name,
+              path,
+              size: null,
+              updatedAt: listed?.updatedAt ?? null,
+              mimeType: null,
+            }}
+            folder={null}
+          />
+          <p className="reader-why">{outsideSentence(name, bot)}</p>
+        </div>
+      )}
       {loading && !shown && !outcome && (
         <div className="files-loading" aria-busy="true" aria-label={`Opening ${name}`}>
           <div className="skeleton-row" />
@@ -516,6 +570,7 @@ function Outcome({
   onShowInChat,
   facts,
   folder,
+  engine,
 }: {
   outcome: FileRead | null;
   name: string;
@@ -534,6 +589,8 @@ function Outcome({
   } | null;
   /** Its folder in the workspace (`shownFolder`): "" at the root, null outside it. */
   folder: string | null;
+  /** The limits' sentences name a gateway's readers: the engine has its own. */
+  engine: boolean;
 }) {
   if (!outcome) return null;
   if (outcome.status === "failed") {
@@ -562,7 +619,11 @@ function Outcome({
   return (
     <div className="reader-cannot" data-testid="reader-cannot">
       <FactsBlock facts={facts ?? outcome.facts} folder={folder} />
-      <p className="reader-why">{limitSentence(name, outcome.limit, bot)}</p>
+      <p className="reader-why">
+        {engine
+          ? engineLimitSentence(name, outcome.limit)
+          : limitSentence(name, outcome.limit, bot)}
+      </p>
       {sourceStep && (
         <p className="reader-why">
           <button
