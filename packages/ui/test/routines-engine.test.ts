@@ -20,6 +20,21 @@ import { Editor } from "../src/routines/Editor.tsx";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { runOutcome } from "../src/routines/schedule.ts";
 
+// A read answers at once with what a test gives for its key; any other stays loading, as it does
+// on the server renderer, which runs no effects.
+const reads = vi.hoisted(() => ({ answer: (_key: string): unknown => undefined }));
+vi.mock("../src/routines/read.ts", () => ({
+  useKeyedRead: (key: string | null) => {
+    const value = key === null ? undefined : reads.answer(key);
+    return [value === undefined ? { status: "loading" } : { status: "ready", value }, () => {}];
+  },
+}));
+/** For this test: a routine's runs (its key starts with the host's target) and a run's conversation. */
+function answer(runs: RoutineRun[], conversation?: unknown) {
+  reads.answer = (key) => (key.startsWith(":0:") ? { runs, nextOffset: null } : conversation);
+  onTestFinished(() => void (reads.answer = () => undefined));
+}
+
 // The server renderer can't draw a portal: draw it in place.
 vi.mock("react-dom", async (actual) => ({
   ...(await actual<object>()),
@@ -242,5 +257,103 @@ describe("the Routines page on the engine", () => {
     const paired = stateOf(true, LISTED, { connection: { scopes: [], computer: "Ada's Mac" } });
     expect(view(paired)).not.toContain("only while Clawtrate is open");
     expect(draw(false)).not.toContain("only while Clawtrate is open");
+  });
+
+  it("says each sent run by how its turn went, and its last one on its row; a gateway's are unchanged", () => {
+    answer([
+      run({ runId: "a", turn: "running" }),
+      run({ runId: "b", turn: "done" }),
+      run({ runId: "c", turn: "stopped" }),
+      run({ runId: "d" }),
+      run({ runId: "e", status: "error", error: "It ran out." }),
+    ]);
+    const outcomes = (html: string) =>
+      [...html.matchAll(/class="r-run-how"(?: data-tone="(\w+)")?>([^<]+)</g)].map(
+        ([, tone, text]) => (tone === undefined ? text : `${text} (${tone})`),
+      );
+    expect(outcomes(view(stateOf(true, LISTED), { routine: "r1" }))).toEqual([
+      "Running",
+      "Done",
+      "Stopped",
+      "Started",
+      "Failed: It ran out. (danger)",
+    ]);
+    expect(outcomes(view(stateOf(false, LISTED), { routine: "r1" }))).toEqual([
+      "Succeeded",
+      "Succeeded",
+      "Succeeded",
+      "Succeeded",
+      "Failed: It ran out. (danger)",
+    ]);
+
+    const last = (over: Partial<Routine>, engine = true) => {
+      const ran = { ...LISTED[0]!, lastRunAt: Date.now() - 60_000, lastStatus: "ok" as const };
+      return view(stateOf(engine, [{ ...ran, ...over }])).match(
+        /aria-label="Morning check[^"]*, (\w+)"/,
+      )?.[1];
+    };
+    expect(last({ lastTurn: "running" })).toBe("running");
+    expect(last({ lastTurn: "done" })).toBe("done");
+    expect(last({ lastTurn: "stopped" })).toBe("stopped");
+    expect(last({})).toBe("started");
+    expect(last({ lastStatus: "error", lastError: "It ran out." })).toBe("failed");
+    expect(last({}, false)).toBe("succeeded");
+  });
+
+  it("says a routine its bot made was made by it, on its row and its page; a person's says nothing", () => {
+    const made = { ...LISTED[0]!, madeBy: "bot" as const };
+    const list = view(stateOf(true, [made, LISTED[1]!]));
+    expect(list).toMatch(/aria-label="Morning check, Otto, [^"]*, made by Otto"/);
+    expect(list.match(/ · Made by Otto/g)).toHaveLength(1);
+    expect(view(stateOf(true, [made]), { routine: "r1" })).toMatch(/>Made by Otto<\/p>/);
+    const person = view(stateOf(true, LISTED), { routine: "r1" });
+    expect(person).toMatch(/>Otto<\/p>/);
+    expect(person).not.toContain("Made by");
+  });
+
+  it("says a routine's page and runs without \"gateway\" on the engine; a gateway's are unchanged", () => {
+    const cron = {
+      ...LISTED[0]!,
+      schedule: {
+        kind: "cron" as const,
+        expr: "*/7 3 * * *",
+        tz: "UTC",
+        everyMs: null,
+        at: null,
+        name: null,
+      },
+    };
+    const page = (engine: boolean) => view(stateOf(engine, [cron]), { routine: "r1" });
+    expect(page(true)).toContain("<small>in cron format</small>");
+    expect(page(false)).toContain("<small>in the gateway&#x27;s cron format</small>");
+
+    // A run's own conversation, read: the routine's message heads it.
+    const sent = (engine: boolean) => {
+      const each = run({ sessionKey: engine ? "task-1" : "agent:otto:cron:r1:run:run-1" });
+      answer([each], {
+        status: "kept",
+        message: "Look.",
+        messageCut: false,
+        items: [],
+        omitted: 0,
+      });
+      return view(stateOf(engine, LISTED), { routine: "r1", run: each });
+    };
+    expect(sent(true)).toContain("The routine&#x27;s message, as it was sent");
+    expect(sent(false)).toContain("Scheduled message, as the gateway recorded it");
+
+    // A run named by its start that the runs read now don't have.
+    const gone = (engine: boolean) => {
+      answer([run({})]);
+      return view(stateOf(engine, LISTED), { routine: "r1", run: { runAt: 5 } });
+    };
+    expect(gone(true)).toContain(
+      "This run isn&#x27;t among the latest 20 runs for this routine now.",
+    );
+    expect(gone(false)).toContain(
+      "This run isn&#x27;t among the 20 the gateway lists for this routine now.",
+    );
+
+    for (const html of [page(true), sent(true), gone(true)]) expect(html).not.toMatch(/gateway/i);
   });
 });

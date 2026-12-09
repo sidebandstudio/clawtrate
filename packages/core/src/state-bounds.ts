@@ -1897,6 +1897,8 @@ const routine = object<Routine>()({
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
+  lastTurn: ENUM,
+  madeBy: ENUM,
   runningAt: NUMBER,
   deleteAfterRun: FLAG,
   gated: FLAG,
