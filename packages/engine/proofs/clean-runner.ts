@@ -431,7 +431,7 @@ const rewrittenPreference = (home: string, before: Set<string>, path: string): b
 const systemOwn = (home: string, path: string): boolean => {
   const [library, folder, next = ""] = relative(home, path).split(sep);
   if (library !== "Library" || folder === undefined) return false;
-  if (["Biome", "Safari", "Suggestions", "homeenergyd"].includes(folder)) return true;
+  if (["Biome", "HomeKit", "Safari", "Suggestions", "homeenergyd"].includes(folder)) return true;
   if (folder === "Caches" && (next === "CloudKit" || next.startsWith("com.apple."))) return true;
   if (["Containers", "HTTPStorages", "Logs"].includes(folder)) return next.startsWith("com.apple.");
   return folder === "Group Containers" && next.startsWith("group.com.apple.");
