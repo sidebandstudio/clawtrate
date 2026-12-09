@@ -3,14 +3,24 @@
 // The main process's own `save` handler runs here as the app registers it,
 // with Electron's modules replaced: what a page hands it is written exactly,
 // and it holds no more than a reader sends, for one dialog at a time.
-import { MAX_SAVE_BYTES } from "@clawtrate/core";
+import { MAX_SAVE_BYTES, NOT_OPEN_IN_VIEW } from "@clawtrate/core";
+import { fileTooLarge, NOT_CONNECTED } from "@clawtrate/engine-client";
+import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { safeFileName, writeExactly, type SaveFs } from "../src/main/save.ts";
+import {
+  ALREADY_SAVING,
+  HANDED_SAVE_STALLED,
+  safeFileName,
+  untilStopped,
+  writeExactly,
+  writePieces,
+  type SaveFs,
+} from "../src/main/save.ts";
 
 type Chosen = { canceled: boolean; filePath?: string };
 const electron = vi.hoisted(() => ({
@@ -19,6 +29,8 @@ const electron = vi.hoisted(() => ({
   appDir: "",
   /** The data folder a refused start under the test runner chose. */
   userData: [] as string[],
+  /** The engine's answer for a handed file a page asks to save. */
+  handed: null as null | ((stamp: unknown, taskId: string, fileId: string) => unknown),
 }));
 vi.mock("electron", () => {
   const app = {
@@ -85,6 +97,15 @@ vi.mock("../src/host/runtime.ts", async () => {
       },
       info: {},
       policy: {},
+      // Each page's session has one task open.
+      session: () => ({
+        apply: async () => undefined,
+        openTasks: () => new Set(["task-1"]),
+        computerViewer: () => null,
+        dispose() {},
+      }),
+      handedFile: (stamp: unknown, taskId: string, fileId: string) =>
+        electron.handed!(stamp, taskId, fileId),
     }),
   };
 });
@@ -162,6 +183,22 @@ describe("saving a file the Work pane holds", () => {
       status: "failed",
       target: "absent",
     });
+  });
+
+  it("stops a save of pieces when none comes in time, and leaves nothing of it", async () => {
+    const dir = folder();
+    const never = (async function* () {
+      await new Promise(() => {});
+      yield new Uint8Array(0);
+    })();
+    const result = await writePieces(
+      { ...real, open },
+      join(dir, "a.bin"),
+      4,
+      untilStopped(never, new AbortController().signal, 10),
+    );
+    expect(result).toEqual({ status: "failed", message: HANDED_SAVE_STALLED, target: "absent" });
+    expect(readdirSync(dir)).toEqual([]);
   });
 
   it("offers a plain file name, never a folder", () => {
@@ -292,5 +329,199 @@ describe("the main process's save handler", () => {
       answer({ canceled: true });
       await other;
     }
+  });
+
+  describe("a file a bot handed over, on the engine", () => {
+    const TASK = "task-1";
+    const STAMP = { gatewayId: "engine-a", target: 1 };
+    /** A page with the task open: its session is made by its first command. */
+    const opened = async () => {
+      const sender = page();
+      await electron.handlers.get("clawtrate:command")!(
+        { sender },
+        { type: "openSession", key: TASK },
+      );
+      return sender;
+    };
+    const saveHanded = (sender: EventEmitter, request: Record<string, unknown>) =>
+      Promise.resolve().then(
+        () =>
+          electron.handlers.get("clawtrate:saveHanded")!({ sender }, request) as Promise<unknown>,
+      );
+    const named = (name = "report.bin", fileId = "file-1") => ({
+      taskId: TASK,
+      fileId,
+      name,
+      stamp: STAMP,
+    });
+    const piece = (length: number, seed: number) =>
+      Uint8Array.from({ length }, (_, i) => (i * 13 + seed) & 255);
+    /** The engine serves a file of `size` as these pieces; "wait" holds the read until `go`. */
+    function serving(size: number, pieces: Array<Uint8Array | Error | "wait">) {
+      const asked: unknown[] = [];
+      let reads = 0;
+      let go = () => {};
+      const waiting = new Promise<void>((resolve) => (go = resolve));
+      electron.handed = (stamp, taskId, fileId) => {
+        asked.push({ stamp, taskId, fileId });
+        return {
+          size,
+          async *pieces() {
+            for (const next of pieces) {
+              reads += 1;
+              if (next === "wait") await waiting;
+              else if (next instanceof Error) throw next;
+              else yield next;
+            }
+          },
+        };
+      };
+      return { asked, reads: () => reads, go: () => go() };
+    }
+
+    it("writes a file of several pieces byte for byte, then moves it where the dialog chose", async () => {
+      const pieces = [piece(512 * 1024, 1), piece(512 * 1024, 2), piece(4321, 3)];
+      const whole = Buffer.concat(pieces);
+      const { asked } = serving(whole.length, pieces);
+      const dir = folder();
+      const pending = saveHanded(await opened(), { ...named("../report.bin"), extra: 1 });
+      await dialogOpened();
+      expect(electron.dialogs[0]!.options.defaultPath).toBe(join(electron.appDir, "report.bin"));
+      answer({ canceled: false, filePath: join(dir, "chosen.bin") });
+      expect(await pending).toEqual({ status: "saved", name: "chosen.bin" });
+      expect(readFileSync(join(dir, "chosen.bin")).equals(whole)).toBe(true);
+      expect(readdirSync(dir)).toEqual(["chosen.bin"]);
+      expect(asked).toEqual([{ stamp: STAMP, taskId: TASK, fileId: "file-1" }]);
+    });
+
+    it("leaves no file beside the target and the target as it was, whatever stops it", async () => {
+      const cases: Array<{
+        why: string;
+        size: number;
+        pieces: Array<Uint8Array | Error | "wait">;
+        during?: (sender: EventEmitter) => void;
+        said: unknown;
+      }> = [
+        {
+          why: "a failure part way",
+          size: 8,
+          pieces: [piece(4, 1), new Error("The disk went away.")],
+          said: { status: "failed", message: "The disk went away.", target: "unchanged" },
+        },
+        {
+          why: "the engine closing",
+          size: 8,
+          pieces: [piece(4, 1), new Error(NOT_CONNECTED)],
+          said: { status: "failed", message: NOT_CONNECTED, target: "unchanged" },
+        },
+        {
+          why: "fewer bytes than its size",
+          size: 8,
+          pieces: [piece(4, 1)],
+          said: {
+            status: "failed",
+            message: "The file's content arrived incomplete.",
+            target: "unchanged",
+          },
+        },
+        {
+          why: "bytes past its size",
+          size: 6,
+          pieces: [piece(4, 1), piece(4, 2), piece(4, 3)],
+          said: { status: "failed", message: "The file didn't load.", target: "unchanged" },
+        },
+        {
+          why: "the window closing",
+          size: 8,
+          pieces: [piece(4, 1), "wait", piece(4, 2)],
+          during: (sender) => sender.emit("destroyed"),
+          said: { status: "cancelled" },
+        },
+      ];
+      for (const { why, size, pieces, during, said } of cases) {
+        const served = serving(size, pieces);
+        const dir = folder();
+        const target = join(dir, "kept.bin");
+        writeFileSync(target, "earlier");
+        const sender = await opened();
+        const pending = saveHanded(sender, named());
+        await dialogOpened();
+        answer({ canceled: false, filePath: target });
+        if (during) {
+          await vi.waitFor(() => expect(served.reads()).toBe(2));
+          during(sender);
+          served.go();
+        }
+        expect(await pending, why).toEqual(said);
+        expect(readdirSync(dir), why).toEqual(["kept.bin"]);
+        expect(readFileSync(target, "utf8"), why).toBe("earlier");
+      }
+    });
+
+    it("reads nothing when the dialog is cancelled", async () => {
+      const served = serving(4, [piece(4, 1)]);
+      const pending = saveHanded(await opened(), named());
+      await dialogOpened();
+      answer({ canceled: true });
+      expect(await pending).toEqual({ status: "cancelled" });
+      expect(served.reads()).toBe(0);
+    });
+
+    it("takes no path and no bytes from the page, and only a file of a task it has open", async () => {
+      const pieces = [piece(10, 7)];
+      serving(10, pieces);
+      const dir = folder();
+      const elsewhere = join(dir, "elsewhere.bin");
+      const pending = saveHanded(await opened(), {
+        ...named("notes.txt"),
+        path: elsewhere,
+        filePath: elsewhere,
+        data: Uint8Array.from([9, 9, 9]).buffer,
+      });
+      await dialogOpened();
+      expect(electron.dialogs[0]!.options.defaultPath).toBe(join(electron.appDir, "notes.txt"));
+      answer({ canceled: false, filePath: join(dir, "chosen.txt") });
+      expect(await pending).toEqual({ status: "saved", name: "chosen.txt" });
+      expect(readFileSync(join(dir, "chosen.txt")).equals(Buffer.from(pieces[0]!))).toBe(true);
+      expect(existsSync(elsewhere)).toBe(false);
+      await expect(saveHanded(await opened(), { ...named(), taskId: "task-2" })).rejects.toThrow(
+        NOT_OPEN_IN_VIEW,
+      );
+      await expect(saveHanded(page(), named())).rejects.toThrow(NOT_OPEN_IN_VIEW);
+      await expect(saveHanded(await opened(), { ...named(), fileId: 7 })).rejects.toThrow(
+        "invalid file",
+      );
+      expect(electron.dialogs).toHaveLength(0);
+    });
+
+    it("refuses a file past the engine's limit before any dialog", async () => {
+      const served = serving(MAX_SENT_FILE_BYTES + 1, []);
+      expect(await saveHanded(await opened(), named("huge.bin"))).toEqual({
+        status: "failed",
+        message: fileTooLarge("huge.bin"),
+        target: "absent",
+      });
+      expect(electron.dialogs).toHaveLength(0);
+      expect(served.reads()).toBe(0);
+    });
+
+    it("saves a file once at a time: a second save of it while one runs is refused", async () => {
+      serving(4, [piece(4, 1)]);
+      const sender = await opened();
+      const first = saveHanded(sender, named());
+      await dialogOpened();
+      expect(await saveHanded(sender, named())).toEqual({
+        status: "failed",
+        message: ALREADY_SAVING,
+        target: "absent",
+      });
+      expect(electron.dialogs).toHaveLength(1);
+      answer({ canceled: true });
+      expect(await first).toEqual({ status: "cancelled" });
+      const again = saveHanded(sender, named());
+      await dialogOpened();
+      answer({ canceled: true });
+      expect(await again).toEqual({ status: "cancelled" });
+    });
   });
 });
