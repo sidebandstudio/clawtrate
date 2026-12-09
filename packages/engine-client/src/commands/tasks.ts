@@ -4,9 +4,8 @@ import type { AgentRequest } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
 import type { Handlers } from "../session.ts";
+import { sendWithFiles } from "./files.ts";
 
-/** The words a screen already shows for a file this host cannot send. */
-export const NO_FILES = "This host does not take files.";
 export const NOT_OPEN_QUESTION = "That question is no longer open.";
 export const ONE_ANSWER = "This question takes one answer.";
 export const NO_SUCH_DECISION = "This approval doesn't offer that choice.";
@@ -83,10 +82,11 @@ export const TASK_COMMANDS = {
     const { made } = await client.command("task.main.new", { botId: command.botId });
     return { key: made[0]! };
   },
-  async sendMessage(command, { client, mine }) {
-    const key = mine(command.key);
-    if (command.attachmentIds.length > 0) throw new Error(NO_FILES);
-    return { messageId: await send(client, key, command.text) };
+  async sendMessage(command, viewer) {
+    const key = viewer.mine(command.key);
+    const ids = command.attachmentIds;
+    if (ids.length === 0) return { messageId: await send(viewer.client, key, command.text) };
+    return { messageId: await sendWithFiles(viewer, key, command.text, ids) };
   },
   async stopRun(command, { client, mine }) {
     mine(command.key);

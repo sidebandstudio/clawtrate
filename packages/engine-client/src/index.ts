@@ -11,6 +11,6 @@ export { createEngineSession, ANSWERED, type Kind } from "./session.ts";
 export { NOT_AVAILABLE, NotAvailable, OutcomeUnknownError } from "./errors.ts";
 export { ACCOUNT_GONE, CHANGED_SINCE_READ } from "./commands/bots.ts";
 export { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "./fold/accounts.ts";
-export { NO_FILES } from "./commands/tasks.ts";
+export { NO_FILES } from "./commands/files.ts";
 export type { HostClient } from "./host.ts";
 export type { EngineSocket } from "./socket.ts";
