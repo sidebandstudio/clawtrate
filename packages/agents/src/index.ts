@@ -43,6 +43,8 @@ export { readCodexAccount, type CodexAccount } from "./codex/account.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
 export {
   CLAUDE_PLANS,
+  KEYCHAIN_LIST_MAX_CHARS,
+  loginKeychainUnreachable,
   readClaudeStatus,
   type ClaudeStatus,
   type RunClaudeCommand,

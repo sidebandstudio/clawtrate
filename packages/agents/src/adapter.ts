@@ -116,11 +116,13 @@ export type AgentLook =
   | { readonly found: true; readonly couldNotLook: true }
   /**
    * `plan` is the plan's short name, only when the program reports a known one. `models` is the
-   * program's own list, as it gave it, only when it gave one.
+   * program's own list, as it gave it, only when it gave one. `signedOutBecause`, only when signed
+   * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
    */
   | {
       readonly found: true;
       readonly signedIn: boolean;
+      readonly signedOutBecause?: "unreachable";
       readonly plan?: string;
       readonly models?: readonly AgentModel[];
     };

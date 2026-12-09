@@ -207,6 +207,8 @@ export interface SubscriptionLook extends Pick<ShellAgent, "models" | "modelsLis
   agent: BotAgent;
   state: Exclude<AgentState, "looking">;
   plan?: string;
+  /** As on the agent's row. */
+  signedOutBecause?: "unreachable";
   signingIn: boolean;
   lastSignIn: SignInEnd | null;
 }
@@ -257,6 +259,7 @@ interface Target {
 interface Looked {
   state: Exclude<AgentState, "looking">;
   plan?: string;
+  signedOutBecause?: "unreachable";
 }
 
 /**
@@ -297,7 +300,12 @@ const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
     ? { state: "not-found" }
     : look.signedIn
       ? { state: "ready", ...(look.plan === undefined ? {} : { plan: look.plan }) }
-      : { state: "not-signed-in" };
+      : {
+          state: "not-signed-in",
+          ...(look.signedOutBecause === undefined
+            ? {}
+            : { signedOutBecause: look.signedOutBecause }),
+        };
 
 /** Runs a cleanup step; a step that fails leaves its thing as it is and stops nothing else. */
 const quietly = (step: () => void): void => {
@@ -398,6 +406,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         agent,
         state: looking ? "looking" : seen.state,
         ...(looking || seen.plan === undefined ? {} : { plan: seen.plan }),
+        ...(looking || seen.signedOutBecause === undefined
+          ? {}
+          : { signedOutBecause: seen.signedOutBecause }),
         ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
         canInstall: canInstallHere && known,
@@ -455,6 +466,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return {
         state: kept.state,
         ...(kept.plan === undefined ? {} : { plan: kept.plan }),
+        ...(kept.signedOutBecause === undefined ? {} : { signedOutBecause: kept.signedOutBecause }),
         finished: false,
       };
     };
@@ -840,7 +852,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const seen = target.home === undefined ? defaults.get(target.agent) : named.get(target.id);
     if (seen === undefined || clock.now() - seen.lookedAt >= LOOK_AGAIN_MS) return undefined;
     if ("finished" in seen && !seen.finished) return undefined;
-    return seen.plan === undefined ? { state: seen.state } : { state: seen.state, plan: seen.plan };
+    return {
+      state: seen.state,
+      ...(seen.plan === undefined ? {} : { plan: seen.plan }),
+      ...(seen.signedOutBecause === undefined ? {} : { signedOutBecause: seen.signedOutBecause }),
+    };
   };
 
   const notAvailable = { refused: "This engine does not set agents up." };

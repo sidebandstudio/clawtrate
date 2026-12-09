@@ -613,6 +613,12 @@ export interface ShellAgent {
   /** The plan's short name, with `ready`, when the program reports one. */
   plan?: string;
   /**
+   * With `not-signed-in` only: `unreachable` when the program answered signed out and this
+   * session cannot reach where it keeps its sign-in on this Mac, so the person may be signed in
+   * at the screen.
+   */
+  signedOutBecause?: "unreachable";
+  /**
    * The models the program gave at the last look that listed them, kept in the record; empty
    * when it gave none, which `modelsListed` false says.
    */

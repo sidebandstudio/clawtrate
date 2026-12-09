@@ -49,6 +49,8 @@ export interface ClaudeAdapterOptions {
   readonly managedToolServersPath?: string;
   /** Times the look's wait for the models and a session's changes; tests give their own. */
   readonly clock?: Clock;
+  /** The system the look's checks run on; tests give their own. */
+  readonly platform?: NodeJS.Platform;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -83,18 +85,22 @@ export class ClaudeAdapter implements AgentAdapter {
   /**
    * `claude --version` and `claude auth status --json` of the `claude` a session would start, then,
    * once signed in and when `readModels` says so, its models, from a query opened only to ask for
-   * them: a program the look would not otherwise start.
+   * them: a program the look would not otherwise start. Signed out on macOS, the keychain list too.
    */
   async look(input: LookInput): Promise<AgentLook> {
     const executable = await findClaude(input.env, this.#options.claudePath).catch(() => undefined);
     if (executable === undefined) return { found: false };
     const start = this.#options.startProgram ?? spawnProgram;
     const env = claudeEnv(input.env, input.home);
-    const status = await readClaudeStatus(executable, async (command, args) => {
-      const call = { command, args, cwd: input.cwd, env, stdin: "" };
-      const { code, stdout } = await runProgram(start, call, "Claude Code", input.signal);
-      return { exitCode: code ?? -1, stdout };
-    });
+    const status = await readClaudeStatus(
+      executable,
+      async (command, args) => {
+        const call = { command, args, cwd: input.cwd, env, stdin: "" };
+        const { code, stdout } = await runProgram(start, call, "Claude Code", input.signal);
+        return { exitCode: code ?? -1, stdout };
+      },
+      this.#options.platform,
+    );
     if (status.signedIn === null) return COULD_NOT_LOOK;
     const seen = {
       ...(status.version === undefined ? {} : { version: status.version }),
@@ -109,6 +115,9 @@ export class ClaudeAdapter implements AgentAdapter {
     return {
       found: true,
       signedIn: status.signedIn,
+      ...(status.signedOutBecause === undefined
+        ? {}
+        : { signedOutBecause: status.signedOutBecause }),
       ...(status.plan === undefined ? {} : { plan: status.plan }),
       ...(models === undefined ? {} : { models }),
     };
