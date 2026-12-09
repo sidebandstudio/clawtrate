@@ -459,6 +459,7 @@ function Page({
   now,
   onRun,
   hooks,
+  engine,
 }: {
   routine: Routine;
   runs: Read<RoutineRuns>;
@@ -469,6 +470,8 @@ function Page({
   onRun: (run: RoutineRun) => void;
   /** With admin: the gateway's hook address, under Triggers (F-349). */
   hooks: ReactNode;
+  /** On the engine: no webhooks, and no gateway keeping runs for a time. */
+  engine: boolean;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   const olderRef = useRef<HTMLButtonElement>(null);
@@ -587,8 +590,10 @@ function Page({
             <dt>Triggers</dt>
             <dd>
               {triggerWords(routine)}
-              <small>This gateway&apos;s webhooks start a bot directly, not a routine.</small>
-              {hooks}
+              {!engine && (
+                <small>This gateway&apos;s webhooks start a bot directly, not a routine.</small>
+              )}
+              {!engine && hooks}
             </dd>
           </div>
         </dl>
@@ -695,11 +700,13 @@ function Page({
             runs.
           </p>
         )}
-        <p className="r-foot-note">
-          The list starts with up to 20 runs that finished most recently. By default the gateway
-          keeps 7 days of runs, and each run&apos;s conversation for 24 hours; it can be set to keep
-          them longer.
-        </p>
+        {!engine && (
+          <p className="r-foot-note">
+            The list starts with up to 20 runs that finished most recently. By default the gateway
+            keeps 7 days of runs, and each run&apos;s conversation for 24 hours; it can be set to
+            keep them longer.
+          </p>
+        )}
       </section>
     </>
   );
@@ -712,6 +719,7 @@ function RunView({
   bot,
   mainKey,
   onOpenTask,
+  engine,
 }: {
   gateway: string;
   routine: Routine;
@@ -719,10 +727,14 @@ function RunView({
   bot: Bot;
   mainKey: string;
   onOpenTask: (botId: string, key: string) => void;
+  /** On the engine, a routine that runs in a task of its own each time keeps each run's task. */
+  engine: boolean;
 }) {
   const bridge = useBridge();
   // The run's own session says it was an agent turn, whatever the routine was edited to since.
-  const isolated = run.sessionKey?.includes(`:cron:${run.jobId}:run:`) === true;
+  const isolated = engine
+    ? routine.target === "isolated"
+    : run.sessionKey?.includes(`:cron:${run.jobId}:run:`) === true;
   // A recorded session outranks what the routine runs now: an edit to a command
   // later does not take an earlier run's conversation away.
   const command = routine.payload === "other" && run.sessionKey === null;
@@ -1214,6 +1226,7 @@ export function RoutinesView({
                   mainTaskKey(shown.bot.id)
                 }
                 onOpenTask={onOpenTask}
+                engine={state.connection.engine === true}
               />
             ) : running ? (
               <p className="r-hint" role="status" data-testid="run-starting">
@@ -1242,6 +1255,7 @@ export function RoutinesView({
                 hooks={
                   live && admin ? <GatewayHooks gatewayUrl={state.connection.gatewayUrl} /> : null
                 }
+                engine={state.connection.engine === true}
               />
             </>
           )
@@ -1322,7 +1336,8 @@ export function RoutinesView({
               />
             ) : mode === "list" ? (
               <>
-                {chosen && (
+                {/* The engine's check-ins are its routines: no check-ins of a bot's own above them. */}
+                {chosen && !state.connection.engine && (
                   <section
                     className="r-checkins"
                     data-testid="routines-check-ins"
