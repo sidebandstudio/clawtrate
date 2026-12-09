@@ -319,10 +319,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /** Each session closing, until it has closed: `close()` waits for them. */
   const ending = new Set<Promise<void>>();
   let closing = false;
-  /** Tasks deleted while this process runs: nothing more is reported of them. */
-  const deleted = new Set<string>();
-  /** Bots purged while this process runs: a session of theirs still opening is closed. */
-  const purged = new Set<string>();
+  /**
+   * A task deleted, by itself or with its purged bot, is gone from the record: nothing more is
+   * reported of it, and a session of it still opening is closed. The record is asked, never a list
+   * kept, so a bot made again with a purged bot's name runs at once.
+   */
+  const deleted = (taskId: string): boolean =>
+    record.view((state) => state.task(taskId) === undefined);
 
   /**
    * Internal commands carry the worker's report prefix, which no client may send. One about a
@@ -334,8 +337,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     kind: string,
     payload: Payload,
   ): CommitResult | undefined => {
-    if (deleted.has(taskId)) return undefined;
     try {
+      if (deleted(taskId)) return undefined;
       return record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
     } catch {
       return undefined; // The record is closed: this process is ending.
@@ -351,7 +354,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     kind: string,
     payload: Payload,
   ): CommitResult | undefined =>
-    deleted.has(taskId)
+    deleted(taskId)
       ? undefined
       : record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
   const report = (turn: Running, kind: string, payload: Payload) =>
@@ -585,7 +588,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
       ...(secrets.length === 0 ? {} : { secrets }),
     });
-    const gone = () => closing || deleted.has(task.id) || purged.has(task.botId);
+    const gone = () => closing || deleted(task.id);
     // Held the moment it opens, so a close or a delete from then on closes it with the others.
     let held: Held | undefined;
     const settled = opened.then(
@@ -809,14 +812,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   // A deleted task's turn ends here and its session closes at once; a purged bot's sessions too.
   const unsubscribe = record.subscribe((event) => {
     if (event.kind === "bot.purged") {
-      const botId = String(event.payload.botId);
-      purged.add(botId);
-      void closeBot(botId);
+      void closeBot(String(event.payload.botId));
       return;
     }
     if (event.kind !== "task.deleted" || event.taskId === null) return;
     const { taskId } = event;
-    deleted.add(taskId);
     const turn = active.get(taskId);
     if (turn !== undefined) finish(turn, "stopped");
     const held = sessions.get(taskId);

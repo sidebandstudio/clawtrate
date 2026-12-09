@@ -248,6 +248,40 @@ describe("what a bot's agent offers by name", () => {
   });
 });
 
+describe("a bot made again with a purged bot's name", () => {
+  it("runs its turns without a restart", async () => {
+    const e = await engine();
+    const first = await newBot(e.peer);
+    await turn(e.peer, first.taskId, 1);
+    await command(e.peer, "bot.remove", { botId: first.botId });
+    await bots(e.peer, (all) =>
+      all.some((bot) => bot.id === first.botId && bot.status === "removed"),
+    );
+    await command(e.peer, "bot.purge", { botId: first.botId });
+    await bots(e.peer, (all) => !all.some((bot) => bot.id === first.botId));
+
+    const again = await newBot(e.peer);
+    expect(again.botId).toBe(first.botId);
+    await command(e.peer, "message.send", { taskId: again.taskId, text: "Go" });
+    for (;;) {
+      e.peer.send({ t: "follow", stream: "task", taskId: again.taskId });
+      const shown = await until(
+        e.peer,
+        (each) => each.t === "task.snapshot" && each.taskId === again.taskId,
+      );
+      e.peer.send({ t: "unfollow", stream: "task", taskId: again.taskId });
+      const [only] = shown.turns as Frame[];
+      if (only?.status === "queued" || only?.status === "running") {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        continue;
+      }
+      expect(only).toMatchObject({ status: "finished" });
+      break;
+    }
+    expect(e.started()).toHaveLength(2);
+  });
+});
+
 /**
  * A record whose bot `bot-1` offers `/review`, with a turn runner whose agent can steer but takes
  * no steer, so a steered message gets a turn of its own; its first turn waits for `release`.
