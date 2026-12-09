@@ -12,7 +12,11 @@ import {
   LINK_TWICE,
   LINK_UNLINKED,
   MAX_MESSAGE_LINKS,
+  MAX_MESSAGE_REACTIONS,
+  REACTION_NOT_ONE,
+  REACTION_TOO_MANY,
   TOO_MUCH_WAITING,
+  isReaction,
   type TaskLine,
 } from "../wire/frames.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
@@ -30,6 +34,7 @@ import type {
   TaskLink,
   Turn,
 } from "../types.ts";
+import type { StopReason } from "../wire/frames.ts";
 
 type SkillLine = Extract<TaskLine, { kind: "skill-left" | "skills-left" }>;
 const SKILL_REASONS = new Set<unknown>(["in-the-way", "place"]);
@@ -306,15 +311,16 @@ export function firstMessage(
  * Stops a turn. One that has not started is removed with its message, as a cancel does: the agent
  * never had it, so it is not part of the conversation.
  */
-export function stopTurn(turn: Turn): Decided {
+export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   const { id: turnId, taskId } = turn;
   if (turn.status === "queued") {
     const payload = { turnId, messageId: turn.messageId };
     return { events: [{ kind: "turn.cancelled", taskId, payload }], effects: [] };
   }
   if (turn.status !== "running" || turn.stopRequested) return NOTHING;
+  const payload = { turnId, ...(reason === undefined ? {} : { reason }) };
   return {
-    events: [{ kind: "turn.stopping", taskId, payload: { turnId } }],
+    events: [{ kind: "turn.stopping", taskId, payload }],
     effects: [{ kind: "turn.interrupt", payload: { taskId, turnId } }],
   };
 }
@@ -434,6 +440,29 @@ const PERSON: Record<string, Decider> = {
   },
 
   /**
+   * A person's emoji put on a message, or with `remove` taken off: kept on the message and shown,
+   * in the order they were added. One person on the engine, so each is on or off, not counted. The
+   * bot is never told.
+   */
+  "message.react"(state, command) {
+    const message = state.message(text(command, "messageId") ?? "");
+    if (message === undefined) return { refused: NO_MESSAGE };
+    const { emoji, remove = false } = command.payload;
+    if (!isReaction(emoji) || typeof remove !== "boolean") return { refused: REACTION_NOT_ONE };
+    const on = message.reactions.includes(emoji);
+    // Already as asked: nothing to write.
+    if (on !== remove) return NOTHING;
+    if (!remove && message.reactions.length >= MAX_MESSAGE_REACTIONS) {
+      return { refused: REACTION_TOO_MANY };
+    }
+    const reactions = remove
+      ? message.reactions.filter((each) => each !== emoji)
+      : [...message.reactions, emoji];
+    const payload = { messageId: message.id, reactions };
+    return { events: [{ kind: "message.reacted", taskId: message.taskId, payload }], effects: [] };
+  },
+
+  /**
    * A queued message of the person's own, sent ahead of its turn: to the running turn when it can
    * take it, or, with none running, as the next turn to start.
    */
@@ -542,6 +571,13 @@ const RUNNER: Record<string, Decider> = {
     return { events: [{ kind: "message.handed", taskId: message.taskId, payload }], effects: [] };
   },
 
+  /** The turn has run for the engine's limit: stopped as a person's Stop stops it, saying why. */
+  "turn.limit"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    if (turn?.status !== "running") return NOTHING;
+    return stopTurn(turn, "limit");
+  },
+
   "turn.end"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined || (turn.status !== "queued" && turn.status !== "running")) {
@@ -552,12 +588,15 @@ const RUNNER: Record<string, Decider> = {
       return { refused: "A turn ends finished, stopped or failed." };
     }
     const failure = status === "failed" ? { failureKind, failureMessage, resetsAt } : {};
+    // A stop the engine asked for says why on the turn's end.
+    const why =
+      status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
     return {
       events: [
         {
           kind: "turn.ended",
           taskId: turn.taskId,
-          payload: { turnId: turn.id, status, ...failure },
+          payload: { turnId: turn.id, status, ...failure, ...why },
         },
       ],
       effects: [],

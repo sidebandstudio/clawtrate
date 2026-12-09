@@ -356,6 +356,7 @@ describe("the shell and the connection", () => {
       {
         id: "ada",
         name: "Ada",
+        label: null,
         createdAt: 1,
         checkIns: 0,
         nextCheckInAt: null,

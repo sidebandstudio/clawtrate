@@ -29,6 +29,7 @@ export const toTurn = (row: Row): Turn => ({
   failureKind: orNull(row.failure_kind, String) as FailureKind | null,
   failureMessage: orNull(row.failure_message, String),
   resetsAt: orNull(row.resets_at, Number),
+  stopReason: row.stop_reason === "limit" ? "limit" : null,
 });
 
 export const toItem = (row: Row): WorkItem => ({
@@ -210,20 +211,25 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       "UPDATE messages SET handed_at = ? WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
     ).run(event.occurredAt, value(event, "turnId"));
   },
+  /** With `reason` when the engine asked, not a person. */
   "turn.stopping"(db, event) {
-    db.prepare("UPDATE turns SET stop_requested = 1 WHERE id = ?").run(value(event, "turnId"));
+    db.prepare("UPDATE turns SET stop_requested = 1, stop_reason = ? WHERE id = ?").run(
+      event.payload.reason === "limit" ? "limit" : null,
+      value(event, "turnId"),
+    );
   },
   "turn.ended"(db, event) {
     const turnId = value(event, "turnId");
     db.prepare(
       `UPDATE turns SET status = ?, ended_at = ?, failure_kind = ?, failure_message = ?,
-         resets_at = ? WHERE id = ?`,
+         resets_at = ?, stop_reason = ? WHERE id = ?`,
     ).run(
       value(event, "status"),
       event.occurredAt,
       orNullValue(event, "failureKind") as string | null,
       orNullValue(event, "failureMessage") as string | null,
       orNullValue(event, "resetsAt") as number | null,
+      event.payload.stopReason === "limit" ? "limit" : null,
       turnId,
     );
     // Whatever the turn left open ends with it, but a question: it never expires.
@@ -244,11 +250,16 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.
     db.prepare("DELETE FROM files WHERE message_id = ?").run(messageId);
-    // And its words, files and links leave the event that sent it.
+    // And its words, files and links leave the event that sent it, its reactions those that set them.
     db.prepare(
       `UPDATE events SET payload_json = json_set(payload_json, '$.text', '',
          '$.files', json('[]'), '$.links', json('[]'))
        WHERE task_id = ? AND kind = 'message.sent'
+         AND json_extract(payload_json, '$.messageId') = ?`,
+    ).run(event.taskId, messageId);
+    db.prepare(
+      `UPDATE events SET payload_json = json_set(payload_json, '$.reactions', json('[]'))
+       WHERE task_id = ? AND kind = 'message.reacted'
          AND json_extract(payload_json, '$.messageId') = ?`,
     ).run(event.taskId, messageId);
   },

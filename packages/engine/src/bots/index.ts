@@ -12,6 +12,7 @@ import {
   rmSync,
   statSync,
   type BigIntStats,
+  type Dirent,
   type Stats,
 } from "node:fs";
 import { opendir } from "node:fs/promises";
@@ -21,6 +22,7 @@ import {
   BOT_FOLDER,
   PICTURE_MAX_BYTES,
   botJson,
+  checkLabel,
   checkName,
   checkFast,
   checkOneOf,
@@ -30,6 +32,7 @@ import {
   parseBot,
   PERMISSIONS,
   PICTURE_FILES,
+  withLabel,
   type Bot,
   type BotAgent,
   type BotPermissions,
@@ -68,7 +71,7 @@ import {
 } from "./skills.ts";
 import type { FolderEntry } from "../wire/frames.ts";
 
-export { BOT_CREATE_CONTENT_MAX_BYTES, PICTURE_MAX_BYTES } from "./bot.ts";
+export { BOT_CREATE_CONTENT_MAX_BYTES, BOT_LABEL_MAX_CHARS, PICTURE_MAX_BYTES } from "./bot.ts";
 export type {
   Bot,
   BotAgent,
@@ -128,6 +131,8 @@ export interface NewBot {
   /** The folder to make, exactly; by default the first free one from the name. */
   id?: string;
   name: string;
+  /** The line under its name; none by default. */
+  label?: string | null;
   /** Who the bot is and its job: the first `SOUL.md`. */
   job: string;
   /** The first `AGENTS.md`, exactly as given; empty by default. */
@@ -146,6 +151,8 @@ export interface NewBot {
 
 export interface BotChange {
   name?: string;
+  /** Null clears it. */
+  label?: string | null;
   agent?: BotAgent;
   model?: string | null;
   effort?: string | null;
@@ -438,6 +445,7 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
     checkTime(createdAt);
     const fields = {
       name,
+      ...withLabel(checkLabel(input.label ?? null)),
       picture: picture?.picture ?? null,
       agent: checkOneOf(AGENTS, input.agent, "agent"),
       model: checkSetting(input.model ?? null, "model"),
@@ -538,13 +546,19 @@ export function listBots(root: string): BotList {
   });
 }
 
-/** Renames the bot or changes its agent, model, effort, fast or permissions: one write of `bot.json`. */
+/**
+ * Renames the bot or changes its label, agent, model, effort, fast or permissions: one write of
+ * `bot.json`.
+ */
 export function updateBot(root: string, id: string, change: BotChange): Bot {
   return guard(label(id), () => {
     const { folders, bot } = openBot(root, id, true);
+    const { label: _label, ...rest } = bot;
+    const label = change.label === undefined ? (bot.label ?? null) : checkLabel(change.label);
     const next: Bot = {
-      ...bot,
+      ...rest,
       name: change.name === undefined ? bot.name : checkName(change.name),
+      ...withLabel(label),
       agent: change.agent === undefined ? bot.agent : checkOneOf(AGENTS, change.agent, "agent"),
       model: change.model === undefined ? bot.model : checkSetting(change.model, "model"),
       effort: change.effort === undefined ? bot.effort : checkSetting(change.effort, "effort"),
@@ -991,6 +1005,92 @@ export async function listBotFolder(
     confirmFolders(folders);
     return { entries, next: kept.length > limit ? (kept[limit - 1] as string) : null };
   });
+}
+
+/** A search of a bot's folder answers at most this many files. */
+export const WORKSPACE_SEARCH_HITS = 100;
+/** And visits at most this many entries, every kind counted, before it stops. */
+export const WORKSPACE_SEARCH_MAX_ENTRIES = 20_000;
+/** And runs at most this long, in milliseconds, before it stops. */
+export const WORKSPACE_SEARCH_MAX_MS = 2_000;
+/** A query is one line of at most this many characters. */
+export const WORKSPACE_SEARCH_QUERY_MAX_CHARS = 1024;
+/**
+ * And goes at most this many folders below the bot's folder: each folder is reached by checking
+ * every folder above it again, so a deeper one costs more each level.
+ */
+export const WORKSPACE_SEARCH_MAX_DEPTH = 32;
+/** The folders a search never goes into, at any depth: kept here alone. */
+export const WORKSPACE_SEARCH_SKIPPED = [".git", "node_modules"] as const;
+const SKIPPED = new Set<string>(WORKSPACE_SEARCH_SKIPPED);
+
+/** Lower case one character at a time, so a match in the fold is one between whole characters. */
+const fold = (text: string): string => {
+  let folded = "";
+  for (const char of text) folded += char.toLowerCase();
+  return folded;
+};
+
+/**
+ * The plain files in the bot's folder whose names hold `query`, case aside: at most `limit`, each
+ * with its exact `path` and the `name` that is shown, folder by folder from the top, each
+ * folder's names in order of their exact names. It walks as `listBotFolder` reads, a batch at a
+ * time and never through a link, into no folder of `WORKSPACE_SEARCH_SKIPPED` nor one more than
+ * `WORKSPACE_SEARCH_MAX_DEPTH` folders below the bot's folder, and leaves out the
+ * engine's own files. `complete` is false when it stopped first: at `limit` with more to find, or
+ * past `WORKSPACE_SEARCH_MAX_ENTRIES` entries (`maxEntries` in a test) or `WORKSPACE_SEARCH_MAX_MS`
+ * by `now`, or with a folder left out past the depth limit. A folder that cannot be read, or
+ * changes as it is read, is passed over.
+ */
+export async function searchBotFolder(
+  root: string,
+  id: string,
+  query: string,
+  limit: number,
+  bounds: { maxEntries?: number; now?: () => number } = {},
+): Promise<{ hits: { path: string; name: string }[]; complete: boolean }> {
+  const { maxEntries = WORKSPACE_SEARCH_MAX_ENTRIES, now = Date.now } = bounds;
+  const top = guard(label(id), () => openBot(root, id).folder);
+  const folded = fold(query);
+  const until = now() + WORKSPACE_SEARCH_MAX_MS;
+  const hits: { path: string; name: string }[] = [];
+  const stopped = { hits, complete: false };
+  let visited = 0;
+  // A folder past the depth limit is not gone into: the search is not complete then.
+  let tooDeep = false;
+  const waiting: string[][] = [[]];
+  for (let parts = waiting.shift(); parts !== undefined; parts = waiting.shift()) {
+    const entries: Dirent[] = [];
+    try {
+      const folders = guard(label(id), () => walk(top, parts, false));
+      if (folders === undefined) continue;
+      const at = folders.at(-1)?.path as string;
+      const folder = await opendir(at, { bufferSize: FOLDER_READ_BATCH });
+      for await (const entry of folder) {
+        visited += 1;
+        if (visited > maxEntries || now() > until) return stopped;
+        entries.push(entry);
+      }
+      guard(label(id), () => confirmFolders(folders));
+    } catch {
+      continue;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
+      const path = [...parts, entry.name];
+      if (entry.isDirectory()) {
+        if (SKIPPED.has(entry.name)) continue;
+        if (path.length > WORKSPACE_SEARCH_MAX_DEPTH) tooDeep = true;
+        else waiting.push(path);
+        continue;
+      }
+      const engine = parts.length === 0 && ENGINE_FILES.has(entry.name);
+      if (!entry.isFile() || engine || !fold(entry.name).includes(folded)) continue;
+      if (hits.length === limit) return stopped;
+      hits.push({ path: path.join("/"), name: shownName(entry.name) });
+    }
+  }
+  return { hits, complete: !tooDeep };
 }
 
 /** The bot's picture file and its bytes, or undefined when it has none. */
