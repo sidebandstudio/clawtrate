@@ -360,6 +360,15 @@ async function stop({ engine, owner: reached }: Running): Promise<void> {
 // ---------------------------------------------------------------------------------------------
 // 2. Installing an agent's program.
 
+/**
+ * The folders named for an agent's program that it writes as it installs, though its maker's
+ * pages do not list them: allowed, and named on a line of their own.
+ */
+const UNLISTED: Readonly<Record<BotAgent, readonly string[]>> = {
+  claude: [".cache/claude", ".local/state/claude"],
+  codex: [],
+};
+
 /** The paths under the person's home each installer documents as its own, and the shared lock's. */
 function documented(agent: BotAgent, home: string): string[] {
   const own =
@@ -583,6 +592,7 @@ async function installing(home: string): Promise<void> {
     hops.length = 0;
     fetched.bytes = 0;
     const answer = await reached.call("agent.install", { agent }, INSTALL_WAIT_MS);
+    const ended = Date.now();
     const value = answer.value as { result?: string; reason?: string } | undefined;
     hold(
       answer.ok === true && value?.result === "installed",
@@ -663,12 +673,34 @@ async function installing(home: string): Promise<void> {
     // A path in one of the installer's own, or a new folder that holds one.
     const placeOf = (path: string): string | undefined =>
       allowed.find((each) => inside(path, each)) ?? allowed.find((each) => inside(each, path));
-    const outside = left.filter((path) => placeOf(path) === undefined);
+    const unlisted = UNLISTED[agent].map((path) => join(person, path));
+    const named = left.filter(
+      (path) => placeOf(path) === undefined && unlisted.some((each) => inside(path, each)),
+    );
+    if (named.length > 0) {
+      said(
+        `the install of ${agent} wrote ${named.length} paths its maker's pages do not list, under ${grouped(person, named)}`,
+      );
+    }
+    const outside = left.filter((path) => placeOf(path) === undefined && !named.includes(path));
+    const when = (path: string): string => {
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (stat === undefined) return `~/${relative(person, path)} (gone)`;
+      const at = ((stat.isDirectory() ? stat.birthtimeMs : stat.ctimeMs) - since) / 1000;
+      const holds = stat.isDirectory() ? `, holding ${readdirSync(path).length}` : "";
+      return `~/${relative(person, path)} (${at.toFixed(1)} s in${holds})`;
+    };
     hold(
       outside.length === 0,
-      `the install of ${agent} left ${outside.length} paths outside its own: ${grouped(person, outside)}`,
+      `the install of ${agent}, which ran ${((ended - since) / 1000).toFixed(1)} s, left ${outside.length} paths outside its own: ${outside.slice(0, 12).map(when).join(", ")}`,
     );
-    const where = [...new Set(left.map((path) => `~/${relative(person, placeOf(path)!)}`))];
+    const where = [
+      ...new Set(
+        left
+          .filter((path) => !named.includes(path))
+          .map((path) => `~/${relative(person, placeOf(path)!)}`),
+      ),
+    ];
     proved(
       `the install of ${agent} made or changed ${left.length} files and folders in the person's home, walked whole but for ${skip.map((path) => (inside(path, person) ? `~/${relative(person, path)}` : path)).join(", ")}; all are under ${where.join(", ")}`,
     );
