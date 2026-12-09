@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import type { AgentEvent, Recording } from "../../src/index.ts";
 import { limitWindow } from "../../src/claude/events.ts";
 import { MAX_PICTURE_BYTES } from "../../src/claude/session.ts";
+import { HEADERS, pictureCases } from "../pictures.ts";
 import { loadRecording } from "../recordings.ts";
 import { claude, open, play, prompts } from "./harness.ts";
 
@@ -527,11 +528,11 @@ describe("a person's files, sent to Claude Code", () => {
     writeFileSync(join(folder, name), bytes);
     return join(folder, name);
   };
-  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const png = HEADERS.png(640, 480);
   const picture = { path: write("photo.png", png), mimeType: "image/png" };
   const notes = { path: write("notes.txt", Buffer.from("notes\n")), mimeType: "text/plain" };
   const large = {
-    path: write("large.png", Buffer.alloc(MAX_PICTURE_BYTES + 1, 1)),
+    path: write("large.png", Buffer.concat([png, Buffer.alloc(MAX_PICTURE_BYTES, 1)])),
     mimeType: "image/png",
   };
   const line = (...files: { path: string }[]) =>
@@ -581,6 +582,27 @@ describe("a person's files, sent to Claude Code", () => {
     const watched = await open(played);
     const [text] = prompts(loadRecording("simple/claude_transcript.ndjson"));
     await watched.session.startTurn({ turnId: "t1", text: text!, files: [large] });
+    await watched.closed();
+    played.player.finish();
+  });
+
+  it("names a picture past the size limit or with a cut header by its path", async () => {
+    const cases = pictureCases().map((each) => ({ ...each, path: write(each.name, each.bytes) }));
+    const pictures = cases
+      .filter((each) => each.picture)
+      .map((each) => ({
+        type: "image",
+        source: { type: "base64", media_type: each.mimeType, data: each.bytes.toString("base64") },
+      }));
+    const others = cases.filter((each) => !each.picture);
+    const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
+      ...pictures,
+      { type: "text", text: `${line(...others)}\n\n${text}` },
+    ]);
+    const played = play(recording);
+    const watched = await open(played);
+    const [text] = prompts(loadRecording("simple/claude_transcript.ndjson"));
+    await watched.session.startTurn({ turnId: "t1", text: text!, files: cases });
     await watched.closed();
     played.player.finish();
   });
