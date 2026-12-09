@@ -1,12 +1,15 @@
 // Models on the engine: each agent's list folded into the accounts, a task's own model, a bot's
 // fast mode, Refresh and a turn the agent refused to run on its model, against a real engine in
 // this process.
-import type { AgentLook, AgentModel } from "@clawtrate/agents";
+import { realpathSync } from "node:fs";
+import type { AgentLook, AgentModel, LookInput } from "@clawtrate/agents";
 import { NO_FAST_MODE, type ClawtrateState, type Transcript } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
 import { MODEL_REFUSED_LINE } from "../../engine/src/turns/runner.ts";
-import { bot, engine, peer, stamp, until } from "./engine.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { accountIdOf } from "../src/index.ts";
+import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const LISTED: AgentModel[] = [
   {
@@ -272,5 +275,86 @@ describe("models on the engine", () => {
       state.transcripts[key]?.runs.find((each) => each.state === "failed"),
     );
     expect(run.error).toEqual({ message: MODEL_REFUSED_LINE, kind: "model-refused" });
+  });
+
+  describe("on a named subscription", () => {
+    /** Its own list: a default that can't run fast, where the agent's can. */
+    const OWN: AgentModel[] = [
+      { id: "gpt-c", name: "GPT C", isDefault: true, efforts: [], fast: false },
+    ];
+    const ownHome = realpathSync(tempDir("engine-client-own-"));
+    const bareHome = realpathSync(tempDir("engine-client-bare-"));
+    /** The subscription at `ownHome` lists its own models; every other look lists the agent's. */
+    const look = async ({ home }: LookInput): Promise<AgentLook> => ({
+      found: true,
+      signedIn: true,
+      ...(home === bareHome ? {} : { models: home === ownHome ? OWN : LISTED }),
+    });
+
+    /** A subscription at `home`, looked at, once the shell carries its look: its account id. */
+    async function subscription(me: Peer, name: string, home: string, listed: boolean) {
+      const { made } = await me.client.command("subscription.add", { agent: "codex", name, home });
+      const id = made[0]!;
+      await me.client.call("agents.look", { subscription: id });
+      // The state leaves a subscription's list out: the shell itself says it came.
+      await new Promise<void>((resolve) => {
+        const check = () => {
+          const row = me.client.subscriptions()?.find((each) => each.id === id);
+          if (row === undefined || row.modelsListed !== listed) return;
+          stop();
+          resolve();
+        };
+        const stop = me.client.onShell(check);
+        check();
+      });
+      return accountIdOf({ agent: "codex", id });
+    }
+
+    const botOn = async (me: Peer, name: string, account: string | null) => {
+      const made = await me.apply({
+        type: "createBot",
+        name,
+        avatar: null,
+        account,
+        provider: "codex",
+        model: "",
+        effort: null,
+        job: "Helps.",
+        stamp: stamp(me.client),
+      });
+      return made.botId;
+    };
+
+    it("gives a bot's fast check and its task's models from its own list, else its agent's", async () => {
+      const { address } = await engine([[{ type: "say", pieces: ["One"] }]], { look });
+      const me = await peer(address);
+      await until(me.client, (state) => codexModels(state).length === 3);
+      const { models } = me.client.state.accounts;
+      const own = await subscription(me, "Work", ownHome, true);
+      const bare = await subscription(me, "Home", bareHome, false);
+      const onOwn = await botOn(me, "Ada", own);
+      const onBare = await botOn(me, "Marlow", bare);
+      const onDefault = await botOn(me, "Juno", null);
+
+      // The accounts keep one list an agent, the same object through the subscriptions' looks.
+      expect(me.client.state.accounts.models).toBe(models);
+
+      const taskModels = async (botId: string) => {
+        const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+        const task = { key, botId, sessionId: key };
+        const listed = await me.apply({ type: "listTaskModels", task, stamp: stamp(me.client) });
+        return listed.status === "ready" ? listed.models.map((each) => each.id) : null;
+      };
+      expect(await taskModels(onOwn)).toEqual(["default", "gpt-c"]);
+      expect(await taskModels(onBare)).toEqual(["default", "gpt-a", "gpt-b"]);
+      expect(await taskModels(onDefault)).toEqual(["default", "gpt-a", "gpt-b"]);
+
+      // Its own default can't run fast, though its agent's can.
+      const fast = (botId: string) =>
+        me.apply({ type: "setBotFastMode", botId, on: true, stamp: stamp(me.client) });
+      await expect(fast(onOwn)).rejects.toThrow(NO_FAST_MODE);
+      await fast(onBare);
+      await until(me.client, () => me.client.bot(onBare)?.fast === true);
+    });
   });
 });
