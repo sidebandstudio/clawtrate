@@ -95,6 +95,7 @@ import { contextWords, daysAgo, fullDate, stampTime } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { ArrowDownIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
+import { EngineLine } from "./EngineLine.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
 import {
@@ -734,7 +735,9 @@ function TranscriptView({
     const updateLine = updateNoticeLine(item, task.key, noticeScope);
     rows.push(
       <CardSlot key={item.id} item={item}>
-        {updateLine ? (
+        {item.engineLine ? (
+          <EngineLine line={item.engineLine} bot={bot.name} />
+        ) : updateLine ? (
           <UpdateLine
             line={updateLine}
             {...(item.messageId ? { messageId: item.messageId } : {})}

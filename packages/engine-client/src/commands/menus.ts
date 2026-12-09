@@ -1,8 +1,8 @@
 // The composer's menus. "@": the bots the list shows, each inserted as text ("@Ada"), as a gateway's
 // "@" lists its bots. Nothing on the engine acts on a check-in's name, so none is listed as a
 // routine. In a task, then the files of its bot's folder (`fileMentionRows`), to a caller who may
-// open that folder. "/": the task's bot's skills, then its commands, as its agent reported them
-// (`bot.commands`); each runs as `/name` at the start of the message.
+// open that folder. "/": the task's bot's own skills, then its agent's skills, then its commands,
+// as its agent reported them (`bot.commands`); each runs as `/name` at the start of the message.
 import {
   gatewayStamp,
   listedBots,
@@ -25,16 +25,22 @@ import { fileMentionRows } from "./work-files.ts";
 type Held = { stamp: GatewayStamp; bots: Map<string, { rev: number; rows: Promise<MenuRow[]> }> };
 const held = new WeakMap<EngineClient, Held>();
 
-/** A gateway's "/" order: skills, then commands, each in the agent's own order. */
+/**
+ * The "/" order: the bot's own skills, then the agent's skills, then commands, each in the order
+ * the engine gives, each row saying whose it is.
+ */
 function slashRows({ commands }: BotCommands): MenuRow[] {
-  const row = ({ name, kind, description }: BotCommands["commands"][number]): MenuRow => ({
+  const row = ({ name, kind, description, source }: BotCommands["commands"][number]): MenuRow => ({
     kind,
     name,
     description: description ?? null,
     insert: `/${name}`,
+    source,
   });
+  const skills = commands.filter((each) => each.kind === "skill");
   return [
-    ...commands.filter((each) => each.kind === "skill").map(row),
+    ...skills.filter((each) => each.source === "bot").map(row),
+    ...skills.filter((each) => each.source !== "bot").map(row),
     ...commands.filter((each) => each.kind === "command").map(row),
   ];
 }
