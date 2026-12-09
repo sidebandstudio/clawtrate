@@ -20,16 +20,16 @@ export const NOT_CONNECTED = "Not connected to the engine.";
  */
 export class EngineRefusal extends Error {
   readonly reason: string;
-  declare readonly taskId?: string;
-  declare readonly linkState?: RefusedLinkState;
+  // Plain fields, not `declare`: the phone's bundler (Babel) refuses `declare` on a class field.
+  readonly taskId: string | undefined;
+  readonly linkState: RefusedLinkState | undefined;
 
   constructor(reason: string, taskId?: string, linkState?: RefusedLinkState) {
     super(reason);
     this.name = "EngineRefusal";
     this.reason = reason;
-    if (taskId === undefined) return;
     this.taskId = taskId;
-    if (linkState !== undefined) this.linkState = linkState;
+    this.linkState = taskId === undefined ? undefined : linkState;
   }
 }
 
