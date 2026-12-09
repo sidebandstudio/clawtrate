@@ -23,6 +23,7 @@ import {
   createTurnRunner,
   linkBotSkills,
   listBotFiles,
+  PLACE_ENTRIES_MAX,
   listBotFolder,
   Live,
   readBotFile,
@@ -40,6 +41,69 @@ const SYSTEM: SkillCalls = {
   link: (target, path) => symlinkSync(target, path),
   list: (path) => readdirSync(path),
 };
+
+const SOURCE = readFileSync(new URL("../../src/bots/skills.ts", import.meta.url), "utf8");
+
+/** What each module may give the skills code: the names it uses today, none renamed. */
+const ALLOWED_IMPORTS: Record<string, string[]> = {
+  "node:fs": ["mkdirSync", "opendirSync", "readlinkSync", "symlinkSync"],
+  "node:path": ["join"],
+  "./files.ts": [
+    "BotError",
+    "codeOf",
+    "confirmFolders",
+    "entryAt",
+    "isDeviceName",
+    "PLAIN_NAME",
+    "type Folder",
+    "walk",
+  ],
+};
+
+/** Each call of `name` in `code`, by its arguments as written, nested brackets kept. */
+function callsOf(code: string, name: string): string[] {
+  const found: string[] = [];
+  for (const match of code.matchAll(new RegExp(`(?<![.\\w])${name}\\s*\\(`, "g"))) {
+    let depth = 1;
+    let at = (match.index ?? 0) + match[0].length;
+    const from = at;
+    for (; at < code.length && depth > 0; at++) {
+      if (code[at] === "(") depth += 1;
+      if (code[at] === ")") depth -= 1;
+    }
+    found.push(code.slice(from, at - 1));
+  }
+  return found;
+}
+
+/**
+ * What in the skills code's source is not on the list: an import from another module, of another
+ * name, renamed or whole; a `require` or a dynamic import; a call of `walk` whose last argument is
+ * not the literal `false`.
+ */
+function scanSkillsSource(source: string): string[] {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+  const problems: string[] = [];
+  const imports = [...code.matchAll(/^\s*import\s+([\s\S]*?)\s+from\s+"([^"]+)";?/gm)];
+  const allImports = code.match(/^\s*import\b/gm)?.length ?? 0;
+  if (imports.length !== allImports) problems.push("an import that is not read as one");
+  for (const [, what, from] of imports) {
+    const allowed = ALLOWED_IMPORTS[from as string];
+    const names = /^\{([\s\S]*)\}$/.exec((what as string).trim())?.[1];
+    if (allowed === undefined || names === undefined) {
+      problems.push(`import ${what} from ${from}`);
+      continue;
+    }
+    for (const name of names.split(",").map((each) => each.trim().replace(/\s+/g, " "))) {
+      if (name !== "" && !allowed.includes(name)) problems.push(`${name} from ${from}`);
+    }
+  }
+  if (/\brequire\s*\(|\bimport\s*\(|process\.binding/.test(code)) problems.push("a loaded module");
+  for (const args of callsOf(code, "walk")) {
+    if (!/,\s*false\s*$/.test(args)) problems.push(`walk(${args})`);
+  }
+  return problems;
+}
 
 /** What a folder holds: each plain file by its path and text, each folder and link by its path. */
 function contentsOf(folder: string): Map<string, string> {
@@ -133,23 +197,21 @@ const refusal = (run: () => unknown): string | undefined => {
 };
 
 describe("the module that links a bot's skills", () => {
-  it("holds no call that removes, renames, copies or writes", () => {
-    const source = readFileSync(new URL("../../src/bots/skills.ts", import.meta.url), "utf8");
-    const code = source.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
-    const harmful =
-      /(?<![.\w])(unlink|rm|rmdir|rename|renamex|copyFile|cp|link|writeFile|appendFile|truncate|ftruncate|open|write|writeNewFile|makeFolder|utimes|lutimes|chmod|lchmod|chown|lchown|createWriteStream|mkdtemp)(Sync)?\s*\(/;
-    expect(code.match(harmful)?.[0]).toBeUndefined();
-    const fromFs = /import\s*\{([^}]*)\}\s*from\s*"node:fs"/.exec(code)?.[1] ?? "";
-    expect(
-      fromFs
-        .split(",")
-        .map((each) => each.trim())
-        .filter(Boolean)
-        .sort(),
-    ).toEqual(["mkdirSync", "readdirSync", "readlinkSync", "symlinkSync"]);
-    // `walk` makes folders by a rename when asked to; here it is only asked to look.
-    expect(code).not.toMatch(/walk\([^)]*true/);
-    expect(code).not.toMatch(/fs\/promises|from "node:fs\/|require\(/);
+  it("imports only what it reads with, and makes folders and links", () => {
+    expect(scanSkillsSource(SOURCE)).toEqual([]);
+  });
+
+  it("fails on each harmful spelling put into a copy of its source", () => {
+    const spellings = [
+      'import * as fs from "node:fs";\nfs.unlinkSync("x");',
+      'import { rmSync as clear } from "fs";',
+      'import { writeFile as put } from "./files.ts";',
+      "walk(folder, parts, make);",
+      'import { renameSync as move } from "node:fs";',
+    ];
+    for (const spelling of spellings) {
+      expect(scanSkillsSource(`${SOURCE}\n${spelling}\n`), spelling).not.toEqual([]);
+    }
   });
 });
 
@@ -241,6 +303,62 @@ describe("a bot's skills where its agent finds them", () => {
     chmodSync(join(folder, ".claude"), 0o555);
     onTestFinished(() => chmodSync(join(folder, ".claude"), 0o755));
     expect(shape(linkBotSkills(root, id))).toEqual([["place", null, ".claude/skills"]]);
+    expect(linkAt(folder, ".agents/skills/alpha")).toBe("../../skills/alpha");
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "skips a skill folder it cannot read in a place, says so, and still lists the rest",
+    () => {
+      const { root, id, folder } = setUp(["alpha"]);
+      const closed = join(folder, ".claude", "skills", "closed");
+      agentSkill(closed);
+      agentSkill(join(folder, ".claude", "skills", "made"));
+      chmodSync(closed, 0o000);
+      onTestFinished(() => chmodSync(closed, 0o755));
+      expect(shape(linkBotSkills(root, id))).toEqual([
+        ["in-the-way", "closed", ".claude/skills/closed"],
+      ]);
+      expect(linkAt(folder, ".agents/skills/made")).toBe("../../.claude/skills/made");
+      expect(linkAt(folder, ".agents/skills/alpha")).toBe("../../skills/alpha");
+      const names = listBotFiles(root, id).map((file) => file.name);
+      expect(names).toContain(".claude/skills/made/SKILL.md");
+      expect(names).not.toContain(".claude/skills/closed/SKILL.md");
+    },
+  );
+
+  for (const mode of [0o000, 0o300]) {
+    it.skipIf(process.getuid?.() === 0)(
+      `reports a place of mode ${mode.toString(8).padStart(3, "0")} and fills the other`,
+      () => {
+        const { root, id, folder } = setUp(["alpha"]);
+        const place = join(folder, ".claude", "skills");
+        mkdirSync(place, { recursive: true });
+        chmodSync(place, mode);
+        onTestFinished(() => chmodSync(place, 0o755));
+        expect(shape(linkBotSkills(root, id))).toEqual([["place", null, ".claude/skills"]]);
+        expect(linkAt(folder, ".agents/skills/alpha")).toBe("../../skills/alpha");
+        expect(listBotFiles(root, id).map((file) => file.name)).toContain("skills/alpha/SKILL.md");
+      },
+    );
+  }
+
+  it("reads a place up to its bound: past it, the place gets no links and is said", () => {
+    const { root, id, folder } = setUp(["alpha"]);
+    const place = join(folder, ".claude", "skills");
+    mkdirSync(place, { recursive: true });
+    for (let n = 0; n <= PLACE_ENTRIES_MAX; n++) writeFileSync(join(place, `note-${n}`), "");
+    const listed: number[] = [];
+    const counting: SkillCalls = {
+      ...SYSTEM,
+      list: (path, max) => {
+        const names = readdirSync(path).slice(0, max);
+        listed.push(names.length);
+        return names;
+      },
+    };
+    expect(shape(linkBotSkills(root, id, counting))).toEqual([["place", null, ".claude/skills"]]);
+    expect(Math.max(...listed)).toBe(PLACE_ENTRIES_MAX + 1);
+    expect(linkAt(folder, ".claude/skills/alpha")).toBeUndefined();
     expect(linkAt(folder, ".agents/skills/alpha")).toBe("../../skills/alpha");
   });
 
@@ -452,8 +570,11 @@ describe("a folder on the way swapped for a link while the engine makes links", 
         rmSync(beside, { force: true });
       }
       // Only what a race may leave was added outside; the check at the test's end allows none.
-      for (const leftover of onlyLeftovers(before, outside)) {
-        rmSync(join(outside, leftover), { recursive: true });
+      // Each leftover is removed once: one inside another leftover goes with it.
+      const leftovers = onlyLeftovers(before, outside);
+      for (const leftover of leftovers) {
+        if (leftovers.some((each) => leftover.startsWith(`${each}/`))) continue;
+        rmSync(join(outside, leftover), { recursive: true, force: true });
       }
     }, 120_000);
   }

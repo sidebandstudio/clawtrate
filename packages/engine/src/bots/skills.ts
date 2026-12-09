@@ -11,7 +11,7 @@
 // either can do is leave, in some other folder, an empty folder or a link to `../../skills/<name>`
 // or `../../<place>/<name>` from there. It cannot delete, move or change anything that exists. A
 // test reads this file for any other call.
-import { mkdirSync, readdirSync, readlinkSync, symlinkSync } from "node:fs";
+import { mkdirSync, opendirSync, readlinkSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
   BotError,
@@ -30,6 +30,13 @@ export const SKILL_PLACES = [
   [".agents", "skills"],
 ] as const;
 
+/**
+ * A place, or `skills/`, is read up to this many entries. Past it, a place gets no links and one
+ * `place` line, and only the entries read are looked at; only the first this many skills of
+ * `skills/` are linked.
+ */
+export const PLACE_ENTRIES_MAX = 1000;
+
 /** Why something in a place was left as it was. */
 export type LeftReason = "in-the-way" | "place";
 
@@ -46,15 +53,33 @@ export interface LeftSkill {
   key: string;
 }
 
-/** The file-system calls a test can stand in for: making a link, and listing a folder. */
+/**
+ * The file-system calls a test can stand in for: making a link, and listing at most `max` names
+ * of a folder, in the order the system gives them.
+ */
 export interface SkillCalls {
   link: (target: string, path: string) => void;
-  list: (path: string) => string[];
+  list: (path: string, max: number) => string[];
+}
+
+/** At most `max` names of the folder at `path`, read one at a time and no more. */
+function listUpTo(path: string, max: number): string[] {
+  const names: string[] = [];
+  const folder = opendirSync(path);
+  try {
+    for (let entry = folder.readSync(); entry !== null && names.length < max;) {
+      names.push(entry.name);
+      if (names.length < max) entry = folder.readSync();
+    }
+  } finally {
+    folder.closeSync();
+  }
+  return names;
 }
 
 const SYSTEM_CALLS: SkillCalls = {
   link: (target, path) => symlinkSync(target, path),
-  list: (path) => readdirSync(path),
+  list: listUpTo,
 };
 
 export const isSkillName = (name: string): boolean => PLAIN_NAME.test(name) && !isDeviceName(name);
@@ -95,25 +120,64 @@ function folderAt(folder: string, parts: readonly string[]): Folder[] | undefine
   }
 }
 
-/** The names in a folder that `walk` gave, as the listing gives them, the folder checked after. */
-function namesIn(folders: Folder[], calls: SkillCalls): string[] {
-  const names = calls.list(last(folders));
+/**
+ * The names in a folder that `walk` gave, as the listing gives them, the folder checked after: up to
+ * `PLACE_ENTRIES_MAX`, and whether there were more.
+ */
+function namesIn(folders: Folder[], calls: SkillCalls): { names: string[]; more: boolean } {
+  const names = calls.list(last(folders), PLACE_ENTRIES_MAX + 1);
   confirmFolders(folders);
-  return names;
+  const more = names.length > PLACE_ENTRIES_MAX;
+  return { names: more ? names.slice(0, PLACE_ENTRIES_MAX) : names, more };
 }
 
-/** Whether `name` in the folder at `at` is a real folder holding a plain `SKILL.md`. */
-const isSkillFolder = (at: string, name: string): boolean =>
-  entryAt(join(at, name))?.isDirectory() === true &&
-  entryAt(join(at, name, "SKILL.md"))?.isFile() === true;
+/** A real folder holding a plain `SKILL.md`; undefined when it is not, null when it cannot be read. */
+function skillFolder(at: string, name: string): { dev: number; ino: number } | undefined | null {
+  try {
+    const entry = entryAt(join(at, name));
+    if (entry?.isDirectory() !== true) return undefined;
+    return entryAt(join(at, name, "SKILL.md"))?.isFile() === true ? entry : undefined;
+  } catch {
+    return null;
+  }
+}
 
-/** The skills with plain names found as real folders in the folder at `parts`. */
-function skillsIn(folder: string, parts: readonly string[], calls: SkillCalls): string[] {
-  const folders = folderAt(folder, parts);
-  if (folders === undefined) return [];
-  return namesIn(folders, calls).filter(
-    (name) => isSkillName(name) && isSkillFolder(last(folders), name),
-  );
+/** What a folder holds of skills: their names, and whether it was read whole. */
+interface Found {
+  skills: string[];
+  /** Read, and no more than `PLACE_ENTRIES_MAX` entries. */
+  whole: boolean;
+}
+
+/**
+ * The skills with plain names found as real folders in the folder at `parts`. An entry that cannot
+ * be read is skipped, and said in `left` when given; a folder that cannot be read has none.
+ */
+function skillsIn(
+  folder: string,
+  parts: readonly string[],
+  calls: SkillCalls,
+  left?: LeftSkill[],
+): Found {
+  let folders: Folder[] | undefined;
+  let listed: { names: string[]; more: boolean };
+  try {
+    folders = folderAt(folder, parts);
+    if (folders === undefined) return { skills: [], whole: true };
+    listed = namesIn(folders, calls);
+  } catch {
+    return { skills: [], whole: false };
+  }
+  const at = last(folders);
+  const skills: string[] = [];
+  for (const name of listed.names) {
+    const found = isSkillName(name) ? skillFolder(at, name) : undefined;
+    if (found) skills.push(name);
+    if (found === null && left !== undefined) {
+      left.push({ reason: "in-the-way", name, path: [...parts, name].join("/"), key: "unread" });
+    }
+  }
+  return { skills, whole: !listed.more };
 }
 
 /**
@@ -136,10 +200,19 @@ function makePlace(folder: string, place: readonly string[]): Folder[] {
   return walk(folder, place, false) as Folder[];
 }
 
+/** An entry looked at without following it, or undefined when it cannot be. */
+function seen(path: string): ReturnType<typeof entryAt> {
+  try {
+    return entryAt(path);
+  } catch {
+    return undefined;
+  }
+}
+
 /** A place that could not be used, keyed by the deepest entry found on its way. */
 function placeLeft(folder: string, place: readonly string[]): LeftSkill {
-  const first = entryAt(join(folder, place[0] as string));
-  const found = (first?.isDirectory() ? entryAt(join(folder, ...place)) : undefined) ?? first;
+  const first = seen(join(folder, place[0] as string));
+  const found = (first?.isDirectory() ? seen(join(folder, ...place)) : undefined) ?? first;
   return {
     reason: "place",
     name: null,
@@ -168,7 +241,10 @@ function linkPlace(
   const taken = new Set<string>();
   const inTheWay = (name: string, entry: { dev: number; ino: number }) =>
     left.push({ reason: "in-the-way", name, path: `${where}/${name}`, key: keyOf(entry) });
-  for (const name of namesIn(folders, calls)) {
+  const listed = namesIn(folders, calls);
+  // Past the bound, the place gets no links: what is beyond the names read is not known.
+  if (listed.more) throw new BotError("too-large", "too many entries in the place");
+  for (const name of listed.names) {
     taken.add(folded(name));
     const target = wanted.get(name) ?? (byFold.has(folded(name)) ? null : undefined);
     if (target === undefined) continue; // Not a name a link goes at: the agent's own.
@@ -202,17 +278,24 @@ function linkPlace(
  * answered whole.
  */
 export function linkSkills(folder: string, calls: SkillCalls = SYSTEM_CALLS): LeftSkill[] {
-  const own = skillsIn(folder, ["skills"], calls);
+  const own = skillsIn(folder, ["skills"], calls).skills;
   const ownFolded = new Set(own.map(folded));
   const left: LeftSkill[] = [];
+  // Each place read once: the agent's own skills there, each unreadable entry said.
+  const found = new Map(SKILL_PLACES.map((place) => [place, skillsIn(folder, place, calls, left)]));
   for (const place of SKILL_PLACES) {
+    const here = found.get(place) as Found;
+    if (!here.whole) {
+      left.push(placeLeft(folder, place));
+      continue;
+    }
     const wanted = new Map(own.map((name) => [name, targetOf(name, "bot")]));
     const other = otherPlace(place);
-    for (const name of skillsIn(folder, other, calls)) {
+    for (const name of (found.get(other as (typeof SKILL_PLACES)[number]) as Found).skills) {
       if (!ownFolded.has(folded(name))) wanted.set(name, targetOf(name, other));
     }
     // The agent's own skill folders in this place are not linked over.
-    for (const name of skillsIn(folder, place, calls)) {
+    for (const name of here.skills) {
       if (!ownFolded.has(folded(name))) wanted.delete(name);
     }
     try {
@@ -230,7 +313,9 @@ export function linkSkills(folder: string, calls: SkillCalls = SYSTEM_CALLS): Le
  */
 export function agentSkillFiles(folder: string): string[] {
   return SKILL_PLACES.flatMap((place) =>
-    skillsIn(folder, place, SYSTEM_CALLS).map((name) => [...place, name, "SKILL.md"].join("/")),
+    skillsIn(folder, place, SYSTEM_CALLS).skills.map((name) =>
+      [...place, name, "SKILL.md"].join("/"),
+    ),
   );
 }
 

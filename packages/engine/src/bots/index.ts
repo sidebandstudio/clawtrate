@@ -79,7 +79,13 @@ export type {
   PictureInput,
 } from "./bot.ts";
 export { BotError, type BotErrorCode } from "./files.ts";
-export { SKILL_PLACES, type LeftReason, type LeftSkill, type SkillCalls } from "./skills.ts";
+export {
+  PLACE_ENTRIES_MAX,
+  SKILL_PLACES,
+  type LeftReason,
+  type LeftSkill,
+  type SkillCalls,
+} from "./skills.ts";
 
 /** The largest `bot.json` that is read. */
 export const BOT_JSON_MAX_BYTES = 64 * 1024;
