@@ -680,6 +680,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? fromBotText(from?.name, body)
             : body,
         files: given(turn, message),
+        ...(message.links.length > 0 && { links: message.links }),
         ...(note === undefined ? {} : { context: note.context }),
         choice,
       });
@@ -732,10 +733,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         await turn.whenStarted;
         try {
           if (!turn.ended && turn.session !== undefined) {
-            // A steer carries its message's files into the turn: both agents take them mid-turn.
+            // A steer carries its message's files and links into the turn: both agents take them
+            // mid-turn.
             const message = record.view((state) => state.message(messageId));
             const steered = message === undefined ? [] : given(turn, message);
-            const input = { text: guardMark(text), ...(steered.length > 0 && { files: steered }) };
+            const links = message?.links ?? [];
+            const input = {
+              text: guardMark(text),
+              ...(steered.length > 0 && { files: steered }),
+              ...(links.length > 0 && { links }),
+            };
             await turn.session.session.steerTurn(input);
             return undefined;
           }

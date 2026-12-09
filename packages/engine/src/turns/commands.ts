@@ -1,5 +1,7 @@
-import { titleEvents } from "../tasks/commands.ts";
+import { cleanText } from "@clawtrate/agents";
+import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
 import { messageFiles } from "../tools/put.ts";
+import { MAX_MESSAGE_LINKS } from "../wire/frames.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import type {
   AgentRequest,
@@ -9,6 +11,7 @@ import type {
   NewEvent,
   StateView,
   TaskFile,
+  TaskLink,
   Turn,
 } from "../types.ts";
 
@@ -56,7 +59,7 @@ export function sendToTask(
   taskId: string,
   body: string,
   newId: () => string,
-  from: { checkInId?: string; fromBot?: string; files?: TaskFile[] } = {},
+  from: { checkInId?: string; fromBot?: string; files?: TaskFile[]; links?: TaskLink[] } = {},
 ): Decided {
   const messageId = newId();
   const ordinal = nextOrdinal(state, taskId);
@@ -135,6 +138,39 @@ const respond = (request: AgentRequest, answer: Answer): NewEffect => ({
 
 /** Why an archived task takes no message and no answer. */
 export const ARCHIVED = "That task is archived. Restore it first.";
+/** Why a task archived since it was linked, or linked as it is, is not read. */
+export const LINK_ARCHIVED = "That thread is archived.";
+/** Why a caller that may not read a task cannot link it. */
+export const LINK_NOT_YOURS = "You can't link a thread you can't read.";
+
+/**
+ * The tasks a person's message to the task links, from their ids, each with its name as it is
+ * now; or why they are refused. Only a person's own command links one: nothing reads a message's
+ * words for them.
+ */
+function messageLinks(
+  state: StateView,
+  taskId: string,
+  ids: unknown,
+): { links: TaskLink[] } | { refused: string } {
+  if (ids === undefined) return { links: [] };
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
+    return { refused: "A message links threads by their ids." };
+  }
+  if (ids.length > MAX_MESSAGE_LINKS) {
+    return { refused: `A message links at most ${MAX_MESSAGE_LINKS} threads.` };
+  }
+  if (new Set(ids).size !== ids.length) return { refused: "A thread is linked twice." };
+  const links: TaskLink[] = [];
+  for (const id of ids as string[]) {
+    if (id === taskId) return { refused: "A message can't link its own thread." };
+    const linked = state.task(id);
+    if (linked === undefined) return { refused: "That thread does not exist." };
+    if (linked.archivedAt !== null) return { refused: LINK_ARCHIVED };
+    links.push({ taskId: linked.id, name: cleanText(linked.title, TITLE_MAX_CHARS) || UNTITLED });
+  }
+  return { links };
+}
 
 /**
  * Stops a turn. One that has not started is removed with its message, as a cancel does: the agent
@@ -165,17 +201,23 @@ const PERSON: Record<string, Decider> = {
     const { files } = carried;
     const body = text(command, "text") ?? (files.length > 0 ? "" : undefined);
     if (body === undefined) return { refused: "A message needs text or a file." };
-    const withFiles = files.length === 0 ? {} : { files };
+    const linked = messageLinks(state, taskId, command.payload.links);
+    if ("refused" in linked) return linked;
+    const { links } = linked;
+    const carries = {
+      ...(files.length === 0 ? {} : { files }),
+      ...(links.length === 0 ? {} : { links }),
+    };
     const running = state.runningTurn(taskId);
     if (running === undefined || !running.canSteer || running.stopRequested) {
-      return sendToTask(state, taskId, body, newId, withFiles);
+      return sendToTask(state, taskId, body, newId, carries);
     }
     const messageId = newId();
     const ordinal = nextOrdinal(state, taskId);
     const turnId = running.id;
     const sent = { messageId, role: "person", text: body, ordinal, status: "steered", turnId };
     return {
-      events: [{ kind: "message.sent", taskId, payload: { ...sent, ...withFiles } }],
+      events: [{ kind: "message.sent", taskId, payload: { ...sent, ...carries } }],
       effects: [{ kind: "turn.steer", payload: { taskId, turnId, messageId, text: body } }],
     };
   },

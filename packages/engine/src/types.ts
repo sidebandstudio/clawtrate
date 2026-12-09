@@ -25,6 +25,7 @@ export type {
   Task,
   TaskFile,
   TaskLine,
+  TaskLink,
   Turn,
   TurnStatus,
   WorkItem,
@@ -86,6 +87,11 @@ export interface StateView extends BotView, CheckInView, ImportView, Subscriptio
   mainTask(botId: string): Task | undefined;
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
+  /**
+   * Whether a person's message in the bot's task `taskId` links the task `linkedId` now: the task
+   * not archived and the bot not removed.
+   */
+  linksTask(botId: string, taskId: string, linkedId: string): boolean;
   turn(id: string): Turn | undefined;
   /** The task's running turn, if it has one. */
   runningTurn(taskId: string): Turn | undefined;

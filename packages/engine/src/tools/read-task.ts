@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { cutAtWord } from "../tasks/commands.ts";
+import { LINK_ARCHIVED } from "../turns/commands.ts";
 import type { Message } from "../types.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { defineTool, refuse } from "./tool.ts";
@@ -10,11 +11,14 @@ export const READ_TASK_MESSAGES = 20;
 export const READ_TASK_MESSAGE_CHARS = 4000;
 
 const NOT_YOURS = "That is not a task of yours or one you started.";
+/** Why a task the person linked, deleted since, is not read. */
+export const LINK_GONE = "That thread is no longer there.";
 
 export const readTask = defineTool({
   name: "read_task",
   description:
-    "Reads a task: one of your own, or one you started with start_task or message_bot. Returns " +
+    "Reads a task: one of your own, one you started with start_task or message_bot, or one the " +
+    "person linked in a message of the task you are in, while that message is there. Returns " +
     `JSON: its id, title and status, and up to its last ${READ_TASK_MESSAGES} messages, oldest ` +
     "first, each with its role (person, bot or system), its text and when it was sent in " +
     "milliseconds since 1970. A message another bot sent has the role bot and from_bot, that " +
@@ -24,8 +28,15 @@ export const readTask = defineTool({
   input: { task_id: z.string().min(1).max(256).describe("The task's id.") },
   run({ task_id: id }, context) {
     const { task, messages } = context.record.snapshot(id, READ_TASK_MESSAGES);
-    const mine = task?.botId === context.botId || task?.startedBy?.botId === context.botId;
-    if (task === undefined || !mine) return refuse(NOT_YOURS);
+    const { botId, taskId } = context;
+    const mine = task?.botId === botId || task?.startedBy?.botId === botId;
+    // Read from the record at each call, never from what the agent was told.
+    if (!mine) {
+      const linked = context.record.view((state) => state.linksTask(botId, taskId, id));
+      if (!linked) return refuse(NOT_YOURS);
+      if (task?.archivedAt != null) return refuse(LINK_ARCHIVED);
+    }
+    if (task === undefined) return refuse(LINK_GONE);
     const { bots } = context.record.shell();
     const whose = (message: Message) => {
       if (message.fromBot === null) return { role: message.role };

@@ -89,6 +89,7 @@ export const PROJECT: Record<string, Projector> = {
       fromBot: typeof payload.fromBot === "string" ? payload.fromBot : null,
       file: null,
       files: Array.isArray(payload.files) ? (payload.files as Message["files"]) : [],
+      links: Array.isArray(payload.links) ? (payload.links as Message["links"]) : [],
       checkInId: typeof payload.checkInId === "string" ? payload.checkInId : null,
       line:
         typeof payload.line === "object" && payload.line !== null
@@ -114,6 +115,7 @@ export const PROJECT: Record<string, Projector> = {
       fromBot: null,
       file: payload.file as Message["file"],
       files: [],
+      links: [],
       checkInId: null,
       line: null,
       createdAt: event.occurredAt,
@@ -152,6 +154,7 @@ export const PROJECT: Record<string, Projector> = {
         fromBot: null,
         file: null,
         files: [],
+        links: [],
         checkInId: null,
         line: null,
         createdAt: Number(each.at),
@@ -283,6 +286,7 @@ export const PROJECT: Record<string, Projector> = {
       fromBot: null,
       file: null,
       files: [],
+      links: [],
       checkInId: known?.checkInId ?? null,
       line: known?.line ?? null,
       createdAt: known?.createdAt ?? event.occurredAt,

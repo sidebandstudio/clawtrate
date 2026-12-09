@@ -165,16 +165,25 @@ export interface TurnFile {
   readonly name?: string;
 }
 
+/** A task of the application's that the person linked in the message, which the agent may read. */
+export interface TurnLink {
+  /** The id its tool for reading a task takes. */
+  readonly taskId: string;
+  readonly name: string;
+}
+
 /** What a person sends into a running turn. */
 export interface SteerInput {
   readonly text: string;
   readonly files?: readonly TurnFile[];
+  readonly links?: readonly TurnLink[];
 }
 
 export interface TurnInput {
   readonly turnId: string;
   readonly text: string;
   readonly files: readonly TurnFile[];
+  readonly links?: readonly TurnLink[];
   /** The application's note for this turn, not the person's words: it reaches the agent ahead of them. */
   readonly context?: string;
   /**
