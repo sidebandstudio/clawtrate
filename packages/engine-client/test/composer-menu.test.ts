@@ -72,6 +72,22 @@ describe("the composer's menus on the engine", () => {
     const reads = (me: Peer) =>
       me.sockets.flatMap((each) => each.sent).filter((frame) => frame.kind === "bot.commands");
 
+    /**
+     * The bot's commandsRev once a shell carries one past `rev`: waited on the shell itself, since
+     * the state leaves that field out and a shell that moves only it changes nothing there.
+     */
+    const revPast = (me: Peer, botId: string, rev: number) =>
+      new Promise<number>((resolve) => {
+        const check = () => {
+          const now = me.client.bot(botId)?.commandsRev ?? 0;
+          if (now <= rev) return;
+          stop();
+          resolve(now);
+        };
+        const stop = me.client.onShell(check);
+        check();
+      });
+
     /** A task of a new bot whose first turn has ended. */
     async function task(me: Peer) {
       const botId = await bot(me, "Ada");
@@ -112,10 +128,7 @@ describe("the composer's menus on the engine", () => {
       const me = await peer(address);
       const { botId, key } = await task(me);
       // The shell carries the list's first report.
-      const rev = await until(me.client, () => {
-        const now = me.client.bot(botId)?.commandsRev ?? 0;
-        return now > 0 && now;
-      });
+      const rev = await revPast(me, botId, 0);
 
       expect(await names(me, key)).toEqual(["review"]);
       expect(await names(me, key, "rev")).toEqual(["review"]);
@@ -129,7 +142,7 @@ describe("the composer's menus on the engine", () => {
       expect(reads(me)).toHaveLength(1);
 
       await me.apply({ type: "sendMessage", key, text: "More", mode: "auto", attachmentIds: [] });
-      await until(me.client, () => (me.client.bot(botId)?.commandsRev ?? 0) > rev);
+      await revPast(me, botId, rev);
       expect(await names(me, key)).toEqual(["review", "tidy"]);
       expect(reads(me)).toHaveLength(2);
     });
