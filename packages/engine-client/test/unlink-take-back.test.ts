@@ -127,6 +127,10 @@ describe("taking a queued message back on the engine", () => {
     const { messageId } = await send(session, key, text, [bed], [file]);
     const queued = await until(me.client, () => message(me, key, messageId));
     const fileId = queued.files[0]!.id;
+    // Its row shows its words, not the link its chip added after them.
+    const row = () =>
+      me.client.state.transcripts[key]?.outbox.find((each) => each.id === messageId);
+    expect(row()?.text).toBe("Then this");
 
     const back = await session.apply({ type: "takeBackMessage", key, messageId });
     expect(back).toEqual({
@@ -145,6 +149,20 @@ describe("taking a queued message back on the engine", () => {
     expect(sent(me, "file.put.begin")).toHaveLength(puts);
     const resent = await until(me.client, () => message(me, key, again.messageId));
     expect(resent.files.map((each) => each.id)).toEqual([fileId]);
+  });
+
+  it("keeps a link pasted into the words, which links nothing, on the row and taken back", async () => {
+    const { me, session, key, bed } = await setUp(true);
+    await send(session, key, "First");
+    const chips = await session.apply({ type: "linkTasks", keys: [bed] });
+    // The link written as a chip's, but sent with no chip: the message links nothing.
+    const text = withThreadLinks("See this", chips);
+    const { messageId } = await send(session, key, text);
+    await until(me.client, () => message(me, key, messageId));
+    const row = me.client.state.transcripts[key]?.outbox.find((each) => each.id === messageId);
+    expect(row?.text).toBe(text);
+    const back = await session.apply({ type: "takeBackMessage", key, messageId });
+    expect(back).toMatchObject({ text, links: [] });
   });
 
   it("is refused once its turn has started, and gives nothing back", async () => {
