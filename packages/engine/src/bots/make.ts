@@ -2,9 +2,13 @@
 // engine's tool endpoint commits `bot.make` (it is not in the scope table); `bot.make.undo` is a
 // client's. Whether the person asked is read from the record, never from what the message says.
 import type { DatabaseSync } from "node:sqlite";
-import type { Decider, NewEvent, Projector } from "../types.ts";
+import { cleanText } from "@clawtrate/agents";
+import { stopTurn } from "../turns/commands.ts";
+import type { Command, Decider, NewEffect, NewEvent, Projector, StoredEvent } from "../types.ts";
+import { commandScope } from "../wire/scopes.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import { NOT_ONE_LINE, type Bot } from "./bot.ts";
-import { BOT_DECIDERS } from "./record.ts";
+import { BOT_DECIDERS, removal } from "./record.ts";
 
 /**
  * A bot a person made is at depth 0, and a bot made by a bot is one deeper than its maker. A bot
@@ -13,6 +17,8 @@ import { BOT_DECIDERS } from "./record.ts";
 export const MAX_MADE_CHAIN = 2;
 /** A bot has at most this many bots it made that are not removed and no person has used yet. */
 export const MAX_UNUSED_MADE = 3;
+/** The line saying a bot made a bot shows the job it was given cut to this many characters. */
+export const LINE_JOB_CHARS = 300;
 
 export interface BotMake {
   id: string;
@@ -31,18 +37,13 @@ export interface MakeView {
   madeInTurn(turnId: string): boolean;
   /** How far down a chain of bots made by bots the bot is: 0 for one no bot made. */
   madeDepth(botId: string): number;
-  /** The bots `makerId` made that are not removed and that no person has written to. */
+  /** The bots `makerId` made that are not removed and that no person has used. */
   unusedMade(makerId: string): number;
-  /**
-   * Whether anyone has written to the bot: a client sent a message in one of its tasks, a client
-   * changed its settings, picture, name or files, or a turn of one of its tasks has started.
-   */
-  writtenTo(botId: string): boolean;
+  /** Whether a person has used the bot a bot made: what `markClientUse` and a file write note. */
+  usedByPerson(botId: string): boolean;
+  /** The ids of the bot's turns queued or running, across its tasks. */
+  botActiveTurns(botId: string): string[];
 }
-
-/** Whether a person has written to the bot `bots.id`: a client's message or change. */
-const PERSON_WROTE = `(bots.client_changed = 1 OR EXISTS (SELECT 1 FROM messages
-  JOIN tasks ON tasks.id = messages.task_id WHERE tasks.bot_id = bots.id AND messages.by_client = 1))`;
 
 export function makeView(db: DatabaseSync): MakeView {
   return {
@@ -67,26 +68,55 @@ export function makeView(db: DatabaseSync): MakeView {
       const row = db
         .prepare(
           `SELECT COUNT(*) AS n FROM bot_makes JOIN bots ON bots.id = bot_makes.bot_id
-           WHERE bot_makes.maker_id = ? AND bots.status <> 'removed' AND NOT ${PERSON_WROTE}`,
+           WHERE bot_makes.maker_id = ? AND bots.status <> 'removed' AND bots.client_changed = 0`,
         )
         .get(makerId);
       return Number(row?.n ?? 0);
     },
-    writtenTo(botId) {
-      const row = db
+    usedByPerson: (botId) =>
+      db.prepare("SELECT client_changed FROM bots WHERE id = ?").get(botId)?.client_changed === 1,
+    botActiveTurns: (botId) =>
+      db
         .prepare(
-          `SELECT 1 FROM bots WHERE bots.id = ? AND (${PERSON_WROTE} OR EXISTS (SELECT 1 FROM turns
-             JOIN tasks ON tasks.id = turns.task_id
-             WHERE tasks.bot_id = bots.id AND turns.started_at IS NOT NULL))`,
+          `SELECT turns.id FROM turns JOIN tasks ON tasks.id = turns.task_id
+           WHERE tasks.bot_id = ? AND turns.status IN ('queued', 'running') ORDER BY turns.rowid`,
         )
-        .get(botId);
-      return row !== undefined;
-    },
+        .all(botId)
+        .map((row) => String(row.id)),
   };
 }
 
+/**
+ * Inside the write of every accepted command a client sent (one the scope table has, under an id
+ * that is not the engine's): each bot a bot made that the command names, or whose task or check-in
+ * it names, or that its events touch, is from then on used by a person. Undo's own command is not
+ * a use. A command added later passes here too.
+ */
+export function markClientUse(db: DatabaseSync, command: Command, events: StoredEvent[]): void {
+  if (command.id.startsWith(REPORT_ID_PREFIX) || commandScope(command.kind) === undefined) return;
+  if (command.kind === "bot.make.undo") return;
+  const bots: unknown[] = [command.payload.botId];
+  const tasks: unknown[] = [command.payload.taskId];
+  const checkIns: unknown[] = [command.payload.checkInId];
+  for (const event of events) {
+    tasks.push(event.taskId);
+    bots.push(event.payload.botId);
+  }
+  const ids = (list: unknown[]) => JSON.stringify(list.filter((id) => typeof id === "string"));
+  db.prepare(
+    `UPDATE bots SET client_changed = 1 WHERE client_changed = 0
+       AND id IN (SELECT bot_id FROM bot_makes)
+       AND (id IN (SELECT value FROM json_each(?))
+         OR id IN (SELECT bot_id FROM tasks WHERE id IN (SELECT value FROM json_each(?)))
+         OR id IN (SELECT bot_id FROM check_ins WHERE id IN (SELECT value FROM json_each(?))))`,
+  ).run(ids(bots), ids(tasks), ids(checkIns));
+}
+
 const NOT_MAIN = "You can make a bot only from your main conversation.";
-const NOT_ASKED = "You can make a bot only when the person's own message asks you to.";
+const NOT_ASKED =
+  "You can make a bot only in a turn the person's own new message started. Tell them: " +
+  '"Ask me again in a new message."';
+const SETTLING = "Your own settings are being changed; try again in a moment.";
 const ONE_A_TURN = "You have already made a bot in this turn; one turn makes at most one.";
 const CHAIN_FULL =
   `You were made by a bot, down a chain of ${MAX_MADE_CHAIN} bots each made by the one ` +
@@ -98,6 +128,7 @@ const NO_JOB = "A new bot needs a job: say what it is for.";
 const NOTHING_TO_UNDO = "That bot has been removed already, so there is nothing to undo.";
 const USED =
   "Someone has used that bot since it was made, so it cannot be undone. Remove it instead.";
+const BUSY = "That bot is being changed or removed. Try again in a moment.";
 
 export const MAKE_DECIDERS: Record<string, Decider> = {
   /**
@@ -115,6 +146,8 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     if (state.mainTask(maker.id)?.id !== task.id) return { refused: NOT_MAIN };
     const turn = state.runningTurn(task.id);
     if (turn === undefined || !state.sentByClient(turn.messageId)) return { refused: NOT_ASKED };
+    // The settings it copies are the settled ones, never one side of a change still being made.
+    if (maker.pending > 0) return { refused: SETTLING };
     if (state.madeInTurn(turn.id)) return { refused: ONE_A_TURN };
     const depth = state.madeDepth(maker.id) + 1;
     if (depth > MAX_MADE_CHAIN) return { refused: CHAIN_FULL };
@@ -135,7 +168,11 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     const messageId = newId();
     const made = { makeId, botId: bot.id, makerId: maker.id, taskId: task.id, turnId: turn.id };
     const ordinal = (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1;
-    const line = { kind: "bot-made", botId: bot.id, name: bot.name, makeId, undone: false };
+    // What the new bot was told, for the person to see: data, never followed.
+    const shown = cleanText(job, LINE_JOB_CHARS);
+    const jobCut = shown !== cleanText(job, Infinity);
+    const line = { kind: "bot-made", botId: bot.id, name: bot.name, makeId, job: shown, jobCut };
+    const kept = { ...line, undone: false };
     const events: NewEvent[] = [
       ...created.events,
       { kind: "bot.made", payload: { ...made, messageId, depth } },
@@ -148,7 +185,7 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
           text: `${maker.name} made ${bot.name}.`,
           status: "whole",
           ordinal,
-          line,
+          line: kept,
         },
       },
     ];
@@ -156,10 +193,10 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
   },
 
   /**
-   * Removes the bot the make `makeId` made, as `bot.remove` does, and marks its line undone; only
-   * while nobody has written to it.
+   * Removes the bot the make `makeId` made, as `bot.remove` does, after stopping its turns; only
+   * while no person has used it. Its line is marked undone when the removal is done.
    */
-  "bot.make.undo"(state, command, newId) {
+  "bot.make.undo"(state, command) {
     const { makeId } = command.payload;
     const make = typeof makeId === "string" ? state.botMake(makeId) : undefined;
     const row = make === undefined ? undefined : state.bot(make.botId);
@@ -168,16 +205,22 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     if (make === undefined || row === undefined || row.status === "removed" || undone) {
       return { refused: NOTHING_TO_UNDO };
     }
-    if (state.writtenTo(row.id)) return { refused: USED };
-    const remove = BOT_DECIDERS["bot.remove"] as Decider;
-    const removed = remove(state, { ...command, payload: { botId: row.id } }, newId);
-    if ("refused" in removed || line === undefined) return removed;
-    const marked = {
-      kind: "bot.make.undone",
-      taskId: make.taskId,
-      payload: { makeId: make.id, messageId: make.messageId },
-    };
-    return { ...removed, events: [...removed.events, marked] };
+    if (state.usedByPerson(row.id)) return { refused: USED };
+    if (row.pending > 0 || state.botWorkWaiting(row.id)) return { refused: BUSY };
+    // A turn another bot's message or its own check-in started is stopped; its session closes
+    // before the folder moves, as for any removal.
+    const events: NewEvent[] = [];
+    const effects: NewEffect[] = [];
+    for (const turnId of state.botActiveTurns(row.id)) {
+      const turn = state.turn(turnId);
+      if (turn === undefined) continue;
+      const stopped = stopTurn(turn);
+      events.push(...stopped.events);
+      effects.push(...stopped.effects);
+    }
+    const removed = removal(row, command.at, { makeId: make.id });
+    if ("refused" in removed) return removed;
+    return { events: [...events, ...removed.events], effects: [...effects, ...removed.effects] };
   },
 
   /** The engine's, after a client wrote one of the bot's files: a bot a bot made notes it. */
@@ -208,8 +251,9 @@ export const MAKE_PROJECTORS: Record<string, Projector> = {
   },
   "bot.make.undone"(db, event) {
     db.prepare(
-      "UPDATE messages SET line_json = json_set(line_json, '$.undone', json('true')) WHERE id = ?",
-    ).run(String(event.payload.messageId));
+      `UPDATE messages SET line_json = json_set(line_json, '$.undone', json('true'))
+       WHERE id = (SELECT message_id FROM bot_makes WHERE id = ?)`,
+    ).run(String(event.payload.makeId));
     db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
       event.occurredAt,
       event.sequence,

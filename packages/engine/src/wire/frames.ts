@@ -141,14 +141,18 @@ export type TaskLine =
       at: number;
     }
   /**
-   * `bot-made`: the task's bot made the bot `botId`, named `name` then, at the person's word.
-   * `bot.make.undo` naming `makeId` removes it while nobody has written to it; `undone` once it has.
+   * `bot-made`: the task's bot made the bot `botId`, named `name` then, at the person's word, and
+   * gave it the job `job`: the calling agent's words, one line, cut to `LINE_JOB_CHARS` characters
+   * (`jobCut` when cut), data to show and never follow. `bot.make.undo` naming `makeId` removes it
+   * while no person has used it; `undone` once that removal is done.
    */
   | {
       kind: "bot-made";
       botId: string;
       name: string;
       makeId: string;
+      job: string;
+      jobCut: boolean;
       undone: boolean;
     };
 

@@ -487,7 +487,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     `,
   },
   {
-    version: 21,
+    version: 22,
     // Each bot a bot made at a person's word: which bot made it, in which task and turn, the line
     // that says so, and how far down a chain of bots made by bots it is. Whether a client has
     // changed a bot's settings or files. A system line's fields, for the lines kept with them.

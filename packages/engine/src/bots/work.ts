@@ -50,8 +50,12 @@ function report(
 ): EffectHandler {
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
-    const { requestId } = effect.payload;
-    const asked = typeof requestId === "string" ? { requestId } : {};
+    const { requestId, makeId } = effect.payload;
+    const asked = {
+      ...(typeof requestId === "string" ? { requestId } : {}),
+      // An undo's removal: its report marks the make's line undone.
+      ...(typeof makeId === "string" ? { makeId } : {}),
+    };
     try {
       const done = await run(effect.payload);
       return { kind: "bot.settle", payload: { botId, work, ok: true, ...asked, ...done } };
