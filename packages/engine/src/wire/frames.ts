@@ -11,7 +11,10 @@
 // The decoder takes only what a client may send: a missing field, an extra field or a wrong type
 // is malformed.
 //
-// This file imports nothing, so an app can take the frames and what they carry without Node.
+// This file imports only `NOT_ONE_LINE`, from the agents' text, which imports nothing: an app can
+// take the frames and what they carry without Node.
+
+import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 
 export type Payload = Record<string, unknown>;
 
@@ -515,12 +518,7 @@ export interface DeviceSummary {
 /** The most characters of a device's name. */
 export const DEVICE_NAME_MAX_CHARS = 60;
 
-/**
- * What breaks a line or hides itself: control and format characters (the joiner inside an emoji
- * aside) and line and paragraph separators. A name a bot or a source gives that goes into a line
- * holds none.
- */
-export const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;
+export { NOT_ONE_LINE };
 
 /** A character that shows: not a space, a mark on another, or a control or format character. */
 const VISIBLE = /[^\s\p{M}\p{C}\p{Z}]/u;

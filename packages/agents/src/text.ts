@@ -1,5 +1,6 @@
 // Text that comes from an agent's program, made fit to keep and show: it is data, never
-// instructions, so each text is made one line and cut.
+// instructions, so each text is made one line and cut. This file imports nothing: the engine's
+// wire takes its pattern for what is not one line from here.
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -9,9 +10,12 @@ export const graphemes = (text: string): string[] =>
 
 /**
  * What breaks a line or hides itself: control and format characters (the joiner inside an emoji
- * aside) and line and paragraph separators. The same as the wire's `NOT_ONE_LINE`.
+ * aside) and line and paragraph separators. A name a bot or a source gives that goes into a line
+ * holds none. The wire takes it from here.
  */
-const BREAKS = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/gu;
+export const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;
+
+const BREAKS = new RegExp(NOT_ONE_LINE.source, "gu");
 
 /**
  * Every text taken from a program, made one line and cut: to `max` characters as a person sees

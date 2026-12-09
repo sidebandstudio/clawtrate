@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import * as wire from "@clawtrate/engine/wire";
+import * as text from "@clawtrate/agents/text";
 import * as engine from "../src/index.ts";
 
 const LIMITS = [
@@ -35,5 +36,16 @@ describe("the limits a client must know", () => {
         return LIMITS.filter((name) => new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`).test(text));
       });
     expect(defined).toEqual([]);
+  });
+});
+
+describe("what is not one line", () => {
+  it("is one pattern, the agents' own, that the wire takes", () => {
+    expect(wire.NOT_ONE_LINE).toBe(text.NOT_ONE_LINE);
+    const agents = join(SOURCE, "..", "..", "agents", "src");
+    const written = [...sources(SOURCE), ...sources(agents)].filter((path) =>
+      readFileSync(path, "utf8").includes(String.raw`[\p{Cc}\p{Zl}\p{Zp}]`),
+    );
+    expect(written).toEqual([join(agents, "text.ts")]);
   });
 });
