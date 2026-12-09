@@ -10,6 +10,7 @@ import {
   type ClawtrateState,
   type HostInfo,
   type Run,
+  type TaskFileList,
   type Transcript,
 } from "@clawtrate/core";
 import type * as React from "react";
@@ -22,7 +23,8 @@ import { RunEnding } from "../src/LiveTurn.tsx";
 import { settingEntries } from "../src/search/SearchPalette.tsx";
 import { SETTINGS_SECTIONS } from "../src/Settings.tsx";
 import { Shell } from "../src/Shell.tsx";
-import { checkoutCompared } from "../src/work/Reader.tsx";
+import { engineLimitSentence } from "../src/work/files-format.ts";
+import { checkoutCompared, Reader, type ReaderSource } from "../src/work/Reader.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
 vi.mock("react", async (importOriginal) => {
@@ -401,6 +403,106 @@ describe("a task's turn errors and file changes on the engine", () => {
     const list = { gitCheckout: true };
     expect(checkoutCompared({ kind: "task" }, list, { engine: true })).toBe(false);
     expect(checkoutCompared({ kind: "task" }, list, {})).toBe(true);
+  });
+});
+
+describe("a task's Files tab", () => {
+  it("draws the task's files and offers the bot's folder on the engine, as on a gateway", () => {
+    kept["clawtrate.workTab"] = "files";
+    try {
+      for (const engine of [true, false]) {
+        const html = draw(engine);
+        expect(html).toMatch(/id="work-tab-files"[^>]*aria-selected="true"/);
+        expect(html).toContain('data-testid="files"');
+        expect(html).toContain('<span class="file-name">Ada&#x27;s workspace</span>');
+        expect(html).not.toContain("available yet");
+      }
+    } finally {
+      kept["clawtrate.workTab"] = "computer";
+    }
+  });
+});
+
+describe("a file opened from the Files tab on the engine", () => {
+  const reading = (source: ReaderSource, list: TaskFileList | null = null) => {
+    const state = stateOn(true, { write: true });
+    const bridge = {
+      invoke: () => new Promise(() => {}),
+      getState: () => state,
+      subscribe: () => () => {},
+    } as unknown as ClawtrateBridge;
+    return renderToStaticMarkup(
+      createElement(Reader, {
+        bridge,
+        source,
+        bot: "Ada",
+        transcript: undefined,
+        list,
+        now: 1,
+        initialView: null,
+        focusStep: null,
+        backLabel: "Back",
+        onBack: () => {},
+        onShowInChat: () => {},
+        announce: () => {},
+        headingRef: { current: null },
+      }),
+    );
+  };
+  const path = "a\u0007b/notes.txt";
+
+  it("names it and its folder only by the engine's names, never by its path", () => {
+    const folder = reading({
+      kind: "workspace",
+      botId: "ada",
+      path,
+      name: "notes.txt",
+      folder: "a\ufffdb",
+      size: 12,
+      key: TASK,
+    });
+    const listed = reading({ kind: "task", key: TASK, path }, {
+      files: [{ path, workspacePath: "a\ufffdb/notes.txt", name: "notes.txt", kind: "modified" }],
+    } as unknown as TaskFileList);
+    for (const html of [folder, listed]) {
+      expect(html).toContain('<p class="reader-meta">a\ufffdb</p>');
+      expect(html).toContain("notes.txt");
+      expect(html).not.toContain("\u0007");
+    }
+  });
+
+  it("says a changed file outside the bot's folder isn't shown, without reading it", () => {
+    const html = reading({
+      kind: "task",
+      key: TASK,
+      path: "notes.txt",
+      name: "notes.txt",
+      folder: null,
+    });
+    expect(html).toContain(
+      "notes.txt is outside Ada&#x27;s workspace, so it isn&#x27;t shown here.",
+    );
+    expect(html).toContain(
+      '<dt>Folder</dt><dd title="Outside the workspace">Outside the workspace</dd>',
+    );
+    expect(html).not.toContain("The task&#x27;s folder");
+    expect(html).not.toContain("no longer exists");
+    // Nothing is opening: the file is never asked for.
+    expect(html).not.toContain('aria-label="Opening');
+  });
+
+  it("says why it can't show a file in its own words", () => {
+    const limit = {
+      code: "text-too-large",
+      size: 6 * 1024 * 1024,
+      limit: 5 * 1024 * 1024,
+    } as const;
+    expect(engineLimitSentence("big.log", limit)).toBe(
+      "big.log is 6 MB. Files up to 5 MB are shown here.",
+    );
+    expect(engineLimitSentence("disk.img", { code: "not-text-or-media", mimeType: null })).toBe(
+      "disk.img isn't text or a picture, so it can't be shown here.",
+    );
   });
 });
 

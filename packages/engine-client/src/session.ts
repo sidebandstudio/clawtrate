@@ -10,6 +10,7 @@ import {
   type BridgePolicy,
   type BridgeResultFor,
   type BridgeSession,
+  type GatewayStamp,
 } from "@clawtrate/core";
 import type { EngineClient } from "./client.ts";
 import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
@@ -17,10 +18,12 @@ import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
 import { FILE_COMMANDS } from "./commands/files.ts";
 import { LINK_COMMANDS } from "./commands/links.ts";
+import { MENU_COMMANDS } from "./commands/menus.ts";
 import { MODEL_COMMANDS } from "./commands/models.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
 import { USAGE_COMMANDS } from "./commands/usage.ts";
+import { WORK_FILE_COMMANDS } from "./commands/work-files.ts";
 import { NotAvailable } from "./errors.ts";
 
 const BUSY = "Too many requests are waiting; try again when they finish.";
@@ -43,6 +46,8 @@ export interface Viewer {
   put: Map<string, string>;
   /** Pictures on their way to this viewer, a chunk at a time. */
   transfers: FileTransfers;
+  /** The engine's mark for each folder page this viewer may ask for next, on one connection. */
+  pages: { stamp: GatewayStamp | null; marks: Map<string, string> };
 }
 
 export type Handlers = {
@@ -55,11 +60,13 @@ export const ANSWERED: Handlers = {
   ...TASK_COMMANDS,
   ...FILE_COMMANDS,
   ...LINK_COMMANDS,
+  ...WORK_FILE_COMMANDS,
   ...TASK_LIST_COMMANDS,
   ...BOT_COMMANDS,
   ...BOT_ADMIN_COMMANDS,
   ...ACCOUNT_COMMANDS,
   ...MODEL_COMMANDS,
+  ...MENU_COMMANDS,
 };
 
 export function createEngineSession(
@@ -111,6 +118,7 @@ export function createEngineSession(
     },
     put: new Map(),
     transfers: new FileTransfers(() => Date.now()),
+    pages: { stamp: null, marks: new Map() },
   };
 
   return {
@@ -135,6 +143,7 @@ export function createEngineSession(
       for (const key of opened) client.unfollow(key);
       opened.clear();
       viewer.transfers.release(viewer);
+      viewer.pages.marks.clear();
     },
   };
 }

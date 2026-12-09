@@ -22,12 +22,11 @@ import {
   type ReactNode,
 } from "react";
 import { clockTime } from "../format.ts";
-import { isNotAvailable, notAvailable } from "../NotAvailable.tsx";
 import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from "../icons.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys } from "./FileRow.tsx";
-import { shownFolder } from "./files-format.ts";
+import { folderOf, shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
 import { ArtifactReader, artifactBelongs, type ArtifactRequest } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
@@ -59,11 +58,15 @@ import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts"
 
 export type Level =
   | { kind: "task" }
-  | { kind: "folder"; path: string; from: string | null }
+  /** `shown`: on the engine, its path in the engine's names; the path itself is never shown. */
+  | { kind: "folder"; path: string; shown?: string; from: string | null }
   | {
       kind: "file";
       source: "task" | "workspace";
       path: string;
+      /** On the engine, its name and its folder in the engine's names (null: outside it). */
+      name?: string;
+      folder?: string | null;
       size: number | null;
       view: View | null;
       stepId: string | null;
@@ -126,15 +129,11 @@ const NO_MARKS = new Map<string, FileMark>();
 /** The filter appears past this many files (section 3). */
 const FILTER_FROM = 12;
 
-/**
- * Which form the task's list takes. A refusal as not available yet holds until a read succeeds:
- * reading again (the tab shown, a reconnect, a file change) doesn't swap its line for a skeleton.
- */
+/** Which form the task's list takes. */
 export function taskListForm(
-  files: Pick<ListState, "list" | "loading" | "error" | "failure">,
-): "list" | "unavailable" | "loading" | "failed" {
+  files: Pick<ListState, "list" | "loading" | "error">,
+): "list" | "loading" | "failed" {
   if (files.list) return "list";
-  if (isNotAvailable(files.failure)) return "unavailable";
   if (files.loading) return "loading";
   return files.error ? "failed" : "list";
 }
@@ -395,7 +394,18 @@ export function FilesTab({
     }
   };
 
-  const files = useTaskFiles({ bridge, taskKey, transcript, visible, online, connectedAt });
+  const filesRev = bridge
+    .getState()
+    .tasksByBot[botId]?.find((task) => task.key === taskKey)?.filesRev;
+  const files = useTaskFiles({
+    bridge,
+    taskKey,
+    transcript,
+    visible,
+    online,
+    connectedAt,
+    filesRev,
+  });
   const marks = useMemo(
     () => (transcript ? fileMarks(transcript) : new Map<string, FileMark>()),
     [transcript],
@@ -406,8 +416,6 @@ export function FilesTab({
       {level.kind === "task" && (
         <TaskLevel
           files={files}
-          // The engine doesn't answer the workspace's read yet; its row would only lead to that.
-          workspace={!connection.engine}
           marks={marks}
           bot={bot}
           online={online}
@@ -421,6 +429,12 @@ export function FilesTab({
                 kind: "file",
                 source: "task",
                 path: file.path,
+                ...(connection.engine
+                  ? {
+                      name: file.name,
+                      folder: file.workspacePath === null ? null : folderOf(file.workspacePath),
+                    }
+                  : {}),
                 size: file.size,
                 view: null,
                 stepId: null,
@@ -439,6 +453,8 @@ export function FilesTab({
           botId={botId}
           bot={bot}
           path={level.path}
+          name={level.shown?.split("/").pop()}
+          engine={connection.engine === true}
           online={online}
           marks={files.list?.folder.sameAsWorkspace ? marks : NO_MARKS}
           now={now}
@@ -448,12 +464,23 @@ export function FilesTab({
           onBack={back}
           onOpen={(entry) =>
             entry.kind === "directory"
-              ? push({ kind: "folder", path: entry.path, from: null }, `folder:${entry.path}`)
+              ? push(
+                  {
+                    kind: "folder",
+                    path: entry.path,
+                    ...(connection.engine
+                      ? { shown: level.shown ? `${level.shown}/${entry.name}` : entry.name }
+                      : {}),
+                    from: null,
+                  },
+                  `folder:${entry.path}`,
+                )
               : push(
                   {
                     kind: "file",
                     source: "workspace",
                     path: entry.path,
+                    ...(connection.engine ? { name: entry.name, folder: level.shown ?? "" } : {}),
                     size: entry.size,
                     view: null,
                     stepId: null,
@@ -470,8 +497,22 @@ export function FilesTab({
           bridge={bridge}
           source={
             level.source === "task"
-              ? { kind: "task", key: taskKey, path: level.path }
-              : { kind: "workspace", botId, path: level.path, size: level.size, key: taskKey }
+              ? {
+                  kind: "task",
+                  key: taskKey,
+                  path: level.path,
+                  name: level.name,
+                  folder: level.folder,
+                }
+              : {
+                  kind: "workspace",
+                  botId,
+                  path: level.path,
+                  name: level.name,
+                  folder: level.folder,
+                  size: level.size,
+                  key: taskKey,
+                }
           }
           bot={bot}
           transcript={level.source === "task" ? transcript : undefined}
@@ -521,7 +562,9 @@ function backLabel(stack: Level[]): string {
   const above = stack.at(-2);
   if (!above || above.kind === "task") return "Back to this task's files";
   if (above.kind === "folder")
-    return above.path ? `Back to ${above.path.split("/").pop()}` : "Back to the workspace";
+    return above.path
+      ? `Back to ${(above.shown ?? above.path).split("/").pop()}`
+      : "Back to the workspace";
   return "Back";
 }
 
@@ -582,7 +625,6 @@ function Skeleton() {
 
 function TaskLevel({
   files,
-  workspace,
   marks,
   bot,
   online,
@@ -594,8 +636,6 @@ function TaskLevel({
   onWorkspace,
 }: {
   files: ReturnType<typeof useTaskFiles>;
-  /** Whether the bot's workspace row is offered. */
-  workspace: boolean;
   marks: Map<string, FileMark>;
   bot: string;
   online: boolean;
@@ -641,7 +681,7 @@ function TaskLevel({
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
       : null;
 
-  const workspaceRow = workspace && (
+  const workspaceRow = (
     <>
       <h3>Workspace</h3>
       <ul className="file-list files-workspace" onKeyDown={onRowKeys}>
@@ -667,15 +707,6 @@ function TaskLevel({
   );
 
   const form = taskListForm(files);
-  if (form === "unavailable") {
-    return (
-      <>
-        {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
-        {notAvailable("The file list", files.failure)}
-        {workspaceRow}
-      </>
-    );
-  }
   if (form === "loading") {
     return (
       <>
@@ -778,10 +809,12 @@ function TaskLevel({
               onOpen={onOpen}
             />
           )}
-          {list && list.omitted > 0 && (
+          {list && (list.incomplete || list.omitted > 0) && (
             <p className="files-note">
-              {list.omitted} more of this task's files didn't fit here. The filter searches only the
-              files listed above.
+              {list.incomplete
+                ? "More of this task's files didn't fit here."
+                : `${list.omitted} more of this task's files didn't fit here.`}{" "}
+              The filter searches only the files listed above.
             </p>
           )}
         </div>
@@ -837,6 +870,8 @@ function FolderLevel({
   botId,
   bot,
   path,
+  name,
+  engine,
   online,
   marks,
   now,
@@ -850,6 +885,9 @@ function FolderLevel({
   botId: string;
   bot: string;
   path: string;
+  /** On the engine, the folder's name as it gave it. */
+  name: string | undefined;
+  engine: boolean;
   online: boolean;
   marks: Map<string, FileMark>;
   now: number;
@@ -877,7 +915,7 @@ function FolderLevel({
   useEffect(() => {
     if (menu) menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
   }, [menu]);
-  const title = path ? path.split("/").pop()! : `${bot}'s workspace`;
+  const title = path ? (name ?? path.split("/").pop()!) : `${bot}'s workspace`;
   const sorted = [...folder.entries].sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
     if (sort === "modified")
@@ -958,22 +996,21 @@ function FolderLevel({
         </div>
       </div>
       <p className="files-path">
-        {path && <code>{path}</code>}
-        {path && " · "}
+        {/* On the engine a path is never shown, nor a count before the folder's last page. */}
+        {path && !engine && <code>{path}</code>}
+        {path && !engine && " · "}
         {folder.checkedAt !== null &&
+          !(engine && partial) &&
           `${folder.totalEntries.toLocaleString("en-US")} ${folder.totalEntries === 1 ? "item" : "items"}`}
         {partial &&
           ` · Sorted by ${sort === "name" ? "name" : "modified time"} among the ${folder.entries.length.toLocaleString("en-US")} loaded.`}
       </p>
-      {/* Its Refresh only reads again what the engine doesn't answer yet. */}
-      {!(folder.checkedAt === null && isNotAvailable(folder.failure)) && (
-        <Freshness
-          checkedAt={folder.checkedAt}
-          checking={folder.loading}
-          online={online}
-          onRefresh={folder.refresh}
-        />
-      )}
+      <Freshness
+        checkedAt={folder.checkedAt}
+        checking={folder.loading}
+        online={online}
+        onRefresh={folder.refresh}
+      />
       {folder.missing ? (
         <div className="files-note" data-testid="folder-gone">
           <p>This folder no longer exists.</p>
@@ -982,23 +1019,16 @@ function FolderLevel({
           </button>
         </div>
       ) : folder.error && folder.checkedAt === null ? (
-        (notAvailable("The workspace", folder.failure) ?? (
-          <div className="work-empty" data-testid="folder-failed">
-            <span className="empty-mark" data-tone="danger">
-              <WarnIcon />
-            </span>
-            <h3>Couldn't open this folder.</h3>
-            <p>{folder.error}</p>
-            <button
-              type="button"
-              className="button"
-              data-variant="default"
-              onClick={folder.refresh}
-            >
-              Try again
-            </button>
-          </div>
-        ))
+        <div className="work-empty" data-testid="folder-failed">
+          <span className="empty-mark" data-tone="danger">
+            <WarnIcon />
+          </span>
+          <h3>Couldn't open this folder.</h3>
+          <p>{folder.error}</p>
+          <button type="button" className="button" data-variant="default" onClick={folder.refresh}>
+            Try again
+          </button>
+        </div>
       ) : folder.checkedAt === null ? (
         <Skeleton />
       ) : (
@@ -1041,9 +1071,15 @@ function FolderLevel({
                   >
                     <span className="file-icon" aria-hidden="true" />
                     <span className="file-name">
-                      Show {Math.min(250, folder.totalEntries - folder.entries.length)} more ·{" "}
-                      {folder.entries.length.toLocaleString("en-US")} of{" "}
-                      {folder.totalEntries.toLocaleString("en-US")}
+                      {engine ? (
+                        "Show more"
+                      ) : (
+                        <>
+                          Show {Math.min(250, folder.totalEntries - folder.entries.length)} more ·{" "}
+                          {folder.entries.length.toLocaleString("en-US")} of{" "}
+                          {folder.totalEntries.toLocaleString("en-US")}
+                        </>
+                      )}
                     </span>
                   </button>
                 </li>

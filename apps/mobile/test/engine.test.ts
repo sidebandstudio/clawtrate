@@ -163,7 +163,7 @@ describe("the app on an engine", () => {
         { type: "readUsage", botId, period: "today", timeZone: "UTC", detail: true, stamp: at },
         () => true,
       ),
-      runtime.send({ type: "readComposerMenu", key: null, trigger: "@" }),
+      runtime.send({ type: "readComposerMenu", key: null, trigger: "/" }),
       runtime.client.readProfileSettings(botId, at),
       runtime.client.refreshProfileBot(botId, at),
       runtime.client.eraseDevicePairing("ws://127.0.0.1:1/ws", []),
@@ -171,6 +171,10 @@ describe("the app on an engine", () => {
     for (const each of refused) await expect(each).rejects.toThrow(NOT_AVAILABLE);
     expect(() => runtime.client.linkTasks([])).toThrow(NOT_AVAILABLE);
     expect(() => runtime.client.requireNoPendingGatewayMessages()).toThrow(NOT_AVAILABLE);
+    // "@" lists the engine's bots.
+    expect(await runtime.send({ type: "readComposerMenu", key: null, trigger: "@" })).toEqual([
+      { kind: "bot", name: "Ada", description: null, insert: "@Ada" },
+    ]);
     // The engine stays connected: a refusal is the command's alone.
     expect(runtime.client.state.connection.status).toBe("connected");
   });
