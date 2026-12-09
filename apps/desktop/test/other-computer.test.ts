@@ -188,6 +188,7 @@ describe("bots on another computer", () => {
       name: "studio",
       host: other.host,
       current: true,
+      here: local.client.state.connection.computer,
     });
     await until(runtime.client.store, (state) =>
       Object.values(state.tasksByBot)
@@ -216,6 +217,7 @@ describe("bots on another computer", () => {
       name: "studio",
       host: other.host,
       current: false,
+      here: local.client.state.connection.computer,
     });
     expect(
       Object.values(runtime.client.state.tasksByBot)

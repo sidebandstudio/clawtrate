@@ -1,0 +1,574 @@
+// Bots on another computer: the way in, the sheet that pastes the other computer's setup link, and
+// what Settings › Computer says once the app works with that computer's bots. The host holds the
+// link's session; the screens only say what was pressed, and draw the connection they are given.
+
+import {
+  type ConnectionState,
+  type OtherComputer,
+  type OtherComputerAnswer,
+  type OtherComputerRead,
+} from "@clawtrate/core";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useBridge } from "./bridge.tsx";
+import { Dialog } from "./bots/Dialog.tsx";
+import { CommandLine } from "./ConnectScreen.tsx";
+import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
+
+/** The device session that engine ended: revoked there, or unused for 30 days. */
+const SESSION_ENDED = "DEVICE_SESSION_ENDED";
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The words of the design, with this computer said as the rail says it ("this Mac", "this PC"). */
+export const OTHER_WORDS = {
+  wayIn: "Bots on another computer?",
+  wayInLine: (here: string) => `Use ${here} to work with them.`,
+  /** The way in once one is remembered and the app is back on this computer. */
+  remembered: (name: string) => `Bots on ${name}`,
+  connect: "Connect",
+  title: "Connect to another computer",
+  lede: "Paste the setup code from the computer your bots run on.",
+  field: "Setup code",
+  paste: "Paste",
+  leadsTo: (host: string) => `It leads to ${host}, over an encrypted connection.`,
+  leadsHere: (host: string, here: string) => `It leads to ${host}, on ${here}.`,
+  where: "Where do I get one?",
+  openThere: "Clawtrate is open on that computer",
+  openThereLine: "There: Settings, Computer, Connect a phone, then Copy code.",
+  noWindow: "It runs there with no window",
+  runsOn: (name: string) => `Your bots run on ${name}`,
+  connected: "Connected",
+  useHere: (here: string) => `Use ${here} instead`,
+  forget: (name: string) => `Forget ${name}…`,
+  phones: "Phones and other apps",
+  phone: "Connect a phone",
+  phoneLine: (name: string) => `Makes a setup code for ${name}.`,
+  makeCode: "Make a code",
+  copyCode: "Copy code",
+  doneThere: (name: string) =>
+    `Turning sharing off, and signing an agent in, are done on ${name} itself.`,
+  cantReach: (name: string) => `Can't reach ${name}`,
+  cantReachLine: "Clawtrate keeps trying. Your bots carry on there meanwhile.",
+  trying: "Trying",
+  ended: (here: string, name: string) => `${sentence(here)} is no longer connected to ${name}`,
+  endedLine:
+    "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
+  pasteCode: "Paste a setup code",
+  forgetTitle: (name: string) => `Forget ${name}?`,
+  forgetLine: (here: string) => `${sentence(here)} will need a new setup code to connect again.`,
+  forgetChoice: "Forget",
+  cancel: "Cancel",
+  problems: {
+    invalid: "That isn't a setup code Clawtrate can use.",
+    expired: "This code has expired. Make a new one on that computer.",
+    used: "This code couldn't be used. It may have been used already. Make a new one on that computer.",
+    failed: "Couldn't connect to that computer.",
+    phone: "Clawtrate couldn't make a code.",
+  },
+  unreachable: (name: string, here: string) => `Could not reach ${name} from ${here}.`,
+} as const;
+
+/** What a refused Connect says. */
+export function connectProblem(
+  answer: Exclude<OtherComputerAnswer, { kind: "connected" }>,
+  here: string,
+): string {
+  return answer.kind === "unreachable"
+    ? OTHER_WORDS.unreachable(answer.name, here)
+    : OTHER_WORDS.problems[answer.kind];
+}
+
+/** Which of the other computer's states a screen draws: connected, still trying, or let go there. */
+export function otherState(connection: ConnectionState): "connected" | "trying" | "ended" {
+  if (connection.status === "connected") return "connected";
+  return connection.error?.code === SESSION_ENDED ? "ended" : "trying";
+}
+
+/** Opens the sheet from anywhere in the window, filled in with a link when one came. */
+const SheetOpener = createContext<(link?: string) => void>(() => {});
+export const useOpenOtherComputer = () => useContext(SheetOpener);
+
+/** Holds the sheet for the window, and opens it for a setup link from another app. */
+export function OtherComputerSheetProvider({
+  here,
+  children,
+}: {
+  here: string;
+  children: ReactNode;
+}) {
+  const bridge = useBridge();
+  const [open, setOpen] = useState<{ link: string; at: number } | null>(null);
+  useEffect(
+    () =>
+      bridge.onChatLink?.((delivery) => {
+        if (delivery.status === "pair") setOpen({ link: delivery.link, at: delivery.id });
+      }),
+    [bridge],
+  );
+  return (
+    <SheetOpener.Provider value={(link = "") => setOpen({ link, at: Date.now() })}>
+      {children}
+      {open && (
+        <ConnectOtherSheet
+          key={open.at}
+          here={here}
+          initial={open.link}
+          onClose={() => setOpen(null)}
+        />
+      )}
+    </SheetOpener.Provider>
+  );
+}
+
+/** Panels 2 and 3: paste the link; it says where it leads before anything connects. */
+export function ConnectOtherSheet({
+  here,
+  initial,
+  onClose,
+}: {
+  here: string;
+  initial: string;
+  onClose: () => void;
+}) {
+  const bridge = useBridge();
+  const [text, setText] = useState(initial);
+  const [read, setRead] = useState<OtherComputerRead | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [where, setWhere] = useState(false);
+  const fieldId = useId();
+  // The link is read by the host as it is pasted or typed; nothing dials until Connect.
+  useEffect(() => {
+    let current = true;
+    if (text.trim() === "") {
+      setRead(null);
+      return;
+    }
+    bridge.invoke({ type: "otherComputerRead", text }).then(
+      (answer) => current && setRead(answer),
+      () => current && setRead({ kind: "invalid" }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [bridge, text]);
+  const connect = () => {
+    const ready = read?.kind === "read" && !busy;
+    if (!ready) return;
+    setBusy(true);
+    setProblem(null);
+    bridge.invoke({ type: "otherComputerConnect", text }).then(
+      (answer) => {
+        setBusy(false);
+        if (answer.kind === "connected") onClose();
+        else setProblem(connectProblem(answer, here));
+      },
+      () => {
+        setBusy(false);
+        setProblem(OTHER_WORDS.problems.failed);
+      },
+    );
+  };
+  const paste = () =>
+    void navigator.clipboard?.readText().then(
+      (pasted) => setText(pasted.trim()),
+      () => document.getElementById(fieldId)?.focus(),
+    );
+  return (
+    <Dialog kind="confirm" labelledBy="other-title" onClose={onClose} testId="other-computer">
+      <ConnectOtherBody
+        here={here}
+        text={text}
+        read={read}
+        problem={problem}
+        busy={busy}
+        where={where}
+        fieldId={fieldId}
+        onText={(next) => {
+          setText(next);
+          setProblem(null);
+        }}
+        onPaste={paste}
+        onConnect={connect}
+        onWhere={() => setWhere(true)}
+        onClose={onClose}
+      />
+    </Dialog>
+  );
+}
+
+/** The sheet's content for one state of it: what the tests and pictures draw. */
+export function ConnectOtherBody({
+  here,
+  text,
+  read,
+  problem,
+  busy,
+  where,
+  fieldId,
+  onText,
+  onPaste,
+  onConnect,
+  onWhere,
+  onClose,
+}: {
+  here: string;
+  text: string;
+  read: OtherComputerRead | null;
+  problem: string | null;
+  busy: boolean;
+  where: boolean;
+  fieldId: string;
+  onText: (text: string) => void;
+  onPaste: () => void;
+  onConnect: () => void;
+  onWhere: () => void;
+  onClose: () => void;
+}) {
+  const ready = read?.kind === "read" && !busy;
+  const shown = problem ?? (read?.kind === "invalid" ? OTHER_WORDS.problems.invalid : null);
+  return (
+    <div className="b-confirm other-sheet">
+      <div className="other-sheet-head">
+        <h2 id="other-title" tabIndex={-1}>
+          {OTHER_WORDS.title}
+        </h2>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Close"
+          title="Close"
+          onClick={onClose}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+      <p>{OTHER_WORDS.lede}</p>
+      <div className="other-field">
+        <input
+          id={fieldId}
+          type="text"
+          aria-label={OTHER_WORDS.field}
+          placeholder={OTHER_WORDS.field}
+          spellCheck={false}
+          autoComplete="off"
+          value={text}
+          data-b-focus
+          onChange={(event) => onText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") onConnect();
+          }}
+        />
+        {text === "" && (
+          <button type="button" className="button" onClick={onPaste}>
+            {OTHER_WORDS.paste}
+          </button>
+        )}
+      </div>
+      {read?.kind === "read" && !shown && (
+        <p className="other-fine" data-testid="other-leads">
+          {read.here ? OTHER_WORDS.leadsHere(read.host, here) : OTHER_WORDS.leadsTo(read.host)}
+        </p>
+      )}
+      {shown && (
+        <p className="form-error" role="alert" data-testid="other-problem">
+          {shown}
+        </p>
+      )}
+      {where && (
+        <div className="facts settings-card other-where" data-testid="other-where">
+          <div className="settings-card-row">
+            <span className="settings-card-text">
+              <span className="settings-card-title">{OTHER_WORDS.openThere}</span>
+              <small>{OTHER_WORDS.openThereLine}</small>
+            </span>
+          </div>
+          <div className="settings-card-row">
+            <span className="settings-card-text">
+              <span className="settings-card-title">{OTHER_WORDS.noWindow}</span>
+              <small>
+                In a terminal there, run <code>clawtrate-engine pair</code> and copy the link it
+                prints.
+              </small>
+            </span>
+          </div>
+        </div>
+      )}
+      <div className="b-actions other-sheet-foot">
+        {!where && (
+          <button
+            type="button"
+            className="other-where-toggle"
+            aria-expanded={false}
+            onClick={onWhere}
+          >
+            {OTHER_WORDS.where}
+            <ChevronIcon />
+          </button>
+        )}
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          aria-disabled={!ready || undefined}
+          onClick={onConnect}
+        >
+          {OTHER_WORDS.connect}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The laptop beside the other computer's rows. */
+function Mark() {
+  return (
+    <span className="other-mark" aria-hidden="true">
+      <MachineIcon />
+    </span>
+  );
+}
+
+/** Panel 1: one quiet row, the way in; once one is remembered, the way back to it. */
+export function WayInRow({ connection }: { connection: ConnectionState }) {
+  const bridge = useBridge();
+  const open = useOpenOtherComputer();
+  const here = connection.computer ?? "this computer";
+  const remembered = connection.otherComputer;
+  // Only the desktop app on its own engine works with another computer.
+  if (bridge.info.kind !== "desktop") return null;
+  return (
+    <div className="facts settings-card" data-testid="other-way-in">
+      <div className="settings-card-row">
+        <Mark />
+        <span className="settings-card-text">
+          <span className="settings-card-title">
+            {remembered ? OTHER_WORDS.remembered(remembered.name) : OTHER_WORDS.wayIn}
+          </span>
+          <small>{OTHER_WORDS.wayInLine(here)}</small>
+        </span>
+        <button
+          type="button"
+          className="button"
+          onClick={() =>
+            remembered ? void bridge.send({ type: "otherComputerUse", computer: "other" }) : open()
+          }
+        >
+          {OTHER_WORDS.connect}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** "Use this Mac instead", on every card of the other computer's, and what else they press. */
+function useWayBack(other: OtherComputer) {
+  const bridge = useBridge();
+  const open = useOpenOtherComputer();
+  const backHere = (
+    <button
+      type="button"
+      className="button"
+      onClick={() => void bridge.send({ type: "otherComputerUse", computer: "this" })}
+    >
+      {OTHER_WORDS.useHere(other.here)}
+    </button>
+  );
+  return { backHere, open, bridge };
+}
+
+/** Panel 5: said once, keeps trying, and offers the way back. */
+export function CantReachCard({ other }: { other: OtherComputer }) {
+  const { backHere } = useWayBack(other);
+  return (
+    <div className="facts settings-card" data-testid="other-cant-reach">
+      <div className="settings-card-row">
+        <Mark />
+        <span className="settings-card-text">
+          <span className="settings-card-title">{OTHER_WORDS.cantReach(other.name)}</span>
+          <small>{OTHER_WORDS.cantReachLine}</small>
+        </span>
+        <span className="settings-card-state">
+          <span className="settings-card-dot" aria-hidden="true" />
+          {OTHER_WORDS.trying}
+        </span>
+      </div>
+      <div className="settings-card-row other-actions">{backHere}</div>
+    </div>
+  );
+}
+
+/** Panel 6: that engine let this computer go; a new link brings it back. */
+export function EndedCard({ other }: { other: OtherComputer }) {
+  const { backHere, open } = useWayBack(other);
+  return (
+    <div className="facts settings-card" data-testid="other-ended">
+      <div className="settings-card-row">
+        <span className="settings-card-text">
+          <span className="settings-card-title other-wrap">
+            {OTHER_WORDS.ended(other.here, other.name)}
+          </span>
+          <small>{OTHER_WORDS.endedLine}</small>
+        </span>
+      </div>
+      <div className="settings-card-row other-actions">
+        {backHere}
+        <button type="button" className="button" data-variant="primary" onClick={() => open()}>
+          {OTHER_WORDS.pasteCode}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Panels 4 to 6 in Settings › Computer, while the app works with the other computer's bots. */
+export function OtherComputerPane({ connection }: { connection: ConnectionState }) {
+  const other = connection.otherComputer!;
+  const state = otherState(connection);
+  if (state === "trying") return <CantReachCard other={other} />;
+  if (state === "ended") return <EndedCard other={other} />;
+  return <ConnectedCards other={other} />;
+}
+
+/** Panel 4: which computer, with the way back, and a phone's code for it. */
+function ConnectedCards({ other }: { other: OtherComputer }) {
+  const { backHere, bridge } = useWayBack(other);
+  const [forgetting, setForgetting] = useState(false);
+  const [code, setCode] = useState<{ link: string } | "asking" | "failed" | null>(null);
+  const make = () => {
+    setCode("asking");
+    bridge.invoke({ type: "otherComputerPhoneCode" }).then(
+      (answer) => setCode(answer.kind === "made" ? { link: answer.link } : "failed"),
+      () => setCode("failed"),
+    );
+  };
+  return (
+    <>
+      <div className="facts settings-card" data-testid="other-connected">
+        <div className="settings-card-row">
+          <Mark />
+          <span className="settings-card-text">
+            <span className="settings-card-title">{OTHER_WORDS.runsOn(other.name)}</span>
+            <small>{other.host}</small>
+          </span>
+          <span className="settings-card-state">
+            <span className="settings-card-dot" data-tone="ok" aria-hidden="true" />
+            {OTHER_WORDS.connected}
+          </span>
+        </div>
+        <div className="settings-card-row other-actions">
+          {backHere}
+          <button
+            type="button"
+            className="button"
+            data-tone="danger"
+            onClick={() => setForgetting(true)}
+          >
+            {OTHER_WORDS.forget(other.name)}
+          </button>
+        </div>
+      </div>
+      <h4 className="b-group">{OTHER_WORDS.phones}</h4>
+      <div className="facts settings-card" data-testid="other-phone">
+        <div className="settings-card-row">
+          <span className="settings-card-text">
+            <span className="settings-card-title">{OTHER_WORDS.phone}</span>
+            <small>{OTHER_WORDS.phoneLine(other.name)}</small>
+          </span>
+          {(code === null || code === "asking" || code === "failed") && (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              aria-disabled={code === "asking" || undefined}
+              onClick={() => code !== "asking" && make()}
+            >
+              {OTHER_WORDS.makeCode}
+            </button>
+          )}
+        </div>
+        {typeof code === "object" && code !== null && (
+          <div className="other-code">
+            <CommandLine command={code.link} label={OTHER_WORDS.copyCode} />
+          </div>
+        )}
+        {code === "failed" && (
+          <p className="form-error" role="alert">
+            {OTHER_WORDS.problems.phone}
+          </p>
+        )}
+      </div>
+      <p className="settings-note">{OTHER_WORDS.doneThere(other.name)}</p>
+      {forgetting && <ForgetDialog other={other} onClose={() => setForgetting(false)} />}
+    </>
+  );
+}
+
+/** Forget asks first, in the design's words; Forget revokes this computer there, then lets go here. */
+function ForgetDialog({ other, onClose }: { other: OtherComputer; onClose: () => void }) {
+  const bridge = useBridge();
+  const [busy, setBusy] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog
+      kind="confirm"
+      labelledBy="other-forget-title"
+      describedBy="other-forget-line"
+      onClose={onClose}
+      testId="other-forget"
+      role="alertdialog"
+    >
+      <div className="b-confirm">
+        <h2 id="other-forget-title" tabIndex={-1}>
+          {OTHER_WORDS.forgetTitle(other.name)}
+        </h2>
+        <p id="other-forget-line">{OTHER_WORDS.forgetLine(other.here)}</p>
+        <div className="b-actions">
+          <button type="button" className="button" ref={cancel} data-b-focus onClick={onClose}>
+            {OTHER_WORDS.cancel}
+          </button>
+          <button
+            type="button"
+            className="button"
+            data-tone="danger"
+            aria-disabled={busy || undefined}
+            onClick={() => {
+              if (busy) return;
+              setBusy(true);
+              void bridge.send({ type: "otherComputerForget" }).finally(onClose);
+            }}
+          >
+            {OTHER_WORDS.forgetChoice}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * The whole window while the other computer's bots aren't there to show: it can't be reached
+ * yet, or it let this computer go. Centred, as a screen with nothing else on it.
+ */
+export function OtherComputerScreen({ connection }: { connection: ConnectionState }) {
+  const other = connection.otherComputer!;
+  return (
+    <main className="other-screen" data-testid="other-screen">
+      <div className="other-screen-card">
+        {otherState(connection) === "ended" ? (
+          <EndedCard other={other} />
+        ) : (
+          <CantReachCard other={other} />
+        )}
+      </div>
+    </main>
+  );
+}
