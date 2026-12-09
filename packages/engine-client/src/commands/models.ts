@@ -8,15 +8,19 @@ import {
   type CatalogModel,
   type ModelRefresh,
 } from "@clawtrate/core";
-import type { Shell, ShellAgent } from "@clawtrate/engine/wire";
+import type { Shell, ShellAgent, ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { agentModels, DEFAULT_MODEL } from "../fold/accounts.ts";
+import { agentModels, DEFAULT_MODEL, subscriptionModels } from "../fold/accounts.ts";
 import type { Handlers } from "../session.ts";
 import { agentOf, heldTo } from "./bots.ts";
 
 /** An agent's models as the accounts were last folded. */
 const foldedModels = (client: EngineClient, agent: string): CatalogModel[] =>
   client.state.accounts.models.filter((each) => each.provider === agent);
+
+/** The models a bot's turns run on: its named subscription's own list, else its agent's. */
+const botModels = (client: EngineClient, bot: ShellBot): CatalogModel[] =>
+  subscriptionModels(bot, client.subscriptions()) ?? foldedModels(client, bot.agent);
 
 /** The models a look found that the list before it did not have, by name, and how many. */
 function newIn(now: readonly CatalogModel[], before: readonly CatalogModel[]) {
@@ -70,7 +74,7 @@ export const MODEL_COMMANDS = {
       const bot = client.bot(command.botId);
       if (bot === undefined) throw new Error("This bot no longer exists.");
       const model = bot.model ?? DEFAULT_MODEL;
-      const row = foldedModels(client, bot.agent).find((each) => each.id === model);
+      const row = botModels(client, bot).find((each) => each.id === model);
       if (row?.supportsFast !== true) throw new Error(NO_FAST_MODE);
     }
     await client.command("bot.update", { botId: command.botId, fast: command.on });
@@ -80,7 +84,7 @@ export const MODEL_COMMANDS = {
     const bot = client.bot(command.task.botId);
     if (bot === undefined) throw new Error("This bot no longer exists.");
     // A task can't name the agent's default while its bot names a model: null is the bot's.
-    const models = foldedModels(client, bot.agent).filter(
+    const models = botModels(client, bot).filter(
       (each) => bot.model === null || each.id !== DEFAULT_MODEL,
     );
     return { status: "ready", models };

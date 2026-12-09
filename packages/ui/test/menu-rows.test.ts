@@ -1,7 +1,7 @@
 // The composer menus' rules the desktop and the iPhone share (`menu-rows.ts`).
 import type { MenuRow } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { chosenText, matches, menuAt, sentText, shown } from "../src/menu-rows.ts";
+import { chosenText, matches, menuAt, sentText, shown, TAG } from "../src/menu-rows.ts";
 
 const weather: MenuRow = {
   kind: "command",
@@ -70,5 +70,29 @@ describe("the composer menus' rules (F-071, F-070)", () => {
       caret: 8,
     });
     expect(chosenText("@tri", menuAt("@tri", false)!, 4, trip)).toEqual({ text: "", caret: 0 });
+  });
+
+  it("shows a file by its name, its folder as the detail, and leaves its path where it was typed", () => {
+    const plan: MenuRow = {
+      kind: "file",
+      name: "plan.md",
+      description: "notes/2026",
+      insert: "notes/2026/plan.md",
+    };
+    // A row draws what it shows, then its detail, then its tag.
+    expect([shown(plan), plan.description, TAG[plan.kind]]).toEqual([
+      "plan.md",
+      "notes/2026",
+      "File",
+    ]);
+    expect(matches(plan, "PLAN")).toBe(true);
+    expect(matches(plan, "notes"), "only by its name").toBe(false);
+    expect(chosenText("read @pl now", menuAt("read @pl", false)!, 8, plan)).toEqual({
+      text: "read notes/2026/plan.md now",
+      caret: 24,
+    });
+    expect(sentText([], "read notes/2026/plan.md ")).toBe("read notes/2026/plan.md");
+    // A gateway's rows show as before.
+    expect([otto, weather, tide].map(shown)).toEqual(["@Otto", "/weather", "tide-table"]);
   });
 });
