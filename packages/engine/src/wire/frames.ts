@@ -102,11 +102,21 @@ export const REACTION_NOT_ONE = "A reaction is one emoji.";
 export const REACTION_TOO_MANY = `A message has at most ${MAX_MESSAGE_REACTIONS} reactions.`;
 
 /**
- * A control or format character, or a separator, but for what an emoji is made of: the zero-width
- * joiner and the tag characters of a flag. Variation selectors, a keycap and skin tones are marks
- * or symbols, never these.
+ * What an emoji is: a pictograph, with variation selector 16 or a skin tone after it, and more
+ * pictographs only after a zero-width joiner; or a pair of regional indicators (a country's flag);
+ * or a keycap (a digit, `#` or `*`, then the keycap mark); or the black flag with tag characters
+ * after it, ended by the cancel tag (a flag of a region). Nothing else, and nothing after it.
  */
-const NOT_IN_EMOJI = /\p{Cc}|(?![\u200d\u{e0020}-\u{e007f}])\p{Cf}|\p{Z}/u;
+const PICTOGRAPH = String.raw`\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|️)?`;
+const EMOJI = new RegExp(
+  [
+    `^${PICTOGRAPH}(?:\\u200d${PICTOGRAPH})*$`,
+    String.raw`^\p{Regional_Indicator}{2}$`,
+    String.raw`^[0-9#*]️?⃣$`,
+    String.raw`^\u{1f3f4}[\u{e0020}-\u{e007e}]+\u{e007f}$`,
+  ].join("|"),
+  "u",
+);
 const REACTION_PARTS = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** The bytes `text` takes in UTF-8. */
@@ -120,14 +130,13 @@ function utf8Bytes(text: string): number {
 }
 
 /**
- * A reaction: one character as a person sees it, that shows, with no control or format character
- * but the joiners and tags an emoji is made of, of at most `MAX_REACTION_BYTES` in UTF-8. Checked
- * by the engine and by a client before it sends one.
+ * A reaction: one emoji, one character as a person sees it made only as `EMOJI` says, of at
+ * most `MAX_REACTION_BYTES` in UTF-8. Checked by the engine and by a client before it sends one.
  */
 export function isReaction(value: unknown): value is string {
   if (typeof value !== "string" || value === "") return false;
   if (utf8Bytes(value) > MAX_REACTION_BYTES) return false;
-  if (NOT_IN_EMOJI.test(value) || !VISIBLE.test(value)) return false;
+  if (!EMOJI.test(value)) return false;
   return [...REACTION_PARTS.segment(value)].length === 1;
 }
 

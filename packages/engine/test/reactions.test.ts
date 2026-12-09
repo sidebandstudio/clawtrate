@@ -48,13 +48,40 @@ function withMessage(record: EngineRecord) {
 }
 
 describe("a reaction", () => {
-  it("is one visible character with only an emoji's own joiners and tags", () => {
-    for (const each of ["👍", "❤️", "1️⃣", "👍🏽", "👩‍👩‍👧", "🏳️‍🌈", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "a"]) {
-      expect(isReaction(each), each).toBe(true);
-    }
-    for (const each of ["", " ", "👍👍", "ab", "​", "👍​", "\u0007", " ", "́", 5]) {
-      expect(isReaction(each), String(each)).toBe(false);
-    }
+  it("is one emoji, made only of what an emoji is made of", () => {
+    const TAGS = "\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}";
+    const accepted: [string, string][] = [
+      ["thumbs-up", "\u{1f44d}"],
+      ["a red heart", "❤️"],
+      ["a family", "\u{1f469}‍\u{1f469}‍\u{1f467}"],
+      ["the England flag", `\u{1f3f4}${TAGS}\u{e007f}`],
+      ["a keycap", "1️⃣"],
+      ["a skin tone", "\u{1f44d}\u{1f3fd}"],
+      ["a rainbow flag", "\u{1f3f3}️‍\u{1f308}"],
+      ["a country's flag", "\u{1f1eb}\u{1f1f7}"],
+    ];
+    const refused: [string, unknown][] = [
+      ["a letter", "a"],
+      ["a digit", "1"],
+      ["!", "!"],
+      ["a letter with tags", `a${TAGS}\u{e007f}`],
+      ["a thumbs-up with tags", `\u{1f44d}${TAGS}`],
+      ["a thumbs-up with tags and the cancel tag", `\u{1f44d}${TAGS}\u{e007f}`],
+      ["a trailing joiner", "\u{1f44d}‍"],
+      ["two emoji", "\u{1f44d}\u{1f44d}"],
+      ["nothing", ""],
+      ["a space", " "],
+      ["two letters", "ab"],
+      ["a zero-width space", "​"],
+      ["a thumbs-up and a zero-width space", "\u{1f44d}​"],
+      ["a bell", "\u0007"],
+      ["a line separator", " "],
+      ["a lone mark", "́"],
+      ["a lone regional indicator", "\u{1f1eb}"],
+      ["a number", 5],
+    ];
+    for (const [what, each] of accepted) expect(isReaction(each), what).toBe(true);
+    for (const [what, each] of refused) expect(isReaction(each), what).toBe(false);
     // One character as a person sees it, of more bytes than a reaction takes.
     const long = `👩${"‍👩".repeat(10)}`;
     expect(new TextEncoder().encode(long).length).toBeGreaterThan(MAX_REACTION_BYTES);
