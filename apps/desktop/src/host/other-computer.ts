@@ -23,6 +23,7 @@ import {
   engineLink,
   engineUrl,
   handedForSave,
+  savedEngineUrl,
   PAIR_CODE_REFUSED,
   parseEngineLink,
   type EngineClient,
@@ -62,8 +63,8 @@ const isKept = (value: unknown): value is KeptComputer => {
   const kept = value as Partial<KeptComputer> | null;
   return (
     typeof kept?.host === "string" &&
-    // A host a link could carry.
-    parseEngineLink(engineLink(kept.host, "A".repeat(20))) !== null &&
+    // Checked again at every start, as a new link's host is; a loopback engine is this Mac's own.
+    savedEngineUrl(kept.host, true) !== null &&
     typeof kept.device?.id === "string" &&
     typeof kept.device.token === "string" &&
     (kept.name === null || typeof kept.name === "string") &&

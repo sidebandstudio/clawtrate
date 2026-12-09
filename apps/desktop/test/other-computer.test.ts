@@ -13,6 +13,7 @@ import type { ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
 import { readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
@@ -321,6 +322,27 @@ describe("bots on another computer", () => {
     expect(await store.load()).toBeNull();
     expect(runtime.client.state.connection.otherComputer).toBeUndefined();
     expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+  });
+
+  it("checks the kept computer's host again at start, as a new link's", async () => {
+    const path = join(tempDir("kept-"), "other");
+    const box = fakeBox();
+    const device = { id: "d", token: "t" };
+    for (const [host, kept] of [
+      ["studio.example.net", true],
+      ["127.0.0.1:4410", true],
+      ["0x7f.1:4410", false],
+      ["2130706433:4410", false],
+      ["[::ffff:127.0.0.1]:4410", false],
+    ] as const) {
+      await writeFile(
+        path,
+        await box.encrypt(JSON.stringify({ host, device, name: null, current: true })),
+      );
+      expect(await sealedComputerStore(path, box).load(), host).toEqual(
+        kept ? { host, device, name: null, current: true } : null,
+      );
+    }
   });
 
   it("refuses a link that isn't one, or that would leave unencrypted, before anything dials", async () => {

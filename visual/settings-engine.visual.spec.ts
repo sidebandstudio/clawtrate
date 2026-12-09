@@ -167,7 +167,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-accounts-dark-${size.name}.png`);
     });
 
-    test("Accounts: an agent that couldn't be checked, with Look again", async ({ page }) => {
+    test("Accounts: an agent that couldn't be checked, with Check again", async ({ page }) => {
       const settings = await openSettings(page, "Accounts");
       await page.evaluate(() => {
         const { clawtrateFixture } = window as unknown as {
@@ -182,15 +182,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         }));
       });
       await expect(settings.getByText("Couldn't check Codex.")).toBeVisible();
-      await expect(settings.getByRole("button", { name: "Look again" })).toBeVisible();
+      await expect(settings.getByRole("button", { name: "Check again" })).toBeVisible();
       await picture(page, `settings-engine-unchecked-dark-${size.name}.png`);
     });
 
-    test("Accounts: Look again keeps focus while it looks, then gives it to the row", async ({
+    test("Accounts: Check again keeps focus while it looks, then gives it to the row", async ({
       page,
     }) => {
       const settings = await openSettings(page, "Accounts");
-      // Codex couldn't be checked, and the look Look again asks for waits until the test ends it.
+      // Codex couldn't be checked, and the look Check again asks for waits until the test ends it.
       await page.evaluate(() => {
         const fixture = (window as unknown as { clawtrateFixture: Record<string, unknown> })
           .clawtrateFixture as {
@@ -213,7 +213,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           },
         }));
       });
-      const look = settings.getByRole("button", { name: "Look again for Codex" });
+      const look = settings.getByRole("button", { name: "Check again for Codex" });
       await look.focus();
       await page.keyboard.press("Enter");
       await expect(look).toHaveAttribute("aria-busy", "true");

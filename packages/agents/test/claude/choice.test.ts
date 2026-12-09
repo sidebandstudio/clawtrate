@@ -1,6 +1,7 @@
 // What Claude Code is told of a turn's model, effort and speed, and what its model report becomes.
 // A stand-in for the SDK's query answers each prompt at once; no recording and no program is used.
 import type { ModelInfo, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type * as FsPromises from "node:fs/promises";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   ClaudeAdapter,
@@ -16,7 +17,7 @@ import {
 import type { StartProgram } from "../../src/name.ts";
 import type { RunQuery } from "../../src/claude/launch.ts";
 import { CHANGE_DEADLINE_MS } from "../../src/claude/session.ts";
-import { claudeModels } from "../../src/claude/models.ts";
+import { claudeModels, readClaudeModels } from "../../src/claude/models.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
 import { claude } from "./harness.ts";
 
@@ -27,6 +28,19 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   },
 }));
 afterAll(() => claude.remove());
+
+/** The administrator's tool-server file a look checks for, held until the test opens its gate. */
+const held = vi.hoisted(() => ({ path: "/held/managed-mcp.json", open: Promise.resolve() }));
+vi.mock("node:fs/promises", async (actual) => {
+  const fs = await actual<typeof FsPromises>();
+  return {
+    ...fs,
+    access: async (...args: Parameters<typeof fs.access>) => {
+      if (args[0] === held.path) await held.open;
+      return fs.access(...args);
+    },
+  };
+});
 
 const PATH_SAID = "/srv/person/.claude/settings.json";
 
@@ -381,6 +395,36 @@ describe("Claude Code's models, as a look reports them", () => {
     for (const each of waits) each.wake();
     expect(await looking).toEqual({ found: true, signedIn: false });
     expect(stopped).toBe(1);
+  });
+
+  it("ends at once, closing its query, when it is stopped before it starts", async () => {
+    const slow = standIn({ models: "never" });
+    await expect(readClaudeModels(slow.run, {}, AbortSignal.abort())).rejects.toThrow("stopped");
+    expect(slow.closed).toEqual([1]);
+  });
+
+  it("ends at once, closing its query, when its limit passes while the file check runs", async () => {
+    const slow = standIn({ models: "never" });
+    const waits: { ms: number; wake: () => void }[] = [];
+    const clock: Clock = { sleep: (ms) => new Promise((wake) => waits.push({ ms, wake })) };
+    let open!: () => void;
+    held.open = new Promise((resolve) => (open = resolve));
+    const adapter = new ClaudeAdapter({
+      run: slow.run,
+      startProgram: checks(true),
+      clock,
+      managedToolServersPath: held.path,
+    });
+    const looking = adapter.look({
+      env: { PATH: claude.dir },
+      cwd: "/tmp",
+      signal: new AbortController().signal,
+    });
+    await vi.waitFor(() => expect(waits.some((each) => each.ms === MODELS_READ_MS)).toBe(true));
+    for (const each of waits) each.wake();
+    open();
+    expect(await looking).toEqual({ found: true, signedIn: true, plan: "max" });
+    expect(slow.closed).toEqual([1]);
   });
 
   it("marks no default when the report's pointer names no model", () => {
