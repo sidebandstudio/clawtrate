@@ -86,6 +86,17 @@ test.describe("at phone width", () => {
     );
   });
 
+  test("a sent chip the person unlinked says so, dimmed and uncut", async ({ page }) => {
+    await openFixture(page, OPEN);
+    await onEngine(page);
+    await sentWithLinks(page, true);
+    const chip = page.getByTestId("transcript").locator(".thread-link", { hasText: "Seed order" });
+    const state = chip.locator(".thread-link-state");
+    await expect(state).toHaveText(THREAD_STATE_WORDS.unlinked);
+    expect(await whole(state)).toBe(true);
+    expect(Number(await chip.evaluate((node) => getComputedStyle(node).opacity))).toBeLessThan(1);
+  });
+
   test("a composer chip stopped for a thread no longer there says so, uncut", async ({ page }) => {
     const other = await withKeptChip(page, "other");
     await onEngine(page);

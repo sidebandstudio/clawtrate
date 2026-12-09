@@ -5,7 +5,7 @@ import { BOT_ENGINE_FILES, BOT_OWN_FILES, BOT_OWN_FOLDERS, readBotFile } from ".
 import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
 import type { BotSetup, TurnClock } from "./turns/runner.ts";
-import type { Message, Task } from "./types.ts";
+import type { Message, Task, UntoldUnlink } from "./types.ts";
 import { guardMarks, mark } from "@clawtrate/agents";
 
 /** The computer the engine runs on. */
@@ -206,6 +206,8 @@ export function buildTurnNote(input: {
   readonly timeZone: string;
   readonly current: Told;
   readonly told: Told | undefined;
+  /** The names of the threads the person unlinked since a note last told of an unlink. */
+  readonly unlinked?: readonly string[];
 }): string {
   const { current, told } = input;
   const lines = [when(input.now, input.timeZone)];
@@ -217,6 +219,9 @@ export function buildTurnNote(input: {
   }
   const others = othersText(current.others);
   if (told === undefined || others !== othersText(told.others)) lines.push(others);
+  for (const name of input.unlinked ?? []) {
+    lines.push(`The person unlinked the thread "${value(name)}": you can no longer read it.`);
+  }
   return [NOTE_OPEN, ...lines, NOTE_CLOSE].join("\n");
 }
 
@@ -235,8 +240,14 @@ export function usableTimeZone(zone: string | undefined): string {
 export interface Situation {
   /** The session's start text, the bot's own text first, and what it tells. */
   start(task: Task, messages: readonly Message[], bot: BotSetup): { text: string; told: Told };
-  /** The note ahead of a turn's message, from the task as it is now, and what the session knows once it has it. */
-  note(task: Task, told: Told | undefined): { context: string; told: Told };
+  /**
+   * The note ahead of a turn's message, from the task as it is now, what the session knows once it
+   * has it, and the unlinks it tells, which are told once.
+   */
+  note(
+    task: Task,
+    told: Told | undefined,
+  ): { context: string; told: Told; unlinked?: readonly UntoldUnlink[] };
 }
 
 /** The situation from the record, the bots' folders, the clock and, when known, the computer. */
@@ -299,13 +310,15 @@ export function createSituation(options: {
     note(task, last) {
       // The task as it is now: its title may have changed while the session opened.
       const current = told(record.snapshot(task.id, 1).task ?? task);
+      const unlinked = record.view((state) => state.untoldUnlinks(task.id));
       const context = buildTurnNote({
         now: clock.now(),
         timeZone: zone,
         current,
         told: last,
+        unlinked: unlinked.map((link) => link.name),
       });
-      return { context, told: current };
+      return { context, told: current, unlinked };
     },
   };
 }

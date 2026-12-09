@@ -485,7 +485,7 @@ export type SentAttachment = {
 export type SentThreadLink = {
   key: string;
   title: string;
-  state: "open" | "archived" | "gone";
+  state: "open" | "archived" | "gone" | "unlinked";
 };
 
 export type TranscriptItem = {

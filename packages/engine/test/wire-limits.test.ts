@@ -58,6 +58,7 @@ const LINK_REFUSALS = [
   "LINK_ARCHIVED",
   "LINK_GONE",
   "LINK_NOT_YOURS",
+  "LINK_UNLINKED",
 ] as const;
 
 describe("why a message's links are refused", () => {

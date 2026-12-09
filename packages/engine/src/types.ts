@@ -97,18 +97,33 @@ export interface StateView extends BotView, CheckInView, ImportView, Subscriptio
    */
   sentByClient(id: string): boolean;
   /**
-   * Whether a person's message in the bot's task `taskId` links the task `linkedId` now: the task
-   * not archived and the bot not removed.
+   * What a person's message in the bot's task `taskId` that links the task `linkedId` lets its bot
+   * read now, by the rule `linkStateOf` holds: unlinked only when every such message's link is;
+   * undefined when none links it, or the task is archived or its bot removed.
    */
-  linksTask(botId: string, taskId: string, linkedId: string): boolean;
+  linkReach(botId: string, taskId: string, linkedId: string): LinkState | undefined;
   /** What has become of a task a message links, by the rule `linkStates` holds. */
   linkState(taskId: string): LinkState;
+  /** The links the person unlinked in the task's messages that no turn's note has told yet. */
+  untoldUnlinks(taskId: string): UntoldUnlink[];
   turn(id: string): Turn | undefined;
   /** The task's running turn, if it has one. */
   runningTurn(taskId: string): Turn | undefined;
   /** The task's turns running or queued, oldest first. */
   activeTurns(taskId: string): Turn[];
   turnOfMessage(messageId: string): Turn | undefined;
+  /**
+   * Whether the turn's message was given to the agent's program (it has the handover mark), or
+   * the turn has an item or a request.
+   */
+  turnRan(turnId: string): boolean;
+  /**
+   * Whether the message is a person's own: not a bot's, not a check-in's, not an imported one.
+   * The same condition the reach of its links goes by.
+   */
+  personWrote(id: string): boolean;
+  /** Whether the message was given to the agent's program: it has the handover mark. */
+  given(id: string): boolean;
   request(turnId: string, id: string): AgentRequest | undefined;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
@@ -122,6 +137,13 @@ export interface StateView extends BotView, CheckInView, ImportView, Subscriptio
   unsentFiles(before: number): StoredFile[];
   /** The bytes of every file put and not sent with a message, across the engine. */
   unsentFileBytes(): number;
+}
+
+/** A link the person unlinked, by its message and the task it linked, with that task's name. */
+export interface UntoldUnlink {
+  messageId: string;
+  taskId: string;
+  name: string;
 }
 
 export type Decision =

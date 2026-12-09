@@ -104,15 +104,18 @@ export interface TaskLink {
   name: string;
   /** What has become of it, as the record has it when the message is served; never stored. */
   state: LinkState;
+  /** When the person unlinked it from the message, if they did. */
+  unlinkedAt?: number;
 }
 
 /**
- * What has become of a linked task: `gone` once it is deleted or its bot is removed or deleted
- * for good, `archived` while it is archived (of a bot that is not removed), else `open`. The same
- * as `read_task` answers the bot for it at that moment. A `message.sent` event's are as they were
- * when it was sent.
+ * What has become of a linked task: `unlinked` once the person unlinked it from the message,
+ * whatever became of the task since; else `gone` once it is deleted or its bot is removed or
+ * deleted for good, `archived` while it is archived (of a bot that is not removed), else `open`.
+ * The same as `read_task` answers the bot for it at that moment. A `message.sent` event's are as
+ * they were when it was sent.
  */
-export type LinkState = "open" | "archived" | "gone";
+export type LinkState = "open" | "archived" | "gone" | "unlinked";
 
 /** A message links at most this many tasks. */
 export const MAX_MESSAGE_LINKS = 8;
@@ -133,6 +136,8 @@ export const LINK_ARCHIVED = "That thread is archived.";
 export const LINK_GONE = "That thread is no longer there.";
 /** Why a caller that may not read a task cannot link it. */
 export const LINK_NOT_YOURS = "You can't link a thread you can't read.";
+/** Why a task the person unlinked from the message that linked it is not read. */
+export const LINK_UNLINKED = "That thread is no longer linked.";
 
 /** One file, a person's put or a bot's handed over, is at most this many bytes. */
 export const MAX_SENT_FILE_BYTES = 32 * 1024 * 1024;
@@ -401,9 +406,12 @@ export interface ShellSubscription {
  * `agents.look`). The looks the engine makes for its own work (while a sign-in is under way, and
  * at the end of an install or a sign-in) never show `looking`: the row keeps its state, with
  * `installing` or `signingIn` true, and changes once, when the result differs. A shell frame goes
- * out only when something shown changes; `lookedAt` moving alone sends none.
+ * out only when something shown changes; `lookedAt` moving alone sends none. A look that does not
+ * finish (cut by its deadline, or failed in a way that says nothing of the sign-in) keeps the state
+ * the last finished look gave; with none, the row is `unchecked`, and offers neither an install nor
+ * a sign-in: `agents.look` is what a person asks next.
  */
-export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found";
+export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked";
 
 /** How the last sign-in the engine started ended: signed in, or not by its end. */
 export type SignInEnd = "finished" | "not-finished";

@@ -155,6 +155,13 @@ export const PUT_PROJECTORS: Record<string, Projector> = {
        VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`,
     ).run(file.id, event.taskId, file.name, file.type, file.size, hash, event.occurredAt);
   },
+  /** A taken-back message's files, put and not sent again under the same ids, kept from now. */
+  "files.returned"(db, event) {
+    db.prepare("UPDATE files SET message_id = NULL, created_at = ? WHERE message_id = ?").run(
+      event.occurredAt,
+      String(event.payload.messageId),
+    );
+  },
   "file.dropped"(db, event) {
     db.prepare("DELETE FROM files WHERE id = ? AND message_id IS NULL").run(
       String(event.payload.fileId),

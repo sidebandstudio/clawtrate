@@ -27,11 +27,11 @@ export const onEngine = (page: Page, status: "connected" | "reconnecting" = "con
 
 /**
  * A message of the person's at the end of the task, linking a thread archived since (its title
- * long) and one deleted since.
+ * long) and one deleted since; with `unlinked`, a third the person unlinked from it.
  */
-export async function sentWithLinks(page: Page): Promise<void> {
+export async function sentWithLinks(page: Page, unlinked = false): Promise<void> {
   await page.evaluate(
-    ({ task, long }) => {
+    ({ task, long, unlinked }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       clawtrateFixture.setState((state) => {
         const transcript = state.transcripts[task]!;
@@ -43,6 +43,15 @@ export async function sentWithLinks(page: Page): Promise<void> {
             title: "Old backups",
             state: "gone" as const,
           },
+          ...(unlinked
+            ? [
+                {
+                  key: "5e4d3c2b-1a09-4f8e-9d7c-6b5a49382716",
+                  title: "Seed order",
+                  state: "unlinked" as const,
+                },
+              ]
+            : []),
         ];
         const links = threads
           .map(({ key, title }) => `[${title}](clawtrate://thread/${engine}/${key})`)
@@ -65,7 +74,7 @@ export async function sentWithLinks(page: Page): Promise<void> {
         };
       });
     },
-    { task: TASK, long: LONG_TITLE },
+    { task: TASK, long: LONG_TITLE, unlinked },
   );
 }
 

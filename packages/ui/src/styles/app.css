@@ -1247,6 +1247,11 @@ button.thread-link:hover {
   overflow: visible;
 }
 
+/* A thread the person unlinked from the message: still named, dimmed. */
+.thread-link[data-state="unlinked"] {
+  opacity: 0.6;
+}
+
 .thread-link .thread-link-state::before {
   content: "· ";
 }

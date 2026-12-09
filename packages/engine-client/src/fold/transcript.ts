@@ -33,7 +33,7 @@ const linksOf = (message: Message): SentThreadLink[] =>
   message.links.map(({ taskId, name, state }) => ({
     key: taskId,
     title: name,
-    state: state === "archived" || state === "gone" ? state : "open",
+    state: state === "archived" || state === "gone" || state === "unlinked" ? state : "open",
   }));
 
 /** One item a stored message: the same message object always gives the same item. */

@@ -61,6 +61,9 @@ describe("a sent message's link chip on the engine", () => {
     expect(archived).toContain('<span class="thread-link-state">Archived</span>');
     expect(drawn({ engine: true }, [{ ...open, state: "gone" }])).toContain(">No longer there<");
     expect(archived).not.toContain("That thread");
+    const unlinked = drawn({ engine: true }, [{ ...open, state: "unlinked" }]);
+    expect(unlinked).toContain('data-state="unlinked"');
+    expect(unlinked).toContain('<span class="thread-link-state">No longer linked</span>');
   });
 
   it("is the words alone for a link only in the text", () => {
