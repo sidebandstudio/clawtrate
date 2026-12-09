@@ -1628,9 +1628,12 @@ export function Composer({
                     threadLinks?.tasks ?? [],
                   );
                   const linkRefusal = refusedLinks[key];
-                  // A thread the list no longer holds keeps the title it was last listed with.
+                  // On the engine, a thread the list no longer holds keeps the title it was last
+                  // listed with, on its face and its Remove alike. A gateway's chip is as it was.
                   const title =
-                    chip.state === "open" ? chip.title : (titlesSeen[key] ?? chip.title);
+                    threadLinks?.engine && chip.state !== "open"
+                      ? (titlesSeen[key] ?? chip.title)
+                      : chip.title;
                   return (
                     <li
                       key={key}
@@ -1647,7 +1650,7 @@ export function Composer({
                           <span className="thread-link-why">{linkRefusal.reason}</span>
                         </>
                       ) : (
-                        <ThreadChipFace chip={chip} />
+                        <ThreadChipFace chip={{ ...chip, title }} />
                       )}
                       <button
                         type="button"

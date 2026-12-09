@@ -97,6 +97,30 @@ test.describe("at phone width", () => {
     expect(Number(await chip.evaluate((node) => getComputedStyle(node).opacity))).toBeLessThan(1);
   });
 
+  test("a chip whose task leaves the list keeps its title, on its face and its Remove", async ({
+    page,
+  }) => {
+    const other = await withKeptChip(page, "other");
+    await onEngine(page);
+    await expect(chipOf(page)).toHaveCount(1);
+    const title = await page.evaluate((key) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      const state = clawtrateFixture.getState();
+      const title = state.tasksByBot.otto!.find((task) => task.key === key)!.title;
+      clawtrateFixture.setState((now) => ({
+        ...now,
+        tasksByBot: {
+          ...now.tasksByBot,
+          otto: now.tasksByBot.otto!.filter((task) => task.key !== key),
+        },
+      }));
+      return title;
+    }, other);
+    await expect(chipOf(page)).toHaveAttribute("data-state", "gone");
+    await expect(chipOf(page).locator("b")).toHaveText(title);
+    await expect(chipOf(page).getByRole("button", { name: `Remove ${title}` })).toBeVisible();
+  });
+
   test("a composer chip stopped for a thread no longer there says so, uncut", async ({ page }) => {
     const other = await withKeptChip(page, "other");
     await onEngine(page);
