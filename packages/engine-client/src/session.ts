@@ -2,6 +2,7 @@
 // gets from core, answered by the engine. What it answers is the one table `ANSWERED`;
 // every other command is refused with `NotAvailable`.
 import {
+  FileTransfers,
   MAX_VIEWER_OPEN_TASKS,
   MAX_VIEWER_PENDING_COMMANDS,
   NOT_OPEN_IN_VIEW,
@@ -14,6 +15,7 @@ import type { EngineClient } from "./client.ts";
 import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
+import { FILE_COMMANDS } from "./commands/files.ts";
 import { MODEL_COMMANDS } from "./commands/models.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
@@ -36,6 +38,10 @@ export interface Viewer {
   close(key: string): void;
   /** A task this viewer creates counts against its limit from the start, and is open once made. */
   created(make: () => Promise<string>): Promise<{ key: string }>;
+  /** The engine's id of each file put for a message and not sent yet, by the host's attachment id. */
+  put: Map<string, string>;
+  /** Pictures on their way to this viewer, a chunk at a time. */
+  transfers: FileTransfers;
 }
 
 export type Handlers = {
@@ -46,6 +52,7 @@ export type Handlers = {
 export const ANSWERED: Handlers = {
   ...USAGE_COMMANDS,
   ...TASK_COMMANDS,
+  ...FILE_COMMANDS,
   ...TASK_LIST_COMMANDS,
   ...BOT_COMMANDS,
   ...BOT_ADMIN_COMMANDS,
@@ -100,6 +107,8 @@ export function createEngineSession(
       }
       return { key };
     },
+    put: new Map(),
+    transfers: new FileTransfers(() => Date.now()),
   };
 
   return {
@@ -123,6 +132,7 @@ export function createEngineSession(
       disposed = true;
       for (const key of opened) client.unfollow(key);
       opened.clear();
+      viewer.transfers.release(viewer);
     },
   };
 }

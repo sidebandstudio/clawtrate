@@ -257,7 +257,6 @@ export function Composer({
   onAnnounce,
   focusRef,
   limits,
-  takesFiles = true,
 }: {
   bot: Bot;
   /** The gateway's address: drafts are kept per gateway and per task. */
@@ -277,8 +276,6 @@ export function Composer({
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
-  /** Whether a file can be added: Attach files, a pasted file and a dropped file. */
-  takesFiles?: boolean;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const bridge = useBridge();
@@ -1218,7 +1215,7 @@ export function Composer({
   }, [files, ceilings, bridge]);
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (takesFiles && event.clipboardData.files.length > 0) {
+    if (event.clipboardData.files.length > 0) {
       event.preventDefault();
       addFiles(event.clipboardData.files);
     }
@@ -1244,9 +1241,8 @@ export function Composer({
       return;
     }
     if (event.dataTransfer.files.length === 0) return;
-    // Kept from the window even where no file is taken: a dropped file never opens in its place.
     event.preventDefault();
-    if (takesFiles) addFiles(event.dataTransfer.files);
+    addFiles(event.dataTransfer.files);
   };
 
   /**
@@ -1651,29 +1647,25 @@ export function Composer({
           )}
           {readingRefused && <p className="attachments-note">{readingRefused}</p>}
           <div className="composer-row">
-            {takesFiles && (
-              <>
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label="Attach files"
-                  title="Attach files"
-                  onClick={() => fileInput.current?.click()}
-                >
-                  <PlusIcon />
-                </button>
-                <input
-                  ref={fileInput}
-                  type="file"
-                  multiple
-                  hidden
-                  onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                    if (event.target.files) addFiles(event.target.files);
-                    event.target.value = "";
-                  }}
-                />
-              </>
-            )}
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Attach files"
+              title="Attach files"
+              onClick={() => fileInput.current?.click()}
+            >
+              <PlusIcon />
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              hidden
+              onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                if (event.target.files) addFiles(event.target.files);
+                event.target.value = "";
+              }}
+            />
             <textarea
               ref={focusRef}
               className="composer-input"

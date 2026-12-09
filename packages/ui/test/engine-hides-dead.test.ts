@@ -169,12 +169,11 @@ describe("the main window and a task on the engine", () => {
     expect(paired).toContain("<strong>studio-mini</strong><span>Running</span>");
   });
 
-  it("offers no way to add a file to a message", () => {
+  it("offers Attach files on a message, as a gateway does", () => {
     const html = draw(true);
     expect(html).toContain('data-testid="composer-input"');
-    expect(html).not.toContain("Attach files");
-    expect(html).not.toContain('type="file"');
-    expect(draw(false)).toContain('aria-label="Attach files"');
+    expect(html).toContain('aria-label="Attach files"');
+    expect(html).toContain('type="file"');
   });
 
   it("offers a task's model and effort in its Details, by the names the agent gives", () => {

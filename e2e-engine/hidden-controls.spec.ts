@@ -33,7 +33,7 @@ test("a task on the engine has no Computer tab and no gateway menu item", async 
   await expect(menu).not.toContainText(/OpenClaw|127\.0\.0\.1/);
 });
 
-test("a message on the engine takes no file: no Attach files, and a pasted or dropped one is left", async ({
+test("a message on the engine takes a file: Attach files, and a pasted one goes with it", async ({
   page,
 }) => {
   await seedBot(URL, "Wren");
@@ -44,18 +44,19 @@ test("a message on the engine takes no file: no Attach files, and a pasted or dr
     .click();
   const field = page.getByTestId("composer-input");
   await expect(field).toBeVisible();
-  await expect(page.getByRole("button", { name: "Attach files" })).toHaveCount(0);
-  // A file pasted into the field and one dropped on the composer, as the browser hands them over.
+  await expect(page.getByRole("button", { name: "Attach files" })).toBeVisible();
+  // A file pasted into the field, as the browser hands it over.
   await field.evaluate((input) => {
     const data = new DataTransfer();
     data.items.add(new File(["notes"], "notes.txt", { type: "text/plain" }));
     input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
-    const drop = new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true });
-    input.dispatchEvent(drop);
   });
+  await expect(page.locator(".composer .attachments")).toContainText("notes.txt");
+  // Sent once the host holds it: a file still on its way keeps the message in the composer.
+  await expect(page.locator(".composer .attachments [aria-busy]")).toHaveCount(0);
+  await field.fill("Here are my notes");
+  await field.press("Enter");
+  const sent = page.getByTestId("transcript").getByTestId("sent-file");
+  await expect(sent).toContainText("notes.txt");
   await expect(page.locator(".composer .attachments")).toHaveCount(0);
-  await expect(page.getByText("notes.txt")).toHaveCount(0);
-  // Text still goes in as typed.
-  await field.fill("Hello");
-  await expect(field).toHaveValue("Hello");
 });
