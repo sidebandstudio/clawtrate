@@ -258,7 +258,9 @@ export function LookAgain({
   const [looking, setLooking] = useState(false);
   const self = useRef<HTMLButtonElement>(null);
   const rowNow = useRef(row);
-  rowNow.current = row;
+  useLayoutEffect(() => {
+    rowNow.current = row;
+  });
   useLayoutEffect(() => {
     const button = self.current;
     return () => {
