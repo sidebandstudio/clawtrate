@@ -270,7 +270,7 @@ describe("an engine's link", () => {
       "LOCALHOST:4410",
       "LocalHost:4410",
       "Garden-Mac.home.example.net",
-      "[fd7a:115c:a1e0::1]:4410",
+      "[2001:db8:1::1]:4410",
       "[2001:db8::1:0:0:1]:4410",
     ]) {
       const link = parseEngineLink(pairLink(host, CODE))!;
