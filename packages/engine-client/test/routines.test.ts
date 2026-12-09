@@ -198,4 +198,67 @@ describe("routines on the engine", () => {
     for (const answer of answers) expect(answer).toEqual({ status: "not-sent", reason: "gateway" });
     expect(writes(me)).toHaveLength(before);
   });
+
+  it("finds an \"every\" routine with no anchor whose create answer was lost, so a retry makes none", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+
+    // The write goes; the connection drops as it is read back, and does not come back.
+    me.cut.after = (frame) => frame.kind === "checkin.get";
+    const creating = me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-4",
+      stamp: stamp(me.client),
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.client.disconnect();
+    expect(await creating).toMatchObject({ status: "unknown" });
+
+    await me.client.connect({ url: address });
+    await connected(me.client);
+    const check = (input: NewRoutine) =>
+      me.apply({ type: "checkRoutineCreate", input, key: "draft-4", stamp: stamp(me.client) });
+    const checked = await check(routine(botId));
+    expect(checked).toMatchObject({ status: "matches", routine: { name: "Morning check" } });
+    // As the editor does: it makes the routine again only when the check finds none.
+    if (checked.status === "missing")
+      await me.apply({
+        type: "createRoutine",
+        input: routine(botId),
+        key: "draft-5",
+        stamp: stamp(me.client),
+      });
+    await until(me.client, (state) => state.routines.status === "loaded");
+    expect(listed(me)).toHaveLength(1);
+    // An anchor the draft names is held to.
+    const anchored = { ...routine(botId), schedule: { ...HOURLY, anchorMs: 5 } };
+    expect(await check(anchored)).toEqual({ status: "missing" });
+  });
+
+  it("leaves no task followed when a run's conversation is never read", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await connected(me.client);
+    const key = "task-that-never-comes";
+    const reading = me.apply({
+      type: "readRunConversation",
+      id: "routine-1",
+      runId: "run-1",
+      runAt: 0,
+      sessionKey: key,
+    });
+    await until(me.client, (state) => state.transcripts[key] !== undefined);
+    // The viewer goes before the task's record comes.
+    me.session.dispose();
+    await expect(reading).rejects.toThrow();
+    expect(me.client.state.transcripts[key]).toBeUndefined();
+    const sent = me.sockets.flatMap((socket) => socket.sent);
+    expect(sent.filter((frame) => frame.taskId === key).map((frame) => frame.t)).toEqual([
+      "follow",
+      "unfollow",
+    ]);
+  });
 });

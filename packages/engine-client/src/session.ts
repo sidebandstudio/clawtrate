@@ -50,6 +50,8 @@ export interface Viewer {
   transfers: FileTransfers;
   /** The engine's mark for each folder page this viewer may ask for next, on one connection. */
   pages: { stamp: GatewayStamp | null; marks: Map<string, string> };
+  /** Aborted once the viewer has gone: what waits for it stops. */
+  signal: AbortSignal;
 }
 
 export type Handlers = {
@@ -82,6 +84,7 @@ export function createEngineSession(
   let creating = 0;
   let inFlight = 0;
   let disposed = false;
+  const gone = new AbortController();
 
   const checkRoom = () => {
     if (opened.size + creating >= limit) {
@@ -123,6 +126,7 @@ export function createEngineSession(
     put: new Map(),
     transfers: new FileTransfers(() => Date.now()),
     pages: { stamp: null, marks: new Map() },
+    signal: gone.signal,
   };
 
   return {
@@ -148,6 +152,7 @@ export function createEngineSession(
       opened.clear();
       viewer.transfers.release(viewer);
       viewer.pages.marks.clear();
+      gone.abort();
     },
   };
 }

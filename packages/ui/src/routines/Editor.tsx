@@ -164,6 +164,12 @@ function Field({
   );
 }
 
+/** Where the engine runs a routine, as its target: a new task each run, or the same task. */
+const ENGINE_TARGETS: Array<[Draft["target"], string]> = [
+  ["isolated", "A new task each run"],
+  ["other", "The same task every time"],
+];
+
 /** The other version, with only the fields the person changed from their base put back. */
 function mineOver(
   theirs: Draft,
@@ -201,6 +207,8 @@ export function Editor({
   // The bots a new routine can be for: the ones the rail lists (F-562).
   const shown = listedBots(state);
   const admin = connection.status === "connected" && connection.canAdmin && !info.readOnly;
+  // On the engine a schedule is always in this device's zone.
+  const engine = connection.engine === true;
   const [now] = useState(() => Date.now());
   const [mode, setMode] = useState(target);
   const id = mode.mode === "edit" ? mode.routine.id : null;
@@ -220,8 +228,8 @@ export function Editor({
     initial ? fieldsOf(initial) : null,
   );
   const [accepted, setAccepted] = useState(initial);
-  const [draft, setDraft] = useState<Draft>(() =>
-    initial
+  const [draft, setDraft] = useState<Draft>(() => {
+    const opened = initial
       ? draftOf(initial, now)
       : newDraft(
           (target.mode === "new" && target.botId) ||
@@ -229,8 +237,9 @@ export function Editor({
             "main",
           store.routines,
           now,
-        ),
-  );
+        );
+    return engine ? { ...opened, tz: "auto" } : opened;
+  });
   // And always the bot the draft is for, whichever way the editor was opened.
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
   // The gateway treats a second add with the same key as an edit of the first, so a
@@ -652,7 +661,7 @@ export function Editor({
     ),
   ];
   const allZones = Intl.supportedValuesOf("timeZone");
-  const tzField = draft.when !== "every" && !draft.cron.trim() && (
+  const tzField = !engine && draft.when !== "every" && !draft.cron.trim() && (
     <Field id="e-tz" label="Time zone" error={undefined}>
       <select
         className="b-select"
@@ -852,17 +861,36 @@ export function Editor({
             />
           </Field>
         )}
-        <div className="r-field">
-          <span className="r-label">Runs in</span>
-          <p className="r-locked">
-            {draft.target === "isolated"
-              ? "A new conversation each time"
-              : draft.target === "main"
-                ? `${botName}'s main conversation`
-                : "The conversation it was made in"}
-          </p>
-        </div>
-        {(draft.delivery === "none" || draft.delivery === "announce") && (
+        {engine && mode.mode === "new" ? (
+          <Field id="e-target" label="Runs in" error={undefined}>
+            <select
+              className="b-select"
+              id="e-target"
+              value={draft.target}
+              onChange={(event) => set({ target: event.target.value as Draft["target"] })}
+            >
+              {ENGINE_TARGETS.map(([value, words]) => (
+                <option key={value} value={value}>
+                  {words}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : (
+          <div className="r-field">
+            <span className="r-label">Runs in</span>
+            <p className="r-locked">
+              {engine
+                ? (ENGINE_TARGETS.find(([value]) => value === draft.target)?.[1] ?? null)
+                : draft.target === "isolated"
+                  ? "A new conversation each time"
+                  : draft.target === "main"
+                    ? `${botName}'s main conversation`
+                    : "The conversation it was made in"}
+            </p>
+          </div>
+        )}
+        {!engine && (draft.delivery === "none" || draft.delivery === "announce") && (
           <Field id="e-results" label="Results" error={undefined}>
             <select
               className="b-select"
@@ -914,7 +942,7 @@ export function Editor({
                   onChange={(event) =>
                     set({
                       botId: event.target.value,
-                      tz: usualZone(store.routines, event.target.value) ?? draft.tz,
+                      tz: engine ? "auto" : (usualZone(store.routines, event.target.value) ?? draft.tz),
                     })
                   }
                 >

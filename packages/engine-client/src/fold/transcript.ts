@@ -75,6 +75,10 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
       };
 }
 
+/** The engine's sentence with the screens' word for its check-ins: a person reads "routine". */
+export const routineWords = (text: string) =>
+  text.replace(/check-in/g, "routine").replace(/Check-in/g, "Routine");
+
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
 
@@ -83,14 +87,17 @@ function itemOf(message: Message): TranscriptItem {
   if (known !== undefined) return known;
   const role = ROLES[message.role] ?? "system";
   const bot = role === "assistant";
+  // A routine's line in its task (a missed run) is the engine's, in the screens' word.
+  const missed = message.role === "system" && message.checkInId !== null;
+  const text = missed ? routineWords(message.text) : message.text;
   const item: TranscriptItem = {
     id: message.id,
     role,
     timestamp: message.createdAt,
     blocks: [
       bot
-        ? { kind: "text", text: message.text, messageId: message.id }
-        : { kind: "text", text: message.text },
+        ? { kind: "text", text, messageId: message.id }
+        : { kind: "text", text },
     ],
     model: null,
     messageId: message.id,
