@@ -236,6 +236,19 @@ export function engineInstruction(
   });
 }
 
+/** Puts a skill in the bot's own folder, whose text its card then shows. */
+export function engineSkill(
+  url: string,
+  credential: string,
+  botId: string,
+  name: string,
+  text: string,
+) {
+  return asOwner(url, credential, (client) =>
+    client.call("bot.file.write", { botId, name: `skills/${name}/SKILL.md`, text, hash: null }),
+  );
+}
+
 /** Starts a task for the bot with its first message, as the owner, and resolves with its key. */
 export function engineTask(url: string, credential: string, botId: string, text: string) {
   return asOwner(url, credential, async (_client, session) => {

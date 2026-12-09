@@ -265,6 +265,7 @@ import {
   engineBots,
   engineInstruction,
   engineLink,
+  engineSkill,
   engineSubscription,
   engineTask,
   refusedLink,
@@ -11761,7 +11762,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: the bot profile: fast mode saves with no failure, the instruction and skills show, Usage says the silent limits in one line, Task details names the models, Routines say they aren't available yet, and a long reply is whole with no Show all",
+    "on the engine: the bot profile: fast mode saves with no failure, the instruction and skills show, a skill's card has its text or says it is the agent's, Usage says the silent limits in one line, Task details names the models, Routines say they aren't available yet, and a long reply is whole with no Show all",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -11770,6 +11771,8 @@ describe("the iOS app", () => {
       // A bot whose agent replies at length and says its skills once its first turn starts.
       const ada = (await engineBots(url, credential, ["Ada"], ENGINE_TALKER))[0]!;
       await engineInstruction(url, credential, ada, "AGENTS.md", "Water the beds at dawn.");
+      // Of its two skills, "prune" is in its own folder, and "seed" is its agent's.
+      await engineSkill(url, credential, ada, "prune", "Cut each stem back to the second bud.");
       const task = await engineTask(url, credential, ada, "Water every bed");
       const spare = mkdtempSync(join(tmpdir(), "clawtrate-ios-spare-"));
       await engineSubscription(url, credential, "Spare", spare);
@@ -11868,15 +11871,37 @@ describe("the iOS app", () => {
             notSee("Try again"),
           ]);
           await shoot(`engine-profile-skills-${tag}`, "dark");
-          await steps(`engine-profile-skill-${tag}`, [
+          // The bot's own skill shows its text; the agent's, one line and no text.
+          await steps(`engine-profile-skill-own-${tag}`, [
             tap({ text: lit("prune, Cuts back what has overgrown.") }),
             waitFor({ id: "profile-detail" }, 20_000),
             see("Use when…"),
-            notSee({ text: "The gateway doesn.t include.*" }),
+            waitFor(
+              { id: "profile-document", text: lit("Cut each stem back to the second bud.") },
+              30_000,
+            ),
+            notSee("Try again"),
+          ]);
+          await shoot(`engine-profile-skill-own-${tag}`, "dark");
+          await steps(`engine-profile-skill-agent-${tag}`, [
+            tap({ id: "back", text: "Back to profile" }),
+            waitFor({ id: "bot-profile" }, 20_000),
+            scrollTo({ text: lit("seed, Sows the next row.") }, "DOWN", SETTINGS_SCROLL_MS),
+            tap({ text: lit("seed, Sows the next row.") }),
+            waitFor({ id: "profile-detail" }, 20_000),
+            see("Sows the next row."),
+            see({
+              id: "profile-skill-agent",
+              text: lit("One of Codex's own skills. Its text stays with Codex."),
+            }),
+            notSee({ id: "profile-document" }),
+            notSee("Try again"),
+          ]);
+          await shoot(`engine-profile-skill-agent-${tag}`, "dark");
+          await steps(`engine-profile-skill-back-${tag}`, [
             tap({ id: "back", text: "Back to profile" }),
             waitFor({ id: "bot-profile" }, 20_000),
           ]);
-          await shoot(`engine-profile-skill-${tag}`, "dark");
           await steps(`engine-profile-instruction-${tag}`, [
             scrollTo({ id: "profile-AGENTS.md" }, "UP", SETTINGS_SCROLL_MS),
             tap({ id: "profile-AGENTS.md" }),
