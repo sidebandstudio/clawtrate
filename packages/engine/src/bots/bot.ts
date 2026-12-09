@@ -32,6 +32,8 @@ export interface Bot {
   agent: BotAgent;
   model: string | null;
   effort: string | null;
+  /** Its turns run in the agent's faster, costlier mode only when true. */
+  fast: boolean;
   permissions: BotPermissions;
   createdAt: number;
 }
@@ -70,6 +72,11 @@ export function checkName(name: unknown): string {
 export function checkSetting(value: unknown, what: string): string | null {
   if (value === null || isText(value, TEXT_MAX_CHARS)) return value;
   throw new BotError("invalid", `the ${what} is one short line of text`);
+}
+
+export function checkFast(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  throw new BotError("invalid", "fast is true or false");
 }
 
 export function checkOneOf<T extends string>(list: readonly T[], value: unknown, what: string): T {
@@ -127,7 +134,7 @@ export function folderFor(name: string): string {
 
 /**
  * The bot a `bot.json` describes, or undefined when it is not one or names another folder.
- * A missing picture, model, effort or permissions takes its default; a wrong one is not a bot.
+ * A missing picture, model, effort, fast or permissions takes its default; a wrong one is not a bot.
  */
 export function parseBot(text: string, folder: string): Bot | undefined {
   let value: unknown;
@@ -141,6 +148,7 @@ export function parseBot(text: string, folder: string): Bot | undefined {
   const picture = value.picture ?? null;
   const model = value.model ?? null;
   const effort = value.effort ?? null;
+  const fast = value.fast ?? false;
   const permissions = value.permissions ?? "full";
   if (
     !isText(name, NAME_MAX_CHARS) ||
@@ -149,6 +157,7 @@ export function parseBot(text: string, folder: string): Bot | undefined {
     (picture !== null && !isPicture(picture)) ||
     (model !== null && !isText(model, TEXT_MAX_CHARS)) ||
     (effort !== null && !isText(effort, TEXT_MAX_CHARS)) ||
+    typeof fast !== "boolean" ||
     !isOneOf(PERMISSIONS, permissions)
   ) {
     return undefined;
@@ -160,6 +169,7 @@ export function parseBot(text: string, folder: string): Bot | undefined {
     agent,
     model,
     effort,
+    fast,
     permissions,
     createdAt: createdAt as number,
   };
@@ -167,7 +177,7 @@ export function parseBot(text: string, folder: string): Bot | undefined {
 
 /** `bot.json` as the engine writes it. */
 export function botJson(bot: Bot): string {
-  const { id, name, picture, agent, model, effort, permissions, createdAt } = bot;
-  const ordered = { id, name, picture, agent, model, effort, permissions, createdAt };
+  const { id, name, picture, agent, model, effort, fast, permissions, createdAt } = bot;
+  const ordered = { id, name, picture, agent, model, effort, fast, permissions, createdAt };
   return `${JSON.stringify(ordered, null, 2)}\n`;
 }

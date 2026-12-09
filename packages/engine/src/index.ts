@@ -69,7 +69,9 @@ export {
 } from "./tasks/state.ts";
 export {
   createTurnRunner,
+  FAILURE_TEXT_MAX_CHARS,
   FRESH_CONVERSATION_LINE,
+  MODEL_REFUSED_LINE,
   SESSION_IDLE_MS,
   SESSION_OPEN_WAIT_MS,
   STREAM_WRITE_MS,
@@ -130,6 +132,7 @@ export {
 } from "./subscriptions/record.ts";
 export type { LimitWindow, ShellSubscription, SubscriptionLimits } from "./wire/frames.ts";
 export type { AgentState, ShellAgent, SignInEnd } from "./wire/frames.ts";
+export { MODELS_EMPTY_KEEP_MS, MODELS_KEEP_MS, whyReadModels } from "./agents/models.ts";
 export {
   FOLLOW_LOOK_MS,
   INSTALL_HOLD_MS,

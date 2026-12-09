@@ -22,16 +22,19 @@
 // - stderr: read only to recognise known failures; never passed on.
 // - includePartialMessages: the reply's text arrives as it is written.
 // - resume: the conversation to carry on, when there is one; otherwise Claude Code starts one.
-// - model, effort: only when the bot names them.
+// - model, effort: only when the turn names them; Claude Code judges them.
+// - settings: the flag-tier `fastMode`, false unless the turn asks for fast, so the person's own
+//   setting of it does not run a bot faster and costlier unasked. A later turn's other model,
+//   effort or speed is applied to the live session with `setModel` and `applyFlagSettings`.
 // - mcpServers with mcpServersDelivery "initialize": the bot's tool server, sent in the start
 //   request over Claude Code's standard input, so its token is never in the program's arguments
 //   or environment, and the first prompt waits until Claude Code has taken the server.
 //
 // A task's name is asked of the same `claude` in one print-mode call (`claudeNameCall`), run
-// directly rather than through the SDK: the session's environment as given, the small model, no
-// tools (`--tools ""`), no hooks, no slash commands, no tool servers (`--strict-mcp-config` with
-// none given, left out where a managed tool-server file already decides them and would make
-// Claude Code refuse it), nothing saved (`--no-session-persistence`, left out on a version that
+// directly rather than through the SDK: the session's environment as given, the small model at
+// standard speed (`fastMode` false in its settings), no tools (`--tools ""`), no hooks, no slash
+// commands, no tool servers (`--strict-mcp-config` with none given, left out where a managed
+// tool-server file already decides them and would make Claude Code refuse it), nothing saved (`--no-session-persistence`, left out on a version that
 // refuses it), JSON output, the prompt on stdin.
 
 import { access } from "node:fs/promises";
@@ -39,8 +42,10 @@ import { isAbsolute } from "node:path";
 import type {
   CanUseTool,
   EffortLevel,
+  ModelInfo,
   Options,
   PermissionMode as ClaudeMode,
+  Query,
   SDKControlInterruptResponse,
   SDKMessage,
   SDKUserMessage,
@@ -60,6 +65,11 @@ export interface QueryLike extends AsyncIterable<SDKMessage> {
   }): Promise<SDKControlInterruptResponse | undefined>;
   /** In the SDK's implementation (`cancel_async_message`), not in its declared types. */
   cancelAsyncMessage?(uuid: string): Promise<boolean>;
+  /** The model for the turns that follow; none is Claude Code's own default. */
+  setModel(model?: string): Promise<void>;
+  /** Merges into the flag-tier settings of the live session: the effort and the fast mode here. */
+  applyFlagSettings(settings: Parameters<Query["applyFlagSettings"]>[0]): Promise<void>;
+  supportedModels(): Promise<ModelInfo[]>;
   close(): void;
 }
 
@@ -84,14 +94,6 @@ function claudeMode(mode: PermissionMode = "full-access"): ClaudeMode {
   if (mode === "ask") return "default";
   throw new Error(`Claude Code does not offer the "${mode}" permission mode`);
 }
-
-const EFFORTS: readonly string[] = [
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] satisfies EffortLevel[];
 
 /**
  * The `claude` to start: the absolute path given, or else the first `claude` on the session's PATH
@@ -148,9 +150,6 @@ export function queryOptions(
   callbacks: QueryCallbacks,
 ): Options {
   const permissionMode = claudeMode(input.permissionMode);
-  if (input.effort !== undefined && !EFFORTS.includes(input.effort)) {
-    throw new Error(`Claude Code has no "${input.effort}" effort`);
-  }
   const server = input.toolServer;
   return {
     pathToClaudeCodeExecutable: executable,
@@ -170,6 +169,7 @@ export function queryOptions(
     ...(input.resumeSessionId === undefined ? {} : { resume: input.resumeSessionId }),
     ...(input.model === undefined ? {} : { model: input.model }),
     ...(input.effort === undefined ? {} : { effort: input.effort as EffortLevel }),
+    settings: { fastMode: input.fast === true },
     ...(server === undefined
       ? {}
       : {
@@ -182,6 +182,38 @@ export function queryOptions(
           },
           mcpServersDelivery: "initialize",
         }),
+  };
+}
+
+/**
+ * The options of the query a look opens only to ask for the models: Claude Code's own and the
+ * person's settings, so their list is the one a session gets, with no hooks, tools, tool servers
+ * or saved conversation. Its prompt never gives a message, so nothing reaches a model.
+ */
+export function modelsQueryOptions(
+  input: {
+    readonly env: Readonly<Record<string, string>>;
+    readonly home?: string;
+    readonly cwd: string;
+  },
+  executable: string,
+  managedToolServers: boolean,
+): Options {
+  return {
+    pathToClaudeCodeExecutable: executable,
+    cwd: input.cwd,
+    env: {
+      ...claudeEnv(input.env, input.home),
+      ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+      CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
+    },
+    settingSources: ["user", "project", "local"],
+    settings: { disableAllHooks: true },
+    persistSession: false,
+    allowedTools: [],
+    mcpServers: {},
+    ...(managedToolServers ? {} : { strictMcpConfig: true }),
+    stderr: () => {},
   };
 }
 
@@ -229,7 +261,7 @@ export function claudeNameCall(
       "--tools",
       "",
       "--settings",
-      JSON.stringify({ disableAllHooks: true }),
+      JSON.stringify({ disableAllHooks: true, fastMode: false }),
       "--disable-slash-commands",
       ...(options.saveless ? [NO_SESSION_PERSISTENCE] : []),
       ...(options.managedToolServers ? [] : ["--strict-mcp-config"]),

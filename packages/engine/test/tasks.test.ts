@@ -709,3 +709,64 @@ describe("reads", () => {
     expect(listed(record, taskId)?.title).toBe("");
   });
 });
+
+describe("a task's own model, effort and speed", () => {
+  it("sets each field given, puts the bot's back with null, and refuses what is not one", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    expect(listed(record, taskId)).toMatchObject({
+      model: null,
+      effort: null,
+      fast: null,
+      fastUnavailable: false,
+    });
+    run(record, "task.model.set", { taskId, model: "gpt-a", effort: "high", fast: true });
+    expect(listed(record, taskId)).toMatchObject({ model: "gpt-a", effort: "high", fast: true });
+    run(record, "task.model.set", { taskId, effort: null, fast: false });
+    expect(listed(record, taskId)).toMatchObject({ model: "gpt-a", effort: null, fast: false });
+    run(record, "task.model.set", { taskId, model: null, fast: null });
+    expect(listed(record, taskId)).toMatchObject({ model: null, effort: null, fast: null });
+    // The same again changes nothing and writes nothing.
+    expect(run(record, "task.model.set", { taskId, model: null }).events).toEqual([]);
+
+    const refused = (payload: Record<string, unknown>) =>
+      run(record, "task.model.set", { taskId, ...payload }).receipt.error;
+    expect(refused({ taskId: "nobody", model: "gpt-a" })).toBe("That task does not exist.");
+    expect(refused({})).toBe("Name a model, an effort or fast.");
+    expect(refused({ model: "two\nlines" })).toBe(
+      "A model or an effort is one short line; fast is true or false.",
+    );
+    expect(refused({ model: "x".repeat(101) })).toBe(
+      "A model or an effort is one short line; fast is true or false.",
+    );
+    expect(refused({ fast: "yes" })).toBe(
+      "A model or an effort is one short line; fast is true or false.",
+    );
+    // Nothing checks a model against the agent's list: the agent's program judges it.
+    run(record, "task.model.set", { taskId, model: "not-in-any-list" });
+    expect(listed(record, taskId)?.model).toBe("not-in-any-list");
+    expect(record.snapshot(taskId).task).toMatchObject({ model: "not-in-any-list" });
+  });
+
+  it("is refused to a caller without operate", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const { port } = await serve(record);
+    const reader = await connect(port);
+    reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: READER });
+    expect(await reader.next()).toMatchObject({ t: "welcome", scopes: ["read"] });
+    reader.send({
+      t: "command",
+      id: "model-1",
+      kind: "task.model.set",
+      payload: { taskId, model: "gpt-a" },
+    });
+    expect(await reader.next()).toEqual({
+      t: "result",
+      id: "model-1",
+      ok: false,
+      reason: "not allowed",
+    });
+    expect(listed(record, taskId)?.model).toBeNull();
+  });
+});

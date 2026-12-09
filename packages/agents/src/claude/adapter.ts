@@ -5,12 +5,16 @@ import type {
   AgentAdapter,
   AgentCapabilities,
   AgentLook,
+  AgentModel,
   AgentSession,
   LookInput,
   NameTaskInput,
   OpenSessionInput,
   ProgramLaunch,
 } from "../adapter.ts";
+import type { Clock } from "../clock.ts";
+import { SYSTEM_CLOCK } from "../codex/rpc.ts";
+import { MODELS_READ_MS } from "../models.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
 import { readClaudeStatus } from "./status.ts";
 import {
@@ -22,9 +26,11 @@ import {
   findClaude,
   hasManagedToolServers,
   loadQuery,
+  modelsQueryOptions,
   NO_SESSION_PERSISTENCE_REFUSED,
   type RunQuery,
 } from "./launch.ts";
+import { readClaudeModels } from "./models.ts";
 import { ClaudeSession } from "./session.ts";
 
 export interface ClaudeAdapterOptions {
@@ -40,13 +46,15 @@ export interface ClaudeAdapterOptions {
   readonly startProgram?: StartProgram;
   /** Where an administrator's tool-server file would be; tests give their own. */
   readonly managedToolServersPath?: string;
+  /** Times the look's wait for the models and a session's changes; tests give their own. */
+  readonly clock?: Clock;
 }
 
 const CAPABILITIES: AgentCapabilities = {
   canSteer: true,
   canResumeAfterRestart: true,
   permissionModes: CLAUDE_PERMISSION_MODES,
-  hasSpeedOption: false,
+  hasSpeedOption: true,
 };
 
 export class ClaudeAdapter implements AgentAdapter {
@@ -67,10 +75,15 @@ export class ClaudeAdapter implements AgentAdapter {
     const run = this.#options.run ?? (await loadQuery());
     const log = this.#options.log ?? ((line: string) => console.warn(line));
     const newUuid = this.#options.newUuid ?? randomUUID;
-    return new ClaudeSession(input, { executable, run, log, newUuid });
+    const clock = this.#options.clock ?? SYSTEM_CLOCK;
+    return new ClaudeSession(input, { executable, run, log, newUuid, clock });
   }
 
-  /** `claude --version` and `claude auth status --json` of the `claude` a session would start. */
+  /**
+   * `claude --version` and `claude auth status --json` of the `claude` a session would start, then,
+   * once signed in and when `readModels` says so, its models, from a query opened only to ask for
+   * them: a program the look would not otherwise start.
+   */
   async look(input: LookInput): Promise<AgentLook> {
     const executable = await findClaude(input.env, this.#options.claudePath).catch(() => undefined);
     if (executable === undefined) return { found: false };
@@ -81,11 +94,44 @@ export class ClaudeAdapter implements AgentAdapter {
       const { code, stdout } = await runProgram(start, call, "Claude Code", input.signal);
       return { exitCode: code ?? -1, stdout };
     });
+    const seen = {
+      ...(status.version === undefined ? {} : { version: status.version }),
+      signedIn: status.signedIn,
+      ...(status.plan === undefined ? {} : { plan: status.plan }),
+    };
+    const wanted = input.readModels?.(seen) ?? true;
+    const models =
+      wanted && status.signedIn && !input.signal.aborted
+        ? await this.#models(input, executable)
+        : undefined;
     return {
       found: true,
       signedIn: status.signedIn,
       ...(status.plan === undefined ? {} : { plan: status.plan }),
+      ...(models === undefined ? {} : { models }),
     };
+  }
+
+  /**
+   * The models a query of `executable` reports; none when it gives none, or none within
+   * `MODELS_READ_MS`, when its query is closed.
+   */
+  async #models(input: LookInput, executable: string): Promise<AgentModel[] | undefined> {
+    const limit = new AbortController();
+    const stop = () => limit.abort();
+    input.signal.addEventListener("abort", stop, { once: true });
+    void (this.#options.clock ?? SYSTEM_CLOCK).sleep(MODELS_READ_MS).then(stop);
+    try {
+      const run = this.#options.run ?? (await loadQuery());
+      const managed = await hasManagedToolServers(this.#options.managedToolServersPath);
+      const options = modelsQueryOptions(input, executable, managed);
+      return await readClaudeModels(run, options, limit.signal);
+    } catch {
+      return undefined;
+    } finally {
+      input.signal.removeEventListener("abort", stop);
+      stop();
+    }
   }
 
   /** `claude auth login` of the `claude` a session would start. */

@@ -1,3 +1,5 @@
+import { BotError } from "../bots/files.ts";
+import { checkFast, checkSetting } from "../bots/bot.ts";
 import { stopTurn } from "../turns/commands.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
 import type { Command, Decider, Decision, NewEffect, NewEvent, StateView, Task } from "../types.ts";
@@ -93,6 +95,32 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (flag(command, "overPerson") !== true && task.titleSource === "person") return NOTHING;
     const payload = { title, source: "agent" };
     return { events: [{ kind: "task.titled", taskId: task.id, payload }], effects: [] };
+  },
+
+  /**
+   * What the task's turns run on, from its next turn; a turn running keeps its own. Each field
+   * given is set, null putting the bot's back. Nothing is checked against the agent's list of
+   * models: the list can be old or empty, and the agent's program is the judge.
+   */
+  "task.model.set"(state, command) {
+    const task = taskOf(state, command);
+    if (task === undefined) return { refused: "That task does not exist." };
+    const { payload } = command;
+    const change: Record<string, string | boolean | null> = {};
+    try {
+      if ("model" in payload) change.model = checkSetting(payload.model, "model");
+      if ("effort" in payload) change.effort = checkSetting(payload.effort, "effort");
+      if ("fast" in payload) change.fast = payload.fast === null ? null : checkFast(payload.fast);
+    } catch (error) {
+      if (error instanceof BotError)
+        return { refused: "A model or an effort is one short line; fast is true or false." };
+      throw error;
+    }
+    if (Object.keys(change).length === 0) return { refused: "Name a model, an effort or fast." };
+    if (Object.entries(change).every(([key, value]) => task[key as keyof Task] === value)) {
+      return NOTHING;
+    }
+    return { events: [{ kind: "task.model.set", taskId: task.id, payload: change }], effects: [] };
   },
 
   "task.pin"(state, command) {
