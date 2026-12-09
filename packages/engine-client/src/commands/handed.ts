@@ -4,6 +4,8 @@
 // the connected one. Nothing a file holds is logged.
 import {
   cleanFileName,
+  fromBase64,
+  type GatewayStamp,
   MAX_CHAT_FILE_BYTES,
   MAX_HANDED_FILES,
   ownPictureRead,
@@ -13,6 +15,7 @@ import {
   type HandedFileList,
 } from "@clawtrate/core";
 import type { Message, TaskFile } from "@clawtrate/engine/wire";
+import type { EngineClient } from "../client.ts";
 import { isHandedPicture } from "../fold/transcript.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
@@ -38,6 +41,43 @@ function handed(messages: readonly Message[]): { file: TaskFile; seq: number }[]
 
 const handedFile = (viewer: Viewer, key: string, id: string) =>
   handed(messagesOf(viewer, key)).find(({ file }) => file.id === id)?.file;
+
+/**
+ * A file the bot handed over in the task, for the host to save: its size as the engine gave it, and
+ * its bytes from the first, a `task.file` read at a time. The task must be one this client follows,
+ * and every read is held to the engine `stamp` names: once another engine or none is connected,
+ * the next read throws, as do a refused read, a piece that isn't where the last one ended and one
+ * that isn't base64. Counting the bytes against the size is the caller's.
+ */
+export function handedForSave(
+  client: EngineClient,
+  stamp: GatewayStamp,
+  taskId: string,
+  fileId: string,
+): { size: number; pieces(): AsyncGenerator<Uint8Array> } {
+  heldTo(client, stamp);
+  const messages = client.record(taskId)?.messages ?? NO_MESSAGES;
+  const file = handed(messages).find((each) => each.file.id === fileId)?.file;
+  if (file === undefined) throw new Error(FILE_FAILED);
+  return {
+    size: file.size,
+    async *pieces() {
+      for (let at = 0; ;) {
+        heldTo(client, stamp);
+        const read = (await client.read("task.file", { taskId, fileId, offset: at })) as {
+          offset: number;
+          bytes: string;
+          done: boolean;
+        };
+        const bytes = fromBase64(read.bytes);
+        if (bytes === null || read.offset !== at) throw new Error(FILE_FAILED);
+        if (bytes.length > 0) yield bytes;
+        at += bytes.length;
+        if (read.done || bytes.length === 0) return;
+      }
+    },
+  };
+}
 
 /** "Sent in chat" of a task's messages: the same list for the same messages. */
 const lists = new WeakMap<readonly Message[], HandedFileList>();

@@ -7,8 +7,10 @@ import {
   parseBridgeCommand,
   crossedRefusal,
   type ClawtrateState,
+  type HandedSaveResult,
   type HostInfo,
   macOSSetsUp,
+  NOT_OPEN_IN_VIEW,
   PendingSaves,
   T3_USUAL_ADDRESS,
 } from "@clawtrate/core";
@@ -30,7 +32,8 @@ import {
   utilityProcess,
   type WebContents,
 } from "electron";
-import { NotAvailable } from "@clawtrate/engine-client";
+import { fileTooLarge, NotAvailable } from "@clawtrate/engine-client";
+import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { execFile } from "node:child_process";
 import {
   chmodSync,
@@ -46,6 +49,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   realpath,
   rename,
@@ -102,7 +106,14 @@ import {
   findClaudeCode,
   runnableFile,
 } from "../setup/claude-code.ts";
-import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
+import {
+  ALREADY_SAVING,
+  safeFileName,
+  untilStopped,
+  writeExactly,
+  writePieces,
+  type SaveResult,
+} from "./save.ts";
 import {
   keychainCheckName,
   keepAside,
@@ -710,16 +721,7 @@ async function saveHeld(
   contents.on("render-process-gone", drop);
   contents.on("did-start-navigation", navigated);
   try {
-    const owner = BrowserWindow.fromWebContents(contents);
-    const options = {
-      defaultPath: join(app.getPath("downloads"), name),
-      properties: ["createDirectory", "showOverwriteConfirmation"] as Array<
-        "createDirectory" | "showOverwriteConfirmation"
-      >,
-    };
-    const chosen = owner
-      ? await dialog.showSaveDialog(owner, options)
-      : await dialog.showSaveDialog(options);
+    const chosen = await askWhere(contents, name);
     const data = saves.get(ticket);
     if (chosen.canceled || !chosen.filePath || !data) return { status: "cancelled" };
     return await writeExactly(
@@ -732,6 +734,54 @@ async function saveHeld(
     contents.removeListener("render-process-gone", drop);
     contents.removeListener("did-start-navigation", navigated);
     drop();
+  }
+}
+
+/** The system's save dialog, for the window of `contents`, starting in Downloads with `name`. */
+function askWhere(contents: WebContents, name: string) {
+  const owner = BrowserWindow.fromWebContents(contents);
+  const options = {
+    defaultPath: join(app.getPath("downloads"), name),
+    properties: ["createDirectory", "showOverwriteConfirmation"] as Array<
+      "createDirectory" | "showOverwriteConfirmation"
+    >,
+  };
+  return owner ? dialog.showSaveDialog(owner, options) : dialog.showSaveDialog(options);
+}
+
+/**
+ * Show the save dialog for a file a bot handed over on the engine, and write it where the person
+ * chooses a piece at a time, as the engine serves it. The window or its page going stops it, as
+ * does the engine answering no more; then nothing of it is left and the target is as it was.
+ */
+async function saveHanded(
+  contents: WebContents,
+  name: string,
+  file: { size: number; pieces(): AsyncGenerator<Uint8Array> },
+): Promise<SaveResult> {
+  const gone = new AbortController();
+  const drop = () => gone.abort();
+  const navigated = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
+    if (details.isMainFrame && !details.isSameDocument) drop();
+  };
+  contents.once("destroyed", drop);
+  contents.on("render-process-gone", drop);
+  contents.on("did-start-navigation", navigated);
+  try {
+    const chosen = await askWhere(contents, name);
+    if (chosen.canceled || !chosen.filePath || gone.signal.aborted) return { status: "cancelled" };
+    const result = await writePieces(
+      { readFile, writeFile, rename, rm, stat, open },
+      chosen.filePath,
+      file.size,
+      untilStopped(file.pieces(), gone.signal),
+    );
+    // A page that went is answered as one whose dialog was closed: nothing is said there.
+    return gone.signal.aborted && result.status === "failed" ? { status: "cancelled" } : result;
+  } finally {
+    contents.removeListener("destroyed", drop);
+    contents.removeListener("render-process-gone", drop);
+    contents.removeListener("did-start-navigation", navigated);
   }
 }
 
@@ -1047,6 +1097,49 @@ async function main(): Promise<void> {
     // The bytes move out of the request, which Electron keeps until the answer: one copy, here.
     const ticket = saves.hold(event.sender.id, data);
     return saveHeld(saves, ticket, event.sender, safeFileName(file?.name));
+  });
+  // Saving a file a bot handed over, on the engine: the page names it by the engine's ids and the
+  // engine its row was drawn from, never by its bytes or a path. Only a file of a task the page has
+  // open, up to the engine's own limit, and one save of a file at a time.
+  const handedSaves = new Set<string>();
+  ipcMain.handle("clawtrate:saveHanded", async (event, raw: unknown): Promise<HandedSaveResult> => {
+    const file = raw as {
+      taskId?: unknown;
+      fileId?: unknown;
+      name?: unknown;
+      stamp?: { gatewayId?: unknown; target?: unknown } | null;
+    } | null;
+    const { taskId, fileId } = file ?? {};
+    if (engine === null) throw new NotAvailable();
+    if (typeof taskId !== "string" || typeof fileId !== "string") throw new Error("invalid file");
+    if (!sessions.get(event.sender.id)?.openTasks().has(taskId)) throw new Error(NOT_OPEN_IN_VIEW);
+    const stamp = {
+      gatewayId: typeof file?.stamp?.gatewayId === "string" ? file.stamp.gatewayId : null,
+      target: Number(file?.stamp?.target),
+    };
+    const name = safeFileName(file?.name);
+    // Refused before any dialog, as a value: IPC would put its own words before an error's.
+    const refused = (message: string): SaveResult => ({
+      status: "failed",
+      message,
+      target: "absent",
+    });
+    let handed: ReturnType<typeof engine.handedFile>;
+    try {
+      handed = engine.handedFile(stamp, taskId, fileId);
+    } catch (error) {
+      return refused(error instanceof Error ? error.message : String(error));
+    }
+    if (handed.size > MAX_SENT_FILE_BYTES) return refused(fileTooLarge(name));
+    const key = JSON.stringify([taskId, fileId]);
+    // Still being saved from an earlier press: nothing failed, and that save says how it ended.
+    if (handedSaves.has(key)) return { status: "busy", message: ALREADY_SAVING };
+    handedSaves.add(key);
+    try {
+      return await saveHanded(event.sender, name, handed);
+    } finally {
+      handedSaves.delete(key);
+    }
   });
   // A picture of the conversation, opened in the system's default app for its type (#1385):
   // a PNG the page drew arrives, never a path; only a whole PNG is written, to a file of this
