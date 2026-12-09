@@ -40,8 +40,8 @@ const NOT_ASKED =
 const SETTLING = "Your own settings are being changed; try again in a moment.";
 const ONE_A_TURN = "You have already made a bot in this turn; one turn makes at most one.";
 const NOTHING_TO_UNDO = "That bot has been removed already, so there is nothing to undo.";
-const USED =
-  "Someone has used that bot since it was made, so it cannot be undone. Remove it instead.";
+const usedLine = (name: string) =>
+  `${name} has been used since it was made, so this can't be undone. Remove it instead.`;
 
 const refused = (text: string) => ({ text, error: true });
 
@@ -516,7 +516,7 @@ describe("bot.make.undo", () => {
         expect((result as { receipt: { error: string | null } }).receipt.error).toBeNull();
       }
       await e.finish();
-      expect(e.undo(made.makeId)).toMatchObject({ status: "refused", error: USED });
+      expect(e.undo(made.makeId)).toMatchObject({ status: "refused", error: usedLine(name) });
       expect(e.bot(made.id)?.status).toBe("ready");
     };
     const task = (id: string) => String(e.commit("task.create", { botId: id }).events[0]?.taskId);
@@ -555,6 +555,15 @@ describe("bot.make.undo", () => {
     await used("Renamed", (id) => e.commit("task.rename", { taskId: task(id), title: "Plan" }));
     await used("Pinned", (id) => e.commit("task.pin", { taskId: e.mainOf(id), pinned: true }));
     await used("Archived", (id) => e.commit("task.archive", { taskId: task(id) }));
+
+    // Renamed by the person: named as it is now, made one line.
+    const renamed = await e.make("ada", "Before");
+    e.commit("bot.rename", { botId: renamed.id, name: "Now  \u2028 named" });
+    await e.finish();
+    expect(e.undo(renamed.makeId)).toMatchObject({
+      status: "refused",
+      error: usedLine("Now named"),
+    });
 
     // Removed by the person.
     const removed = await e.make("ada", "Removed");

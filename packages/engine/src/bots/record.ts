@@ -40,8 +40,9 @@ import {
 } from "./bot.ts";
 import type { BotFailure, BotStatus, ShellBot } from "../wire/frames.ts";
 import { BotError, isDeviceName } from "./files.ts";
-import { checkInstructions } from "./index.ts";
+import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { nameInLine } from "./make.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
 
@@ -87,6 +88,8 @@ export interface BotView {
   botTurnRunning(id: string): boolean;
   /** The bot's agent's list as kept, as JSON, and what it was reported under; nulls before one. */
   keptCommands(id: string): { commands: string | null; under: string | null } | undefined;
+  /** The message whose line is the bot's own rename `renameId`, and its task. */
+  renameLine(renameId: string): { messageId: string; taskId: string } | undefined;
 }
 
 type Row = Record<string, unknown>;
@@ -174,6 +177,18 @@ export function botView(db: DatabaseSync): BotView {
         )
         .get(id);
       return row !== undefined;
+    },
+    renameLine(renameId) {
+      const row = db
+        .prepare(
+          `SELECT id, task_id FROM messages WHERE line_json IS NOT NULL
+             AND json_extract(line_json, '$.kind') = 'bot-renamed'
+             AND json_extract(line_json, '$.renameId') = ?`,
+        )
+        .get(renameId);
+      return row === undefined
+        ? undefined
+        : { messageId: String(row.id), taskId: String(row.task_id) };
     },
     keptCommands(id) {
       const row = db.prepare("SELECT commands_json, commands_under FROM bots WHERE id = ?").get(id);
@@ -284,6 +299,10 @@ function settled(payload: Payload): Decision {
 }
 
 const WORKING = "That bot is working on a task. Stop it first.";
+const BUSY_SOURCE = "That bot is working on a task. Try again when it is done.";
+/** What a copy takes from the bot it copies, so its command never gives them. */
+const COPIED = ["soul", "instructions", "instructionsFrom"];
+const COPIED_REFUSED = "A copy takes its instructions and soul from the bot it copies.";
 const NOTHING_TO_UNDO = "The name has changed since, so there is nothing to undo.";
 
 /**
@@ -298,11 +317,17 @@ function renameOf(command: Command): Payload {
   return { id: command.id, by: "bot", ...(typeof taskId === "string" ? { taskId } : {}) };
 }
 
-/** A line in a task, after its last message. */
-function line(state: StateView, taskId: string, text: string, newId: () => string): NewEvent {
+/** A line in a task, after its last message, with the `line` an app shows it by, if any. */
+function line(
+  state: StateView,
+  taskId: string,
+  text: string,
+  newId: () => string,
+  shown?: Payload,
+): NewEvent {
   const ordinal = (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1;
   const payload = { messageId: newId(), role: "system", text, status: "whole", ordinal };
-  return { kind: "message.sent", taskId, payload };
+  return { kind: "message.sent", taskId, payload: shown ? { ...payload, line: shown } : payload };
 }
 
 /** The subscription a command names for a bot of `agent`: its default when it names none. */
@@ -342,18 +367,30 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     decide(() => {
       const { payload } = command;
       const name = checkName(payload.name);
-      if (typeof payload.job !== "string") throw new BotError("invalid", "a bot's job is text");
-      if (Buffer.byteLength(payload.job) > JOB_MAX_BYTES) {
+      // A bot's job is its `SOUL.md`: a soul given is the job, and no other is taken beside it.
+      const soul = payload.soul == null ? undefined : checkSoul(payload.soul);
+      const { job } = payload;
+      if (soul === undefined && typeof job !== "string") {
+        throw new BotError("invalid", "a bot's job is text");
+      }
+      if (soul !== undefined && job != null && (typeof job !== "string" || job.trim() !== "")) {
+        throw new BotError("invalid", SOUL_IS_JOB);
+      }
+      if (typeof job === "string" && Buffer.byteLength(job) > JOB_MAX_BYTES) {
         throw new BotError("too-large", "the job is too long");
       }
       const instructions = instructionsOf(state, payload);
       const { picture, stored } = storedPicture(payload.picture);
       const carried =
         (typeof stored?.bytes === "string" ? stored.bytes.length : 0) +
-        onWire(payload.job) +
-        (typeof instructions.instructions === "string" ? onWire(instructions.instructions) : 0);
+        (typeof job === "string" ? onWire(job) : 0) +
+        (typeof instructions.instructions === "string" ? onWire(instructions.instructions) : 0) +
+        (soul === undefined ? 0 : onWire(soul));
       if (carried > BOT_CREATE_CONTENT_MAX_BYTES) {
-        throw new BotError("too-large", "the picture, job and instructions are too large together");
+        throw new BotError(
+          "too-large",
+          "the picture, job, instructions and soul are too large together",
+        );
       }
       const agent = checkOneOf(AGENTS, payload.agent, "agent");
       const subscription = subscriptionFor(state, payload.subscription, agent);
@@ -369,14 +406,59 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "full", "permissions"),
         createdAt: command.at,
       };
-      // The job and the instructions stay in the work's payload until it settles, never in an event.
-      const work = { ...bot, botId: bot.id, job: payload.job, picture: stored, ...instructions };
+      // The job, the instructions and the soul stay in the work's payload until it settles, never
+      // in an event.
+      const work = {
+        ...bot,
+        botId: bot.id,
+        picture: stored,
+        ...instructions,
+        ...(soul === undefined ? { job } : { soul }),
+      };
       return {
         events: [
           { kind: "bot.reserved", payload: { bot, subscription } },
           mainTaskCreated(bot.id, newId()),
         ],
         effects: [{ kind: "bot.create", payload: work }],
+        made: [bot.id],
+      };
+    }),
+
+  /**
+   * A new bot from a ready one, named `name`: its label, settings and subscription as they are now, and
+   * its own files (see `createBot`'s `copyOf`) as they are when the folder is made. The work keeps
+   * only the source's id.
+   */
+  "bot.duplicate": (state, command, newId) =>
+    decide(() => {
+      if (COPIED.some((key) => key in command.payload)) return { refused: COPIED_REFUSED };
+      const source = state.bot(botIdOf(command));
+      if (source === undefined) return { refused: "That bot does not exist." };
+      if (source.status === "creating") return { refused: "That bot is still being made." };
+      if (source.status !== "ready") return { refused: `That bot is ${source.status}.` };
+      // Its files are read as they are: never while its agent may be writing them.
+      if (state.botTurnRunning(source.id)) return { refused: BUSY_SOURCE };
+      const name = checkName(command.payload.name);
+      const { label, picture, agent, model, effort, fast, permissions } = source;
+      const bot: Bot = {
+        id: freeId((id) => state.bot(id) !== undefined, folderFor(name)),
+        name,
+        ...withLabel(label),
+        picture,
+        agent,
+        model,
+        effort,
+        fast,
+        permissions,
+        createdAt: command.at,
+      };
+      return {
+        events: [
+          { kind: "bot.reserved", payload: { bot, subscription: source.subscription } },
+          mainTaskCreated(bot.id, newId()),
+        ],
+        effects: [{ kind: "bot.create", payload: { ...bot, botId: bot.id, copyOf: source.id } }],
         made: [bot.id],
       };
     }),
@@ -412,7 +494,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const name = row.previousName;
       return request(row, ["ready"], ({ id }) => ({
         kind: "bot.change",
-        payload: { botId: id, change: { name }, rename: { id: command.id, by: "undo" } },
+        payload: {
+          botId: id,
+          change: { name },
+          rename: { id: command.id, by: "undo", undoes: renameId },
+        },
       }));
     }),
 
@@ -510,7 +596,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       bot?: Bot;
       entry?: string | null;
       failure?: BotFailure;
-      rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string };
+      rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string; undoes?: string };
       requestId?: string;
       subscription?: string;
       makeId?: string;
@@ -554,12 +640,28 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       by: undone ? "person" : rename.by,
       previous: undone ? null : row.name,
     };
+    // An undo marks the line of the bot's own rename it undid, in the write that puts the name back.
+    const undid =
+      undone && rename.undoes !== undefined ? state.renameLine(rename.undoes) : undefined;
+    if (undid !== undefined) {
+      const payload = { renameId: rename.undoes, messageId: undid.messageId };
+      const marked = { kind: "bot.rename.undone", taskId: undid.taskId, payload };
+      return { events: [{ kind: "bot.settled", payload: patch }, marked], effects: [] };
+    }
     const { taskId } = rename;
     const said = rename.by === "bot" && taskId !== undefined && state.task(taskId) !== undefined;
     if (!said) return settled(patch);
     const text = `${row.name} renamed itself ${bot.name}.`;
+    const renamed = {
+      kind: "bot-renamed",
+      botId,
+      renameId: rename.id,
+      from: nameInLine(row.name),
+      to: nameInLine(bot.name),
+      undone: false,
+    };
     return {
-      events: [{ kind: "bot.settled", payload: patch }, line(state, taskId, text, newId)],
+      events: [{ kind: "bot.settled", payload: patch }, line(state, taskId, text, newId, renamed)],
       effects: [],
     };
   },
@@ -665,6 +767,16 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       botOf(event),
       "creating",
       typeof subscription === "string" ? subscription : undefined,
+    );
+  },
+  "bot.rename.undone"(db, event) {
+    db.prepare(
+      "UPDATE messages SET line_json = json_set(line_json, '$.undone', json('true')) WHERE id = ?",
+    ).run(String(event.payload.messageId));
+    db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
+      event.occurredAt,
+      event.sequence,
+      event.taskId,
     );
   },
   "bot.subscribed"(db, event) {

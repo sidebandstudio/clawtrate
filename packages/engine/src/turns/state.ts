@@ -255,7 +255,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // And its words, files and links leave the event that sent it, its reactions those that set them.
     db.prepare(
       `UPDATE events SET payload_json = json_set(payload_json, '$.text', '',
-         '$.files', json('[]'), '$.links', json('[]'))
+         '$.files', json('[]'), '$.copies', json('[]'), '$.links', json('[]'))
        WHERE task_id = ? AND kind = 'message.sent'
          AND json_extract(payload_json, '$.messageId') = ?`,
     ).run(event.taskId, messageId);

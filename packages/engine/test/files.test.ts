@@ -1035,7 +1035,7 @@ describe("a file the task holds, sent again by its id", () => {
   });
 
   it("leaves the other message's file whole when either message is removed", async () => {
-    const { home, port, release } = await started({ turns: [HOLD, SAY, SAY] });
+    const { home, port, release, engine: running } = await started({ turns: [HOLD, SAY, SAY] });
     const peer = await owner(port);
     const { taskId } = await botAndTask(peer);
     await command(peer, "message.send", { taskId, text: "First" });
@@ -1064,7 +1064,17 @@ describe("a file the task holds, sent again by its id", () => {
     // No message holds them: the bytes go.
     expect(await command(peer, "queued.cancel", { messageId: three })).toMatchObject({ ok: true });
     expect(listed(join(home, "files"))).toEqual([]);
+    // A removed message's stored event names no file: not its own copy, not the one it copied.
     release();
+    await running.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+    onTestFinished(() => db.close());
+    const sent = db
+      .prepare("SELECT payload_json AS text FROM events WHERE kind = 'message.sent'")
+      .all()
+      .map((row) => String(row.text))
+      .join("\n");
+    for (const id of [original, copy, later]) expect(sent).not.toContain(id);
   });
 
   it("answers an id that does not exist and another task's with the same whole answer", async () => {
