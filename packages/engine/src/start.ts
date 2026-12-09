@@ -1,6 +1,7 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
 import type { AgentAdapter } from "@clawtrate/agents";
 import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
+import { gatherBotSkills, linkBotSkills } from "./bots/index.ts";
 import {
   botCallers,
   botEffectHandlers,
@@ -321,6 +322,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       situation,
       tools,
       files: (taskFiles = createTaskFiles(folder, record, files)),
+      skills: {
+        link: (botId) => linkBotSkills(botsRoot, botId),
+        gather: (botId) => gatherBotSkills(botsRoot, botId),
+      },
     });
     const turns = runner;
     worker = record.startWorker({

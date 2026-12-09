@@ -24,7 +24,7 @@ import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task, TaskLink } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
-import { shownName } from "../bots/index.ts";
+import { shownName, type LeftSkill } from "../bots/index.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { TaskFiles } from "./files.ts";
@@ -106,6 +106,18 @@ export interface TurnRunnerOptions {
   tools?: ToolGrants;
   /** Hands the agent the files a person's message carries; without it, a turn gets none. */
   files?: TaskFiles;
+  /**
+   * Keeps a bot's own skills where its agent's program finds them: `link` before a session of the
+   * bot opens, `gather` after each of its turns. Each answers what it left where it was, which its
+   * task is told once. Without it neither is done.
+   */
+  skills?: BotSkills;
+}
+
+/** What the runner asks of the bots' folders about their skills. */
+export interface BotSkills {
+  link(botId: string): readonly LeftSkill[];
+  gather(botId: string): readonly LeftSkill[];
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -308,7 +320,18 @@ function newRunning(id: string, taskId: string): Running {
  * as it goes. At creation it stops what the last process left running.
  */
 export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
-  const { record, agents, resolveBot, live, clock, env = {}, situation, tools, files } = options;
+  const {
+    record,
+    agents,
+    resolveBot,
+    live,
+    clock,
+    env = {},
+    situation,
+    tools,
+    files,
+    skills,
+  } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
   /**
@@ -357,6 +380,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const report = (turn: Running, kind: string, payload: Payload) =>
     commitAs(turn.taskId, `${turn.id}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
 
+  /** Runs a step on the bot's skills; the task is told of each skill it left, once a skill. */
+  const skillStep = (taskId: string, botId: string, step: keyof BotSkills): void => {
+    let left: readonly LeftSkill[];
+    try {
+      left = skills?.[step](botId) ?? [];
+    } catch {
+      return; // The bot's folder could not be read now: the next step tries again.
+    }
+    for (const { name, path, key } of left) {
+      commitAs(taskId, `skill-left:${botId}:${key}:${path}`, "turn.skill.left", {
+        taskId,
+        name,
+        path,
+      });
+    }
+  };
+
   const closeSession = (taskId: string, held: Held): Promise<void> => {
     if (sessions.get(taskId) === held) sessions.delete(taskId);
     held.closeIdle?.();
@@ -389,6 +429,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     };
     // Its open items and requests are settled in the same commit.
     report(turn, "turn.end", { status, ...failed });
+    // A skill the agent made in its program's place comes into the bot's own.
+    if (turn.session !== undefined) skillStep(turn.taskId, turn.session.botId, "gather");
     if (status === "finished") markAnswered(turn);
     // A usage limit is the subscription's: a bot on another one goes on.
     if (failure?.kind === "usage_limit" && turn.session !== undefined) {
@@ -569,6 +611,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // A conversation made under one home cannot be carried on under another.
     const moved = earlier !== null && task.agentSubscription !== subscription;
     const resume = moved ? null : earlier;
+    skillStep(task.id, task.botId, "link");
     const start = situation?.start(task, messages, bot);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session.

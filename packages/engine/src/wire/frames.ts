@@ -157,7 +157,21 @@ export type TaskLine =
       job: string;
       jobCut: boolean;
       undone: boolean;
+    }
+  /**
+   * `skill-left`: the engine left a skill of the bot's agent where it was, outside the bot's
+   * `skills/` folder: `name` is the skill's folder name, one line, cut to `LINE_SKILL_CHARS`
+   * characters, or null when the place itself could not hold the bot's skills; `path` is where
+   * in the bot's folder, exactly, as `bot.workspace` takes it.
+   */
+  | {
+      kind: "skill-left";
+      name: string | null;
+      path: string;
     };
+
+/** The most characters of a skill's name a `skill-left` line shows. */
+export const LINE_SKILL_CHARS = 100;
 
 /**
  * A file a task's agent made, changed or removed, with what happened to it last: what `task.files`
@@ -189,7 +203,10 @@ export interface FolderEntry {
   size: number;
   /** When it last changed, in milliseconds since the epoch. */
   changedAt: number;
-  /** One of the engine's own files, which a person does not edit: `bot.json` and `CLAUDE.md`. */
+  /**
+   * One of the engine's own, which a person does not edit: `bot.json` and `CLAUDE.md`, and in
+   * `.claude/skills` and `.agents/skills` each link or copy the engine made of one of the bot's skills.
+   */
   engine: boolean;
 }
 

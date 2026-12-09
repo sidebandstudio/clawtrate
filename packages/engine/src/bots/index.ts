@@ -44,6 +44,7 @@ import {
   hashText,
   isDeviceName,
   confirmFolders,
+  PLAIN_NAME,
   readBytes,
   readFile,
   readPiece,
@@ -56,6 +57,14 @@ import {
   type Folder,
   type ReadResult,
 } from "./files.ts";
+import {
+  gatherSkills,
+  isEngineSkillEntry,
+  isSkillPlace,
+  linkSkills,
+  type LeftSkill,
+  type SkillCalls,
+} from "./skills.ts";
 import type { FolderEntry } from "../wire/frames.ts";
 
 export { PICTURE_MAX_BYTES } from "./bot.ts";
@@ -69,6 +78,15 @@ export type {
   PictureInput,
 } from "./bot.ts";
 export { BotError, type BotErrorCode } from "./files.ts";
+export {
+  BOT_SKILLS_MAX_BYTES,
+  SKILL_COPY_MARK,
+  SKILL_MAX_BYTES,
+  SKILL_MAX_ENTRIES,
+  SKILL_PLACES,
+  type LeftSkill,
+  type SkillCalls,
+} from "./skills.ts";
 
 /** The largest `bot.json` that is read. */
 export const BOT_JSON_MAX_BYTES = 64 * 1024;
@@ -105,7 +123,7 @@ export const BOT_OWN_FOLDERS = ["memory/", "skills/"] as const;
 export const BOT_ENGINE_FILES = ["bot.json", "CLAUDE.md"] as const;
 const OWN_FILES = new Set<string>(BOT_OWN_FILES);
 const ENGINE_FILES = new Set<string>(BOT_ENGINE_FILES);
-const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const SEGMENT = PLAIN_NAME;
 
 export interface NewBot {
   /** The folder to make, exactly; by default the first free one from the name. */
@@ -706,6 +724,20 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
   });
 }
 
+/**
+ * Before a session of the bot opens: each of its skills linked where its agent's program looks,
+ * `.claude/skills/` and `.agents/skills/` (see skills.ts). Answers what was left as it was.
+ */
+export const linkBotSkills = (root: string, id: string, calls?: SkillCalls): LeftSkill[] =>
+  guard(label(id), () => linkSkills(openBot(root, id).folder, calls));
+
+/**
+ * After a turn of the bot: each skill its agent made in either place comes into its `skills/`
+ * and is linked in both (see skills.ts). Answers what was left where it was.
+ */
+export const gatherBotSkills = (root: string, id: string, calls?: SkillCalls): LeftSkill[] =>
+  guard(label(id), () => gatherSkills(openBot(root, id).folder, calls));
+
 /** The parts of a path inside a bot's folder, with `/` between them; any other path is refused. */
 function partsInside(path: string): string[] {
   const parts = path.split("/");
@@ -871,7 +903,9 @@ export async function listBotFolder(
         kind: kindOf(entry),
         size: entry.size,
         changedAt: Math.floor(entry.mtimeMs),
-        engine: parts.length === 0 && ENGINE_FILES.has(name),
+        engine:
+          (parts.length === 0 && ENGINE_FILES.has(name)) ||
+          (isSkillPlace(parts) && isEngineSkillEntry(at, name)),
       });
     }
     confirmFolders(folders);
