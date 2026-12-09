@@ -578,8 +578,13 @@ export interface ShellSubscription {
  */
 export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked";
 
-/** How the last sign-in the engine started ended: signed in, or not by its end. */
-export type SignInEnd = "finished" | "not-finished";
+/**
+ * How the last sign-in the engine started ended: signed in, or not by its end (stopped, or
+ * today's sign-in's time or program ended). An away sign-in also ends `code-refused` (a code was
+ * written and its program ended without signing in), `expired` (the engine's limit ended it, or
+ * the program said its code ran out) or `failed` (it ended any other way before signing in).
+ */
+export type SignInEnd = "finished" | "not-finished" | "code-refused" | "expired" | "failed";
 
 /**
  * A model an agent's program offers, as the program named it: text to show, never instructions.
