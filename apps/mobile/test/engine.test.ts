@@ -268,13 +268,16 @@ describe("the app on an engine", () => {
       hasCard,
       path: null,
     });
-    expect(await runtime.client.readProfileSkills(botId, at)).toEqual({
-      rows: [
-        skill("prune", "Cuts back what has overgrown.", true),
-        skill("seed", "Sows the next row.", false),
-      ],
-      truncated: false,
-    });
+    // The engine lists what the agent offered once the first test's turn has said so: wait for it.
+    await vi.waitFor(async () =>
+      expect(await runtime.client.readProfileSkills(botId, at)).toEqual({
+        rows: [
+          skill("prune", "Cuts back what has overgrown.", true),
+          skill("seed", "Sows the next row.", false),
+        ],
+        truncated: false,
+      }),
+    );
     expect(await runtime.client.readProfileSkillCard(botId, at, "prune")).toEqual({
       text: "Cut back to the second bud.",
       cut: false,
