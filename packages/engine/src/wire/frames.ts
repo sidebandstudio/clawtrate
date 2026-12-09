@@ -446,6 +446,12 @@ export interface ShellBot {
   renameId: string | null;
   /** Goes up each time the list `bot.commands` answers changes: a client then reads it again. */
   commandsRev: number;
+  /**
+   * Goes up each time the bot's picture changes, its file replaced by one of the same name
+   * included: a client then reads `bot.picture` again. 1 for a bot made with a picture, 0 without;
+   * never down, and never a count an earlier bot of the same id had.
+   */
+  pictureRev: number;
 }
 
 /**
