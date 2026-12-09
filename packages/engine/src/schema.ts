@@ -528,6 +528,13 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE subscriptions ADD COLUMN home_changed INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 24,
+    // The line under a bot's name, as its `bot.json` keeps it beside the name.
+    sql: `
+      ALTER TABLE bots ADD COLUMN label TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

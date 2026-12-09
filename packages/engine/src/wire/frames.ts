@@ -306,10 +306,15 @@ export type BotStatus = "creating" | "ready" | "failed" | "removed";
  */
 export type BotFailure = BotErrorCode | "missing" | "interrupted";
 
+/** The line under a bot's name is at most this many characters. */
+export const BOT_LABEL_MAX_CHARS = 40;
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
   id: string;
   name: string;
+  /** The line under its name, kept beside the name in `bot.json`; null when it has none. */
+  label: string | null;
   picture: BotPicture | null;
   agent: BotAgent;
   /** Null is the agent's own default. */

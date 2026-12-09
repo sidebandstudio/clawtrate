@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, constants } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { cleanText } from "@clawtrate/agents";
 import {
   findHermesHomes,
   findOpenClawHomes,
@@ -18,7 +19,7 @@ import {
   type OpenClawMessage,
   type OpenClawSchedule,
 } from "@clawtrate/import";
-import { checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
+import { BOT_LABEL_MAX_CHARS, checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
 import { BotError, codeOf, hashText } from "../bots/files.ts";
 import { addSkillFile, BOT_FILE_MAX_BYTES, readBotFileBytes, writeBotFile } from "../bots/index.ts";
 import type { BotRow } from "../bots/record.ts";
@@ -127,6 +128,16 @@ const upper = (word: string): string =>
 
 const cut = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+
+/**
+ * The label a bot comes over with: the line the other product shows under its name, made one line
+ * and cut to fit a label, between whole characters; none when nothing is left.
+ */
+function labelOf(theme: string | undefined): string | undefined {
+  let label = cleanText(theme ?? "", BOT_LABEL_MAX_CHARS);
+  while (label.length > BOT_LABEL_MAX_CHARS) label = [...label].slice(0, -1).join("").trim();
+  return label === "" ? undefined : label;
+}
 
 /** A schedule kept by its home and job, whichever bot runs it. */
 const scheduleSource = (product: Product, home: OpenClawHome, schedule: OpenClawSchedule): string =>
@@ -722,6 +733,7 @@ export function importEffectHandlers(options: {
           const made = commit("import.bot", `bot:${hash(source)}`, {
             source,
             name: cut(bot.name.trim(), TITLE_MAX_CHARS) || bot.id,
+            label: labelOf(bot.theme),
             agent,
             picture: await pictureOf(bot, result.left),
           });

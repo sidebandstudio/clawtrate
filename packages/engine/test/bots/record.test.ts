@@ -35,7 +35,14 @@ import {
 } from "../../src/index.ts";
 import { checkInstructions } from "../../src/bots/index.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
-import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "../helpers.ts";
+import {
+  BEFORE_KEPT_COMMANDS,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "../helpers.ts";
 import { connect, owner, SECRET, serve, type Frame } from "../socket.ts";
 
 // A caller with less than the owner's scopes, for the one test that needs one.
@@ -201,6 +208,7 @@ describe("bots in the record", () => {
       "failure",
       "fast",
       "id",
+      "label",
       "model",
       "name",
       "nameBy",
@@ -213,6 +221,55 @@ describe("bots in the record", () => {
       "subscription",
     ]);
     expect(JSON.stringify(e.shells)).not.toContain(".removed");
+  });
+
+  it("gives a bot a label beside its name, in bot.json and the shell, and clears it", async () => {
+    const e = await engine();
+    await e.ready();
+    const kept = () =>
+      JSON.parse(readFileSync(join(e.root, "notes", "bot.json"), "utf8")) as object;
+    expect(e.history("notes").at(-1)).toMatchObject({ label: null });
+    expect(Object.keys(kept())).not.toContain("label");
+
+    await e.command("bot.update", { botId: "notes", label: "  Keeps the weekly notes  " });
+    expect(await e.settle("notes")).toMatchObject({
+      name: "Notes",
+      label: "Keeps the weekly notes",
+    });
+    expect(Object.keys(kept()).slice(0, 3)).toEqual(["id", "name", "label"]);
+    expect(e.row("notes")).toMatchObject({ label: "Keeps the weekly notes" });
+    // Another change keeps it.
+    await e.command("bot.update", { botId: "notes", model: "m-1" });
+    expect(await e.settle("notes")).toMatchObject({
+      label: "Keeps the weekly notes",
+      model: "m-1",
+    });
+
+    const refusal = "A bot's label is one line of at most 40 characters.";
+    for (const label of ["x".repeat(41), "Two\nlines", 5, "Tab\there"]) {
+      expect(await e.command("bot.update", { botId: "notes", label })).toMatchObject({
+        ok: false,
+        reason: refusal,
+      });
+    }
+    await e.command("bot.update", { botId: "notes", label: "x".repeat(40) });
+    expect(await e.settle("notes")).toMatchObject({ label: "x".repeat(40) });
+    for (const label of ["", null]) {
+      await e.command("bot.update", { botId: "notes", label: "Back" });
+      await e.settle("notes");
+      await e.command("bot.update", { botId: "notes", label });
+      expect(await e.settle("notes")).toMatchObject({ label: null });
+      expect(Object.keys(kept())).not.toContain("label");
+    }
+  });
+
+  it("opens a record from before labels with none", () => {
+    const path = recordPath();
+    testRecord(path).close();
+    const db = new DatabaseSync(path);
+    db.exec(`${BEFORE_KEPT_COMMANDS} UPDATE meta SET value = '23' WHERE key = 'schema_version';`);
+    db.close();
+    expect(testRecord(path).shell().bots).toMatchObject([{ id: "bot-1", label: null }]);
   });
 
   it("renames, updates and gives a picture, each with one write, shown in the shell", async () => {

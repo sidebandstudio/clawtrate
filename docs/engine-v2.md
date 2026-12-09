@@ -383,6 +383,10 @@ What is refused or held back:
 - `bot.workspace` lists a link as a link and never follows it. A connection reads one folder at a time; a second is refused with `STILL_READING`. `engine` marks `bot.json` and `CLAUDE.md`, the engine's own files.
 - A read writes nothing.
 
+### A bot's label
+
+The line under a bot's name. `bot.update` (and `bot.create`) take `label`: one line of at most `BOT_LABEL_MAX_CHARS` (40) characters, trimmed and checked as a name is; `null` or empty clears it. It is kept on the bot's row and beside the name in `bot.json` (absent there while there is none), and the shell's bot carries `label`, `null` for none. An import gives a bot the line its source shows under the name (an OpenClaw bot's `theme`), made one line and cut to fit. No tool of a bot's agent sets it.
+
 ### Commands and skills
 
 What a bot's agent offers to run by name (`bots/agent-commands.ts`). A session reports the list as a `commands` event; the engine keeps the last one on the bot's row, with the agent and subscription it came under. `bot.commands` (a read, scope `read`) answers `{ commands, at }`, each entry `{ name, kind, description?, hint? }` with `kind` `command` or `skill`: the program's words, shown and never followed. The shell's bot carries `commandsRev`, which goes up each time the list differs; a report of the list as kept writes nothing. A bot whose agent or subscription changes has no list until a session reports again.

@@ -93,6 +93,7 @@ export function botEffectHandlers(
         createBot(botsRoot, {
           id: text(payload, "botId"),
           name: text(payload, "name"),
+          ...(typeof payload.label === "string" && { label: payload.label }),
           job: text(payload, "job"),
           ...(typeof payload.instructions === "string" && { instructions: payload.instructions }),
           ...(typeof payload.instructionsFrom === "string" && {

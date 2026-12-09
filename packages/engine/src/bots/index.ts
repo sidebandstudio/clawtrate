@@ -21,6 +21,7 @@ import {
   BOT_FOLDER,
   PICTURE_MAX_BYTES,
   botJson,
+  checkLabel,
   checkName,
   checkFast,
   checkOneOf,
@@ -30,6 +31,7 @@ import {
   parseBot,
   PERMISSIONS,
   PICTURE_FILES,
+  withLabel,
   type Bot,
   type BotAgent,
   type BotPermissions,
@@ -58,7 +60,7 @@ import {
 } from "./files.ts";
 import type { FolderEntry } from "../wire/frames.ts";
 
-export { BOT_CREATE_CONTENT_MAX_BYTES, PICTURE_MAX_BYTES } from "./bot.ts";
+export { BOT_CREATE_CONTENT_MAX_BYTES, BOT_LABEL_MAX_CHARS, PICTURE_MAX_BYTES } from "./bot.ts";
 export type {
   Bot,
   BotAgent,
@@ -111,6 +113,8 @@ export interface NewBot {
   /** The folder to make, exactly; by default the first free one from the name. */
   id?: string;
   name: string;
+  /** The line under its name; none by default. */
+  label?: string | null;
   /** Who the bot is and its job: the first `SOUL.md`. */
   job: string;
   /** The first `AGENTS.md`, exactly as given; empty by default. */
@@ -129,6 +133,8 @@ export interface NewBot {
 
 export interface BotChange {
   name?: string;
+  /** Null clears it. */
+  label?: string | null;
   agent?: BotAgent;
   model?: string | null;
   effort?: string | null;
@@ -421,6 +427,7 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
     checkTime(createdAt);
     const fields = {
       name,
+      ...withLabel(checkLabel(input.label ?? null)),
       picture: picture?.picture ?? null,
       agent: checkOneOf(AGENTS, input.agent, "agent"),
       model: checkSetting(input.model ?? null, "model"),
@@ -521,13 +528,19 @@ export function listBots(root: string): BotList {
   });
 }
 
-/** Renames the bot or changes its agent, model, effort, fast or permissions: one write of `bot.json`. */
+/**
+ * Renames the bot or changes its label, agent, model, effort, fast or permissions: one write of
+ * `bot.json`.
+ */
 export function updateBot(root: string, id: string, change: BotChange): Bot {
   return guard(label(id), () => {
     const { folders, bot } = openBot(root, id, true);
+    const { label: _label, ...rest } = bot;
+    const label = change.label === undefined ? (bot.label ?? null) : checkLabel(change.label);
     const next: Bot = {
-      ...bot,
+      ...rest,
       name: change.name === undefined ? bot.name : checkName(change.name),
+      ...withLabel(label),
       agent: change.agent === undefined ? bot.agent : checkOneOf(AGENTS, change.agent, "agent"),
       model: change.model === undefined ? bot.model : checkSetting(change.model, "model"),
       effort: change.effort === undefined ? bot.effort : checkSetting(change.effort, "effort"),
