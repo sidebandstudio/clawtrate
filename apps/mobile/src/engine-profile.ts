@@ -1,18 +1,20 @@
 // The bot profile's reads on the engine, answered from what its client already holds (the bot as
 // the shell carries it, its agent's folded models) and from the engine's own reads of the bot's
-// instruction files (`bot.file`) and of what its agent offers by name (`bot.commands`). What the
-// engine doesn't give of a skill (on or off, a path, a card) is left out, never made up.
+// instruction files (`bot.file`), of what its agent offers by name (`bot.commands`) and of a skill
+// in the bot's own folder (`bot.skill`), whose card is its text. The agent's own skills have no
+// text here. What the engine doesn't give of a skill (on or off, a path) is left out, never made up.
 import {
   gatewayStamp,
   INSTRUCTION_FILES,
   sameStamp,
+  type AccountsState,
   type CatalogModel,
   type ClawtrateClient,
   type GatewayStamp,
   type InstructionFile,
   type ModelRef,
 } from "@clawtrate/core";
-import { DEFAULT_MODEL, type EngineClient } from "@clawtrate/engine-client";
+import { AGENT_NAMES, DEFAULT_MODEL, type EngineClient } from "@clawtrate/engine-client";
 
 export type ProfileReads = Pick<
   ClawtrateClient,
@@ -20,6 +22,7 @@ export type ProfileReads = Pick<
   | "readProfileSettings"
   | "readProfileInstruction"
   | "readProfileSkills"
+  | "readProfileSkillCard"
   | "readProfileModel"
 >;
 
@@ -33,10 +36,13 @@ function shown(text: string, max = TEXT_MAX) {
   return { text: text.slice(0, end), cut: true };
 }
 
-type Skill = { name: string; kind: string; description?: string };
+type Skill = { name: string; kind: string; description?: string; source?: string };
 type SkillRow = Awaited<ReturnType<ClawtrateClient["readProfileSkills"]>>["rows"][number];
 
-/** The skills `bot.commands` lists, by name and description; a malformed answer is refused. */
+/**
+ * The skills `bot.commands` lists, by name and description; one in the bot's own folder has a card,
+ * its text. A malformed answer is refused.
+ */
 function skillsOf(answer: unknown) {
   const listed = (answer as { commands?: unknown } | null)?.commands;
   if (!Array.isArray(listed)) throw new Error("The engine did not return this bot's skills.");
@@ -48,11 +54,21 @@ function skillsOf(answer: unknown) {
       name: shown(each.name, 256),
       description: shown(typeof each.description === "string" ? each.description : "", 2048),
       enabled: null,
-      hasCard: false,
+      hasCard: each.source === "bot",
       path: null,
     });
   }
   return { rows: [...rows.values()], truncated: false };
+}
+
+/** What an agent's own skill's card says in place of its text, in the desk's words. */
+export const agentSkillWords = (agent: string) =>
+  `One of ${agent}'s own skills. Its text stays with ${agent}.`;
+
+/** The agent a bot runs on, by the name the app shows: "Claude Code". */
+export function agentNameOf(accounts: AccountsState, botId: string): string {
+  const agent = accounts.bindings.find((each) => each.botId === botId)?.provider;
+  return (agent && (AGENT_NAMES as Record<string, string>)[agent]) || "the agent";
 }
 
 export function engineProfile(engine: EngineClient): ProfileReads {
@@ -120,6 +136,14 @@ export function engineProfile(engine: EngineClient): ProfileReads {
     },
     async readProfileSkills(botId, stamp) {
       return skillsOf(await readFor(botId, stamp, () => engine.read("bot.commands", { botId })));
+    },
+    async readProfileSkillCard(botId, stamp, name) {
+      const skill = (await readFor(botId, stamp, () =>
+        engine.read("bot.skill", { botId, name }),
+      )) as { name?: unknown; text?: unknown } | null;
+      if (skill?.name !== name || typeof skill.text !== "string")
+        throw new Error("The engine did not return this skill's instructions.");
+      return shown(skill.text);
     },
   };
 }

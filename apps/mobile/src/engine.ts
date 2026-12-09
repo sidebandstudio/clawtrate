@@ -111,8 +111,7 @@ export function engineClient(
         ...(stamp && { stamp }),
       }),
     ...engineProfile(engine),
-    // A skill's text: the engine has no read of it yet, and the profile asks for none here.
-    readProfileSkillCard: refuseRead,
+    // A skill's text is its card on the engine (`bot.skill`): no file of it is read by path.
     readProfileSkillFile: refuseRead,
     eraseDevicePairing: refuseRead,
     eraseDesktopSignIn: refuseRead,

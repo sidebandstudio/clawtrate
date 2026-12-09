@@ -36,6 +36,7 @@ import {
   profileWords,
   type createProfileReader,
 } from "../profile-read.ts";
+import { agentNameOf, agentSkillWords } from "../engine-profile.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Usage } from "./Usage.tsx";
@@ -759,8 +760,12 @@ export function BotProfile({
                               <Txt>{cleanValue(skill.description)}</Txt>
                             </Section>
                           )}
-                          {/* The engine gives a skill's name and description, not its text. */}
-                          {!engine && (
+                          {/* On the engine an agent's own skill has no text here: one line says so. */}
+                          {engine && skillKey === null ? (
+                            <Txt color="text-muted" testID="profile-skill-agent">
+                              {agentSkillWords(agentNameOf(state.accounts, bot.id))}
+                            </Txt>
+                          ) : (
                             <Section name="Instructions">
                               {skillKey !== null ? (
                                 <Result

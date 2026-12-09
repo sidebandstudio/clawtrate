@@ -2,6 +2,7 @@
 // scripted, reached over a socket as the phone reaches it. Out of tsconfig.node.json: the runtime
 // brings React Native's globals, which the engine's Node sources don't type-check under.
 import { randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ClawtrateState, KeyValueStore, WebSocketLike } from "@clawtrate/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -56,6 +57,7 @@ vi.mock("../src/host/index.ts", () => {
 const REPLY = "The beds are watered.";
 
 let engine: Engine;
+let home: string;
 let runtime: Runtime;
 let botId: string;
 
@@ -110,6 +112,7 @@ beforeAll(async () => {
           type: "commands",
           commands: [
             { name: "prune", kind: "skill", description: "Cuts back what has overgrown." },
+            { name: "seed", kind: "skill", description: "Sows the next row." },
             { name: "review", kind: "command", description: "Reviews the changes." },
           ],
         },
@@ -118,7 +121,7 @@ beforeAll(async () => {
     ],
   });
   engine = await startEngine({
-    home: join(tempDir("mobile-engine-"), "home"),
+    home: (home = join(tempDir("mobile-engine-"), "home")),
     ownerSecret,
     agents: new Map([["codex", agent]]),
     env: {},
@@ -195,7 +198,7 @@ describe("the app on an engine", () => {
         () => true,
       ),
       runtime.send({ type: "readComposerMenu", key: null, trigger: "/" }),
-      runtime.client.readProfileSkillCard(botId, at, "prune"),
+      runtime.client.readProfileSkillFile(botId, at, "skills/prune/SKILL.md"),
       runtime.client.eraseDevicePairing("ws://127.0.0.1:1/ws", []),
     ];
     for (const each of refused) await expect(each).rejects.toThrow(NOT_AVAILABLE);
@@ -252,19 +255,29 @@ describe("the app on an engine", () => {
       text: "Looks after the garden.\n",
       cut: false,
     });
-    // Its skills by name and description: the engine says nothing of on, off, a path or a card.
+    // Its skills by name and description, never on or off or a path: one in the bot's own folder
+    // has a card, its text; the agent's own has none, and none is read for it.
+    const folder = join(home, "bots", botId, "skills", "prune");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "SKILL.md"), "Cut back to the second bud.");
+    const skill = (name: string, description: string, hasCard: boolean) => ({
+      key: name,
+      name: { text: name, cut: false },
+      description: { text: description, cut: false },
+      enabled: null,
+      hasCard,
+      path: null,
+    });
     expect(await runtime.client.readProfileSkills(botId, at)).toEqual({
       rows: [
-        {
-          key: "prune",
-          name: { text: "prune", cut: false },
-          description: { text: "Cuts back what has overgrown.", cut: false },
-          enabled: null,
-          hasCard: false,
-          path: null,
-        },
+        skill("prune", "Cuts back what has overgrown.", true),
+        skill("seed", "Sows the next row.", false),
       ],
       truncated: false,
+    });
+    expect(await runtime.client.readProfileSkillCard(botId, at, "prune")).toEqual({
+      text: "Cut back to the second bud.",
+      cut: false,
     });
     // The fast switch saves, and the read after it shows what was saved: no false failure.
     for (const on of [true, false]) {

@@ -1169,7 +1169,7 @@ it("on the engine the profile has no Usage row, since one bot's usage is counts 
   }
 });
 
-it("on the engine, the profile names the model, shows no Effort it doesn't report, and shows a skill by name and description alone", async () => {
+it("on the engine, the profile names the model, shows no Effort it doesn't report, shows the bot's own skill with its text and the agent's with one line", async () => {
   const { client, open } = fixture();
   let view: ReactTestRenderer | undefined;
   try {
@@ -1200,13 +1200,31 @@ it("on the engine, the profile names the model, shows no Effort it doesn't repor
           name: { text: "prune", cut: false },
           description: { text: "Cuts back what has overgrown.", cut: false },
           enabled: null,
+          hasCard: true,
+          path: null,
+        },
+        {
+          key: "seed",
+          name: { text: "seed", cut: false },
+          description: { text: "Sows the next row.", cut: false },
+          enabled: null,
           hasCard: false,
           path: null,
         },
       ],
       truncated: false,
     });
-    const card = vi.spyOn(client, "readProfileSkillCard");
+    const card = vi
+      .spyOn(client, "readProfileSkillCard")
+      .mockResolvedValue({ text: "Cut back to the second bud.", cut: false });
+    // The bot's agent, as the engine's accounts bind it.
+    client.store.update((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        bindings: [{ ...state.accounts.bindings[0]!, botId, provider: "claude" }],
+      },
+    }));
     const file = vi.spyOn(client, "readProfileSkillFile");
     const session = createBridgeSession(client);
     runtime.mockReturnValue({
@@ -1248,18 +1266,39 @@ it("on the engine, the profile names the model, shows no Effort it doesn't repor
     expect(value.props.children).toBe("Garden Small");
     expect(tree()).not.toContain('"Effort"');
     expect(tree()).not.toContain("bot-fast-mode");
-    const skill = view!.root.find(
-      (node) =>
-        node.type === ("Pressable" as ReactTestInstance["type"]) &&
-        node.props.accessibilityLabel === "prune, Cuts back what has overgrown.",
-    );
+    const openSkill = (label: string) =>
+      act(async () =>
+        view!.root
+          .find(
+            (node) =>
+              node.type === ("Pressable" as ReactTestInstance["type"]) &&
+              node.props.accessibilityLabel === label,
+          )
+          .props.onPress({ nativeEvent: {} }),
+      );
+    const back = () =>
+      act(async () =>
+        view!.root
+          .find(
+            (node) =>
+              node.type === ("BackButton" as ReactTestInstance["type"]) &&
+              node.props.label === "Back to profile",
+          )
+          .props.onPress({ nativeEvent: {} }),
+      );
     expect(tree()).not.toContain("Status unavailable");
-    await act(async () => skill.props.onPress({ nativeEvent: {} }));
+    // The bot's own: its name, description and text, read from the engine.
+    await openSkill("prune, Cuts back what has overgrown.");
+    await act(() => until(() => tree().includes("Cut back to the second bud.")));
     expect(tree()).toContain("Use when…");
-    expect(tree()).toContain("Cuts back what has overgrown.");
-    expect(tree()).not.toContain("Instructions for this skill");
+    expect(card).toHaveBeenCalledExactlyOnceWith(botId, stamp, "prune");
+    await back();
+    // The agent's own: its name and description, and one grey line; nothing is read for it.
+    await openSkill("seed, Sows the next row.");
+    expect(tree()).toContain("Sows the next row.");
+    expect(tree()).toContain("One of Claude Code's own skills. Its text stays with Claude Code.");
     expect(tree()).not.toContain("doesn't include instructions");
-    expect(card).not.toHaveBeenCalled();
+    expect(card).toHaveBeenCalledOnce();
     expect(file).not.toHaveBeenCalled();
   } finally {
     await act(async () => view?.unmount());
