@@ -2,7 +2,10 @@
 // chip, and names the chips' tasks on the send (`linkKeys`). Only those are sent as `links`, which
 // the engine lets the task's bot read: a link in the text, typed or pasted, is text and grants
 // nothing.
-import { threadLinkMarkdown, type LinkedThread } from "@clawtrate/core";
+import { MAX_ARCHIVED_LISTED, threadLinkMarkdown, type LinkedThread } from "@clawtrate/core";
+import { LINK_ARCHIVED, LINK_GONE, type Task } from "@clawtrate/engine/wire";
+import type { EngineClient } from "../client.ts";
+import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 
 /**
@@ -15,13 +18,71 @@ export function linksOf(keys: readonly string[] | undefined): { links?: string[]
   return links.length === 0 ? {} : { links };
 }
 
+/** The bot of a task the list holds. */
+export const botOf = (client: EngineClient, taskId: string) =>
+  Object.values(client.state.tasksByBot)
+    .flat()
+    .find((task) => task.key === taskId)?.botId;
+
+/**
+ * The refusal of a chip whose task the list no longer holds, in the engine's words and with what
+ * became of it: archived when one of the bots' archived tasks (`botId`'s first) is it, else gone,
+ * as when that read fails.
+ */
+async function unlisted(client: EngineClient, botId: string | undefined, key: string) {
+  return (await archived(client, botId, key))
+    ? new EngineRefusal(LINK_ARCHIVED, key, "archived")
+    : new EngineRefusal(LINK_GONE, key, "gone");
+}
+
+async function archived(client: EngineClient, botId: string | undefined, key: string) {
+  const bots = [...new Set([botId ?? [], client.state.bots.map((bot) => bot.id)].flat())];
+  try {
+    for (const id of bots) {
+      const read = { botId: id, limit: MAX_ARCHIVED_LISTED };
+      const { tasks } = (await client.read("tasks.archived", read)) as { tasks: Task[] };
+      if (tasks.some((task) => task.id === key)) return true;
+    }
+  } catch {
+    // Not known: it is not there to link.
+  }
+  return false;
+}
+
+/**
+ * `linksOf`, once every task is one the list holds: a chip whose task it no longer holds stops the
+ * message before anything is sent, refused for that task, and its id is never sent.
+ */
+export async function checkedLinks(
+  client: EngineClient,
+  botId: string | undefined,
+  keys: readonly string[] | undefined,
+): Promise<{ links?: string[] }> {
+  const given = linksOf(keys);
+  const listed = new Set(
+    Object.values(client.state.tasksByBot)
+      .flat()
+      .map((task) => task.key),
+  );
+  const missing = given.links?.find((key) => !listed.has(key));
+  if (missing === undefined) return given;
+  throw await unlisted(client, botId, missing);
+}
+
 export const LINK_COMMANDS = {
-  /** The links of these tasks, for a chip: each a task the list holds on this engine. */
+  /**
+   * The links of these tasks, for a chip: each a task the list holds on this engine; none while
+   * not connected. For a send (`refuseUnlisted`), one it no longer holds is refused, naming it.
+   */
   async linkTasks(command, { client }): Promise<LinkedThread[]> {
     const { connection, tasksByBot } = client.state;
     const engineId = connection.gatewayId;
     if (connection.status !== "connected" || engineId === null) return [];
     const tasks = Object.values(tasksByBot).flat();
+    const gone = command.refuseUnlisted
+      ? command.keys.find((key) => !tasks.some((task) => task.key === key))
+      : undefined;
+    if (gone !== undefined) throw await unlisted(client, undefined, gone);
     return command.keys.flatMap((key) => {
       const task = tasks.find((each) => each.key === key);
       if (task === undefined) return [];

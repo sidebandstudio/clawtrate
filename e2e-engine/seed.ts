@@ -46,3 +46,35 @@ export async function seedTask(url: string, botId: string, label: string): Promi
   const { key } = await command<{ key: string }>(url, () => ({ type: "newTask", botId, label }));
   return key;
 }
+
+/** The host's connection, as a screen reads it, read with the archived tasks of `botId`. */
+export async function seedConnection(
+  url: string,
+  botId: string,
+): Promise<ClawtrateState["connection"]> {
+  let connection: ClawtrateState["connection"] | null = null;
+  await command(url, (state) => {
+    connection = state.connection;
+    return { type: "listArchived", botId };
+  });
+  return connection!;
+}
+
+/** The task `key` archived, as its menu's Archive does. */
+export async function seedArchive(url: string, key: string): Promise<void> {
+  await command(url, ({ connection }) => ({
+    type: "archiveTask",
+    key,
+    stop: false,
+    stamp: { gatewayId: connection.gatewayId, target: connection.target },
+  }));
+}
+
+/** The task `key` deleted, as its menu's Delete does. */
+export async function seedDelete(url: string, key: string): Promise<void> {
+  await command(url, ({ connection }) => ({
+    type: "deleteTask",
+    key,
+    stamp: { gatewayId: connection.gatewayId, target: connection.target },
+  }));
+}

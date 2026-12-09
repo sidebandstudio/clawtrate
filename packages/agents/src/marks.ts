@@ -25,28 +25,45 @@ export const mark = (name: MarkName): { open: string; close: string } => ({
 });
 
 // What a reader may not see or may skip between a mark's characters: control and format
-// characters (zero-width ones, joiners, the direction overrides and isolates) and spaces.
-const IGNORED = "[\\p{Cc}\\p{Cf}\\s]*";
+// characters (zero-width ones, joiners, the direction overrides and isolates), what Unicode calls
+// default-ignorable (variation selectors, the combining grapheme joiner, the Hangul fillers) and
+// spaces.
+const SKIP = "\\p{Cc}\\p{Cf}\\p{Default_Ignorable_Code_Point}\\s";
+const IGNORED = `[${SKIP}]*`;
+// Letters of other scripts, and brackets, slashes and a minus, that normalisation leaves as they
+// are, each before the character of a mark it looks like.
+const LOOK_ALIKES = new Map(
+  "аaсcԁdеeһhіiӏlоoѕsԝwɡgοoνvαaАAВBСCЕEНHІIМMОOТTЅSԜWΑAΒBΕEΗHΙIΜMΝNΟOΤT˂<ᐸ<〈<⟨<˃>ᐳ>〉>⟩>∕/⁄/⧸/−-˗-"
+    .match(/../gu)!
+    .map((pair) => [...pair] as [string, string]),
+);
+/** The characters that read as `char`: itself, its compatibility forms here, and its look-alikes. */
+const readAs = (char: string): string =>
+  [char, ..."＜﹤\u2329＞﹥\u232a／", ...LOOK_ALIKES.keys()]
+    .filter((each) => (LOOK_ALIKES.get(each.normalize("NFKC")) ?? each.normalize("NFKC")) === char)
+    .join("");
+const OPEN = readAs("<");
+const CLOSE = readAs(">");
+const SLASH = readAs("/");
 // A mark's name is lowercase letters and hyphens: nothing in it needs escaping.
 const spelled = (name: string): string => [...name].join(IGNORED);
 /** The `<` of an opening or closing mark, whatever is ignored between its characters, in any case. */
 const ANY_MARK = new RegExp(
-  `<(?=${IGNORED}(?:/${IGNORED})?(?:${MARKS.map(spelled).join("|")}))`,
+  `[${OPEN}](?=${IGNORED}(?:[${SLASH}]${IGNORED})?(?:${MARKS.map(spelled).join("|")}))`,
   "giu",
 );
 
-/** The most characters between a `<` and its `>` that are read for a mark: the longest, and room. */
+/**
+ * The most characters between a `<` and its `>` that are read for a mark, not counting what a
+ * reader skips: the longest, and room.
+ */
 const BRACKET_CHARS = Math.max(...MARKS.map((name) => name.length)) + 16;
 /** A `<` with what follows it up to a `>` near enough to hold a mark. */
-const BRACKETED = new RegExp(`<(?=([^<>]{1,${BRACKET_CHARS}})>)`, "gu");
-const SKIPPED = new RegExp(IGNORED.slice(0, -1), "gu");
-// Letters of other scripts that normalisation leaves as they are, each before the letter of a
-// mark it looks like.
-const LOOK_ALIKES = new Map(
-  "аaсcԁdеeһhіiӏlоoѕsԝwɡgοoνvαaАAВBСCЕEНHІIМMОOТTЅSԜWΑAΒBΕEΗHΙIΜMΝNΟOΤT"
-    .match(/../gu)!
-    .map((pair) => [...pair] as [string, string]),
+const BRACKETED = new RegExp(
+  `[${OPEN}](?=((?:${IGNORED}[^${OPEN}${CLOSE}${SKIP}]){1,${BRACKET_CHARS}}${IGNORED})[${CLOSE}])`,
+  "gu",
 );
+const SKIPPED = new RegExp(`[${SKIP}]`, "gu");
 const NAMES = new Set(MARKS.flatMap((name) => [name, `/${name}`]));
 /** What is between the brackets as the marks are spelled: compatibility forms, case and dashes folded. */
 const folded = (between: string): string =>
@@ -59,7 +76,7 @@ const folded = (between: string): string =>
 /**
  * `text` with the `<` of anything that reads as one of the application's marks changed, so it is
  * no mark: spelled with what a reader skips between its characters, in any case, or, up to a near
- * `>`, in letters that fold to a mark's. Every word an agent is given that the application did not
+ * `>`, in letters, brackets and slashes that fold to a mark's. Every word an agent is given that the application did not
  * write itself goes through it.
  */
 export const guardMarks = (text: string): string =>

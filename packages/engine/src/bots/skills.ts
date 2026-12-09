@@ -131,12 +131,16 @@ function namesIn(folders: Folder[], calls: SkillCalls): { names: string[]; more:
   return { names: more ? names.slice(0, PLACE_ENTRIES_MAX) : names, more };
 }
 
-/** A real folder holding a plain `SKILL.md`; undefined when it is not, null when it cannot be read. */
+/**
+ * A real folder holding a plain `SKILL.md` with one name; undefined when it is not, null when it
+ * cannot be read.
+ */
 function skillFolder(at: string, name: string): { dev: number; ino: number } | undefined | null {
   try {
     const entry = entryAt(join(at, name));
     if (entry?.isDirectory() !== true) return undefined;
-    return entryAt(join(at, name, "SKILL.md"))?.isFile() === true ? entry : undefined;
+    const file = entryAt(join(at, name, "SKILL.md"));
+    return file?.isFile() === true && file.nlink === 1 ? entry : undefined;
   } catch {
     return null;
   }

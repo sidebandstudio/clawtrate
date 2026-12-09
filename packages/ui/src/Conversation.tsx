@@ -107,6 +107,7 @@ import {
 } from "./Messages.tsx";
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
+import { SentLinksContext } from "./ThreadLink.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
@@ -154,27 +155,29 @@ function Turn({
               : null
           }
         >
-          {item.blocks.map((block, i) => {
-            if (block.kind !== "text" || !block.text.trim()) return null;
-            const cut = cutOf(item, i);
-            return (
-              <Fragment key={i}>
-                {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
-                <PersonText
-                  text={block.text}
-                  cut={cut}
-                  bubble={(words) => (
-                    <div className="msg" data-role={role}>
-                      <div className="bubble" title={time}>
-                        {words}
+          <SentLinksContext.Provider value={item.links ?? []}>
+            {item.blocks.map((block, i) => {
+              if (block.kind !== "text" || !block.text.trim()) return null;
+              const cut = cutOf(item, i);
+              return (
+                <Fragment key={i}>
+                  {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
+                  <PersonText
+                    text={block.text}
+                    cut={cut}
+                    bubble={(words) => (
+                      <div className="msg" data-role={role}>
+                        <div className="bubble" title={time}>
+                          {words}
+                        </div>
                       </div>
-                    </div>
-                  )}
-                />
-                <CutNotice text={block.text} cut={cut} />
-              </Fragment>
-            );
-          })}
+                    )}
+                  />
+                  <CutNotice text={block.text} cut={cut} />
+                </Fragment>
+              );
+            })}
+          </SentLinksContext.Provider>
           <SentFiles
             taskKey={taskKey}
             messageKey={item.idempotencyKey ?? item.messageId ?? null}
@@ -860,12 +863,15 @@ function EmptyState({
   body,
   busy = false,
   children,
+  note,
 }: {
   bot?: Bot | undefined;
   title: string;
   body: string | null;
   busy?: boolean;
   children?: ReactNode;
+  /** What became of its action, under it. */
+  note?: string | undefined;
 }) {
   return (
     <div className="transcript-wrap">
@@ -876,6 +882,7 @@ function EmptyState({
             <h1 tabIndex={-1}>{title}</h1>
             {body && <p>{body}</p>}
             {children && <div className="empty-actions">{children}</div>}
+            {note && <p role="alert">{note}</p>}
           </div>
         </div>
       </div>
@@ -1243,7 +1250,7 @@ export function Conversation({
    * A bot made with New bot, in its main conversation: its first message to send once the
    * conversation is open (`send`), or, not sent, the line with a button that asks it (#1444).
    */
-  setupAsk?: { state: SetupAsk["state"]; ask: () => void } | null;
+  setupAsk?: { state: SetupAsk["state"]; ask: () => void; refused?: string | undefined } | null;
   transcript: Transcript | undefined;
   /** Why the host refused to open this task, while this view doesn't hold it. */
   openError: string | null;
@@ -1615,7 +1622,12 @@ export function Conversation({
     );
   } else if (itemCount === 0 && !hasLive && setupAsk?.state === "unasked") {
     body = (
-      <EmptyState bot={bot} title={notAskedWords(bot.name)} body={null}>
+      <EmptyState
+        bot={bot}
+        title={notAskedWords(bot.name)}
+        body={null}
+        note={connection.engine ? setupAsk.refused : undefined}
+      >
         <button
           type="button"
           className="button"

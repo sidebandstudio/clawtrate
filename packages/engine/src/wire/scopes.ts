@@ -38,6 +38,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "subscription.add": "manage",
   "subscription.rename": "manage",
   "subscription.remove": "manage",
+  // It lets a program run on a folder again: the owner's own press, never a paired device's.
+  "subscription.home.confirm": "owner",
   "checkin.create": "manage",
   "checkin.update": "manage",
   "checkin.enable": "manage",
@@ -71,6 +73,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.workspace.file": "operate",
   // What the bot's agent offers to run by name: names and the program's words for them.
   "bot.commands": "read",
+  // A skill of the bot's own folder: its instruction file.
+  "bot.skill": "read",
 };
 
 /**

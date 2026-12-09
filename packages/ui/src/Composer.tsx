@@ -13,11 +13,15 @@ import {
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
   quotedMessage,
+  refusedLinkState,
+  refusedTaskId,
   type AttachmentInfo,
+  type LinkedThread,
   type Bot,
   type MenuRow,
   type OutgoingMessage,
   type Quote,
+  type RefusedLinkState,
   type Run,
   type SendLimits,
   type Transcript,
@@ -84,7 +88,8 @@ import {
   readingSent,
   useReadingAsk,
 } from "./work/reading-ask.ts";
-import { ThreadChipFace, ThreadLinksContext } from "./ThreadLink.tsx";
+import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
+import { draggedThread } from "./thread-links.ts";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
@@ -139,6 +144,12 @@ function writeDraft(key: string, text: string): void {
 // Beside a draft's words, the keys of the tasks added to it, in order, and nothing else about them:
 // kept the same way and as long as the words.
 const draftTasks = new Map<string, string[]>();
+/** A chip's refusal: the engine's sentence, and what became of its thread when it is that. */
+const linkRefusalOf = (error: unknown) => ({
+  reason: error instanceof Error ? error.message : String(error),
+  state: refusedLinkState(error),
+});
+
 function readDraftTasks(key: string): string[] {
   if (draftTasks.has(key)) return draftTasks.get(key)!;
   try {
@@ -289,6 +300,12 @@ export function Composer({
     },
     [draftKey],
   );
+  // A chip whose thread the engine refused to link, with its words, until it is removed or the
+  // composer moves to another task.
+  const [refusedLinks, setRefusedLinks] = useState<
+    Readonly<Record<string, { reason: string; state: RefusedLinkState | null }>>
+  >({});
+  useEffect(() => setRefusedLinks({}), [draftKey]);
   const [files, setFiles] = useState<Attached[]>([]);
   // Files live only in this window: a restart asks first while any wait here.
   useEffect(() => {
@@ -409,6 +426,14 @@ export function Composer({
     [gatewayNow, listedTask],
   );
   const linked = useMemo(() => linksNow(taskKeys), [linksNow, taskKeys]);
+  // Each chip's title as the list last held it, for a chip whose task it no longer holds.
+  const [titlesSeen, setTitlesSeen] = useState<Readonly<Record<string, string>>>({});
+  useEffect(() => {
+    const fresh = linked.filter(({ link, title }) => title && titlesSeen[link.key] !== title);
+    if (fresh.length === 0) return;
+    const seen = Object.fromEntries(fresh.map(({ link, title }) => [link.key, title]));
+    setTitlesSeen((current) => ({ ...current, ...seen }));
+  }, [linked, titlesSeen]);
   /**
    * A task's link from a row's drag or an "@" row: its key, once, only for a task the list holds
    * on this gateway. Anything else (another key or gateway, a title, text) adds nothing.
@@ -416,7 +441,8 @@ export function Composer({
   const addTask = async (markdown: string): Promise<string | null> => {
     const link = parseThreadLinkMarkdown(markdown)?.link;
     const task = link && link.gateway === gatewayNow ? listedTask(link.key) : undefined;
-    if (!task) return null;
+    // A message never links its own thread.
+    if (!task || task.key === taskKey) return null;
     // And the client would link it: listed there too, its title carrying no credential it holds.
     const linkable = await bridge.invoke({ type: "linkTasks", keys: [task.key] }).catch(() => []);
     if (linkable.length === 0) return null;
@@ -474,7 +500,9 @@ export function Composer({
   const quotesRefused =
     quotesRefusal(tokens, quotes, withThreadLinks(text, linked), slashRows) ??
     tasksRefusal(tokens, linked.length, text, slashRows);
+  const linkRefused = taskKeys.map((key) => refusedLinks[key]?.reason).find(Boolean) ?? null;
   const refused =
+    linkRefused !== null ||
     files.some((file) => refusalOf(file) !== null) ||
     readingRefused !== null ||
     tooMuch ||
@@ -496,7 +524,11 @@ export function Composer({
     linked.length > 0;
   const canSend = hasContent && !refused && !uploading && !attaching;
   const refusalReason = refused
-    ? (quotesRefused ?? readingRefused ?? whole ?? "Remove the files that are too large to send.")
+    ? (linkRefused ??
+      quotesRefused ??
+      readingRefused ??
+      whole ??
+      "Remove the files that are too large to send.")
     : null;
 
   const stop = useCallback(
@@ -613,13 +645,29 @@ export function Composer({
       const words = text;
       const chips = tokens;
       // The tasks as they stand now, after any wait: the draft's keys and the client's list read
-      // again, and each link built by the client. What is cleared is exactly what is sent.
+      // again, and each link built by the client. What is cleared is exactly what is sent, and
+      // what the message links is exactly what its text shows. On the engine every chip goes, or
+      // the message waits: a chip whose task the list no longer holds says why on itself.
       const keysNow = readDraftTasks(draftKey);
-      const sent =
-        keysNow.length === 0
-          ? []
-          : await bridge.invoke({ type: "linkTasks", keys: keysNow }).catch(() => null);
-      if (sent === null) {
+      const engine = threadLinks?.engine === true;
+      let sent: LinkedThread[] | null | undefined = [];
+      if (keysNow.length > 0) {
+        const read = { type: "linkTasks", keys: keysNow } as const;
+        sent = await bridge
+          .invoke(engine ? { ...read, refuseUnlisted: true } : read)
+          .catch((error: unknown) => {
+            const key = refusedTaskId(error);
+            if (key === null || !keysNow.includes(key)) return null;
+            setRefusedLinks((current) => ({ ...current, [key]: linkRefusalOf(error) }));
+            return undefined;
+          });
+      }
+      if (sent === undefined) {
+        submitting.current = false;
+        send.settle(false);
+        return;
+      }
+      if (sent === null || (engine && sent.length < keysNow.length)) {
         submitting.current = false;
         send.settle(false);
         onNotice({
@@ -639,6 +687,7 @@ export function Composer({
       setFiles([]);
       setTokens([]);
       setTaskKeys((current) => current.filter((key) => !sentKeys.includes(key)));
+      setRefusedLinks({});
       setPicker(null);
       const putBack = () => {
         setTextState((current) => {
@@ -675,7 +724,8 @@ export function Composer({
         ...(asked ? [asked.id] : []),
       ];
       // The chips' tasks, only when there are any: a send without chips is the command it was.
-      const links = sentKeys.length > 0 ? { linkKeys: sentKeys } : {};
+      const linkKeys = sentKeys;
+      const links = linkKeys.length > 0 ? { linkKeys } : {};
       try {
         if (how === "new-task") {
           const { key } = await bridge.invoke({
@@ -717,10 +767,17 @@ export function Composer({
       } catch (error) {
         putBack();
         send.settle(false);
-        onNotice({
-          title: how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
-          reason: error instanceof Error ? error.message : String(error),
-        });
+        const reason = error instanceof Error ? error.message : String(error);
+        // A link the engine refused says why on its own chip, as a refused file does.
+        const linkKey = refusedTaskId(error);
+        if (linkKey !== null && linkKeys.includes(linkKey))
+          setRefusedLinks((current) => ({ ...current, [linkKey]: linkRefusalOf(error) }));
+        else
+          onNotice({
+            title:
+              how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
+            reason,
+          });
       } finally {
         submitting.current = false;
         send.settle(true);
@@ -737,6 +794,7 @@ export function Composer({
       files,
       tokens,
       linked,
+      threadLinks,
       setTaskKeys,
       quotes,
       place,
@@ -1227,6 +1285,8 @@ export function Composer({
   const carriesThread = (event: DragEvent<HTMLDivElement>) =>
     event.dataTransfer.types.includes(THREAD_DRAG_TYPE);
   const onDragOver = (event: DragEvent<HTMLDivElement>) => {
+    // This task's own row is not taken: no highlight, and the drop does nothing.
+    if (carriesThread(event) && draggedThread() === taskKey) return;
     event.preventDefault();
     if (!carriesThread(event)) return;
     event.dataTransfer.dropEffect = "link";
@@ -1567,20 +1627,38 @@ export function Composer({
                     gatewayNow,
                     threadLinks?.tasks ?? [],
                   );
+                  const linkRefusal = refusedLinks[key];
+                  // On the engine, a thread the list no longer holds keeps the title it was last
+                  // listed with, on its face and its Remove alike. A gateway's chip is as it was.
+                  const title =
+                    threadLinks?.engine && chip.state !== "open"
+                      ? (titlesSeen[key] ?? chip.title)
+                      : chip.title;
                   return (
                     <li
                       key={key}
                       className="thread-link"
                       data-state={chip.state === "open" ? undefined : chip.state}
+                      data-tone={linkRefusal ? "danger" : undefined}
                       data-testid="thread-chip"
                     >
-                      <ThreadChipFace chip={chip} />
+                      {linkRefusal?.state ? (
+                        <ThreadStateFace title={title} state={linkRefusal.state} />
+                      ) : linkRefusal ? (
+                        <>
+                          <b title={title}>{title}</b>
+                          <span className="thread-link-why">{linkRefusal.reason}</span>
+                        </>
+                      ) : (
+                        <ThreadChipFace chip={{ ...chip, title }} />
+                      )}
                       <button
                         type="button"
                         className="chip-remove"
-                        aria-label={`Remove ${chip.title}`}
+                        aria-label={`Remove ${title}`}
                         onClick={() => {
                           setTaskKeys((current) => current.filter((each) => each !== key));
+                          setRefusedLinks(({ [key]: _gone, ...rest }) => rest);
                           focusRef.current?.focus();
                         }}
                       >

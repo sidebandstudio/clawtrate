@@ -1,10 +1,53 @@
 // A thread linked in a message on the engine: "@" lists the bot's other tasks, one chosen is a
-// chip, and the message sent with it shows the thread it links.
+// chip, and the message sent with it shows the thread it links, as the engine says it is now. A
+// link the engine refuses says why on its own chip.
 
-import { expect, test } from "@playwright/test";
-import { seedBot, seedTask } from "./seed.ts";
+import { expect, test, type Page } from "@playwright/test";
+import { LINK_OWN_TASK, LINK_TOO_MANY } from "../packages/engine/src/wire/frames.ts";
+import { THREAD_STATE_WORDS } from "../packages/ui/src/thread-links.ts";
+import { seedArchive, seedBot, seedConnection, seedDelete, seedTask } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
+const tasksOf = (page: Page, bot: string) => page.getByRole("list", { name: `${bot}'s tasks` });
+const field = (page: Page) => page.getByTestId("composer-input");
+const chips = (page: Page) => page.locator(".composer").getByTestId("thread-chip");
+const sentChips = (page: Page) => page.getByTestId("transcript").locator(".thread-link");
+
+async function openBot(page: Page, bot: string): Promise<void> {
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .click();
+}
+
+/** The page, open on the task of `bot` titled `title`. */
+async function openTask(page: Page, bot: string, title: string): Promise<void> {
+  await page.goto(URL);
+  await openBot(page, bot);
+  await tasksOf(page, bot).getByTestId("task").filter({ hasText: title }).click();
+  await expect(field(page)).toBeVisible();
+}
+
+/** A chip for the task titled `title`, from "@" and its first word, once the composer shows it. */
+async function chip(page: Page, title: string): Promise<void> {
+  await field(page).fill(`@${title.split(" ")[0]}`);
+  await page.getByRole("option", { name: new RegExp(title) }).click();
+  await expect(chips(page).filter({ hasText: title })).toBeVisible();
+}
+
+async function send(page: Page, words: string): Promise<void> {
+  await field(page).fill(words);
+  await field(page).press("Enter");
+}
+
+/** Chips kept in the draft of the task `key`, as the composer keeps them, before the page opens. */
+async function keptChips(page: Page, botId: string, key: string, keys: string[]): Promise<void> {
+  const { gatewayUrl } = await seedConnection(URL, botId);
+  await page.addInitScript(
+    ([draft, kept]) => localStorage.setItem(`clawtrate.draft-tasks.${draft}`, kept!),
+    [`${gatewayUrl ?? ""}|${key}`, JSON.stringify(keys)],
+  );
+}
 
 test('"@" on the engine lists a task, and the message sent with it links that thread', async ({
   page,
@@ -12,21 +55,117 @@ test('"@" on the engine lists a task, and the message sent with it links that th
   const botId = await seedBot(URL, "Fern");
   await seedTask(URL, botId, "Bed notes");
   await page.goto(URL);
-  await page
-    .getByTestId("bot-list")
-    .getByRole("button", { name: /^Fern\b/ })
-    .click();
-  const field = page.getByTestId("composer-input");
-  await expect(field).toBeVisible();
-  await field.fill("@");
+  await openBot(page, "Fern");
+  await expect(field(page)).toBeVisible();
+  await field(page).fill("@");
   const row = page.getByRole("option", { name: /Bed notes/ });
   await expect(row).toBeVisible();
   await row.click();
-  const chip = page.locator(".composer").getByTestId("thread-chip");
-  await expect(chip).toContainText("Bed notes");
-  await field.fill("Look at the beds");
-  await field.press("Enter");
-  const sent = page.getByTestId("transcript").locator(".thread-link");
-  await expect(sent).toContainText("Bed notes");
-  await expect(page.locator(".composer").getByTestId("thread-chip")).toHaveCount(0);
+  await expect(chips(page)).toContainText("Bed notes");
+  await send(page, "Look at the beds");
+  await expect(sentChips(page)).toContainText("Bed notes");
+  await expect(chips(page)).toHaveCount(0);
+});
+
+test("a sent message's chips say what became of their threads once its task opens again", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Thyme");
+  const archived = await seedTask(URL, botId, "Pond notes");
+  const deleted = await seedTask(URL, botId, "Shed list");
+  await seedTask(URL, botId, "Plan");
+  await openTask(page, "Thyme", "Plan");
+  await chip(page, "Pond notes");
+  await send(page, "First");
+  // The composer clears once the message is sent: the next chip is chosen after that.
+  await expect(sentChips(page)).toHaveCount(1);
+  await expect(field(page)).toHaveValue("");
+  await chip(page, "Shed list");
+  await send(page, "Second");
+  await expect(sentChips(page)).toHaveCount(2);
+  await seedArchive(URL, archived);
+  await seedDelete(URL, deleted);
+  // Away and back: the messages as the engine serves them now.
+  await openBot(page, "Thyme");
+  await tasksOf(page, "Thyme").getByTestId("task").filter({ hasText: "Plan" }).click();
+  const pond = sentChips(page).filter({ hasText: "Pond notes" });
+  await expect(pond).toHaveAttribute("data-state", "archived");
+  await expect(pond.locator(".thread-link-state")).toHaveText(THREAD_STATE_WORDS.archived);
+  const shed = sentChips(page).filter({ hasText: "Shed list" });
+  await expect(shed).toHaveAttribute("data-state", "gone");
+  await expect(shed.locator(".thread-link-state")).toHaveText(THREAD_STATE_WORDS.gone);
+});
+
+test("a link the engine refuses marks its own chip, and the words and chips stay", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Reed");
+  const plan = await seedTask(URL, botId, "Plan");
+  const bed = await seedTask(URL, botId, "Reed notes");
+  // The task's own thread, kept in its draft: the client lists it, and the engine refuses it.
+  await keptChips(page, botId, plan, [plan, bed]);
+  await openTask(page, "Reed", "Plan");
+  await expect(chips(page)).toHaveCount(2);
+  await send(page, "Look at these");
+  const own = chips(page).filter({ hasText: LINK_OWN_TASK });
+  await expect(own).toHaveAttribute("data-tone", "danger");
+  await expect(chips(page).filter({ hasText: "Reed notes" })).not.toHaveAttribute("data-tone");
+  await expect(field(page)).toHaveValue("Look at these");
+  await expect(chips(page)).toHaveCount(2);
+  await expect(page.getByTestId("transcript-turn")).toHaveCount(0);
+});
+
+test("a refusal of the whole list is the send's error, and marks no chip", async ({ page }) => {
+  const botId = await seedBot(URL, "Rowan");
+  const beds: string[] = [];
+  for (let n = 1; n <= 9; n += 1) beds.push(await seedTask(URL, botId, `Bed ${n}`));
+  // Last, so the list shows it first.
+  const plan = await seedTask(URL, botId, "Plan");
+  await keptChips(page, botId, plan, beds);
+  await openTask(page, "Rowan", "Plan");
+  await expect(chips(page)).toHaveCount(9);
+  await send(page, "All of them");
+  await expect(page.getByRole("group", { name: "Notifications" })).toContainText(LINK_TOO_MANY);
+  await expect(chips(page)).toHaveCount(9);
+  await expect(chips(page).and(page.locator('[data-tone="danger"]'))).toHaveCount(0);
+  await expect(field(page)).toHaveValue("All of them");
+});
+
+test('"Start as new task" with an archived chip makes no task, and the chip says why', async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Sage");
+  await seedTask(URL, botId, "Plan");
+  const bed = await seedTask(URL, botId, "Herb notes");
+  await openTask(page, "Sage", "Plan");
+  await chip(page, "Herb notes");
+  await seedArchive(URL, bed);
+  const rows = tasksOf(page, "Sage").getByTestId("task");
+  await expect(rows).toHaveCount(1);
+  await field(page).fill("Start fresh");
+  await page.keyboard.press("ControlOrMeta+Shift+Enter");
+  const marked = chips(page).filter({ hasText: "Herb notes" });
+  await expect(marked.locator(".thread-link-state")).toHaveText(THREAD_STATE_WORDS.archived);
+  await expect(marked).toHaveAttribute("data-tone", "danger");
+  await expect(field(page)).toHaveValue("Start fresh");
+  await expect(rows).toHaveCount(1);
+});
+
+test("a task's own row dragged onto its composer isn't taken; another task's is", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Ivy");
+  await seedTask(URL, botId, "Plan");
+  await seedTask(URL, botId, "Vine notes");
+  await openTask(page, "Ivy", "Plan");
+  const box = page.locator(".composer-box");
+  await tasksOf(page, "Ivy").getByTestId("task").filter({ hasText: "Plan" }).hover();
+  await page.mouse.down();
+  await box.hover({ position: { x: 40, y: 12 } });
+  await box.hover({ position: { x: 60, y: 14 } });
+  await expect(box).not.toHaveAttribute("data-drop");
+  await page.mouse.up();
+  await expect(chips(page)).toHaveCount(0);
+  await tasksOf(page, "Ivy").getByTestId("task").filter({ hasText: "Vine notes" }).dragTo(box);
+  await expect(chips(page)).toContainText("Vine notes");
 });

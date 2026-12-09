@@ -347,7 +347,15 @@ export type BridgeCommand =
    * The links of these tasks for a message or a copy (`linkTasks`): only those the sidebar lists on
    * the connected gateway whose titles carry no credential the client holds.
    */
-  | { type: "linkTasks"; keys: string[] }
+  | {
+      type: "linkTasks";
+      keys: string[];
+      /**
+       * For a send on the engine: a key its list no longer holds is refused, naming it
+       * (`refusedTaskId`), instead of left out. A gateway leaves it out as ever.
+       */
+      refuseUnlisted?: true;
+    }
   /** Attach the person's own library skill a "/" row offers to the task, at that revision (F-071). */
   | { type: "attachLibrarySkill"; key: string; skillId: string; revision: string }
   /** Take a library skill off the task again: the attach line's Undo (F-071). */
@@ -1471,7 +1479,68 @@ export type BridgeServerMessage =
   | { type: "hello"; info: HostInfo; state: ClawtrateState }
   | { type: "state"; state: ClawtrateState }
   | { type: "result"; id: string; ok: true; value?: unknown }
-  | { type: "result"; id: string; ok: false; error: string };
+  /**
+   * `taskId`: the one task the command named that its refusal is for (`refusedTaskId`); with it,
+   * `linkState` when that task can't be linked for being archived or gone (`refusedLinkState`).
+   */
+  | {
+      type: "result";
+      id: string;
+      ok: false;
+      error: string;
+      taskId?: string;
+      linkState?: RefusedLinkState;
+    };
+
+/**
+ * The task a refused command named that its refusal is for, when the host said so (on the engine,
+ * a thread a message links that it can't); null for any other error, and always on a gateway.
+ * The one field a bridge error carries besides its words.
+ */
+export function refusedTaskId(error: unknown): string | null {
+  const taskId =
+    typeof error === "object" && error !== null ? (error as { taskId?: unknown }).taskId : null;
+  return typeof taskId === "string" && SESSION_KEY_PATTERN.test(taskId) ? taskId : null;
+}
+
+/** Why a refused task can't be linked, when it is what has become of it: a chip says so in words of its own. */
+export type RefusedLinkState = "archived" | "gone";
+
+/** A refusal's `linkState`, only beside a task it names and only one of its two values; else null. */
+export function refusedLinkState(error: unknown): RefusedLinkState | null {
+  if (refusedTaskId(error) === null) return null;
+  const state = (error as { linkState?: unknown }).linkState;
+  return state === "archived" || state === "gone" ? state : null;
+}
+
+/** A refusal's task and, with it, its link state, as fields to copy onto what crosses a host. */
+export function refusalFields(error: unknown): { taskId?: string; linkState?: RefusedLinkState } {
+  const taskId = refusedTaskId(error);
+  if (taskId === null) return {};
+  const linkState = refusedLinkState(error);
+  return linkState === null ? { taskId } : { taskId, linkState };
+}
+
+/**
+ * A refusal that names its task, as a value: how it crosses a host whose transport keeps only an
+ * error's words (Electron's IPC). The window throws it again with `bridgeError`.
+ */
+export type CrossedRefusal = {
+  refusedFor: { error: string; taskId: string; linkState?: RefusedLinkState };
+};
+
+/** On such a host: a refusal that names its task as a value; any other error thrown as it is. */
+export function crossedRefusal(error: unknown): CrossedRefusal {
+  const fields = refusalFields(error);
+  if (fields.taskId === undefined) throw error;
+  return { refusedFor: { error: (error as Error).message, ...fields, taskId: fields.taskId } };
+}
+
+/** A bridge error as it arrives: its words, and the task it is for (and why) when one is named. */
+export function bridgeError(error: string, taskId?: unknown, linkState?: unknown): Error {
+  const fields = refusalFields({ taskId, linkState });
+  return fields.taskId === undefined ? new Error(error) : Object.assign(new Error(error), fields);
+}
 
 /** Messages a renderer sends over a web bridge socket. */
 export type BridgeClientMessage = { type: "command"; id: string; command: BridgeCommand };
@@ -2860,7 +2929,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "linkTasks":
       if (!Array.isArray(command.keys) || command.keys.length > MAX_LINKED_TASKS)
         throw new Error("invalid task list");
-      return { type: "linkTasks", keys: command.keys.map(sessionKey) };
+      if (command.refuseUnlisted !== undefined && command.refuseUnlisted !== true)
+        throw new Error("invalid task list");
+      return {
+        type: "linkTasks",
+        keys: command.keys.map(sessionKey),
+        ...(command.refuseUnlisted ? { refuseUnlisted: true as const } : {}),
+      };
     case "attachLibrarySkill":
       return {
         type: "attachLibrarySkill",

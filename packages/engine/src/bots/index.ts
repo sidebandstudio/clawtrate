@@ -68,7 +68,7 @@ import {
 } from "./skills.ts";
 import type { FolderEntry } from "../wire/frames.ts";
 
-export { PICTURE_MAX_BYTES } from "./bot.ts";
+export { BOT_CREATE_CONTENT_MAX_BYTES, PICTURE_MAX_BYTES } from "./bot.ts";
 export type {
   Bot,
   BotAgent,
@@ -386,16 +386,24 @@ function removeStaleCreates(root: string): void {
   }
 }
 
+// A control character other than a tab or a line break, which has no place in an instructions file
+// and would be six bytes on the wire: the largest text taken then fits a frame.
+// eslint-disable-next-line no-control-regex
+const NOT_IN_INSTRUCTIONS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+
 /**
- * Text a new bot's `AGENTS.md` can start with: well-formed, no NUL, at most
- * `INSTRUCTIONS_MAX_BYTES`. It is a file's content, so it is never changed.
+ * Text a new bot's `AGENTS.md` can start with: well-formed, no control character but a tab or a
+ * line break, at most `INSTRUCTIONS_MAX_BYTES`. It is a file's content, so it is never changed.
  */
 export function checkInstructions(text: unknown): string {
   if (typeof text !== "string" || !text.isWellFormed()) {
     throw new BotError("invalid", "a bot's instructions are text");
   }
-  if (text.includes("\0")) {
-    throw new BotError("invalid", "a bot's instructions cannot hold a NUL character");
+  if (NOT_IN_INSTRUCTIONS.test(text)) {
+    throw new BotError(
+      "invalid",
+      "a bot's instructions cannot hold a control character other than a tab or a line break",
+    );
   }
   if (Buffer.byteLength(text) > INSTRUCTIONS_MAX_BYTES) {
     throw new BotError("too-large", "the instructions are too long");
@@ -691,6 +699,69 @@ export function addSkillFile(
     }
     writeFile(folders, parts.at(-1) as string, bytes);
     return true;
+  });
+}
+
+/**
+ * For each of `names`, the bot's own file of that skill, by its path in the bot's folder, or
+ * undefined when it has none: its `skills/<name>/SKILL.md` first, else a skill the agent wrote as a
+ * folder of its own in `.claude/skills/` or `.agents/skills/`, as `listBotFiles` lists it. A
+ * `SKILL.md` is a plain file with one name, the name a plain one and its folder's exactly as the
+ * folder's listing gives it (where case is ignored, another case reaches the folder but is not its
+ * name), and no part of the way a link. Nothing is read inside it; a bot whose folder is not there
+ * has none. `bot.commands` and `bot.skill` both decide by it.
+ */
+export function ownSkillFiles(
+  root: string,
+  id: string,
+  names: readonly string[],
+): (string | undefined)[] {
+  let folder: string;
+  let listed: Set<string>;
+  let placed: Map<string, string>;
+  try {
+    folder = openBot(root, id).folder;
+    const skills = join(folder, "skills");
+    listed = new Set(entryAt(skills)?.isDirectory() === true ? readdirSync(skills) : []);
+    // The first place that has it: `.claude/skills` before `.agents/skills`.
+    placed = new Map();
+    for (const path of agentSkillFiles(folder)) {
+      const name = path.split("/")[2] as string;
+      if (!placed.has(name)) placed.set(name, path);
+    }
+  } catch {
+    return names.map(() => undefined);
+  }
+  return names.map((name) => {
+    if (!SEGMENT.test(name) || isDeviceName(name)) return undefined;
+    if (listed.has(name)) {
+      try {
+        const at = join(folder, "skills", name);
+        const file = entryAt(join(at, "SKILL.md"));
+        if (entryAt(at)?.isDirectory() === true && file?.isFile() === true && file.nlink === 1) {
+          return `skills/${name}/SKILL.md`;
+        }
+      } catch {
+        // Not readable: not the bot's.
+      }
+    }
+    return placed.get(name);
+  });
+}
+
+/** Which of `names` are skills whose file is the bot's own (see `ownSkillFiles`). */
+export const ownSkills = (root: string, id: string, names: readonly string[]): boolean[] =>
+  ownSkillFiles(root, id, names).map((file) => file !== undefined);
+
+/**
+ * The text of the bot's own skill `name`, from the file `ownSkillFiles` names, read as `readBotFile`
+ * reads; undefined when it has none.
+ */
+export function readBotSkill(root: string, id: string, name: string): string | undefined {
+  return guard(label(id), () => {
+    const [file] = ownSkillFiles(root, id, [name]);
+    if (file === undefined) return undefined;
+    return readOwn(openBot(root, id).folder, file, BOT_FILE_MAX_BYTES)?.text;
   });
 }
 

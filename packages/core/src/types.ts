@@ -478,6 +478,16 @@ export type SentAttachment = {
   sizeBytes: number | null;
 };
 
+/**
+ * A thread a person's message linked with a chip, on the engine: its task's key, its name as
+ * sent, and what has become of it as the engine served the message.
+ */
+export type SentThreadLink = {
+  key: string;
+  title: string;
+  state: "open" | "archived" | "gone" | "unlinked";
+};
+
 export type TranscriptItem = {
   /** Stable display key. */
   id: string;
@@ -491,6 +501,11 @@ export type TranscriptItem = {
   files?: ChatFile[];
   /** The files a person's message carried, in the order sent. Absent when none. */
   attachments?: SentAttachment[];
+  /**
+   * The threads a person's message linked with its chips, in the order sent; never read from its
+   * text. Only the engine sets it, and only when there are any.
+   */
+  links?: SentThreadLink[];
   /**
    * The gateway cut a row of this item to its display length
    * (`__openclaw.truncated`): present and true only then. Its text, here or

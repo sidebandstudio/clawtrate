@@ -9,10 +9,10 @@ import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
-import { LINK_NOT_YOURS } from "./turns/commands.ts";
 import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
+import { LINK_NOT_YOURS } from "./wire/frames.ts";
 import {
   decodeClientFrame,
   ENGINE_PROTOCOL,

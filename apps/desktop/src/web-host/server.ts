@@ -13,6 +13,7 @@ import {
   type ClawtrateState,
   createBridgeSession,
   parseBridgeCommand,
+  refusalFields,
   type BridgeServerMessage,
 } from "@clawtrate/core";
 import { randomBytes } from "node:crypto";
@@ -788,6 +789,8 @@ export function startWebHost(options: WebHostOptions) {
               id,
               ok: false,
               error: error instanceof Error ? error.message : String(error),
+              // The one task a refusal is for, and why, when it names one (a thread it can't link).
+              ...refusalFields(error),
             }),
         );
       } catch (error) {

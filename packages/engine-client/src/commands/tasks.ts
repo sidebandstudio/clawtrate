@@ -2,10 +2,12 @@
 import type { QuestionAnswer } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
+import { OutcomeUnknownError } from "../errors.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
 import type { Handlers } from "../session.ts";
+import { heldTo } from "./bots.ts";
 import { sendWithFiles } from "./files.ts";
-import { linksOf } from "./links.ts";
+import { botOf, checkedLinks } from "./links.ts";
 
 export const NOT_OPEN_QUESTION = "That question is no longer open.";
 export const ONE_ANSWER = "This question takes one answer.";
@@ -35,9 +37,15 @@ async function send(
   text: string,
   linkKeys?: readonly string[],
 ): Promise<string> {
-  const { made } = await client.command("message.send", { taskId, text, ...linksOf(linkKeys) });
+  const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
+  const { made } = await client.command("message.send", { taskId, text, ...links });
   return made[0]!;
 }
+
+/** How many set-up asks with an id each client remembers, as a gateway keeps them. */
+const MAX_SETUPS = 32;
+/** A set-up ask by its id, per client: a second press with that id is the first one's message. */
+const setups = new WeakMap<EngineClient, Map<string, Promise<{ messageId: string }>>>();
 
 async function newTask(client: EngineClient, botId: string, label: string | null) {
   const { made } = await client.command("task.create", { botId, title: label ?? "" });
@@ -72,10 +80,19 @@ export const TASK_COMMANDS = {
     client.reload(key);
   },
 
-  // Followed before its first message, so nothing of the reply is missed.
+  // Followed before its first message, so nothing of the reply is missed. A message that links
+  // threads is made with its task in one write instead, so a link refused makes nothing.
   async createTask(command, { client, created }) {
-    const task = await created(() => newTask(client, command.botId, command.label));
-    if (command.text !== "") await send(client, task.key, command.text, command.linkKeys);
+    const { botId, text, label } = command;
+    const links = await checkedLinks(client, botId, command.linkKeys);
+    if (text !== "" && links.links !== undefined) {
+      return created(async () => {
+        const payload = { botId, title: label ?? "", text, ...links };
+        return (await client.command("task.create", payload)).made[0]!;
+      });
+    }
+    const task = await created(() => newTask(client, botId, label));
+    if (text !== "") await send(client, task.key, text);
     return task;
   },
   async newTask(command, { client }) {
@@ -95,6 +112,27 @@ export const TASK_COMMANDS = {
       return { messageId: await send(viewer.client, key, command.text, linkKeys) };
     }
     return { messageId: await sendWithFiles(viewer, key, command.text, ids, linkKeys) };
+  },
+  // New bot's ask to set up, and the one a job's offer makes: a message in the bot's main task,
+  // only on the engine the screen was read from.
+  async sendSetupMessage(command, { client, mine }) {
+    const key = mine(command.key);
+    heldTo(client, command.stamp);
+    const go = () => send(client, key, command.text).then((messageId) => ({ messageId }));
+    const { id } = command;
+    if (id === undefined) return go();
+    const byId = setups.get(client) ?? new Map<string, Promise<{ messageId: string }>>();
+    setups.set(client, byId);
+    const earlier = byId.get(id);
+    if (earlier !== undefined) return earlier;
+    const going = go();
+    byId.set(id, going);
+    if (byId.size > MAX_SETUPS) byId.delete(byId.keys().next().value!);
+    // Refused or never sent: the next press sends it. One whose outcome is unknown isn't sent again.
+    going.catch((error: unknown) => {
+      if (!(error instanceof OutcomeUnknownError) && byId.get(id) === going) byId.delete(id);
+    });
+    return going;
   },
   async stopRun(command, { client, mine }) {
     mine(command.key);

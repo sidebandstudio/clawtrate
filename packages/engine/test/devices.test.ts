@@ -209,6 +209,12 @@ describe("device sessions", () => {
     expect(frame).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES });
     expect(frame).not.toHaveProperty("device");
     expect(await ask(phone, "call", "sharing.off")).toEqual({ refused: "not allowed" });
+    phone.send({ t: "command", id: "confirm", kind: "subscription.home.confirm", payload: {} });
+    for (let frame = await phone.next(); ; frame = await phone.next()) {
+      if (frame.t !== "result") continue;
+      expect(frame).toEqual({ t: "result", id: "confirm", ok: false, reason: "not allowed" });
+      break;
+    }
     const own = `127.0.0.1:${port}`;
     expect(await makeCode(phone)).toMatchObject({ host: own });
     expect(await ask(phone, "call", "device.code.create", { host: "elsewhere.example" })).toEqual({
