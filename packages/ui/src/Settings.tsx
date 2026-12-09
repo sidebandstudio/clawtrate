@@ -1133,6 +1133,7 @@ export function Settings({
   onOpenBot?: ((botId: string) => void) | null;
 }) {
   const send = useCommand();
+  const { engineAgents } = useClawtrateState();
   const dialogRef = useRef<HTMLDivElement>(null);
   const engine = connection.engine === true;
   const [chosenSection, setSectionState] = useState<Section>(
@@ -1682,7 +1683,7 @@ export function Settings({
           )}
         </div>
         {/* What the bots run on, the first run's page, opened again. */}
-        {connection.canAdmin && (
+        {connection.canAdmin && (engineAgents?.length ?? 0) > 0 && (
           <div>
             <button
               type="button"

@@ -116,6 +116,8 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   installCommand: agent.installCommand,
   installing: agent.installing,
   installUnfinished: agent.installUnfinished,
+  ...(agent.signedOutBecause === undefined ? {} : { signedOutBecause: agent.signedOutBecause }),
+  ...(agent.version === undefined ? {} : { version: agent.version }),
   signingIn: agent.signingIn,
   lastSignIn: agent.lastSignIn,
 });

@@ -308,6 +308,16 @@
   color: var(--text);
 }
 
+/* A chat's card for a turn its agent couldn't run: why, and the one way on. No amber. */
+.card.fr-notice {
+  margin-top: 8px;
+  padding: 14px 16px;
+}
+
+.fr-notice > p {
+  margin: 0;
+}
+
 /* Words a light crosses while the engine looks or installs, as the working phrase does. */
 .fr-shim {
   background: linear-gradient(

@@ -409,11 +409,14 @@ export function FirstRun({
       () => mark(agent, { install: "cannot-start" }),
     );
   };
+  /** Its sign-in goes by code: on another computer, or where this one can't reach it. */
+  const byCode = (agent: EngineAgentKind) =>
+    away || find(agent)?.signedOutBecause === "unreachable";
   const signIn = (agent: EngineAgentKind) => {
     setOpen(agent);
     // Where the engine starts no sign-in, the open row says to sign in inside the program.
     if (!find(agent)?.canSignIn) return;
-    if (away) return mark(agent, { awayPress: (done[agent]?.awayPress ?? 0) + 1 });
+    if (byCode(agent)) return mark(agent, { awayPress: (done[agent]?.awayPress ?? 0) + 1 });
     mark(agent, { signIn: "pending" });
     bridge.invoke({ type: "signInAgent", agent }).then(
       (start) =>
@@ -562,7 +565,7 @@ export function FirstRun({
           </div>
         </Step>
       );
-    else if (away)
+    else if (byCode(agent))
       second = (
         <AwaySignIn
           row={row}
@@ -618,7 +621,12 @@ export function FirstRun({
       );
     return (
       <>
-        <Step n={1} at="done" title={away ? W.installedOn(computer) : W.installed} />
+        <Step
+          n={1}
+          at="done"
+          title={away ? W.installedOn(computer) : W.installed}
+          line={row.version === undefined ? undefined : `${facts.name} ${row.version}`}
+        />
         {second}
       </>
     );
@@ -657,7 +665,7 @@ export function FirstRun({
         </Button>
       );
     } else if (state === "not-signed-in") {
-      line = W.notSignedIn;
+      line = row.signedOutBecause === "unreachable" ? W.unreachable(facts.name) : W.notSignedIn;
       end = (
         <Button primary={lead === agent} onClick={() => signIn(agent)}>
           {W.signIn}

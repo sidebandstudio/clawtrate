@@ -340,13 +340,11 @@ export function RunEnding({
     const where = connection.computer ?? "this computer";
     const name = AGENT_FACTS[agent].name;
     return (
-      <div className="card turn-error" data-testid="agent-missing" data-run={run.id}>
-        <p className="turn-error-title">{FR.cantAnswer(bot.name)}</p>
-        <p className="turn-error-reason">
-          {missing ? FR.notOn(name, where) : FR.notSignedInOn(name, where)}
-        </p>
+      <div className="card fr-notice" data-testid="agent-missing" data-run={run.id}>
+        <p className="fr-name">{FR.cantAnswer(bot.name)}</p>
+        <p className="fr-line">{missing ? FR.notOn(name, where) : FR.notSignedInOn(name, where)}</p>
         {connection.canAdmin && (
-          <div className="turn-error-actions">
+          <div className="fr-acts">
             <button
               type="button"
               className="button"

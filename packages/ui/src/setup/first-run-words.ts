@@ -45,6 +45,7 @@ export const FIRST_RUN_WORDS = {
   notHere: (where: string) => `Not on ${where}.`,
   planNotHere: (plan: string, where: string) => `${plan}. Not on ${where}.`,
   notSignedIn: "Not signed in",
+  unreachable: (name: string) => `This computer won't let Clawtrate reach ${name}'s sign-in.`,
   unchecked: (name: string) => `Couldn't check ${name}.`,
   ready: "Ready",
   setUp: "Set up",

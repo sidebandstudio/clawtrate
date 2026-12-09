@@ -2023,6 +2023,8 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installCommand: text(512),
       installing: FLAG,
       installUnfinished: FLAG,
+      signedOutBecause: ENUM,
+      version: text(100),
       signingIn: FLAG,
       lastSignIn: ENUM,
     }),

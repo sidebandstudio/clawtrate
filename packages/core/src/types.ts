@@ -628,6 +628,10 @@ export type EngineAgent = {
   installing: boolean;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;
+  /** Signed out where this session can't reach the program's sign-in: it goes by code. */
+  signedOutBecause?: "unreachable";
+  /** The program's version, when the look learned it. */
+  version?: string;
   signingIn: boolean;
   /** How the last sign-in the engine started ended. */
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
