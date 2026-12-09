@@ -949,6 +949,11 @@ export const WORKSPACE_SEARCH_MAX_ENTRIES = 20_000;
 export const WORKSPACE_SEARCH_MAX_MS = 2_000;
 /** A query is one line of at most this many characters. */
 export const WORKSPACE_SEARCH_QUERY_MAX_CHARS = 1024;
+/**
+ * And goes at most this many folders below the bot's folder: each folder is reached by checking
+ * every folder above it again, so a deeper one costs more each level.
+ */
+export const WORKSPACE_SEARCH_MAX_DEPTH = 32;
 /** The folders a search never goes into, at any depth: kept here alone. */
 export const WORKSPACE_SEARCH_SKIPPED = [".git", "node_modules"] as const;
 const SKIPPED = new Set<string>(WORKSPACE_SEARCH_SKIPPED);
@@ -964,10 +969,12 @@ const fold = (text: string): string => {
  * The plain files in the bot's folder whose names hold `query`, case aside: at most `limit`, each
  * with its exact `path` and the `name` that is shown, folder by folder from the top, each
  * folder's names in order of their exact names. It walks as `listBotFolder` reads, a batch at a
- * time and never through a link, into no folder of `WORKSPACE_SEARCH_SKIPPED`, and leaves out the
+ * time and never through a link, into no folder of `WORKSPACE_SEARCH_SKIPPED` nor one more than
+ * `WORKSPACE_SEARCH_MAX_DEPTH` folders below the bot's folder, and leaves out the
  * engine's own files. `complete` is false when it stopped first: at `limit` with more to find, or
  * past `WORKSPACE_SEARCH_MAX_ENTRIES` entries (`maxEntries` in a test) or `WORKSPACE_SEARCH_MAX_MS`
- * by `now`. A folder that cannot be read, or changes as it is read, is passed over.
+ * by `now`, or with a folder left out past the depth limit. A folder that cannot be read, or
+ * changes as it is read, is passed over.
  */
 export async function searchBotFolder(
   root: string,
@@ -983,6 +990,8 @@ export async function searchBotFolder(
   const hits: { path: string; name: string }[] = [];
   const stopped = { hits, complete: false };
   let visited = 0;
+  // A folder past the depth limit is not gone into: the search is not complete then.
+  let tooDeep = false;
   const waiting: string[][] = [[]];
   for (let parts = waiting.shift(); parts !== undefined; parts = waiting.shift()) {
     const entries: Dirent[] = [];
@@ -1004,7 +1013,9 @@ export async function searchBotFolder(
     for (const entry of entries) {
       const path = [...parts, entry.name];
       if (entry.isDirectory()) {
-        if (!SKIPPED.has(entry.name)) waiting.push(path);
+        if (SKIPPED.has(entry.name)) continue;
+        if (path.length > WORKSPACE_SEARCH_MAX_DEPTH) tooDeep = true;
+        else waiting.push(path);
         continue;
       }
       const engine = parts.length === 0 && ENGINE_FILES.has(entry.name);
@@ -1013,7 +1024,7 @@ export async function searchBotFolder(
       hits.push({ path: path.join("/"), name: shownName(entry.name) });
     }
   }
-  return { hits, complete: true };
+  return { hits, complete: !tooDeep };
 }
 
 /** The bot's picture file and its bytes, or undefined when it has none. */

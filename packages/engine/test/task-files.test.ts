@@ -29,6 +29,7 @@ import {
   startEngine,
   STILL_READING,
   WORKSPACE_SEARCH_HITS,
+  WORKSPACE_SEARCH_MAX_DEPTH,
   WORKSPACE_SEARCH_MAX_MS,
   WORKSPACE_SEARCH_QUERY_MAX_CHARS,
 } from "../src/index.ts";
@@ -860,6 +861,26 @@ describe("a search of a bot's folder by file name", () => {
     expect(await searchBotFolder(root, botId, "f-104", 100, { now: late })).toEqual({
       hits: [],
       complete: false,
+    });
+  });
+
+  it("goes no deeper than its depth limit, and says it stopped", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const chain = (depth: number) => Array.from({ length: depth }, () => "d").join("/");
+    mkdirSync(join(folder, chain(40)), { recursive: true });
+    writeFileSync(join(folder, chain(WORKSPACE_SEARCH_MAX_DEPTH), "found.txt"), "");
+    writeFileSync(join(folder, chain(WORKSPACE_SEARCH_MAX_DEPTH + 1), "found-too-deep.txt"), "");
+    expect(await read(e.peer, "bot.workspace.search", { botId, query: "found" })).toEqual({
+      hits: [{ path: `${chain(WORKSPACE_SEARCH_MAX_DEPTH)}/found.txt`, name: "found.txt" }],
+      complete: false,
+    });
+    // A folder that reaches the limit with nothing below it is searched whole.
+    const { botId: other, folder: shallow } = await newBot(e, "Bo");
+    mkdirSync(join(shallow, chain(WORKSPACE_SEARCH_MAX_DEPTH)), { recursive: true });
+    expect(await read(e.peer, "bot.workspace.search", { botId: other, query: "x" })).toEqual({
+      hits: [],
+      complete: true,
     });
   });
 
