@@ -88,7 +88,12 @@ describe("a file a bot hands over, on the engine", () => {
     ]);
     expect(files(me, key)).toEqual([]);
     const [picture] = pictures(me, key);
-    const read = await me.apply({ type: "readChatPicture", key, artifactId: picture!.artifactId });
+    const read = await me.apply({
+      type: "readChatPicture",
+      key,
+      artifactId: picture!.artifactId,
+      stamp: stamp(me.client),
+    });
     expect(read).toMatchObject({ status: "content", kind: "image", mimeType: "image/png" });
     if (read.status !== "content") throw new Error(read.message);
     expect(bytesOf(read.transfer)).toEqual(PNG);
@@ -131,6 +136,7 @@ describe("a file a bot hands over, on the engine", () => {
       type: "readChatPicture",
       key,
       artifactId: svg.artifactId!,
+      stamp: stamp(me.client),
     });
     expect(asPicture.status).toBe("failed");
     const listed = await me.apply({ type: "listHandedFiles", key, stamp: stamp(me.client) });
@@ -157,5 +163,46 @@ describe("a file a bot hands over, on the engine", () => {
       GATEWAY_CHANGED_MESSAGE,
     );
     expect(fileReads(me).length).toBe(before);
+  });
+
+  it("reads no picture without the stamp of the engine it was drawn from", async () => {
+    const { me, key } = await handedOver({ "chart.png": PNG });
+    const before = fileReads(me).length;
+    const [picture] = pictures(me, key);
+    const read = await me.apply({ type: "readChatPicture", key, artifactId: picture!.artifactId });
+    expect(read.status).toBe("failed");
+    expect(fileReads(me).length).toBe(before);
+  });
+
+  it("refuses a picture drawn on one engine once the client is on another, and reads nothing", async () => {
+    const { me, key } = await handedOver({ "chart.png": PNG });
+    const drawn = stamp(me.client);
+    const [picture] = pictures(me, key);
+    const second = await engine([]);
+    void me.client.connect({ url: second.address });
+    await until(
+      me.client,
+      ({ connection }) =>
+        connection.status === "connected" && connection.gatewayId !== drawn.gatewayId,
+    );
+    const before = fileReads(me).length;
+    await expect(
+      me.apply({ type: "readChatPicture", key, artifactId: picture!.artifactId, stamp: drawn }),
+    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    expect(fileReads(me).length).toBe(before);
+  });
+
+  it("gives Sent in chat the same list while the task's messages are the same", async () => {
+    const { me, key } = await handedOver({ "notes.txt": TEXT });
+    const list = () => me.apply({ type: "listHandedFiles", key, stamp: stamp(me.client) });
+    const first = await list();
+    expect(await list()).toBe(first);
+    await me.apply({ type: "sendMessage", key, text: "Thanks", mode: "auto", attachmentIds: [] });
+    await until(me.client, () =>
+      (me.client.record(key)?.messages ?? []).some((message) => message.text === "Thanks"),
+    );
+    const next = await list();
+    expect(next).not.toBe(first);
+    expect(next).toEqual(first);
   });
 });

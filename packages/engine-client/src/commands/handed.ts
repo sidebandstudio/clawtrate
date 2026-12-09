@@ -12,7 +12,7 @@ import {
   type ChatPictureRead,
   type HandedFileList,
 } from "@clawtrate/core";
-import type { TaskFile } from "@clawtrate/engine/wire";
+import type { Message, TaskFile } from "@clawtrate/engine/wire";
 import { isHandedPicture } from "../fold/transcript.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
@@ -21,9 +21,15 @@ import { readWhole } from "./files.ts";
 const PICTURE_FAILED = "The picture didn't load.";
 const FILE_FAILED = "The file didn't load.";
 
+const NO_MESSAGES: readonly Message[] = [];
+
+/** The task's messages this client holds: the same array until one of them changes. */
+const messagesOf = (viewer: Viewer, key: string) =>
+  viewer.client.record(key)?.messages ?? NO_MESSAGES;
+
 /** The files the bot handed over in the task, oldest first, each with its message's place. */
-function handed(viewer: Viewer, key: string): { file: TaskFile; seq: number }[] {
-  return (viewer.client.record(key)?.messages ?? []).flatMap((message) =>
+function handed(messages: readonly Message[]): { file: TaskFile; seq: number }[] {
+  return messages.flatMap((message) =>
     message.role === "bot" && message.file !== null
       ? [{ file: message.file, seq: message.ordinal }]
       : [],
@@ -31,13 +37,18 @@ function handed(viewer: Viewer, key: string): { file: TaskFile; seq: number }[] 
 }
 
 const handedFile = (viewer: Viewer, key: string, id: string) =>
-  handed(viewer, key).find(({ file }) => file.id === id)?.file;
+  handed(messagesOf(viewer, key)).find(({ file }) => file.id === id)?.file;
+
+/** "Sent in chat" of a task's messages: the same list for the same messages. */
+const lists = new WeakMap<readonly Message[], HandedFileList>();
 
 export const HANDED_COMMANDS = {
   /** A picture the bot handed over, drawn only from bytes of a type drawn. */
   async readChatPicture(command, viewer): Promise<ChatPictureRead> {
+    // Only a picture drawn from this engine is read from it: one with no stamp is never read.
+    if (command.stamp === undefined) return { status: "failed", message: PICTURE_FAILED };
+    heldTo(viewer.client, command.stamp);
     const key = viewer.mine(command.key);
-    if (command.stamp !== undefined) heldTo(viewer.client, command.stamp);
     const file = handedFile(viewer, key, command.artifactId);
     if (file === undefined || !isHandedPicture(file)) {
       return { status: "failed", message: PICTURE_FAILED };
@@ -53,8 +64,8 @@ export const HANDED_COMMANDS = {
   },
   /** A file the bot handed over, its bytes as the engine serves them, up to what a viewer takes. */
   async readChatFile(command, viewer): Promise<ChatFileRead> {
-    const key = viewer.mine(command.key);
     heldTo(viewer.client, command.stamp);
+    const key = viewer.mine(command.key);
     const file = handedFile(viewer, key, command.artifactId);
     if (file === undefined) return { status: "failed", message: FILE_FAILED };
     if (file.size > MAX_CHAT_FILE_BYTES) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
@@ -73,9 +84,12 @@ export const HANDED_COMMANDS = {
    * holds, newest first. Pictures open from the conversation, as on a gateway.
    */
   async listHandedFiles(command, viewer): Promise<HandedFileList> {
-    const key = viewer.mine(command.key);
     heldTo(viewer.client, command.stamp);
-    const files = handed(viewer, key)
+    const key = viewer.mine(command.key);
+    const messages = messagesOf(viewer, key);
+    const known = lists.get(messages);
+    if (known !== undefined) return known;
+    const files = handed(messages)
       .filter(({ file }) => !isHandedPicture(file))
       .reverse()
       .map(({ file, seq }) => ({
@@ -85,6 +99,8 @@ export const HANDED_COMMANDS = {
         sizeBytes: file.size,
         seq,
       }));
-    return { files: files.slice(0, MAX_HANDED_FILES), total: files.length };
+    const list = { files: files.slice(0, MAX_HANDED_FILES), total: files.length };
+    lists.set(messages, list);
+    return list;
   },
 } satisfies Handlers;
