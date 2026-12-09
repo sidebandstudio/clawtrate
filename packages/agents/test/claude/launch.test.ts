@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { findClaude, queryOptions } from "../../src/claude/launch.ts";
-import { ClaudeAdapter, readClaudeStatus, type OpenSessionInput } from "../../src/index.ts";
+import {
+  ClaudeAdapter,
+  KEYCHAIN_LIST_MAX_CHARS,
+  loginKeychainUnreachable,
+  readClaudeStatus,
+  type OpenSessionInput,
+} from "../../src/index.ts";
 import { loadRecording } from "../recordings.ts";
 import { claude, fakeClaudeFolder, open, play, prompts } from "./harness.ts";
 
@@ -214,5 +220,96 @@ describe("readClaudeStatus", () => {
     const { run, calls } = runner({});
     expect(await readClaudeStatus(claude.path, run)).toEqual({ installed: false, signedIn: null });
     expect(calls).toEqual([`${claude.path} --version`]);
+  });
+
+  /** Claude Code answering `loggedIn`, and the keychain list answering `keychains`. */
+  const keychainRunner = (loggedIn: boolean, keychains: string) =>
+    runner({
+      "--version": { exitCode: 0, stdout: "2.1.326 (Claude Code)" },
+      "auth status --json": { exitCode: loggedIn ? 0 : 1, stdout: JSON.stringify({ loggedIn }) },
+      "list-keychains": { exitCode: 0, stdout: keychains },
+    });
+
+  it("on macOS, says a signed-out one's sign-in can't be reached when the keychain list has no login keychain", async () => {
+    const background = keychainRunner(false, BACKGROUND);
+    expect(await readClaudeStatus(claude.path, background.run, "darwin")).toEqual({
+      installed: true,
+      version: "2.1.326",
+      signedIn: false,
+      signedOutBecause: "unreachable",
+    });
+    expect(background.calls.at(-1)).toBe("/usr/bin/security list-keychains");
+
+    const screen = keychainRunner(false, SCREEN);
+    const atScreen = await readClaudeStatus(claude.path, screen.run, "darwin");
+    expect(atScreen).toMatchObject({ signedIn: false });
+    expect(atScreen).not.toHaveProperty("signedOutBecause");
+    expect(screen.calls).toHaveLength(3);
+
+    // A keychain list that cannot be run says nothing either.
+    const failing = runner({
+      "--version": { exitCode: 0, stdout: "2.1.326" },
+      "auth status --json": { exitCode: 1, stdout: '{"loggedIn":false}' },
+    });
+    expect(await readClaudeStatus(claude.path, failing.run, "darwin")).not.toHaveProperty(
+      "signedOutBecause",
+    );
+  });
+
+  it("asks the keychain list only when signed out on macOS", async () => {
+    const signedIn = keychainRunner(true, BACKGROUND);
+    expect(await readClaudeStatus(claude.path, signedIn.run, "darwin")).toMatchObject({
+      signedIn: true,
+    });
+    for (const platform of ["linux", "win32"] as const) {
+      const elsewhere = keychainRunner(false, BACKGROUND);
+      expect(await readClaudeStatus(claude.path, elsewhere.run, platform)).toEqual({
+        installed: true,
+        version: "2.1.326",
+        signedIn: false,
+      });
+      expect(elsewhere.calls).not.toContain("/usr/bin/security list-keychains");
+    }
+    expect(signedIn.calls).not.toContain("/usr/bin/security list-keychains");
+  });
+});
+
+/** `security list-keychains` as a session at the screen prints it, and as a background one does. */
+const SCREEN =
+  '    "/Volumes/Homes/someone/Library/Keychains/login.keychain-db"\n    "/Library/Keychains/System.keychain"\n';
+const BACKGROUND =
+  '    "/Library/Keychains/System.keychain"\n    "/Library/Keychains/System.keychain"\n';
+
+describe("loginKeychainUnreachable", () => {
+  const ended = (stdout: string, exitCode = 0) => ({ exitCode, stdout });
+
+  it("is true only for a whole list of quoted paths with no login keychain", () => {
+    expect(loginKeychainUnreachable(ended(BACKGROUND))).toBe(true);
+    expect(loginKeychainUnreachable(ended(SCREEN))).toBe(false);
+    const otherHome =
+      '    "/Volumes/Homes/other/Library/Keychains/login.keychain"\n    "/Library/Keychains/System.keychain"\n';
+    expect(loginKeychainUnreachable(ended(otherHome))).toBe(false);
+    const spaces =
+      '    "/Volumes/Mac HD/Shared Keys/team keys.keychain-db"\r\n    "/Library/Keychains/System.keychain"\r\n';
+    expect(loginKeychainUnreachable(ended(spaces))).toBe(true);
+    const loginWithSpaces = '    "/Volumes/Homes/Some One/Library/Keychains/login.keychain-db"\n';
+    expect(loginKeychainUnreachable(ended(loginWithSpaces))).toBe(false);
+    // The file system there does not tell letters' case apart, so neither does the rule.
+    const capital = '    "/Volumes/Homes/someone/Library/Keychains/Login.keychain-db"\n';
+    expect(loginKeychainUnreachable(ended(capital))).toBe(false);
+  });
+
+  it("says nothing for an empty answer, a failed one, an over-long one or one it can't read", () => {
+    expect(loginKeychainUnreachable(ended(""))).toBe(false);
+    expect(loginKeychainUnreachable(ended("  \n\n"))).toBe(false);
+    expect(loginKeychainUnreachable(ended(BACKGROUND, 1))).toBe(false);
+    const line = '    "/Library/Keychains/System.keychain"\n';
+    const long = line.repeat(Math.ceil(KEYCHAIN_LIST_MAX_CHARS / line.length) + 1);
+    expect(long.length).toBeGreaterThan(KEYCHAIN_LIST_MAX_CHARS);
+    expect(loginKeychainUnreachable(ended(long))).toBe(false);
+    expect(loginKeychainUnreachable(ended('{"loggedIn":false}'))).toBe(false);
+    expect(
+      loginKeychainUnreachable(ended(`${BACKGROUND}security: SecKeychainCopySearchList\n`)),
+    ).toBe(false);
   });
 });

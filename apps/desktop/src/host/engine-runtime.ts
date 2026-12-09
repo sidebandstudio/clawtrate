@@ -2,7 +2,12 @@
 // process of its own, and its client connected as the owner. Loaded only when a host asks
 // for the engine (`startHostRuntime`'s `engine` option).
 
-import { AttachmentStore, type BridgeCommand, type BridgeSession } from "@clawtrate/core";
+import {
+  AttachmentStore,
+  type BridgeCommand,
+  type BridgePolicy,
+  type BridgeSession,
+} from "@clawtrate/core";
 import { startEngine, type Engine } from "@clawtrate/engine";
 import {
   createEngineClient,
@@ -23,6 +28,28 @@ import { APP_VERSION, type EngineHostRuntime, type EngineRuntimeOptions } from "
  * process: it reconnects to the engine's own address.
  */
 const HOST_ONLY: ReadonlySet<BridgeCommand["type"]> = new Set(["connect", "disconnect", "suspend"]);
+
+/**
+ * A window's session of `client`, which refuses what only the host chooses. `ownRetry`: the client
+ * reconnects by itself, so a window's retry dials; otherwise the host brings it back, and a
+ * window's retry dials nothing.
+ */
+export function windowSession(
+  client: EngineClient,
+  policy: BridgePolicy,
+  ownRetry: boolean,
+): BridgeSession {
+  const session = createEngineSession(client, policy);
+  return {
+    ...session,
+    apply: (command) =>
+      HOST_ONLY.has(command.type)
+        ? Promise.reject(new NotAvailable())
+        : !ownRetry && command.type === "retry"
+          ? Promise.resolve(undefined as never)
+          : session.apply(command),
+  };
+}
 
 /**
  * Resolves once the client is welcomed by the engine `engineId`; rejects when that engine refuses
@@ -122,20 +149,8 @@ export async function startEngineRuntime(
       devGateway: null,
       attachments: new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }),
     },
-    session(policy): BridgeSession {
-      const session = createEngineSession(client, policy);
-      return {
-        ...session,
-        apply: (command) =>
-          HOST_ONLY.has(command.type)
-            ? Promise.reject(new NotAvailable())
-            : // The host brings the client back to an engine it started itself; a window's retry
-              // dials nothing.
-              attached !== null && command.type === "retry"
-              ? Promise.resolve(undefined as never)
-              : session.apply(command),
-      };
-    },
+    // The host brings the client back to an engine it started itself; a window's retry dials nothing.
+    session: (policy) => windowSession(client, policy, attached === null),
     handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
     reattach: attach,
     detach,

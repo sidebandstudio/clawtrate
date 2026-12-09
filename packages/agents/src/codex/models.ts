@@ -34,6 +34,7 @@ export function codexModel(model: Model): AgentModel {
   return {
     id: model.model,
     name: model.displayName || model.model,
+    ...(model.description ? { description: model.description } : {}),
     isDefault: model.isDefault === true,
     efforts,
     ...(defaultEffort === undefined ? {} : { defaultEffort }),
@@ -42,7 +43,10 @@ export function codexModel(model: Model): AgentModel {
   };
 }
 
-/** Every page of `model/list`, up to `CODEX_MODEL_PAGES`; rejects when Codex answers none. */
+/**
+ * Every page of `model/list`, up to `CODEX_MODEL_PAGES`, without the models Codex marks hidden;
+ * rejects when Codex answers none.
+ */
 export async function readCodexModels(rpc: Rpc): Promise<AgentModel[]> {
   const models: AgentModel[] = [];
   let cursor: string | null = null;
@@ -50,7 +54,7 @@ export async function readCodexModels(rpc: Rpc): Promise<AgentModel[]> {
     const params: ModelListParams = cursor === null ? {} : { cursor };
     const response = await rpc.request<ModelListResponse>("model/list", params);
     if (!Array.isArray(response?.data)) throw new Error("Codex gave no list of models");
-    models.push(...response.data.map(codexModel));
+    models.push(...response.data.filter((model) => model.hidden !== true).map(codexModel));
     cursor = typeof response.nextCursor === "string" ? response.nextCursor : null;
     if (cursor === null) break;
   }

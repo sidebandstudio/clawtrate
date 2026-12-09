@@ -217,7 +217,7 @@ export function failureOf(
   if (status === 401 || lastError === "authentication_failed") {
     return { kind: "not_signed_in", ...message };
   }
-  if (lastError === "model_not_found") return { kind: "model_refused" };
+  if (lastError === "model_not_found") return { kind: "model_refused", ...message };
   return { kind: "other", ...message };
 }
 

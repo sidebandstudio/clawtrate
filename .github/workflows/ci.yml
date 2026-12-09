@@ -86,6 +86,7 @@ jobs:
             apps/desktop/src/setup/**
             apps/desktop/src/host/runtime.ts
             apps/desktop/src/host/engine-runtime.ts
+            apps/desktop/src/host/other-computer.ts
             apps/desktop/src/engine/**
             apps/desktop/src/web-host/setup-look.ts
             apps/desktop/packaging/**

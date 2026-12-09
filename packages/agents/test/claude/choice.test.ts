@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   ClaudeAdapter,
   COULD_NOT_LOOK,
+  KEYCHAIN_LIST_WAIT_MS,
   MODELS_READ_MS,
   type AgentEvent,
   type Clock,
@@ -163,7 +164,7 @@ describe("a turn's model, effort and speed, as Claude Code is told them", () => 
     await session.close();
   });
 
-  it("says the model was refused, and nothing of Claude Code's words", async () => {
+  it("says the model was refused, with Claude Code's words where its result gives them", async () => {
     const refusing = standIn({ refuseModel: true });
     const session = await refusing.open({ model: "nope" });
     const ended = await turn(session, "t1");
@@ -171,7 +172,10 @@ describe("a turn's model, effort and speed, as Claude Code is told them", () => 
       type: "turn_ended",
       turnId: "t1",
       outcome: "failed",
-      failure: { kind: "model_refused" },
+      failure: {
+        kind: "model_refused",
+        message: "There's an issue with the model. /srv/person/.claude/settings.json",
+      },
     });
     await session.close();
 
@@ -344,6 +348,39 @@ describe("Claude Code's models, as a look reports them", () => {
       found: true,
       signedIn: false,
     });
+  });
+
+  it("on macOS, ends a keychain list that does not answer at its own wait, and still says signed out", async () => {
+    const waits: { ms: number; wake: () => void }[] = [];
+    const clock: Clock = { sleep: (ms) => new Promise((wake) => waits.push({ ms, wake })) };
+    let stopped = 0;
+    const startProgram: StartProgram = (call) => {
+      if (call.command === "/usr/bin/security")
+        return { ended: new Promise(() => {}), stop: () => void (stopped += 1) };
+      const version = call.args[0] === "--version";
+      const answer = version
+        ? { code: 0, stdout: "2.1.326 (Claude Code)\n" }
+        : { code: 1, stdout: '{"loggedIn":false}' };
+      return { ended: Promise.resolve(answer), stop() {} };
+    };
+    const adapter = new ClaudeAdapter({
+      run: standIn().run,
+      startProgram,
+      clock,
+      platform: "darwin",
+    });
+    const looking = adapter.look({
+      env: { PATH: claude.dir },
+      cwd: "/tmp",
+      signal: new AbortController().signal,
+    });
+    await vi.waitFor(() =>
+      expect(waits.some((each) => each.ms === KEYCHAIN_LIST_WAIT_MS)).toBe(true),
+    );
+    expect(stopped).toBe(0);
+    for (const each of waits) each.wake();
+    expect(await looking).toEqual({ found: true, signedIn: false });
+    expect(stopped).toBe(1);
   });
 
   it("marks no default when the report's pointer names no model", () => {

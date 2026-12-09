@@ -23,12 +23,13 @@ const TASK_STATUS: Record<string, TaskStatus> = {
   stopped: "stopped",
 };
 
-export function botOf(bot: ShellBot): Bot {
+/** A bot as the screens draw it; `avatarUrl` its picture file as last read, null for none. */
+export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
   return {
     id: bot.id,
     name: bot.name,
     emoji: null,
-    avatarUrl: null,
+    avatarUrl,
     // The line under its name, as a gateway's bot gives it.
     theme: bot.label,
     model: bot.model,
@@ -123,8 +124,14 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
 export const shownBots = (shell: Shell): ShellBot[] =>
   shell.bots.filter((bot) => bot.status === "ready" || bot.status === "failed");
 
-export function foldShell(state: ClawtrateState, shell: Shell, read: ReadStamp): ClawtrateState {
-  const bots = keep(state.bots, shownBots(shell).map(botOf), (bot) => bot.id);
+export function foldShell(
+  state: ClawtrateState,
+  shell: Shell,
+  read: ReadStamp,
+  pictureOf: (bot: ShellBot) => string | null = () => null,
+): ClawtrateState {
+  const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
+  const bots = keep(state.bots, shown, (bot) => bot.id);
   const grouped: Record<string, Task[]> = {};
   for (const bot of bots) grouped[bot.id] = [];
   const byId = new Map(shell.bots.map((bot) => [bot.id, bot]));

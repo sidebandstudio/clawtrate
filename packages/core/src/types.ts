@@ -23,6 +23,7 @@ import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { T3CodeState } from "./t3-sign-in.ts";
+import type { OtherComputer } from "./other-computer.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -178,6 +179,8 @@ export type ConnectionState = {
    * the engine's owner, the computer's name to a paired app, "this computer" when not told.
    */
   computer?: string;
+  /** The desktop app on its engine: the other computer it remembers, when there is one. */
+  otherComputer?: OtherComputer;
 };
 
 /**
