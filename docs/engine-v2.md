@@ -383,6 +383,8 @@ What is refused or held back:
 
 What a bot's agent offers to run by name (`bots/agent-commands.ts`). A session reports the list as a `commands` event; the engine keeps the last one on the bot's row, with the agent and subscription it came under. `bot.commands` (a read, scope `read`) answers `{ commands, at }`, each entry `{ name, kind, description?, hint? }` with `kind` `command` or `skill`: the program's words, shown and never followed. The shell's bot carries `commandsRev`, which goes up each time the list differs; a report of the list as kept writes nothing. A bot whose agent or subscription changes has no list until a session reports again.
 
+Each entry also has `source`, worked out from the bot's folder each time the list is served and never stored: `bot` for a skill whose file is the bot's own `skills/<name>/SKILL.md`, matched by its folder's name with no link on the way, and `agent` for every other skill and every command. `bot.skill` `{ botId, name }` (scope `read`) answers `{ name, description, text }` for an entry whose source is `bot`, its file read as `bot.file` reads one; any other name is refused. The engine reads nothing inside an agent program's own home, a skill's file included, with no exception.
+
 A message runs as a command when a client sent it (`message.send` or `task.create`, first, queued or steered) and its text starts with `/` and a listed name, then a space or nothing. It then goes to the agent as written, with no note ahead. How the message came into the record decides, never how it reads: a task a bot started, a bot's message, a check-in's run and an import never run one.
 
 The Claude adapter reports the list. The Codex adapter reports none yet, so a Codex bot's list stays empty.

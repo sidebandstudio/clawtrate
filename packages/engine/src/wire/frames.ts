@@ -311,6 +311,18 @@ export interface BotCommand {
   description?: string;
   /** What the program says it takes after its name. */
   hint?: string;
+  /**
+   * `bot` for a skill whose file is in the bot's own folder, which `bot.skill` reads; `agent` for
+   * the program's own (its home, a plugin, anything else) and for a command.
+   */
+  source: "bot" | "agent";
+}
+
+/** What `bot.skill` answers: a skill of the bot's own folder, its instruction file's text. */
+export interface BotSkill {
+  name: string;
+  description: string;
+  text: string;
 }
 
 /** What `bot.commands` answers: the last list its agent reported, and when; null before any. */

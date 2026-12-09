@@ -674,6 +674,28 @@ export function addSkillFile(
   });
 }
 
+/**
+ * Which of `names` are skills of the bot's own folder: `skills/<name>/SKILL.md` is a plain file,
+ * the name being its folder's, a plain name, and no part of the way a link. Nothing is read
+ * inside it; a bot whose folder is not there has none.
+ */
+export function ownSkills(root: string, id: string, names: readonly string[]): boolean[] {
+  const plain = (name: string) => SEGMENT.test(name) && !isDeviceName(name);
+  const paths = names.map((name) => (plain(name) ? `skills/${name}/SKILL.md` : ""));
+  return botPathFacts(root, id, paths).map((facts) => facts.size !== null && !facts.linked);
+}
+
+/**
+ * The text of the bot's own skill `name`, its `skills/<name>/SKILL.md`, read as `readBotFile`
+ * reads; undefined when it has none.
+ */
+export function readBotSkill(root: string, id: string, name: string): string | undefined {
+  return guard(label(id), () => {
+    if (!SEGMENT.test(name) || isDeviceName(name)) return undefined;
+    return readOwn(openBot(root, id).folder, `skills/${name}/SKILL.md`, BOT_FILE_MAX_BYTES)?.text;
+  });
+}
+
 /** The bot's own files that are there, by name, with their sizes and hashes. */
 export function listBotFiles(root: string, id: string): BotFileEntry[] {
   return guard(label(id), () => {

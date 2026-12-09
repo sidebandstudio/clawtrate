@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -18,6 +19,7 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import { BotError, ownSkills, readBotSkill } from "../src/bots/index.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { BEFORE_AGENT_COMMANDS, createTask, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -146,7 +148,7 @@ describe("what a bot's agent offers by name", () => {
     ]);
     await turn(e.peer, taskId, 1);
     const first = await read(e.peer, "bot.commands", { botId });
-    expect(first).toEqual({ commands: [REVIEW], at: expect.any(Number) });
+    expect(first).toEqual({ commands: [{ ...REVIEW, source: "agent" }], at: expect.any(Number) });
     expect(await revOf(e.peer, botId)).toBe(1);
     // Another bot's list is its own.
     expect(await read(e.peer, "bot.commands", { botId: other.botId })).toEqual({
@@ -194,7 +196,7 @@ describe("what a bot's agent offers by name", () => {
       e.clock.jump(60_000);
     }
     const kept = await read(e.peer, "bot.commands", { botId });
-    expect(kept).toEqual({ commands: [REVIEW], at: expect.any(Number) });
+    expect(kept).toEqual({ commands: [{ ...REVIEW, source: "agent" }], at: expect.any(Number) });
     expect(await revOf(e.peer, botId)).toBe(1);
 
     await e.running.close();
@@ -245,6 +247,113 @@ describe("what a bot's agent offers by name", () => {
     expect(skill?.context).toBeUndefined();
     // A name the agent did not list is the person's words, with the note ahead as always.
     expect(unlisted).toMatchObject({ text: "/deploy now", context: expect.any(String) });
+  });
+});
+
+describe("a listed skill's source, and a bot's own skill read", () => {
+  const NOTES: AgentCommand = { name: "notes", kind: "skill", description: "Keeps notes" };
+  const LINKED: AgentCommand = { name: "linked", kind: "skill" };
+  const AGENTS = "That skill is the agent's own; its text stays with the agent.";
+  const TEXT = "---\nname: notes\ndescription: Keeps notes\n---\nWrite it down.\n";
+
+  /** A bot whose folder holds the skill `notes`, and `linked`, a link to a skill outside it. */
+  async function withSkills() {
+    const e = await engine();
+    const { botId, taskId } = await newBot(e.peer);
+    const folder = join(e.home, "bots", botId);
+    mkdirSync(join(folder, "skills", "notes"), { recursive: true });
+    writeFileSync(join(folder, "skills", "notes", "SKILL.md"), TEXT);
+    const outside = tempDir("outside-skill-");
+    writeFileSync(join(outside, "SKILL.md"), "the agent's own words");
+    symlinkSync(outside, join(folder, "skills", "linked"));
+    e.scripts.push([[offers([REVIEW, PDF, NOTES, LINKED]), SAY]]);
+    await turn(e.peer, taskId, 1);
+    return { ...e, botId, folder, outside };
+  }
+
+  it("is the bot's for a skill in its own folder, which reads whole, and the agent's otherwise, refused", async () => {
+    const e = await withSkills();
+    expect(await read(e.peer, "bot.commands", { botId: e.botId })).toEqual({
+      commands: [
+        { ...REVIEW, source: "agent" },
+        { ...PDF, source: "agent" },
+        { ...NOTES, source: "bot" },
+        { ...LINKED, source: "agent" },
+      ],
+      at: expect.any(Number),
+    });
+    expect(await read(e.peer, "bot.skill", { botId: e.botId, name: "notes" })).toEqual({
+      name: "notes",
+      description: "Keeps notes",
+      text: TEXT,
+    });
+    for (const name of ["pdf", "review", "linked"]) {
+      expect(await read(e.peer, "bot.skill", { botId: e.botId, name })).toEqual({
+        refused: AGENTS,
+      });
+    }
+    for (const name of ["missing", "..", "../notes", "skills/notes", "notes/../notes"]) {
+      expect(await read(e.peer, "bot.skill", { botId: e.botId, name })).toEqual({
+        refused: "That bot has no such skill.",
+      });
+    }
+
+    // Removed from the folder after the list was kept: it is the agent's.
+    rmSync(join(e.folder, "skills", "notes"), { recursive: true });
+    const after = await read(e.peer, "bot.commands", { botId: e.botId });
+    expect((after.commands as Frame[]).find((each) => each.name === "notes")).toEqual({
+      ...NOTES,
+      source: "agent",
+    });
+    expect(await read(e.peer, "bot.skill", { botId: e.botId, name: "notes" })).toEqual({
+      refused: AGENTS,
+    });
+  });
+
+  it("opens nothing outside the bot's folder, whatever the name and whatever is linked", async () => {
+    const e = await withSkills();
+    const root = join(e.home, "bots");
+    // A skill's own file that is a link to one outside.
+    mkdirSync(join(e.folder, "skills", "file-linked"));
+    symlinkSync(join(e.outside, "SKILL.md"), join(e.folder, "skills", "file-linked", "SKILL.md"));
+    // A skill folder of another bot beside this one, and the outside folder by its path.
+    const other = await newBot(e.peer);
+    mkdirSync(join(root, other.botId, "skills", "theirs"), { recursive: true });
+    writeFileSync(join(root, other.botId, "skills", "theirs", "SKILL.md"), "another bot's");
+    const names = [
+      "linked",
+      "file-linked",
+      "..",
+      `../${other.botId}/skills/theirs`,
+      `../../${other.botId}`,
+      "notes/../../x",
+      e.outside,
+      "skills\\notes",
+    ];
+    expect(ownSkills(root, e.botId, names)).toEqual(names.map(() => false));
+    // None is read: no text, or a refusal of the file work.
+    const text = (name: string) => {
+      try {
+        return readBotSkill(root, e.botId, name);
+      } catch (error) {
+        if (error instanceof BotError) return undefined;
+        throw error;
+      }
+    };
+    for (const name of names) expect(text(name), name).toBeUndefined();
+    expect(readBotSkill(root, e.botId, "notes")).toBe(TEXT);
+  });
+
+  it("is refused to a caller without read", async () => {
+    const e = await withSkills();
+    onTestFinished(() => void (scopes.only = null));
+    scopes.only = ["operate", "manage"];
+    const peer = await connect(e.running.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await peer.next()).toMatchObject({ t: "welcome", scopes: ["operate", "manage"] });
+    expect(await read(peer, "bot.skill", { botId: e.botId, name: "notes" })).toEqual({
+      refused: "not allowed",
+    });
   });
 });
 
