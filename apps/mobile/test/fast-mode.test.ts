@@ -125,7 +125,8 @@ it("F-045: sends each task choice once, shows it while saving, and speaks and re
   const { confirm, send, runtime } = await taskView(off);
   const toggle = () => host("task-fast-mode");
   expect(toggle().props.value).toBe(false);
-  expect(hosts("task-fast-mode-line")).toHaveLength(0);
+  // The cost is said under every fast switch, the task's too.
+  expect(host("task-fast-mode-line").children).toEqual([FAST_MODE_COST]);
 
   for (const on of [true, false]) {
     const answer = deferred();
@@ -148,7 +149,7 @@ it("F-045: sends each task choice once, shows it while saving, and speaks and re
     expect(toggle().props.disabled).toBe(true);
     await act(async () => confirm(on));
     expect(toggle().props).toMatchObject({ value: on, disabled: false });
-    expect(host("task-fast-mode-line").children).toEqual(["Set for this task"]);
+    expect(host("task-fast-mode-line").children).toEqual([`Set for this task. ${FAST_MODE_COST}`]);
     const words = on ? "Fast mode on" : "Fast mode off";
     expect(announce).toHaveBeenLastCalledWith(`${words} for this task`, { queue: true });
     expect(modelChanges(runtime).get().at(-1)?.text).toBe(`${words} · from the next turn`);
@@ -173,7 +174,9 @@ it("F-045: shows the source read from the gateway and restores the value after a
     true,
     "auto",
   );
-  expect(host("task-fast-mode-line").children).toEqual(["Auto · from Otto's settings"]);
+  expect(host("task-fast-mode-line").children).toEqual([
+    `Auto · from Otto's settings. ${FAST_MODE_COST}`,
+  ]);
   send.mockRejectedValueOnce(new Error("The gateway refused the change."));
   await act(async () => host("task-fast-mode").props.onValueChange(false));
   expect(host("task-fast-mode").props).toMatchObject({ value: true, disabled: false });

@@ -9021,7 +9021,7 @@ describe("the iOS app", () => {
     });
     await pairWritingPhone(front.url);
     const toggle = { id: "task-fast-mode" };
-    const line = { id: "task-fast-mode-line", text: "Set for this task" };
+    const line = { id: "task-fast-mode-line", text: lit(`Set for this task. ${FAST_MODE_COST}`) };
     await steps("task-fast-mode-open", [
       waitFor({ id: `bot-${agentId}` }, 120_000),
       ...openBotTasks(agentId),

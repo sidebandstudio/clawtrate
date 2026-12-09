@@ -1,5 +1,6 @@
 import {
   activeRun,
+  FAST_MODE_COST,
   fastModeFailure,
   isFast,
   offersFastMode,
@@ -42,6 +43,10 @@ const TOO_OLD = "This gateway is too old to change a chat's model.";
 const FILTER_AT = 12;
 
 type CatalogRead = TaskModels | { status: "error"; reason: string };
+
+/** Under every fast switch, the task's too: where its speed comes from, then what it costs. */
+const withCost = (line: string | null): string =>
+  line ? `${line}. ${FAST_MODE_COST}` : FAST_MODE_COST;
 
 export function TaskModel({
   task,
@@ -331,10 +336,12 @@ export function TaskModel({
         <FastModeRow
           id="task-fast-mode"
           on={saving?.patch.fastMode ?? isFast(task.fast.mode)}
-          line={taskFastLine(
-            task.fast,
-            redact(bot.name),
-            binding.status === "ready" ? binding.value : null,
+          line={withCost(
+            taskFastLine(
+              task.fast,
+              redact(bot.name),
+              binding.status === "ready" ? binding.value : null,
+            ),
           )}
           disabled={disabled || sessionId === null || liveFastRow === null}
           failure={fastFailure}
