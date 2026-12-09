@@ -20,6 +20,10 @@ test("Create and set up asks the new bot, in its main conversation, and the bot 
     const host = await startEngineHost(record, process.env.CLAWTRATE_E2E_STATIC!);
     await seedBot(host.url, "Ada");
     await page.goto(host.url);
+    // ⌘N is the shell's once it can write; the rail listing the bot says it has read the engine.
+    await expect(
+      page.getByTestId("bot-list").getByRole("button", { name: /^Ada\b/ }),
+    ).toBeVisible();
     await page.keyboard.press("ControlOrMeta+n");
     const dialog = page.getByTestId("new-bot");
     await expect(dialog.getByRole("heading", { name: "New bot" })).toBeVisible();
