@@ -3,6 +3,7 @@ import {
   cleanFileName,
   emptyActivity,
   isShownPictureType,
+  type MessageReaction,
   MAX_HISTORY_ITEMS,
   MAX_PICTURE_BYTES,
   type OutgoingMessage,
@@ -132,7 +133,29 @@ function writing(record: TaskRecord, turn: Turn): { messageId: string; text: str
   return stored === undefined ? null : { messageId: stored.id, text: stored.text };
 }
 
-export function transcriptOf(key: string, record: TaskRecord, loadedAt: number | null): Transcript {
+/**
+ * The emoji a person put on each message, by the message's id, as a gateway counts them: every one
+ * on the engine is the person's own.
+ */
+function reactionsOf(record: TaskRecord): Record<string, MessageReaction[]> {
+  const reactions: Record<string, MessageReaction[]> = {};
+  for (const message of record.messages) {
+    if (message.reactions.length === 0) continue;
+    reactions[message.id] = message.reactions.map((emoji) => ({ emoji, count: 1, mine: true }));
+  }
+  return reactions;
+}
+
+/**
+ * `turnLimitMinutes` is the engine's turn limit now: a turn the engine stopped at its limit
+ * (`stopReason` `limit`, nothing else) is drawn as one the limit stopped.
+ */
+export function transcriptOf(
+  key: string,
+  record: TaskRecord,
+  loadedAt: number | null,
+  turnLimitMinutes?: number,
+): Transcript {
   const running = record.turns.some((turn) => turn.status === "running");
   const waiting = new Map<string, Turn>();
   for (const turn of record.turns) {
@@ -152,14 +175,17 @@ export function transcriptOf(key: string, record: TaskRecord, loadedAt: number |
     else if (message.line) continue;
     else if (message.role !== "bot" || message.status !== "streaming") shown.push(itemOf(message));
   }
-  const runs = record.turns.map((turn) =>
-    runOf(
+  const runs = record.turns.map((turn) => {
+    const run = runOf(
       turn,
       record.items.filter((item) => item.turnId === turn.id).sort((a, b) => a.ordinal - b.ordinal),
       record.requests.filter((request) => request.turnId === turn.id),
       writing(record, turn),
-    ),
-  );
+    );
+    return turn.stopReason === "limit" && turnLimitMinutes !== undefined
+      ? { ...run, turnLimit: turnLimitMinutes }
+      : run;
+  });
   const active = runs.find((run) => run.text !== "" && !run.textComplete);
   const botId = record.task?.botId ?? null;
   const requests = (kind: string) => record.requests.filter((request) => drawnAs(request) === kind);
@@ -184,6 +210,7 @@ export function transcriptOf(key: string, record: TaskRecord, loadedAt: number |
     linkedRuns: {},
     interSession: [],
     mcpTools: {},
+    reactions: reactionsOf(record),
     loadedAt,
   };
 }

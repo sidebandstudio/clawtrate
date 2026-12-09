@@ -130,7 +130,7 @@ describe("Settings on the engine", () => {
       expect(html).toContain('<h3 id="b-section-title" tabindex="-1">Computer');
   });
 
-  it("General: no other chats, bot voice, skills or bot guides; turn limit and check-ins say they aren't available yet", () => {
+  it("General: no other chats, bot voice, skills or bot guides; the turn limit is set as on a gateway; check-ins say they aren't available yet", () => {
     const gateway = draw("general", false);
     for (const row of ["Other chats", "Bot voice", "Skills", "Turn time limit", "Check-ins"])
       expect(gateway).toContain(row);
@@ -139,8 +139,9 @@ describe("Settings on the engine", () => {
     const html = draw("general", true);
     for (const row of ["Other chats", "Bot voice", "Skills", "skill library", "AGENTS.md"])
       expect(html).not.toContain(row);
-    expect(html).not.toContain('data-testid="turn-limit"');
-    expect(html).toContain("Turn time limit isn't available yet.");
+    // The engine keeps the limit and stops a turn at it: the same control as a gateway's.
+    expect(html).toContain('data-testid="turn-limit"');
+    expect(html).not.toContain("Turn time limit isn't available yet.");
     expect(html).toContain("Check-ins aren't available yet.");
     // The line names the thing itself: no title over it.
     expect(html).not.toContain("<span>Turn time limit</span>");

@@ -154,7 +154,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const setRecord = (taskId: string, record: TaskRecord) => {
     if (records.get(taskId) === record) return;
     records.set(taskId, record);
-    setTranscript(taskId, transcriptOf(taskId, record, clock.now()));
+    const limit = store.get().turnLimitMinutes;
+    setTranscript(taskId, transcriptOf(taskId, record, clock.now(), limit));
   };
 
   /** A frame's change, folded as news. */

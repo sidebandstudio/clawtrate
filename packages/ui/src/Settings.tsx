@@ -1760,11 +1760,7 @@ export function Settings({
               <h4 className="b-group">Conversation</h4>
               <div className="facts settings-card">
                 <ShownSwitches announce={announce} />
-                {engine ? (
-                  <NotYetRow thing="Turn time limit" />
-                ) : (
-                  <TurnLimitRow announce={announce} />
-                )}
+                <TurnLimitRow announce={announce} />
               </div>
               <h4 className="b-group">Bots</h4>
               <div className="facts settings-card">

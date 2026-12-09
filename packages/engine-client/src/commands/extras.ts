@@ -1,0 +1,58 @@
+// The engine's turn limit, a bot's label, a reaction, a search of a bot's folder and a step's raw
+// output, answered in the shapes a gateway's answers have. Each write held to a stamp is held to it.
+import { MAX_FILE_HITS, type FileSearch, type StepRead } from "@clawtrate/core";
+import type { WorkItem } from "@clawtrate/engine/wire";
+import type { Handlers } from "../session.ts";
+import { heldTo } from "./bots.ts";
+
+export const EXTRA_COMMANDS = {
+  /** The engine keeps the limit and stops a turn at it itself: nothing here times a turn. */
+  async setTurnLimit(command, { client }) {
+    await client.command("settings.set", { turnLimitMinutes: command.minutes });
+  },
+  /** The engine cleans and cuts the label; the list then shows it as the engine kept it. */
+  async setBotLabel(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.update", { botId: command.botId, label: command.label });
+    const kept = command.label.trim();
+    return { label: kept === "" ? null : kept, confirmed: true };
+  },
+  async setReaction(command, { client, mine }) {
+    mine(command.key);
+    const { messageId, emoji, remove } = command;
+    await client.command("message.react", { messageId, emoji, ...(remove ? { remove } : {}) });
+  },
+  /** File paths in the bot's folder whose names hold the query. */
+  async searchFiles(command, { client }): Promise<FileSearch> {
+    const { botId, query } = command;
+    const found = (await client.read("bot.workspace.search", {
+      botId,
+      query,
+      limit: MAX_FILE_HITS,
+    })) as { hits: { path: string }[]; complete: boolean };
+    return {
+      status: "searched",
+      botId,
+      paths: found.hits.slice(0, MAX_FILE_HITS).map((hit) => hit.path),
+      returned: found.hits.length,
+      truncated: !found.complete,
+    };
+  },
+  /** A step's whole call and result, as the engine kept them; null for a step it doesn't hold. */
+  async readStepRaw(command, { client, mine }): Promise<StepRead | null> {
+    const key = mine(command.key);
+    const itemId = command.stepId.replace(/^(?:tool|reasoning):/, "");
+    const held = client.record(key)?.items.find((item) => item.id === itemId);
+    if (held === undefined) return null;
+    const { item } = (await client.read("task.item", {
+      taskId: key,
+      turnId: held.turnId,
+      itemId,
+    })) as { item: WorkItem; cut: boolean };
+    const call = { kind: item.kind, title: item.title };
+    return {
+      status: "available",
+      raw: { source: "history", runId: item.turnId, call, result: item.detail ?? null },
+    };
+  },
+} satisfies Handlers;

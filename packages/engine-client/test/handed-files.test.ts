@@ -23,14 +23,25 @@ const SVG = Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4"/></svg>',
 );
 
-/** A task whose bot hands over `files` (paths in its folder) in its first turn, then finishes. */
-async function handedOver(files: Record<string, Buffer>) {
+/**
+ * A task whose bot hands over `files` (paths in its folder) in its first turn, then finishes; with
+ * `page`, a task opened holds only its newest `page` messages.
+ */
+async function handedOver(files: Record<string, Buffer>, page?: number) {
   let release = () => {};
   const waiting = new Promise<void>((resolve) => (release = resolve));
   const { address, agent } = await engine([[{ type: "pause", ms: 1 }]], {
     agent: { clock: { sleep: () => waiting } },
   });
-  const me = await peer(address);
+  const me = await peer(address, {
+    ...(page === undefined
+      ? {}
+      : {
+          rewrite: (frame: Record<string, unknown>) => {
+            if (frame.t === "follow" && frame.stream === "task") frame.limit = page;
+          },
+        }),
+  });
   const botId = await bot(me);
   const { key } = await me.apply({ type: "newTask", botId, label: "Report" });
   await me.apply({ type: "openSession", key });
@@ -204,5 +215,32 @@ describe("a file a bot hands over, on the engine", () => {
     const next = await list();
     expect(next).not.toBe(first);
     expect(next).toEqual(first);
+  });
+
+  it("lists in Sent in chat, and reads, a file of a message older than the ones held", async () => {
+    const { me, key } = await handedOver({ "notes.txt": TEXT }, 2);
+    for (const text of ["Thanks", "And again"]) {
+      await me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+    }
+    await until(me.client, () =>
+      me.client
+        .record(key)
+        ?.turns.every((turn) => turn.status !== "running" && turn.status !== "queued"),
+    );
+    // Opened again, the task holds only its newest messages: not the one with the file.
+    await me.apply({ type: "closeSession", key });
+    await me.apply({ type: "openSession", key });
+    await until(me.client, () => (me.client.record(key)?.messages.length ?? 0) > 0);
+    expect(files(me, key)).toEqual([]);
+    const listed = await me.apply({ type: "listHandedFiles", key, stamp: stamp(me.client) });
+    expect([listed.total, listed.files.map((entry) => entry.name)]).toEqual([1, ["notes.txt"]]);
+    const read = await me.apply({
+      type: "readChatFile",
+      key,
+      artifactId: listed.files[0]!.artifactId,
+      stamp: stamp(me.client),
+    });
+    if (read.status !== "content") throw new Error("not read");
+    expect(bytesOf(read.transfer)).toEqual(TEXT);
   });
 });

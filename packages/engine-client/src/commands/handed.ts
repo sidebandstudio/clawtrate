@@ -12,7 +12,8 @@ import {
   type ChatPictureRead,
   type HandedFileList,
 } from "@clawtrate/core";
-import type { Message, TaskFile } from "@clawtrate/engine/wire";
+import type { HandedFile, Message, TaskFile } from "@clawtrate/engine/wire";
+import type { EngineClient } from "../client.ts";
 import { isHandedPicture } from "../fold/transcript.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
@@ -27,17 +28,32 @@ const NO_MESSAGES: readonly Message[] = [];
 const messagesOf = (viewer: Viewer, key: string) =>
   viewer.client.record(key)?.messages ?? NO_MESSAGES;
 
-/** The files the bot handed over in the task, oldest first, each with its message's place. */
-function handed(messages: readonly Message[]): { file: TaskFile; seq: number }[] {
-  return messages.flatMap((message) =>
-    message.role === "bot" && message.file !== null
-      ? [{ file: message.file, seq: message.ordinal }]
-      : [],
-  );
-}
+/** A file the bot handed over in one of the task's messages this client holds. */
+const handedFile = (viewer: Viewer, key: string, id: string): TaskFile | undefined =>
+  messagesOf(viewer, key).find((message) => message.role === "bot" && message.file?.id === id)
+    ?.file ?? undefined;
 
-const handedFile = (viewer: Viewer, key: string, id: string) =>
-  handed(messagesOf(viewer, key)).find(({ file }) => file.id === id)?.file;
+/** At most this many pages of `task.handed` are read for one list: 10,000 files. */
+const MAX_HANDED_PAGES = 50;
+
+/**
+ * Every file the task's bot handed over, newest first, paged from the engine (`task.handed`): those
+ * of messages older than the ones this client holds too.
+ */
+async function allHanded(client: EngineClient, key: string): Promise<HandedFile[]> {
+  const all: HandedFile[] = [];
+  let after: number | null = null;
+  for (let page = 0; page < MAX_HANDED_PAGES; page += 1) {
+    const read = (await client.read("task.handed", {
+      taskId: key,
+      ...(after === null ? {} : { after }),
+    })) as { files: HandedFile[]; next: number | null };
+    all.push(...read.files);
+    if (read.next === null) break;
+    after = read.next;
+  }
+  return all;
+}
 
 /** "Sent in chat" of a task's messages: the same list for the same messages. */
 const lists = new WeakMap<readonly Message[], HandedFileList>();
@@ -66,7 +82,10 @@ export const HANDED_COMMANDS = {
   async readChatFile(command, viewer): Promise<ChatFileRead> {
     heldTo(viewer.client, command.stamp);
     const key = viewer.mine(command.key);
-    const file = handedFile(viewer, key, command.artifactId);
+    // One of a message older than those held is found in the task's whole list.
+    const file =
+      handedFile(viewer, key, command.artifactId) ??
+      (await allHanded(viewer.client, key)).find((each) => each.id === command.artifactId);
     if (file === undefined) return { status: "failed", message: FILE_FAILED };
     if (file.size > MAX_CHAT_FILE_BYTES) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
     const bytes = await readWhole(viewer.client, key, file.id, file.size);
@@ -80,8 +99,8 @@ export const HANDED_COMMANDS = {
     };
   },
   /**
-   * "Sent in chat": the files that aren't pictures, built from the task's messages this client
-   * holds, newest first. Pictures open from the conversation, as on a gateway.
+   * "Sent in chat": every file the task's bot handed over that isn't a picture, newest first, read
+   * from the engine. Pictures open from the conversation, as on a gateway.
    */
   async listHandedFiles(command, viewer): Promise<HandedFileList> {
     heldTo(viewer.client, command.stamp);
@@ -89,15 +108,14 @@ export const HANDED_COMMANDS = {
     const messages = messagesOf(viewer, key);
     const known = lists.get(messages);
     if (known !== undefined) return known;
-    const files = handed(messages)
-      .filter(({ file }) => !isHandedPicture(file))
-      .reverse()
-      .map(({ file, seq }) => ({
+    const files = (await allHanded(viewer.client, key))
+      .filter((file) => !isHandedPicture(file))
+      .map((file) => ({
         artifactId: file.id,
         name: cleanFileName(file.name),
         mimeType: file.type,
         sizeBytes: file.size,
-        seq,
+        seq: file.ordinal,
       }));
     const list = { files: files.slice(0, MAX_HANDED_FILES), total: files.length };
     lists.set(messages, list);
