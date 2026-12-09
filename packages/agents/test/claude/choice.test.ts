@@ -4,6 +4,7 @@ import type { ModelInfo, Options, SDKMessage } from "@anthropic-ai/claude-agent-
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   ClaudeAdapter,
+  COULD_NOT_LOOK,
   MODELS_READ_MS,
   type AgentEvent,
   type Clock,
@@ -11,6 +12,7 @@ import {
   type ProgramCall,
   type TurnChoice,
 } from "../../src/index.ts";
+import type { StartProgram } from "../../src/name.ts";
 import type { RunQuery } from "../../src/claude/launch.ts";
 import { CHANGE_DEADLINE_MS } from "../../src/claude/session.ts";
 import { claudeModels } from "../../src/claude/models.ts";
@@ -316,6 +318,32 @@ describe("Claude Code's models, as a look reports them", () => {
     const out = new ClaudeAdapter({ run: signedOut.run, startProgram: checks(false) });
     expect(await out.look(input)).toEqual({ found: true, signedIn: false });
     expect(signedOut.opened).toEqual([]);
+  });
+
+  it("could not look when Claude Code did not start, ended badly or answered nothing usable; signed out only when it says so", async () => {
+    const input = { env: { PATH: claude.dir }, cwd: "/tmp", signal: new AbortController().signal };
+    /** `--version` answered, then `auth status` as given. */
+    const status = (code: number, stdout: string) => (call: ProgramCall) => ({
+      ended: Promise.resolve(
+        call.args[0] === "--version"
+          ? { code: 0, stdout: "2.1.326 (Claude Code)\n" }
+          : { code, stdout },
+      ),
+      stop() {},
+    });
+    const lookWith = (startProgram: StartProgram) =>
+      new ClaudeAdapter({ run: standIn().run, startProgram }).look(input);
+    const throwing = () => {
+      throw new Error("spawn failed");
+    };
+    expect(await lookWith(throwing)).toEqual(COULD_NOT_LOOK);
+    expect(await lookWith(status(1, ""))).toEqual(COULD_NOT_LOOK);
+    expect(await lookWith(status(0, "not json"))).toEqual(COULD_NOT_LOOK);
+    expect(await lookWith(status(0, '{"loggedIn":"yes"}'))).toEqual(COULD_NOT_LOOK);
+    expect(await lookWith(status(1, '{"loggedIn":false}'))).toEqual({
+      found: true,
+      signedIn: false,
+    });
   });
 
   it("marks no default when the report's pointer names no model", () => {

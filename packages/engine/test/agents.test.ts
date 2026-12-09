@@ -22,6 +22,7 @@ import {
   type AgentLook,
   type ClaudeAdapterOptions,
   CodexAdapter,
+  COULD_NOT_LOOK,
   type AgentTransport,
   type ProgramCall,
   type ProgramLaunch,
@@ -1443,7 +1444,7 @@ describe("a look cut short", () => {
   const never = () => new Promise<AgentLook>(() => {});
   const failing = () => Promise.reject(new Error("The program could not be started."));
 
-  it("keeps a finished ready look's state, plan and models through one cut short or failed", async () => {
+  it("keeps a finished ready look's state, plan and models through one cut short, failed or that could not look", async () => {
     const { work, clock, entry, look } = stubbed();
     look.next = async () => ({ found: true, signedIn: true, plan: "max", models: [MODEL] });
     await work.lookAll();
@@ -1455,6 +1456,9 @@ describe("a look cut short", () => {
     await looked;
     expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
     look.next = failing;
+    await work.lookAll();
+    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
+    look.next = async () => COULD_NOT_LOOK;
     await work.lookAll();
     expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
   });
@@ -1482,13 +1486,15 @@ describe("a look cut short", () => {
 
   it("is unchecked with no finished look kept, until the next agents.look finishes one", async () => {
     const { work, entry, call, look } = stubbed();
-    look.next = failing;
-    await work.lookAll();
-    expect(entry("claude")).toMatchObject({
-      state: "unchecked",
-      canInstall: false,
-      canSignIn: false,
-    });
+    for (const next of [failing, async () => COULD_NOT_LOOK]) {
+      look.next = next;
+      await work.lookAll();
+      expect(entry("claude")).toMatchObject({
+        state: "unchecked",
+        canInstall: false,
+        canSignIn: false,
+      });
+    }
     // At once: a look that did not finish is not held, so this one looks again.
     look.next = async () => ({ found: true, signedIn: false });
     expect(await call("agents.look")).toMatchObject({

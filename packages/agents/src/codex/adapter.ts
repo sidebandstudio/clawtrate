@@ -10,6 +10,7 @@ import type {
   OpenSessionInput,
   ProgramLaunch,
 } from "../adapter.ts";
+import { COULD_NOT_LOOK } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { ProgramNotFoundError } from "../find.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
@@ -99,13 +100,13 @@ export class CodexAdapter implements AgentAdapter {
   async look(input: LookInput): Promise<AgentLook> {
     const codex = await findCodex(input.env, this.#options.codexPath);
     if (codex === undefined) return { found: false };
-    if (input.signal.aborted) return { found: true, signedIn: false };
+    if (input.signal.aborted) return COULD_NOT_LOOK;
     const start = this.#options.start ?? spawnCodex;
     let process: CodexProcess;
     try {
       process = start(codexProgramLaunch(codex, ["app-server"], input));
     } catch {
-      return { found: true, signedIn: false };
+      return COULD_NOT_LOOK;
     }
     const stopped = new Promise<null>((resolve) =>
       input.signal.addEventListener("abort", () => resolve(null), { once: true }),
@@ -117,7 +118,8 @@ export class CodexAdapter implements AgentAdapter {
         ),
         stopped,
       ]);
-      if (account === null) return { found: true, signedIn: false };
+      // It did not start, ended, answered what it does not document, or was stopped.
+      if (account === null) return COULD_NOT_LOOK;
       const given: unknown =
         account.account?.type === "chatgpt" ? account.account.planType : undefined;
       // A name from the protocol's own list, or none: never an object, never other text.

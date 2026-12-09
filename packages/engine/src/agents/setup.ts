@@ -292,7 +292,7 @@ interface SignIn {
   stop: () => void;
 }
 
-const stateOf = (look: AgentLook): Looked =>
+const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
   !look.found
     ? { state: "not-found" }
     : look.signedIn
@@ -492,8 +492,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           .look(isDefault ? input : { ...input, home: target.home! })
           .catch(() => "failed" as const);
         const answer = await Promise.race([seen, cutShort]);
-        // Cut short, by its deadline or the close, or failed: it says nothing of the sign-in.
+        // Cut short, by its deadline or the close, failed, or the program could not be looked at:
+        // it says nothing of the sign-in.
         if (answer === "cut" || answer === "failed" || cut.signal.aborted) return unfinished();
+        if ("couldNotLook" in answer) return unfinished();
         const looked = stateOf(answer);
         if (records !== undefined && looked.state !== "not-found")
           quietly(() => records.remove(before));
