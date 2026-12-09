@@ -3,6 +3,7 @@
 // model or an effort whose id cannot be named as it is is left out. Nothing here refuses.
 import { cleanText as cleanAny, type AgentModel } from "@clawtrate/agents";
 import {
+  MODEL_DESCRIPTION_MAX_CHARS,
   MODEL_EFFORTS_MAX,
   MODEL_TEXT_MAX_CHARS,
   MODELS_MAX,
@@ -37,8 +38,10 @@ export function shellModels(given: readonly AgentModel[] | undefined): KeptModel
   for (const model of given as readonly unknown[]) {
     if (models.length === MODELS_MAX) break;
     if (typeof model !== "object" || model === null) continue;
-    const { id, name, isDefault, efforts, defaultEffort, fast, fastTier } =
+    const { id, name, description, isDefault, efforts, defaultEffort, fast, fastTier } =
       model as Partial<AgentModel>;
+    const said =
+      typeof description === "string" ? cleanAny(description, MODEL_DESCRIPTION_MAX_CHARS) : "";
     if (!isId(id) || seen.has(id)) continue;
     seen.add(id);
     const listed = [...new Set(Array.isArray(efforts) ? efforts.filter(isId) : [])].slice(
@@ -50,6 +53,7 @@ export function shellModels(given: readonly AgentModel[] | undefined): KeptModel
     models.push({
       id,
       name: nameOf(name, id),
+      ...(said === "" ? {} : { description: said }),
       isDefault: marked,
       efforts: listed,
       defaultEffort: isId(defaultEffort) && listed.includes(defaultEffort) ? defaultEffort : null,
@@ -65,20 +69,15 @@ export const shownModels = (models: readonly KeptModel[]): ShellModel[] =>
   models.map(({ fastTier: _fastTier, ...shown }) => shown);
 
 /**
- * A subscription's kept list, as JSON, and when it was read, as a row shows them. A named
- * subscription's row (`own`) has no time while it has no list: the list a bot on it runs on is then
- * its agent's.
+ * A subscription's kept list, as JSON, and when it was read, as a row shows them: no time while it
+ * has no list. A named subscription's list a bot on it runs on is then its agent's.
  */
-export function shownList(
-  models: string | null | undefined,
-  at: number | null | undefined,
-  own = false,
-) {
+export function shownList(models: string | null | undefined, at: number | null | undefined) {
   const listed = models == null ? null : (JSON.parse(models) as KeptModel[]);
   return {
     models: shownModels(listed ?? []),
     modelsListed: listed !== null,
-    modelsAt: own && listed === null ? null : (at ?? null),
+    modelsAt: listed === null ? null : (at ?? null),
   };
 }
 

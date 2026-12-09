@@ -64,6 +64,7 @@ import {
   subscriptionDeciders,
   type ShellAgent,
 } from "../src/index.ts";
+import { MODEL_DESCRIPTION_MAX_CHARS } from "../src/wire/frames.ts";
 import { callScope } from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
@@ -419,6 +420,43 @@ describe("the models a look finds", () => {
     expect(JSON.stringify([answer, rows])).not.toContain("priority");
   });
 
+  it("leaves out a model its program hides, and carries each one's description, one line and cut", async () => {
+    const { work, folder, claude, codex, entry } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    claude.state.signed = "yes";
+    codex.state.signed = "yes";
+    claude.state.models = [
+      { value: "opus", displayName: "Opus", description: "Most capable\nfor long work" },
+    ];
+    codex.state.models = [
+      codexModel("gpt-a", { isDefault: true, description: "x".repeat(500) }),
+      codexModel("gpt-hidden", { hidden: true, description: "Not offered" }),
+      codexModel("gpt-b", { hidden: false, description: "" }),
+    ];
+    await work.lookAll();
+    expect(entry("claude").models).toMatchObject([
+      { id: "opus", description: "Most capable for long work" },
+    ]);
+    const codexModels = entry("codex").models;
+    expect(codexModels.map((each) => each.id)).toEqual(["gpt-a", "gpt-b"]);
+    expect(codexModels[0]?.description).toBe("x".repeat(MODEL_DESCRIPTION_MAX_CHARS));
+    expect(codexModels[1]).not.toHaveProperty("description");
+  });
+
+  it("shows the program's version on its row where the look learns it, and none where it does not", async () => {
+    const { work, folder, claude, codex, entry } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    codex.state.signed = "yes";
+    // Signed out, the row has its version and nothing more.
+    claude.state.signed = "no";
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({ state: "not-signed-in", version: "2.1.326" });
+    expect(entry("codex")).toMatchObject({ state: "ready" });
+    expect(entry("codex")).not.toHaveProperty("version");
+  });
+
   it("shows each agent's list in its row, keeps it for a later start, and a new look replaces it", async () => {
     const { work, record, folder, claude, codex, cwd, env, clock, entry, call } = setUpWork();
     placeProgram(folder, "claude");
@@ -573,7 +611,8 @@ describe("when a look reads the models again", () => {
     set.claude.state.signed = "yes";
     await set.work.lookAll();
     expect(set.claude.state.queries).toBe(1);
-    expect(set.entry("claude")).toMatchObject({ modelsListed: false, modelsAt: 0 });
+    // No list read: no time either.
+    expect(set.entry("claude")).toMatchObject({ modelsListed: false, modelsAt: null });
     set.clock.advance(FOLLOW_LOOK_MS);
     set.work.followed();
     await until(() => expect(set.entry("claude").lookedAt).toBe(FOLLOW_LOOK_MS));

@@ -138,6 +138,8 @@ export interface AgentModel {
   readonly id: string;
   /** What the program calls it. */
   readonly name: string;
+  /** What the program says of it, when it says anything. */
+  readonly description?: string;
   readonly isDefault: boolean;
   /** What the program takes for each effort, in its order; empty when the model takes none. */
   readonly efforts: readonly string[];

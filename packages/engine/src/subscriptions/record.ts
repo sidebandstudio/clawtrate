@@ -139,7 +139,7 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
       out,
       ...(isDefault
         ? shownList(null, null)
-        : shownList(state?.models_json as string | null, state?.models_at as number | null, true)),
+        : shownList(state?.models_json as string | null, state?.models_at as number | null)),
     };
   });
 }

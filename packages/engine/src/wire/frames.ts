@@ -596,7 +596,7 @@ export interface ShellSubscription {
    */
   models: ShellModel[];
   modelsListed: boolean;
-  /** When that list was read; null while it has none. */
+  /** When that list was read; null while there is no list. */
   modelsAt: number | null;
 }
 
@@ -625,6 +625,8 @@ export interface ShellModel {
   id: string;
   /** What the program calls it; the id when it gives none. */
   name: string;
+  /** What the program says of it, one line of at most `MODEL_DESCRIPTION_MAX_CHARS`, when it says anything. */
+  description?: string;
   isDefault: boolean;
   /** What the program takes for each effort, in its order; empty when the model takes none. */
   efforts: string[];
@@ -640,6 +642,8 @@ export const MODELS_MAX = 50;
 export const MODEL_EFFORTS_MAX = 10;
 /** The longest text of a model; a longer name is cut, a longer id or effort left out. */
 export const MODEL_TEXT_MAX_CHARS = 100;
+/** The longest description of a model; a longer one is cut. */
+export const MODEL_DESCRIPTION_MAX_CHARS = 200;
 
 /** What the shell carries of an agent's program, and what the engine can do to get it ready. */
 export interface ShellAgent {
@@ -648,12 +652,17 @@ export interface ShellAgent {
   /** The plan's short name, with `ready`, when the program reports one. */
   plan?: string;
   /**
+   * The program's version as the last finished look learned it (Claude Code's `--version`), one
+   * line; not there when the look learns none, as Codex's does not.
+   */
+  version?: string;
+  /**
    * The models the program gave at the last look that listed them, kept in the record; empty
    * when it gave none, which `modelsListed` false says.
    */
   models: ShellModel[];
   modelsListed: boolean;
-  /** When that list was read; null before any look has read one. */
+  /** When that list was read; null while there is no list. */
   modelsAt: number | null;
   /** When the last look at it ended; null before the first. */
   lookedAt: number | null;
