@@ -86,8 +86,49 @@ export interface Message {
   checkInId: string | null;
   /** A system line's kind and fields, which the app draws it from; its text is a plain fallback. */
   line: TaskLine | null;
+  /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
+  reactions: string[];
   createdAt: number;
   ordinal: number;
+}
+
+/** A reaction is at most this many bytes in UTF-8. */
+export const MAX_REACTION_BYTES = 64;
+/** A message has at most this many different reactions. */
+export const MAX_MESSAGE_REACTIONS = 8;
+/** Why a reaction is refused that is not one emoji, in the engine's words. */
+export const REACTION_NOT_ONE = "A reaction is one emoji.";
+/** Why one more reaction than `MAX_MESSAGE_REACTIONS` is refused. */
+export const REACTION_TOO_MANY = `A message has at most ${MAX_MESSAGE_REACTIONS} reactions.`;
+
+/**
+ * A control or format character, or a separator, but for what an emoji is made of: the zero-width
+ * joiner and the tag characters of a flag. Variation selectors, a keycap and skin tones are marks
+ * or symbols, never these.
+ */
+const NOT_IN_EMOJI = /\p{Cc}|(?![\u200d\u{e0020}-\u{e007f}])\p{Cf}|\p{Z}/u;
+const REACTION_PARTS = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** The bytes `text` takes in UTF-8. */
+function utf8Bytes(text: string): number {
+  let bytes = 0;
+  for (const char of text) {
+    const point = char.codePointAt(0) ?? 0;
+    bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+/**
+ * A reaction: one character as a person sees it, that shows, with no control or format character
+ * but the joiners and tags an emoji is made of, of at most `MAX_REACTION_BYTES` in UTF-8. Checked
+ * by the engine and by a client before it sends one.
+ */
+export function isReaction(value: unknown): value is string {
+  if (typeof value !== "string" || value === "") return false;
+  if (utf8Bytes(value) > MAX_REACTION_BYTES) return false;
+  if (NOT_IN_EMOJI.test(value) || !VISIBLE.test(value)) return false;
+  return [...REACTION_PARTS.segment(value)].length === 1;
 }
 
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */

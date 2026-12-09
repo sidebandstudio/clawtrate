@@ -11,7 +11,11 @@ import {
   LINK_TWICE,
   LINK_UNLINKED,
   MAX_MESSAGE_LINKS,
+  MAX_MESSAGE_REACTIONS,
+  REACTION_NOT_ONE,
+  REACTION_TOO_MANY,
   TOO_MUCH_WAITING,
+  isReaction,
 } from "../wire/frames.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import type {
@@ -388,6 +392,29 @@ const PERSON: Record<string, Decider> = {
       link: { taskId: link.taskId, name: link.name, state: "unlinked", unlinkedAt: command.at },
     };
     return { events: [{ kind: "message.unlinked", taskId: message.taskId, payload }], effects: [] };
+  },
+
+  /**
+   * A person's emoji put on a message, or with `remove` taken off: kept on the message and shown,
+   * in the order they were added. One person on the engine, so each is on or off, not counted. The
+   * bot is never told.
+   */
+  "message.react"(state, command) {
+    const message = state.message(text(command, "messageId") ?? "");
+    if (message === undefined) return { refused: NO_MESSAGE };
+    const { emoji, remove = false } = command.payload;
+    if (!isReaction(emoji) || typeof remove !== "boolean") return { refused: REACTION_NOT_ONE };
+    const on = message.reactions.includes(emoji);
+    // Already as asked: nothing to write.
+    if (on !== remove) return NOTHING;
+    if (!remove && message.reactions.length >= MAX_MESSAGE_REACTIONS) {
+      return { refused: REACTION_TOO_MANY };
+    }
+    const reactions = remove
+      ? message.reactions.filter((each) => each !== emoji)
+      : [...message.reactions, emoji];
+    const payload = { messageId: message.id, reactions };
+    return { events: [{ kind: "message.reacted", taskId: message.taskId, payload }], effects: [] };
   },
 
   /**

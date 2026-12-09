@@ -530,9 +530,11 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 24,
-    // The line under a bot's name, as its `bot.json` keeps it beside the name.
+    // The line under a bot's name, as its `bot.json` keeps it beside the name. The emoji a person
+    // put on a message, in the order they were added; null for none.
     sql: `
       ALTER TABLE bots ADD COLUMN label TEXT;
+      ALTER TABLE messages ADD COLUMN reactions_json TEXT;
     `,
   },
 ];

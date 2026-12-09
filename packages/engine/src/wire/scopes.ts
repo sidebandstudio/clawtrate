@@ -14,6 +14,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "queued.take-back": "operate",
   "message.delete": "operate",
   "message.unlink": "operate",
+  "message.react": "operate",
   "request.answer": "operate",
   "request.skip": "operate",
   "task.rename": "operate",

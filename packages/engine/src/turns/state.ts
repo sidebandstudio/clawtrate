@@ -244,11 +244,16 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.
     db.prepare("DELETE FROM files WHERE message_id = ?").run(messageId);
-    // And its words, files and links leave the event that sent it.
+    // And its words, files and links leave the event that sent it, its reactions those that set them.
     db.prepare(
       `UPDATE events SET payload_json = json_set(payload_json, '$.text', '',
          '$.files', json('[]'), '$.links', json('[]'))
        WHERE task_id = ? AND kind = 'message.sent'
+         AND json_extract(payload_json, '$.messageId') = ?`,
+    ).run(event.taskId, messageId);
+    db.prepare(
+      `UPDATE events SET payload_json = json_set(payload_json, '$.reactions', json('[]'))
+       WHERE task_id = ? AND kind = 'message.reacted'
          AND json_extract(payload_json, '$.messageId') = ?`,
     ).run(event.taskId, messageId);
   },

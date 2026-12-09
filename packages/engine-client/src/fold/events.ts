@@ -95,6 +95,7 @@ export const PROJECT: Record<string, Projector> = {
         typeof payload.line === "object" && payload.line !== null
           ? (payload.line as Message["line"])
           : null,
+      reactions: [],
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
     };
@@ -118,6 +119,7 @@ export const PROJECT: Record<string, Projector> = {
       links: [],
       checkInId: null,
       line: null,
+      reactions: [],
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
     };
@@ -157,6 +159,7 @@ export const PROJECT: Record<string, Projector> = {
         links: [],
         checkInId: null,
         line: null,
+        reactions: [],
         createdAt: Number(each.at),
         ordinal: Number(each.ordinal),
       };
@@ -289,6 +292,7 @@ export const PROJECT: Record<string, Projector> = {
       links: [],
       checkInId: known?.checkInId ?? null,
       line: known?.line ?? null,
+      reactions: known?.reactions ?? [],
       createdAt: known?.createdAt ?? event.occurredAt,
       ordinal: known?.ordinal ?? Number(payload.ordinal),
     };
