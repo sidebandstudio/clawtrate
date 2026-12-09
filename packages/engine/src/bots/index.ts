@@ -96,6 +96,8 @@ export const BOT_FILE_MAX_BYTES = 1024 * 1024;
 export const INSTRUCTIONS_MAX_BYTES = BOT_FILE_MAX_BYTES;
 /** The longest `SOUL.md` a new bot starts with, given or copied: as long as its `AGENTS.md`. */
 export const SOUL_MAX_BYTES = INSTRUCTIONS_MAX_BYTES;
+/** Why a job given beside a soul is refused: a bot's job is its `SOUL.md`, one text. */
+export const SOUL_IS_JOB = "a bot's soul is its job: give one or the other";
 /** The largest skill folder, all its files together, that is brought over or copied. */
 export const SKILL_MAX_BYTES = 8 * 1024 * 1024;
 /** A copy of a bot copies at most this many files and folders of its skills. */
@@ -148,7 +150,7 @@ export interface NewBot {
   instructions?: string;
   /** Another bot whose `AGENTS.md` the first one copies, as it is when the folder is made. */
   instructionsFrom?: string;
-  /** The first `SOUL.md`, exactly as given; the job by default. */
+  /** The first `SOUL.md`, exactly as given, in place of a job: none is taken beside it. */
   soul?: string;
   /**
    * Another bot the new one is a copy of: its `AGENTS.md`, `SOUL.md`, picture and skills are
@@ -571,6 +573,7 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
     const instructions =
       input.instructions === undefined ? "" : checkInstructions(input.instructions);
     const soul = input.soul === undefined ? undefined : checkSoul(input.soul);
+    if (soul !== undefined && job !== "") throw new BotError("invalid", SOUL_IS_JOB);
     const picture = input.picture == null ? undefined : checkPicture(input.picture);
     const createdAt = input.at ?? Date.now();
     checkTime(createdAt);

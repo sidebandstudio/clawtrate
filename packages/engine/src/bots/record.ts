@@ -38,7 +38,7 @@ import {
 } from "./bot.ts";
 import type { BotFailure, BotStatus, ShellBot } from "../wire/frames.ts";
 import { BotError, isDeviceName } from "./files.ts";
-import { checkInstructions, checkSoul } from "./index.ts";
+import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
@@ -267,6 +267,9 @@ function settled(payload: Payload): Decision {
 
 const WORKING = "That bot is working on a task. Stop it first.";
 const BUSY_SOURCE = "That bot is working on a task. Try again when it is done.";
+/** What a copy takes from the bot it copies, so its command never gives them. */
+const COPIED = ["soul", "instructions", "instructionsFrom"];
+const COPIED_REFUSED = "A copy takes its instructions and soul from the bot it copies.";
 const NOTHING_TO_UNDO = "The name has changed since, so there is nothing to undo.";
 
 /**
@@ -325,16 +328,23 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     decide(() => {
       const { payload } = command;
       const name = checkName(payload.name);
-      if (typeof payload.job !== "string") throw new BotError("invalid", "a bot's job is text");
-      if (Buffer.byteLength(payload.job) > JOB_MAX_BYTES) {
+      // A bot's job is its `SOUL.md`: a soul given is the job, and no other is taken beside it.
+      const soul = payload.soul == null ? undefined : checkSoul(payload.soul);
+      const { job } = payload;
+      if (soul === undefined && typeof job !== "string") {
+        throw new BotError("invalid", "a bot's job is text");
+      }
+      if (soul !== undefined && job != null && (typeof job !== "string" || job.trim() !== "")) {
+        throw new BotError("invalid", SOUL_IS_JOB);
+      }
+      if (typeof job === "string" && Buffer.byteLength(job) > JOB_MAX_BYTES) {
         throw new BotError("too-large", "the job is too long");
       }
       const instructions = instructionsOf(state, payload);
-      const soul = payload.soul == null ? undefined : checkSoul(payload.soul);
       const { picture, stored } = storedPicture(payload.picture);
       const carried =
         (typeof stored?.bytes === "string" ? stored.bytes.length : 0) +
-        onWire(payload.job) +
+        (typeof job === "string" ? onWire(job) : 0) +
         (typeof instructions.instructions === "string" ? onWire(instructions.instructions) : 0) +
         (soul === undefined ? 0 : onWire(soul));
       if (carried > BOT_CREATE_CONTENT_MAX_BYTES) {
@@ -361,10 +371,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const work = {
         ...bot,
         botId: bot.id,
-        job: payload.job,
         picture: stored,
         ...instructions,
-        ...(soul === undefined ? {} : { soul }),
+        ...(soul === undefined ? { job } : { soul }),
       };
       return {
         events: [
@@ -383,6 +392,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
    */
   "bot.duplicate": (state, command, newId) =>
     decide(() => {
+      if (COPIED.some((key) => key in command.payload)) return { refused: COPIED_REFUSED };
       const source = state.bot(botIdOf(command));
       if (source === undefined) return { refused: "That bot does not exist." };
       if (source.status === "creating") return { refused: "That bot is still being made." };
