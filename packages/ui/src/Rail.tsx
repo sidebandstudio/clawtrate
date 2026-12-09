@@ -781,7 +781,13 @@ export function Rail({
   const engineAt = connection.engine
     ? {
         computer: (connection.computer ?? "this computer").replace(/^this /, "This "),
-        state: connection.status === "connected" ? "Running" : words,
+        state:
+          connection.status === "connected"
+            ? "Running"
+            : // Another computer that let this one go: not connected, rather than the gateway's words.
+              connection.otherComputer?.current && connection.error?.code === "DEVICE_SESSION_ENDED"
+              ? "Not connected"
+              : words,
       }
     : null;
   // The name given on this device, or else the address (titlebar.md, section 4).

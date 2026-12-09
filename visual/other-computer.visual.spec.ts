@@ -138,6 +138,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(screen.getByText("Can't reach studio")).toBeVisible();
       await expect(screen.getByText("Trying", { exact: true })).toBeVisible();
       await expect(screen.getByRole("button", { name: "Use this Mac instead" })).toBeVisible();
+      // The app's frame stays: the rail's foot names the computer and its state; Settings stays.
+      await expect(page.getByRole("button", { name: "studio" })).toContainText("Reconnecting…");
+      await expect(page.getByRole("button", { name: /^Settings/ })).toBeVisible();
       await picture(page, `other-computer-cant-reach-dark-${size.name}.png`);
     });
 
@@ -149,6 +152,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const screen = page.getByTestId("other-screen");
       await expect(screen.getByText("This Mac is no longer connected to studio")).toBeVisible();
       await expect(screen.getByRole("button", { name: "Paste a setup code" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "studio" })).toContainText("Not connected");
+      await expect(page.getByRole("button", { name: /^Settings/ })).toBeVisible();
       await picture(page, `other-computer-ended-dark-${size.name}.png`);
     });
 

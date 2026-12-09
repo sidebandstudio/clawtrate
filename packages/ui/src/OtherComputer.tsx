@@ -580,13 +580,13 @@ function ForgetDialog({ other, onClose }: { other: OtherComputer; onClose: () =>
 }
 
 /**
- * The whole window while the other computer's bots aren't there to show: it can't be reached
- * yet, or it let this computer go. Centred, as a screen with nothing else on it.
+ * Where a chat would be while the other computer's bots aren't there to show: it can't be reached
+ * yet, or it let this computer go. The app's frame stays around it.
  */
-export function OtherComputerScreen({ connection }: { connection: ConnectionState }) {
+export function OtherComputerCover({ connection }: { connection: ConnectionState }) {
   const other = connection.otherComputer!;
   return (
-    <main className="other-screen" data-testid="other-screen">
+    <div className="other-screen" data-testid="other-screen">
       <div className="other-screen-card">
         {otherState(connection) === "ended" ? (
           <EndedCard other={other} />
@@ -594,6 +594,6 @@ export function OtherComputerScreen({ connection }: { connection: ConnectionStat
           <CantReachCard other={other} />
         )}
       </div>
-    </main>
+    </div>
   );
 }

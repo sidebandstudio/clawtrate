@@ -1,5 +1,5 @@
 import type { ConnectionError, HelpSubject, HostInfo } from "@clawtrate/core";
-import { OtherComputerScreen, OtherComputerSheetProvider, otherState } from "./OtherComputer.tsx";
+import { OtherComputerCover, OtherComputerSheetProvider, otherState } from "./OtherComputer.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
@@ -179,7 +179,7 @@ export function App({
       <ThisComputerStage.Provider value={setStaged}>
         <HelpProvider open={openHelp}>
           <div className="app" data-connection={lost ? "lost" : undefined}>
-            {screen === "shell" && (
+            {(screen === "shell" || otherScreen) && (
               <TitleBar
                 reading={updated}
                 waitingMessages={waitingMessages}
@@ -218,12 +218,15 @@ export function App({
                 onOpenBot={screen === "shell" ? openBot : null}
               />
             )}
-            {otherScreen ? (
-              <OtherComputerScreen connection={state.connection} />
-            ) : screen === "shell" ? (
+            {screen === "shell" || otherScreen ? (
               <OpenOpenClawUpdates.Provider value={openOpenClawUpdates}>
                 <Shell
-                  state={state}
+                  // While the other computer's bots aren't there to show, the app's frame stays
+                  // with none listed, and the card where a chat would be.
+                  state={otherScreen ? { ...state, bots: [], tasksByBot: {} } : state}
+                  {...(otherScreen
+                    ? { cover: <OtherComputerCover connection={state.connection} /> }
+                    : {})}
                   info={info}
                   theme={theme}
                   onTheme={setTheme}

@@ -183,18 +183,29 @@
   margin-top: var(--space-6);
 }
 
-/* The window while the other computer's bots aren't there to show: one card, centred. */
+/* Where a chat would be while the other computer's bots aren't there to show: one card, centred
+   in the main area; in one pane, in the rail's list area under its top. */
 .other-screen {
   display: grid;
+  flex: 1;
   place-items: center;
-  min-height: 100vh;
+  min-width: 0;
   padding: 16px;
-  background: var(--bg);
 }
 
 .other-screen-card {
   width: min(520px, 100%);
   animation: other-in 160ms ease-out;
+}
+
+.rail:has(> .rail-cover) > .bot-list {
+  flex: 0 0 auto;
+}
+
+.rail-cover {
+  display: grid;
+  flex: 1;
+  min-height: 0;
 }
 
 @keyframes other-in {
