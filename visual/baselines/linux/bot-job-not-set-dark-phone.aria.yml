@@ -40,7 +40,7 @@
     - 'button "Model: gpt-5.5"': Model gpt-5.5
     - 'button "Effort: Low"': Effort Low
     - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
-    - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
+    - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
     - switch "Fast mode"
     - button "Memory"
     - 'button "Usage: 562,000 tokens this week. Open."': Usage 562,000 tokens this week
