@@ -220,39 +220,57 @@ const GONE = { refused: "That check-in does not exist." };
 const afterFiring = (checkIn: CheckIn, at: number): number | null =>
   checkIn.schedule.kind === "once" ? null : nextRun(checkIn.schedule, at);
 
+/** Why a client's command that names who made a check-in is refused. */
+const MADE_BY_REFUSED = "Who made a check-in is not given: the engine sets it.";
+
+/**
+ * A check-in from a command's payload, made by `by`; one with a `source` is the import's. Only the
+ * engine says who made one: `checkin.create` is a person's, and a bot's own comes from its tool.
+ */
+export function createCheckIn(
+  state: StateView,
+  command: Command,
+  newId: () => string,
+  by: "person" | "bot",
+): Decision {
+  const { payload, at } = command;
+  const botId = text(payload, "botId");
+  if (botId === undefined || !ready(state, botId)) return { refused: NOT_READY };
+  const fields = fieldsOf(payload, false);
+  if (typeof fields === "string") return { refused: fields };
+  const sourceId = text(payload, "source") ?? null;
+  // Importing the same schedule again makes nothing.
+  if (sourceId !== null && state.checkInOfSource(sourceId) !== undefined) return NOTHING;
+  // Nor one the person removed.
+  if (sourceId !== null && state.checkInSourceRemoved(sourceId)) return NOTHING;
+  const schedule = fields.schedule as Schedule;
+  // An imported schedule never fires until a person turns it on.
+  const imported = sourceId !== null;
+  const next = imported ? null : firstRun(schedule, at);
+  if (typeof next === "string") return { refused: next };
+  const checkIn = {
+    ...fields,
+    id: newId(),
+    botId,
+    enabled: !imported,
+    pausedReason: imported ? "imported" : null,
+    nextRunAt: next,
+    madeBy: imported ? "import" : by,
+    sourceId,
+  };
+  return { events: [{ kind: "checkin.created", payload: { checkIn } }], effects: [] };
+}
+
 /** The check-in commands. */
 export const CHECKIN_DECIDERS: Record<string, Decider> = {
   "checkin.create"(state, command, newId) {
-    const { payload, at } = command;
-    const botId = text(payload, "botId");
-    if (botId === undefined || !ready(state, botId)) return { refused: NOT_READY };
-    const fields = fieldsOf(payload, false);
-    if (typeof fields === "string") return { refused: fields };
-    const sourceId = text(payload, "source") ?? null;
-    // Importing the same schedule again makes nothing.
-    if (sourceId !== null && state.checkInOfSource(sourceId) !== undefined) return NOTHING;
-    // Nor one the person removed.
-    if (sourceId !== null && state.checkInSourceRemoved(sourceId)) return NOTHING;
-    const schedule = fields.schedule as Schedule;
-    // An imported schedule never fires until a person turns it on.
-    const imported = sourceId !== null;
-    const next = imported ? null : firstRun(schedule, at);
-    if (typeof next === "string") return { refused: next };
-    const checkIn = {
-      ...fields,
-      id: newId(),
-      botId,
-      enabled: !imported,
-      pausedReason: imported ? "imported" : null,
-      nextRunAt: next,
-      madeBy: imported ? "import" : payload.madeBy === "bot" ? "bot" : "person",
-      sourceId,
-    };
-    return { events: [{ kind: "checkin.created", payload: { checkIn } }], effects: [] };
+    if ("madeBy" in command.payload) return { refused: MADE_BY_REFUSED };
+    return createCheckIn(state, command, newId, "person");
   },
 
   /** Changes only the fields given. */
   "checkin.update"(state, command) {
+    if ("madeBy" in command.payload) return { refused: MADE_BY_REFUSED };
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
     const given = fieldsOf(command.payload, true);

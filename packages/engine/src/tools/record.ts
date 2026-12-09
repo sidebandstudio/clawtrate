@@ -2,7 +2,7 @@
 // client can send one; the tool endpoint commits them for the bot its token stands for.
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
-import { CHECKIN_DECIDERS, clockTime, lineZone, nameFrom } from "../checkins/commands.ts";
+import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import type { CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
@@ -219,9 +219,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     // A name given is checked as every check-in's is; without one, it is made from the text.
     const named = command.payload.name;
     const name = typeof named === "string" ? named : nameFrom(titleFrom(body)) || "Check-in";
-    const create = CHECKIN_DECIDERS["checkin.create"] as Decider;
-    const payload = { botId: bot.id, name, text: body, schedule, target, madeBy: "bot" };
-    const created = create(state, { ...command, payload }, newId);
+    const payload = { botId: bot.id, name, text: body, schedule, target };
+    const created = createCheckIn(state, { ...command, payload }, newId, "bot");
     if ("refused" in created) return created;
     const made = created.events[0]?.payload.checkIn as CheckIn;
     const checkIn = {

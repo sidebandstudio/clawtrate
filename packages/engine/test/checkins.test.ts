@@ -301,6 +301,60 @@ describe("check-ins", () => {
     ]);
   });
 
+  it("says who made a check-in from how its command came in, never from its payload", () => {
+    const e = engine();
+    const schedule = { kind: "every", ms: HOUR, anchor: T0 };
+    const fields = { botId: "bot-1", name: "Morning", text: "Plan the day.", schedule };
+    // A client's is the person's.
+    const person = create(e, schedule);
+    expect(checkIn(e.record, person)?.madeBy).toBe("person");
+    // A client that names who made one is refused with one line, whatever it names.
+    const refusal = "Who made a check-in is not given: the engine sets it.";
+    for (const madeBy of ["bot", "person", "import", null]) {
+      const refused = e.command("checkin.create", { ...fields, madeBy });
+      expect(refused.receipt).toMatchObject({ status: "refused", error: refusal });
+      const changed = e.command("checkin.update", { checkInId: person, madeBy });
+      expect(changed.receipt).toMatchObject({ status: "refused", error: refusal });
+    }
+    expect(list(e.record)).toHaveLength(1);
+    expect(checkIn(e.record, person)?.madeBy).toBe("person");
+    // The bot's own tool commits under the engine's id: the bot's.
+    const taskId = String(
+      e.command("task.create", { botId: "bot-1", title: "Plan" }).events[0]?.taskId,
+    );
+    const tool = e.record.commit({
+      id: "effect:tool:1",
+      kind: "checkin.schedule",
+      payload: { botId: "bot-1", taskId, text: "Look again.", schedule, target: "one-task" },
+      at: e.clock.now(),
+    });
+    expect(tool.receipt.error).toBeNull();
+    const bots = list(e.record).filter((each) => each.madeBy === "bot");
+    expect(bots).toHaveLength(1);
+    // The import's keeps what the import gave it.
+    const imported = e.record.commit({
+      id: "effect:import:1:schedule:a",
+      kind: "checkin.create",
+      payload: { ...fields, target: "new-task", source: "jobs.json:a" },
+      at: e.clock.now(),
+    });
+    const importedId = (imported.events[0]?.payload.checkIn as CheckIn).id;
+    expect(checkIn(e.record, importedId)?.madeBy).toBe("import");
+    // A change that names none leaves who made each as it was.
+    for (const id of [person, importedId, bots[0]?.id as string]) {
+      e.command("checkin.update", { checkInId: id, name: "Renamed" });
+    }
+    expect(
+      list(e.record)
+        .map((each) => [each.name, each.madeBy])
+        .sort(),
+    ).toEqual([
+      ["Renamed", "bot"],
+      ["Renamed", "import"],
+      ["Renamed", "person"],
+    ]);
+  });
+
   it("run now sends at once and leaves the schedule where it was", () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
@@ -671,14 +725,19 @@ describe("check-ins a bot made, and cron's fields", () => {
   });
 
   it("one a bot made never fires sooner than the bot's minimum after its last fire; the slot is skipped as too soon", async () => {
-    const e = engine();
+    const path = recordPath();
+    const e = engine(path);
     e.clock.set(utc("2026-12-07T10:00"));
     // At 10:59 and 11:00, a minute apart, among others.
-    const id = create(
-      e,
-      { kind: "cron", expression: "0,59 0,2,4,6,8,10,11-23 * * *", timeZone: "UTC" },
-      { madeBy: "bot" },
-    );
+    const id = create(e, {
+      kind: "cron",
+      expression: "0,59 0,2,4,6,8,10,11-23 * * *",
+      timeZone: "UTC",
+    });
+    // Stands in for a bot's own check-in on a schedule its tool would refuse.
+    const db = new DatabaseSync(path);
+    db.prepare("UPDATE check_ins SET made_by = 'bot' WHERE id = ?").run(id);
+    db.close();
     const person = create(e, { kind: "cron", expression: "0,59 10,11 * * *", timeZone: "UTC" });
     for (const at of ["10:59", "11:00", "11:59"]) {
       e.clock.set(utc(`2026-12-07T${at}`));
