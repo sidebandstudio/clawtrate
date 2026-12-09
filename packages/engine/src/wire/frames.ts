@@ -50,6 +50,12 @@ export interface Task {
   startedBy: { botId: string; taskId: string; depth: number } | null;
   /** The bot's main conversation: each bot has exactly one. */
   isMain: boolean;
+  /** What its turns run on, from its next turn; null is the bot's. */
+  model: string | null;
+  effort: string | null;
+  fast: boolean | null;
+  /** Its last turn was asked to run fast on a model the agent's last list does not say can. */
+  fastUnavailable: boolean;
   createdAt: number;
   updatedAt: number;
   lastSequence: number;
@@ -87,6 +93,19 @@ export interface TaskFile {
   size: number;
 }
 
+/** One file, a person's put or a bot's handed over, is at most this many bytes. */
+export const MAX_SENT_FILE_BYTES = 32 * 1024 * 1024;
+/** The files of one task add up to at most this many bytes. */
+export const MAX_TASK_FILE_BYTES = 256 * 1024 * 1024;
+/** One piece of a `file.put.piece` is at most this many bytes (before base64). */
+export const MAX_PUT_PIECE_BYTES = 1024 * 1024;
+/** A message carries at most this many files. */
+export const MAX_MESSAGE_FILES = 10;
+/** A file's name is at most this many bytes in UTF-8. */
+export const MAX_FILE_NAME_BYTES = 255;
+/** Why a file is refused when the files put and not sent across the engine reach their limit. */
+export const TOO_MUCH_WAITING = "Too many files are waiting to be sent. Send or remove some first.";
+
 /**
  * `fresh-start`: what is above it in the task was brought over by an import from `product`, and the
  * bot starts fresh from here. `at` is when the import wrote it.
@@ -99,8 +118,15 @@ export interface TaskLine {
 
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
+/** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
 export type FailureKind =
-  "usage-limit" | "not-found" | "not-signed-in" | "process-ended" | "engine-restarted" | "other";
+  | "usage-limit"
+  | "not-found"
+  | "not-signed-in"
+  | "process-ended"
+  | "engine-restarted"
+  | "model-refused"
+  | "other";
 
 export interface Turn {
   id: string;
@@ -176,8 +202,11 @@ export interface ShellBot {
   name: string;
   picture: BotPicture | null;
   agent: BotAgent;
+  /** Null is the agent's own default. */
   model: string | null;
   effort: string | null;
+  /** Its turns run in the agent's faster, costlier mode only when true. */
+  fast: boolean;
   permissions: BotPermissions;
   /** The subscription it runs on; its agent's default (whose id is the agent) unless one is named. */
   subscription: string;
@@ -258,12 +287,45 @@ export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found";
 /** How the last sign-in the engine started ended: signed in, or not by its end. */
 export type SignInEnd = "finished" | "not-finished";
 
+/**
+ * A model an agent's program offers, as the program named it: text to show, never instructions.
+ * Each text is one line of at most `MODEL_TEXT_MAX_CHARS` characters.
+ */
+export interface ShellModel {
+  /** What the program takes, and what a bot or task names. */
+  id: string;
+  /** What the program calls it; the id when it gives none. */
+  name: string;
+  isDefault: boolean;
+  /** What the program takes for each effort, in its order; empty when the model takes none. */
+  efforts: string[];
+  /** Which of them is the model's own, when the program says. */
+  defaultEffort: string | null;
+  /** The program says this model can run in its faster, costlier mode. */
+  fast: boolean;
+}
+
+/** The most models an agent's list holds; the rest are cut. */
+export const MODELS_MAX = 50;
+/** The most efforts a model holds; the rest are cut. */
+export const MODEL_EFFORTS_MAX = 10;
+/** The longest text of a model; a longer name is cut, a longer id or effort left out. */
+export const MODEL_TEXT_MAX_CHARS = 100;
+
 /** What the shell carries of an agent's program, and what the engine can do to get it ready. */
 export interface ShellAgent {
   agent: BotAgent;
   state: AgentState;
   /** The plan's short name, with `ready`, when the program reports one. */
   plan?: string;
+  /**
+   * The models the program gave at the last look that listed them, kept in the record; empty
+   * when it gave none, which `modelsListed` false says.
+   */
+  models: ShellModel[];
+  modelsListed: boolean;
+  /** When that list was read; null before any look has read one. */
+  modelsAt: number | null;
   /** When the last look at it ended; null before the first. */
   lookedAt: number | null;
   /** Whether this engine may run `installCommand` and start the sign-in here. */

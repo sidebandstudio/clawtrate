@@ -1,7 +1,9 @@
 // Getting each agent's program ready on the engine's computer: a look at whether it is there and
 // signed in, an install with its maker's own installer, and the start of its own sign-in. The
 // engine never reads what an installer or a sign-in prints, and never sees a link, a code or a
-// credential: a look's checks answer only found, signed in and a known plan's name.
+// credential: a look's checks answer only found, signed in, a known plan's name and the models the
+// program lists, which are kept in the record, one list a subscription, until a look replaces it.
+import { randomUUID } from "node:crypto";
 import { spawn as nodeSpawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import {
@@ -18,6 +20,7 @@ import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
 import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
 import type { TurnClock } from "../turns/runner.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
   AGENTS,
   type AgentState,
@@ -25,6 +28,15 @@ import {
   type ShellAgent,
   type SignInEnd,
 } from "../wire/frames.ts";
+import {
+  seenOf,
+  shellModels,
+  shownModels,
+  whyReadModels,
+  type KeptModel,
+  type KeptRead,
+  type ReadFacts,
+} from "./models.ts";
 import {
   canRun,
   fetchInstaller,
@@ -249,6 +261,13 @@ interface Looked {
 /** A look's answer; `finished` false when it was cut short, so that nothing acts on it. */
 interface LookResult extends Looked {
   finished: boolean;
+  /** The program's models, cleaned; null when it listed none. */
+  models?: KeptModel[] | null;
+  /** Whether this look read them, and what the program was when it did. */
+  read?: boolean;
+  facts?: ReadFacts;
+  /** The rule chose to read them, rather than the program giving them at every look. */
+  chosen?: boolean;
 }
 
 /** What the engine last saw of an agent's default subscription. */
@@ -352,6 +371,17 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return found.at <= now && now - found.at < INSTALL_HOLD_MS ? "busy" : "unfinished";
   };
 
+  /** The models a look last kept for a subscription, and when it first saw them. */
+  const storedModels = (subscription: string) => {
+    const state = record.view((view) => view.subscriptionState(subscription));
+    const listed = state?.models == null ? null : (JSON.parse(state.models) as KeptModel[]);
+    return {
+      models: shownModels(listed ?? []),
+      modelsListed: listed !== null,
+      modelsAt: state?.modelsAt ?? null,
+    };
+  };
+
   const list = (): ShellAgent[] =>
     kinds.map((agent): ShellAgent => {
       const seen = defaults.get(agent);
@@ -362,6 +392,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         agent,
         state: looking ? "looking" : seen.state,
         ...(looking || seen.plan === undefined ? {} : { plan: seen.plan }),
+        ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
         canInstall: canInstallHere,
         canSignIn: canSignInHere && canSignIn,
@@ -387,11 +418,23 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     for (const listener of [...listeners]) listener();
   };
 
+  /** What was kept of the last read of a subscription's models. */
+  const keptRead = (subscription: string): KeptRead | undefined => {
+    const state = record.view((view) => view.subscriptionState(subscription));
+    if (state === undefined) return undefined;
+    return {
+      listed: state.models !== null,
+      seen: state.modelsSeen === null ? null : (JSON.parse(state.modelsSeen) as ReadFacts),
+      readAt: state.modelsAt,
+    };
+  };
+
   /**
    * One look at `target` at a time: a look asked while one runs gets that one's answer. `asked`:
    * a client asked for it (a shell follow, `agents.look`), so its row shows `looking` meanwhile.
+   * `again`: a person asked to look again (`agents.look`), so its models are read again too.
    */
-  const look = (target: Target, asked = false): Promise<LookResult> => {
+  const look = (target: Target, asked = false, again = false): Promise<LookResult> => {
     const isDefault = target.home === undefined;
     if (asked && isDefault && !closed && !showing.has(target.agent)) {
       showing.add(target.agent);
@@ -417,8 +460,18 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const cutShort = new Promise<"cut">((resolve) =>
         cut.signal.addEventListener("abort", () => resolve("cut"), { once: true }),
       );
+      // The models are read only when they could have changed: `whyReadModels` says.
+      const kept = keptRead(target.id);
+      let read = true;
+      let seenThen: ReadFacts | undefined;
+      const readModels = (given: Parameters<typeof seenOf>[0]): boolean => {
+        seenThen = seenOf(given);
+        const now = clock.now();
+        read = whyReadModels(kept, seenThen, { now, askedAgain: again }) !== undefined;
+        return read;
+      };
       try {
-        const input = { env, cwd, signal: cut.signal };
+        const input = { env, cwd, signal: cut.signal, readModels };
         const seen = adapter
           .look(isDefault ? input : { ...input, home: target.home! })
           .catch(() => ({ found: true, signedIn: false }) as const);
@@ -429,7 +482,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const looked = stateOf(answer);
         if (records !== undefined && looked.state !== "not-found")
           quietly(() => records.remove(before));
-        return { ...looked, finished: true };
+        const models = answer.found && answer.signedIn ? shellModels(answer.models) : null;
+        const facts = seenThen ?? seenOf(answer.found ? answer : { signedIn: false });
+        const chosen = seenThen !== undefined;
+        return { ...looked, finished: true, models, read, facts, chosen };
       } finally {
         cancel();
         cut.abort();
@@ -437,10 +493,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       }
     })();
     looks.set(target.id, looking);
-    void looking.then(({ finished, ...looked }) => {
+    void looking.then(({ finished, models, read, facts, chosen, ...looked }) => {
       looks.delete(target.id);
       if (closed) return;
       const lookedAt = clock.now();
+      // A finished look that read the models replaces the list kept, an empty answer included.
+      if (finished && read === true)
+        keepModels(target.id, models ?? null, facts ?? null, chosen === true);
       if (!isDefault) {
         if (finished) named.set(target.id, { ...looked, lookedAt });
         return;
@@ -455,6 +514,24 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       changed();
     });
     return looking;
+  };
+
+  const keepModels = (
+    subscriptionId: string,
+    models: KeptModel[] | null,
+    facts: ReadFacts | null,
+    chosen: boolean,
+  ): void => {
+    try {
+      record.commit({
+        id: `${REPORT_ID_PREFIX}models:${subscriptionId}:${randomUUID()}`,
+        kind: "subscription.models",
+        payload: { subscriptionId, models, seen: facts, chosen },
+        at: clock.now(),
+      });
+    } catch {
+      // The record is closed: this process is ending.
+    }
   };
 
   const defaultTarget = (agent: BotAgent): Target => ({ id: agent, agent });
@@ -761,7 +838,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           await Promise.all(
             kinds
               .filter((agent) => recent(defaultTarget(agent)) === undefined)
-              .map((agent) => look(defaultTarget(agent), true)),
+              .map((agent) => look(defaultTarget(agent), true, true)),
           );
           if (closed) return CLOSING;
           return { value: { agents: list() } };
@@ -770,9 +847,16 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (typeof target === "string") return { refused: target };
         const held = recent(target);
         if (held !== undefined) return { value: subscriptionLook(target, held) };
-        const looked = await look(target, true);
+        const looked = await look(target, true, true);
         if (closed) return CLOSING;
-        const { finished: _, ...state } = looked;
+        const {
+          finished: _,
+          models: _models,
+          read: _read,
+          facts: _facts,
+          chosen: _chosen,
+          ...state
+        } = looked;
         return { value: subscriptionLook(target, state) };
       },
       async "agent.install"(payload) {

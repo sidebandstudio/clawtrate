@@ -15,8 +15,9 @@ import { OpenWork } from "../settle.ts";
 import type { ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
 import { openConversation } from "./conversation.ts";
-import { codexLimits, mergeLimits, turnFailure } from "./failure.ts";
+import { codexLimits, mergeLimits, refusedChoice, turnFailure } from "./failure.ts";
 import { turnInput } from "./items.ts";
+import { codexTurnChoice } from "./models.ts";
 import { permissionPolicy } from "./permissions.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
@@ -92,7 +93,12 @@ export class CodexSession implements AgentSession {
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
     const turn = newTurn(input.turnId);
     this.#turn = turn;
-    const { cwd, model, effort, permissionMode } = this.#input;
+    const { cwd, model, effort, fast, permissionMode } = this.#input;
+    const choice = input.choice ?? {
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+      fast: fast === true,
+    };
     try {
       const response = await this.#rpc.request<TurnStartResponse>("turn/start", {
         threadId: this.#threadId,
@@ -101,8 +107,7 @@ export class CodexSession implements AgentSession {
         ...permissionPolicy(permissionMode),
         approvalsReviewer: "user",
         summary: "auto",
-        ...(model ? { model } : {}),
-        ...(effort ? { effort } : {}),
+        ...codexTurnChoice(choice),
       });
       turn.learn(response.turn.id);
       this.#announce(turn);
@@ -112,7 +117,9 @@ export class CodexSession implements AgentSession {
       const failure: TurnFailure =
         error instanceof NoAnswerError
           ? { kind: "no_answer", step: error.step, message }
-          : { kind: "other", message };
+          : refusedChoice(error)
+            ? { kind: "model_refused" }
+            : { kind: "other", message };
       this.#end(turn, { failure });
     }
   }

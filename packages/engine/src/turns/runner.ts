@@ -9,8 +9,10 @@ import {
   type RequestAnswer,
   type SessionEvent,
   type ToolServer,
+  type TurnChoice,
   type TurnFailure,
 } from "@clawtrate/agents";
+import { cleanText, entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
@@ -31,6 +33,24 @@ export const SESSION_OPEN_WAIT_MS = 10_000;
 export const STREAM_WRITE_MS = 2000;
 export const FRESH_CONVERSATION_LINE =
   "The earlier conversation could not be continued, so this one starts fresh.";
+/** The most a failed turn keeps of the words of its failure, on one line. */
+export const FAILURE_TEXT_MAX_CHARS = 300;
+/** A path on this computer or another: from a root, a drive or a home folder, to its end. */
+const PATH = /(?:[A-Za-z]:[\\/]|~[\\/]|(?<![\w.])\/)[^\s"'`<>|,;]+/gu;
+
+/**
+ * What a failed turn keeps of its failure's words, which can be a program's own: a path in them
+ * named only as one, on one line, cut to `FAILURE_TEXT_MAX_CHARS`; null when nothing is left.
+ */
+function failureText(message: string | undefined): string | null {
+  if (message === undefined) return null;
+  const text = cleanText(message.replace(PATH, "[a path]"), FAILURE_TEXT_MAX_CHARS);
+  return text === "" ? null : text;
+}
+
+/** A turn's failure when the agent's program would not run its model, effort or speed. */
+export const MODEL_REFUSED_LINE =
+  "The agent would not run this model or effort. Pick another one and send again.";
 
 /** How a bot runs: what `resolveBot` answers. */
 export interface BotSetup {
@@ -43,6 +63,8 @@ export interface BotSetup {
   readonly home?: string;
   readonly model?: string;
   readonly effort?: string;
+  /** Its turns run in the agent's faster mode only when true. */
+  readonly fast?: boolean;
   readonly permissions?: PermissionMode;
   /** The bot's own text. */
   readonly instructions: string;
@@ -109,9 +131,41 @@ const FAILURE_KINDS: Record<TurnFailure["kind"], FailureKind> = {
   not_found: "not-found",
   not_signed_in: "not-signed-in",
   process_ended: "process-ended",
+  model_refused: "model-refused",
   no_answer: "other",
   other: "other",
 };
+
+/**
+ * What the turn runs on: the task's choice over the bot's, field by field. Fast goes to the agent
+ * only when the models its program last listed say the model can; `fastUnavailable` says it was
+ * asked and could not be.
+ */
+function choiceFor(
+  task: Task,
+  bot: BotSetup,
+  models: readonly KeptModel[] | null,
+): { choice: TurnChoice; fastUnavailable: boolean } {
+  const model = task.model ?? bot.model;
+  const effort = task.effort ?? bot.effort;
+  const asked = task.fast ?? bot.fast ?? false;
+  const entry = entryFor(models, model);
+  const fast = asked && entry?.fast === true;
+  return {
+    choice: {
+      ...(model === undefined ? {} : { model }),
+      ...(effort === undefined ? {} : { effort }),
+      fast,
+      ...(fast && entry?.fastTier !== undefined ? { fastTier: entry.fastTier } : {}),
+    },
+    fastUnavailable: asked && !fast,
+  };
+}
+
+/** A choice that drops a model or effort the session has in force needs a session opened anew. */
+const drops = (now: TurnChoice, next: TurnChoice): boolean =>
+  (now.model !== undefined && next.model === undefined) ||
+  (now.effort !== undefined && next.effort === undefined);
 
 /** An ISO 8601 time that names its zone, in milliseconds; NaN for one that does not. */
 const zonedTime = (text: string | undefined): number =>
@@ -141,6 +195,8 @@ interface Held {
   told?: Told | undefined;
   /** Ends the session's tool token. */
   revoke?: () => void;
+  /** What its program was last told to run on. */
+  choice: TurnChoice;
 }
 
 /** A turn its handler is running. */
@@ -273,7 +329,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
-      failureMessage: failure.message ?? null,
+      failureMessage:
+        failure.kind === "model_refused" ? MODEL_REFUSED_LINE : failureText(failure.message),
       resetsAt: Number.isFinite(resetsAt) ? resetsAt : null,
     };
     // Its open items and requests are settled in the same commit.
@@ -403,10 +460,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     messages: readonly Message[],
     bot: BotSetup,
     adapter: AgentAdapter,
+    choice: TurnChoice,
   ): Promise<Held> => {
-    const key = JSON.stringify(bot);
+    // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
+    const { model: _model, effort: _effort, fast: _fast, ...setup } = bot;
+    const key = JSON.stringify(setup);
     const kept = sessions.get(task.id);
-    if (kept?.key === key) {
+    if (kept?.key === key && !drops(kept.choice, choice)) {
       kept.closeIdle?.();
       kept.closeIdle = undefined;
       return kept;
@@ -433,8 +493,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       env,
       ...(bot.home === undefined ? {} : { home: bot.home }),
       ...(resume ? { resumeSessionId: resume } : {}),
-      ...(bot.model === undefined ? {} : { model: bot.model }),
-      ...(bot.effort === undefined ? {} : { effort: bot.effort }),
+      ...choice,
       ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
       ...(secrets.length === 0 ? {} : { secrets }),
@@ -449,7 +508,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           return session.close().catch(() => {});
         }
         const sessionId = moved ? null : task.agentSessionId;
-        const kept: Held = { session, key, botId: task.botId, subscription, moved, sessionId };
+        const botId = task.botId;
+        const kept: Held = { session, key, botId, subscription, moved, sessionId, choice };
         if (granted !== undefined) kept.revoke = granted.revoke;
         // A resumed conversation keeps what it was told when it began: it is told everything again.
         if (!resume) kept.told = start?.told;
@@ -487,14 +547,24 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
     const { canSteer } = adapter.capabilities();
+    const subscription = bot.subscription ?? bot.agent;
+    const models = record.view((state) => {
+      const stored =
+        state.subscriptionState(subscription)?.models ??
+        state.subscriptionState(bot.agent)?.models ??
+        null;
+      return stored === null ? null : (JSON.parse(stored) as KeptModel[]);
+    });
+    const { choice, fastUnavailable } = choiceFor(task, bot, models);
     const begun = mustCommit(turn.taskId, `${turn.id}:${++turn.count}`, "turn.begin", {
       turnId: turn.id,
       canSteer,
+      fastUnavailable,
     });
     if (!begun?.events.length) return;
     active.set(turn.taskId, turn);
     try {
-      const held = (turn.session = await sessionFor(task, messages, bot, adapter));
+      const held = (turn.session = await sessionFor(task, messages, bot, adapter, choice));
       if (turn.stopRequested) return finish(turn, "stopped");
       const note = situation?.note(task, held.told);
       if (note !== undefined) turn.told = note.told;
@@ -515,7 +585,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             : body,
         files: given(turn, message),
         ...(note === undefined ? {} : { context: note.context }),
+        choice,
       });
+      held.choice = choice;
     } catch (error) {
       if (!(error instanceof EngineClosingError)) return finish(turn, "failed", failureOf(error));
       finish(turn, "stopped");

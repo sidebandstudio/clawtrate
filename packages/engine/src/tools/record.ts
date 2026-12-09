@@ -9,15 +9,13 @@ import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { sendToTask } from "../turns/commands.ts";
 import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
+import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 
 /**
  * A task a tool started is one deeper than the task that started it, whichever bot each is of; a
  * task started by a person is at depth 0. A tool starts no task deeper than this.
  */
 export const MAX_TASK_CHAIN = 3;
-/** The files handed over in one task add up to at most this many bytes. */
-export const MAX_TASK_FILE_BYTES = 256 * 1024 * 1024;
-
 /** The line saying a bot scheduled a check-in shows its text cut to this many characters. */
 export const LINE_TEXT_CHARS = 60;
 

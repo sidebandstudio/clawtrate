@@ -20,6 +20,10 @@ const ROLES: Record<string, TranscriptItem["role"]> = {
   system: "system",
 };
 
+/** The files a person sent with a message, as a screen draws them. */
+const attachmentsOf = (message: Message) =>
+  message.files.map((file) => ({ fileName: file.name, mimeType: file.type, sizeBytes: file.size }));
+
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
 
@@ -41,6 +45,7 @@ function itemOf(message: Message): TranscriptItem {
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
+    ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
   };
   items.set(message, item);
   return item;
@@ -58,7 +63,7 @@ function outgoing(message: Message, turn: Turn): OutgoingMessage {
     leftAt: message.createdAt,
     createdAt: message.createdAt,
     error: null,
-    attachments: [],
+    attachments: attachmentsOf(message),
   };
 }
 

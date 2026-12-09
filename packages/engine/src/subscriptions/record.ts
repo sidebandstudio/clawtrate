@@ -27,6 +27,12 @@ export interface Subscription {
 export interface SubscriptionState {
   limits: string | null;
   outAt: number | null;
+  /** The models its program last listed, as JSON; null when it listed none. */
+  models: string | null;
+  /** When the models were last read. */
+  modelsAt: number | null;
+  /** What the program was when they were read, as JSON; null before a read that kept it. */
+  modelsSeen: string | null;
 }
 
 export interface SubscriptionView {
@@ -75,6 +81,9 @@ export function subscriptionView(db: DatabaseSync): SubscriptionView {
       return {
         limits: row.limits_json === null ? null : String(row.limits_json),
         outAt: row.out_at === null ? null : Number(row.out_at),
+        models: row.models_json == null ? null : String(row.models_json),
+        modelsAt: row.models_at == null ? null : Number(row.models_at),
+        modelsSeen: row.models_seen_json == null ? null : String(row.models_seen_json),
       };
     },
   };
@@ -317,6 +326,31 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       return { events: [{ kind: "subscription.out", payload }], effects: [] };
     },
 
+    /**
+     * A read of its program's models, already cleaned, or null for none, with what the program
+     * was then: kept, with when it was read. A read the look chose to make (`chosen`) is kept
+     * whatever it found, so its time moves; one made at every look is kept only when it differs.
+     */
+    "subscription.models"(state, command) {
+      const { subscriptionId, models, seen, chosen } = command.payload;
+      if (typeof subscriptionId !== "string" || state.subscription(subscriptionId) === undefined) {
+        return NOTHING;
+      }
+      const payload = {
+        subscriptionId,
+        models: Array.isArray(models) ? models : null,
+        seen: typeof seen === "object" && seen !== null ? seen : null,
+      };
+      const stored = state.subscriptionState(subscriptionId);
+      const same =
+        (stored?.models ?? null) === (payload.models === null ? null : JSON.stringify(models)) &&
+        (stored?.modelsSeen ?? null) === (payload.seen === null ? null : JSON.stringify(seen));
+      if (chosen !== true && same && (stored !== undefined || payload.models === null)) {
+        return NOTHING;
+      }
+      return { events: [{ kind: "subscription.models.seen", payload }], effects: [] };
+    },
+
     /** A turn on it got an answer: a usage limit it was marked with is over. */
     "subscription.back"(state, command) {
       const { subscriptionId } = command.payload;
@@ -353,6 +387,20 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
        ON CONFLICT (subscription_id) DO UPDATE SET limits_json = excluded.limits_json,
          limits_seen_at = excluded.limits_seen_at`,
     ).run(idOf(event.payload), JSON.stringify(event.payload.limits), event.occurredAt);
+  },
+  "subscription.models.seen"(db, event) {
+    const { models, seen } = event.payload;
+    db.prepare(
+      `INSERT INTO subscription_state (subscription_id, models_json, models_at, models_seen_json)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (subscription_id) DO UPDATE SET models_json = excluded.models_json,
+         models_at = excluded.models_at, models_seen_json = excluded.models_seen_json`,
+    ).run(
+      idOf(event.payload),
+      Array.isArray(models) ? JSON.stringify(models) : null,
+      event.occurredAt,
+      typeof seen === "object" && seen !== null ? JSON.stringify(seen) : null,
+    );
   },
   "subscription.out"(db, event) {
     const until = event.payload.until;

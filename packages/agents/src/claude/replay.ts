@@ -8,6 +8,10 @@
 // - out `query.interrupt` {cancelQueued?}; in `interrupt.receipt` {still_queued, cancelled?}: the
 //   interrupt's answer. A Claude Code that sends none (an older one) answers nothing.
 // - out `query.cancel_message` {uuid}; in `cancel.result` {cancelled}
+// - out `query.set_model` {model?}: `setModel`, with no model for Claude Code's default
+// - out `query.flag_settings` {settings}: `applyFlagSettings`
+// - out `query.supported_models`; in `supported.models` {models}: `supportedModels`; none answered
+//   rejects
 // - in `permission.request` {toolName, input, options}: Claude Code calls `canUseTool`, once the
 //   messages before it have been read; out `permission.response` {result}: what it returned
 // - in `stderr` {data}: a piece of Claude Code's standard error, given to the `stderr` option
@@ -17,6 +21,7 @@
 // message that survives answers with frames stamped with its uuid.
 
 import type {
+  ModelInfo,
   Options,
   SDKControlInterruptResponse,
   SDKMessage,
@@ -115,6 +120,15 @@ export function replayClaudeQuery(transport: AgentTransport): ClaudeReplay {
         const result = awaitAnswer("cancel.result");
         send({ type: "query.cancel_message", uuid });
         return (await result)?.cancelled === true;
+      },
+      setModel: async (model) => send({ type: "query.set_model", ...(model ? { model } : {}) }),
+      applyFlagSettings: async (settings) => send({ type: "query.flag_settings", settings }),
+      supportedModels: async () => {
+        const answer = awaitAnswer("supported.models");
+        send({ type: "query.supported_models" });
+        const models = (await answer)?.models;
+        if (!Array.isArray(models)) throw new Error("no models were reported");
+        return models as ModelInfo[];
       },
       close: () => {
         closed = true;

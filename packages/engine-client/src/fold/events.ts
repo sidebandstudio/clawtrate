@@ -88,7 +88,7 @@ export const PROJECT: Record<string, Projector> = {
       turnId: typeof payload.turnId === "string" ? payload.turnId : null,
       fromBot: typeof payload.fromBot === "string" ? payload.fromBot : null,
       file: null,
-      files: [],
+      files: Array.isArray(payload.files) ? (payload.files as Message["files"]) : [],
       checkInId: typeof payload.checkInId === "string" ? payload.checkInId : null,
       line:
         typeof payload.line === "object" && payload.line !== null

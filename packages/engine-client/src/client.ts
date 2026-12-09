@@ -68,6 +68,11 @@ export type EngineClientOptions = {
 
 export interface EngineClient extends HostClient {
   readonly store: Store<ClawtrateState>;
+  /**
+   * Whether the state published now is news as it happens, which may notify, rather than what a
+   * read on connecting, on connecting again or to catch up brought.
+   */
+  handlingEvent(): boolean;
   suspend(): void;
   retry(): void;
   disconnect(): void;
@@ -120,6 +125,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let ready = false;
   let attempt = 0;
   let cancelRetry: (() => void) | null = null;
+  /** Whether a frame that reports something as it happens is being folded (`handlingEvent`). */
+  let live = false;
+  /** The shell the engine sends for the follow after a welcome: what it holds, not news. */
+  let shellRead = false;
+  /** Each task's follows still to be answered: an answer holds what was, not news. */
+  const unanswered = new Map<string, number>();
 
   const update = (change: (state: ClawtrateState) => ClawtrateState) => store.update(change);
   const connection = (change: Partial<ClawtrateState["connection"]>) =>
@@ -139,7 +150,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     setTranscript(taskId, transcriptOf(taskId, record, clock.now()));
   };
 
+  /** A frame's change, folded as news. */
+  const asNews = (fold: () => void) => {
+    live = true;
+    try {
+      fold();
+    } finally {
+      live = false;
+    }
+  };
+
   const followFrame = (taskId: string): ClientFrame => {
+    unanswered.set(taskId, (unanswered.get(taskId) ?? 0) + 1);
     const held = records.get(taskId);
     return held === undefined
       ? { t: "follow", stream: "task", taskId }
@@ -164,6 +186,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           ...state,
           connection: welcomed(state.connection, frame, clock.now()),
         }));
+        shellRead = true;
+        unanswered.clear();
         send({ t: "follow", stream: "shell" });
         for (const taskId of follows.keys()) send(followFrame(taskId));
         return requests.resend(send);
@@ -188,31 +212,51 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         }
         const { gatewayId, target, connectedAt } = store.get().connection;
         const read = { gatewayId, target, connectedAt };
-        update((state) =>
-          foldUsage(
-            foldAccounts(foldShell(state, frame, read), frame, read, clock.now()),
-            frame.subscriptions,
-          ),
-        );
+        const fold = () =>
+          update((state) =>
+            foldUsage(
+              foldAccounts(foldShell(state, frame, read), frame, read, clock.now()),
+              frame.subscriptions,
+            ),
+          );
+        if (shellRead) {
+          shellRead = false;
+          fold();
+        } else asNews(fold);
         for (const listener of [...shellListeners]) listener();
         return;
       }
       case "task.snapshot":
+        answered(frame.taskId);
         if (follows.has(frame.taskId))
           setRecord(frame.taskId, fromSnapshot(frame, records.get(frame.taskId)));
         return;
       case "task.events":
       case "task.live": {
+        // A follow's answer is the catch-up; every other is news.
+        const catchUp = frame.t === "task.events" && answered(frame.taskId);
         const held = records.get(frame.taskId);
         if (held === undefined || !follows.has(frame.taskId)) return;
-        setRecord(
-          frame.taskId,
-          frame.t === "task.live" ? applyLive(held, frame) : applyEvents(held, frame.events),
-        );
+        const fold = () =>
+          setRecord(
+            frame.taskId,
+            frame.t === "task.live" ? applyLive(held, frame) : applyEvents(held, frame.events),
+          );
+        if (catchUp) fold();
+        else asNews(fold);
         return;
       }
     }
   };
+
+  /** One follow of the task answered; false when none was waiting. */
+  function answered(taskId: string): boolean {
+    const waiting = unanswered.get(taskId) ?? 0;
+    if (waiting === 0) return false;
+    if (waiting === 1) unanswered.delete(taskId);
+    else unanswered.set(taskId, waiting - 1);
+    return true;
+  }
 
   const dropped = (from: EngineSocket) => {
     if (from !== socket) return;
@@ -319,6 +363,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     get state() {
       return store.get();
     },
+    handlingEvent: () => live,
     async start() {},
     async savedSettings(): Promise<ConnectionSettings | null> {
       return address === null ? null : { url: address, token: null };

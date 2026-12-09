@@ -4,6 +4,7 @@ import type { AgentLimits, LimitWindow, TurnFailure } from "../adapter.ts";
 import type { CodexErrorInfo } from "./protocol/v2/CodexErrorInfo.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import type { TurnError } from "./protocol/v2/TurnError.ts";
+import { RpcError } from "./rpc.ts";
 
 export function turnFailure(
   error: TurnError | null,
@@ -13,11 +14,24 @@ export function turnFailure(
   const said = message ? { message } : {};
   const info = error?.codexErrorInfo ?? null;
   if (info === "unauthorized") return { kind: "not_signed_in", ...said };
+  if (info === "modelNotFound") return { kind: "model_refused" };
   if (info === "usageLimitExceeded" || info === "rateLimitExceeded" || httpStatus(info) === 429) {
     const resetsAt = limitResetsAt(limits);
     return { kind: "usage_limit", ...(resetsAt ? { resetsAt } : {}), ...said };
   }
   return { kind: "other", ...said };
+}
+
+/**
+ * Whether Codex refused a turn's start for its model, effort or speed: a request it calls invalid
+ * that names one of them. Only that is read of its words; they are not passed on.
+ */
+export function refusedChoice(error: unknown): boolean {
+  return (
+    error instanceof RpcError &&
+    (error.code === -32600 || error.code === -32602) &&
+    /\b(model|effort|service ?tier|servicetier)\b/i.test(error.message)
+  );
 }
 
 /** Folds Codex's sparse rate-limit update into what was known; a missing value keeps the old one. */

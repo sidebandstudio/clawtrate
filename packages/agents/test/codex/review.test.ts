@@ -251,6 +251,7 @@ describe("what the recordings' comparison leaves out", () => {
     });
     const start = sent("turn/start")!;
     expect(start).not.toHaveProperty("collaborationMode");
+    expect(start.serviceTier).toBe("default");
     expect(start.input).toEqual([
       { type: "text", text: recordedText(simple.recording, "turn/start"), text_elements: [] },
     ]);

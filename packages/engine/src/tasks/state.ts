@@ -37,6 +37,10 @@ export const toTask = (row: Row): Task => ({
           depth: Number(row.chain_depth),
         },
   isMain: row.main === 1,
+  model: row.model == null ? null : String(row.model),
+  effort: row.effort == null ? null : String(row.effort),
+  fast: row.fast == null ? null : row.fast === 1,
+  fastUnavailable: row.fast_unavailable === 1,
   createdAt: Number(row.created_at),
   updatedAt: Number(row.updated_at),
   lastSequence: Number(row.last_sequence),
@@ -113,6 +117,15 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
   },
   "task.restored"(db, event) {
     setTask(db, event, { archived_at: null, unread: 0 });
+  },
+  /** What its turns run on, from its next one: each field given, null being the bot's. */
+  "task.model.set"(db, event) {
+    const { payload } = event;
+    const columns: Record<string, unknown> = {};
+    if ("model" in payload) columns.model = payload.model;
+    if ("effort" in payload) columns.effort = payload.effort;
+    if ("fast" in payload) columns.fast = payload.fast === null ? null : payload.fast ? 1 : 0;
+    setTask(db, event, columns);
   },
   /** No longer the bot's main task: an ordinary one, with all it had. */
   "task.demoted"(db, event) {

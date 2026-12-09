@@ -193,6 +193,7 @@ describe("bots in the record", () => {
       "createdAt",
       "effort",
       "failure",
+      "fast",
       "id",
       "model",
       "name",
@@ -219,15 +220,20 @@ describe("bots in the record", () => {
     expect(e.history("notes").at(-2)).toMatchObject({ name: "Notes" });
     expect(e.row("notes")).toMatchObject({ pending: 0 });
 
+    expect(await e.command("bot.update", { botId: "notes", fast: "yes" })).toMatchObject({
+      ok: false,
+    });
     await e.command("bot.update", {
       botId: "notes",
       model: "m-1",
       effort: "high",
+      fast: true,
       permissions: "ask",
     });
     expect(await e.settle("notes")).toMatchObject({
       model: "m-1",
       effort: "high",
+      fast: true,
       permissions: "ask",
     });
 
@@ -241,7 +247,12 @@ describe("bots in the record", () => {
 
     expect(e.calls).toEqual(["bot.change", "bot.change", "bot.picture"]);
     const written = JSON.parse(readFileSync(join(e.root, "notes", "bot.json"), "utf8"));
-    expect(written).toMatchObject({ name: "Journal", model: "m-1", picture: "picture.png" });
+    expect(written).toMatchObject({
+      name: "Journal",
+      model: "m-1",
+      fast: true,
+      picture: "picture.png",
+    });
   });
 
   it("takes a picture of the largest allowed size through the socket", async () => {
@@ -611,6 +622,7 @@ describe("bots in the record", () => {
       folder: join(root, "notes"),
       agent: "codex",
       subscription: "codex",
+      fast: false,
       permissions: "full-access",
       instructions: "Keeps notes.\n",
       rules: "The engine's rules.",

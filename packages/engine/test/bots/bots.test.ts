@@ -63,6 +63,7 @@ describe("bot folders", () => {
       agent: "codex",
       model: null,
       effort: null,
+      fast: false,
       permissions: "full",
       createdAt: 1000,
     });
