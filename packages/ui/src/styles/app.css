@@ -1282,6 +1282,34 @@ button.thread-link:hover {
   box-shadow: inset 0 0 0 1px currentColor;
 }
 
+/* A sent chip with its Unlink beside it, never inside it: one unit in the sentence (ThreadLink.tsx).
+   The chip gives way first; the ✕ keeps its room. */
+.thread-link-sent {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+
+.thread-link-sent > .thread-link {
+  min-width: 0;
+}
+
+.thread-link-sent > .chip-remove {
+  flex: none;
+}
+
+/* In a person's bubble the ✕ is the bubble's text colour at full strength, its hover the chip's
+   own 10% fill. */
+.msg[data-role="user"] .thread-link-sent > .chip-remove {
+  color: inherit;
+}
+
+.msg[data-role="user"] .thread-link-sent > .chip-remove:hover {
+  background: color-mix(in srgb, var(--bubble-user-text) 10%, transparent);
+}
+
 .md blockquote {
   padding-left: 12px;
   border-left: 2px solid var(--border-strong);
