@@ -2,7 +2,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChangedFile, ScriptStep } from "@clawtrate/agents";
+import { GATEWAY_CHANGED_MESSAGE } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { NotAvailable, OutcomeUnknownError } from "../src/errors.ts";
 import { chosenText, sentText } from "../../ui/src/menu-rows.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
@@ -131,4 +133,49 @@ describe('files in the composer\'s "@" menu, on the engine', () => {
     );
     expect(asked).toEqual([]);
   });
+
+  it("refuses a folder read queued behind another when the connection changes", async () => {
+    const { me, key, botId } = await rosemary();
+    const second = await engine([]);
+    // The Files tab's folder read goes out and is never answered, so the menu's waits behind it.
+    const send = me.sockets[0]!.socket.send.bind(me.sockets[0]!.socket);
+    me.sockets[0]!.socket.send = ((data: string) => {
+      if (!data.includes('"bot.workspace"')) send(data);
+    }) as typeof send;
+    const tab = me.apply({ type: "listWorkspace", botId, path: "", offset: 0 });
+    let changedRead!: () => void;
+    const changed = new Promise<void>((resolve) => (changedRead = resolve));
+    const read = me.client.read.bind(me.client);
+    me.client.read = (kind, payload) => {
+      const answer = read(kind, payload);
+      if (kind === "task.files") void answer.then(changedRead);
+      return answer;
+    };
+
+    const menu = atMenu(me, key, "rose");
+    // The changed files are read; the menu's first folder read now waits behind the tab's.
+    await changed;
+    await new Promise((resolve) => setImmediate(resolve));
+    void me.client.connect({ url: second.address });
+
+    await expect(menu).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    await expect(tab).rejects.toThrow();
+    await until(me.client, ({ connection }) => connection.status === "connected");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(me.sockets[1]!.sent.filter((frame) => frame.kind === "bot.workspace")).toEqual([]);
+  });
+
+  it.each([new NotAvailable(), new OutcomeUnknownError()])(
+    "lists the bots and no files when a file read fails: %s",
+    async (failure) => {
+      const { me, key } = await rosemary();
+      const read = me.client.read.bind(me.client);
+      me.client.read = (kind, payload) =>
+        kind === "task.files" ? Promise.reject(failure) : read(kind, payload);
+
+      expect(await atMenu(me, key, "rose")).toEqual([
+        { kind: "bot", name: "Rosemary", description: null, insert: "@Rosemary" },
+      ]);
+    },
+  );
 });

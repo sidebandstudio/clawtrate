@@ -254,8 +254,8 @@ export const WORK_FILE_COMMANDS = {
   },
 } satisfies Handlers;
 
-/** The most folder pages one "@" answer reads of the bot's folder. */
-export const MENTION_FOLDER_READS = 10;
+/** The most pages one "@" answer reads of each list: the task's changed files, and the bot's folder. */
+export const MENTION_READS = 10;
 
 /**
  * A path "@" may put in a message as it is: relative to the bot's folder, shown exactly as it reads
@@ -270,9 +270,9 @@ const insertable = (path: string) =>
 
 /**
  * The files "@" offers in a task, at most `room`: first the task's changed files inside the bot's
- * folder that are there now, newest change first, then the files of the bot's folder, a folder at
- * a time from the top, in at most `MENTION_FOLDER_READS` reads (folders whose name starts with "."
- * are not opened). Each whose name holds `query`. A row shows the file's name, with the folder it
+ * folder that are there now, newest change first, in at most `MENTION_READS` reads, then the files
+ * of the bot's folder, a folder at a time from the top, in at most `MENTION_READS` reads more
+ * (folders whose name starts with "." are not opened). Each whose name holds `query`. A row shows the file's name, with the folder it
  * is in as its detail, and inserts its path in the bot's folder.
  */
 export async function fileMentionRows(
@@ -294,7 +294,8 @@ export async function fileMentionRows(
     offered.add(path);
     rows.push({ kind: "file", name, description: at < 0 ? null : path.slice(0, at), insert: path });
   };
-  for (let after: number | null = null; rows.length < room;) {
+  for (let after: number | null = null, read = 0; read < MENTION_READS && rows.length < room;) {
+    read += 1;
     const page = await taskFilesPage(client, hold, taskId, after);
     for (const file of page.files) if (!file.outside && file.present) offer(file.path);
     if (page.next === null) break;
@@ -302,9 +303,9 @@ export async function fileMentionRows(
   }
   const folders = [""];
   let reads = 0;
-  while (folders.length > 0 && reads < MENTION_FOLDER_READS && rows.length < room) {
+  while (folders.length > 0 && reads < MENTION_READS && rows.length < room) {
     const path = folders.shift()!;
-    for (let after: string | null = null; reads < MENTION_FOLDER_READS && rows.length < room;) {
+    for (let after: string | null = null; reads < MENTION_READS && rows.length < room;) {
       reads += 1;
       const page = await folderPage(client, hold, botId, path, after);
       for (const entry of page.entries) {
