@@ -19,7 +19,7 @@ import {
 } from "@clawtrate/agents";
 import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
-import { ownHome, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
+import { checkHome as homeChecked, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
 import type { CommitResult, FailureKind, Message, Payload, Task, TaskLink } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
@@ -425,12 +425,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    */
   const checkHome = (turn: Running, bot: BotSetup): void => {
     if (bot.home === undefined) return;
-    const subscriptionId = bot.subscription ?? bot.agent;
-    const kept = record.view((state) => state.subscription(subscriptionId)?.homeIdentity ?? null);
-    const identity = ownHome(bot.home, kept);
-    if (identity === undefined) throw new Error(SUBSCRIPTION_HOME_CHANGED);
-    if (kept === null) {
-      commitAs(turn.taskId, `${turn.id}:home`, "subscription.home", { subscriptionId, identity });
+    const subscription = record.view((state) => state.subscription(bot.subscription ?? bot.agent));
+    const report = (payload: Payload) =>
+      commitAs(turn.taskId, `${turn.id}:home`, "subscription.home", payload);
+    if (subscription === undefined || !homeChecked(subscription, report)) {
+      throw new Error(SUBSCRIPTION_HOME_CHANGED);
     }
   };
 

@@ -24,6 +24,8 @@ export interface Subscription {
   home: string | null;
   /** Which folder the home is beyond its path (`ownHome`); null for a default, or until kept. */
   homeIdentity: string | null;
+  /** Its home failed the last check; cleared by one that passes or by the person's confirm. */
+  homeChanged: boolean;
   isDefault: boolean;
 }
 
@@ -54,6 +56,7 @@ const DEFAULTS: Subscription[] = AGENTS.map((agent) => ({
   name: DEFAULT_SUBSCRIPTION_NAME,
   home: null,
   homeIdentity: null,
+  homeChanged: false,
   isDefault: true,
 }));
 
@@ -63,6 +66,7 @@ const toSubscription = (row: Row): Subscription => ({
   name: String(row.name),
   home: String(row.home),
   homeIdentity: row.home_identity == null ? null : String(row.home_identity),
+  homeChanged: Number(row.home_changed ?? 0) === 1,
   isDefault: false,
 });
 
@@ -105,7 +109,7 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
       .all()
       .map((row) => [String(row.subscription_id), row]),
   );
-  return listSubscriptions(db).map(({ id, agent, name, home, isDefault }) => {
+  return listSubscriptions(db).map(({ id, agent, name, home, homeChanged, isDefault }) => {
     const state = states.get(id);
     const seen =
       state?.limits_json == null ? null : (JSON.parse(String(state.limits_json)) as Payload);
@@ -117,6 +121,7 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
       name,
       ...(home === null ? {} : { home }),
       isDefault,
+      homeChanged,
       limits:
         seen === null
           ? null
@@ -183,22 +188,19 @@ const isInside = (path: string, folder: string): boolean =>
   path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
 
 /**
- * Which folder this is beyond its path: its device and inode, as the bot folders compare them, and
- * its birth time, which tells apart a folder made later that the file system gave the same inode.
- * Where the system keeps no birth time, Node gives 0 or the change time, which moves as files are
- * made inside: a birth time equal to the change time is kept as 0, and a 0 leaves the device and
- * the inode.
+ * Which folder this is beyond its path: its inode, and its birth time, which tells apart a folder
+ * made later that the file system gave the same inode. Not its device, which a remount, a restore
+ * or a new computer changes for the person's own folder. Where the system keeps no birth time, Node
+ * gives 0 or the change time, which moves as files are made inside: a birth time equal to the
+ * change time is kept as 0, and a 0 leaves the inode.
  */
 const identityOf = (found: BigIntStats): string =>
-  `${found.dev}:${found.ino}:${found.birthtimeNs === found.ctimeNs ? 0n : found.birthtimeNs}`;
+  `${found.ino}:${found.birthtimeNs === found.ctimeNs ? 0n : found.birthtimeNs}`;
 
+/** The last two parts, so one kept with its device in front, as one once was, compares the same. */
 const isIdentity = (kept: string, found: BigIntStats): boolean => {
-  const [dev, ino, birth] = kept.split(":");
-  return (
-    dev === String(found.dev) &&
-    ino === String(found.ino) &&
-    (birth === "0" || birth === String(found.birthtimeNs))
-  );
+  const [ino, birth] = kept.split(":").slice(-2);
+  return ino === String(found.ino) && (birth === "0" || birth === String(found.birthtimeNs));
 };
 
 /**
@@ -217,6 +219,26 @@ export function ownHome(path: string, kept: string | null): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A named subscription's home checked before the program starts on it: whether it is still the
+ * folder that was added. `report` gets the engine's `subscription.home` payload when the check
+ * changes what is kept: an identity not yet kept, or the flag that the last check failed, set or
+ * cleared. A default one always passes.
+ */
+export function checkHome(subscription: Subscription, report: (payload: Payload) => void): boolean {
+  if (subscription.home === null) return true;
+  const subscriptionId = subscription.id;
+  const identity = ownHome(subscription.home, subscription.homeIdentity);
+  if (identity === undefined) {
+    if (!subscription.homeChanged) report({ subscriptionId, changed: true });
+    return false;
+  }
+  if (subscription.homeIdentity === null || subscription.homeChanged) {
+    report({ subscriptionId, identity });
+  }
+  return true;
 }
 
 /** The folder a home names, as the system resolves it, and its identity; or why it cannot be one. */
@@ -327,6 +349,28 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         return { events: [{ kind: "subscription.renamed", payload }], effects: [] };
       }),
 
+    /**
+     * The person says the folder at its home is still theirs: the stored path, resolved and checked
+     * as an added one is, and its identity now replaces the one kept. The only command that changes
+     * a kept identity.
+     */
+    "subscription.home.confirm": (state, command) =>
+      decide(() => {
+        const found = ownSubscription(state, command);
+        const home = found.home!;
+        const { folder, identity } = resolvedFolder(home);
+        if (folder !== home) throw new Refusal("That path leads to another folder now.");
+        if (engineHome !== undefined && isInside(folder, realOrGiven(engineHome))) {
+          throw new Refusal("The home cannot be in the app's own folder.");
+        }
+        const others = state.subscriptions().filter((each) => each.id !== found.id);
+        if (others.some((each) => each.agent === found.agent && each.home === folder)) {
+          throw new Refusal("Another subscription of that agent has that home.");
+        }
+        const payload = { subscriptionId: found.id, identity };
+        return { events: [{ kind: "subscription.home.confirmed", payload }], effects: [] };
+      }),
+
     /** Refused while a bot not yet deleted for good runs on it, a removed one included. */
     "subscription.remove": (state, command) =>
       decide(() => {
@@ -393,12 +437,25 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       return { events: [{ kind: "subscription.models.seen", payload }], effects: [] };
     },
 
-    /** The turn runner found its home the folder it was: its identity, kept once, when none is. */
+    /**
+     * A check of its home (`checkHome`): `changed` when it failed, which sets the flag; otherwise the
+     * folder's identity, kept only when none is, which also clears the flag. Never replaces a kept
+     * identity: only the person's confirm does.
+     */
     "subscription.home"(state, command) {
-      const { subscriptionId, identity } = command.payload;
-      if (typeof subscriptionId !== "string" || typeof identity !== "string") return NOTHING;
+      const { subscriptionId, identity, changed } = command.payload;
+      if (typeof subscriptionId !== "string") return NOTHING;
       const found = state.subscription(subscriptionId);
-      if (found === undefined || found.isDefault || found.homeIdentity !== null) return NOTHING;
+      if (found === undefined || found.isDefault) return NOTHING;
+      if (changed === true) {
+        if (found.homeChanged) return NOTHING;
+        return {
+          events: [{ kind: "subscription.home.changed", payload: { subscriptionId } }],
+          effects: [],
+        };
+      }
+      if (typeof identity !== "string") return NOTHING;
+      if (found.homeIdentity !== null && !found.homeChanged) return NOTHING;
       const payload = { subscriptionId, identity };
       return { events: [{ kind: "subscription.home.kept", payload }], effects: [] };
     },
@@ -432,8 +489,18 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
   },
   "subscription.home.kept"(db, event) {
     db.prepare(
-      "UPDATE subscriptions SET home_identity = ? WHERE id = ? AND home_identity IS NULL",
+      `UPDATE subscriptions SET home_identity = COALESCE(home_identity, ?), home_changed = 0
+       WHERE id = ?`,
     ).run(String(event.payload.identity), idOf(event.payload));
+  },
+  "subscription.home.changed"(db, event) {
+    db.prepare("UPDATE subscriptions SET home_changed = 1 WHERE id = ?").run(idOf(event.payload));
+  },
+  "subscription.home.confirmed"(db, event) {
+    db.prepare("UPDATE subscriptions SET home_identity = ?, home_changed = 0 WHERE id = ?").run(
+      String(event.payload.identity),
+      idOf(event.payload),
+    );
   },
   "subscription.renamed"(db, event) {
     db.prepare("UPDATE subscriptions SET name = ? WHERE id = ?").run(

@@ -6,6 +6,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -20,11 +21,12 @@ import {
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   botEffectHandlers,
   COMMAND_SCOPES,
+  ENGINE_PROTOCOL,
   createBotResolver,
   createNamer,
   createTurnRunner,
@@ -38,10 +40,30 @@ import {
   type Shell,
 } from "../src/index.ts";
 import { BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
-import { manualClock, owner, serve } from "./socket.ts";
+import type * as Scopes from "../src/wire/scopes.ts";
+import { connect, manualClock, owner, serve } from "./socket.ts";
+
+// A second credential that may read and operate but not manage.
+const OPERATOR = "operator-secret-2c8e-4b1f-9d07-a6e3";
+vi.mock("../src/wire/scopes.ts", async (actual) => {
+  const real = await actual<typeof Scopes>();
+  return {
+    ...real,
+    credentialScopes: (credential: string, ownerSecret: string) =>
+      credential === OPERATOR
+        ? ["read", "operate"]
+        : real.credentialScopes(credential, ownerSecret),
+  };
+});
 
 /** A folder this test owns, as the system names it: its links resolved and its true case. */
 const folder = (prefix: string): string => realpathSync.native(tempDir(prefix));
+/** The identity kept for a folder, as `subscription.add` keeps it, with `ino` in place of its own. */
+const identityAt = (path: string, ino?: bigint): string => {
+  const found = statSync(path, { bigint: true });
+  const birth = found.birthtimeNs === found.ctimeNs ? 0n : found.birthtimeNs;
+  return `${ino ?? found.ino}:${birth}`;
+};
 /** The same path with the case of its last part flipped. */
 const flipped = (path: string): string => {
   const at = path.lastIndexOf("/") + 1;
@@ -256,15 +278,35 @@ describe("subscriptions in the record", () => {
     expect(subscriptionOf()).toBe(work);
   });
 
+  it("confirms a named one's folder as it is now, and refuses one that is not a folder", () => {
+    const { record } = setUp();
+    const home = folder("codex-work-");
+    const work = madeId(add(record, { home }));
+    const confirm = (subscriptionId: string) =>
+      refusal(commit(record, "subscription.home.confirm", { subscriptionId }));
+    expect(confirm("codex")).toBe("The default subscription cannot be changed.");
+    expect(confirm("nope")).toBe("That subscription does not exist.");
+    expect(confirm(work)).toBeNull();
+    rmSync(home, { recursive: true });
+    expect(confirm(work)).toBe("That folder does not exist.");
+    writeFileSync(home, "");
+    expect(confirm(work)).toBe("That is not a folder.");
+    rmSync(home);
+    symlinkSync(folder("codex-elsewhere-"), home);
+    expect(confirm(work)).toBe("That path leads to another folder now.");
+  });
+
   it("takes the person's commands with manage only, and the runner's from no client", async () => {
-    for (const kind of ["subscription.add", "subscription.rename", "subscription.remove"]) {
+    const kinds = ["subscription.add", "subscription.rename", "subscription.remove"];
+    for (const kind of [...kinds, "subscription.home.confirm"]) {
       expect(COMMAND_SCOPES[kind]).toBe("manage");
     }
     const { record } = setUp();
     const server = await serve(record);
     const peer = await owner(server.port);
     const home = folder("codex-work-");
-    for (const kind of ["subscription.limits", "subscription.out", "subscription.back"]) {
+    const engineOnly = ["subscription.limits", "subscription.out", "subscription.back"];
+    for (const kind of [...engineOnly, "subscription.home"]) {
       peer.send({ t: "command", id: `x-${kind}`, kind, payload: { subscriptionId: "codex" } });
       expect(await peer.next()).toMatchObject({ ok: false, reason: "unknown command" });
     }
@@ -279,6 +321,16 @@ describe("subscriptions in the record", () => {
     const shell = (await peer.next()) as unknown as Shell;
     expect(shell.subscriptions.map((each) => each.name)).toEqual(["Default", "Default", "Work"]);
     expect(shell.subscriptions[2]).toMatchObject({ home, limits: null, out: null });
+    const subscriptionId = shell.subscriptions[2]!.id;
+
+    const operator = await connect(server.port);
+    operator.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: OPERATOR });
+    expect(await operator.next()).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
+    const confirm = { kind: "subscription.home.confirm", payload: { subscriptionId } };
+    operator.send({ t: "command", id: "confirm-1", ...confirm });
+    expect(await operator.next()).toMatchObject({ ok: false, reason: "not allowed" });
+    peer.send({ t: "command", id: "confirm-2", ...confirm });
+    expect(await peer.next()).toMatchObject({ ok: true });
   });
 });
 
@@ -438,6 +490,68 @@ describe("a bot behind a subscription", () => {
     expect(e.record.snapshot(onWork).turns.at(-1)).toMatchObject(failed);
     expect(e.record.snapshot(onOld).turns.at(-1)).toMatchObject(failed);
     expect(e.opened).toHaveLength(2);
+  });
+
+  it("keeps its folder under another device, and runs on another inode only once confirmed", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    e.scripts[work.home] = [[SAY], [SAY], [SAY]];
+    const taskId = await e.bot("Ada", work.id);
+    const db = new DatabaseSync(e.path);
+    onTestFinished(() => db.close());
+    const keep = (identity: string) =>
+      db.prepare("UPDATE subscriptions SET home_identity = ? WHERE id = ?").run(identity, work.id);
+    const changed = () =>
+      e.record.shell().subscriptions.find((each) => each.id === work.id)?.homeChanged;
+    const last = () => e.record.snapshot(taskId).turns.at(-1);
+    const failed = { status: "failed", failureMessage: SUBSCRIPTION_HOME_CHANGED };
+    const { dev, ino } = statSync(work.home, { bigint: true });
+
+    // As kept with the device it had before a remount, a restore or a move: still the folder.
+    keep(`${dev + 1n}:${identityAt(work.home)}`);
+    await e.turn(taskId);
+    expect(last()).toMatchObject({ status: "finished" });
+
+    // Another inode: the turn fails and the row says so, until a check passes again.
+    keep(identityAt(work.home, ino + 1n));
+    expect(changed()).toBe(false);
+    await e.turn(taskId);
+    expect(last()).toMatchObject(failed);
+    expect(changed()).toBe(true);
+    keep(identityAt(work.home));
+    await e.turn(taskId);
+    expect(last()).toMatchObject({ status: "finished" });
+    expect(changed()).toBe(false);
+
+    // The person says it is theirs: its identity now is kept, and the next turn runs.
+    keep(identityAt(work.home, ino + 1n));
+    await e.turn(taskId);
+    expect(last()).toMatchObject(failed);
+    expect(changed()).toBe(true);
+    const confirm = commit(e.record, "subscription.home.confirm", { subscriptionId: work.id });
+    expect(refusal(confirm)).toBeNull();
+    expect(changed()).toBe(false);
+    await e.turn(taskId);
+    expect(last()).toMatchObject({ status: "finished" });
+    const turns = e.record.snapshot(taskId).turns.map((turn) => turn.status);
+    expect(turns).toEqual(["finished", "failed", "finished", "failed", "finished"]);
+  });
+
+  it("names no task on a folder of another inode", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    e.scripts[work.home] = [[SAY]];
+    const taskId = await e.bot("Ada", work.id, "");
+    const db = new DatabaseSync(e.path);
+    onTestFinished(() => db.close());
+    const { ino } = statSync(work.home, { bigint: true });
+    db.prepare("UPDATE subscriptions SET home_identity = ? WHERE id = ?").run(
+      identityAt(work.home, ino + 1n),
+      work.id,
+    );
+    await e.turn(taskId);
+    expect(e.named).toEqual([]);
+    expect(e.record.snapshot(taskId).task).toMatchObject({ titleSource: "first-message" });
   });
 
   it("names each bot's task under its own subscription, and not on a folder that has moved", async () => {

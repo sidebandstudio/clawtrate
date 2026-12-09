@@ -23,6 +23,7 @@ const subscription = (
   agent,
   name: "Default",
   isDefault: true,
+  homeChanged: false,
   limits: null,
   out: null,
   models: [],

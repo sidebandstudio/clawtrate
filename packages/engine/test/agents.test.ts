@@ -60,6 +60,7 @@ import {
   ownEnvironment,
   SIGN_IN_LOOK_MS,
   startEngine,
+  SUBSCRIPTION_HOME_CHANGED,
   subscriptionDeciders,
   type ShellAgent,
 } from "../src/index.ts";
@@ -727,6 +728,42 @@ describe("the look at the agents' programs", () => {
     });
     expect(await call("agents.look", { subscription: "nobody" })).toEqual({
       refused: "That subscription does not exist.",
+    });
+  });
+
+  it("neither looks at nor signs in a subscription whose folder is another inode", async () => {
+    const { folder, claude, call, addSubscription, record, path, stand } = setUpWork();
+    placeProgram(folder, "claude");
+    claude.state.signed = "yes";
+    const work = addSubscription("claude");
+    const changed = () =>
+      record.shell().subscriptions.find((each) => each.id === work.id)?.homeChanged;
+    const found = statSync(work.home, { bigint: true });
+    const birth = found.birthtimeNs === found.ctimeNs ? 0n : found.birthtimeNs;
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare("UPDATE subscriptions SET home_identity = ? WHERE id = ?").run(
+      `${found.ino + 1n}:${birth}`,
+      work.id,
+    );
+    const calls = claude.state.calls.length;
+    const refused = { refused: SUBSCRIPTION_HOME_CHANGED };
+    expect(await call("agents.look", { subscription: work.id })).toEqual(refused);
+    expect(await call("agent.sign-in", { subscription: work.id })).toEqual(refused);
+    expect(claude.state.calls).toHaveLength(calls);
+    expect(stand.launches).toEqual([]);
+    expect(changed()).toBe(true);
+
+    const { receipt } = record.commit({
+      id: "confirm",
+      kind: "subscription.home.confirm",
+      payload: { subscriptionId: work.id },
+      at: 2,
+    });
+    expect(receipt.status).toBe("accepted");
+    expect(changed()).toBe(false);
+    expect(await call("agents.look", { subscription: work.id })).toMatchObject({
+      value: { state: "ready" },
     });
   });
 

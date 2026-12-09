@@ -393,6 +393,11 @@ export interface ShellSubscription {
   /** None for a default one. */
   home?: string;
   isDefault: boolean;
+  /**
+   * Its home failed the last check, so nothing starts on it: cleared by a check that passes or by
+   * `subscription.home.confirm`. Always false for a default one.
+   */
+  homeChanged: boolean;
   /** Null until a session on it has reported them. */
   limits: SubscriptionLimits | null;
   /** Set while a turn on it last stopped on a usage limit; `until` when that limit resets. */

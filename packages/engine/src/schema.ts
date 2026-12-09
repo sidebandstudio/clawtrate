@@ -521,8 +521,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: 23,
     // Which folder a subscription's home is beyond its path, so another folder made at the path
-    // is not taken for it. One added before is kept at its next turn.
-    sql: "ALTER TABLE subscriptions ADD COLUMN home_identity TEXT;",
+    // is not taken for it, and whether its last check failed. One added before is kept at its
+    // next turn.
+    sql: `
+      ALTER TABLE subscriptions ADD COLUMN home_identity TEXT;
+      ALTER TABLE subscriptions ADD COLUMN home_changed INTEGER NOT NULL DEFAULT 0;
+    `,
   },
 ];
 

@@ -38,6 +38,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "subscription.add": "manage",
   "subscription.rename": "manage",
   "subscription.remove": "manage",
+  "subscription.home.confirm": "manage",
   "checkin.create": "manage",
   "checkin.update": "manage",
   "checkin.enable": "manage",
