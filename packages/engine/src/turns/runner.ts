@@ -616,10 +616,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const id = event.agentSessionId;
     if (id === undefined || id === held.sessionId) return;
     held.sessionId = id;
+    const { model, effort, tier } = event;
     commitAs(taskId, `session:${taskId}:${held.subscription}:${id}`, "turn.session", {
       taskId,
       agentSessionId: id,
       subscriptionId: held.subscription,
+      ...(model === undefined ? {} : { model }),
+      ...(effort === undefined ? {} : { effort }),
+      ...(tier === undefined ? {} : { tier }),
     });
     if (event.conversationGone || held.moved) {
       held.moved = false;

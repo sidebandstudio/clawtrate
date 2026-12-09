@@ -253,6 +253,40 @@ describe("what a turn runs on", () => {
   });
 });
 
+describe("what the record says a session ran on", () => {
+  const session = async (agent: ScriptedAgent) => {
+    const e = engine(agent);
+    const said = until(e.record, (event) => event.kind === "agent.session");
+    await e.turn();
+    return (await said).payload;
+  };
+
+  it("is the model, effort and tier the program said, each as an id is kept", async () => {
+    const ran = { model: "gpt-6-luna", effort: "low", tier: "default" };
+    await expect(
+      session(new ScriptedAgent({ turns: [say("1")], sessionId: "s-1", ran })),
+    ).resolves.toEqual({
+      agentSessionId: "s-1",
+      subscription: "codex",
+      ...ran,
+    });
+    // One that cleaning would change is not kept at all.
+    const odd = { model: "gpt-6\nluna", effort: "", tier: "default" };
+    await expect(
+      session(new ScriptedAgent({ turns: [say("1")], sessionId: "s-2", ran: odd })),
+    ).resolves.toEqual({ agentSessionId: "s-2", subscription: "codex", tier: "default" });
+  });
+
+  it("is nothing more than the session's id when the program said none of them", async () => {
+    await expect(
+      session(new ScriptedAgent({ turns: [say("1")], sessionId: "s-1" })),
+    ).resolves.toEqual({
+      agentSessionId: "s-1",
+      subscription: "codex",
+    });
+  });
+});
+
 describe("what a failed turn keeps of the program's words", () => {
   it("is one line, bounded, with no path in it, whatever the kind", async () => {
     const said = [

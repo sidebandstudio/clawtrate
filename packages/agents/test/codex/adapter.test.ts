@@ -18,10 +18,12 @@ describe("the Codex adapter", () => {
     const play = playCodex("simple");
     const session = await play.open({ instructions: "Answer briefly." });
     const threadId = "01a0d5eb-f0c0-7481-a417-5e8871805cbc";
+    // With the model Codex said it started the conversation on; it said no effort or tier.
     expect(play.events.list[0]).toEqual({
       type: "session",
       status: "ready",
       agentSessionId: threadId,
+      model: "gpt-6-luna",
     });
     expect(play.sent.find((frame) => frame.method === "thread/start")?.params).toMatchObject({
       developerInstructions: "Answer briefly.",
@@ -403,7 +405,12 @@ describe("the Codex adapter", () => {
     await session.close();
     expect(play.events.list.slice(-2)).toEqual([
       { type: "turn_ended", turnId: "turn-1", outcome: "stopped" },
-      { type: "session", status: "closed", agentSessionId: "019a0000-0000-7000-8000-000000000003" },
+      {
+        type: "session",
+        status: "closed",
+        agentSessionId: "019a0000-0000-7000-8000-000000000003",
+        model: "gpt-6-luna",
+      },
     ]);
     expect(openAtTurnEnd(play.events.list)).toEqual([]);
     expect(play.stops()).toBe(1);

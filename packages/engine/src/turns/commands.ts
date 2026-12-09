@@ -1,4 +1,5 @@
 import { cleanText } from "@clawtrate/agents";
+import { isId as isModelId } from "../agents/models.ts";
 import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
 import { MAX_UNSENT_FILE_BYTES, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
@@ -732,7 +733,18 @@ const RUNNER: Record<string, Decider> = {
     const agentSessionId = text(command, "agentSessionId");
     if (taskId === undefined || agentSessionId === undefined || !state.task(taskId)) return NOTHING;
     const subscription = text(command, "subscriptionId");
-    const payload = { agentSessionId, ...(subscription === undefined ? {} : { subscription }) };
+    // What the program said the session runs on, each kept only as an id is: as given or not at all.
+    const ran = Object.fromEntries(
+      (["model", "effort", "tier"] as const).flatMap((key) => {
+        const value = command.payload[key];
+        return isModelId(value) ? [[key, value]] : [];
+      }),
+    );
+    const payload = {
+      agentSessionId,
+      ...(subscription === undefined ? {} : { subscription }),
+      ...ran,
+    };
     return {
       events: [{ kind: "agent.session", taskId, payload }],
       effects: [],

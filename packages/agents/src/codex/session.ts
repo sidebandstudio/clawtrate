@@ -73,10 +73,10 @@ export class CodexSession implements AgentSession {
   async open(version: string): Promise<void> {
     try {
       await handshake(this.#rpc, version);
-      const { threadId, gone } = await openConversation(this.#rpc, this.#input);
+      const { threadId, gone, ran } = await openConversation(this.#rpc, this.#input);
       this.#threadId = threadId;
       const said = gone ? { conversationGone: true as const } : {};
-      this.#emit({ type: "session", status: "ready", agentSessionId: threadId, ...said });
+      this.#emit({ type: "session", status: "ready", agentSessionId: threadId, ...said, ...ran });
     } catch (error) {
       await this.close();
       throw this.#error(error);

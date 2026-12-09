@@ -235,6 +235,13 @@ export interface SessionEvent {
   readonly startupPhase?: string;
   /** The conversation asked to resume no longer exists, so a new one was started in its place. */
   readonly conversationGone?: true;
+  /**
+   * With the agent's session id: the model, effort and speed tier the program said it started the
+   * session on, as it said them; each left out when it said none.
+   */
+  readonly model?: string;
+  readonly effort?: string;
+  readonly tier?: string;
 }
 
 export interface TurnStartedEvent {

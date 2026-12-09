@@ -64,6 +64,8 @@ export interface ScriptedAgentOptions {
   readonly capabilities?: Partial<AgentCapabilities>;
   /** The agent's session id it reports, unless it is asked to resume another. */
   readonly sessionId?: string;
+  /** What it says, with that id, it started the session on. */
+  readonly ran?: Pick<SessionEvent, "model" | "effort" | "tier">;
   /** How it names a task; without one it has no `nameTask`. */
   readonly nameTask?: (input: NameTaskInput) => Promise<string>;
 }
@@ -134,7 +136,7 @@ class ScriptedSession implements AgentSession {
     this.#options = options;
     this.#steered = steered;
     this.#started = started;
-    const id = sessionId ? { agentSessionId: sessionId } : {};
+    const id = sessionId ? { agentSessionId: sessionId, ...options.ran } : {};
     this.#state = { type: "session", status: "ready", ...id };
   }
 

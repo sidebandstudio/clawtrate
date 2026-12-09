@@ -13,7 +13,7 @@ import {
 const cleanText = (value: string): string => cleanAny(value, MODEL_TEXT_MAX_CHARS);
 
 /** An id as the program takes it: text that cleaning leaves as it is. */
-const isId = (value: unknown): value is string =>
+export const isId = (value: unknown): value is string =>
   typeof value === "string" && value !== "" && cleanText(value) === value;
 
 /** A name, cleaned; `fallback` when nothing of it shows. */
