@@ -6,9 +6,12 @@
 const PREFIX = /^clawtrate:\/\/pair\?/i;
 /** 20 RFC 4648 base32 characters: the engine's one-time code. */
 const CODE = /^[A-Z2-7]{20}$/;
-/** A name, an IPv4 address or a bracketed IPv6 address, and always a port. */
+/**
+ * A name, an IPv4 address or a bracketed IPv6 address, and a port, except that the engine leaves
+ * out 443, as a Tailscale address has none. Loopback always has its port.
+ */
 const HOST =
-  /^(\[[0-9a-f:.]+\]|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*):([1-9]\d{0,4})$/;
+  /^(\[[0-9a-f:.]+\]|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*)(?::([1-9]\d{0,4}))?$/;
 const LOOPBACK = /^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])$/;
 
 export type EngineLink = { host: string; code: string; url: string; loopback: boolean };
@@ -34,7 +37,9 @@ export function parseEngineLink(value: string): EngineLink | null {
   const host = query.get("host")!.toLowerCase();
   const code = query.get("code")!.toUpperCase();
   const match = HOST.exec(host);
-  if (!match || Number(match[5]) > 65_535 || !CODE.test(code)) return null;
+  if (!match || !CODE.test(code)) return null;
+  const port = match[5];
+  if (port === undefined ? isLoopback(host) : Number(port) > 65_535) return null;
   return { host, code, url: engineUrl(host), loopback: isLoopback(host) };
 }
 

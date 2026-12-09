@@ -217,12 +217,20 @@ describe("an engine's link", () => {
       loopback: false,
     });
     expect(parseEngineLink(pairLink("[::1]:4410", CODE))?.url).toBe("ws://[::1]:4410/ws");
+    // The engine leaves out 443, as for a Tailscale address: dialled on wss's own port.
+    expect(parseEngineLink(pairLink("box.tailnet.example", CODE))).toEqual({
+      host: "box.tailnet.example",
+      code: CODE,
+      url: "wss://box.tailnet.example/ws",
+      loopback: false,
+    });
     for (const bad of [
       "clawtrate://pair?host=127.0.0.1:4410#code=" + CODE, // the code in the hash
       `${pairLink("127.0.0.1:4410", CODE)}#x`,
       pairLink("127.0.0.1:4410", ""),
       pairLink("127.0.0.1:4410", "ABC"),
-      pairLink("127.0.0.1", CODE), // no port
+      pairLink("127.0.0.1", CODE), // loopback without its port
+      pairLink("box.tailnet.example:0", CODE),
       pairLink("127.0.0.1:99999", CODE),
       pairLink("evil.example/ws?x=:443", CODE),
       pairLink("me@studio.example.com:443", CODE),
@@ -245,7 +253,9 @@ describe("an engine's link", () => {
     expect(codes().setup.inspect("eyJ1cmwiOiJ3c3M6Ly9nYXRld2F5In0")).toEqual({
       problem: "invalid",
     });
-    expect(codes().setup.inspect(pairLink("x.example.com", CODE))).toEqual({ problem: "invalid" });
+    expect(codes().setup.inspect(pairLink("x.example.com:0", CODE))).toEqual({
+      problem: "invalid",
+    });
     // On a device, loopback is the phone itself.
     expect(codes({ loopback: false }).setup.inspect(pairLink("127.0.0.1:1", CODE))).toEqual({
       problem: "unsafe-address",
