@@ -107,13 +107,33 @@ const catalogOf = (agent: BotAgent, model: ShellModel): CatalogModel => ({
 /**
  * An agent's models: its own default first, which takes the efforts and speed of the model its
  * program marks as its default, then each model the program listed, in its order. A program that
- * listed none offers its default alone, with no effort and no fast mode, as a turn runs it. A
- * named subscription's turns run by its own stored list when it has one, but the wire carries
- * only the agent's: a named subscription's accounts offer the agent's list, which may differ.
+ * listed none offers its default alone, with no effort and no fast mode, as a turn runs it.
+ *
+ * A bot on a named subscription runs on that subscription's own list when it has one
+ * (`modelsListed`), and on its agent's otherwise. The accounts hold one list an agent, as the
+ * screens read models by provider alone: they show the agent's list, and the checks this client
+ * makes for a bot (its fast mode, a task's models) read the bot's own (`subscriptionModels`).
  */
 export function agentModels(agent: BotAgent, shell: Shell): CatalogModel[] {
   const found = shell.agents?.find((each) => each.agent === agent);
-  const listed = found?.modelsListed === true ? found.models : [];
+  return listModels(agent, found?.modelsListed === true ? found.models : []);
+}
+
+/**
+ * A named subscription's own models, as a bot on it runs on them; null while it has none, when the
+ * bot runs on its agent's.
+ */
+export function subscriptionModels(
+  bot: Pick<ShellBot, "agent" | "subscription">,
+  subscriptions: readonly ShellSubscription[] | null,
+): CatalogModel[] | null {
+  const own = subscriptions?.find(
+    (each) => each.id === bot.subscription && each.agent === bot.agent && !each.isDefault,
+  );
+  return own?.modelsListed === true ? listModels(bot.agent, own.models) : null;
+}
+
+function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogModel[] {
   const own = listed.find((each) => each.isDefault);
   return [
     {
