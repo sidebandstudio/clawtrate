@@ -1,20 +1,18 @@
 // Sending a person's message again on the engine: a turn that failed (Try again), and a message
 // whose turn never started, sent again and the copy that never ran removed so the conversation
-// keeps one row. Each is a new `message.send` with the same words and links; one press sends once.
-import { fromBase64, type BridgeCommand, type RunRawRead } from "@clawtrate/core";
-import type { Message, TaskFile } from "@clawtrate/engine/wire";
+// keeps one row. Each is a new `message.send` with the same words, links and files, the files named
+// by the ids the engine holds them under: nothing is read back or put again. One press sends once.
+import type { BridgeCommand, RunRawRead } from "@clawtrate/core";
+import type { Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
-import { drop, putPieces } from "./files.ts";
 import { botOf, checkedLinks } from "./links.ts";
 
 /** A message to send again that is no longer in the task, or whose turn did start. */
 export const NOT_TO_RETRY = "That message is no longer available to retry.";
-/** A message whose files this host no longer holds: it is never sent without them. */
-export const FILES_GONE = "Its files are no longer held; attach them again.";
 
 /** A copy sent; `kept` the engine's refusal to remove the one that never ran, `failed` a removal
  * that didn't go: either way the copy has gone out, so the press is never sent again. */
@@ -48,56 +46,20 @@ function personMessage(viewer: Viewer, key: string, id: string): Message {
 }
 
 /**
- * A file of the message, read back from the engine a piece at a time and put again as each comes:
- * never whole in memory. One the engine no longer has is gone.
- */
-async function* readBack(client: EngineClient, key: string, file: TaskFile) {
-  let offset = 0;
-  while (offset < file.size) {
-    let read: { bytes: string; done: boolean };
-    try {
-      read = (await client.read("task.file", {
-        taskId: key,
-        fileId: file.id,
-        offset,
-      })) as typeof read;
-    } catch (error) {
-      if (error instanceof EngineRefusal) throw new Error(FILES_GONE, { cause: error });
-      throw error;
-    }
-    const length = fromBase64(read.bytes)?.length ?? 0;
-    if (length === 0) throw new Error(FILES_GONE);
-    yield read.bytes;
-    offset += length;
-    if (read.done) break;
-  }
-  if (offset !== file.size) throw new Error(FILES_GONE);
-}
-
-/**
- * A new message of the same words, the tasks it linked and its files, put again from the engine's
- * copies, in one write: if any read or put fails, nothing is sent and every file put is dropped.
+ * A new message of the same words, the tasks it linked and its files, by the ids the engine holds
+ * them under. A file the engine no longer holds refuses the whole send, in its words.
  */
 async function sendCopy(client: EngineClient, key: string, message: Message): Promise<string> {
   // A link the person took back stays taken back.
   const keys = message.links.filter((link) => link.state !== "unlinked").map((link) => link.taskId);
   const links = await checkedLinks(client, botOf(client, key), keys);
-  const fileIds: string[] = [];
-  try {
-    for (const file of message.files) {
-      fileIds.push(await putPieces(client, key, file, readBack(client, key, file)));
-    }
-    const { made } = await client.command("message.send", {
-      taskId: key,
-      text: message.text,
-      ...(fileIds.length === 0 ? {} : { files: fileIds }),
-      ...links,
-    });
-    return made[0]!;
-  } catch (error) {
-    drop(client, fileIds);
-    throw error;
-  }
+  const { made } = await client.command("message.send", {
+    taskId: key,
+    text: message.text,
+    ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
+    ...links,
+  });
+  return made[0]!;
 }
 
 /**

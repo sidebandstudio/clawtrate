@@ -68,7 +68,7 @@ const sizeOf = (base64: string) =>
  * Files put and not sent, removed; one already gone or sent stays as it is. Never waited on: after
  * a drop they go once the connection is back, and the engine removes any left after an hour.
  */
-export const drop = (client: EngineClient, fileIds: readonly string[]) => {
+const drop = (client: EngineClient, fileIds: readonly string[]) => {
   for (const fileId of fileIds) client.call("file.drop", { fileId }).catch(() => {});
 };
 
@@ -93,46 +93,21 @@ function dropLost(client: EngineClient, uploadId: string, engineId: string | nul
   check();
 }
 
-/** A file's content in pieces of at most the engine's, each its own base64. */
-function* slices(content: string) {
-  for (let at = 0; at < content.length; at += PIECE_CHARS)
-    yield content.slice(at, at + PIECE_CHARS);
-}
-
-async function* toAsync<T>(items: Iterable<T>) {
-  yield* items;
-}
-
 /** One file put in the task, in order from its first byte: the engine's id for it. */
-const put = (client: EngineClient, taskId: string, file: OutgoingAttachment) =>
-  putPieces(
-    client,
-    taskId,
-    { name: file.fileName, type: file.mimeType, size: sizeOf(file.content) },
-    slices(file.content),
-  );
-
-/**
- * One file put in the task from its pieces in order, each base64 of at most the engine's piece:
- * the engine's id for it. No piece is held longer than it takes to put it.
- */
-export async function putPieces(
-  client: EngineClient,
-  taskId: string,
-  file: { name: string; type: string; size: number },
-  pieces: Iterable<string> | AsyncIterable<string>,
-) {
-  const { name, type, size } = file;
+async function put(client: EngineClient, taskId: string, file: OutgoingAttachment) {
+  const { fileName: name, mimeType: type, content } = file;
   const engineId = client.state.connection.gatewayId;
-  const next = (Symbol.asyncIterator in pieces ? pieces : toAsync(pieces))[Symbol.asyncIterator]();
-  // Its first piece is there before the upload begins: a file that can't be read begins none.
-  let piece = await next.next();
   try {
-    const begun = await client.call("file.put.begin", { taskId, name, size, type });
+    const begun = await client.call("file.put.begin", {
+      taskId,
+      name,
+      size: sizeOf(content),
+      type,
+    });
     const { uploadId } = begun as { uploadId: string };
-    for (let offset = 0; piece.done !== true; piece = await next.next()) {
-      await client.call("file.put.piece", { uploadId, offset, bytes: piece.value });
-      offset += sizeOf(piece.value);
+    for (let at = 0; at < content.length; at += PIECE_CHARS) {
+      const bytes = content.slice(at, at + PIECE_CHARS);
+      await client.call("file.put.piece", { uploadId, offset: (at / 4) * 3, bytes });
     }
     const ended = client.call("file.put.end", { uploadId }) as Promise<{ fileId: string }>;
     ended.catch((error: unknown) => {

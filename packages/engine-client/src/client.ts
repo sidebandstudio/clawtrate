@@ -37,6 +37,7 @@ import { foldUsage } from "./fold/usage.ts";
 import { loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { OutcomeUnknownError } from "./errors.ts";
+import { createBotPictures, type PictureRead } from "./pictures.ts";
 import { keepRoutines } from "./commands/routines.ts";
 import { createRequests, type Committed } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
@@ -144,6 +145,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const connection = (change: Partial<ClawtrateState["connection"]>) =>
     update((state) => ({ ...state, connection: { ...state.connection, ...change } }));
   const send = (frame: ClientFrame) => socket?.send(JSON.stringify(frame));
+  // A picture read changes only its bot.
+  const pictures = createBotPictures(
+    (botId) => client.read("bot.picture", { botId }) as Promise<PictureRead | null>,
+    (botId, avatarUrl) =>
+      update((state) => {
+        const at = state.bots.findIndex((bot) => bot.id === botId);
+        if (at < 0 || state.bots[at]!.avatarUrl === avatarUrl) return state;
+        const bots = [...state.bots];
+        bots[at] = { ...bots[at]!, avatarUrl };
+        return { ...state, bots };
+      }),
+  );
 
   const setTranscript = (taskId: string, transcript: Transcript | undefined) =>
     update((state) => {
@@ -195,6 +208,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           connection: welcomed(state.connection, frame, clock.now(), fileLimits),
         }));
         shellRead = true;
+        pictures.restart();
         unanswered.clear();
         send({ t: "follow", stream: "shell" });
         for (const taskId of follows.keys()) send(followFrame(taskId));
@@ -223,7 +237,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const fold = () =>
           update((state) =>
             foldUsage(
-              foldAccounts(foldShell(state, frame, read), frame, read, clock.now()),
+              foldAccounts(foldShell(state, frame, read, pictures.urlOf), frame, read, clock.now()),
               frame.subscriptions,
             ),
           );
@@ -231,6 +245,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           shellRead = false;
           fold();
         } else asNews(fold);
+        pictures.follow(frame.bots);
         for (const listener of [...shellListeners]) listener();
         return;
       }
@@ -338,6 +353,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     reaching.clear();
     records.clear();
     bots = [];
+    pictures.forget();
     subscriptions = null;
     shellSequence = 0;
     update((state) => ({
@@ -385,6 +401,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (fresh) {
         records.clear();
         bots = [];
+        pictures.forget();
         subscriptions = null;
         shellSequence = 0;
         // What waits is sent only to the engine it was meant for: another one forgets it.
@@ -426,6 +443,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       address = null;
       records.clear();
       bots = [];
+      pictures.forget();
       subscriptions = null;
       shellSequence = 0;
       engineId = null;

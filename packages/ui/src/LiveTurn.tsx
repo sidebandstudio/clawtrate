@@ -487,7 +487,8 @@ export function RunEnding({
         title="Dismiss this error"
         onClick={() => {
           toggle(true);
-          if (notRun && (retry?.kind === "retained" || retry?.kind === "again"))
+          // On the engine, a message that never ran is removed with its card.
+          if (notRun && (again !== null || retry?.kind === "retained" || retry?.kind === "again"))
             void bridge.send({ type: "dismissNotRun", key: taskKey, runId: run.id });
         }}
       >
