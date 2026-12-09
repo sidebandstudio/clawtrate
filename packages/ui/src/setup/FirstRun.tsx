@@ -23,7 +23,8 @@ type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
 /**
  * What the page did for a row: an install it started and how it ended (`pending` until it
  * answers), and a sign-in it started (`started` until the engine shows it running, then
- * `running` until it ends; `failed` once it ended unsigned).
+ * `running` until it ends; `failed` when it couldn't start). How one ended is the engine's
+ * record (`lastSignIn`).
  */
 interface Done {
   install?: "pending" | Failure | undefined;
@@ -131,8 +132,7 @@ export function FirstRun({
     const was = done[each.agent]?.signIn;
     if (each.signingIn && (was === "pending" || was === "started"))
       mark(each.agent, { signIn: "running" });
-    else if (was === "running" && !each.signingIn && each.state !== "ready")
-      mark(each.agent, { signIn: "failed" });
+    else if (was === "running" && !each.signingIn) mark(each.agent, { signIn: undefined });
   }
   // An open row that is Ready closes; after Set up both, the next one opens at its step.
   if (open !== null && find(open)?.state === "ready") {
@@ -155,6 +155,8 @@ export function FirstRun({
   };
   const signIn = (agent: EngineAgentKind) => {
     setOpen(agent);
+    // Where the engine starts no sign-in, the open row says to sign in inside the program.
+    if (!find(agent)?.canSignIn) return;
     mark(agent, { signIn: "pending" });
     bridge.invoke({ type: "signInAgent", agent }).then(
       (start) =>
@@ -318,7 +320,8 @@ export function FirstRun({
           </div>
         </Step>
       );
-    else if (mine.signIn === "failed")
+    // Stopped, out of time or failed to start: the engine's record says so, whoever pressed.
+    else if (mine.signIn === "failed" || (row.lastSignIn !== null && row.lastSignIn !== "finished"))
       second = (
         <Step n={2} at="now" title={W.signInDidnt} line={W.signInDidntLine(facts.name)}>
           <div className="fr-acts">

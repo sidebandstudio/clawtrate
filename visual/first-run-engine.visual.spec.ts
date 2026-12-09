@@ -187,6 +187,23 @@ test.describe("The engine's first run at 1440", () => {
       { type: "signInAgent", agent: "claude" },
       { type: "stopAgentSignIn", agent: "claude" },
     ]);
+    // The engine's record of the stop says it didn't finish, with Sign in and Check again.
+    await agents(page, [
+      row("claude", "not-signed-in", { lastSignIn: "not-finished" }),
+      row("codex", "not-signed-in"),
+    ]);
+    await expect(claude).toContainText("Sign-in didn't finish.");
+    await expect(claude.getByRole("button", { name: "Check again" })).toBeVisible();
+  });
+
+  test("where the engine starts no sign-in, Sign in sends nothing", async ({ page }) => {
+    await firstRun(page, [row("claude", "not-signed-in", { canSignIn: false })], "this PC");
+    await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
+    const claude = agentRow(page, "claude");
+    await expect(claude).toContainText(
+      "Sign in inside Claude Code itself, then press Check again.",
+    );
+    expect(await calls(page)).toEqual([]);
   });
 
   test("after Set up both, the next opens at its step once one is Ready", async ({ page }) => {
