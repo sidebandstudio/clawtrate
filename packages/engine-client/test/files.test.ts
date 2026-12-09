@@ -3,13 +3,16 @@
 import { randomUUID } from "node:crypto";
 import {
   AttachmentStore,
+  AttachmentTooLargeError,
   validateAttachmentMeta,
   type BridgeSession,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { MAX_MESSAGE_FILES, MAX_SENT_FILE_BYTES, TOO_MUCH_WAITING } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
+import type { WebSocket } from "ws";
 import { fileStopped, fileTooLarge } from "../src/commands/files.ts";
-import { createEngineSession } from "../src/index.ts";
+import { createEngineSession, ENGINE_ATTACHMENTS, RETRY_MAX_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const PNG = Buffer.from(
@@ -34,12 +37,14 @@ const hold = (store: AttachmentStore, name: string, type: string, bytes: Buffer)
     .id;
 
 /** A bot's open task, on a session whose host keeps `store`. */
-async function task(rewrite?: (frame: Record<string, unknown>) => void) {
+async function task(
+  rewrite?: (frame: Record<string, unknown>) => void,
+  store: AttachmentStore = new HostStore(),
+) {
   const turns = Array.from({ length: 4 }, () => [{ type: "say" as const, pieces: ["Got it."] }]);
   const { address } = await engine(turns);
   const me = await peer(address, rewrite === undefined ? {} : { rewrite });
   const botId = await bot(me);
-  const store = new HostStore();
   const session = createEngineSession(me.client, { attachments: store });
   const { key } = await session.apply({ type: "newTask", botId, label: null });
   await session.apply({ type: "openSession", key });
@@ -245,6 +250,123 @@ describe("files on a message, on the engine", () => {
     expect(sentFrames(me, "task.file")).toHaveLength(reads);
     const now = await session.apply({ ...read, stamp: stamp(me.client) });
     expect(now).toMatchObject({ status: "content", mimeType: "image/png" });
+  });
+});
+
+describe("the engine's file limits", () => {
+  it("are the connection's send limits on the engine, one object however often it folds", async () => {
+    const { me, store, session, key } = await task();
+    const limits = me.client.state.connection.sendLimits;
+    expect(limits).toEqual({
+      imageBytes: MAX_SENT_FILE_BYTES,
+      fileBytes: MAX_SENT_FILE_BYTES,
+      payloadBytes: Number.MAX_SAFE_INTEGER,
+      files: MAX_MESSAGE_FILES,
+    });
+    await send(session, key, "Notes", [hold(store, "notes.txt", "text/plain", Buffer.from("n"))]);
+    await sentItem(me, key);
+    expect(me.client.state.connection.sendLimits).toBe(limits);
+  });
+
+  it("sends a 7 MB picture whole, past the gateway's picture ceiling", async () => {
+    const store = new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS });
+    const { me, session, key } = await task(undefined, store);
+    const picture = Buffer.alloc(7 * MB, 7);
+    PNG.copy(picture);
+    await send(session, key, "", [hold(store, "garden.png", "image/png", picture)]);
+    const item = await sentItem(me, key);
+    expect(item.attachments).toEqual([
+      { fileName: "garden.png", mimeType: "image/png", sizeBytes: 7 * MB },
+    ]);
+    const fileId = persons(me, key)[0]!.files[0]!.id;
+    expect((await served(me, key, fileId)).equals(picture)).toBe(true);
+  });
+
+  it("drops a file whose put answer was lost, once connected again, and sends nothing", async () => {
+    const { me, store, session, key } = await task();
+    // The engine has the whole file and answers its end; the connection drops before that arrives.
+    const socket = me.sockets.at(-1)!.socket;
+    const deliver = socket.onmessage!;
+    let lost: string | null = null;
+    socket.onmessage = (event: WebSocket.MessageEvent) => {
+      const frame = JSON.parse(String(event.data)) as { t: string; value?: { fileId?: string } };
+      if (frame.t !== "answer" || frame.value?.fileId === undefined) return deliver(event);
+      lost = frame.value.fileId;
+      socket.terminate();
+    };
+    const id = hold(store, "notes.txt", "text/plain", Buffer.from("notes"));
+    await expect(send(session, key, "Notes", [id])).rejects.toThrow(fileStopped("notes.txt"));
+    expect(typeof lost).toBe("string");
+    expect(sentFrames(me, "message.send")).toEqual([]);
+    expect(persons(me, key)).toEqual([]);
+
+    me.clock.advance(RETRY_MAX_MS);
+    await connected(me.client);
+    await expect
+      .poll(() =>
+        served(me, key, lost!).then(
+          () => "kept",
+          (error: Error) => error.message,
+        ),
+      )
+      .toBe("That file is not in the task.");
+    expect(sentFrames(me, "file.drop").map((frame) => (frame.payload as Payload).fileId)).toEqual([
+      lost,
+    ]);
+    await expect(
+      me.client.command("message.send", { taskId: key, text: "Again", files: [lost!] }),
+    ).rejects.toThrow("That file is not in this task.");
+    expect(persons(me, key)).toEqual([]);
+  });
+});
+
+describe("the engine host's attachment store", () => {
+  const engineStore = () => new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS });
+  const add = (store: AttachmentStore, name: string, type: string, bytes: number) =>
+    store.add({ fileName: name, mimeType: type }, bytes, () => "");
+  /** What a call is refused with: its error's class and words, exactly. */
+  const refusal = (call: () => unknown) => {
+    try {
+      call();
+    } catch (error) {
+      return [(error as Error).name, (error as Error).message];
+    }
+    return null;
+  };
+
+  it("takes any file up to 32 MB, refuses one byte more in the engine's words", () => {
+    const store = engineStore();
+    expect(add(store, "film.mov", "video/quicktime", MAX_SENT_FILE_BYTES).sizeBytes).toBe(
+      MAX_SENT_FILE_BYTES,
+    );
+    const over = () => add(store, "big.png", "image/png", MAX_SENT_FILE_BYTES + 1);
+    expect(over).toThrow(AttachmentTooLargeError);
+    expect(refusal(over)).toEqual([
+      "AttachmentTooLargeError",
+      "big.png is too large. Files can be up to 32 MB.",
+    ]);
+  });
+
+  it("holds 128 MB waiting in all: four files of 30 MB, and the fifth is refused", () => {
+    const store = engineStore();
+    for (const n of [1, 2, 3, 4]) add(store, `part-${n}.bin`, "application/zip", 30 * MB);
+    expect(refusal(() => add(store, "part-5.bin", "application/zip", 30 * MB))).toEqual([
+      "Error",
+      TOO_MUCH_WAITING,
+    ]);
+  });
+
+  it("keeps the gateway's ceilings and words without the engine's options", () => {
+    const store = new AttachmentStore({ newId: randomUUID });
+    expect(refusal(() => add(store, "big.png", "image/png", 7 * MB))).toEqual([
+      "AttachmentTooLargeError",
+      `big.png is ${7 * MB} bytes; the gateway accepts at most 6291456 bytes for this kind of file.`,
+    ]);
+    for (const n of [1, 2]) add(store, `part-${n}.bin`, "application/zip", 15 * MB);
+    expect(refusal(() => add(store, "part-3.bin", "application/zip", 15 * MB))).toEqual([
+      "Error",
+      "Too many files are waiting to be sent.",
+    ]);
   });
 });
 

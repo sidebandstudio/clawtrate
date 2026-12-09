@@ -110,6 +110,20 @@ describe("startHostRuntime on the engine", () => {
     await again.stop();
   });
 
+  it("holds a window's files to the engine's limits, in the engine's words", async () => {
+    const store = (await started()).policy.attachments!;
+    const MB = 1024 * 1024;
+    const picture = { fileName: "garden.png", mimeType: "image/png" };
+    expect(store.add(picture, 32 * MB, () => "").sizeBytes).toBe(32 * MB);
+    expect(() => store.check(picture, 32 * MB + 1)).toThrow(
+      /^garden\.png is too large\. Files can be up to 32 MB\.$/,
+    );
+    for (const n of [1, 2, 3]) store.add({ ...picture, fileName: `${n}.png` }, 30 * MB, () => "");
+    expect(() => store.check(picture, 30 * MB)).toThrow(
+      /^Too many files are waiting to be sent\. Send or remove some first\.$/,
+    );
+  });
+
   it("is refused without a home, before anything opens", async () => {
     for (const home of [undefined, ""]) {
       await expect(

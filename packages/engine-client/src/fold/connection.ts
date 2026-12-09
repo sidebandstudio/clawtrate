@@ -1,14 +1,28 @@
 // The connection's part of the state: what the engine said when it let this client in, or why it
 // did not.
-import type { ConnectionError, ConnectionState } from "@clawtrate/core";
+import type { ConnectionError, ConnectionState, SendLimits } from "@clawtrate/core";
 import {
   DEVICE_NAME_MAX_CHARS,
   ENGINE_PROTOCOL,
+  MAX_MESSAGE_FILES,
+  MAX_SENT_FILE_BYTES,
   type RefusedReason,
   type ServerFrame,
 } from "@clawtrate/engine/wire";
 
 type Welcome = Extract<ServerFrame, { t: "welcome" }>;
+
+/**
+ * What one message may carry on the engine: any file up to its ceiling, a picture included, and
+ * no bound on the whole, since files go up a piece at a time. One object, so a fold never makes
+ * another.
+ */
+export const ENGINE_SEND_LIMITS: SendLimits = {
+  imageBytes: MAX_SENT_FILE_BYTES,
+  fileBytes: MAX_SENT_FILE_BYTES,
+  payloadBytes: Number.MAX_SAFE_INTEGER,
+  files: MAX_MESSAGE_FILES,
+};
 
 /**
  * The computer the engine's bots run on, as the app says it. The engine's owner is on that
@@ -47,6 +61,7 @@ export function welcomed(
     hello: connection.hello + 1,
     paired: true,
     engine: true,
+    sendLimits: ENGINE_SEND_LIMITS,
     computer: computerOf(frame),
     // The screens say the address when the engine gives no name.
     gatewayName: frame.computer?.host.trim() || null,
