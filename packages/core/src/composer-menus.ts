@@ -51,6 +51,11 @@ export type MenuRow = {
   aliases?: readonly string[];
   /** The person's own library skill the task doesn't have yet: choosing it attaches it first. */
   attach?: { skillId: string; revision: string };
+  /**
+   * On the engine, whose a "/" row is: `bot` for a skill in the bot's own folder, `agent` for the
+   * agent program's skill or command. Absent on a gateway.
+   */
+  source?: "bot" | "agent";
 };
 
 /** The most rows one menu answer carries, and the longest description, so it fits one frame. */

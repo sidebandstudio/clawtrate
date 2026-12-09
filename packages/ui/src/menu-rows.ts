@@ -18,6 +18,12 @@ export const TAG: Record<MenuRow["kind"], string> = {
 };
 
 /**
+ * On the engine, what ends a "/" row of the bot's own skill, after the bot's name ("Ada's own"); an
+ * agent's skill or command has no mark.
+ */
+export const OWN_MARK = "'s own";
+
+/**
  * What a row and its chip show: a library skill by its slug, since the generated command name it
  * inserts (`/skill s_tide_tabl_…`) means nothing to a person, a thread by its title, never its
  * link, and a file by its name, its folder beside it; anything else by what it inserts.
