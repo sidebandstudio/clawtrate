@@ -129,6 +129,7 @@ export async function sendWithFiles(
   taskId: string,
   text: string,
   ids: readonly string[],
+  linkKeys?: readonly string[],
 ): Promise<string> {
   const { client, put: held, policy } = viewer;
   const store = policy.attachments;
@@ -146,7 +147,7 @@ export async function sendWithFiles(
       taskId,
       text,
       files: fileIds,
-      ...linksOf(client, text),
+      ...linksOf(linkKeys),
     });
     store.release(ids);
     return made[0]!;

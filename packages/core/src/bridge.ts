@@ -281,6 +281,11 @@ export type BridgeCommand =
       attachmentIds: string[];
       /** The gateway's id of the message this one replies to (F-067). */
       replyToId?: string;
+      /**
+       * The keys of the tasks the composer's chips link. A host that lets a message's bot read
+       * what it links reads them here, never from the text; a gateway ignores them.
+       */
+      linkKeys?: string[];
     }
   /**
    * Answer, or skip, a question whose wait is over (`late-questions.ts`): one ordinary message,
@@ -366,7 +371,14 @@ export type BridgeCommand =
       turnOn?: boolean;
     }
   /** A new task under a bot with its first message. The viewer then has it open. */
-  | { type: "createTask"; botId: string; text: string; label: string | null }
+  | {
+      type: "createTask";
+      botId: string;
+      text: string;
+      label: string | null;
+      /** As for `sendMessage`. */
+      linkKeys?: string[];
+    }
   | { type: "stopRun"; key: string; runId: string }
   /**
    * Each answer is text as typed, or a shown option named by its original place (`{option}`).
@@ -1488,6 +1500,14 @@ const MAX_DESKTOP_WRITE_CHARS = 48_000;
 export const TAKE_BACK_NO_ROOM =
   "Too many files are waiting to be sent for this message's files to come back with it. The message stays as it is; send or remove some waiting files, then edit it.";
 const MAX_ANSWER_CHARS = 4000;
+
+/** The chips' task keys a message carries, when it carries any. */
+function linkKeysOf(value: unknown): { linkKeys?: string[] } {
+  if (value === undefined) return {};
+  if (!Array.isArray(value) || value.length > MAX_LINKED_TASKS)
+    throw new Error("invalid task list");
+  return { linkKeys: value.map(sessionKey) };
+}
 
 function sessionKey(value: unknown): string {
   if (typeof value !== "string" || !SESSION_KEY_PATTERN.test(value)) {
@@ -2714,6 +2734,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.replyToId !== undefined
           ? { replyToId: id(command.replyToId, "message id") }
           : {}),
+        ...linkKeysOf(command.linkKeys),
       };
     }
     case "answerLateQuestion": {
@@ -2912,6 +2933,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: command.botId,
         text: messageText(command.text),
         label: label ?? null,
+        ...linkKeysOf(command.linkKeys),
       };
     }
     case "stopRun":

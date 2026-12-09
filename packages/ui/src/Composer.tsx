@@ -681,6 +681,7 @@ export function Composer({
             botId: bot.id,
             text: body,
             label: null,
+            linkKeys: sentKeys,
           });
           // The new task runs on its own; this viewer stays on this one.
           void bridge.send({ type: "closeSession", key });
@@ -693,6 +694,7 @@ export function Composer({
           text: body,
           mode: how === "queue" ? "queue" : "auto",
           attachmentIds,
+          linkKeys: sentKeys,
         });
         // The reading view gives way to this conversation, at its latest message, where the reply
         // comes, with the composer's focus there: the view it was asked from, only while that

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseBridgeCommand } from "../src/bridge.ts";
 import { threadMentionRows } from "../src/composer-menus.ts";
 import {
   MAX_THREAD_LINK_BYTES,
@@ -206,6 +207,20 @@ describe("a thread link's chip", () => {
 });
 
 describe("a thread linked from the composer", () => {
+  it("names its chips' tasks on the send and the new task, and nothing else", () => {
+    const send = { type: "sendMessage", key: KEY, text: "Hi", mode: "auto", attachmentIds: [] };
+    expect(parseBridgeCommand(send)).toEqual(send);
+    expect(parseBridgeCommand({ ...send, linkKeys: [KEY] })).toEqual({ ...send, linkKeys: [KEY] });
+    const create = { type: "createTask", botId: "pip", text: "Hi", label: null };
+    expect(parseBridgeCommand({ ...create, linkKeys: [KEY] })).toEqual({
+      ...create,
+      linkKeys: [KEY],
+    });
+    for (const linkKeys of ["x", [1], [""], Array.from({ length: 201 }, () => KEY)]) {
+      expect(() => parseBridgeCommand({ ...send, linkKeys })).toThrow("invalid");
+    }
+  });
+
   const trip = { link: { gateway: GATEWAY, key: "agent:pip:trip notes" }, title: "Trip [draft]" };
   const written = `[Trip draft](clawtrate://thread/${GATEWAY}/agent:pip:trip%20notes)`;
 
