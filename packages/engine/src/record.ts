@@ -9,6 +9,7 @@ import { listBotRows, toShellBot } from "./bots/record.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { shellImport } from "./import/record.ts";
 import { withCheckIns } from "./checkins/state.ts";
+import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
@@ -155,6 +156,7 @@ export class EngineRecord {
         bots: withCheckIns(this.#db, listBotRows(this.#db).map(toShellBot)),
         ...shellImport(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
+        settings: readSettings(this.#db),
       }),
       "DEFERRED",
     );
