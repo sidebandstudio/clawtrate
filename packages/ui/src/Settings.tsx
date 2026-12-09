@@ -350,11 +350,11 @@ function SwitchRow({
 }
 
 /** A row the engine doesn't answer yet: one grey line, which names it, and nothing to press. */
-function NotYetRow({ thing, plural = false }: { thing: string; plural?: boolean }) {
+function NotYetRow({ thing }: { thing: string }) {
   return (
     <div className="b-row" data-testid="not-yet">
       <span className="b-row-main">
-        <small>{notAvailableWords(thing, plural)}</small>
+        <small>{notAvailableWords(thing)}</small>
       </span>
     </div>
   );
@@ -1766,38 +1766,35 @@ export function Settings({
                   <TurnLimitRow announce={announce} />
                 )}
               </div>
-              <h4 className="b-group">Bots</h4>
-              <div className="facts settings-card">
-                {!engine && (
-                  <OpenRow
-                    name={SETTINGS_PAGES.otherchats[1]}
-                    line="Chats from channels and from other tools."
-                    page="otherchats"
-                    onOpen={() => openPage("otherchats")}
-                  />
-                )}
-                {!engine && botVoice.row}
-                {engine ? (
-                  <NotYetRow thing={SETTINGS_PAGES.checkins[1]} plural />
-                ) : (
-                  <OpenRow
-                    name={SETTINGS_PAGES.checkins[1]}
-                    value={checkInsValue(checkIns, bots)}
-                    line="Bots check in on a schedule."
-                    page="checkins"
-                    onOpen={() => openPage("checkins")}
-                  />
-                )}
-                {!engine && (
-                  <OpenRow
-                    name={SETTINGS_PAGES.skills[1]}
-                    line="Your gateway skill library, and importing SKILL.md files."
-                    page="skills"
-                    onOpen={() => openPage("skills")}
-                  />
-                )}
-              </div>
-              {!engine && <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />}
+              {/* None of these rows is the engine's, whose check-ins are its routines. */}
+              {!engine && (
+                <>
+                  <h4 className="b-group">Bots</h4>
+                  <div className="facts settings-card">
+                    <OpenRow
+                      name={SETTINGS_PAGES.otherchats[1]}
+                      line="Chats from channels and from other tools."
+                      page="otherchats"
+                      onOpen={() => openPage("otherchats")}
+                    />
+                    {botVoice.row}
+                    <OpenRow
+                      name={SETTINGS_PAGES.checkins[1]}
+                      value={checkInsValue(checkIns, bots)}
+                      line="Bots check in on a schedule."
+                      page="checkins"
+                      onOpen={() => openPage("checkins")}
+                    />
+                    <OpenRow
+                      name={SETTINGS_PAGES.skills[1]}
+                      line="Your gateway skill library, and importing SKILL.md files."
+                      page="skills"
+                      onOpen={() => openPage("skills")}
+                    />
+                  </div>
+                  <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />
+                </>
+              )}
               <QuietHoursRow announce={announce} />
             </div>
           ),
