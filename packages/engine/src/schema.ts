@@ -397,6 +397,49 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 15,
+    // A bot can run fast; a task has its own model, effort and speed, null being the bot's; each
+    // subscription keeps the models its program last listed. A turn can fail because its program
+    // would not run the model: the turns' table is made again with that kind allowed, as in 12.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      ALTER TABLE bots ADD COLUMN fast INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN model TEXT;
+      ALTER TABLE tasks ADD COLUMN effort TEXT;
+      ALTER TABLE tasks ADD COLUMN fast INTEGER;
+      ALTER TABLE tasks ADD COLUMN fast_unavailable INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE subscription_state ADD COLUMN models_json TEXT;
+      ALTER TABLE subscription_state ADD COLUMN models_at INTEGER;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER
+      );
+      INSERT INTO turns SELECT * FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+    `,
+  },
+  {
+    version: 16,
+    // What the program was when its models were last read (its version and sign-in), so a look
+    // reads them again only when the list could have changed.
+    sql: "ALTER TABLE subscription_state ADD COLUMN models_seen_json TEXT;",
+  },
+  {
+    version: 17,
     // What a task's agent made, changed or removed, one row a file with what happened to it last.
     // A change takes a new id, so the newest change has the highest. The task's row counts the
     // files, goes up a revision at each change of its list, and notes a list cut short.

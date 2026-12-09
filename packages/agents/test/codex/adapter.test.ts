@@ -385,7 +385,7 @@ describe("the Codex adapter", () => {
       canSteer: true,
       canResumeAfterRestart: true,
       permissionModes: ["read-only", "ask", "full-access"],
-      hasSpeedOption: false,
+      hasSpeedOption: true,
     });
     await expect(
       adapter.openSession({ cwd: "/", instructions: "", env: {}, permissionMode: "auto-edit" }),

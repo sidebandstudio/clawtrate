@@ -12,8 +12,24 @@ export const BEFORE_TASK_CHANGES = `
   ALTER TABLE tasks DROP COLUMN files_cut;
 `;
 
+/**
+ * Takes the models' migration back out, for a test that stands in for a record from before it. The
+ * turns' table keeps the failure kind it allows: nothing before it wrote one.
+ */
+export const BEFORE_MODELS = `
+  ${BEFORE_TASK_CHANGES}
+  ALTER TABLE subscription_state DROP COLUMN models_seen_json;
+  ALTER TABLE bots DROP COLUMN fast;
+  ALTER TABLE tasks DROP COLUMN model;
+  ALTER TABLE tasks DROP COLUMN effort;
+  ALTER TABLE tasks DROP COLUMN fast;
+  ALTER TABLE tasks DROP COLUMN fast_unavailable;
+  ALTER TABLE subscription_state DROP COLUMN models_json;
+  ALTER TABLE subscription_state DROP COLUMN models_at;
+`;
+
 /** Takes the message files' migration back out, for a test that stands in for a record from before it. */
-export const BEFORE_MESSAGE_FILES = `${BEFORE_TASK_CHANGES} ALTER TABLE messages DROP COLUMN files_json;`;
+export const BEFORE_MESSAGE_FILES = `${BEFORE_MODELS} ALTER TABLE messages DROP COLUMN files_json;`;
 
 /** Takes the subscriptions' migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_SUBSCRIPTIONS = `

@@ -36,6 +36,9 @@ describe("the task list on the engine", () => {
     const first = (await me.apply({ type: "createTask", botId, text: "One", label: null })).key;
     const second = (await me.apply({ type: "createTask", botId, text: "Two", label: null })).key;
     await settled(me, botId, [first, second]);
+    // A task's session is the task itself: an engine never gives its id to another.
+    const rows = me.client.state.tasksByBot[botId] ?? [];
+    expect(rows.map((task) => task.sessionId)).toEqual(rows.map((task) => task.key));
 
     const before = me.client.state;
     await me.apply({
@@ -87,7 +90,7 @@ describe("the task list on the engine", () => {
       {
         key,
         botId,
-        sessionId: null,
+        sessionId: key,
         title: "Beds",
         preview: null,
         archivedAt: expect.any(Number),
@@ -134,7 +137,7 @@ describe("the task list on the engine", () => {
     const [sent, reply] = me.client.state.transcripts[key]!.items;
     const hit = (item: typeof sent, role: string, snippet: string) => ({
       sessionKey: key,
-      sessionId: null,
+      sessionId: key,
       messageId: item!.messageId,
       botId,
       role,

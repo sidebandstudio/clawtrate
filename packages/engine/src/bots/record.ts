@@ -19,6 +19,7 @@ import type {
 } from "../types.ts";
 import {
   AGENTS,
+  checkFast,
   checkName,
   NOT_ONE_LINE,
   checkOneOf,
@@ -46,6 +47,7 @@ export interface BotRow {
   agent: BotAgent;
   model: string | null;
   effort: string | null;
+  fast: boolean;
   permissions: BotPermissions;
   /** The subscription it runs on; its agent's default unless one is named. */
   subscription: string;
@@ -83,6 +85,7 @@ const toBot = (row: Row): BotRow => ({
   agent: String(row.agent) as BotAgent,
   model: row.model === null ? null : String(row.model),
   effort: row.effort === null ? null : String(row.effort),
+  fast: row.fast === 1,
   permissions: String(row.permissions) as BotPermissions,
   subscription: row.subscription == null ? String(row.agent) : String(row.subscription),
   createdAt: Number(row.created_at),
@@ -101,8 +104,8 @@ export function listBotRows(db: DatabaseSync): BotRow[] {
 }
 
 export const toShellBot = (row: BotRow): ShellBot => {
-  const { id, name, picture, agent, model, effort, permissions, subscription, createdAt } = row;
-  const { status, failure, nameBy, previousName, renameId } = row;
+  const { id, name, picture, agent, model, effort, fast, permissions, subscription } = row;
+  const { createdAt, status, failure, nameBy, previousName, renameId } = row;
   return {
     id,
     name,
@@ -110,6 +113,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     agent,
     model,
     effort,
+    fast,
     permissions,
     subscription,
     createdAt,
@@ -283,6 +287,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         agent,
         model: checkSetting(payload.model ?? null, "model"),
         effort: checkSetting(payload.effort ?? null, "effort"),
+        fast: checkFast(payload.fast ?? false),
         permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "full", "permissions"),
         createdAt: command.at,
       };
@@ -339,6 +344,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("agent" in payload) change.agent = checkOneOf(AGENTS, payload.agent, "agent");
       if ("model" in payload) change.model = checkSetting(payload.model, "model");
       if ("effort" in payload) change.effort = checkSetting(payload.effort, "effort");
+      if ("fast" in payload) change.fast = checkFast(payload.fast);
       if ("permissions" in payload) {
         change.permissions = checkOneOf(PERMISSIONS, payload.permissions, "permissions");
       }
@@ -513,9 +519,9 @@ const insertBot = (
   subscription: string = bot.agent,
 ): void => {
   db.prepare(
-    `INSERT INTO bots (id, name, picture_json, agent, model, effort, permissions, created_at, status,
-       subscription)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO bots (id, name, picture_json, agent, model, effort, fast, permissions, created_at,
+       status, subscription)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     bot.id,
     bot.name,
@@ -523,6 +529,7 @@ const insertBot = (
     bot.agent,
     bot.model,
     bot.effort,
+    bot.fast === true ? 1 : 0,
     bot.permissions,
     bot.createdAt,
     status,
@@ -573,14 +580,15 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     if (payload.bot !== undefined) {
       const bot = botOf(event);
       db.prepare(
-        `UPDATE bots SET name = ?, picture_json = ?, agent = ?, model = ?, effort = ?, permissions = ?
-         WHERE id = ?`,
+        `UPDATE bots SET name = ?, picture_json = ?, agent = ?, model = ?, effort = ?, fast = ?,
+           permissions = ? WHERE id = ?`,
       ).run(
         bot.name,
         JSON.stringify(bot.picture),
         bot.agent,
         bot.model,
         bot.effort,
+        bot.fast === true ? 1 : 0,
         bot.permissions,
         id,
       );

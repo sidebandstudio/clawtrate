@@ -2,6 +2,7 @@ export type * from "./adapter.ts";
 export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
+export { MODELS_READ_MS } from "./models.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
 export { ProgramNotFoundError, programOnPath } from "./find.ts";
 export { CLAUDE_HOME_VARIABLE, CLAUDE_SIGN_IN } from "./claude/launch.ts";

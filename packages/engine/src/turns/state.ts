@@ -188,6 +188,11 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     db.prepare(
       "UPDATE turns SET status = 'running', started_at = ?, can_steer = ? WHERE id = ?",
     ).run(event.occurredAt, event.payload.canSteer === true ? 1 : 0, value(event, "turnId"));
+    // Whether this turn was asked to run fast on a model the agent does not say can.
+    db.prepare("UPDATE tasks SET fast_unavailable = ? WHERE id = ?").run(
+      event.payload.fastUnavailable === true ? 1 : 0,
+      event.taskId,
+    );
   },
   "turn.stopping"(db, event) {
     db.prepare("UPDATE turns SET stop_requested = 1 WHERE id = ?").run(value(event, "turnId"));

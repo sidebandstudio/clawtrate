@@ -106,11 +106,18 @@ describe("reading Codex's account", () => {
       },
       { type: "expect_outbound", frame: { id: 3, method: "account/rateLimits/read" } },
       { type: "emit_inbound", frame: { id: 3, result: { rateLimits: limits } } },
+      { type: "expect_outbound", frame: { id: 4, method: "model/list", params: {} } },
+      { type: "emit_inbound", frame: { id: 4, error: { code: -32601, message: "unknown" } } },
     ];
     const player = playRecording(
       parseRecording(lines.map((line) => JSON.stringify(line)).join("\n")),
     );
-    expect(await readCodexAccount(player.transport)).toEqual({ signedIn: true, account, limits });
+    expect(await readCodexAccount(player.transport)).toEqual({
+      signedIn: true,
+      account,
+      limits,
+      models: null,
+    });
     player.finish();
   });
 });

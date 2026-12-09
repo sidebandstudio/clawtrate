@@ -31,6 +31,9 @@ const subscription = (
 const agentRow = (agent: ShellAgent["agent"], more: Partial<ShellAgent> = {}): ShellAgent => ({
   agent,
   state: "ready",
+  models: [],
+  modelsListed: false,
+  modelsAt: null,
   lookedAt: 1,
   canInstall: false,
   canSignIn: false,

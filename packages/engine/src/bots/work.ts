@@ -92,6 +92,7 @@ export function botEffectHandlers(
           picture: pictureInput(payload.picture),
           model: payload.model as string | null,
           effort: payload.effort as string | null,
+          fast: payload.fast === true,
           permissions: payload.permissions as Bot["permissions"],
           at: payload.createdAt as number,
         });
@@ -181,6 +182,7 @@ export function createBotResolver(options: {
       ...(subscription?.home === undefined ? {} : { home: subscription.home }),
       ...(bot.model === null ? {} : { model: bot.model }),
       ...(bot.effort === null ? {} : { effort: bot.effort }),
+      fast: bot.fast,
       permissions: bot.permissions === "full" ? "full-access" : "ask",
       instructions,
       ...(rules === "" ? {} : { rules }),

@@ -22,6 +22,7 @@ import {
   PICTURE_MAX_BYTES,
   botJson,
   checkName,
+  checkFast,
   checkOneOf,
   checkPicture,
   checkSetting,
@@ -114,6 +115,7 @@ export interface NewBot {
   picture?: PictureInput | null;
   model?: string | null;
   effort?: string | null;
+  fast?: boolean;
   permissions?: BotPermissions;
   /** When it was made, in milliseconds; now by default. */
   at?: number;
@@ -124,6 +126,7 @@ export interface BotChange {
   agent?: BotAgent;
   model?: string | null;
   effort?: string | null;
+  fast?: boolean;
   permissions?: BotPermissions;
 }
 
@@ -377,6 +380,7 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
       agent: checkOneOf(AGENTS, input.agent, "agent"),
       model: checkSetting(input.model ?? null, "model"),
       effort: checkSetting(input.effort ?? null, "effort"),
+      fast: checkFast(input.fast ?? false),
       permissions: checkOneOf(PERMISSIONS, input.permissions ?? "full", "permissions"),
       createdAt,
     };
@@ -467,7 +471,7 @@ export function listBots(root: string): BotList {
   });
 }
 
-/** Renames the bot or changes its agent, model, effort or permissions: one write of `bot.json`. */
+/** Renames the bot or changes its agent, model, effort, fast or permissions: one write of `bot.json`. */
 export function updateBot(root: string, id: string, change: BotChange): Bot {
   return guard(label(id), () => {
     const { folders, bot } = openBot(root, id, true);
@@ -477,6 +481,7 @@ export function updateBot(root: string, id: string, change: BotChange): Bot {
       agent: change.agent === undefined ? bot.agent : checkOneOf(AGENTS, change.agent, "agent"),
       model: change.model === undefined ? bot.model : checkSetting(change.model, "model"),
       effort: change.effort === undefined ? bot.effort : checkSetting(change.effort, "effort"),
+      fast: change.fast === undefined ? bot.fast : checkFast(change.fast),
       permissions:
         change.permissions === undefined
           ? bot.permissions

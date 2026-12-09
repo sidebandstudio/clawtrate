@@ -5,6 +5,7 @@
 
 import { readFileSync, statSync } from "node:fs";
 import type {
+  EffortLevel,
   SDKControlInterruptResponse,
   SDKMessage,
   SDKRateLimitInfo,
@@ -19,6 +20,7 @@ import type {
   RequestAnswer,
   SessionEvent,
   SteerInput,
+  TurnChoice,
   TurnEndedEvent,
   TurnFile,
   TurnInput,
@@ -31,9 +33,19 @@ import { Asks } from "./asks.ts";
 import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
 import { queryOptions, TOOL_SERVER_NAME, type QueryLike, type RunQuery } from "./launch.ts";
 import { AsyncQueue } from "./queue.ts";
+import type { Clock } from "../clock.ts";
 
 /** What Claude Code writes to standard error when a conversation to resume is gone. */
 const NOT_FOUND = "No conversation found with session ID:";
+/** What Claude Code writes to standard error when it refuses the model or effort it was started with. */
+const REFUSED_OPTION = /option '--(model|effort)\b/;
+/** How long Claude Code has to take a change of model, effort or speed before a turn. */
+export const CHANGE_DEADLINE_MS = 30_000;
+/**
+ * How long a refused change waits to see whether the program is ending: a change that fails
+ * because the program ended is its end, not a refusal.
+ */
+export const REFUSAL_SETTLE_MS = 200;
 /** How much of standard error is kept, only to look for known texts in. */
 const STDERR_TAIL = 4096;
 /**
@@ -74,6 +86,8 @@ interface Turn {
   /** Claude Code has taken this turn's prompt, so a stop now reaches the turn. */
   begun: boolean;
   stopping: boolean;
+  /** Claude Code is being told the turn's model, effort or speed; nothing is sent yet. */
+  choosing: boolean;
   readonly ended: Promise<void>;
   readonly end: () => void;
 }
@@ -83,6 +97,7 @@ export interface SessionDeps {
   readonly run: RunQuery;
   readonly log: (line: string) => void;
   readonly newUuid: () => string;
+  readonly clock: Clock;
 }
 
 export class ClaudeSession implements AgentSession {
@@ -94,6 +109,8 @@ export class ClaudeSession implements AgentSession {
   readonly #secrets: Secrets;
   #state: SessionEvent;
   #query: QueryLike | null = null;
+  /** Settles once the current query's output has ended and the session has told it. */
+  #queryEnded: Promise<void> = Promise.resolve();
   #prompts = new AsyncQueue<SDKUserMessage>();
   #translator: Translator;
   #limit: SDKRateLimitInfo | undefined;
@@ -108,6 +125,8 @@ export class ClaudeSession implements AgentSession {
   /** Opened on a stored conversation that Claude Code has not yet confirmed. */
   #resuming: boolean;
   #missing = false;
+  /** The model, effort and speed Claude Code was last told; a new start is given them. */
+  #inForce: TurnChoice;
 
   constructor(input: OpenSessionInput, deps: SessionDeps) {
     this.#input = input;
@@ -117,6 +136,11 @@ export class ClaudeSession implements AgentSession {
     this.#asks = new Asks((event) => this.#emit(event), input.permissionMode === "ask");
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
+    this.#inForce = {
+      ...(input.model === undefined ? {} : { model: input.model }),
+      ...(input.effort === undefined ? {} : { effort: input.effort }),
+      fast: input.fast === true,
+    };
     this.#state = {
       type: "session",
       status: "ready",
@@ -142,6 +166,7 @@ export class ClaudeSession implements AgentSession {
       outstanding: [],
       begun: false,
       stopping: false,
+      choosing: false,
       ended,
       end,
     };
@@ -149,7 +174,70 @@ export class ClaudeSession implements AgentSession {
     this.#limit = undefined;
     this.#translator.lastError = undefined;
     this.#emit({ type: "turn_started", turnId: turn.id });
+    if (input.choice !== undefined) {
+      turn.choosing = true;
+      const changed = await this.#change(input.choice, turn);
+      turn.choosing = false;
+      // Stopped, closed or ended by the program's end meanwhile.
+      if (this.#turn !== turn) return;
+      if (changed === "refused") {
+        // Claude Code would not take it; its words are not passed on.
+        return this.#endTurn(turn, { outcome: "failed", failure: { kind: "model_refused" } });
+      }
+      if (changed === "late") {
+        const step = "a change of model";
+        const message = "Claude Code did not take the change of model in time.";
+        return this.#endTurn(turn, {
+          outcome: "failed",
+          failure: { kind: "no_answer", step, message },
+        });
+      }
+    }
     this.#push(turn, this.#message(input));
+  }
+
+  /**
+   * The change `choice` asks for, within `CHANGE_DEADLINE_MS`. A rejection is Claude Code's refusal
+   * only while its program goes on: one that ends meanwhile ends the turn as its end does. A turn
+   * stopped or closed meanwhile is not waited for.
+   */
+  async #change(choice: TurnChoice, turn: Turn): Promise<"done" | "refused" | "late" | "ended"> {
+    const { clock } = this.#deps;
+    const ended = Promise.race([this.#queryEnded, turn.ended]).then(() => "ended" as const);
+    const late = clock.sleep(CHANGE_DEADLINE_MS).then(() => "late" as const);
+    try {
+      return await Promise.race([this.#choose(choice).then(() => "done" as const), late, ended]);
+    } catch {
+      const settled = clock.sleep(REFUSAL_SETTLE_MS).then(() => "refused" as const);
+      return Promise.race([ended, settled]);
+    }
+  }
+
+  /**
+   * Tells the live session what differs in `choice`: the model by `setModel`, the effort and the
+   * speed by the flag-tier settings. An effort left out keeps the one in force.
+   */
+  async #choose(choice: TurnChoice) {
+    const query = this.#query;
+    const now = this.#inForce;
+    if (query === null) return;
+    if (choice.model !== now.model) {
+      await query.setModel(choice.model);
+      const { model: _model, ...rest } = this.#inForce;
+      this.#inForce = choice.model === undefined ? rest : { ...rest, model: choice.model };
+    }
+    const effort = choice.effort !== undefined && choice.effort !== now.effort;
+    const fast = choice.fast !== now.fast;
+    if (!effort && !fast) return;
+    await query.applyFlagSettings({
+      ...(effort ? { effortLevel: choice.effort as EffortLevel } : {}),
+      ...(fast ? { fastMode: choice.fast } : {}),
+    });
+    this.#inForce = {
+      ...this.#inForce,
+      ...(effort ? { effort: choice.effort } : {}),
+      fast: choice.fast,
+    };
   }
 
   async steerTurn(input: SteerInput): Promise<void> {
@@ -165,6 +253,8 @@ export class ClaudeSession implements AgentSession {
   async interruptTurn(): Promise<void> {
     const turn = this.#turn;
     if (!turn) return;
+    // Nothing reached Claude Code yet: the turn ends here.
+    if (turn.choosing) return this.#endTurn(turn, { outcome: "stopped" });
     if (!turn.stopping) {
       turn.stopping = true;
       if (turn.begun) this.#interrupt();
@@ -190,8 +280,9 @@ export class ClaudeSession implements AgentSession {
   }
 
   #start(resumeSessionId: string | undefined) {
-    const { resumeSessionId: _stored, ...fresh } = this.#input;
-    const input = resumeSessionId === undefined ? fresh : { ...fresh, resumeSessionId };
+    const { resumeSessionId: _stored, model: _model, effort: _effort, ...fresh } = this.#input;
+    const chosen = { ...fresh, ...this.#inForce };
+    const input = resumeSessionId === undefined ? chosen : { ...chosen, resumeSessionId };
     const options = queryOptions(input, this.#deps.executable, {
       canUseTool: (toolName, toolInput, options) =>
         this.#asks.decide(this.#turn?.id ?? null, toolName, toolInput, options),
@@ -203,7 +294,7 @@ export class ClaudeSession implements AgentSession {
     this.#stderr = "";
     const query = this.#deps.run({ prompt: this.#prompts, options });
     this.#query = query;
-    void this.#read(query);
+    this.#queryEnded = this.#read(query);
   }
 
   async #read(query: QueryLike) {
@@ -334,11 +425,10 @@ export class ClaudeSession implements AgentSession {
     }
     this.#prompts.end();
     if (turn) {
+      const kind = REFUSED_OPTION.test(this.#stderr) ? "model_refused" : "process_ended";
       this.#endTurn(
         turn,
-        turn.stopping
-          ? { outcome: "stopped" }
-          : { outcome: "failed", failure: { kind: "process_ended" } },
+        turn.stopping ? { outcome: "stopped" } : { outcome: "failed", failure: { kind } },
       );
     }
     this.#emit({ type: "session", status: "closed" });

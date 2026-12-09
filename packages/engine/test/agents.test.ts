@@ -14,10 +14,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
 import {
   ClaudeAdapter,
   type AgentAdapter,
+  type ClaudeAdapterOptions,
   CodexAdapter,
   type AgentTransport,
   type ProgramCall,
@@ -46,6 +48,8 @@ import {
 import { runEngine } from "../src/bin.ts";
 import {
   FOLLOW_LOOK_MS,
+  MODELS_EMPTY_KEEP_MS,
+  MODELS_KEEP_MS,
   INSTALL_HOLD_MS,
   INSTALL_LIMIT_MS,
   LOOK_AGAIN_MS,
@@ -76,18 +80,46 @@ function placeProgram(folder: string, name: string): string {
   return path;
 }
 
-/** Claude Code's two checks, answered by a stand-in: `--version`, then `auth status --json`. */
+/**
+ * Claude Code's two checks, answered by a stand-in: `--version`, then `auth status --json`; and
+ * the query a look opens for the models, which reports `models` or, unset, none.
+ */
 function claudeChecks() {
   const state = {
     signed: "no" as Signed,
     calls: [] as ProgramCall[],
     /** When set, `auth status` answers once it settles. */
     gate: undefined as Promise<void> | undefined,
+    models: undefined as unknown[] | "never" | undefined,
+    queries: 0,
+    /** What `--version` prints first, and the plan `auth status` names. */
+    version: "2.1.326",
+    plan: "max",
+    /** The look's waits for the models, each released by the test. */
+    waits: [] as (() => void)[],
+  };
+  const clock = { sleep: () => new Promise<void>((wake) => state.waits.push(wake)) };
+  const run: NonNullable<ClaudeAdapterOptions["run"]> = () => {
+    state.queries += 1;
+    return {
+      [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }),
+      interrupt: async () => undefined,
+      setModel: async () => {},
+      applyFlagSettings: async () => {},
+      supportedModels: async () => {
+        if (state.models === "never") return new Promise<never>(() => {});
+        if (state.models === undefined) throw new Error("none");
+        // The program's report as it gave it: its shape is what the test says.
+        return state.models as never;
+      },
+      close() {},
+    };
   };
   const start: StartProgram = (call) => {
     state.calls.push(call);
     if (call.args[0] === "--version") {
-      return { ended: Promise.resolve({ code: 0, stdout: "2.1.326 (Claude Code)\n" }), stop() {} };
+      const stdout = `${state.version} (Claude Code)\n`;
+      return { ended: Promise.resolve({ code: 0, stdout }), stop() {} };
     }
     if (state.signed === "slow") return { ended: new Promise(() => {}), stop() {} };
     const gate = state.gate ?? Promise.resolve();
@@ -95,12 +127,12 @@ function claudeChecks() {
     const stdout = JSON.stringify({
       loggedIn,
       authMethod: "claude.ai",
-      subscriptionType: "max",
+      subscriptionType: state.plan,
       email: PRINTED,
     });
     return { ended: gate.then(() => ({ code: loggedIn ? 0 : 1, stdout })), stop() {} };
   };
-  return { state, start };
+  return { state, start, run, clock };
 }
 
 /** A promise the test settles. */
@@ -137,13 +169,17 @@ function countingClock() {
   };
 }
 
-/** `codex app-server`, answered by a stand-in transport: the handshake and the account. */
+/**
+ * `codex app-server`, answered by a stand-in transport: the handshake, the account and the models,
+ * `models` as one page or, unset, an error.
+ */
 function codexChecks() {
   const state = {
     signed: "no" as Signed,
     launches: [] as unknown[],
     stops: 0,
     plan: "plus" as unknown,
+    models: undefined as unknown[] | undefined,
   };
   const start = (launch: unknown) => {
     state.launches.push(launch);
@@ -166,7 +202,13 @@ function codexChecks() {
       send(frame) {
         const { id, method } = frame as { id?: number; method?: string };
         if (id === undefined || (state.signed === "slow" && method === "account/read")) return;
-        queueMicrotask(() => frames.emit("frame", { id, result: answer(id, method) }));
+        const reply =
+          method !== "model/list"
+            ? { id, result: answer(id, method) }
+            : state.models === undefined
+              ? { id, error: { code: -32601, message: "unknown" } }
+              : { id, result: { data: state.models, nextCursor: null } };
+        queueMicrotask(() => frames.emit("frame", reply));
       },
       onFrame(listener) {
         frames.on("frame", listener);
@@ -251,7 +293,8 @@ function setUpWork(
 ) {
   const folder = tempDir("agents-path-");
   const cwd = tempDir("engine-home-");
-  const record = testRecord(recordPath(), { deciders: subscriptionDeciders({ engineHome: cwd }) });
+  const path = recordPath();
+  const record = testRecord(path, { deciders: subscriptionDeciders({ engineHome: cwd }) });
   const claude = claudeChecks();
   const codex = codexChecks();
   const stand = setUpStand();
@@ -269,7 +312,7 @@ function setUpWork(
   const work = createAgentWork({
     record,
     agents: new Map<string, AgentAdapter>([
-      ["claude", new ClaudeAdapter({ startProgram: claude.start })],
+      ["claude", new ClaudeAdapter({ ...claude, startProgram: claude.start })],
       ["codex", new CodexAdapter({ version: "0.0.0", start: codex.start })],
     ]),
     env,
@@ -300,9 +343,205 @@ function setUpWork(
   };
   return {
     ...{ work, folder, cwd, env, home, claude, codex, stand, fetcher, clock, call, entry },
-    ...{ addSubscription, lockFile, records, attempts },
+    ...{ addSubscription, lockFile, records, attempts, record, path },
   };
 }
+
+describe("the models a look finds", () => {
+  /** One Codex model as `model/list` gives it. */
+  const codexModel = (id: string, more: Record<string, unknown> = {}) => ({
+    id,
+    model: id,
+    displayName: `${id} name`,
+    supportedReasoningEfforts: [{ reasoningEffort: "low", description: "" }],
+    defaultReasoningEffort: "low",
+    additionalSpeedTiers: [],
+    serviceTiers: [],
+    isDefault: false,
+    ...more,
+  });
+
+  it("shows each agent's list in its row, keeps it for a later start, and a new look replaces it", async () => {
+    const { work, record, folder, claude, codex, cwd, env, clock, entry, call } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    claude.state.signed = "yes";
+    codex.state.signed = "yes";
+    claude.state.models = [
+      { value: "default", displayName: "Default", description: "", resolvedModel: "opus-x" },
+      {
+        value: "opus",
+        resolvedModel: "opus-x",
+        displayName: `Opus${"!".repeat(200)}`,
+        description: "",
+        supportsEffort: true,
+        supportedEffortLevels: ["low", "high"],
+        supportsFastMode: true,
+      },
+    ];
+    codex.state.models = [
+      codexModel("gpt-a", { isDefault: true, serviceTiers: [{ id: "priority", name: "Fast" }] }),
+      codexModel("gpt-\u0000b"),
+    ];
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({
+      state: "ready",
+      models: [
+        {
+          id: "opus",
+          name: `Opus${"!".repeat(96)}`,
+          isDefault: true,
+          efforts: ["low", "high"],
+          defaultEffort: null,
+          fast: true,
+        },
+      ],
+      modelsListed: true,
+      modelsAt: 0,
+    });
+    // An id with a control character cannot be named as it is: it is left out.
+    expect(entry("codex")).toMatchObject({
+      models: [
+        {
+          id: "gpt-a",
+          name: "gpt-a name",
+          isDefault: true,
+          efforts: ["low"],
+          defaultEffort: "low",
+          fast: true,
+        },
+      ],
+      modelsListed: true,
+    });
+    expect(claude.state.queries).toBe(1);
+    // What a fast turn sends is kept for it, and not shown.
+    expect(entry("codex").models[0]).not.toHaveProperty("fastTier");
+    const kept = record.view((state) => state.subscriptionState("codex")?.models);
+    expect(JSON.parse(kept ?? "[]")[0]).toMatchObject({ id: "gpt-a", fastTier: "priority" });
+
+    // A later start of the engine shows the list kept, before any look of its own.
+    const later = createAgentWork({
+      record,
+      agents: new Map<string, AgentAdapter>([
+        ["claude", new ClaudeAdapter({ startProgram: claude.start, run: claude.run })],
+      ]),
+      env,
+      cwd,
+      clock,
+    });
+    onTestFinished(() => later.close());
+    const [row] = later.list();
+    expect(row).toMatchObject({ agent: "claude", state: "looking", modelsListed: true });
+    expect(row?.models.map((each) => each.id)).toEqual(["opus"]);
+
+    // A list that does not come in time is none: the row keeps what the look found. A person's
+    // look reads the models again.
+    claude.state.models = "never";
+    claude.state.waits.length = 0;
+    clock.advance(LOOK_AGAIN_MS);
+    const looking = call("agents.look");
+    await until(() => expect(claude.state.waits).toHaveLength(1));
+    for (const wake of claude.state.waits.splice(0)) wake();
+    await looking;
+    expect(entry("claude")).toMatchObject({ state: "ready", models: [], modelsListed: false });
+
+    // A look whose program gives no list, and one not signed in, each replace it with none.
+    claude.state.models = undefined;
+    codex.state.signed = "no";
+    clock.advance(LOOK_AGAIN_MS);
+    await call("agents.look");
+    expect(entry("claude")).toMatchObject({ models: [], modelsListed: false });
+    expect(entry("codex")).toMatchObject({ models: [], modelsListed: false });
+  });
+});
+
+describe("when a look reads the models again", () => {
+  const OPUS = [{ value: "opus", displayName: "Opus", description: "" }];
+
+  /** Claude Code signed in with a list read by a first look at time 0, and Codex not there. */
+  async function read() {
+    const set = setUpWork();
+    placeProgram(set.folder, "claude");
+    set.claude.state.signed = "yes";
+    set.claude.state.models = OPUS;
+    await set.work.lookAll();
+    expect(set.claude.state.queries).toBe(1);
+    return set;
+  }
+
+  it("keeps the list for a look inside a day with the same version and sign-in", async () => {
+    const { work, claude, clock, entry } = await read();
+    claude.state.models = [{ value: "sonnet", displayName: "Sonnet", description: "" }];
+    clock.advance(FOLLOW_LOOK_MS);
+    work.followed();
+    await until(() => expect(entry("claude").lookedAt).toBe(FOLLOW_LOOK_MS));
+    expect(claude.state.queries).toBe(1);
+    expect(entry("claude")).toMatchObject({ state: "ready", modelsListed: true, modelsAt: 0 });
+    expect(entry("claude").models.map((each) => each.id)).toEqual(["opus"]);
+  });
+
+  it("reads again when the version or the sign-in changed", async () => {
+    const { work, claude, clock } = await read();
+    claude.state.version = "2.1.400";
+    clock.advance(1_000);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(2);
+    claude.state.plan = "pro";
+    clock.advance(1_000);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(3);
+    clock.advance(1_000);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(3);
+  });
+
+  it("reads again when a person asks, or the list is older than a day", async () => {
+    const { work, claude, clock, call, entry } = await read();
+    clock.advance(LOOK_AGAIN_MS);
+    await call("agents.look");
+    expect(claude.state.queries).toBe(2);
+    expect(entry("claude").modelsAt).toBe(LOOK_AGAIN_MS);
+    clock.advance(MODELS_KEEP_MS - 1);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(2);
+    clock.advance(1);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(3);
+  });
+
+  it("does not retry a read that gave nothing at the next follow's look, but does when asked", async () => {
+    const set = setUpWork();
+    placeProgram(set.folder, "claude");
+    set.claude.state.signed = "yes";
+    await set.work.lookAll();
+    expect(set.claude.state.queries).toBe(1);
+    expect(set.entry("claude")).toMatchObject({ modelsListed: false, modelsAt: 0 });
+    set.clock.advance(FOLLOW_LOOK_MS);
+    set.work.followed();
+    await until(() => expect(set.entry("claude").lookedAt).toBe(FOLLOW_LOOK_MS));
+    expect(set.claude.state.queries).toBe(1);
+    set.clock.advance(LOOK_AGAIN_MS);
+    await set.call("agents.look");
+    expect(set.claude.state.queries).toBe(2);
+    // Past the shorter time kept for none, a look reads again by itself.
+    set.clock.advance(MODELS_EMPTY_KEEP_MS);
+    await set.work.lookAll();
+    expect(set.claude.state.queries).toBe(3);
+  });
+
+  it("reads once a list this engine kept before it kept the version, then keeps it", async () => {
+    const { work, claude, clock, path } = await read();
+    const db = new DatabaseSync(path);
+    db.exec("UPDATE subscription_state SET models_seen_json = NULL");
+    db.close();
+    clock.advance(1_000);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(2);
+    clock.advance(1_000);
+    await work.lookAll();
+    expect(claude.state.queries).toBe(2);
+  });
+});
 
 describe("the look at the agents' programs", () => {
   it("is looking until the first look ends, then says each agent's state", async () => {
@@ -812,7 +1051,9 @@ describe("the shell's agents", () => {
     const engine = await startEngine({
       home: join(tempDir("engine-"), "home"),
       ownerSecret: SECRET,
-      agents: new Map([["claude", new ClaudeAdapter({ startProgram: claude.start })]]),
+      agents: new Map([
+        ["claude", new ClaudeAdapter({ startProgram: claude.start, run: claude.run })],
+      ]),
       env: { PATH: folder },
       clock: manualClock(),
       setUp: {
@@ -853,7 +1094,7 @@ function standInAgents() {
   const claude = claudeChecks();
   const codex = codexChecks();
   const agents = new Map<string, AgentAdapter>([
-    ["claude", new ClaudeAdapter({ startProgram: claude.start })],
+    ["claude", new ClaudeAdapter({ startProgram: claude.start, run: claude.run })],
     ["codex", new CodexAdapter({ version: "0.0.0", start: codex.start })],
   ]);
   const started = () => claude.state.calls.length + codex.state.launches.length;
