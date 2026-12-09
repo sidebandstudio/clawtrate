@@ -6,6 +6,7 @@ import {
   COMMAND_SCOPES,
   createTurnRunner,
   Live,
+  TURN_LIMIT_CHECK_MS,
   TURN_LIMIT_DEFAULT_MINUTES,
   TURN_LIMIT_REFUSED,
   type BotSetup,
@@ -13,7 +14,6 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { BEFORE_KEPT_COMMANDS, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
-import { manualClock } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
 const MINUTE = 60_000;
@@ -23,10 +23,42 @@ const ASKS: ScriptStep[] = [
   { type: "ask", id: "q-1", kind: "question", prompt: "Which one?", options: [] },
 ];
 
+/**
+ * A clock the test moves, as a computer's: `advance` is time awake, which moves the time and the
+ * timers; `sleep` is time asleep, which moves the time alone, as a timer does not count it.
+ */
+function sleepingClock() {
+  let time = 0;
+  let awake = 0;
+  const timers = new Set<{ at: number; ms: number; fn: () => void }>();
+  return {
+    now: () => time,
+    after(ms: number, fn: () => void) {
+      const timer = { at: awake + ms, ms, fn };
+      timers.add(timer);
+      return () => void timers.delete(timer);
+    },
+    advance(ms: number) {
+      time += ms;
+      awake += ms;
+      for (const timer of [...timers]) {
+        if (timer.at > awake) continue;
+        timers.delete(timer);
+        timer.fn();
+      }
+    },
+    sleep(ms: number) {
+      time += ms;
+    },
+    /** The timers waiting of this many milliseconds. */
+    waiting: (ms: number) => [...timers].filter((timer) => timer.ms === ms).length,
+  };
+}
+
 /** A record, a turn runner on a clock the test moves, and its worker. */
 function engine(turns: ScriptStep[][], path = recordPath()) {
   const record = testRecord(path, { newId: randomUUID });
-  const clock = manualClock();
+  const clock = sleepingClock();
   clock.advance(10_000);
   const agent = new ScriptedAgent({ turns, clock: { sleep: () => new Promise(() => {}) } });
   const runner = createTurnRunner({
@@ -96,10 +128,10 @@ describe("the turn limit", () => {
     const e = engine([ASKS, []]);
     e.command("settings.set", { turnLimitMinutes: 3 });
     const at = await asking(e);
-    // The time waiting on the person counts.
+    // The time waiting on the person counts, to the next check after the limit.
     e.clock.advance(3 * MINUTE - 1);
     expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopReason: null });
-    e.clock.advance(1);
+    e.clock.advance(TURN_LIMIT_CHECK_MS);
     await vi.waitFor(() =>
       expect(turns(e.record, e.taskId).map((turn) => turn.status)).toEqual(["stopped", "finished"]),
     );
@@ -132,7 +164,7 @@ describe("the turn limit", () => {
     e.command("settings.set", { turnLimitMinutes: 20 });
     e.clock.advance(10 * MINUTE - 1);
     expect(turns(e.record, e.taskId)[0]?.status).toBe("running");
-    e.clock.advance(1);
+    e.clock.advance(TURN_LIMIT_CHECK_MS);
     await vi.waitFor(() => expect(turns(e.record, e.taskId)[0]?.status).toBe("stopped"));
 
     // Shorter than it has run already: stopped at once.
@@ -160,7 +192,27 @@ describe("the turn limit", () => {
     e.clock.advance(5 * MINUTE);
     await e.worker.drain();
     expect(turns(e.record, e.taskId).map((turn) => turn.stopReason)).toEqual([null, null]);
+    expect(e.clock.waiting(TURN_LIMIT_CHECK_MS)).toBe(0);
     expect(e.record.eventsAfter(0).filter((event) => event.payload.reason === "limit")).toEqual([]);
+  });
+
+  it("stops a turn that slept past its limit soon after it wakes, and leaves no check behind", async () => {
+    const e = engine([ASKS]);
+    e.command("message.send", { taskId: e.taskId, text: "Hello" });
+    await vi.waitFor(() => expect(e.record.snapshot(e.taskId).requests).toHaveLength(1));
+    e.clock.advance(10 * MINUTE);
+    // Two hours asleep: no timer counts them.
+    e.clock.sleep(120 * MINUTE);
+    expect(turns(e.record, e.taskId)[0]?.status).toBe("running");
+    e.clock.advance(TURN_LIMIT_CHECK_MS);
+    await vi.waitFor(() =>
+      expect(turns(e.record, e.taskId)[0]).toMatchObject({
+        status: "stopped",
+        stopReason: "limit",
+      }),
+    );
+    await e.worker.drain();
+    expect(e.clock.waiting(TURN_LIMIT_CHECK_MS)).toBe(0);
   });
 
   it("ends a turn found running after a restart as before, with no limit's reason", async () => {

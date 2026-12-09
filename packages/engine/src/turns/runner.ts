@@ -37,6 +37,11 @@ export const SESSION_IDLE_MS = 10 * 60_000;
  * after the close began is closed at once and its turn is not started.
  */
 export const SESSION_OPEN_WAIT_MS = 10_000;
+/**
+ * While a turn runs, its age by the clock is checked against the engine's limit this often: a
+ * timer does not count time the computer slept, the clock does.
+ */
+export const TURN_LIMIT_CHECK_MS = 5000;
 /** While a reply streams, the record is written at most this often. */
 export const STREAM_WRITE_MS = 2000;
 export const FRESH_CONVERSATION_LINE =
@@ -283,8 +288,8 @@ interface Running {
   readonly whole: Set<string>;
   /** When it began, by the runner's clock: its time limit counts from then. */
   startedAt?: number;
-  /** Cancels the timer that stops it at the engine's time limit. */
-  cancelLimit?: (() => void) | undefined;
+  /** Its stop at the engine's time limit has been asked for. */
+  limitReached?: boolean;
 }
 
 function newRunning(id: string, taskId: string): Running {
@@ -390,7 +395,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
-    turn.cancelLimit?.();
     // A time without its zone would be read in this computer's: it is taken as none.
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
     const failed = failure && {
@@ -411,6 +415,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
     if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
+    if (active.size === 0) stopLimitCheck();
     const held = turn.session;
     if (held !== undefined && sessions.get(turn.taskId) === held) {
       held.closeIdle = clock.after(SESSION_IDLE_MS, () => void closeSession(turn.taskId, held));
@@ -462,22 +467,36 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         );
 
   /**
-   * Stops the turn once it has run for the engine's limit, from when it began: the whole run,
-   * time waiting on a person's answer included. Set again when the limit changes, so a running
-   * turn keeps the limit as it is now. A timer lives only in this process, and goes with its turn.
+   * Stops each running turn whose age by the clock is past the engine's limit as it is now: the
+   * whole run from when it began, time waiting on a person's answer and time the computer slept
+   * included.
    */
-  const armLimit = (turn: Running): void => {
-    turn.cancelLimit?.();
-    turn.cancelLimit = undefined;
-    if (turn.ended || turn.startedAt === undefined) return;
-    const minutes = record.view((state) => state.settings().turnLimitMinutes);
-    const left = turn.startedAt + minutes * 60_000 - clock.now();
-    const reached = () => {
-      turn.cancelLimit = undefined;
-      if (!turn.ended) commitAs(turn.taskId, `${turn.id}:limit`, "turn.limit", { turnId: turn.id });
-    };
-    if (left <= 0) return reached();
-    turn.cancelLimit = clock.after(left, reached);
+  const checkLimits = (): void => {
+    const limit = record.view((state) => state.settings().turnLimitMinutes) * 60_000;
+    for (const turn of [...active.values()]) {
+      if (turn.ended || turn.limitReached || turn.startedAt === undefined) continue;
+      if (clock.now() - turn.startedAt < limit) continue;
+      turn.limitReached = true;
+      commitAs(turn.taskId, `${turn.id}:limit`, "turn.limit", { turnId: turn.id });
+    }
+  };
+  /**
+   * The check, every `TURN_LIMIT_CHECK_MS` while a turn runs, as the check-in scheduler ticks: a
+   * timer does not count time asleep, so the clock is read each time. It stops with the last
+   * turn and lives only in this process.
+   */
+  let cancelLimitCheck: (() => void) | undefined;
+  const watchLimits = (): void => {
+    if (cancelLimitCheck !== undefined || closing) return;
+    cancelLimitCheck = clock.after(TURN_LIMIT_CHECK_MS, () => {
+      cancelLimitCheck = undefined;
+      checkLimits();
+      if (active.size > 0) watchLimits();
+    });
+  };
+  const stopLimitCheck = (): void => {
+    cancelLimitCheck?.();
+    cancelLimitCheck = undefined;
   };
 
   const interrupt = (turn: Running): void => {
@@ -713,7 +732,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (!begun?.events.length) return;
     active.set(turn.taskId, turn);
     turn.startedAt = clock.now();
-    armLimit(turn);
+    watchLimits();
     try {
       checkHome(turn, bot);
       const held = (turn.session = await sessionFor(task, messages, bot, adapter, choice));
@@ -863,7 +882,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   // A deleted task's turn ends here and its session closes at once; a purged bot's sessions too.
   const unsubscribe = record.subscribe((event) => {
     if (event.kind === "settings.changed") {
-      for (const turn of active.values()) armLimit(turn);
+      checkLimits();
       return;
     }
     if (event.kind === "bot.purged") {
@@ -891,7 +910,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     async close() {
       closing = true;
       unsubscribe();
-      for (const turn of active.values()) turn.cancelLimit?.();
+      stopLimitCheck();
       let cancel = () => {};
       const giveUp = new Promise<void>(
         (resolve) => (cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve)),
