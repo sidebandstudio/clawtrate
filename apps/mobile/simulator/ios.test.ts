@@ -11851,6 +11851,24 @@ describe("the iOS app", () => {
             notSee({ id: "composer-menu-row", text: `/weeding, .*${lit("'s own")}.*` }),
             notSee({ id: "composer-menu-row", text: `/review, .*${lit("'s own")}.*` }),
           ]);
+          if (size !== "large") {
+            // The heading fills the list at this size: the row is brought up to the list's top,
+            // within the list, so its mark shows.
+            const boxes = await layout();
+            const list = boxes.get("composer-menu-list")?.[0];
+            const row = boxes
+              .get("composer-menu-row")
+              ?.find(({ text }) => typeof text === "string" && text.startsWith(`/${OWN_SKILL},`));
+            if (!list || !row) throw new Error("The menu or its own skill's row isn't on screen.");
+            const x = Math.round((list.x1 + list.x2) / 2);
+            const from = Math.round(list.y2 - 8);
+            const to = Math.round(Math.max(list.y1 + 8, from - (row.y1 - list.y1)));
+            await steps("engine-skill-marks-ax5-scroll", [
+              { swipe: { start: `${x},${from}`, end: `${x},${to}`, duration: 900 } },
+              still,
+              see(own),
+            ]);
+          }
           await shoot(`engine-skill-marks-${tag}`, "dark");
           if (size !== "large") continue;
           await steps("engine-skill-chip", [
