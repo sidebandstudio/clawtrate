@@ -11904,8 +11904,16 @@ describe("the iOS app", () => {
             waitFor({ id: "bot-profile" }, 20_000),
           ]);
           await steps(`engine-profile-instruction-${tag}`, [
-            scrollTo({ id: "profile-AGENTS.md" }, "UP", SETTINGS_SCROLL_MS),
-            tap({ id: "profile-AGENTS.md" }),
+            // From the profile's top down to it, so the row comes in from below, clear of the
+            // header: scrolled up to, it can stop under the header and Back.
+            scrollTo({ id: "profile-name" }, "UP", SETTINGS_SCROLL_MS),
+            scrollTo({ id: "profile-AGENTS.md" }, "DOWN", SETTINGS_SCROLL_MS),
+            still,
+            ...tapUntilShown(
+              { id: "profile-AGENTS.md" },
+              { id: "profile-document" },
+              "Open AGENTS.md",
+            ),
             waitFor({ id: "profile-document", text: lit("Water the beds at dawn.") }, 20_000),
             tap({ id: "back", text: "Back to profile" }),
             waitFor({ id: "bot-profile" }, 20_000),
