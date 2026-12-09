@@ -71,7 +71,6 @@
 - button "Close work panel"
 - dialog "Work":
   - button "Close work panel"
-  - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
