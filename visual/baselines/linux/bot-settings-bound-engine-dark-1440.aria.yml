@@ -130,6 +130,8 @@
     - 'button "Effort: Not offered" [disabled]': Effort Not offered
     - button "Memory"
     - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
     - button "Delete bot…"
   - status: Otto is no longer locked
 - status
