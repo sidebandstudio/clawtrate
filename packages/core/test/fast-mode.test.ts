@@ -212,7 +212,7 @@ describe("the bot's switch writes `agents.entries.<bot>.fastModeDefault` and not
     expect(botFastWords(false, true)).toBe(FAST_MODE_COST);
     expect(botFastWords("auto", null)).toBe(`Set to Auto. ${FAST_MODE_COST}`);
     expect(FAST_MODE_COST).toBe(
-      "Quicker and costs more. It uses your plan's limit faster, or is charged on top of it.",
+      "Fast mode is quicker and costs more: on a plan it uses your limit faster.",
     );
     expect(FAST_MODE_COST).not.toMatch(/\d/);
   });
