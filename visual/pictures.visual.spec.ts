@@ -13,6 +13,18 @@ const ALT = "Picture made from the description: A sun over a green hill, in flat
 const open = (page: Page, scene: string, theme: "light" | "dark") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, theme);
 const picture = (page: Page) => page.getByTestId("picture");
+/** The gateway the page drew its pictures from, as a read is held to it. */
+const drawnOn = (page: Page) =>
+  page.evaluate(() => {
+    const { connection } = (
+      window as unknown as {
+        clawtrateFixture: {
+          getState(): { connection: { gatewayId: string | null; target: number } };
+        };
+      }
+    ).clawtrateFixture.getState();
+    return { gatewayId: connection.gatewayId, target: connection.target };
+  });
 const sent = (page: Page) =>
   page.evaluate(() =>
     (
@@ -99,6 +111,7 @@ test.describe("pictures behaviour", () => {
         type: "readChatPicture",
         key: "agent:otto:disk-space",
         artifactId: "artifact_managed_image_2de197ca-510c-4299-bd7a-ded7fe92de0c",
+        stamp: await drawnOn(page),
       },
     ]);
     expect(media).toEqual([]);
@@ -130,6 +143,7 @@ test.describe("pictures behaviour", () => {
         type: "readChatPicture",
         key: "agent:otto:disk-space",
         artifactId: "artifact_managed_image_fbabd0fe-ab39-4db6-88ba-6bb4bb348ea3",
+        stamp: await drawnOn(page),
       },
     ]);
   });
