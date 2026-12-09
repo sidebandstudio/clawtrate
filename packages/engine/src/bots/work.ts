@@ -9,7 +9,12 @@ import type { BotSetup } from "../turns/runner.ts";
 import { typeOf } from "../tools/send-file.ts";
 import type { Payload } from "../types.ts";
 import { TASK_FILES_PAGE } from "../turns/changes.ts";
-import type { BotCommand, FolderFilePiece, TaskChangedFile } from "../wire/frames.ts";
+import {
+  NOT_ONE_LINE,
+  type BotCommand,
+  type FolderFilePiece,
+  type TaskChangedFile,
+} from "../wire/frames.ts";
 import type { EffectHandler, EffectReport } from "../worker.ts";
 import type { Bot, BotChange } from "./index.ts";
 import {
@@ -32,10 +37,13 @@ import {
   readBotSkill,
   removeBot,
   restoreBot,
+  searchBotFolder,
   setPicture,
   shownName,
   turnText,
   updateBot,
+  WORKSPACE_SEARCH_HITS,
+  WORKSPACE_SEARCH_QUERY_MAX_CHARS,
   writeBotFile,
 } from "./index.ts";
 import { BotError } from "./files.ts";
@@ -93,6 +101,7 @@ export function botEffectHandlers(
         createBot(botsRoot, {
           id: text(payload, "botId"),
           name: text(payload, "name"),
+          ...(typeof payload.label === "string" && { label: payload.label }),
           job: text(payload, "job"),
           ...(typeof payload.instructions === "string" && { instructions: payload.instructions }),
           ...(typeof payload.instructionsFrom === "string" && {
@@ -237,8 +246,14 @@ function refusalOf(error: unknown): { refused: string } {
   return { refused: error.code === "changed" ? "stale" : sentence(error.message) };
 }
 
-/** Why a second `bot.workspace` of one connection is refused while its first still reads. */
+/**
+ * Why a second `bot.workspace` or `bot.workspace.search` of one connection is refused while its
+ * first still reads.
+ */
 export const STILL_READING = "Another folder is still being read.";
+/** Why a search's query is refused. */
+const NOT_A_QUERY = `a search is one line of 1 to ${WORKSPACE_SEARCH_QUERY_MAX_CHARS} characters`;
+export const SEARCH_QUERY_REFUSED = sentence(NOT_A_QUERY);
 
 const BAD_READ = "Bad read.";
 
@@ -363,6 +378,37 @@ export function botReaders(options: {
         const { entries, next } = await listBotFolder(botsRoot, botId, path, mark, limit);
         const after = next === null ? null : Buffer.from(next).toString("base64url");
         return { value: { entries, next: after } };
+      } catch (error) {
+        return refusalOf(error);
+      } finally {
+        reading.delete(signal);
+      }
+    },
+    /**
+     * The files in the bot's folder whose names hold the query, case aside, walked as
+     * `bot.workspace` reads and bounded (`searchBotFolder`); one read a connection, as it.
+     */
+    async "bot.workspace.search"(payload: Payload, signal: AbortSignal) {
+      if (reading.has(signal)) return { refused: STILL_READING };
+      const asked = aboutReadyBot(record, (botId, given) => {
+        const { query } = given;
+        const chars = typeof query === "string" ? [...query].length : 0;
+        if (typeof query !== "string" || chars < 1 || chars > WORKSPACE_SEARCH_QUERY_MAX_CHARS) {
+          throw new BotError("invalid", NOT_A_QUERY);
+        }
+        if (NOT_ONE_LINE.test(query)) throw new BotError("invalid", NOT_A_QUERY);
+        const limit = wholeNumber(given, "limit", 1, WORKSPACE_SEARCH_HITS);
+        return { botId, query, limit: Math.min(limit, WORKSPACE_SEARCH_HITS) };
+      })(payload);
+      if ("refused" in asked) return asked;
+      const { botId, query, limit } = asked.value as {
+        botId: string;
+        query: string;
+        limit: number;
+      };
+      reading.add(signal);
+      try {
+        return { value: await searchBotFolder(botsRoot, botId, query, limit) };
       } catch (error) {
         return refusalOf(error);
       } finally {

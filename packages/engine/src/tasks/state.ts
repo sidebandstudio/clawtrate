@@ -1,7 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
-import type { Payload, Projector, Reader, ShellTask, StoredEvent, Task } from "../types.ts";
+import type {
+  Payload,
+  Projector,
+  Reader,
+  ShellTask,
+  StoredEvent,
+  Task,
+  WorkItem,
+} from "../types.ts";
+import { toItem } from "../turns/state.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
 
 /** A list row's preview of its last message is cut to this many characters. */
@@ -13,6 +22,11 @@ export const MAX_PAGE = 200;
 export const DEFAULT_PAGE = 50;
 /** One search reads at most this many messages, newest first; its answer says when it stopped. */
 export const SEARCH_SCAN_ROWS = 2000;
+/**
+ * `task.item` answers an item's detail of at most this many bytes, as JSON writes it; a longer
+ * one is cut to it, between whole characters, and the answer says so.
+ */
+export const ITEM_DETAIL_MAX_BYTES = 1024 * 1024;
 
 type Row = Record<string, unknown>;
 
@@ -222,6 +236,29 @@ function withFold(db: DatabaseSync): DatabaseSync {
   return db;
 }
 
+/** The most of `text` whose JSON, without its quotes, takes at most `max` bytes: whole characters. */
+function cutForWire(text: string, max: number): string {
+  let bytes = 0;
+  let end = 0;
+  for (const char of text) {
+    bytes += Buffer.byteLength(JSON.stringify(char)) - 2;
+    if (bytes > max) break;
+    end += char.length;
+  }
+  return text.slice(0, end);
+}
+
+/** The item as a snapshot carries it, its detail cut to `ITEM_DETAIL_MAX_BYTES` when longer. */
+function itemForWire(item: WorkItem): { item: WorkItem; cut: boolean } {
+  const { detail } = item;
+  if (Buffer.byteLength(JSON.stringify(detail)) <= ITEM_DETAIL_MAX_BYTES) {
+    return { item, cut: false };
+  }
+  // A detail is text; anything else that long is not answered at all.
+  const cut = typeof detail === "string" ? cutForWire(detail, ITEM_DETAIL_MAX_BYTES) : null;
+  return { item: { ...item, detail: cut }, cut: true };
+}
+
 /** Each read kind, by name. Each is in the scope table. */
 export const TASK_READERS: Record<string, Reader> = {
   "tasks.archived"(db, payload) {
@@ -296,5 +333,28 @@ export const TASK_READERS: Record<string, Reader> = {
       .get(before, taskId);
     if (from === undefined) return { refused: "That message is not in the task." };
     return { value: page(db, taskId, { limit: pages.limit, before: Number(from.ordinal) }) };
+  },
+
+  /**
+   * One work item of a task's turn, as a snapshot carries it, whatever page its turn is on: its
+   * detail as it was kept, cut when past `ITEM_DETAIL_MAX_BYTES`.
+   */
+  "task.item"(db, payload) {
+    const taskId = optionalText(payload, "taskId");
+    const turnId = optionalText(payload, "turnId");
+    const itemId = optionalText(payload, "itemId");
+    if (typeof taskId !== "string" || typeof turnId !== "string" || typeof itemId !== "string") {
+      return { refused: "Bad read." };
+    }
+    if (db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId) === undefined) {
+      return { refused: "That task does not exist." };
+    }
+    const turn = db.prepare("SELECT 1 FROM turns WHERE id = ? AND task_id = ?").get(turnId, taskId);
+    if (turn === undefined) return { refused: "That turn is not in the task." };
+    const row = db
+      .prepare("SELECT * FROM items WHERE turn_id = ? AND id = ? AND task_id = ?")
+      .get(turnId, itemId, taskId);
+    if (row === undefined) return { refused: "That step is not in the turn." };
+    return { value: itemForWire(toItem(row)) };
   },
 };
