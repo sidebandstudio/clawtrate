@@ -130,7 +130,7 @@ describe("Settings on the engine", () => {
       expect(html).toContain('<h3 id="b-section-title" tabindex="-1">Computer');
   });
 
-  it("General: no other chats, bot voice, check-ins, skills or bot guides; turn limit says it isn't available yet", () => {
+  it("General: no other chats, bot voice, check-ins, skills or bot guides; the turn limit is set as on a gateway", () => {
     const gateway = draw("general", false);
     for (const row of ["Other chats", "Bot voice", "Skills", "Turn time limit", "Check-ins"])
       expect(gateway).toContain(row);
@@ -146,8 +146,15 @@ describe("Settings on the engine", () => {
       "AGENTS.md",
     ])
       expect(html).not.toContain(row);
-    expect(html).not.toContain('data-testid="turn-limit"');
-    expect(html).toContain("Turn time limit isn't available yet.");
+    // The engine keeps the limit and stops a turn at it: the same control as a gateway's.
+    expect(html).toContain('data-testid="turn-limit"');
+    expect(html).not.toContain("Turn time limit isn't available yet.");
+    expect(html).not.toContain("Check-ins aren't available yet.");
+    // The engine stops every turn at it, whichever device started it.
+    expect(html).toContain(
+      "Stops any bot's turn that runs this long, whichever device started it.",
+    );
+    expect(gateway).toContain("Stops a turn started on this device when it runs this long.");
     // The line names the thing itself: no title over it.
     expect(html).not.toContain("<span>Turn time limit</span>");
     // Bots has no row left on the engine, so no card.

@@ -112,6 +112,19 @@ export const PROJECT: Record<string, Projector> = {
     const { startsTurn } = payload;
     return typeof startsTurn === "string" ? queue(next, event, startsTurn, message.id) : next;
   },
+  /** The emoji a person put on a message, all of them as they are now. */
+  "message.reacted"(record, event) {
+    const { payload } = event;
+    const reactions = Array.isArray(payload.reactions) ? (payload.reactions as string[]) : [];
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) => message.id === text(payload, "messageId"),
+        (message) => ({ ...message, reactions }),
+      ),
+    };
+  },
   /** A file a bot's agent handed over: a whole bot message that carries it. */
   "file.sent"(record, event) {
     const { payload } = event;
@@ -226,11 +239,13 @@ export const PROJECT: Record<string, Projector> = {
   // The turn's message was given to the agent's program: from here it can't be removed.
   "turn.handed": (record, event) =>
     editTurn(record, text(event.payload, "turnId"), (turn) => ({ ...turn, handed: true })),
+  /** With `reason` `limit` when the engine stopped it at its turn limit, not a person. */
   "turn.stopping": (record, event) =>
     editTurn(record, text(event.payload, "turnId"), (turn) => ({
       ...turn,
       stopRequested: true,
       handed: handedBy(event.payload, turn),
+      stopReason: event.payload.reason === "limit" ? "limit" : null,
     })),
   "turn.ended"(record, event) {
     const { payload } = event;
@@ -243,6 +258,7 @@ export const PROJECT: Record<string, Projector> = {
       failureMessage: orNull(payload.failureMessage),
       resetsAt: orNull(payload.resetsAt),
       handed: handedBy(payload, turn),
+      stopReason: payload.stopReason === "limit" ? "limit" : null,
     }));
     // Whatever the turn left open ends with it, but a question: it never expires.
     return {

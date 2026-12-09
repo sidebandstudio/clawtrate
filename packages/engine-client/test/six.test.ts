@@ -1,0 +1,151 @@
+// The engine's turn limit, a bot's label, reactions, a search of a bot's folder and a step's raw
+// output, against a real engine in this process with its scripted agent.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { GATEWAY_CHANGED_MESSAGE } from "@clawtrate/core";
+import type { ScriptStep } from "@clawtrate/agents";
+import { BOT_LABEL_MAX_CHARS, REACTION_NOT_ONE } from "@clawtrate/engine/wire";
+import { describe, expect, it } from "vitest";
+import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+const SAY: ScriptStep[] = [{ type: "say", pieces: ["Done."] }];
+
+/** A bot's task that has had one turn of `turn`. */
+async function task(turn: ScriptStep[] = SAY, more: ScriptStep[][] = []) {
+  // A pause waits until the turn is stopped: only the engine's limit ends it.
+  const e = await engine([turn, ...more], {
+    agent: { clock: { sleep: () => new Promise(() => {}) } },
+  });
+  const me = await peer(e.address);
+  const botId = await bot(me);
+  const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+  await me.apply({ type: "openSession", key });
+  await me.apply({ type: "sendMessage", key, text: "Go", mode: "auto", attachmentIds: [] });
+  return { e, me, botId, key };
+}
+
+const frames = (me: Peer, kind: string) =>
+  me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === kind);
+const earlier = (me: Peer) => ({
+  ...stamp(me.client),
+  gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100",
+});
+
+describe("the turn time limit, on the engine", () => {
+  it("is the engine's, set from Settings and read back from its shell", async () => {
+    const { me } = await task();
+    await until(me.client, (state) => state.turnLimitMinutes === 50);
+    await me.apply({ type: "setTurnLimit", minutes: 7 });
+    await until(me.client, (state) => state.turnLimitMinutes === 7);
+    expect(frames(me, "settings.set").map((frame) => frame.payload)).toEqual([
+      { turnLimitMinutes: 7 },
+    ]);
+  });
+
+  it("stops a turn at it on the engine; the turn reads as stopped by it from its record alone", async () => {
+    const { e, me, key } = await task([{ type: "pause", ms: 600_000 }]);
+    await me.apply({ type: "setTurnLimit", minutes: 1 });
+    const running = await until(me.client, () =>
+      me.client.record(key)?.turns.find((turn) => turn.status === "running"),
+    );
+    // Nothing on this side stops it: the run carries no limit while the record says nothing.
+    expect(me.client.state.transcripts[key]?.runs[0]?.turnLimit).toBeUndefined();
+    e.clock.advance(61_000);
+    await until(me.client, () =>
+      me.client
+        .record(key)
+        ?.turns.find((turn) => turn.id === running.id && turn.status === "stopped"),
+    );
+    const run = me.client.state.transcripts[key]?.runs.find((each) => each.id === running.id);
+    expect(me.client.record(key)?.turns[0]?.stopReason).toBe("limit");
+    expect([run?.state, run?.turnLimit]).toEqual(["stopped", 1]);
+    expect(frames(me, "turn.stop")).toEqual([]);
+  });
+});
+
+describe("a bot's label, on the engine", () => {
+  it("is cut as the engine cuts it, and shows as the bot's line", async () => {
+    const { me, botId } = await task();
+    const long = "Keeps the vegetable garden watered through the summer heat";
+    const saved = await me.apply({
+      type: "setBotLabel",
+      botId,
+      label: long,
+      seen: null,
+      stamp: stamp(me.client),
+    });
+    expect(saved.confirmed).toBe(true);
+    const shown = await until(
+      me.client,
+      (state) => state.bots.find((each) => each.id === botId)?.theme,
+    );
+    expect(shown).toBe([...long].slice(0, BOT_LABEL_MAX_CHARS).join("").trim());
+  });
+
+  it("sends nothing when held to an earlier engine", async () => {
+    const { me, botId } = await task();
+    const label = { type: "setBotLabel", botId, label: "Beds", seen: null } as const;
+    await expect(me.apply({ ...label, stamp: earlier(me) })).rejects.toThrow(
+      GATEWAY_CHANGED_MESSAGE,
+    );
+    expect(frames(me, "bot.update")).toEqual([]);
+  });
+});
+
+describe("a reaction, on the engine", () => {
+  it("is put on a message and shown as the person's own; one that isn't an emoji is refused", async () => {
+    const { me, key } = await task();
+    const reply = await until(me.client, () =>
+      me.client.record(key)?.messages.find((message) => message.role === "bot"),
+    );
+    const react = { type: "setReaction", key, messageId: reply.id, remove: false } as const;
+    await me.apply({ ...react, emoji: "👍" });
+    await until(me.client, (state) => state.transcripts[key]?.reactions?.[reply.id]?.length === 1);
+    expect(me.client.state.transcripts[key]?.reactions?.[reply.id]).toEqual([
+      { emoji: "👍", count: 1, mine: true },
+    ]);
+    await expect(me.apply({ ...react, emoji: "ok" })).rejects.toThrow(REACTION_NOT_ONE);
+    await me.apply({ ...react, emoji: "👍", remove: true });
+    await until(me.client, (state) => state.transcripts[key]?.reactions?.[reply.id] === undefined);
+  });
+});
+
+describe("a search of a bot's folder, on the engine", () => {
+  it("finds a file whose name holds the query", async () => {
+    const { e, me, botId } = await task();
+    const folder = join(e.home, "bots", botId, "notes");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "bed-plan.md"), "Tomatoes\n");
+    const found = await me.apply({ type: "searchFiles", query: "bed", botId });
+    expect(found).toMatchObject({ status: "searched", botId, truncated: false });
+    expect(found.status === "searched" && found.paths).toEqual(["notes/bed-plan.md"]);
+  });
+});
+
+describe("a step's raw output, on the engine", () => {
+  it("is the step's whole call and result as the engine kept it", async () => {
+    const work: ScriptStep[] = [
+      {
+        type: "work",
+        id: "w1",
+        kind: "command",
+        title: "ls -la",
+        detail: "a.txt\nb.txt",
+        status: "completed",
+      },
+      ...SAY,
+    ];
+    const { me, key } = await task(work);
+    const item = await until(me.client, () => me.client.record(key)?.items[0]);
+    const read = await me.apply({ type: "readStepRaw", key, stepId: `tool:${item.id}` });
+    expect(read).toEqual({
+      status: "available",
+      raw: {
+        source: "history",
+        runId: item.turnId,
+        call: { kind: "command", title: "ls -la" },
+        result: "a.txt\nb.txt",
+      },
+    });
+  });
+});
