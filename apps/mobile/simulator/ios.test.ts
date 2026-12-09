@@ -11794,7 +11794,8 @@ describe("the iOS app", () => {
           // every word.
           await steps(`engine-profile-long-${tag}`, [
             ...openTask,
-            waitFor({ text: "Bed 1: .*" }, 120_000),
+            // At the largest size the chat opens above the reply: to its end first.
+            waitFor({ id: "transcript" }, 60_000),
             {
               runFlow: {
                 when: { visible: { id: "jump-to-latest" } },
