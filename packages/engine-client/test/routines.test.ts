@@ -1,7 +1,10 @@
 // Routines on the engine: its check-ins, through the session as the Routines screens send them,
 // against a real engine in this process with the scripted agent.
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { fieldsOf, type NewRoutine, type RoutineSchedule } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { openRecord } from "../../engine/src/record.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const HOURLY: RoutineSchedule = {
@@ -127,17 +130,29 @@ describe("routines on the engine", () => {
   });
 
   it("shows a routine brought over as paused, and turns it on", async () => {
-    const { address } = await engine([]);
-    const me = await peer(address);
-    const botId = await bot(me);
-    // An import makes it off, as one brought over from elsewhere is.
-    await me.client.command("checkin.create", {
-      botId,
-      name: "Brought over",
-      text: "Check the post.",
-      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
-      source: "elsewhere-1",
+    const first = await engine([]);
+    const maker = await peer(first.address);
+    const botId = await bot(maker);
+    maker.client.disconnect();
+    await first.close();
+    // As the import commits one, under the engine's own ids, which no client may send: it stays
+    // off until a person turns it on, as one brought over from elsewhere does.
+    const record = openRecord(join(first.home, "record.sqlite"), { newId: randomUUID });
+    record.commit({
+      id: "effect:import:1:schedule:post",
+      kind: "checkin.create",
+      payload: {
+        botId,
+        name: "Brought over",
+        text: "Check the post.",
+        schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+        source: "elsewhere-1",
+      },
+      at: Date.now(),
     });
+    record.close();
+    const { address } = await engine([], { home: first.home });
+    const me = await peer(address);
     const paused = await until(me.client, (state) =>
       state.routines.routines.find((each) => each.name === "Brought over"),
     );
