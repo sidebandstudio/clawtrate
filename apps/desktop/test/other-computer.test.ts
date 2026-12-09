@@ -17,7 +17,10 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { answerOtherComputerCommand } from "../src/main/other-computer-commands.ts";
+import {
+  answerOtherComputerCommand,
+  pastedSetupLink,
+} from "../src/main/other-computer-commands.ts";
 import {
   deviceNameOf,
   ENGINE_CODE_MS,
@@ -450,6 +453,17 @@ describe("bots on another computer", () => {
       kind: "failed",
       name: "studio.example.net",
     });
+    // Paste gets a setup link from the clipboard, written again, and nothing else.
+    expect(
+      pastedSetupLink(`  CLAWTRATE://pair?code=abcdefghijklmnopqrst&host=Studio.example.net `),
+    ).toBe("clawtrate://pair?host=studio.example.net&code=ABCDEFGHIJKLMNOPQRST");
+    for (const other of [
+      "my password",
+      "ws://studio.example.net/ws",
+      "clawtrate://pair?host=x",
+      "",
+    ])
+      expect(pastedSetupLink(other), other).toBeNull();
     expect(deviceNameOf("Studio-Mac.local")).toBe("Studio-Mac");
     expect(deviceNameOf("\n")).toBe("Clawtrate Desktop");
   });

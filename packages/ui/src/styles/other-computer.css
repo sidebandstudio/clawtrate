@@ -131,6 +131,10 @@
   margin: 0 0 14px;
 }
 
+.other-sheet .form-error:has(+ .other-fine) {
+  margin-bottom: 6px;
+}
+
 .other-where {
   margin-top: 8px;
   animation: other-in 160ms ease-out;

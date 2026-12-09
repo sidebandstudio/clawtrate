@@ -70,21 +70,35 @@ export const OTHER_WORDS = {
     invalid: "That isn't a setup code Clawtrate can use.",
     expired: "This code has expired. Make a new one on that computer.",
     used: "This code couldn't be used. It may have been used already. Make a new one on that computer.",
-    failed: "Couldn't connect to that computer.",
     phone: "Clawtrate couldn't make a code.",
   },
   unreachable: (name: string, here: string) => `Could not reach ${name} from ${here}.`,
+  failed: (name: string) => `Couldn't connect to ${name}.`,
 } as const;
+
+/** What the sheet says went wrong: its line, and the reason under it when one was given. */
+export type SheetProblem = { line: string; reason?: string };
 
 /** What a refused Connect says. */
 export function connectProblem(
   answer: Exclude<OtherComputerAnswer, { kind: "connected" }>,
   here: string,
-): string {
-  return answer.kind === "unreachable"
-    ? OTHER_WORDS.unreachable(answer.name, here)
-    : OTHER_WORDS.problems[answer.kind];
+): SheetProblem {
+  switch (answer.kind) {
+    case "unreachable":
+      return { line: OTHER_WORDS.unreachable(answer.name, here) };
+    case "failed":
+      return {
+        line: OTHER_WORDS.failed(answer.name),
+        ...(answer.reason ? { reason: answer.reason } : {}),
+      };
+    default:
+      return { line: OTHER_WORDS.problems[answer.kind] };
+  }
 }
+
+/** A setup link's computer, by its address without the port. */
+const computerAt = (host: string) => host.replace(/:\d+$/, "");
 
 /** Which of the other computer's states a screen draws: connected, still trying, or let go there. */
 export function otherState(connection: ConnectionState): "connected" | "trying" | "ended" {
@@ -143,7 +157,7 @@ export function ConnectOtherSheet({
   // What the host read, for the text it read: a read of older text is never shown.
   const [held, setRead] = useState<{ text: string; read: OtherComputerRead } | null>(null);
   const read = held?.text === text && text.trim() !== "" ? held.read : null;
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<SheetProblem | null>(null);
   const [busy, setBusy] = useState(false);
   const [where, setWhere] = useState(false);
   const fieldId = useId();
@@ -160,8 +174,8 @@ export function ConnectOtherSheet({
     };
   }, [bridge, text]);
   const connect = () => {
-    const ready = read?.kind === "read" && !busy;
-    if (!ready) return;
+    if (read?.kind !== "read" || busy) return;
+    const name = computerAt(read.host);
     setBusy(true);
     setProblem(null);
     bridge.invoke({ type: "otherComputerConnect", text }).then(
@@ -172,15 +186,23 @@ export function ConnectOtherSheet({
       },
       () => {
         setBusy(false);
-        setProblem(OTHER_WORDS.problems.failed);
+        setProblem({ line: OTHER_WORDS.failed(name) });
       },
     );
   };
-  const paste = () =>
-    void navigator.clipboard?.readText().then(
-      (pasted) => setText(pasted.trim()),
-      () => document.getElementById(fieldId)?.focus(),
+  // Only a setup link comes back from the clipboard, through the host; anything else is refused.
+  const notALink = { line: OTHER_WORDS.problems.invalid };
+  const paste = () => {
+    if (!bridge.pasteSetupLink) return document.getElementById(fieldId)?.focus();
+    bridge.pasteSetupLink().then(
+      (link) => {
+        if (link === null) return setProblem(notALink);
+        setProblem(null);
+        setText(link);
+      },
+      () => setProblem(notALink),
     );
+  };
   return (
     <Dialog kind="confirm" labelledBy="other-title" onClose={onClose} testId="other-computer">
       <ConnectOtherBody
@@ -222,7 +244,7 @@ export function ConnectOtherBody({
   here: string;
   text: string;
   read: OtherComputerRead | null;
-  problem: string | null;
+  problem: SheetProblem | null;
   busy: boolean;
   where: boolean;
   fieldId: string;
@@ -233,7 +255,8 @@ export function ConnectOtherBody({
   onClose: () => void;
 }) {
   const ready = read?.kind === "read" && !busy;
-  const shown = problem ?? (read?.kind === "invalid" ? OTHER_WORDS.problems.invalid : null);
+  const shown =
+    problem ?? (read?.kind === "invalid" ? { line: OTHER_WORDS.problems.invalid } : null);
   return (
     <div className="b-confirm other-sheet">
       <div className="other-sheet-head">
@@ -278,9 +301,10 @@ export function ConnectOtherBody({
         </p>
       )}
       {shown && (
-        <p className="form-error" role="alert" data-testid="other-problem">
-          {shown}
-        </p>
+        <div role="alert" data-testid="other-problem">
+          <p className="form-error">{shown.line}</p>
+          {shown.reason && <p className="other-fine">{shown.reason}</p>}
+        </div>
       )}
       {where && (
         <div className="facts settings-card other-where" data-testid="other-where">

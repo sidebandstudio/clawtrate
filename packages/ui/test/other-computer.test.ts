@@ -148,15 +148,23 @@ describe("Connect to another computer", () => {
   });
 
   it("says an expired code, a used code and an address that doesn't answer in the design's words", () => {
-    expect(connectProblem({ kind: "expired" }, "this Mac")).toBe(
+    expect(connectProblem({ kind: "expired" }, "this Mac").line).toBe(
       "This code has expired. Make a new one on that computer.",
     );
-    expect(connectProblem({ kind: "used" }, "this Mac")).toBe(
+    expect(connectProblem({ kind: "used" }, "this Mac").line).toBe(
       "This code couldn't be used. It may have been used already. Make a new one on that computer.",
     );
-    expect(connectProblem({ kind: "unreachable", name: "studio" }, "this PC")).toBe(
+    expect(connectProblem({ kind: "unreachable", name: "studio" }, "this PC").line).toBe(
       "Could not reach studio from this PC.",
     );
+    // Any other failure names the computer, with the reason under it when there is one.
+    expect(connectProblem({ kind: "failed", name: "studio", reason: "Why." }, "this Mac")).toEqual({
+      line: "Couldn't connect to studio.",
+      reason: "Why.",
+    });
+    expect(connectProblem({ kind: "failed", name: "studio" }, "this Mac")).toEqual({
+      line: "Couldn't connect to studio.",
+    });
   });
 });
 
