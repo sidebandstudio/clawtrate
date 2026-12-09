@@ -11,8 +11,11 @@ export {
   COMMAND_TEXT_MAX_CHARS,
   COMMANDS_MAX,
   isCommandName,
+  KEPT_OWN_COMMANDS,
+  type OfferedCommand,
 } from "./commands.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
+export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
 export { ProgramNotFoundError, programOnPath } from "./find.ts";
 export {
   CLAUDE_HOME_VARIABLE,
