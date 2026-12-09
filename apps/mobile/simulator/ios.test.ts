@@ -11763,7 +11763,9 @@ describe("the iOS app", () => {
 
   it(
     "on the engine: the bot profile: fast mode saves with no failure, the instruction and skills show, a skill's card has its text or says it is the agent's, Usage says the silent limits in one line, Task details names the models, Routines opens on the engine's list, and a long reply is whole with no Show all",
-    { tags: ["engine"] },
+    // Two whole passes, standard and largest: on a hosted runner that is past the usual 45 minutes,
+    // as the gateway's bot profile check is.
+    { tags: ["engine"], timeout: 60 * 60_000 },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
