@@ -34,7 +34,8 @@ export const AGENT_FACTS: Readonly<
 export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string) => string>> = {
   "download-failed": () => "The download didn't finish.",
   "installer-failed": () => "Its installer stopped with an error.",
-  "still-not-found": (name, where) => `The installer finished, but ${name} still isn't on ${where}.`,
+  "still-not-found": (name, where) =>
+    `The installer finished, but ${name} still isn't on ${where}.`,
   "cannot-start": () => "The installer couldn't be started.",
 };
 

@@ -10,7 +10,7 @@ import {
   type EngineAgentKind,
   type GatewayAccount,
 } from "@clawtrate/core";
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Creature } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -159,7 +159,12 @@ export function FirstRun({
     bridge.invoke({ type: "signInAgent", agent }).then(
       (start) =>
         mark(agent, {
-          signIn: start.result === "already" ? undefined : start.result === "failed" ? "failed" : "started",
+          signIn:
+            start.result === "already"
+              ? undefined
+              : start.result === "failed"
+                ? "failed"
+                : "started",
         }),
       () => mark(agent, { signIn: "failed" }),
     );
@@ -202,8 +207,7 @@ export function FirstRun({
       </a>
     );
     if (row.state === "not-found") {
-      const installing =
-        row.installing || mine.install === "pending" || mine.install === "busy";
+      const installing = row.installing || mine.install === "pending" || mine.install === "busy";
       const byHand = !row.canInstall || mine.install === "not-supported";
       const unfinished = row.installUnfinished || mine.install === "unfinished";
       const ended = mine.install === undefined ? undefined : INSTALL_ENDS[mine.install as Failure];
@@ -296,8 +300,7 @@ export function FirstRun({
         </>
       );
     }
-    const waiting =
-      row.signingIn || mine.signIn === "pending" || mine.signIn === "started";
+    const waiting = row.signingIn || mine.signIn === "pending" || mine.signIn === "started";
     let second: ReactNode;
     if (!row.canSignIn)
       second = (
@@ -427,9 +430,7 @@ export function FirstRun({
     <Dialog kind="page" labelledBy="first-run-title" onClose={onClose} testId="first-run">
       <div className="fr-page">
         <div className="fr-hero">
-          <span className="avatar" style={{ "--size": "56px" } as CSSProperties}>
-            <Creature choice={HERO} />
-          </span>
+          <Creature choice={HERO} />
           <h2 id="first-run-title" tabIndex={-1}>
             {W.welcome}
           </h2>
@@ -457,7 +458,6 @@ export function FirstRun({
             type="button"
             className="button"
             data-variant="primary"
-            data-b-focus=""
             disabled={!ready}
             onClick={onStart}
           >

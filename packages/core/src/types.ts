@@ -648,8 +648,7 @@ export type AgentInstallEnd =
 
 /** How `signInAgent` started: the engine's own answer, which holds no address or code. */
 export type AgentSignInStart =
-  | { result: "started" | "already" }
-  | { result: "failed"; reason: string };
+  { result: "started" | "already" } | { result: "failed"; reason: string };
 
 /**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as

@@ -22,6 +22,11 @@
   text-align: center;
 }
 
+.fr-hero .creature {
+  width: 56px;
+  height: 56px;
+}
+
 .fr-hero h2 {
   margin: 12px 0 6px;
   font-size: 22px;
@@ -329,7 +334,11 @@
     margin-left: 0;
   }
 
+  .fr-foot {
+    flex-wrap: wrap;
+  }
+
   .fr-foot > .button[data-variant="primary"] {
-    flex: 1;
+    flex: 1 1 100%;
   }
 }

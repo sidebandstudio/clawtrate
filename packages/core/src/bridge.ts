@@ -577,7 +577,9 @@ export type BridgeCommand =
    * On the engine, an agent's program on its computer: install it with its maker's own installer,
    * or start or stop the program's own sign-in there. Nothing the person types goes with them.
    */
-  | { type: "installAgent" | "signInAgent" | "stopAgentSignIn"; agent: EngineAgentKind }
+  | { type: "installAgent"; agent: EngineAgentKind }
+  | { type: "signInAgent"; agent: EngineAgentKind }
+  | { type: "stopAgentSignIn"; agent: EngineAgentKind }
   /**
    * Claude Code on the Mac that runs the gateway (#1657): whether it is there and signed in to a
    * Claude plan. Answered by the desktop host for a gateway on its own Mac; any other host, and

@@ -89,7 +89,8 @@ async function setUp() {
     },
   });
   const viewer = await peer(started.address);
-  const installs = () => launches.filter((each) => !Object.values(ARGS).includes(each.args as never));
+  const installs = () =>
+    launches.filter((each) => !Object.values(ARGS).includes(each.args as never));
   const signIns = (agent: Agent) => launches.filter((each) => each.command === join(folder, agent));
   return { ...viewer, engineClock: started.clock, signed, opened, place, installs, signIns };
 }
@@ -178,7 +179,10 @@ describe("the first-run page on the engine", () => {
       result: "started",
     });
     expect(await run.apply({ type: "signInAgent", agent: "codex" })).toEqual({ result: "started" });
-    await until(run.client, (state) => row(state, "codex")?.signingIn && row(state, "claude")?.signingIn);
+    await until(
+      run.client,
+      (state) => row(state, "codex")?.signingIn && row(state, "claude")?.signingIn,
+    );
     await run.apply({ type: "stopAgentSignIn", agent: "claude" });
     await until(run.client, (state) => row(state, "claude")?.lastSignIn === "not-finished");
     expect(row(run.client.state, "claude")?.signingIn).toBe(false);

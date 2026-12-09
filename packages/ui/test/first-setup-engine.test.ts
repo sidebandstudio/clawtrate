@@ -1,5 +1,6 @@
 // First setup opens by itself over a gateway with no account that can answer; on the engine it
-// opens only from the welcome's Get started, where every agent is listed with its state.
+// opens only from the welcome's Get started, where every agent is listed with its state. For the
+// engine's owner, whose engine looks at its agents, the first run opens on what the bots run on.
 import {
   initialAccountsState,
   initialState,
@@ -29,9 +30,26 @@ vi.mock("react", async (importOriginal) => {
 const READ = { gatewayId: "engine", target: 1, connectedAt: 9 };
 
 /** A connected admin with no bots, whose one account can't answer. */
-function stateOn(engine: boolean): ClawtrateState {
+function stateOn(engine: boolean, agents = false): ClawtrateState {
   return {
     ...initialState,
+    ...(agents
+      ? {
+          engineAgents: [
+            {
+              agent: "codex" as const,
+              state: "not-found" as const,
+              canInstall: true,
+              canSignIn: true,
+              installCommand: null,
+              installing: false,
+              installUnfinished: false,
+              signingIn: false,
+              lastSignIn: null,
+            },
+          ],
+        }
+      : {}),
     connection: {
       ...initialState.connection,
       status: "connected",
@@ -41,6 +59,7 @@ function stateOn(engine: boolean): ClawtrateState {
       connectedAt: READ.connectedAt,
       canWrite: true,
       canAdmin: true,
+      scopes: ["read", "operate", "manage", "owner"],
       ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
     },
     discovery: { ...initialState.discovery, status: "ready", partial: false },
@@ -68,8 +87,8 @@ function stateOn(engine: boolean): ClawtrateState {
   };
 }
 
-function draw(engine: boolean): string {
-  const state = stateOn(engine);
+function draw(engine: boolean, agents = false): string {
+  const state = stateOn(engine, agents);
   const bridge = {
     send: () => Promise.resolve(),
     invoke: () => new Promise(() => {}),
@@ -101,5 +120,13 @@ describe("first setup opening by itself", () => {
 
   it("still opens by itself on a gateway with no account that can answer", () => {
     expect(draw(false)).toContain('data-testid="new-bot"');
+  });
+
+  it("opens on what the bots run on for the engine's owner, and never on a gateway", () => {
+    expect(draw(true, true)).toContain('data-testid="first-run"');
+    expect(draw(true, true)).not.toContain('data-testid="new-bot"');
+    // A gateway's first run is as it was, whatever the state holds.
+    expect(draw(false, true)).not.toContain('data-testid="first-run"');
+    expect(draw(false, true)).toContain('data-testid="new-bot"');
   });
 });
