@@ -25,15 +25,17 @@ What it never does:
 
 Inside `packages/engine/src`:
 
-| Folder     | What it holds                                                                                                                                                                    |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bots`     | A bot is a folder under `<home>/bots`. This is the only code that makes, reads, changes or removes one. `files.ts` is the file code that never follows a link.                   |
-| `tasks`    | Task commands and state (title, pin, archive, delete), each bot's main task (`main.ts`), and naming a task through its bot's agent (`naming.ts`).                                |
-| `turns`    | The commands that start, steer, stop and answer turns (`commands.ts`), their rows (`state.ts`), and the runner that opens agent sessions and reports their events (`runner.ts`). |
-| `checkins` | Messages a bot gets on a schedule: their commands, schedules, and the scheduler that fires them.                                                                                 |
-| `tools`    | The tools a bot's agent can call on the engine, over MCP at `/mcp` on the engine's own HTTP server. One file a tool. Each session gets its own token.                            |
-| `import`   | Copies the bots a person picks from another product's home into the record, through `packages/import`'s readers.                                                                 |
-| `wire`     | The frames (`frames.ts`, which imports nothing, so app code can use it without Node), the scope tables (`scopes.ts`) and the frame size limit (`protocol.ts`).                   |
+| Folder          | What it holds                                                                                                                                                                    |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agents`        | Each agent program on the engine's computer: the look (`setup.ts`), the models it lists (`models.ts`), its install (`install.ts`) and the start of its sign-in.                  |
+| `subscriptions` | The person's subscriptions of each agent program (`record.ts`).                                                                                                                  |
+| `bots`          | A bot is a folder under `<home>/bots`. This is the only code that makes, reads, changes or removes one. `files.ts` is the file code that never follows a link.                   |
+| `tasks`         | Task commands and state (title, pin, archive, delete), each bot's main task (`main.ts`), and naming a task through its bot's agent (`naming.ts`).                                |
+| `turns`         | The commands that start, steer, stop and answer turns (`commands.ts`), their rows (`state.ts`), and the runner that opens agent sessions and reports their events (`runner.ts`). |
+| `checkins`      | Messages a bot gets on a schedule: their commands, schedules, and the scheduler that fires them.                                                                                 |
+| `tools`         | The tools a bot's agent can call on the engine, over MCP at `/mcp` on the engine's own HTTP server. One file a tool. Each session gets its own token.                            |
+| `import`        | Copies the bots a person picks from another product's home into the record, through `packages/import`'s readers.                                                                 |
+| `wire`          | The frames (`frames.ts`, which imports nothing, so app code can use it without Node), the scope tables (`scopes.ts`) and the frame size limit (`protocol.ts`).                   |
 
 Open these files first:
 
@@ -92,6 +94,23 @@ Tests make their folders with `tempDir` (`test/temp-dir.ts`). Each run gets its 
 
 One test is the exception, and it is off unless you turn it on. `packages/engine/test/situation-real.test.ts` runs only when `CLAWTRATE_REAL_AGENTS` is `codex` or `claude`. It then starts that agent program, signed in as it already is on your computer. It needs that program installed and signed in.
 
+### The proofs
+
+`packages/engine/proofs/clean-runner.ts` runs the engine against the real programs. `.github/workflows/engine-proofs.yml` runs it on GitHub-hosted `macos-15` and `ubuntu-latest` runners, which are thrown away after each job. It runs on a pull request to `clawtrate-engine-v2` that changes `packages/engine/src/agents/`, `service.ts`, `serve.ts`, `control.ts`, `bin.ts`, an adapter's `launch.ts`, `packages/engine/proofs/` or the workflow, and when started by hand. It is not a required check.
+
+Both the workflow and the script refuse to run unless `GITHUB_ACTIONS` and `RUNNER_ENVIRONMENT` say a GitHub-hosted runner, the account is `runner`, and the home is that account's usual one on a hosted macOS or Linux runner (the two paths are in the script). The workflow checks before anything is checked out, the script before it starts anything. Don't run it on your own computer; it refuses there.
+
+It proves, in order:
+
+1. `serve`, `status`, `pair`, a device paired with the code and given `read`, `operate` and `manage`, `sharing off`, and `serve` stopped.
+2. On macOS, each agent's program installed by `agent.install`, under the lock, with the installer's `PATH`, and no shell profile made or changed (see [Installs](#installs)). On Linux, each agent's row shows its install command and `agent.install` answers `not-supported`, starting nothing.
+3. Each agent's own sign-in started and stopped, where its program is there.
+4. `service install`, `status`, `pair`, the engine ended by its pid and started again by the system, and `service uninstall`.
+
+Each check that holds prints a line starting `proved:`; a line starting `seen:` is a fact it noticed and did not check. The first check that does not hold ends the run with one line, `not proven: <why>`, and a failing exit. An error that is not a check also prints its stack. No secret, code or token is printed.
+
+What it cannot prove: anything on Windows (the workflow has no Windows runner, and the script prints that it does not prove that system and stops); an install on Linux; a finished sign-in, so no turn runs on a real program; and what a person's own computer has that a fresh runner does not.
+
 ## Run the engine
 
 ```sh
@@ -106,23 +125,33 @@ It prints one line once it listens, then stops when its standard input ends:
 { "port": 52346, "engineId": "3b3e8a60-dcc1-4a2d-9a0d-c235ae59e26e" }
 ```
 
-- `--home <folder>`: the engine's folder, made when missing. It holds `record.sqlite` and `bots/`. The engine sets the folders to `0700` and the record to `0600`. One engine at a time runs in a home: a second one is refused with `Another engine is running in <home>.`
+- `--home <folder>`: the engine's folder, made when missing. It holds `record.sqlite`, `bots/`, and the folders for files (`files/`, `task-files/`, `uploads/`). The engine sets the folders to `0700` and the record to `0600`. One engine at a time runs in a home: a second one is refused with `Another engine is running in <home>.`
 - `--secret-fd <n>`: a descriptor the parent passes, usually a pipe, 3 or more (0 to 2 are the engine's own). The engine reads the owner's secret up to its first line break, then closes it. A terminal is refused. The secret is at most 1024 bytes, at least 32 characters, and has at least 16 different characters.
 - It stops when its standard input ends, or on `SIGTERM` or `SIGINT`. It closes every agent session it started. On a bad argument or secret it prints the reason on standard error and exits with 1.
 - While a paired device or a tunnel entry points at it, the engine keeps its port and asks for the same one at its next start. When another program holds that port, it prints one line on standard error and exits with 3 (`PORT_TAKEN_EXIT` in `bin.ts`). It never moves to another port. A program that starts the engine can tell this exit from any other failure. Once no device and no tunnel entry points at it, the engine forgets the port.
 
 The `3< <(…)` form is bash. A parent program passes the pipe as a fourth entry of the child's standard streams instead.
 
-An empty home has no bots, so the run above starts no agent program. Once a bot exists and gets a message, the program uses `realAgents()`, which starts the person's own `codex` or `claude`. That needs the program installed and signed in on your computer. When an app connects, the engine checks whether each agent program is installed and signed in, by running that program's own version and status commands.
+An empty home has no bots, so the run above starts no agent program. Once a bot exists and gets a message, the program uses `realAgents()`, which starts the person's own `codex` or `claude`. That needs the program installed and signed in on your computer. When a client follows the shell, the engine looks at each agent program it has not looked at in the last minute (`FOLLOW_LOOK_MS`): whether it is installed and signed in, and the models it lists (see [Models and efforts](#models-and-efforts)).
 
 A program that runs the engine in its own process calls `startEngine` (`start.ts`) instead:
 
 - `home` and `ownerSecret`, as above.
 - `agents`: the adapter for each agent kind a bot can run on (`codex`, `claude`), as a `Map`. Tests pass the scripted agent.
 - `env`: the environment an agent's program is started with. Nothing else reaches it.
-- Optional: `host` (default `127.0.0.1`), `port` (0, the default, lets the system pick), `allowedHosts`, `allowedOrigins`, `importFrom` (without it, importing is not available), `clock`, and `computer` (what each bot is told of the computer it runs on).
+- Optional: `host` (default `127.0.0.1`), `port` (0, the default, lets the system pick), `allowedHosts`, `allowedOrigins`, `importFrom` (without it, importing is not available), `clock`, `computer` (what each bot is told of the computer it runs on), `setUp` (without it, an install and a sign-in are refused), `tunnel` (without it, the shell has no `tunnel` and its calls are refused), `control` (the socket `serve` opens) and `fixedPort` (for `serve`).
 
 It resolves with `{ port, engineId, close() }` once the socket listens.
+
+### In the desktop app
+
+The desktop app runs its engine in an Electron utility process of its own, so an agent's work never stalls its windows.
+
+- `apps/desktop/src/engine/process.ts` is the main process's side. Each start makes a new owner's secret and hands it, with the home and, after the first start, the port the engine listened on, over the process's port alone: never in arguments, the environment or a file. An engine that ends unasked is started again after a wait that doubles from `RETRY_FIRST_MS` to `RETRY_MAX_MS`. On quit it asks the engine to stop, and ends the process only past `STOP_WAIT_MS`.
+- `apps/desktop/src/engine/utility.ts` is the process's side. It calls `startEngine` and answers `ready` with the port and the engine's id, or `PORT_TAKEN`.
+- `apps/desktop/src/engine/mode.ts` decides the home and the agents. A person's own launch keeps the home in the app's data folder and gets the real agents. Any other launch must have a data folder of its own and gets the scripted agent, unless `CLAWTRATE_REAL_AGENTS` names one real kind. Only a person's own launch imports, installs, signs in or uses the tunnel.
+- `apps/desktop/src/engine/login-path.ts` reads the person's `PATH` from their login shell on macOS and Linux, so an app started from the Dock finds the same agent programs as a terminal.
+- `apps/desktop/src/host/engine-runtime.ts` connects one `@clawtrate/engine-client` client as the owner, and checks that the engine that answers is the one that started.
 
 ### With no app: `serve` and `pair`
 
@@ -136,7 +165,7 @@ node packages/engine/src/bin.ts sharing off [--home <folder>]
 node packages/engine/src/bin.ts tunnel off [--home <folder>]
 ```
 
-- `serve` runs the engine in the foreground until `SIGTERM` or `SIGINT`, with the person's real agents and with agent set-up on, so a paired device may install an agent. It prints the home, the port, and that `pair` lets a device in.
+- `serve` runs the engine in the foreground until `SIGTERM` or `SIGINT`, with the person's real agents and with agent set-up on, so a paired device may install an agent on macOS (see [Installs](#installs)). It prints the home, the port, and that `pair` lets a device in.
 - `serve` also lets the engine use Tailscale on that computer, through its tunnel (`src/tunnel/`, the calls `tunnel.on`, `tunnel.off` and `tunnel.look`). `pair --tailscale` adds the engine's entry, and `tunnel off` removes it; `pair` with no address only looks. `serve` prints one line each time its entry is added or removed.
 - Nobody holds the owner's secret under `serve`, so no app can start an agent's sign-in there. An agent installed from a paired app is signed in by running its own sign-in command in a terminal on that computer. The agent's entry in the shell shows that command as `signInCommand` (`codex login` or `claude auth login`).
 - Its home is `--home`, else `~/.clawtrate-engine`, apart from the app's own engine. Besides the record and `bots/`, it keeps `serve.json` (`0600`: the host `pair` was last given) and, while it runs, `control.sock`. A `serve.json` that cannot be read or understood fails `serve`, and the file is left as it is.
@@ -187,9 +216,32 @@ Everything that changes the record is a command: `{ id, kind, payload, at }`. Th
 
 Events older than a day are pruned once every state row reflects them. Receipts stay.
 
-The tables, from `schema.ts`: `meta`, `receipts`, `events`, `effects`, `tasks`, `messages`, `turns`, `items`, `requests`, `bots`, `check_ins`, `check_in_runs`, `removed_check_in_sources`, `imports`, `imported_files` and `files`.
+The tables, from `schema.ts`: `meta`, `receipts`, `events`, `effects`, `tasks`, `messages`, `turns`, `items`, `requests`, `bots`, `check_ins`, `check_in_runs`, `removed_check_in_sources`, `imports`, `imported_files`, `files`, `subscriptions`, `subscription_state`, `devices` and `task_changes`.
 
-**Migrations** are the `MIGRATIONS` list in `schema.ts`, numbered from 1. Opening the record runs the ones it lacks, in order, in one transaction. A record written by a newer schema is refused with `RecordTooNewError` and left as it was. To add one, append `{ version: <last + 1>, sql }`. Never edit a migration once it is merged. SQLite cannot change a `CHECK` constraint in place, so make the table again, as version 10 does.
+**Migrations** are the `MIGRATIONS` list in `schema.ts`, numbered from 1. Opening the record runs the ones it lacks, in order, in one transaction. A record written by a newer schema is refused with `RecordTooNewError` and left as it was. To add one, append `{ version: <last + 1>, sql }`. Never edit a migration once it is merged. SQLite cannot change a `CHECK` constraint in place, so make the table again, as versions 10, 12, 14 and 15 do.
+
+| Version | What it adds                                                                                                                   |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 1       | `receipts`, `events`, `effects`, `tasks`, `messages`                                                                           |
+| 2       | What a command made, on its receipt                                                                                            |
+| 3       | `turns`, `items`, `requests`; a task's agent session                                                                           |
+| 4       | `bots`                                                                                                                         |
+| 5       | A task's title source, pin, unread mark and archive time                                                                       |
+| 6       | `check_ins`, `check_in_runs`                                                                                                   |
+| 7       | `imports`, `imported_files`, and where an imported bot, task or message came from                                              |
+| 8       | Bot renames, tasks a bot started, messages from another bot, `files`                                                           |
+| 9       | One main task a bot                                                                                                            |
+| 10      | Check-ins made again: a run skipped as too soon, a bot's own check-ins; `removed_check_in_sources`                             |
+| 11      | `subscriptions`, `subscription_state`; every bot on its agent's default                                                        |
+| 12      | Turns made again: the `not-found` failure                                                                                      |
+| 13      | `devices`                                                                                                                      |
+| 14      | A message's files; `files` made again so a file put and not sent has no message                                                |
+| 15      | A bot's speed; a task's own model, effort and speed; a subscription's models; turns made again for the `model-refused` failure |
+| 16      | What the program was when its models were read                                                                                 |
+| 17      | `task_changes`; a task's count of changed files and its `filesRev`                                                             |
+| 18      | A bot's commands, when and under what they were reported, and `commandsRev`                                                    |
+| 19      | A message's links                                                                                                              |
+| 20      | Whether a client sent a message; the id a refusal was for                                                                      |
 
 To add a command: write its decider in its folder (for example `tasks/commands.ts`) and a projector for each new event kind. Each folder's table is already spread into `DECIDERS` (`commands.ts`) and `PROJECTORS` (`state.ts`). Then give the kind a scope (see the next section). An effect kind needs a handler in the worker's `handlers` in `start.ts`.
 
@@ -246,14 +298,89 @@ Where a change goes:
 - A new call kind: its scope in `CALL_SCOPES`, and a caller in the `callers` passed in `start.ts`.
 - A new field on anything a client sees: its type in `src/wire/frames.ts`.
 
+### Files with a message
+
+A person's file goes up in three calls (`tools/uploads.ts`), then a message carries it. Each needs `operate`.
+
+1. `file.put.begin` `{ taskId, name, size }` answers `{ uploadId }`.
+2. `file.put.piece` `{ uploadId, offset, bytes }`, with `bytes` in base64, in order, each from where the last ended, answers `{ received }`.
+3. `file.put.end` `{ uploadId }` answers `{ fileId, name, type, size }`, once every byte has come.
+
+Then `message.send` `{ taskId, text, files: [fileId, …] }` carries it; with files, `text` may be empty. `file.drop` `{ fileId }` removes a file put and not sent. A new task's first message (`task.create`) carries no files.
+
+An upload belongs to the connection that began it: only that connection sends its pieces and its first end. Its bytes wait in `<home>/uploads`, which is emptied at each start. Nothing of an unfinished upload outlives its connection, `UPLOAD_OPEN_MINUTES` (10) from its begin, `UPLOAD_IDLE_SECONDS` (60) without a piece, its task or the engine. A piece that breaks a rule ends its upload. Once an upload has ended, `file.put.end` may be sent again, on any connection with `operate`, and answers the same file while that file is put and not sent; an answer lost on the way leaves no file the client cannot name.
+
+The limits a client needs are imported by name from `@clawtrate/engine/wire`:
+
+| Constant              | Value   | What it bounds                                                            |
+| --------------------- | ------- | ------------------------------------------------------------------------- |
+| `MAX_SENT_FILE_BYTES` | 32 MiB  | One file, a person's or one a bot hands over                              |
+| `MAX_TASK_FILE_BYTES` | 256 MiB | The files of one task                                                     |
+| `MAX_PUT_PIECE_BYTES` | 1 MiB   | One piece, before base64                                                  |
+| `MAX_MESSAGE_FILES`   | 10      | The files one message carries                                             |
+| `MAX_FILE_NAME_BYTES` | 255     | A file's name, in UTF-8                                                   |
+| `TOO_MUCH_WAITING`    | text    | The refusal once the files put and not sent reach `MAX_UNSENT_FILE_BYTES` |
+
+The engine's own, not on the wire: `MAX_UNSENT_FILE_BYTES` (512 MiB, across the engine) and `PUT_FILE_KEEP_MINUTES` (60, after which a file put and not sent is removed) in `tools/put.ts`; `MAX_CONNECTION_UPLOADS` (4 at once on one connection) and `MAX_ENGINE_UPLOADS` (16 at once, one of them kept for the owner) in `tools/uploads.ts`. A name is refused when it holds a separator, `:`, a control or format character, or is `.` or `..`.
+
+The type is the bytes', never what the client said. `FILE_TYPES` (`tools/send-file.ts`) lists every type the engine gives: `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `application/pdf` only from the first bytes; `text/plain` for a name ending in `txt`, `md`, `csv`, `json`, `html`, `htm`, `xml`, `svg` or `log`; `application/octet-stream` for anything else. So the engine gives no file a type that runs as a page or shows as a picture because of its name.
+
+The bytes are kept once a content in `<home>/files/<sha256>` (`tools/files.ts`), and removed once no task holds them. An agent is handed copies (`turns/files.ts`): `<home>/task-files/<taskId>/<fileId>/<safe name>`, made when a turn first carries the file and kept while the task is, so a later turn can read what an earlier one named. The copy's name is the engine's own making; the person's name goes beside the path in what the agent is told. What the agent writes there never reaches the store. A task's folder goes when the task is deleted or its bot purged, and at start when it belongs to no task. A copy that fails fails the turn with `FILES_NOT_READY`.
+
+A PNG, JPEG, GIF or WebP whose header gives a width and height of at most `MAX_PICTURE_SIDE` (8000 pixels, `packages/agents/src/files.ts`) goes to the agent as a picture. A larger picture, one whose size can't be read, and every other file are named by path in a marked line ahead of the person's words, which the agent reads with its own tools.
+
+### Linked tasks
+
+`message.send` and `task.create` take `links`: the ids of up to `MAX_MESSAGE_LINKS` (8) tasks. Only these ids link a task; the engine never reads a message's words for a link. Each link is refused, and the whole message with it, when it is not an id, is named twice, is the message's own task, is gone (`LINK_GONE`) or is archived (`LINK_ARCHIVED`). When the refusal is about one id (named twice, the message's own task, gone, archived), the `result` carries that `taskId` beside the `reason`, and a repeat of the command answers the same. A refusal of the list as a whole (not ids, more than 8) names none, and neither does `LINK_NOT_YOURS`, which a caller without `read` gets for any link.
+
+Each link in a message is `{ taskId, name, state }`. `state` is worked out when the message is served, never stored: `gone` once the task is deleted or its bot is removed or deleted for good, `archived` while it is archived, else `open` (`linkStates` in `state.ts`). A `message.sent` event's links are as they were when it was sent.
+
+The agent is told each linked task's name and id. `read_task` (`tools/read-task.ts`) then reads a linked task the bot could not otherwise read, from the record at each call, while all of these hold (`linksTask` in `state.ts`):
+
+- the call comes from a session of the linking task, of the same bot; another of its tasks, a task it started and another bot are refused;
+- the linking message is a person's, in that task, and still there; a queued message that is cancelled takes its links with it;
+- the linking task is not archived and its bot is not removed;
+- the linked task is `open`. An archived one answers `LINK_ARCHIVED`, a gone one `LINK_GONE`; a restore brings it back.
+
+There is no time limit beyond these. A link from another bot's message, or in a tool's arguments, links nothing.
+
+### A task's changed files and the bot's folder
+
+When a work item that changed files completes, the engine keeps one row a file in `task_changes` (`turns/changes.ts`), with what happened to it last. A file is kept by its path in the bot's folder, or by its name alone when it is outside; no full path is stored or sent. The task's row in the shell carries `changedFiles` and `filesRev`, which goes up whenever the list changes: a client reads the list again then.
+
+| Read                 | Scope     | What it answers                                                                                                                               |
+| -------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task.files`         | `read`    | A page of the task's changed files, newest first, at most `TASK_FILES_PAGE` (200): `{ files, next, complete }`                                |
+| `task.files.file`    | `operate` | A piece of one of them, read as `bot.workspace.file` reads it                                                                                 |
+| `bot.workspace`      | `operate` | One folder of the bot's folder, a level at a time, in order of exact names, at most `FOLDER_PAGE` (200) a page: `{ entries, next }`           |
+| `bot.workspace.file` | `operate` | A piece of a plain file in the bot's folder: at most `FOLDER_PIECE_BYTES` (512 KiB) from `offset`, with its `name`, `type`, `size` and `done` |
+
+Each file has `path` and `name`. `path` is its exact path in the bot's folder, its parts joined by `/`: what a read takes, never shown. `name` is what is shown: each control or format character as U+FFFD, cut when long. Each changed file also has `outside`, `change` (`made`, `changed` or `removed`), `at`, `turnId`, and `present` and `size` for a plain file at its path now. A file outside the bot's folder, or reached through a link, gives its name alone and its bytes are never read, but for that window (see below). `complete` is false once one item changed more than `ITEM_CHANGES_MAX` (10,000) files.
+
+What is refused or held back:
+
+- `task.files.file` reads only a path the task's list names inside the folder; any other is refused with "That file is not one the task changed."
+- A read refuses a link at any part of its path, as `bots/files.ts` checks one. Each folder on the way must still be the same real folder after every open, and the last part is opened with `O_NOFOLLOW` (on Windows, checked after the open). A link put in place of a folder and taken out again between two checks isn't seen; `files.ts` says what that window allows. A link, a folder, a pipe or a socket is refused as "Not a plain file."; a link in the way as "A folder in the way is not a folder."
+- A file past `FOLDER_FILE_MAX_BYTES` (32 MiB) gives its facts and `bytes: null`.
+- `bot.workspace` lists a link as a link and never follows it. A connection reads one folder at a time; a second is refused with `STILL_READING`. `engine` marks `bot.json` and `CLAUDE.md`, the engine's own files.
+- A read writes nothing.
+
+### Commands and skills
+
+What a bot's agent offers to run by name (`bots/agent-commands.ts`). A session reports the list as a `commands` event; the engine keeps the last one on the bot's row, with the agent and subscription it came under. `bot.commands` (a read, scope `read`) answers `{ commands, at }`, each entry `{ name, kind, description?, hint? }` with `kind` `command` or `skill`: the program's words, shown and never followed. The shell's bot carries `commandsRev`, which goes up each time the list differs; a report of the list as kept writes nothing. A bot whose agent or subscription changes has no list until a session reports again.
+
+A message runs as a command when a client sent it (`message.send` or `task.create`, first, queued or steered) and its text starts with `/` and a listed name, then a space or nothing. It then goes to the agent as written, with no note ahead. How the message came into the record decides, never how it reads: a task a bot started, a bot's message, a check-in's run and an import never run one.
+
+The Claude adapter reports the list. The Codex adapter reports none yet, so a Codex bot's list stays empty.
+
 ## How an adapter starts an agent
 
 `packages/agents/src/adapter.ts` is the interface. Code above an adapter reads its capabilities and its events, and never asks which agent it is.
 
-- `AgentAdapter`: `kind`, `capabilities()`, `openSession(input)`, and optionally `nameTask(input)`, one short call that returns a task's name.
-- `openSession` takes the bot's folder (`cwd`), the instructions to append, the environment, the engine's tool server and its token, a session id to resume, the model, effort and permission mode, and values no event may show.
+- `AgentAdapter`: `kind`, `capabilities()`, `openSession(input)`, and optionally `nameTask(input)`, one short call that returns a task's name, `look(input)` (see [Models and efforts](#models-and-efforts)) and `signInLaunch(input)`, which builds the program's own sign-in and starts nothing.
+- `openSession` takes the bot's folder (`cwd`), the instructions to append, the environment, a subscription's `home`, the engine's tool server and its token, a session id to resume, the model, effort, speed and permission mode, and values no event may show.
 - `AgentSession`: `subscribe`, `startTurn`, `steerTurn`, `interruptTurn` (stop), `respond` (answer a question or an approval) and `close`.
-- Events: `session` (starting, ready, closed, with the agent's own session id), `turn_started`, `message` (the whole text so far), `work_item`, `request` and `turn_ended` (finished, stopped, or failed with a kind such as `usage_limit` or `not_signed_in`).
+- Events: `session` (starting, ready, closed, with the agent's own session id), `turn_started`, `message` (the whole text so far), `work_item`, `request`, `turn_ended` (finished, stopped, or failed with a kind such as `usage_limit`, `not_signed_in` or `model_refused`), `limits` (see [Subscriptions](#subscriptions)) and `commands` (see [Commands and skills](#commands-and-skills)).
 - Capabilities: `canSteer`, `canResumeAfterRestart`, `permissionModes` and `hasSpeedOption`. An adapter offers only permission modes the agent enforces itself.
 
 The two adapters:
@@ -270,17 +397,77 @@ A new adapter would provide:
 - no event that shows a value from `secrets` or the tool server's token;
 - its kind in `AGENTS` (`packages/engine/src/wire/frames.ts`) and its adapter in `realAgents()` (`real.ts`). `test/real.test.ts` checks that the two lists match.
 
+### The engine's marks
+
+Where the engine writes its own words around words an agent is given, it marks them with a tag. `MARKS` in `packages/agents/src/marks.ts` is the one list: `clawtrate-note` (the note at each turn), `bot-message` (another bot's message, or a check-in's text), `attached-files`, `linked-tasks` and `conversation` (what a task is named from). `mark(name)` is the only code that puts a mark's tags together.
+
+`guardMarks` changes the `<` of anything in a text that reads as one of the listed marks: in any case, with control, format or space characters between its letters, or, up to a near `>`, in letters of other scripts that look like a mark's. The words the engine hands an agent go through it where the engine did not write them itself: a message's text (a person's, another bot's, a check-in's), a steered message, a tool's answer, and each name the engine puts in a line of its own (a bot, a file, a linked task). What an agent reads with its own tools does not, a bot's instruction files included.
+
+A mark not in the list is not guarded. So a new mark joins `MARKS`: `packages/agents/test/marks.test.ts` reads the strings in the sources of `packages/agents/src` and `packages/engine/src`, and fails on a tag the code writes that is neither in the list nor one of the tags it knows are not marks (`NOT_MARKS`).
+
+## Agents' programs
+
+### Models and efforts
+
+The models are the program's own list, read during a look (`look` in the adapter, run from `agents/setup.ts`). The engine keeps the last list read for each subscription (`subscription_state`) until a look replaces it, and the shell shows it on the agent's row as `models`, `modelsListed` and `modelsAt`. Every text is made one line and cut (`agents/models.ts`); the limits are on the wire: `MODELS_MAX` (50 models), `MODEL_EFFORTS_MAX` (10 efforts a model) and `MODEL_TEXT_MAX_CHARS` (100). Nothing in the list is ever taken as instructions.
+
+A look runs when a client follows the shell and the last one is more than `FOLLOW_LOOK_MS` (a minute) old, when a client calls `agents.look` (`read`), and at the end of an install or a sign-in. It has `LOOK_DEADLINE_MS` (20 seconds); a look cut short shows the program as not signed in.
+
+- **Codex**: the look starts one short-lived `codex app-server` to read the account anyway, and the models come with it, at every look.
+- **Claude**: the look runs `claude --version` and `claude auth status --json`. Only when signed in, and only when `whyReadModels` says the list could have changed, does it open one query that asks for the models, for at most `MODELS_READ_MS` (8 seconds): nothing is kept yet; the version, the sign-in or the plan differs from what was kept with the list; a person asked (`agents.look`); or the list is older than `MODELS_KEEP_MS` (a day), or `MODELS_EMPTY_KEEP_MS` (an hour) when the last read gave none. Otherwise no program is started for the models.
+
+What a turn runs on is the task's choice over the bot's, field by field (`choiceFor` in `turns/runner.ts`). `task.model.set` (`operate`) takes `model`, `effort` and `fast` for one task, `null` putting the bot's back. Nothing is checked against the list, which can be old or empty: the program judges. A running turn keeps what it began with; the next takes the change, in the same session unless a model or effort is dropped. A check-in's run and another bot's message run on the same choice as a person's message.
+
+Fast is off unless a client turned it on, with `bot.create`, `bot.update` or `task.model.set`; no tool of a bot's agent sets it. Even then it goes to the agent only when the kept list says the model can run fast; when it can't, the task's `fastUnavailable` says so.
+
+A program that will not run the turn's model, effort or speed fails the turn with `failureKind` `model-refused` and `failureMessage` `MODEL_REFUSED_LINE`.
+
+### Subscriptions
+
+A subscription is an agent program with a home folder of its own, which the person signed in outside the engine (`subscriptions/record.ts`). The engine only starts the program with that home: `CODEX_HOME` for Codex, `CLAUDE_CONFIG_DIR` for Claude. It reads nothing inside it. Each agent kind also has its default subscription, the program on its own home: not a row, always listed first, named `Default`, with the agent kind as its id.
+
+- `subscription.add` `{ agent, name, home }`, `subscription.rename` and `subscription.remove` need `manage`. The home is the full path of a folder. The engine resolves it as the system does, links followed, and stores and checks that folder: it must exist, may not be in the engine's own home, and may not be another subscription's of the same agent. A name is one line of 1 to `SUBSCRIPTION_NAME_MAX_CHARS` (60) characters, free among that agent's whatever its case. A default can't be changed. A subscription is removed only once no bot runs on it, a removed one included, until that bot is deleted for good.
+- A bot runs on one: `subscription` on `bot.create` and `bot.update`, of the bot's own agent; none or `null` is its agent's default. A bot whose agent changes with none named moves to the new agent's default. After a bot moves to another subscription, each of its tasks starts a fresh conversation at its next turn, with `FRESH_CONVERSATION_LINE`.
+- Before the engine starts the program for a task's session, and before each naming, the stored path must still name a folder, as the system resolves it, with no link along it (`ownFolder`). When it doesn't, a turn fails with `SUBSCRIPTION_HOME_CHANGED` and starts nothing, and a task is not named by its agent. A turn on a session already open isn't checked again, and another folder made at the same path passes.
+- `agents.look` and `agent.sign-in` take `{ subscription }` to look at or sign in that subscription's program.
+
+Limits come from the sessions themselves: a `limits` event carries windows (`id`, and `usedPercent`, `resetsAt`, `windowMinutes` when the program says) and maybe a plan. The engine merges each report into what it keeps: a window reported replaces the one of its id, one not reported stays, and a plan stays unless reported. The shell's subscription carries them as `limits`, with `seenAt`. A turn that stops on a usage limit sets the subscription's `out`, with `until` when the reset time names its zone. `out` is shown until that time, or, with none, until a turn on it is answered; a bot on another subscription goes on. `subscription.limits`, `subscription.out`, `subscription.back` and `subscription.models` come only from the engine: a client sending one is refused as an unknown command.
+
+A named subscription's row carries its own `models`, `modelsListed` and `modelsAt`, from its program's last look. A bot on it runs on that list ahead of its agent's. A default's row has an empty list, so the shell carries each list once, on the agent's row.
+
+### Installs
+
+`agent.install` `{ agent }` (`manage`) installs an agent's program with its maker's own installer (`agents/install.ts`). An engine started without `setUp` refuses it. It runs only on macOS; on another system it answers `failed` with `not-supported` and starts nothing. The agent's row shows the line it runs as `installCommand`.
+
+| Agent    | Installer                              | Hosts a redirect may lead to         |
+| -------- | -------------------------------------- | ------------------------------------ |
+| `claude` | `https://claude.ai/install.sh`         | `claude.ai`, `downloads.claude.ai`   |
+| `codex`  | `https://chatgpt.com/codex/install.sh` | `chatgpt.com`, `releases.openai.com` |
+
+- The fetch is exactly that address. Up to 5 redirects are followed by hand, only to those hosts, over HTTPS on the default port, with no credentials. One deadline, `INSTALLER_FETCH_MS` (60 seconds), runs across every redirect and byte, and an installer larger than `INSTALLER_MAX_BYTES` (256 KiB) is refused. Only a complete 200 is written, to a new `0700` folder of this attempt.
+- The start is `/usr/bin/lockf -k -s -t 0 <lock file> /bin/bash <the script>`. The lock file is one path for each agent under `~/Library/Application Support/Clawtrate/`, the desktop app's own for Claude Code, so two copies never install one agent at once. When the lock is held, `lockf` starts nothing.
+- The installer gets `HOME`, `LANG`, its agent's own variables (`CODEX_NON_INTERACTIVE=1` for Codex) and a fixed `PATH` from `installPath`: `/usr/bin:/bin:/usr/sbin:/sbin`, then the person's `~/.local/bin`. A home that is not absolute or holds a `:` is refused before anything is fetched.
+- `~/.local/bin` is on that `PATH` so that an installer does not add it to a shell profile. The proofs install both agents on a macOS runner and fail when any of `~/.profile`, `~/.bash_profile`, `~/.bashrc`, `~/.zprofile`, `~/.zshrc` or `~/.zshenv` is made or changed.
+- The engine never reads what an installer or a sign-in prints.
+
 ## Working on the branch
 
 - Branch from `clawtrate-engine-v2` and open your pull request against it.
 - Keep changes to shared lists additive: the scope tables, `DECIDERS`, `PROJECTORS`, `READERS`, the `index.ts` exports and `MIGRATIONS`. Add your entries; don't reorder or rename others'.
-- A schema change takes the next migration number. If another pull request takes the same number first, renumber yours.
+- A schema change takes the next migration number. If another pull request takes the same number first, renumber yours. Migrations merge in number order: a record runs only those above the version it has, so one merged after a higher number has run is never run on that record.
 - A field a client sees goes in `src/wire/frames.ts`.
 - Each change comes with its tests, using the scripted agent or a recording.
 
 ## What is untested on Windows today
 
-No code in the engine packages runs only on macOS. But CI runs their tests only in the `check` job, on Linux (`pnpm test`), and the engine's end-to-end specs (`pnpm e2e:engine`) only on Linux too. The `windows` and `macos` jobs run neither. So nothing below has run on Windows in CI.
+On Windows these refuse today, each with its line on standard error and exit 1:
+
+- `serve`, `pair`, `status`, `sharing off` and `tunnel off`: `clawtrate-engine <command> is not available on Windows yet.`, where `<command>` is the first word (`sharing`, `tunnel`).
+- `service install`, `uninstall` and `status`: `clawtrate-engine service is not available on Windows yet.`
+
+And these calls: `agent.install` answers `failed` with `not-supported` on every system but macOS, `agent.sign-in` on Windows, and the tunnel's look gives `not-supported` on every system but macOS and Linux. The engine's tests do not run on a Windows runner: CI runs them only in the `check` job, on Linux (`pnpm test`), and the engine's end-to-end specs (`pnpm e2e:engine`) only on Linux too. The `windows` and `macos` jobs run neither, and the proofs run only on macOS and Linux. So nothing below has run on Windows in CI. The open issues are #2107 to #2112.
+
+The install runs only on macOS (`/usr/bin/lockf`).
 
 Verified by reading the code:
 
