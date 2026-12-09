@@ -104,6 +104,8 @@ export const BOT_COPY_FILES_MAX = 500;
  * skills at their largest, with room for the rest.
  */
 export const BOT_COPY_MAX_BYTES = 40 * 1024 * 1024;
+/** And goes at most this many folders below a skill's own folder. */
+export const BOT_COPY_DEPTH_MAX = 8;
 /** How much of `MEMORY.md` the start-of-turn text carries. */
 export const TURN_MEMORY_MAX_BYTES = 16 * 1024;
 /** A file in a bot's folder past this many bytes is described, never read. */
@@ -458,7 +460,8 @@ interface Copy {
  * elsewhere too (a hard link) or anything else that is not a plain file or a folder is skipped. A
  * file of a skill is read as `readBytes` reads one, and a file that changes as it is read fails
  * the copy. Past a bound (`SKILL_MAX_BYTES` a skill, `BOT_COPY_FILES_MAX` files and folders,
- * `BOT_COPY_MAX_BYTES` in all) it fails as too large.
+ * `BOT_COPY_MAX_BYTES` in all, `BOT_COPY_DEPTH_MAX` folders below a skill's own) it fails as too
+ * large.
  */
 function readCopy(root: string, id: string): Copy {
   const { folder, folders, bot } = openBot(root, id);
@@ -485,10 +488,14 @@ function readCopy(root: string, id: string): Copy {
     }
     skills.push(entry);
   };
-  /** Each plain file and folder below `parts`, with the bytes of the skill so far. */
-  const copyFolder = (parts: string[], size: number): number => {
-    const at = walk(folder, parts, false);
-    if (at === undefined) return size;
+  /**
+   * Each plain file and folder below the folder at `parts`, the last of the checked folders `at`,
+   * with the bytes of the skill so far.
+   */
+  const copyFolder = (at: Folder[], parts: string[], size: number): number => {
+    if (parts.length - 2 > BOT_COPY_DEPTH_MAX) {
+      throw new BotError("too-large", "a skill's folders go too deep to copy");
+    }
     add({ parts });
     const entries = readdirSync(join(folder, ...parts), { withFileTypes: true })
       .filter((entry) => plain(entry.name))
@@ -496,7 +503,12 @@ function readCopy(root: string, id: string): Copy {
     for (const entry of entries) {
       const path = [...parts, entry.name];
       if (entry.isDirectory()) {
-        size = copyFolder(path, size);
+        // Seen from its checked parent, and the folders above it checked again once.
+        const below = seeFolder(join(folder, ...path));
+        if (below === undefined) continue;
+        const chain = [...at, below];
+        confirmFolders(chain);
+        size = copyFolder(chain, path, size);
         continue;
       }
       const seen = entryAt(join(folder, ...path));
@@ -521,7 +533,8 @@ function readCopy(root: string, id: string): Copy {
       if (head?.isFile() !== true || head.nlink !== 1) continue;
       if (!made) add({ parts: ["skills"] });
       made = true;
-      copyFolder(["skills", name], 0);
+      const skill = walk(folder, ["skills", name], false);
+      if (skill !== undefined) copyFolder(skill, ["skills", name], 0);
     }
   }
   return { agents, soul, picture, skills };

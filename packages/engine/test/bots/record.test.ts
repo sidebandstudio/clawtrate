@@ -18,6 +18,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
+  BOT_COPY_DEPTH_MAX,
   BOT_COPY_FILES_MAX,
   BOT_COPY_MAX_BYTES,
   BOT_FILE_MAX_BYTES,
@@ -1379,6 +1380,28 @@ describe("a copy of a bot", () => {
     rmSync(join(from, "skills"), { recursive: true });
     await left();
     expect(readdirSync(w.root).filter((name) => name.startsWith("."))).toEqual([]);
+  });
+
+  it("copies a skill's folders down to the depth bound, at once, and fails one folder past it", async () => {
+    const w = worked();
+    const from = await w.source();
+    const chain = (depth: number) => Array.from({ length: depth }, () => "a").join("/");
+    write(from, "skills/deep/SKILL.md", "Deep.");
+    write(from, `skills/deep/${chain(BOT_COPY_DEPTH_MAX)}/end.md`, "End.");
+    const started = Date.now();
+    w.duplicate({ botId: "notes", name: "At" });
+    await w.worker.drain();
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(w.status("at")).toEqual(["ready", null]);
+    const end = `skills/deep/${chain(BOT_COPY_DEPTH_MAX)}/end.md`;
+    expect(readFileSync(join(w.root, "at", end), "utf8")).toBe("End.");
+
+    const folders = readdirSync(w.root).sort();
+    mkdirSync(join(from, `skills/deep/${chain(BOT_COPY_DEPTH_MAX + 1)}`));
+    w.duplicate({ botId: "notes", name: "Past" });
+    await w.worker.drain();
+    expect(w.status("past")).toEqual(["failed", "too-large"]);
+    expect(readdirSync(w.root).sort()).toEqual(folders);
   });
 
   it("makes one bot for one command id given twice", async () => {
