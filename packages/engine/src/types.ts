@@ -80,6 +80,8 @@ export interface Receipt {
   error: string | null;
   /** The ids the command's decider made, in order (a new task's id, a message's); empty when refused. */
   made: string[];
+  /** For a refusal of one of the ids the command sent, that id; null otherwise. */
+  refusedFor: string | null;
 }
 
 /** What a decider may read. */
@@ -124,7 +126,9 @@ export interface StateView extends BotView, CheckInView, ImportView, Subscriptio
 
 export type Decision =
   /** `made`: ids the decider chose itself, given back before those `newId` made. */
-  { events: NewEvent[]; effects: NewEffect[]; made?: string[] } | { refused: string };
+  | { events: NewEvent[]; effects: NewEffect[]; made?: string[] }
+  /** `refusedFor`: when it is refused for one of the ids the command sent, that id. */
+  | { refused: string; refusedFor?: string };
 
 /** Pure: no I/O, no clock, no ids of its own. The time is the command's and ids come from `newId`. */
 export type Decider = (state: StateView, command: Command, newId: () => string) => Decision;

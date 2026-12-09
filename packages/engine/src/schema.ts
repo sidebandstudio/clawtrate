@@ -479,8 +479,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: 20,
     // Whether a client sent the message, with `message.send`: only such a message can run one of
-    // the bot's agent's commands. One from before is taken as not.
-    sql: "ALTER TABLE messages ADD COLUMN by_client INTEGER NOT NULL DEFAULT 0;",
+    // the bot's agent's commands. One from before is taken as not. And the id a refusal was for,
+    // when it was for one of the ids its command sent, so a repeat answers with it too.
+    sql: `
+      ALTER TABLE messages ADD COLUMN by_client INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE receipts ADD COLUMN refused_for TEXT;
+    `,
   },
 ];
 

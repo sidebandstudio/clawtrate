@@ -5,7 +5,8 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
 /** Takes the client's mark's migration back out, for a test that stands in for a record from before it. */
-export const BEFORE_CLIENT_MARK = "ALTER TABLE messages DROP COLUMN by_client;";
+export const BEFORE_CLIENT_MARK =
+  "ALTER TABLE messages DROP COLUMN by_client; ALTER TABLE receipts DROP COLUMN refused_for;";
 
 /** Takes the message links' migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_MESSAGE_LINKS = `${BEFORE_CLIENT_MARK} ALTER TABLE messages DROP COLUMN links_json;`;

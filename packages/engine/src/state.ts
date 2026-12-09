@@ -83,7 +83,9 @@ export function stateView(db: DatabaseSync): StateView {
       return row === undefined ? undefined : toTask(row);
     },
     messages(taskId) {
-      const rows = db.prepare("SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal").all(taskId);
+      const rows = db
+        .prepare("SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal")
+        .all(taskId);
       return toMessages(db, rows);
     },
     message(id) {

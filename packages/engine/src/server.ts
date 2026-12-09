@@ -320,12 +320,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // it links it.
     const links = kind === "message.send" ? payload.links : undefined;
     if (Array.isArray(links) && links.length > 0 && !scopes.includes(FOLLOW_SCOPE)) {
-      return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
+      const [first] = links as unknown[];
+      const refused = typeof first === "string" ? { taskId: first } : {};
+      return { t: "result", id, ok: false, reason: LINK_NOT_YOURS, ...refused };
     }
     try {
       const { committed, receipt } = record.commit({ id, kind, payload, at: clock.now() });
       if (receipt.status === "refused") {
-        return { t: "result", id, ok: false, reason: receipt.error ?? "refused" };
+        const { refusedFor } = receipt;
+        const reason = receipt.error ?? "refused";
+        return {
+          t: "result",
+          id,
+          ok: false,
+          reason,
+          ...(refusedFor !== null && { taskId: refusedFor }),
+        };
       }
       const { resultSequence: sequence, made } = receipt;
       return { t: "result", id, ok: true, committed, sequence, made };

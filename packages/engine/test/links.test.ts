@@ -10,7 +10,7 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
-import { LINK_ARCHIVED, LINK_NOT_YOURS } from "../src/turns/commands.ts";
+import { LINK_ARCHIVED, LINK_GONE, LINK_NOT_YOURS } from "../src/turns/commands.ts";
 import { MAX_MESSAGE_LINKS } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import {
@@ -205,20 +205,47 @@ describe("a message that links tasks", () => {
     await command(peer, "task.delete", { taskId: deleted });
     const other = await newTask(peer, botId, "Other");
     const many = Array.from({ length: MAX_MESSAGE_LINKS + 1 }, (_, n) => `task-${n}`);
-    for (const [links, reason] of [
-      [other, "A message links threads by their ids."],
-      [[other, 7], "A message links threads by their ids."],
-      [many, `A message links at most ${MAX_MESSAGE_LINKS} threads.`],
-      [[other, other], "A thread is linked twice."],
-      [[other, taskId], "A message can't link its own thread."],
-      [[other, "no-such-task"], "That thread does not exist."],
-      [[deleted], "That thread does not exist."],
-      [[other, archived], LINK_ARCHIVED],
+    // A refusal for one link names it beside the sentence; one about the whole list names none.
+    for (const [links, reason, refusedFor] of [
+      [other, "A message links threads by their ids.", undefined],
+      [[other, 7], "A message links threads by their ids.", undefined],
+      [many, `A message links at most ${MAX_MESSAGE_LINKS} threads.`, undefined],
+      [[other, other], "A thread is linked twice.", other],
+      [[other, taskId], "A message can't link its own thread.", taskId],
+      [[other, "no-such-task"], LINK_GONE, "no-such-task"],
+      [[deleted], LINK_GONE, deleted],
+      [[other, archived], LINK_ARCHIVED, archived],
     ] as const) {
       expect(
         await command(peer, "message.send", { taskId, text: "See", links }),
         JSON.stringify(links),
-      ).toMatchObject({ ok: false, reason });
+      ).toEqual({
+        t: "result",
+        id: expect.any(String),
+        ok: false,
+        reason,
+        ...(refusedFor === undefined ? {} : { taskId: refusedFor }),
+      });
+    }
+    // The same command again is answered as it was, its link named too.
+    for (let n = 0; n < 2; n++) {
+      peer.send({
+        t: "command",
+        id: "again",
+        kind: "message.send",
+        payload: {
+          taskId,
+          text: "See",
+          links: [archived],
+        },
+      });
+      expect(await until(peer, (frame) => frame.t === "result")).toEqual({
+        t: "result",
+        id: "again",
+        ok: false,
+        reason: LINK_ARCHIVED,
+        taskId: archived,
+      });
     }
     expect(people(await snapshot(peer, taskId))).toEqual([]);
     expect(await command(peer, "message.send", { taskId, text: "See", links: [] })).toMatchObject({
@@ -235,7 +262,7 @@ describe("a message that links tasks", () => {
     expect(await sender.next()).toMatchObject({ t: "welcome", scopes: ["operate"] });
     expect(
       await command(sender, "message.send", { taskId, text: "See", links: [other] }),
-    ).toMatchObject({ ok: false, reason: LINK_NOT_YOURS });
+    ).toMatchObject({ ok: false, reason: LINK_NOT_YOURS, taskId: other });
     expect(await command(sender, "message.send", { taskId, text: "See" })).toMatchObject({
       ok: true,
     });

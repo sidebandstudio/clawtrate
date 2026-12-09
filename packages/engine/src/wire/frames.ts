@@ -610,7 +610,11 @@ export type ServerFrame =
     }
   | { t: "refused"; reason: RefusedReason }
   | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
-  | { t: "result"; id: string; ok: false; reason: string }
+  /**
+   * A refused command. `taskId`, when it was refused for one task it named (a link of
+   * `message.send` that cannot be made), is that task's id as the command sent it.
+   */
+  | { t: "result"; id: string; ok: false; reason: string; taskId?: string }
   | { t: "answer"; id: string; ok: true; value: unknown }
   | { t: "answer"; id: string; ok: false; reason: string }
   | ({ t: "shell" } & Shell)

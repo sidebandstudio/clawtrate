@@ -153,14 +153,14 @@ export const LINK_NOT_YOURS = "You can't link a thread you can't read.";
 
 /**
  * The tasks a person's message to the task links, from their ids, each with its name as it is
- * now; or why they are refused. Only a person's own command links one: nothing reads a message's
- * words for them.
+ * now; or why they are refused, with the id of the one refused when it is one. Only a person's own
+ * command links one: nothing reads a message's words for them.
  */
 function messageLinks(
   state: StateView,
   taskId: string,
   ids: unknown,
-): { links: TaskLink[] } | { refused: string } {
+): { links: TaskLink[] } | { refused: string; refusedFor?: string } {
   if (ids === undefined) return { links: [] };
   if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
     return { refused: "A message links threads by their ids." };
@@ -168,15 +168,18 @@ function messageLinks(
   if (ids.length > MAX_MESSAGE_LINKS) {
     return { refused: `A message links at most ${MAX_MESSAGE_LINKS} threads.` };
   }
-  if (new Set(ids).size !== ids.length) return { refused: "A thread is linked twice." };
   const links: TaskLink[] = [];
+  const seen = new Set<string>();
   for (const id of ids as string[]) {
-    if (id === taskId) return { refused: "A message can't link its own thread." };
+    const refused = (reason: string) => ({ refused: reason, refusedFor: id });
+    if (seen.has(id)) return refused("A thread is linked twice.");
+    seen.add(id);
+    if (id === taskId) return refused("A message can't link its own thread.");
+    // A person picks a thread that is there: one that is not has gone since.
     const linked = state.task(id);
-    if (linked === undefined) return { refused: "That thread does not exist." };
     const now = state.linkState(id);
-    if (now === "gone") return { refused: LINK_GONE };
-    if (now === "archived") return { refused: LINK_ARCHIVED };
+    if (linked === undefined || now === "gone") return refused(LINK_GONE);
+    if (now === "archived") return refused(LINK_ARCHIVED);
     const name = cleanText(linked.title, TITLE_MAX_CHARS) || UNTITLED;
     links.push({ taskId: linked.id, name, state: now });
   }
