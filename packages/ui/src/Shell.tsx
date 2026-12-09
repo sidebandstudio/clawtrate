@@ -6,7 +6,6 @@ import {
   mapSessionRow,
   MAX_BOTS,
   NOT_OPEN_IN_VIEW,
-  type Bot,
   type BridgeCommand,
   type ClawtrateState,
   type HostInfo,
@@ -1459,14 +1458,9 @@ export function Shell({
           updating={updating}
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={interactive ? openNewBot : null}
-          // The engine doesn't copy, export or import a bot: the rail offers none of them.
-          {...(state.connection.engine
-            ? {}
-            : {
-                onDuplicateBot: (each: Bot) => setDuplicating({ id: each.id, name: each.name }),
-                onExportBot: (each: Bot) => setExporting({ id: each.id, name: each.name }),
-                onImportBot: () => setImporting(true),
-              })}
+          onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+          onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
+          onImportBot={() => setImporting(true)}
           importReason={importUnavailable(copyOffer(state.connection, info))}
           duplicateReason={(name) => copyUnavailable(name, copyOffer(state.connection, info))}
           routines={state.routines.routines}
@@ -1624,13 +1618,8 @@ export function Shell({
                   onDeleteBot={(each) =>
                     setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
                   }
-                  {...(state.connection.engine
-                    ? {}
-                    : {
-                        onDuplicateBot: (each: Bot) =>
-                          setDuplicating({ id: each.id, name: each.name }),
-                        onExportBot: (each: Bot) => setExporting({ id: each.id, name: each.name }),
-                      })}
+                  onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+                  onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
                   onMessageBot={messageFromPane}
                   drawer={drawerOpen}
                   edge={

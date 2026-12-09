@@ -154,6 +154,8 @@ export function DuplicateBot({
   const kept = "source" in phase ? keptAlone(phase.source, accounts) : null;
   const shared = "source" in phase ? sharedAccounts(phase.source, accounts) : [];
   const offer = copyOffer(connection, info);
+  // The engine copies the bot whole in one write: the dialog is its name, and the copy opens.
+  const engine = connection.engine === true;
   const busy =
     phase.at === "making" ||
     (phase.at === "result" && phase.working !== undefined) ||
@@ -198,6 +200,8 @@ export function DuplicateBot({
     } else if (outcome.kind === "unconfirmed") {
       setPhase({ at: "unconfirmed", source, listed: outcome.listed, botId: outcome.botId });
       setSaid("Couldn't confirm creation");
+    } else if (engine) {
+      onClose(outcome.plan.botId);
     } else {
       setPhase({ at: "result", source, plan: outcome.plan });
       setSaid(copyEnding(outcome.plan, source.name).announce);
@@ -208,9 +212,9 @@ export function DuplicateBot({
   const send = (source: BotCopySource) => {
     const named = copyName(name);
     if (named === null) return;
-    const wanted = cleanJob(job ?? source.job ?? "");
-    if (wanted === "") return;
-    const items = [...ticked].filter((item) =>
+    const wanted = engine ? "" : cleanJob(job ?? source.job ?? "");
+    if (wanted === "" && !engine) return;
+    const items = [...(engine ? [] : ticked)].filter((item) =>
       checklist(source, accounts, ticked).some((each) => each.item === item),
     );
     if (items.includes("model") && kept && !choice.chosen) return;
@@ -444,7 +448,7 @@ export function DuplicateBot({
   } else {
     const source = phase.source;
     const making = phase.at === "making";
-    const items = checklist(source, accounts, ticked);
+    const items = engine ? [] : checklist(source, accounts, ticked);
     const needsChoice =
       ticked.has("model") && kept !== null && items.some((each) => each.item === "model");
     const named = copyName(name);
@@ -453,7 +457,7 @@ export function DuplicateBot({
       !making &&
       offer === "ready" &&
       named !== null &&
-      jobGiven(jobText) &&
+      (engine || jobGiven(jobText)) &&
       sameStamp(gatewayStamp(connection), source.stamp) &&
       connection.connectedAt === source.stamp.connectedAt &&
       (!needsChoice || choice.chosen);
@@ -489,12 +493,16 @@ export function DuplicateBot({
             </Note>
           </div>
         )}
-        <JobField value={jobText} onChange={setJob} disabled={making} testId="copy-job" />
-        <h3 className="b-group b-copy-heading">
-          {COPIED_HEADING} <InfoTip id="b-copy-unlinked" about="copies" />
-        </h3>
-        <InfoCard id="b-copy-unlinked">{UNLINKED_LINE(source.name)}</InfoCard>
-        <ul className="b-copy-checks" data-testid="copy-checks">
+        {!engine && (
+          <JobField value={jobText} onChange={setJob} disabled={making} testId="copy-job" />
+        )}
+        {!engine && (
+          <h3 className="b-group b-copy-heading">
+            {COPIED_HEADING} <InfoTip id="b-copy-unlinked" about="copies" />
+          </h3>
+        )}
+        {!engine && <InfoCard id="b-copy-unlinked">{UNLINKED_LINE(source.name)}</InfoCard>}
+        <ul className="b-copy-checks" data-testid="copy-checks" hidden={engine}>
           {items.map((each) => (
             <li key={each.item}>
               <label className="b-delete-check b-copy-check">
@@ -568,12 +576,14 @@ export function DuplicateBot({
             </li>
           ))}
         </ul>
-        <h3 className="b-group">{NOT_COPIED_HEADING}</h3>
-        <ul className="b-list" data-testid="copy-not">
-          {notCopied(source, accounts).map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
+        {!engine && <h3 className="b-group">{NOT_COPIED_HEADING}</h3>}
+        {!engine && (
+          <ul className="b-list" data-testid="copy-not">
+            {notCopied(source, accounts).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        )}
       </>
     );
     foot = (

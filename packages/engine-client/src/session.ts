@@ -15,6 +15,7 @@ import {
 import type { EngineClient } from "./client.ts";
 import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
+import { BOT_COPY_COMMANDS } from "./commands/bot-copy.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
 import { FILE_COMMANDS } from "./commands/files.ts";
 import { EXTRA_COMMANDS } from "./commands/extras.ts";
@@ -78,6 +79,7 @@ export const ANSWERED: Handlers = {
   ...TASK_LIST_COMMANDS,
   ...BOT_COMMANDS,
   ...BOT_ADMIN_COMMANDS,
+  ...BOT_COPY_COMMANDS,
   ...ACCOUNT_COMMANDS,
   ...MODEL_COMMANDS,
   ...MENU_COMMANDS,
