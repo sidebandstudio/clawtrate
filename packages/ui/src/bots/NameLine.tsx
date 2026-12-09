@@ -273,7 +273,8 @@ export function NameLine({ bot, onAnnounce }: { bot: Bot; onAnnounce: (text: str
 }
 
 /**
- * On the engine, a bot's own rename, in place in its task, in the words above. Undo is offered
+ * On the engine, a bot's own rename, in place in its task, in the words above (the same as
+ * `engineLineWords` gives, its names isolated here). Undo is offered
  * while the line isn't undone, the bot's last rename is this one, and this connection may change
  * bots; "Back to <from>." once the record says it is undone, on every device. A refusal is said
  * after the line, and Undo goes; a change that failed keeps it.

@@ -17,6 +17,7 @@ import {
 import { useContext, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { OpenTaskContext, type OpenTask } from "../cards/context.tsx";
+import { engineLineWords } from "../engine-lines.ts";
 import { CloseIcon } from "../icons.tsx";
 import { MADE_SETUP_ASK, requestSetupAsk, type SetupAsk } from "./setup-ask.ts";
 
@@ -173,11 +174,7 @@ export function MadeLine({
       botMainConversationKey(line.botId, state.tasksByBot[line.botId]),
       openTask,
     );
-  const words = line.undone
-    ? `${line.name} was removed.`
-    : removing
-      ? `Removing ${line.name}…`
-      : `${maker} made ${line.name}.`;
+  const words = engineLineWords(line, maker, removing)?.before;
   return (
     <section
       className="c-composer-note name-line engine-note made-line"
