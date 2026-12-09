@@ -248,6 +248,40 @@
   overflow-wrap: anywhere;
 }
 
+.fr-code[data-face="code"] > code {
+  font-size: 17px;
+  letter-spacing: 2px;
+  color: var(--text);
+}
+
+.fr-paste {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--text);
+}
+
+.fr-paste::placeholder {
+  color: var(--text-faint);
+}
+
+.fr-paste:focus {
+  outline: none;
+}
+
+.fr-code:focus-within {
+  border-color: var(--border-strong);
+}
+
+.fr-part .fr-note {
+  margin-left: auto;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
 .fr-code > .button {
   flex: none;
 }

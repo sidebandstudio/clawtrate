@@ -646,9 +646,15 @@ export type AgentInstallEnd =
         | "cannot-start";
     };
 
-/** How `signInAgent` started: the engine's own answer, which holds no address or code. */
+/**
+ * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
+ * code, are for the screen that asked alone: never kept in the state, a log or an error.
+ */
 export type AgentSignInStart =
-  { result: "started" | "already" } | { result: "failed"; reason: string };
+  | { result: "started" | "already" }
+  | { result: "started"; way: "paste"; url: string; expiresAt: number }
+  | { result: "started"; way: "device"; url: string; code: string; expiresAt: number }
+  | { result: "failed"; reason: string };
 
 /**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as

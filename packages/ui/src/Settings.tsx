@@ -5,6 +5,8 @@
 // connection's facts on its Details page. A modal dialog: focus stays inside it,
 // Escape closes it, and focus returns to where it was.
 
+import { requestAgentsPage } from "./setup/agents-page.ts";
+import { FIRST_RUN_WORDS } from "./setup/first-run-words.ts";
 import {
   INTERACTIVE_SCOPES,
   LOCAL_ROUTE_ONLY,
@@ -1679,6 +1681,26 @@ export function Settings({
             </button>
           )}
         </div>
+        {/* What the bots run on, the first run's page, opened again. */}
+        {connection.canAdmin && (
+          <div>
+            <button
+              type="button"
+              className="b-open settings-card-row"
+              data-page="agents"
+              onClick={() => {
+                if (requestAgentsPage()) onClose();
+              }}
+            >
+              <span className="settings-card-text">
+                <span className="settings-card-title">{FIRST_RUN_WORDS.again}</span>
+              </span>
+              <span className="settings-card-open" aria-hidden="true">
+                <ChevronIcon />
+              </span>
+            </button>
+          </div>
+        )}
         <NotYetRow thing="Connecting a phone" />
       </div>
       {phoneCard}

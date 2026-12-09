@@ -4,6 +4,8 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { requestAgentsPage } from "./setup/agents-page.ts";
+import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";
 import {
   echoesRunError,
@@ -210,7 +212,7 @@ export function RunEnding({
   const bridge = useBridge();
   const announce = useAnnounce();
   const openHelp = useOpenHelp();
-  const { bots, connection, computerUseUndo } = useClawtrateState();
+  const { bots, connection, computerUseUndo, accounts } = useClawtrateState();
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -326,6 +328,39 @@ export function RunEnding({
   }
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
+  // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
+  // the first-run page at that agent's row.
+  const agent = accounts.bindings.find((each) => each.botId === bot.id)?.provider;
+  const missing = run.error?.kind === "not-found";
+  if (
+    connection?.engine === true &&
+    (agent === "claude" || agent === "codex") &&
+    (missing || run.error?.kind === "not-signed-in")
+  ) {
+    const where = connection.computer ?? "this computer";
+    const name = AGENT_FACTS[agent].name;
+    return (
+      <div className="card turn-error" data-testid="agent-missing" data-run={run.id}>
+        <p className="turn-error-title">{FR.cantAnswer(bot.name)}</p>
+        <p className="turn-error-reason">
+          {missing ? FR.notOn(name, where) : FR.notSignedInOn(name, where)}
+        </p>
+        {connection.canAdmin && (
+          <div className="turn-error-actions">
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-variant="primary"
+              onClick={() => requestAgentsPage(agent)}
+            >
+              {missing ? FR.setUp : FR.signIn}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
   // A message the gateway couldn't run: why, and the ways forward (#663).
   const error = turnErrorOf(
     run,
