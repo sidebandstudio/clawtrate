@@ -828,6 +828,8 @@ export function turnErrorOf(
   transcript: Transcript,
   taskKey: string,
   bot: string,
+  /** On the engine: the engine's limit stopped it, set now perhaps to another length. */
+  engine = false,
 ) {
   // No message is known to have started it: said to be for an earlier one, with no Try again.
   const earlier = forEarlierMessage(run, transcript);
@@ -847,7 +849,9 @@ export function turnErrorOf(
   const title = notRun
     ? notRun.title
     : ending.kind === "turn-limit"
-      ? `${bot}'s turn reached its ${ending.minutes} minute limit`
+      ? engine
+        ? `${bot}'s turn reached the time limit`
+        : `${bot}'s turn reached its ${ending.minutes} minute limit`
       : ending.kind === "gateway-timeout"
         ? `${bot}'s turn reached the gateway's time limit`
         : failedTurnTitle(bot, earlier);
@@ -868,7 +872,9 @@ export function turnErrorOf(
         ? `${notRun.reason} Try again.`
         : notRun.reason
     : ending.kind === "turn-limit"
-      ? "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off."
+      ? engine
+        ? "Clawtrate stopped it at the turn time limit in Settings. Send a message to pick up where it left off."
+        : "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off."
       : ending.kind === "gateway-timeout"
         ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
         : ending.kind === "failed"

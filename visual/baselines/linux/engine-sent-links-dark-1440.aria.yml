@@ -103,7 +103,10 @@
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - paragraph: Check these against the disk report
-    - paragraph: Log cleanup on every machine in the rack before the disks fill up · Archived Old backups · No longer there
+    - paragraph:
+      - text: Log cleanup on every machine in the rack before the disks fill up · Archived
+      - button "Unlink Log cleanup on every machine in the rack before the disks fill up"
+      - text: Old backups · No longer there
     - toolbar "Message actions":
       - button "Add a reaction"
       - button "Reply in a thread"
