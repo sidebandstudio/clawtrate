@@ -5,6 +5,7 @@
 // values are facts and nothing is offered. A bot's own model and effort stay in its settings.
 
 import {
+  FAST_MODE_COST,
   isFast,
   parseModelRef,
   taskFastLine,
@@ -270,7 +271,9 @@ export function TaskModel({
   // The task's fast mode, as its row says, and where from: the bot's own default or the
   // gateway's is told apart only from a config this device read (its bots' settings).
   const binding = accounts.bindings.find((each) => each.botId === task.botId);
-  const fastLine = taskFastLine(task.fast, bot.name, binding);
+  // What it costs, under every fast switch, after where the task's setting comes from.
+  const from = taskFastLine(task.fast, bot.name, binding);
+  const fastLine = from ? `${from}. ${FAST_MODE_COST}` : FAST_MODE_COST;
   const fastSwitch = (modelRow: CatalogModel | undefined, offered: boolean) => {
     // No switch where the gateway reports no fast mode, or confirms it does nothing for the model;
     // on the engine, only where its agent's list says the model can run fast.

@@ -9,6 +9,7 @@ import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FAST_MODE_COST as COST } from "../packages/core/src/fast-mode.ts";
 import { ACCOUNT_CLIENTS } from "../tools/dev-gateway/src/account-checks.ts";
 import { instancePorts, openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
 import { HOLD_PATH } from "../tools/dev-gateway/src/fake-provider.ts";
@@ -265,9 +266,9 @@ test("F-045: a task's fast mode: each press written for that task alone, as pres
   const line = page.getByTestId("task-fast-mode-line");
   const composer = page.getByTestId("composer-input");
 
-  // Nothing set: off, and no line.
+  // Nothing set: off, and only what it costs.
   await expect(toggle).toHaveAttribute("aria-checked", "false", { timeout: 30_000 });
-  await expect(line).toHaveCount(0);
+  await expect(line).toHaveText(COST);
   expect(await row(taskKey)).toMatchObject({
     effectiveFastMode: false,
     effectiveFastModeSource: "default",
@@ -278,12 +279,12 @@ test("F-045: a task's fast mode: each press written for that task alone, as pres
   await botFastDefault(true);
   await turn(composer, "#read One more look.");
   await expect(toggle).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
-  await expect(line).toHaveText("From Sparrow's or the gateway's default");
+  await expect(line).toHaveText(`From Sparrow's or the gateway's default. ${COST}`);
 
   // Off, for this task alone: written as false, the task's own from now on.
   await expect(toggle).toBeEnabled({ timeout: 30_000 });
   await toggle.click();
-  await expect(line).toHaveText("Set for this task", { timeout: 30_000 });
+  await expect(line).toHaveText(`Set for this task. ${COST}`, { timeout: 30_000 });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   expect(await row(taskKey)).toMatchObject({
     fastMode: false,
@@ -295,7 +296,7 @@ test("F-045: a task's fast mode: each press written for that task alone, as pres
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
   await expect(changeLines().last()).toHaveText("Fast mode on · from the next turn");
-  await expect(line).toHaveText("Set for this task");
+  await expect(line).toHaveText(`Set for this task. ${COST}`);
   expect(await row(taskKey)).toMatchObject({
     fastMode: true,
     effectiveFastMode: true,
