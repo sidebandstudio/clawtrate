@@ -14,7 +14,6 @@ import type {
   SlashCommand,
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
-  AgentCommand,
   AgentEvent,
   AgentSession,
   LimitWindow,
@@ -28,7 +27,7 @@ import type {
   TurnInput,
 } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
-import { agentCommands } from "../commands.ts";
+import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { turnText } from "../context.ts";
 import { isPicture } from "../files.ts";
 import { OpenWork } from "../settle.ts";
@@ -387,16 +386,23 @@ export class ClaudeSession implements AgentSession {
    * Reports what Claude Code offers, from its first frame on, when it differs from the last
    * report: its full rows (from the start request's answer, then from each change) or, until it
    * has given them, the names that frame lists. A name the frame lists among its skills is a
-   * skill; one it says only works in its own terminal is left out.
+   * skill; one it says only works in its own terminal is left out. A row marked `builtin` is
+   * Claude Code's own; a row without it is the person's, the bot's, a plugin's or a tool server's,
+   * but only when some row in the list is marked: a list that marks none (names alone, or a
+   * Claude Code that does not mark) counts every command in it as Claude Code's own. Of those only
+   * the ones `KEPT_OWN_COMMANDS` names are kept.
    */
   #offered() {
     const { rows, names } = this.#offers;
     if (names === null) return;
     const skills = new Set(this.#offers.skills);
     const terminal = new Set(this.#offers.terminal);
-    const given: readonly Pick<SlashCommand, "name" | "description" | "argumentHint">[] =
-      rows ?? names.map((name) => ({ name, description: "", argumentHint: "" }));
-    const entries: AgentCommand[] = given.flatMap((row) =>
+    const given: readonly Pick<
+      SlashCommand,
+      "name" | "description" | "argumentHint" | "builtin"
+    >[] = rows ?? names.map((name) => ({ name, description: "", argumentHint: "" }));
+    const marked = given.some((row) => row?.builtin === true);
+    const entries: OfferedCommand[] = given.flatMap((row) =>
       typeof row !== "object" || row === null || terminal.has(row.name)
         ? []
         : [
@@ -405,10 +411,11 @@ export class ClaudeSession implements AgentSession {
               kind: skills.has(row.name) ? "skill" : "command",
               description: row.description,
               hint: row.argumentHint,
+              builtin: marked ? row.builtin === true : true,
             },
           ],
     );
-    const commands = agentCommands(entries);
+    const commands = agentCommands(entries, KEPT_OWN_COMMANDS.claude);
     const shown = JSON.stringify(commands);
     if (shown === this.#reported) return;
     this.#reported = shown;
@@ -513,7 +520,9 @@ export class ClaudeSession implements AgentSession {
   /**
    * The note first, then any file that is not sent as a picture named in a marked line, then the
    * tasks the person linked in another marked line, then the person's words (a command's words
-   * first, those lines after); each picture ahead of them all, as a picture.
+   * first, those lines after); each picture ahead of them all, as a picture. Words that start with
+   * "/" but are not one of the commands kept are sent with `client_composed`, which Claude Code
+   * delivers as written, with no command run (nor an `@path` expanded) for that message.
    */
   #message(input: SteerInput & Pick<TurnInput, "context" | "command">): SDKUserMessage {
     const pictures: PictureBlock[] = [];
@@ -529,11 +538,13 @@ export class ClaudeSession implements AgentSession {
         ? text
         : [...pictures, ...(text === "" ? [] : [{ type: "text" as const, text }])];
     const uuid = this.#deps.newUuid() as NonNullable<SDKUserMessage["uuid"]>;
+    const plain = input.command !== true && /^\s*\//u.test(text);
     return {
       type: "user",
       message: { role: "user", content },
       parent_tool_use_id: null,
       uuid,
+      ...(plain ? { client_composed: true as const } : {}),
     };
   }
 

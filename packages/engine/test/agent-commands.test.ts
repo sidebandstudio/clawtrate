@@ -14,6 +14,7 @@ import {
   ScriptedAgent,
   type AgentAdapter,
   type AgentCommand,
+  type OfferedCommand,
   type ScriptStep,
   type TurnInput,
 } from "@clawtrate/agents";
@@ -255,6 +256,28 @@ describe("what a bot's agent offers by name", () => {
     expect(skill?.context).toBeUndefined();
     // A name the agent did not list is the person's words, with the note ahead as always.
     expect(unlisted).toMatchObject({ text: "/deploy now", context: expect.any(String) });
+  });
+
+  it("keeps none of the program's own commands it is not told to, and sends such a name as words", async () => {
+    const e = await engine();
+    const { botId, taskId } = await newBot(e.peer);
+    // The program's own, as an adapter marks them: kept only on that program's named list.
+    const MODEL: OfferedCommand = { name: "model", kind: "command", builtin: true };
+    e.scripts.push([[offers([REVIEW, MODEL, PDF]), SAY], [SAY], [SAY]]);
+    await turn(e.peer, taskId, 1);
+    expect(await read(e.peer, "bot.commands", { botId })).toEqual({
+      commands: [
+        { ...REVIEW, source: "agent" },
+        { ...PDF, source: "agent" },
+      ],
+      at: expect.any(Number),
+    });
+    await turn(e.peer, taskId, 2, "/model x");
+    await turn(e.peer, taskId, 3, "/review main");
+    const [, words, kept] = e.started();
+    expect(words).toMatchObject({ text: "/model x", context: expect.any(String) });
+    expect(words?.command).toBeUndefined();
+    expect(kept).toMatchObject({ text: "/review main", command: true });
   });
 });
 
