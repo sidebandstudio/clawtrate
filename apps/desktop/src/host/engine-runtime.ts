@@ -9,6 +9,7 @@ import {
   createEngineSession,
   ENGINE_ATTACHMENTS,
   ENGINE_SEND_LIMITS,
+  handedForSave,
   NotAvailable,
   type EngineClient,
 } from "@clawtrate/engine-client";
@@ -135,6 +136,7 @@ export async function startEngineRuntime(
               : session.apply(command),
       };
     },
+    handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
     reattach: attach,
     detach,
     async stop() {

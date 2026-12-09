@@ -2,7 +2,8 @@
 // the bytes the reader supplied, written beside the target and moved over it,
 // then read back. When a write fails, the target is read again before anything
 // is said about it: "unchanged" only when it still holds exactly its earlier
-// bytes.
+// bytes. A file a bot handed over on the engine arrives a piece at a time and is
+// written the same way, each piece as it comes (`writePieces`).
 
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -19,6 +20,27 @@ export type SaveFs = {
   rm(path: string, options: { force: true }): Promise<void>;
   stat(path: string): Promise<{ size: number; isFile(): boolean }>;
 };
+
+/** What a save of pieces uses besides a save's own: a new file it writes to as they come. */
+export type PiecesFs = SaveFs & {
+  open(
+    path: string,
+    flags: "wx",
+    mode: number,
+  ): Promise<{
+    write(data: Uint8Array, offset: number, length: number): Promise<{ bytesWritten: number }>;
+    close(): Promise<void>;
+  }>;
+};
+
+/** A save of a handed file with no piece for this long stops, and nothing is left of it. */
+export const HANDED_SAVE_STALL_MS = 30_000;
+/** Why a second save of a handed file is refused while one runs. */
+export const ALREADY_SAVING = "This file is already being saved.";
+/** Why a save of a handed file stopped when no piece came in time. */
+export const HANDED_SAVE_STALLED = "The engine didn't answer in time.";
+const INCOMPLETE = "The file's content arrived incomplete.";
+const NOT_THE_FILE = "The file didn't load.";
 
 /** A file larger than this that was already at the target is not read to remember it. */
 export const MAX_REMEMBERED_BYTES = 64 * 1024 * 1024;
@@ -52,6 +74,10 @@ async function look(fs: SaveFs, path: string): Promise<"absent" | "unreadable" |
   }
 }
 
+/** A new name beside `target`, for the bytes until they are all there. */
+const besideOf = (target: string) =>
+  join(dirname(target), `.${basename(target)}.${randomBytes(6).toString("hex")}.part`);
+
 /** Write `data` to `target` exactly, and say what is there afterwards when it fails. */
 export async function writeExactly(
   fs: SaveFs,
@@ -60,7 +86,7 @@ export async function writeExactly(
 ): Promise<SaveResult> {
   const wanted = digest(data);
   const before = await look(fs, target);
-  const temp = join(dirname(target), `.${basename(target)}.${randomBytes(6).toString("hex")}.part`);
+  const temp = besideOf(target);
   let failure: unknown = null;
   try {
     await fs.writeFile(temp, data, { flag: "wx", mode: 0o644 });
@@ -69,6 +95,89 @@ export async function writeExactly(
     failure = error;
     await fs.rm(temp, { force: true }).catch(() => {});
   }
+  return outcome(fs, target, before, wanted, failure);
+}
+
+/**
+ * Write a file that arrives a piece at a time to `target`: each piece to a new file beside it as it
+ * comes, moved over the target only once exactly `size` bytes have come, then read back. A piece
+ * that fails, fewer bytes than `size` or more, and the file beside it is removed and the target is
+ * as it was.
+ */
+export async function writePieces(
+  fs: PiecesFs,
+  target: string,
+  size: number,
+  pieces: AsyncIterable<Uint8Array>,
+): Promise<SaveResult> {
+  const hash = createHash("sha256");
+  const before = await look(fs, target);
+  const temp = besideOf(target);
+  let failure: unknown = null;
+  try {
+    const file = await fs.open(temp, "wx", 0o644);
+    try {
+      let at = 0;
+      for await (const piece of pieces) {
+        at += piece.length;
+        if (at > size) throw new Error(NOT_THE_FILE);
+        for (let done = 0; done < piece.length; ) {
+          done += (await file.write(piece, done, piece.length - done)).bytesWritten;
+        }
+        hash.update(piece);
+      }
+      if (at !== size) throw new Error(INCOMPLETE);
+    } finally {
+      await file.close();
+    }
+    await fs.rename(temp, target);
+  } catch (error) {
+    failure = error;
+    await fs.rm(temp, { force: true }).catch(() => {});
+  }
+  return outcome(fs, target, before, hash.digest("hex"), failure);
+}
+
+/**
+ * Pieces as they come, until `signal` aborts or none comes for `stallMs`: then the read stops and
+ * this throws, the abort's reason or `HANDED_SAVE_STALLED`.
+ */
+export async function* untilStopped(
+  pieces: AsyncGenerator<Uint8Array>,
+  signal: AbortSignal,
+  stallMs = HANDED_SAVE_STALL_MS,
+): AsyncGenerator<Uint8Array> {
+  const stopped = new Promise<never>((_, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  stopped.catch(() => {});
+  try {
+    for (;;) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stalled = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(HANDED_SAVE_STALLED)), stallMs);
+      });
+      const next = await Promise.race([pieces.next(), stopped, stalled]).finally(() =>
+        clearTimeout(timer),
+      );
+      if (next.done) return;
+      yield next.value;
+    }
+  } finally {
+    // A read still on its way ends the pieces once it is answered.
+    void pieces.return(undefined).catch(() => {});
+  }
+}
+
+/** How a write ended, said from what is at `target` now. */
+async function outcome(
+  fs: SaveFs,
+  target: string,
+  before: string,
+  wanted: string,
+  failure: unknown,
+): Promise<SaveResult> {
   const after = await look(fs, target);
   if (failure === null && after === wanted) return { status: "saved", name: basename(target) };
   const message =
