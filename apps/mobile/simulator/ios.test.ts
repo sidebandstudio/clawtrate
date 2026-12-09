@@ -11666,7 +11666,8 @@ describe("the iOS app", () => {
         await steps("engine-send-file", [
           tap({ id: "attach" }),
           tap("Files"),
-          waitFor("Browse", 30_000),
+          // The Files picker is a system sheet that can take most of a minute on a hosted runner.
+          waitFor("Browse", SHARE_SHEET_MS),
           tap("Browse"),
           waitFor("On My iPhone", 30_000),
           tap("On My iPhone"),
