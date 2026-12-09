@@ -376,7 +376,7 @@ const systemOwn = (home: string, path: string): boolean => {
   return (
     parts[0] === "Library" &&
     (parts.some((part) => /^(group\.)?com\.apple\./.test(part)) ||
-      ["Biome", "Safari", "Caches/CloudKit"].some((folder) =>
+      ["Biome", "Safari", "Suggestions", "Caches/CloudKit"].some((folder) =>
         inside(path, join(home, "Library", folder)),
       ))
   );
@@ -513,7 +513,11 @@ async function installing(home: string): Promise<void> {
       `agent.install ${agent}: installed by ${launches[0]!.command} ${launches[0]!.args.slice(0, 5).join(" ")} /bin/bash <its script>; the row showed installing, and its look now finds the program, not signed in`,
     );
 
-    const allowed = documented(agent, person);
+    // An agent installed before is looked at meanwhile, and its program writes its own home.
+    const earlier = AGENTS.slice(0, AGENTS.indexOf(agent)).flatMap((each) =>
+      documented(each, person),
+    );
+    const allowed = [...documented(agent, person), ...earlier];
     const changed = changedSince(person, since, skip);
     const meanwhile = changed.filter((path) => systemOwn(person, path));
     if (meanwhile.length > 0) {
