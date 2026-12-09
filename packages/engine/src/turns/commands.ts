@@ -32,6 +32,7 @@ import type {
   TaskLink,
   Turn,
 } from "../types.ts";
+import type { StopReason } from "../wire/frames.ts";
 
 /** The option id the agents take as declining a request. */
 export const DECLINE = "decline";
@@ -267,15 +268,16 @@ export function firstMessage(
  * Stops a turn. One that has not started is removed with its message, as a cancel does: the agent
  * never had it, so it is not part of the conversation.
  */
-export function stopTurn(turn: Turn): Decided {
+export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   const { id: turnId, taskId } = turn;
   if (turn.status === "queued") {
     const payload = { turnId, messageId: turn.messageId };
     return { events: [{ kind: "turn.cancelled", taskId, payload }], effects: [] };
   }
   if (turn.status !== "running" || turn.stopRequested) return NOTHING;
+  const payload = { turnId, ...(reason === undefined ? {} : { reason }) };
   return {
-    events: [{ kind: "turn.stopping", taskId, payload: { turnId } }],
+    events: [{ kind: "turn.stopping", taskId, payload }],
     effects: [{ kind: "turn.interrupt", payload: { taskId, turnId } }],
   };
 }
@@ -526,6 +528,13 @@ const RUNNER: Record<string, Decider> = {
     return { events: [{ kind: "message.handed", taskId: message.taskId, payload }], effects: [] };
   },
 
+  /** The turn has run for the engine's limit: stopped as a person's Stop stops it, saying why. */
+  "turn.limit"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    if (turn?.status !== "running") return NOTHING;
+    return stopTurn(turn, "limit");
+  },
+
   "turn.end"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined || (turn.status !== "queued" && turn.status !== "running")) {
@@ -536,12 +545,15 @@ const RUNNER: Record<string, Decider> = {
       return { refused: "A turn ends finished, stopped or failed." };
     }
     const failure = status === "failed" ? { failureKind, failureMessage, resetsAt } : {};
+    // A stop the engine asked for says why on the turn's end.
+    const why =
+      status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
     return {
       events: [
         {
           kind: "turn.ended",
           taskId: turn.taskId,
-          payload: { turnId: turn.id, status, ...failure },
+          payload: { turnId: turn.id, status, ...failure, ...why },
         },
       ],
       effects: [],

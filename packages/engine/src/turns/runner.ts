@@ -281,6 +281,10 @@ interface Running {
   readonly written: Map<string, number>;
   /** Messages stored whole: final, so later pieces for them are dropped. */
   readonly whole: Set<string>;
+  /** When it began, by the runner's clock: its time limit counts from then. */
+  startedAt?: number;
+  /** Cancels the timer that stops it at the engine's time limit. */
+  cancelLimit?: (() => void) | undefined;
 }
 
 function newRunning(id: string, taskId: string): Running {
@@ -386,6 +390,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
+    turn.cancelLimit?.();
     // A time without its zone would be read in this computer's: it is taken as none.
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
     const failed = failure && {
@@ -455,6 +460,25 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           turn.taskId,
           message.files.map((file) => file.id),
         );
+
+  /**
+   * Stops the turn once it has run for the engine's limit, from when it began: the whole run,
+   * time waiting on a person's answer included. Set again when the limit changes, so a running
+   * turn keeps the limit as it is now. A timer lives only in this process, and goes with its turn.
+   */
+  const armLimit = (turn: Running): void => {
+    turn.cancelLimit?.();
+    turn.cancelLimit = undefined;
+    if (turn.ended || turn.startedAt === undefined) return;
+    const minutes = record.view((state) => state.settings().turnLimitMinutes);
+    const left = turn.startedAt + minutes * 60_000 - clock.now();
+    const reached = () => {
+      turn.cancelLimit = undefined;
+      if (!turn.ended) commitAs(turn.taskId, `${turn.id}:limit`, "turn.limit", { turnId: turn.id });
+    };
+    if (left <= 0) return reached();
+    turn.cancelLimit = clock.after(left, reached);
+  };
 
   const interrupt = (turn: Running): void => {
     void turn.session?.session.interruptTurn().catch(() => {});
@@ -688,6 +712,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     });
     if (!begun?.events.length) return;
     active.set(turn.taskId, turn);
+    turn.startedAt = clock.now();
+    armLimit(turn);
     try {
       checkHome(turn, bot);
       const held = (turn.session = await sessionFor(task, messages, bot, adapter, choice));
@@ -836,6 +862,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   // A deleted task's turn ends here and its session closes at once; a purged bot's sessions too.
   const unsubscribe = record.subscribe((event) => {
+    if (event.kind === "settings.changed") {
+      for (const turn of active.values()) armLimit(turn);
+      return;
+    }
     if (event.kind === "bot.purged") {
       void closeBot(String(event.payload.botId));
       return;
@@ -861,6 +891,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     async close() {
       closing = true;
       unsubscribe();
+      for (const turn of active.values()) turn.cancelLimit?.();
       let cancel = () => {};
       const giveUp = new Promise<void>(
         (resolve) => (cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve)),

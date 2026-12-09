@@ -43,6 +43,7 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
     failureKind: null,
     failureMessage: null,
     resetsAt: null,
+    stopReason: null,
   };
 }
 

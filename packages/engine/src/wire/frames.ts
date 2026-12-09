@@ -279,6 +279,9 @@ export type FailureKind =
   | "model-refused"
   | "other";
 
+/** Why the engine stopped a turn: `limit`, it ran for the engine's `turnLimitMinutes`. */
+export type StopReason = "limit";
+
 export interface Turn {
   id: string;
   taskId: string;
@@ -294,6 +297,11 @@ export interface Turn {
   failureMessage: string | null;
   /** When a usage limit resets, in milliseconds since the epoch. */
   resetsAt: number | null;
+  /**
+   * Set when the engine stopped it, not a person: kept from its stop being asked for, and on its
+   * end when it ended stopped. Null for a person's stop and every other end.
+   */
+  stopReason: StopReason | null;
 }
 
 export interface WorkItem {
@@ -556,6 +564,21 @@ export interface ShellAgent {
   lastSignIn: SignInEnd | null;
 }
 
+/** A turn runs at most this many minutes, as `settings.set` takes it: whole minutes, 1 to 1,440. */
+export const TURN_LIMIT_MIN_MINUTES = 1;
+export const TURN_LIMIT_MAX_MINUTES = 1440;
+/** The turn limit the engine has before one is set. */
+export const TURN_LIMIT_DEFAULT_MINUTES = 50;
+
+/** The engine's own settings, which are no bot's. */
+export interface EngineSettings {
+  /**
+   * A turn that has run this long, from its start, waiting on a person included, is stopped as a
+   * person's Stop stops it, with `stopReason` `limit`.
+   */
+  turnLimitMinutes: number;
+}
+
 /** A task as the list shows it. */
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
@@ -582,6 +605,8 @@ export interface Shell {
   import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */
   subscriptions: ShellSubscription[];
+  /** The engine's own settings; absent from an engine before them. */
+  settings?: EngineSettings;
   /** Each agent program a bot can run on, as last looked at; absent from an engine that cannot look. */
   agents?: ShellAgent[];
   /** Whether other devices may connect, and how many hold a session; the server adds it. */

@@ -8,6 +8,8 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 export const BEFORE_KEPT_COMMANDS = `
   ALTER TABLE bots DROP COLUMN label;
   ALTER TABLE messages DROP COLUMN reactions_json;
+  DROP TABLE settings;
+  ALTER TABLE turns DROP COLUMN stop_reason;
 `;
 
 /** Takes the home identity's migration back out, for a test that stands in for a record from before it. */

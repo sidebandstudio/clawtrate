@@ -4,6 +4,7 @@ import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
+import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { linkFiles, PUT_PROJECTORS, putView } from "./tools/put.ts";
@@ -173,6 +174,7 @@ export function stateView(db: DatabaseSync): StateView {
     ...putView(db),
     ...checkInView(db),
     ...subscriptionView(db),
+    ...settingsView(db),
   };
 }
 
@@ -320,4 +322,5 @@ export const PROJECTORS: Record<string, Projector> = {
   ...PUT_PROJECTORS,
   ...CHECKIN_PROJECTORS,
   ...SUBSCRIPTION_PROJECTORS,
+  ...SETTINGS_PROJECTORS,
 };

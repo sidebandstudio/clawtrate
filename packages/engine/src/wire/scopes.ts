@@ -47,6 +47,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.disable": "manage",
   "checkin.remove": "manage",
   "checkin.run": "operate",
+  "settings.set": "manage",
 };
 
 /** The scope each read kind needs. A kind not here is refused, as for commands. */

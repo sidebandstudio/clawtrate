@@ -42,6 +42,14 @@ export {
   type StreamName,
 } from "./wire/protocol.ts";
 export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
+export { TURN_LIMIT_REFUSED } from "./settings.ts";
+export {
+  TURN_LIMIT_DEFAULT_MINUTES,
+  TURN_LIMIT_MAX_MINUTES,
+  TURN_LIMIT_MIN_MINUTES,
+  type EngineSettings,
+  type StopReason,
+} from "./wire/frames.ts";
 export {
   DEVICE_SCOPES,
   DEVICE_SESSION_TTL_MS,
