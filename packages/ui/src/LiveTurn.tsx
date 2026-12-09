@@ -30,6 +30,7 @@ import {
   steersMayRun,
   stoppedWithLines,
   turnErrorOf,
+  type Resend,
 } from "./live.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
@@ -326,12 +327,25 @@ export function RunEnding({
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  const error = turnErrorOf(run, ending, transcript, taskKey, bot.name);
+  const error = turnErrorOf(
+    run,
+    ending,
+    transcript,
+    taskKey,
+    bot.name,
+    connection?.engine === true,
+  );
   // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
   const refused = connection?.engine === true && run.error?.kind === "model-refused";
-  const { notRun, repeated, cause, title, retry, resend, reason, details, resentAway } = refused
+  const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused
     ? { ...error, reason: run.error?.message ?? error.reason, details: null }
     : error;
+  // On the engine, Try again sends the run's own message again, with its links and files, from
+  // what the engine holds: what this device still holds of it doesn't matter there.
+  const again = connection?.engine === true && run.anchorItemId ? run.anchorItemId : null;
+  const resend: Resend | null =
+    again === null ? planned.resend : { kind: "again", messageId: again };
+  const retry = again === null ? planned.retry : null;
   if (resentAway) return null;
   const computerUse = cause?.kind === "computer-use-timeout";
   const canAdmin =
@@ -433,7 +447,8 @@ export function RunEnding({
     </button>
   );
   const requestId = run.requestId ?? null;
-  const raw = run.error?.raw;
+  // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
+  const raw = connection?.engine === true ? undefined : run.error?.raw;
   const showDetails = Boolean(requestId || raw || details);
   const showRaw = (open: boolean) => {
     setRawOpen(open);

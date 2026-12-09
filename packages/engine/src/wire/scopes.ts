@@ -26,6 +26,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "task.model.set": "operate",
   "task.main.new": "operate",
   "bot.create": "manage",
+  "bot.duplicate": "manage",
   "bot.rename": "manage",
   "bot.rename.undo": "manage",
   "bot.make.undo": "manage",
@@ -103,6 +104,12 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // only the owner's own app, never a paired device.
   "agent.sign-in": "owner",
   "agent.sign-in.stop": "owner",
+  // A sign-in for a person at another computer opens nothing here: a paired app may start it, and
+  // only its starter may send its code or stop it (the owner may stop it too). A call's scope is
+  // its kind's, never its payload's, so these are calls of their own.
+  "agent.sign-in.away": "manage",
+  "agent.sign-in.code": "manage",
+  "agent.sign-in.away.stop": "manage",
   "device.code.create": "manage",
   "device.revoke": "manage",
   "device.rename": "manage",

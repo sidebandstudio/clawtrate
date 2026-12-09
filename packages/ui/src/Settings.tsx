@@ -350,11 +350,11 @@ function SwitchRow({
 }
 
 /** A row the engine doesn't answer yet: one grey line, which names it, and nothing to press. */
-function NotYetRow({ thing, plural = false }: { thing: string; plural?: boolean }) {
+function NotYetRow({ thing }: { thing: string }) {
   return (
     <div className="b-row" data-testid="not-yet">
       <span className="b-row-main">
-        <small>{notAvailableWords(thing, plural)}</small>
+        <small>{notAvailableWords(thing)}</small>
       </span>
     </div>
   );
@@ -485,6 +485,8 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   const send = useCommand();
   const state = useClawtrateState();
   const minutes = state.turnLimitMinutes ?? 50;
+  // On the engine the limit is the engine's, for every turn whichever device started it.
+  const engine = state.connection.engine === true;
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const commit = () => {
@@ -512,7 +514,11 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
             </label>
             <InfoTip id="turn-limit-note" about="Turn time limit" />
           </span>
-          <small>Stops a turn started on this device when it runs this long.</small>
+          <small>
+            {engine
+              ? "Stops any bot's turn that runs this long, whichever device started it."
+              : "Stops a turn started on this device when it runs this long."}
+          </small>
         </span>
         <span className="turn-limit-field">
           <input
@@ -1760,44 +1766,37 @@ export function Settings({
               <h4 className="b-group">Conversation</h4>
               <div className="facts settings-card">
                 <ShownSwitches announce={announce} />
-                {engine ? (
-                  <NotYetRow thing="Turn time limit" />
-                ) : (
-                  <TurnLimitRow announce={announce} />
-                )}
+                <TurnLimitRow announce={announce} />
               </div>
-              <h4 className="b-group">Bots</h4>
-              <div className="facts settings-card">
-                {!engine && (
-                  <OpenRow
-                    name={SETTINGS_PAGES.otherchats[1]}
-                    line="Chats from channels and from other tools."
-                    page="otherchats"
-                    onOpen={() => openPage("otherchats")}
-                  />
-                )}
-                {!engine && botVoice.row}
-                {engine ? (
-                  <NotYetRow thing={SETTINGS_PAGES.checkins[1]} plural />
-                ) : (
-                  <OpenRow
-                    name={SETTINGS_PAGES.checkins[1]}
-                    value={checkInsValue(checkIns, bots)}
-                    line="Bots check in on a schedule."
-                    page="checkins"
-                    onOpen={() => openPage("checkins")}
-                  />
-                )}
-                {!engine && (
-                  <OpenRow
-                    name={SETTINGS_PAGES.skills[1]}
-                    line="Your gateway skill library, and importing SKILL.md files."
-                    page="skills"
-                    onOpen={() => openPage("skills")}
-                  />
-                )}
-              </div>
-              {!engine && <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />}
+              {/* None of these rows is the engine's, whose check-ins are its routines. */}
+              {!engine && (
+                <>
+                  <h4 className="b-group">Bots</h4>
+                  <div className="facts settings-card">
+                    <OpenRow
+                      name={SETTINGS_PAGES.otherchats[1]}
+                      line="Chats from channels and from other tools."
+                      page="otherchats"
+                      onOpen={() => openPage("otherchats")}
+                    />
+                    {botVoice.row}
+                    <OpenRow
+                      name={SETTINGS_PAGES.checkins[1]}
+                      value={checkInsValue(checkIns, bots)}
+                      line="Bots check in on a schedule."
+                      page="checkins"
+                      onOpen={() => openPage("checkins")}
+                    />
+                    <OpenRow
+                      name={SETTINGS_PAGES.skills[1]}
+                      line="Your gateway skill library, and importing SKILL.md files."
+                      page="skills"
+                      onOpen={() => openPage("skills")}
+                    />
+                  </div>
+                  <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />
+                </>
+              )}
               <QuietHoursRow announce={announce} />
             </div>
           ),

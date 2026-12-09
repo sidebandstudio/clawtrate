@@ -1247,11 +1247,6 @@ button.thread-link:hover {
   overflow: visible;
 }
 
-/* A thread the person unlinked from the message: still named, dimmed. */
-.thread-link[data-state="unlinked"] {
-  opacity: 0.6;
-}
-
 .thread-link .thread-link-state::before {
   content: "· ";
 }
@@ -1271,13 +1266,79 @@ button.thread-link:hover {
   white-space: normal;
 }
 
+/* In a person's bubble its words are the bubble's text colour at full strength, at least 4.5:1 on
+   the fill in either message colour and theme; the title's weight sets it apart from its state. */
 .msg[data-role="user"] .thread-link {
-  background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
+  background: color-mix(in srgb, var(--bubble-user-text) 10%, transparent);
 }
 
 .msg[data-role="user"] .thread-link span {
   color: inherit;
-  opacity: 0.8;
+}
+
+/* A thread the person unlinked from the message: its words say so, on no fill, inside an edge. */
+.msg[data-role="user"] .thread-link[data-state="unlinked"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+/* A sent chip's Unlink: the composer chip's ✕, at the chip's end (ThreadLink.tsx). An open chip
+   holds two buttons side by side, the press that opens its thread and the ✕; the title gives way
+   first and the ✕ keeps its room. */
+.thread-link-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.thread-link:has(> .thread-link-open:hover) {
+  background: var(--bg-hover);
+}
+
+.thread-link > .chip-remove {
+  position: relative;
+  flex: none;
+  margin-right: -6px;
+}
+
+/* Its press reaches past the drawn ✕ without making the chip taller: 24 by 24, and 44 by 44 at
+   phone width. */
+.thread-link > .chip-remove::before {
+  position: absolute;
+  inset: -2px;
+  content: "";
+}
+
+@media (max-width: 520px) {
+  /* Its press never reaches over the title's: the gap before it is as wide as that reach. */
+  .thread-link > .chip-remove {
+    margin-left: 8px;
+  }
+
+  .thread-link > .chip-remove::before {
+    inset: -12px;
+  }
+}
+
+/* In a person's bubble the ✕ is the bubble's text colour at full strength, its hover the chip's
+   own 10% fill. */
+.msg[data-role="user"] .thread-link > .chip-remove {
+  color: inherit;
+}
+
+.msg[data-role="user"] .thread-link > .chip-remove:hover {
+  background: color-mix(in srgb, var(--bubble-user-text) 10%, transparent);
+}
+
+.msg[data-role="user"] .thread-link:has(> .thread-link-open:hover) {
+  background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
 }
 
 .md blockquote {

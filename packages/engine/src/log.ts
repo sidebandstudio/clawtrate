@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { readMeta, writeMeta } from "./schema.ts";
 import { stateView, toMessages } from "./state.ts";
-import { itemsOf, requestsOf, toItem, toRequest, toTurn, turnsOf } from "./turns/state.ts";
+import { itemsOf, requestsOf, toItem, toRequest, toTurn, TURNS, turnsOf } from "./turns/state.ts";
 import type { FollowCursor, FollowResult, Snapshot, StoredEvent } from "./types.ts";
 
 /** A follower this far behind gets a snapshot instead of the events. */
@@ -79,7 +79,7 @@ export function page(
   const turnIds = JSON.stringify(messages.map((message) => message.turnId));
   const turns = db
     .prepare(
-      `SELECT * FROM turns WHERE task_id = ? AND (message_id IN (SELECT value FROM json_each(?))
+      `${TURNS} WHERE task_id = ? AND (message_id IN (SELECT value FROM json_each(?))
          OR id IN (SELECT value FROM json_each(?))
          OR (? AND (status IN ('queued', 'running') OR id IN
            (SELECT turn_id FROM requests WHERE task_id = turns.task_id AND status = 'open'))))

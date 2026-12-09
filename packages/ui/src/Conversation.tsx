@@ -95,6 +95,7 @@ import { contextWords, daysAgo, fullDate, stampTime } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { ArrowDownIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
+import { EngineLine } from "./EngineLine.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
 import {
@@ -107,7 +108,7 @@ import {
 } from "./Messages.tsx";
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
-import { SentLinksContext } from "./ThreadLink.tsx";
+import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
@@ -155,7 +156,9 @@ function Turn({
               : null
           }
         >
-          <SentLinksContext.Provider value={item.links ?? []}>
+          <SentLinksContext.Provider
+            value={{ links: item.links ?? [], messageId: item.messageId ?? null, taskKey }}
+          >
             {item.blocks.map((block, i) => {
               if (block.kind !== "text" || !block.text.trim()) return null;
               const cut = cutOf(item, i);
@@ -734,7 +737,9 @@ function TranscriptView({
     const updateLine = updateNoticeLine(item, task.key, noticeScope);
     rows.push(
       <CardSlot key={item.id} item={item}>
-        {updateLine ? (
+        {item.engineLine ? (
+          <EngineLine line={item.engineLine} bot={bot.name} />
+        ) : updateLine ? (
           <UpdateLine
             line={updateLine}
             {...(item.messageId ? { messageId: item.messageId } : {})}
@@ -1759,7 +1764,16 @@ export function Conversation({
           )}
         </div>
       </header>
-      {body}
+      {/* A sent chip's Unlink; its refusal goes to the task's notices, as a take-back's does. */}
+      <SentLinkActionsContext.Provider
+        value={{
+          canWrite: connection.canWrite,
+          stamp: gatewayStamp(connection),
+          notice: addNotice,
+        }}
+      >
+        {body}
+      </SentLinkActionsContext.Provider>
       {task && !firstRun && bot && <UsageNotes bot={bot} canSet={!info.readOnly} />}
       {task && !firstRun && bot && <NameLine bot={bot} onAnnounce={onAnnounce} />}
       {/* Not in the conversation first setup has just opened: there it would come before hello. */}

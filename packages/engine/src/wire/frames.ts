@@ -242,6 +242,19 @@ export type TaskLine =
       undone: boolean;
     }
   /**
+   * `bot-renamed`: the task's bot renamed itself from `from` to `to`, each one line as a name in a
+   * line is. `bot.rename.undo` naming `renameId` puts the name back while no rename came after;
+   * `undone` once it has.
+   */
+  | {
+      kind: "bot-renamed";
+      botId: string;
+      renameId: string;
+      from: string;
+      to: string;
+      undone: boolean;
+    }
+  /**
    * `skill-left`: the engine left something in a place of the bot's skills as it was. `reason` is
    * `in-the-way` for something that is not the link the engine makes, at a name it makes one or at
    * another case or form of that name, and `place` for a place (`.claude/skills` or
@@ -355,6 +368,12 @@ export interface Turn {
    * end when it ended stopped. Null for a person's stop and every other end.
    */
   stopReason: StopReason | null;
+  /**
+   * Whether the message that started it was given to the agent's program: false until then, and
+   * for a turn that ended without it. A person's message whose turn ended with it false can be
+   * removed with `message.delete`; with it true it cannot.
+   */
+  handed: boolean;
 }
 
 export interface WorkItem {
@@ -440,6 +459,12 @@ export interface ShellBot {
   renameId: string | null;
   /** Goes up each time the list `bot.commands` answers changes: a client then reads it again. */
   commandsRev: number;
+  /**
+   * Goes up each time the bot's picture changes, its file replaced by one of the same name
+   * included: a client then reads `bot.picture` again. 1 for a bot made with a picture, 0 without;
+   * never down, and never a count an earlier bot of the same id had.
+   */
+  pictureRev: number;
 }
 
 /**
@@ -553,8 +578,13 @@ export interface ShellSubscription {
  */
 export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked";
 
-/** How the last sign-in the engine started ended: signed in, or not by its end. */
-export type SignInEnd = "finished" | "not-finished";
+/**
+ * How the last sign-in the engine started ended: signed in, or not by its end (stopped, or
+ * today's sign-in's time or program ended). An away sign-in also ends `code-refused` (a code was
+ * written and its program ended without signing in), `expired` (the engine's limit ended it, or
+ * the program said its code ran out) or `failed` (it ended any other way before signing in).
+ */
+export type SignInEnd = "finished" | "not-finished" | "code-refused" | "expired" | "failed";
 
 /**
  * A model an agent's program offers, as the program named it: text to show, never instructions.

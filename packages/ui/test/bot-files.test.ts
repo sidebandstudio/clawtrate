@@ -2,12 +2,20 @@
 // the row in each state, what it says, and Save, which reads the file through
 // the host and says "Saved" only once the host's save has the bytes.
 
-import type { ChatFile, ChatFileRead, ClawtrateBridge, SaveResult } from "@clawtrate/core";
+import {
+  GATEWAY_CHANGED_MESSAGE,
+  type ChatFile,
+  type ChatFileRead,
+  type ClawtrateBridge,
+  type HandedSaveResult,
+  type SaveResult,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BotFiles, fileNote, saveChatFile, type Phase } from "../src/BotFiles.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { firstPhase } from "../src/work/ArtifactReader.tsx";
 
 const KEY = "agent:pip:reports";
 const pdf: ChatFile = {
@@ -196,5 +204,118 @@ describe("F-115: Save", () => {
     const { bridge, invoked } = host(content, { status: "saved", name: "blob.bin" });
     expect(await phases(bridge, refused)).toEqual([]);
     expect(invoked).toEqual([]);
+  });
+});
+
+describe("Save of a file a bot handed over, on the engine", () => {
+  /** The desktop host on the engine: its save by ids answers `saved`. */
+  function engineHost(saved: HandedSaveResult) {
+    const { bridge, invoked, handed } = host(content, { status: "saved", name: "unused" });
+    const named: unknown[] = [];
+    const saveHanded = async (file: unknown) => {
+      named.push(file);
+      return saved;
+    };
+    return { bridge: { ...bridge, saveHanded } as ClawtrateBridge, invoked, handed, named };
+  }
+  const onEngine = async (bridge: ClawtrateBridge, file = big) => {
+    const seen: Phase[] = [];
+    await saveChatFile(bridge, KEY, file, (phase) => seen.push(phase), SHOWN, true);
+    return seen;
+  };
+
+  it("hands the host the file's ids, its name and the engine the row was drawn on, never its bytes", async () => {
+    const { bridge, invoked, handed, named } = engineHost({
+      status: "saved",
+      name: "trail-photos.zip",
+    });
+    expect(await onEngine(bridge)).toEqual([{ status: "saving" }, { status: "saved" }]);
+    expect(named).toEqual([
+      {
+        taskId: KEY,
+        fileId: "artifact_managed_media_zip",
+        name: "trail-photos.zip",
+        stamp: { gatewayId: "gateway-a", target: 1 },
+      },
+    ]);
+    // Nothing read into the page, nothing handed to the save of bytes.
+    expect(invoked).toEqual([]);
+    expect(handed).toEqual([]);
+  });
+
+  it("says the host's refusal for a row drawn on another engine in the words of a failed save", async () => {
+    const { bridge } = engineHost({
+      status: "failed",
+      message: GATEWAY_CHANGED_MESSAGE,
+      target: "absent",
+    });
+    expect((await onEngine(bridge)).at(-1)).toEqual({
+      status: "failed",
+      message: `${GATEWAY_CHANGED_MESSAGE} Nothing was saved.`,
+    });
+  });
+
+  it("offers Save on a file over 5 MB, which still opens in the reader only up to 5 MB", () => {
+    const bridge = {
+      ...engineHost({ status: "cancelled" }).bridge,
+      getState: () => ({ connection: { ...SHOWN, engine: true } }),
+    } as unknown as ClawtrateBridge;
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(BotFiles, { taskKey: KEY, files: [big] }),
+      }),
+    );
+    expect(html).toContain('data-state="ready"');
+    expect(html).toContain('aria-label="Save trail-photos.zip"');
+    expect(html).not.toContain("Too large to save here");
+    expect(fileNote(big, { status: "ready" }, true)).toBeNull();
+    expect(firstPhase(big)).toEqual({ status: "too-large", size: big.sizeBytes });
+  });
+
+  it("reads the bytes as before where the host has no save by ids", async () => {
+    const { bridge, invoked, handed } = host(content, {
+      status: "saved",
+      name: "reviews-draft.pdf",
+    });
+    expect(await onEngine(bridge, pdf)).toEqual([{ status: "saving" }, { status: "saved" }]);
+    expect(invoked).toHaveLength(1);
+    expect(handed).toEqual([{ name: "reviews-draft.pdf", data: BYTES }]);
+  });
+
+  it("a save whose pieces stopped coming reads, in full: Couldn't save it. The file stopped arriving. Nothing was saved.", async () => {
+    const { bridge } = engineHost({
+      status: "failed",
+      message: "The file stopped arriving.",
+      target: "absent",
+    });
+    const last = (await onEngine(bridge)).at(-1)!;
+    expect(fileNote(big, last, true)).toBe(
+      "Couldn't save it. The file stopped arriving. Nothing was saved.",
+    );
+  });
+
+  it("a second press while the file is still being saved says only that, and the first save says how it ended", async () => {
+    let finish = (_: HandedSaveResult) => {};
+    const answers: Array<Promise<HandedSaveResult>> = [
+      new Promise((resolve) => (finish = resolve)),
+      Promise.resolve({ status: "busy", message: "This file is already being saved." }),
+    ];
+    const bridge = {
+      ...engineHost({ status: "cancelled" }).bridge,
+      saveHanded: () => answers.shift()!,
+    } as ClawtrateBridge;
+    const first: Phase[] = [];
+    const firstDone = saveChatFile(bridge, KEY, big, (phase) => first.push(phase), SHOWN, true);
+    // A second row of the same file, pressed while the first save runs.
+    const second = await onEngine(bridge);
+    expect(second.map((phase) => fileNote(big, phase, true))).toEqual([
+      "Saving…",
+      "This file is already being saved.",
+    ]);
+    expect(second.at(-1)!.status).toBe("ready");
+    finish({ status: "saved", name: "trail-photos.zip" });
+    await firstDone;
+    expect(first.map((phase) => fileNote(big, phase, true))).toEqual(["Saving…", "Saved."]);
   });
 });

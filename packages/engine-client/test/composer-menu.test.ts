@@ -102,9 +102,15 @@ describe("the composer's menus on the engine", () => {
       const { key } = await task(me);
 
       expect(await slashMenu(me, key)).toEqual([
-        { kind: "skill", name: "deploy", description: null, insert: "/deploy" },
-        { kind: "command", name: "review", description: "Review the changes", insert: "/review" },
-        { kind: "command", name: "tidy", description: null, insert: "/tidy" },
+        { kind: "skill", name: "deploy", description: null, insert: "/deploy", source: "agent" },
+        {
+          kind: "command",
+          name: "review",
+          description: "Review the changes",
+          insert: "/review",
+          source: "agent",
+        },
+        { kind: "command", name: "tidy", description: null, insert: "/tidy", source: "agent" },
       ]);
       expect(await names(me, key, "VIE")).toEqual(["review"]);
       expect(await names(me, key, "nothing")).toEqual([]);

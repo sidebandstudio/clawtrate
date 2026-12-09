@@ -221,6 +221,27 @@ function readAt(fd: number, offset: number, length: number): Uint8Array {
   return bytes.subarray(0, done);
 }
 
+/**
+ * As `readBytes`, all of the file, and checked once more after the read: when its size or the time
+ * it last changed moved while it was read, the read fails as changed rather than give a file half
+ * old and half new.
+ */
+export function readSteadyBytes(
+  folders: readonly Folder[],
+  name: string,
+  max: number,
+): Uint8Array | undefined {
+  return withPlainFile(folders, name, (fd, opened) => {
+    if (opened.size > max) throw new BotError("too-large", "the file is too large");
+    const bytes = readAt(fd, 0, opened.size);
+    const after = fstatSync(fd);
+    if (after.size !== opened.size || after.mtimeMs !== opened.mtimeMs) {
+      throw new BotError("changed", "the file changed while it was read");
+    }
+    return bytes;
+  });
+}
+
 /** As `readFile`, the bytes as they are. */
 export function readBytes(
   folders: readonly Folder[],

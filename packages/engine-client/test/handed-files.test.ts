@@ -11,6 +11,9 @@ import {
   type FileTransferStart,
 } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
+import type { EngineClient } from "../src/client.ts";
+import { handedForSave } from "../src/commands/handed.ts";
+import { EngineRefusal } from "../src/requests.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 /** A 1×1 PNG. */
@@ -23,14 +26,25 @@ const SVG = Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4"/></svg>',
 );
 
-/** A task whose bot hands over `files` (paths in its folder) in its first turn, then finishes. */
-async function handedOver(files: Record<string, Buffer>) {
+/**
+ * A task whose bot hands over `files` (paths in its folder) in its first turn, then finishes; with
+ * `page`, a task opened holds only its newest `page` messages.
+ */
+async function handedOver(files: Record<string, Buffer>, page?: number) {
   let release = () => {};
   const waiting = new Promise<void>((resolve) => (release = resolve));
   const { address, agent } = await engine([[{ type: "pause", ms: 1 }]], {
     agent: { clock: { sleep: () => waiting } },
   });
-  const me = await peer(address);
+  const me = await peer(address, {
+    ...(page === undefined
+      ? {}
+      : {
+          rewrite: (frame: Record<string, unknown>) => {
+            if (frame.t === "follow" && frame.stream === "task") frame.limit = page;
+          },
+        }),
+  });
   const botId = await bot(me);
   const { key } = await me.apply({ type: "newTask", botId, label: "Report" });
   await me.apply({ type: "openSession", key });
@@ -204,5 +218,127 @@ describe("a file a bot hands over, on the engine", () => {
     const next = await list();
     expect(next).not.toBe(first);
     expect(next).toEqual(first);
+  });
+
+  it("lists in Sent in chat, and reads, a file of a message older than the ones held", async () => {
+    const { me, key } = await handedOver({ "notes.txt": TEXT }, 2);
+    for (const text of ["Thanks", "And again"]) {
+      await me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+    }
+    await until(me.client, () =>
+      me.client
+        .record(key)
+        ?.turns.every((turn) => turn.status !== "running" && turn.status !== "queued"),
+    );
+    // Opened again, the task holds only its newest messages: not the one with the file.
+    await me.apply({ type: "closeSession", key });
+    await me.apply({ type: "openSession", key });
+    await until(me.client, () => (me.client.record(key)?.messages.length ?? 0) > 0);
+    expect(files(me, key)).toEqual([]);
+    const listed = await me.apply({ type: "listHandedFiles", key, stamp: stamp(me.client) });
+    expect([listed.total, listed.files.map((entry) => entry.name)]).toEqual([1, ["notes.txt"]]);
+    const read = await me.apply({
+      type: "readChatFile",
+      key,
+      artifactId: listed.files[0]!.artifactId,
+      stamp: stamp(me.client),
+    });
+    if (read.status !== "content") throw new Error("not read");
+    expect(bytesOf(read.transfer)).toEqual(TEXT);
+  });
+});
+
+describe("a handed file read for a save, a piece at a time", () => {
+  /** Every piece of a save's read, in order. */
+  const all = async (pieces: AsyncGenerator<Uint8Array>) => {
+    const got: Uint8Array[] = [];
+    for await (const piece of pieces) got.push(piece);
+    return got;
+  };
+
+  it("reads each piece from where the last ended, to the last, and the bytes are the file's", async () => {
+    // Two whole pieces of the engine's and a short last one.
+    const big = Buffer.from(
+      Array.from({ length: 1024 * 1024 + 4321 }, (_, i) => (i * 31 + 7) & 255),
+    );
+    const { me, key } = await handedOver({ "out/report.bin": big });
+    const [file] = files(me, key);
+    const before = fileReads(me).length;
+    const save = handedForSave(me.client, stamp(me.client), key, file!.artifactId!);
+    expect(save.size).toBe(big.length);
+    const got = await all(save.pieces());
+    expect(got.map((piece) => piece.length)).toEqual([512 * 1024, 512 * 1024, 4321]);
+    expect(Buffer.concat(got)).toEqual(big);
+    const offsets = fileReads(me)
+      .slice(before)
+      .map((frame) => (frame.payload as { offset: number }).offset);
+    expect(offsets).toEqual([0, 512 * 1024, 1024 * 1024]);
+  });
+
+  it("refuses a file held to an earlier engine, or not in the task, before any read", async () => {
+    const { me, key } = await handedOver({ "notes.txt": TEXT });
+    const [file] = files(me, key);
+    const before = fileReads(me).length;
+    const earlier = { ...stamp(me.client), gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100" };
+    expect(() => handedForSave(me.client, earlier, key, file!.artifactId!)).toThrow(
+      GATEWAY_CHANGED_MESSAGE,
+    );
+    expect(() => handedForSave(me.client, stamp(me.client), key, "no-such-file")).toThrow(
+      "The file didn't load.",
+    );
+    expect(fileReads(me).length).toBe(before);
+  });
+
+  /** A client that holds one handed file of 6 bytes, and answers each read with the next of `reads`. */
+  function holding(reads: Array<Record<string, unknown> | Error>) {
+    const connection = { gatewayId: "engine-a", target: 1 };
+    const asked: unknown[] = [];
+    const client = {
+      state: { connection },
+      record: () => ({
+        messages: [
+          { role: "bot", ordinal: 1, file: { id: "f1", name: "a.bin", type: "", size: 6 } },
+        ],
+      }),
+      read: async (kind: string, payload: unknown) => {
+        asked.push({ kind, payload });
+        const next = reads.shift()!;
+        if (next instanceof Error) throw next;
+        return next;
+      },
+    } as unknown as EngineClient;
+    return {
+      client,
+      connection,
+      asked,
+      save: handedForSave(client, { ...connection }, "t1", "f1"),
+    };
+  }
+  const piece = (offset: number, bytes: number[], done: boolean) => ({
+    offset,
+    bytes: Buffer.from(bytes).toString("base64"),
+    done,
+  });
+
+  it("stops with the engine's own refusal", async () => {
+    const { save } = holding([
+      piece(0, [1, 2, 3], false),
+      new EngineRefusal("That file is not in the task."),
+    ]);
+    await expect(all(save.pieces())).rejects.toThrow("That file is not in the task.");
+  });
+
+  it("stops on a piece that isn't where the last one ended", async () => {
+    const { save } = holding([piece(0, [1, 2, 3], false), piece(2, [3, 4, 5, 6], true)]);
+    await expect(all(save.pieces())).rejects.toThrow("The file didn't load.");
+  });
+
+  it("reads nothing more once another engine is connected", async () => {
+    const { save, connection, asked } = holding([piece(0, [1, 2, 3], false), piece(3, [4], true)]);
+    const pieces = save.pieces();
+    expect((await pieces.next()).value).toEqual(Uint8Array.from([1, 2, 3]));
+    connection.gatewayId = "engine-b";
+    await expect(pieces.next()).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    expect(asked).toHaveLength(1);
   });
 });

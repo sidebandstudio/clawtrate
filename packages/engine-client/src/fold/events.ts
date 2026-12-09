@@ -5,6 +5,7 @@ import type {
   Message,
   Payload,
   StoredEvent,
+  TaskLink,
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
@@ -14,6 +15,12 @@ type Projector = (record: TaskRecord, event: StoredEvent) => TaskRecord;
 
 const text = (payload: Payload, key: string): string => String(payload[key] ?? "");
 const orNull = <T>(value: unknown): T | null => (value === undefined ? null : (value as T));
+/**
+ * Whether the turn's message has reached the agent's program, as the event says it was at that
+ * moment; an event that doesn't say keeps what the turn had.
+ */
+const handedBy = (payload: Payload, turn: Turn): boolean =>
+  typeof payload.handed === "boolean" ? payload.handed : turn.handed;
 
 /** `list` with each row `match` takes changed; the same list when none changed. */
 function change<T>(list: readonly T[], match: (row: T) => boolean, edit: (row: T) => T) {
@@ -30,6 +37,7 @@ function change<T>(list: readonly T[], match: (row: T) => boolean, edit: (row: T
 const byOrdinal = (a: Message, b: Message) => a.ordinal - b.ordinal;
 
 function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
+  // A steered message queued again may already have been given to the program.
   return {
     id,
     taskId: event.taskId ?? "",
@@ -44,6 +52,7 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
     failureMessage: null,
     resetsAt: null,
     stopReason: null,
+    handed: event.payload.handed === true,
   };
 }
 
@@ -104,6 +113,19 @@ export const PROJECT: Record<string, Projector> = {
     const { startsTurn } = payload;
     return typeof startsTurn === "string" ? queue(next, event, startsTurn, message.id) : next;
   },
+  /** The emoji a person put on a message, all of them as they are now. */
+  "message.reacted"(record, event) {
+    const { payload } = event;
+    const reactions = Array.isArray(payload.reactions) ? (payload.reactions as string[]) : [];
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) => message.id === text(payload, "messageId"),
+        (message) => ({ ...message, reactions }),
+      ),
+    };
+  },
   /** A file a bot's agent handed over: a whole bot message that carries it. */
   "file.sent"(record, event) {
     const { payload } = event;
@@ -142,6 +164,8 @@ export const PROJECT: Record<string, Projector> = {
         createdAt: at,
         startedAt: at,
         endedAt: at,
+        // As the engine reads it: a turn with a work item reached the agent.
+        handed: (items ?? []).some((item) => String(item.turnId) === String(each.id)),
       };
     });
     const written: Message[] = (messages ?? []).map((each) => {
@@ -211,9 +235,19 @@ export const PROJECT: Record<string, Projector> = {
       status: "running",
       startedAt: event.occurredAt,
       canSteer: event.payload.canSteer === true,
+      handed: handedBy(event.payload, turn),
     })),
+  // The turn's message was given to the agent's program: from here it can't be removed.
+  "turn.handed": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => ({ ...turn, handed: true })),
+  /** With `reason` `limit` when the engine stopped it at its turn limit, not a person. */
   "turn.stopping": (record, event) =>
-    editTurn(record, text(event.payload, "turnId"), (turn) => ({ ...turn, stopRequested: true })),
+    editTurn(record, text(event.payload, "turnId"), (turn) => ({
+      ...turn,
+      stopRequested: true,
+      handed: handedBy(event.payload, turn),
+      stopReason: event.payload.reason === "limit" ? "limit" : null,
+    })),
   "turn.ended"(record, event) {
     const { payload } = event;
     const turnId = text(payload, "turnId");
@@ -224,6 +258,8 @@ export const PROJECT: Record<string, Projector> = {
       failureKind: orNull(payload.failureKind),
       failureMessage: orNull(payload.failureMessage),
       resetsAt: orNull(payload.resetsAt),
+      handed: handedBy(payload, turn),
+      stopReason: payload.stopReason === "limit" ? "limit" : null,
     }));
     // Whatever the turn left open ends with it, but a question: it never expires.
     return {
@@ -266,6 +302,22 @@ export const PROJECT: Record<string, Projector> = {
         record.messages,
         (message) => message.id === messageId,
         (message) => ({ ...message, status: "steered", turnId: text(payload, "turnId") }),
+      ),
+    };
+  },
+  // The link as the engine wrote it: unlinked, with when, whatever the task has become.
+  "message.unlinked"(record, event) {
+    const { payload } = event;
+    const link = payload.link as TaskLink;
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) => message.id === text(payload, "messageId"),
+        (message) => ({
+          ...message,
+          links: message.links.map((each) => (each.taskId === link.taskId ? link : each)),
+        }),
       ),
     };
   },

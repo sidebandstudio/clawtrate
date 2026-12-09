@@ -1,0 +1,279 @@
+// Routines on the engine: its check-ins, through the session as the Routines screens send them,
+// against a real engine in this process with the scripted agent.
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { fieldsOf, type NewRoutine, type RoutineSchedule } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { openRecord } from "../../engine/src/record.ts";
+import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+const HOURLY: RoutineSchedule = {
+  kind: "every",
+  everyMs: 3_600_000,
+  expr: null,
+  tz: null,
+  at: null,
+  name: null,
+};
+
+const routine = (botId: string): NewRoutine => ({
+  botId,
+  name: "Morning check",
+  text: "Look at the garden beds.",
+  schedule: HOURLY,
+  target: "isolated",
+  delivery: "none",
+});
+
+const listed = (me: Peer) => me.client.state.routines.routines;
+const listedOn = (me: Peer) => me.client.state.routines.listedOn;
+const writes = (me: Peer) =>
+  me.sockets
+    .flatMap((socket) => socket.sent)
+    .filter((frame) => frame.t === "command" && String(frame.kind).startsWith("checkin."));
+
+describe("routines on the engine", () => {
+  it("makes, lists, reads, changes, pauses, runs and removes a routine", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["All", " watered."] }]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+
+    const made = await me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-1",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error(`not saved: ${JSON.stringify(made)}`);
+    const { id } = made.routine;
+    expect(made.routine).toMatchObject({
+      name: "Morning check",
+      enabled: true,
+      target: "isolated",
+    });
+    expect(listed(me).map((each) => each.id)).toEqual([id]);
+    expect(await me.apply({ type: "readRoutine", id })).toMatchObject({
+      text: "Look at the garden beds.",
+      schedule: { kind: "every", everyMs: 3_600_000 },
+    });
+
+    const original = fieldsOf(made.routine);
+    const edit = { ...original, name: "Evening check" };
+    const updated = await me.apply({
+      type: "updateRoutine",
+      id,
+      original,
+      edit,
+      expected: { ...original, updatedAt: null },
+      stamp: stamp(me.client),
+    });
+    expect(updated).toMatchObject({ status: "saved", routine: { name: "Evening check" } });
+    expect(
+      await me.apply({
+        type: "checkRoutineUpdate",
+        id,
+        original,
+        edit,
+        expected: original,
+        stamp: stamp(me.client),
+      }),
+    ).toMatchObject({ status: "matches" });
+
+    const toggle = (enabled: boolean) =>
+      me.apply({
+        type: "setRoutineEnabled",
+        id,
+        enabled,
+        listedOn: listedOn(me),
+        stamp: stamp(me.client),
+      });
+    expect(await toggle(false)).toMatchObject({ status: "saved", routine: { enabled: false } });
+    expect(listed(me)[0]).toMatchObject({ enabled: false, nextRunAt: null });
+    expect(await toggle(true)).toMatchObject({ status: "saved", routine: { enabled: true } });
+
+    const ran = await me.apply({
+      type: "runRoutineNow",
+      id,
+      listedOn: listedOn(me),
+      stamp: stamp(me.client),
+    });
+    expect(ran).toEqual({ status: "started", runId: null });
+    const { runs } = await me.apply({ type: "readRoutineRuns", id, offset: 0 });
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ jobId: id, status: "ok" });
+    expect(listed(me)[0]).toMatchObject({ lastStatus: "ok", lastRunAt: runs[0]!.runAt });
+    const calendar = await me.apply({ type: "readCalendarRuns", from: 0, to: Date.now() + 1 });
+    expect(calendar).toEqual({ runs, partial: false });
+
+    // Its conversation: the routine's message, then the bot's answer once the turn is done.
+    const { sessionKey, runId, runAt } = runs[0]!;
+    await me.apply({ type: "openSession", key: sessionKey! });
+    await until(me.client, (state) => state.transcripts[sessionKey!]?.items.length === 2);
+    await me.apply({ type: "closeSession", key: sessionKey! });
+    const read = { type: "readRunConversation", id, runId, runAt, sessionKey } as const;
+    const conversation = await me.apply(read);
+    expect(conversation).toMatchObject({ status: "kept", message: "Look at the garden beds." });
+    if (conversation.status !== "kept") throw new Error("not kept");
+    expect(conversation.items.map((item) => item.role)).toEqual(["assistant"]);
+    expect(me.client.state.transcripts[sessionKey!]).toBeUndefined();
+
+    const removed = await me.apply({
+      type: "removeRoutine",
+      id,
+      listedOn: listedOn(me),
+      stamp: stamp(me.client),
+    });
+    expect(removed).toEqual({ status: "removed" });
+    expect(listed(me)).toEqual([]);
+    expect(await me.apply({ type: "readRoutine", id })).toBeNull();
+  });
+
+  it("shows a routine brought over as paused, and turns it on", async () => {
+    const first = await engine([]);
+    const maker = await peer(first.address);
+    const botId = await bot(maker);
+    maker.client.disconnect();
+    await first.close();
+    // As the import commits one, under the engine's own ids, which no client may send: it stays
+    // off until a person turns it on, as one brought over from elsewhere does.
+    const record = openRecord(join(first.home, "record.sqlite"), { newId: randomUUID });
+    record.commit({
+      id: "effect:import:1:schedule:post",
+      kind: "checkin.create",
+      payload: {
+        botId,
+        name: "Brought over",
+        text: "Check the post.",
+        schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+        source: "elsewhere-1",
+      },
+      at: Date.now(),
+    });
+    record.close();
+    const { address } = await engine([], { home: first.home });
+    const me = await peer(address);
+    const paused = await until(me.client, (state) =>
+      state.routines.routines.find((each) => each.name === "Brought over"),
+    );
+    expect(paused).toMatchObject({ enabled: false, nextRunAt: null });
+
+    const on = await me.apply({
+      type: "setRoutineEnabled",
+      id: paused.id,
+      enabled: true,
+      listedOn: listedOn(me),
+      stamp: stamp(me.client),
+    });
+    expect(on).toMatchObject({ status: "saved", routine: { enabled: true } });
+    expect(listed(me)[0]?.nextRunAt).toEqual(expect.any(Number));
+  });
+
+  it("sends no write held to an earlier connection", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-2",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const earlier = stamp(me.client);
+    const earlierList = listedOn(me);
+    me.client.disconnect();
+    await me.client.connect({ url: address });
+    await connected(me.client);
+    const before = writes(me).length;
+
+    const id = made.routine.id;
+    const held = { id, listedOn: earlierList, stamp: earlier };
+    const original = fieldsOf(made.routine);
+    const answers = [
+      await me.apply({ type: "setRoutineEnabled", enabled: false, ...held }),
+      await me.apply({ type: "runRoutineNow", ...held }),
+      await me.apply({ type: "removeRoutine", ...held }),
+      await me.apply({
+        type: "updateRoutine",
+        id,
+        original,
+        edit: { ...original, name: "Other" },
+        expected: { ...original, updatedAt: null },
+        stamp: earlier,
+      }),
+      await me.apply({
+        type: "createRoutine",
+        input: routine(botId),
+        key: "draft-3",
+        stamp: earlier,
+      }),
+    ];
+    for (const answer of answers) expect(answer).toEqual({ status: "not-sent", reason: "gateway" });
+    expect(writes(me)).toHaveLength(before);
+  });
+
+  it('finds an "every" routine with no anchor whose create answer was lost, so a retry makes none', async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+
+    // The write goes; the connection drops as it is read back, and does not come back.
+    me.cut.after = (frame) => frame.kind === "checkin.get";
+    const creating = me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-4",
+      stamp: stamp(me.client),
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.client.disconnect();
+    expect(await creating).toMatchObject({ status: "unknown" });
+
+    await me.client.connect({ url: address });
+    await connected(me.client);
+    const check = (input: NewRoutine) =>
+      me.apply({ type: "checkRoutineCreate", input, key: "draft-4", stamp: stamp(me.client) });
+    const checked = await check(routine(botId));
+    expect(checked).toMatchObject({ status: "matches", routine: { name: "Morning check" } });
+    // As the editor does: it makes the routine again only when the check finds none.
+    if (checked.status === "missing")
+      await me.apply({
+        type: "createRoutine",
+        input: routine(botId),
+        key: "draft-5",
+        stamp: stamp(me.client),
+      });
+    await until(me.client, (state) => state.routines.status === "loaded");
+    expect(listed(me)).toHaveLength(1);
+    // An anchor the draft names is held to.
+    const anchored = { ...routine(botId), schedule: { ...HOURLY, anchorMs: 5 } };
+    expect(await check(anchored)).toEqual({ status: "missing" });
+  });
+
+  it("leaves no task followed when a run's conversation is never read", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await connected(me.client);
+    const key = "task-that-never-comes";
+    const reading = me.apply({
+      type: "readRunConversation",
+      id: "routine-1",
+      runId: "run-1",
+      runAt: 0,
+      sessionKey: key,
+    });
+    await until(me.client, (state) => state.transcripts[key] !== undefined);
+    // The viewer goes before the task's record comes.
+    me.session.dispose();
+    await expect(reading).rejects.toThrow();
+    expect(me.client.state.transcripts[key]).toBeUndefined();
+    const sent = me.sockets.flatMap((socket) => socket.sent);
+    expect(sent.filter((frame) => frame.taskId === key).map((frame) => frame.t)).toEqual([
+      "follow",
+      "unfollow",
+    ]);
+  });
+});

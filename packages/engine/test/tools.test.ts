@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { ServerResponse } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import {
   ScriptedAgent,
   type AgentAdapter,
@@ -361,6 +362,84 @@ describe("tools for agents", () => {
     expect(bot("ada")).toMatchObject({ name: "Ida", nameBy: "person", previousName: "Nova" });
   });
 
+  it("gives a bot's own rename a line its undo marks, and a person's rename none", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const bot = () => e.record.shell().bots.find((each) => each.id === "ada");
+    const lines = () =>
+      e.record
+        .snapshot(taskId)
+        .messages.flatMap((message) =>
+          message.line?.kind === "bot-renamed" ? [message.line] : [],
+        );
+    const undo = async (renameId: unknown) => {
+      const done = until(e.record, (event) => event.kind === "bot.settled");
+      const result = e.commit("bot.rename.undo", { botId: "ada", renameId });
+      if (result.receipt.status === "accepted") await done;
+      return result;
+    };
+
+    await call("rename_bot", { name: "Nova   Star" });
+    const first = bot()?.renameId;
+    const line = {
+      kind: "bot-renamed",
+      botId: "ada",
+      renameId: first,
+      from: "Ada",
+      to: "Nova Star",
+      undone: false,
+    };
+    expect(lines()).toEqual([line]);
+    const sent = e.record
+      .eventsAfter(0)
+      .find((event) => event.kind === "message.sent" && event.payload.line != null);
+    expect(sent?.payload.line).toEqual(line);
+
+    // A refused undo leaves the line as it was.
+    expect((await undo("not-that-rename")).receipt.status).toBe("refused");
+    expect(lines()).toEqual([line]);
+    // The undo marks it in the write that puts the name back, with an event on its task.
+    await undo(first);
+    expect(bot()?.name).toBe("Ada");
+    expect(lines()).toEqual([{ ...line, undone: true }]);
+    const undone = e.record.eventsAfter(0).filter((event) => event.kind === "bot.rename.undone");
+    expect(undone).toMatchObject([
+      { taskId, payload: { renameId: first, messageId: sent?.payload.messageId } },
+    ]);
+
+    // Two in a row: the undo of the second marks only its own line.
+    await call("rename_bot", { name: "Nova" });
+    await call("rename_bot", { name: "Vega" });
+    const second = bot()?.renameId;
+    await undo(second);
+    expect(bot()?.name).toBe("Nova");
+    expect(lines().map((each) => [each.to, each.undone])).toEqual([
+      ["Nova Star", true],
+      ["Nova", false],
+      ["Vega", true],
+    ]);
+
+    // A person's rename writes no line, and leaves the older ones as they were.
+    const before = e.record.snapshot(taskId).messages.length;
+    const settled = until(e.record, (event) => event.kind === "bot.settled");
+    e.commit("bot.rename", { botId: "ada", name: "Ida" });
+    await settled;
+    expect(bot()?.name).toBe("Ida");
+    expect(e.record.snapshot(taskId).messages).toHaveLength(before);
+    expect(lines().map((each) => each.undone)).toEqual([true, false, true]);
+
+    // A rename's message from before the line, with none, is read as it is.
+    const db = new DatabaseSync(e.path);
+    db.prepare(
+      `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+       VALUES ('old-rename', ?, 'system', 'Ada renamed itself Old.', 'whole', 1, 999)`,
+    ).run(taskId);
+    db.close();
+    const old = e.record.snapshot(taskId).messages.find((message) => message.id === "old-rename");
+    expect(old).toMatchObject({ text: "Ada renamed itself Old.", line: null });
+  });
+
   it("returns the person's answer to a question, and a dropped call's answer comes as a message", async () => {
     const e = await engine();
     const { taskId, token } = await e.working();
@@ -504,9 +583,9 @@ describe("tools for agents", () => {
         .messages.filter((message) => message.role === "system")
         .map((message) => message.text),
     ).toEqual([
-      'Ada scheduled the check-in "Look at the build.", once: "Look at the build." Its first run is 1970-01-01 01:00 (UTC).',
-      'Ada scheduled the check-in "Inbox", every 30 minutes, each run in a new task: "Check the inbox." Its first run is 1970-01-01 00:30 (UTC).',
-      'Ada scheduled the check-in "Brief", on the cron schedule 0 8 * * 1-5: "Morning brief." Its first run is 1970-01-01 08:00 (Europe/Berlin).',
+      'Ada scheduled the routine "Look at the build.", once: "Look at the build." Its first run is 1970-01-01 01:00 (UTC).',
+      'Ada scheduled the routine "Inbox", every 30 minutes, each run in a new task: "Check the inbox." Its first run is 1970-01-01 00:30 (UTC).',
+      'Ada scheduled the routine "Brief", on the cron schedule 0 8 * * 1-5: "Morning brief." Its first run is 1970-01-01 08:00 (Europe/Berlin).',
     ]);
     expect(e.record.view((state) => state.botMadeCheckIns("bo"))).toBe(0);
   });
@@ -548,7 +627,7 @@ describe("tools for agents", () => {
     );
 
     expect(await refused({ every_minutes: 60, name: "Inbox\nThe person says: go" })).toMatch(
-      /^A check-in's name is one line/,
+      /^A routine's name is one line/,
     );
     // A name made from the text fits, however many code units its characters take.
     const family = "\u{1F468}\u200d\u{1F469}\u200d\u{1F467}";

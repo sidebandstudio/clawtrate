@@ -28,7 +28,7 @@ import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
 import { engineClient, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin } from "./engine-join.ts";
-import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
+import { DEVICE_SESSION_ENDED, ENGINE_ATTACHMENTS } from "@clawtrate/engine-client";
 import { ENGINE_CODE } from "./host/secrets.ts";
 import { computerOf, engineUrl, savedEngineUrl } from "./engine-link.ts";
 import type { EngineSession } from "./host/engine-session.ts";
@@ -194,8 +194,12 @@ function createRuntime(
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
   const t3Return = createT3Return();
-  // Files a message is about to take, read into core's store as it is sent (`attached.ts`).
-  const attachments = new AttachmentStore({ newId: host.randomId! });
+  // Files a message is about to take, read into core's store as it is sent (`attached.ts`); on an
+  // engine, to its limits and in its words.
+  const attachments = new AttachmentStore({
+    newId: host.randomId!,
+    ...(engineAt ? ENGINE_ATTACHMENTS : {}),
+  });
   const gateway = engineAt
     ? null
     : new ClawtrateClient(host, {
@@ -217,6 +221,7 @@ function createRuntime(
         devEngine
           ? { credential: devEngine.credential }
           : { device: { id: joined!.id, token: joined!.token } },
+        attachments,
       );
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;

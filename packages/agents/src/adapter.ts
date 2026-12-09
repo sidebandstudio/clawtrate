@@ -79,10 +79,38 @@ export interface AgentAdapter {
   look?(input: LookInput): Promise<AgentLook>;
   /**
    * The agent program's own sign-in, with no flags, of the program a session would start, on
-   * `home` when one is given; undefined when there is no program. It starts nothing.
+   * `home` when one is given; undefined when there is no program. It starts nothing. With `away`,
+   * the sign-in for a person at another computer: it opens nothing here, prints its page's address
+   * and takes the code that page shows on its standard input.
    */
-  signInLaunch?(input: LookInput): Promise<ProgramLaunch | undefined>;
+  signInLaunch?(input: SignInInput): Promise<ProgramLaunch | undefined>;
+  /**
+   * The sign-in for a person at another computer by the device way, in the program a session
+   * would start: a short code and a page's address to hand over, and nothing comes back.
+   */
+  deviceSignIn?(input: LookInput): Promise<DeviceSignInStart>;
 }
+
+export interface SignInInput extends LookInput {
+  readonly away?: boolean;
+}
+
+/** A device-way sign-in under way: its page, its short code, and its end. */
+export interface DeviceSignIn {
+  readonly url: string;
+  readonly code: string;
+  /**
+   * Settles once: the program said this login completed (`completed`), that its code ran out
+   * (`expired`), or it failed or the program ended (`failed`).
+   */
+  readonly ended: Promise<"completed" | "expired" | "failed">;
+  /** Cancels the login while it is pending, then ends the program by its own handle. */
+  stop(): Promise<void>;
+}
+
+export type DeviceSignInStart =
+  | { readonly started: DeviceSignIn }
+  | { readonly failed: "not-found" | "device-off" | "could-not-start" };
 
 export interface LookInput {
   readonly env: Readonly<Record<string, string>>;

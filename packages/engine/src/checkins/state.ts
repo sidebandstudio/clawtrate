@@ -48,6 +48,19 @@ export interface CheckInRun {
   reason: string | null;
 }
 
+/** How the turn a run started stands, as its turn's row says when it is read. */
+export interface RunTurn {
+  state: "running" | "done" | "failed" | "stopped";
+  /** The failure's kind and its sentence, as the turn keeps them, when it has one. */
+  failureKind?: string;
+  failureMessage?: string;
+  startedAt: number | null;
+  endedAt: number | null;
+}
+
+/** A run as `checkin.runs` gives it: with its turn, or null when it started none still kept. */
+export type ListedRun = CheckInRun & { turn: RunTurn | null };
+
 /** A check-in as `checkins.list` gives it: its text cut to a preview; `checkin.get` has it whole. */
 export type ListedCheckIn = Omit<CheckIn, "text"> & { preview: string };
 

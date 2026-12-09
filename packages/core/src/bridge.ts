@@ -366,6 +366,11 @@ export type BridgeCommand =
   | { type: "sendQueuedNow"; key: string; messageId: string }
   /** Take a held or queued message back to edit it: its words and files, files held again under new ids. */
   | { type: "takeBackMessage"; key: string; messageId: string }
+  /**
+   * On the engine: end a sent message's link to a thread (`taskId`), held to where the chip was
+   * drawn (`stamp`). The message stays; its chip says the thread is no longer linked.
+   */
+  | { type: "unlinkThread"; key: string; messageId: string; taskId: string; stamp: GatewayStamp }
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
   | { type: "sendAgain"; key: string; messageId: string }
   | { type: "retryNotRun" | "dismissNotRun"; key: string; runId: string; stamp?: GatewayStamp }
@@ -1178,7 +1183,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   deleteMessage: void;
   cancelQueued: void;
   sendQueuedNow: void;
-  takeBackMessage: { text: string; attachments: AttachmentInfo[] };
+  /** `links`: on the engine, the threads the message linked, by key, to put back as chips. */
+  takeBackMessage: { text: string; attachments: AttachmentInfo[]; links?: string[] };
+  unlinkThread: void;
   sendAgain: { messageId: string };
   retryNotRun: void;
   dismissNotRun: void;
@@ -1430,6 +1437,17 @@ export type ClawtrateBridge = {
    */
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
   /**
+   * Save a file a bot handed over on the engine to a file the person chooses: named by the task's
+   * and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
+   * which the host reads from the engine itself. Absent where the host has none.
+   */
+  saveHanded?(file: {
+    taskId: string;
+    fileId: string;
+    name: string;
+    stamp: GatewayStamp;
+  }): Promise<HandedSaveResult>;
+  /**
    * Open a picture the viewer holds in the system's default app for its type (#1385): the
    * desktop host writes its bytes to a file of its own in the app's temporary folder and asks
    * the system to open it. Only the picture types a conversation draws, checked from the bytes.
@@ -1470,6 +1488,12 @@ export type SaveResult =
       message: string;
       target: "unchanged" | "absent" | "saved-anyway" | "unknown";
     };
+
+/**
+ * How a save of a file a bot handed over ended: as any save, or `busy` when that file is still being
+ * saved from an earlier press. Nothing failed then, and that save says how it ended.
+ */
+export type HandedSaveResult = SaveResult | { status: "busy"; message: string };
 
 /** How opening a picture in the default app ended: opened, or refused with the reason. */
 export type OpenPictureResult = { status: "opened" } | { status: "failed"; message: string };
@@ -2991,6 +3015,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         messageId: id(command.messageId, "message id"),
       };
+    case "unlinkThread":
+      return {
+        type: "unlinkThread",
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
+        taskId: sessionKey(command.taskId),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "createTask": {
       if (typeof command.botId !== "string" || !BOT_ID_PATTERN.test(command.botId)) {
         throw new Error("invalid bot id");
@@ -4253,6 +4285,9 @@ class ViewerSession implements BridgeSession {
         return client.sendQueuedNow(this.mine(command.key), command.messageId);
       case "sendAgain":
         return { messageId: client.sendAgain(this.mine(command.key), command.messageId) };
+      case "unlinkThread":
+        // Only the engine keeps a sent link apart from the message's words.
+        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "changeNotRunComputerUse":
         return client.changeNotRunComputerUse(
           this.mine(command.key),

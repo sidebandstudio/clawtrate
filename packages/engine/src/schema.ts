@@ -546,6 +546,17 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         WHERE file_json IS NOT NULL;
     `,
   },
+  {
+    version: 25,
+    // A count on a bot's row that goes up each time its picture changes, 1 for a bot that has one
+    // and 0 for one without; and the last count of each bot purged, so a bot made later under the
+    // same id counts on past it.
+    sql: `
+      ALTER TABLE bots ADD COLUMN picture_rev INTEGER NOT NULL DEFAULT 0;
+      UPDATE bots SET picture_rev = 1 WHERE picture_json <> 'null';
+      CREATE TABLE purged_picture_revs (bot_id TEXT PRIMARY KEY, rev INTEGER NOT NULL);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

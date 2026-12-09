@@ -21,9 +21,10 @@
     - button "About Show commands"
     - text: Each action a bot takes, as its own card.
     - switch "Show commands"
-    - text: Turn time limit isn't available yet.
-    - heading "Bots" [level=4]
-    - text: Check-ins aren't available yet.
+    - text: Turn time limit
+    - button "About Turn time limit"
+    - text: Stops any bot's turn that runs this long, whichever device started it.
+    - spinbutton "Turn time limit minutes": "50"
   - status
 - navigation "Bots":
   - button "Routines"

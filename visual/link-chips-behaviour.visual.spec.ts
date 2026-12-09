@@ -86,7 +86,9 @@ test.describe("at phone width", () => {
     );
   });
 
-  test("a sent chip the person unlinked says so, dimmed and uncut", async ({ page }) => {
+  test("a sent chip the person unlinked says so in words, uncut, never dimmed", async ({
+    page,
+  }) => {
     await openFixture(page, OPEN);
     await onEngine(page);
     await sentWithLinks(page, true);
@@ -94,7 +96,17 @@ test.describe("at phone width", () => {
     const state = chip.locator(".thread-link-state");
     await expect(state).toHaveText(THREAD_STATE_WORDS.unlinked);
     expect(await whole(state)).toBe(true);
-    expect(Number(await chip.evaluate((node) => getComputedStyle(node).opacity))).toBeLessThan(1);
+    // At full strength, on no fill, inside an edge in the bubble's text colour.
+    const drawn = await chip.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return { opacity: style.opacity, fill: style.backgroundColor, edge: style.boxShadow };
+    });
+    const text = await chip.evaluate((node) => getComputedStyle(node).color);
+    expect(drawn).toEqual({
+      opacity: "1",
+      fill: "rgba(0, 0, 0, 0)",
+      edge: `${text} 0px 0px 0px 1px inset`,
+    });
   });
 
   test("a chip whose task leaves the list keeps its title, on its face and its Remove", async ({

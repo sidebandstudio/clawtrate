@@ -5,6 +5,7 @@ import type {
   AgentCapabilities,
   AgentLook,
   AgentSession,
+  DeviceSignInStart,
   LookInput,
   NameTaskInput,
   OpenSessionInput,
@@ -27,7 +28,7 @@ import {
   refuseNul,
   type CodexLaunch,
 } from "./launch.ts";
-import { readCodexAccount } from "./account.ts";
+import { readCodexAccount, startCodexDeviceSignIn } from "./account.ts";
 import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
 import { Secrets } from "./scrub.ts";
 import { CodexSession } from "./session.ts";
@@ -139,6 +140,29 @@ export class CodexAdapter implements AgentAdapter {
   async signInLaunch(input: LookInput): Promise<ProgramLaunch | undefined> {
     const codex = await findCodex(input.env, this.#options.codexPath);
     return codex === undefined ? undefined : codexProgramLaunch(codex, CODEX_SIGN_IN, input);
+  }
+
+  /**
+   * The device way, over its own `codex app-server` of the `codex` a session would start: the
+   * short code and the page to hand over; the program runs until the login ends or is stopped.
+   */
+  async deviceSignIn(input: LookInput): Promise<DeviceSignInStart> {
+    const codex = await findCodex(input.env, this.#options.codexPath);
+    if (codex === undefined) return { failed: "not-found" };
+    if (input.signal.aborted) return { failed: "could-not-start" };
+    const start = this.#options.start ?? spawnCodex;
+    let process: CodexProcess;
+    try {
+      process = start(codexProgramLaunch(codex, ["app-server"], input));
+    } catch {
+      return { failed: "could-not-start" };
+    }
+    return startCodexDeviceSignIn(
+      process,
+      this.#options.version,
+      this.#options.clock,
+      input.signal,
+    );
   }
 
   /**

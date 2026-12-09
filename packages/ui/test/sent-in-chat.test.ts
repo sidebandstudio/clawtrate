@@ -7,6 +7,7 @@ import {
   MAX_CHAT_FILE_BYTES,
   MAX_HANDED_FILES,
   type ChatFile,
+  type ClawtrateBridge,
   type HandedFileList,
   type Transcript,
   type TranscriptItem,
@@ -14,6 +15,8 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { BotFiles, hostReadsSave } from "../src/BotFiles.tsx";
+import { BridgeProvider } from "../src/bridge.tsx";
 import { placeIn, placeOf } from "../src/work/reader-steps.ts";
 import { sentCut, sentList, sentRowKey, type SentList } from "../src/work/sent-in-chat.ts";
 import { SentInChat } from "../src/work/SentInChat.tsx";
@@ -185,5 +188,32 @@ describe("F-635: the Files tab lists what the bot handed over in this task", () 
     const drawn = html(sentList(transcript([item("t1", NOW, [sly])]), null));
     expect(drawn).not.toContain("<img");
     expect(drawn).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+  });
+
+  it("on the engine, where the host saves a file by its ids, a file over 5 MB has no size line, and its row in the conversation offers Save", () => {
+    // The desktop host on the engine, as the conversation's row reads it.
+    const bridge = {
+      getState: () => ({
+        connection: { gatewayId: "engine-a", target: 1, connectedAt: 1, engine: true },
+      }),
+      saveHanded: async () => ({ status: "cancelled" }),
+    } as unknown as ClawtrateBridge;
+    const hostReads = hostReadsSave(bridge, true);
+    expect(hostReads).toBe(true);
+    const list = sentList(transcript([item("t3", NOW - 60_000, [huge])]), null);
+    const onEngine = renderToStaticMarkup(
+      createElement(SentInChat, { list, rows: list.rows, now: NOW, hostReads, onOpen: () => {} }),
+    );
+    expect(onEngine).not.toContain("Too large to save here");
+    expect(onEngine).toContain("trail-photos.zip");
+    const row = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(BotFiles, { taskKey: KEY, files: [huge] }),
+      }),
+    );
+    expect(row).toContain('aria-label="Save trail-photos.zip"');
+    // On a gateway the line is as it was.
+    expect(html(list)).toContain("Too large to save here: Clawtrate saves files up to 5 MB.");
   });
 });

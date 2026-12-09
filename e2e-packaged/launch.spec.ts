@@ -261,6 +261,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "openPicture",
     "platform",
     "save",
+    "saveHanded",
     "send",
     "setBadge",
   ]);

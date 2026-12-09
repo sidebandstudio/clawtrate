@@ -102,13 +102,16 @@ export function botEffectHandlers(
           id: text(payload, "botId"),
           name: text(payload, "name"),
           ...(typeof payload.label === "string" && { label: payload.label }),
-          job: text(payload, "job"),
+          ...(typeof payload.job === "string" && { job: payload.job }),
           ...(typeof payload.instructions === "string" && { instructions: payload.instructions }),
           ...(typeof payload.instructionsFrom === "string" && {
             instructionsFrom: payload.instructionsFrom,
           }),
+          ...(typeof payload.soul === "string" && { soul: payload.soul }),
+          ...(typeof payload.copyOf === "string" && { copyOf: payload.copyOf }),
           agent: payload.agent as Bot["agent"],
-          picture: pictureInput(payload.picture),
+          // A copy's picture is its source's, read with its files.
+          picture: payload.copyOf === undefined ? pictureInput(payload.picture) : null,
           model: payload.model as string | null,
           effort: payload.effort as string | null,
           fast: payload.fast === true,
@@ -127,6 +130,7 @@ export function botEffectHandlers(
     })),
     "bot.picture": report("change", (payload) => ({
       bot: setPicture(botsRoot, text(payload, "botId"), pictureInput(payload.picture)),
+      pictureSet: true,
     })),
     "bot.remove": report("remove", async (payload) => {
       const botId = text(payload, "botId");
