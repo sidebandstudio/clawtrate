@@ -1,5 +1,5 @@
 // Finding an agent's program on the PATH a session is given, and saying so when it is not there.
-import { constants, existsSync, readFileSync, statSync } from "node:fs";
+import { constants, readFileSync, statSync } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { delimiter, isAbsolute, join, win32 } from "node:path";
 
@@ -49,7 +49,14 @@ const LAUNCHER_LIMIT = 64 * 1024;
 
 export const THIS_HOST: LaunchHost = {
   platform: process.platform,
-  exists: existsSync,
+  // A file: a folder with a program's name is no program.
+  exists: (path) => {
+    try {
+      return statSync(path).isFile();
+    } catch {
+      return false;
+    }
+  },
   read: (path) => {
     try {
       return statSync(path).size > LAUNCHER_LIMIT ? undefined : readFileSync(path, "utf8");

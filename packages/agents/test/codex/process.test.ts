@@ -1,6 +1,8 @@
-import { realpathSync } from "node:fs";
+import { realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   CodexAdapter,
   parseRecording,
@@ -12,7 +14,19 @@ import {
 import { codexLaunch } from "../../src/codex/launch.ts";
 import { spawnCodex } from "../../src/codex/transport.ts";
 
-const FAKE = fileURLToPath(new URL("./fake-codex.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("./fake-codex.mjs", import.meta.url));
+/**
+ * The program started: the script itself, or on Windows, which starts no script by its first
+ * line, a `codex.cmd` beside it that runs it with this Node, as npm's launcher does.
+ */
+const FAKE =
+  process.platform === "win32"
+    ? (() => {
+        const launcher = join(tempDir("fake-codex-"), "codex.cmd");
+        writeFileSync(launcher, `@"${process.execPath}" "${SCRIPT}" %*\r\n`);
+        return launcher;
+      })()
+    : SCRIPT;
 const HERE = realpathSync(fileURLToPath(new URL(".", import.meta.url)));
 const env = { PATH: process.env.PATH ?? "" };
 

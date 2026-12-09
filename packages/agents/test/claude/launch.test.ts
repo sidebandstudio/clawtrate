@@ -1,11 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { findClaude, queryOptions } from "../../src/claude/launch.ts";
 import { ClaudeAdapter, readClaudeStatus, type OpenSessionInput } from "../../src/index.ts";
 import { loadRecording } from "../recordings.ts";
-import { claude, fakeClaudeFolder, open, play, prompts } from "./harness.ts";
+import { claude, fakeClaudeFolder, open, play, programName, prompts } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -109,9 +109,9 @@ describe("how Claude Code is started", () => {
 
   it("skips a folder named claude on the PATH and keeps searching for the program", async () => {
     const decoy = mkdtempSync(join(tmpdir(), "claude-adapter-decoy-"));
-    mkdirSync(join(decoy, "claude"));
+    mkdirSync(join(decoy, programName("claude")));
     try {
-      const path = [decoy, second.dir].join(":");
+      const path = [decoy, second.dir].join(delimiter);
       expect(await findClaude({ PATH: path })).toBe(second.path);
     } finally {
       rmSync(decoy, { recursive: true, force: true });

@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { once } from "node:events";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
@@ -148,7 +148,7 @@ describe("a folder swapped for a link in the middle of a call", () => {
   it("is refused when a folder is made, and the folder made outside is removed", () => {
     const { root, id, swap, outsideIsUntouched } = setUp();
     beforeStep(
-      pathIs("mkdirSync", (path) => path.includes("skills/")),
+      pathIs("mkdirSync", (path) => path.includes(`skills${sep}`)),
       swap("skills"),
     );
     expect(refusal(() => writeBotFile(root, id, "skills/new/SKILL.md", "x", null))).toBe("invalid");
@@ -157,25 +157,29 @@ describe("a folder swapped for a link in the middle of a call", () => {
 });
 
 describe("other changes between two steps", () => {
-  it("does not hang on a pipe put in place of a file after its check", async () => {
-    const { root, id, folder } = setUp();
-    const memory = join(folder, "MEMORY.md");
-    let writer: ReturnType<typeof spawn> | undefined;
-    beforeStep(
-      pathIs("openSync", (path) => path === memory),
-      () => {
-        rmSync(memory);
-        makePipe(memory);
-        // Opens the pipe for writing after two seconds, so a read that waits does not wait for good.
-        const code = `setTimeout(() => { try { require("node:fs").openSync(process.argv[1], require("node:fs").constants.O_WRONLY | require("node:fs").constants.O_NONBLOCK); } catch {} }, 2000);`;
-        writer = spawn(process.execPath, ["-e", code, memory], { stdio: "ignore" });
-      },
-    );
-    const started = Date.now();
-    expect(refusal(() => readBotFile(root, id, "MEMORY.md"))).toBe("invalid");
-    expect(Date.now() - started).toBeLessThan(1000);
-    if (writer !== undefined && writer.exitCode === null) await once(writer, "exit");
-  });
+  // A pipe with a file's name is made by mkfifo, which Windows has not.
+  it.skipIf(process.platform === "win32")(
+    "does not hang on a pipe put in place of a file after its check",
+    async () => {
+      const { root, id, folder } = setUp();
+      const memory = join(folder, "MEMORY.md");
+      let writer: ReturnType<typeof spawn> | undefined;
+      beforeStep(
+        pathIs("openSync", (path) => path === memory),
+        () => {
+          rmSync(memory);
+          makePipe(memory);
+          // Opens the pipe for writing after two seconds, so a read that waits does not wait for good.
+          const code = `setTimeout(() => { try { require("node:fs").openSync(process.argv[1], require("node:fs").constants.O_WRONLY | require("node:fs").constants.O_NONBLOCK); } catch {} }, 2000);`;
+          writer = spawn(process.execPath, ["-e", code, memory], { stdio: "ignore" });
+        },
+      );
+      const started = Date.now();
+      expect(refusal(() => readBotFile(root, id, "MEMORY.md"))).toBe("invalid");
+      expect(Date.now() - started).toBeLessThan(1000);
+      if (writer !== undefined && writer.exitCode === null) await once(writer, "exit");
+    },
+  );
 
   it("refuses a write held to a hash when the file changes just before the rename", () => {
     const { root, id, folder } = setUp();
@@ -247,8 +251,10 @@ describe("other changes between two steps", () => {
     );
     const temp = log[created]?.split(" ")[1] ?? "";
     expect(log.slice(0, created)).toContain(`flush ${join(temp, "bot.json")}`);
-    expect(log.slice(0, created)).toContain(`flush ${temp}`);
-    expect(log.slice(created + 1)).toContain(`flush ${root}`);
+    // Windows does not flush a folder.
+    const folders = process.platform !== "win32";
+    if (folders) expect(log.slice(0, created)).toContain(`flush ${temp}`);
+    if (folders) expect(log.slice(created + 1)).toContain(`flush ${root}`);
 
     log.length = 0;
     updateBot(root, id, { name: "Ada Two" });
@@ -256,7 +262,7 @@ describe("other changes between two steps", () => {
     const written = log[renamed]?.split(" ")[1] ?? "";
     expect(written).toContain(".bot.json.");
     expect(log.slice(0, renamed)).toContain(`flush ${written}`);
-    expect(log.slice(renamed + 1)).toContain(`flush ${join(root, id)}`);
+    if (folders) expect(log.slice(renamed + 1)).toContain(`flush ${join(root, id)}`);
   });
 
   it("reads MEMORY.md for a turn only as far as its cap", () => {

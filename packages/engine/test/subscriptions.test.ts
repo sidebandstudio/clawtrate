@@ -163,26 +163,31 @@ describe("subscriptions in the record", () => {
     if (existsSync(flipped(home))) expect(refused(flipped(home))).toBe(shared);
   });
 
-  it("refuses, with a sentence, a home the system cannot resolve", () => {
-    const { record } = setUp();
-    const base = folder("odd-");
-    const refused = (home: string) => {
-      const result = add(record, { home });
-      expect(result.receipt.status).toBe("refused");
-      return refusal(result);
-    };
-    const cannot = "That folder cannot be opened.";
-    expect(refused(join(base, "x".repeat(5000)))).toBe(cannot);
-    symlinkSync(join(base, "loop-b"), join(base, "loop-a"));
-    symlinkSync(join(base, "loop-a"), join(base, "loop-b"));
-    expect(refused(join(base, "loop-a"))).toBe(cannot);
-    const closed = join(base, "closed");
-    mkdirSync(join(closed, "inner"), { recursive: true });
-    chmodSync(closed, 0o000);
-    onTestFinished(() => chmodSync(closed, 0o700));
-    // Nothing is closed to the superuser.
-    if (process.getuid?.() !== 0) expect(refused(join(closed, "inner"))).toBe(cannot);
-  });
+  // POSIX's ways: a name too long, a loop of links, a folder closed by its mode bits. Windows says
+  // a long path does not exist, and has no mode bits.
+  it.skipIf(process.platform === "win32")(
+    "refuses, with a sentence, a home the system cannot resolve",
+    () => {
+      const { record } = setUp();
+      const base = folder("odd-");
+      const refused = (home: string) => {
+        const result = add(record, { home });
+        expect(result.receipt.status).toBe("refused");
+        return refusal(result);
+      };
+      const cannot = "That folder cannot be opened.";
+      expect(refused(join(base, "x".repeat(5000)))).toBe(cannot);
+      symlinkSync(join(base, "loop-b"), join(base, "loop-a"));
+      symlinkSync(join(base, "loop-a"), join(base, "loop-b"));
+      expect(refused(join(base, "loop-a"))).toBe(cannot);
+      const closed = join(base, "closed");
+      mkdirSync(join(closed, "inner"), { recursive: true });
+      chmodSync(closed, 0o000);
+      onTestFinished(() => chmodSync(closed, 0o700));
+      // Nothing is closed to the superuser.
+      if (process.getuid?.() !== 0) expect(refused(join(closed, "inner"))).toBe(cannot);
+    },
+  );
 
   it("renames one to a free name", () => {
     const { record } = setUp();

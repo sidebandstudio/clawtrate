@@ -6,6 +6,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   openSync,
   readFileSync,
   renameSync,
@@ -207,7 +208,11 @@ export function readTunnelRecord(path: string): Added[] {
   let fd: number | undefined;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-    if (!fstatSync(fd).isFile()) return [];
+    const opened = fstatSync(fd);
+    if (!opened.isFile()) return [];
+    // Windows has no O_NOFOLLOW: the name itself must be the file opened, not a link to it.
+    const named = lstatSync(path);
+    if (!named.isFile() || named.ino !== opened.ino || named.dev !== opened.dev) return [];
     const value = JSON.parse(readFileSync(fd, "utf8")) as { added?: unknown };
     return Array.isArray(value.added) ? value.added.filter(isAdded) : [];
   } catch {

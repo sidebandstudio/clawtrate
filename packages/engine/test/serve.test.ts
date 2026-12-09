@@ -788,45 +788,49 @@ describe("the control socket", () => {
     expect(adds).toHaveLength(1);
   });
 
-  it("answers a client that ends its writing side after its line, a waiting request too", async () => {
-    const { home } = homes();
-    const look = gate();
-    const stand = tunnelStand({ hold: look.opened });
-    const engine = await startEngine({
-      home,
-      ownerSecret: SECRET,
-      agents: agents(),
-      env: {},
-      tunnel: stand.starter,
-      control: { platform: process.platform },
-    });
-    onTestFinished(() => engine.close());
-    stand.byHand(443, `http://127.0.0.1:${engine.port}`);
-    const { path, line } = reach(home);
-    /** As a pipe into a socket tool sends: the text, then the end of what it writes. */
-    const piped = (text: string) =>
-      new Promise<string>((resolve, reject) => {
-        const socket = connectSocket({ path, allowHalfOpen: true }, () => socket.end(line(text)));
-        onTestFinished(() => void socket.destroy());
-        let got = "";
-        socket.on("data", (data) => (got += String(data)));
-        socket.once("end", () => resolve(got));
-        socket.once("error", reject);
+  // A Windows pipe has no half-close: a client that ends its writing side ends the connection.
+  it.skipIf(WINDOWS)(
+    "answers a client that ends its writing side after its line, a waiting request too",
+    async () => {
+      const { home } = homes();
+      const look = gate();
+      const stand = tunnelStand({ hold: look.opened });
+      const engine = await startEngine({
+        home,
+        ownerSecret: SECRET,
+        agents: agents(),
+        env: {},
+        tunnel: stand.starter,
+        control: { platform: process.platform },
       });
-    const code = piped('{"request":"code"}\n');
-    await vi.waitFor(() =>
-      expect(stand.calls.map((call) => call.join(" "))).toContain("serve status --json"),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    look.open();
-    expect(JSON.parse(await code)).toMatchObject({
-      ok: true,
-      host: HOST,
-      code: expect.any(String),
-    });
-    // With no line's end, the end of what it writes ends the line.
-    expect(JSON.parse(await piped('{"request":"status"}'))).toMatchObject({ ok: true });
-  });
+      onTestFinished(() => engine.close());
+      stand.byHand(443, `http://127.0.0.1:${engine.port}`);
+      const { path, line } = reach(home);
+      /** As a pipe into a socket tool sends: the text, then the end of what it writes. */
+      const piped = (text: string) =>
+        new Promise<string>((resolve, reject) => {
+          const socket = connectSocket({ path, allowHalfOpen: true }, () => socket.end(line(text)));
+          onTestFinished(() => void socket.destroy());
+          let got = "";
+          socket.on("data", (data) => (got += String(data)));
+          socket.once("end", () => resolve(got));
+          socket.once("error", reject);
+        });
+      const code = piped('{"request":"code"}\n');
+      await vi.waitFor(() =>
+        expect(stand.calls.map((call) => call.join(" "))).toContain("serve status --json"),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      look.open();
+      expect(JSON.parse(await code)).toMatchObject({
+        ok: true,
+        host: HOST,
+        code: expect.any(String),
+      });
+      // With no line's end, the end of what it writes ends the line.
+      expect(JSON.parse(await piped('{"request":"status"}'))).toMatchObject({ ok: true });
+    },
+  );
 
   it("closes while a code waits on the tunnel, answering nothing more", async () => {
     const { home } = homes();

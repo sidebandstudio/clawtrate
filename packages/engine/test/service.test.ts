@@ -224,7 +224,14 @@ function treeHash(root: string): string {
   return hash.digest("hex");
 }
 
-describe("service install", () => {
+/**
+ * The service runs on macOS and Linux alone. Its units are written from this computer's own folders,
+ * and neither launchd nor systemd takes a Windows path; nor does Windows let its log be moved
+ * aside while the service holds it open.
+ */
+const SERVICE_RUNS_HERE = process.platform !== "win32";
+
+describe.runIf(SERVICE_RUNS_HERE)("service install", () => {
   it("writes a launch agent on macOS and loads it into the person's own session", async () => {
     vi.stubEnv("CLAWTRATE_SERVICE_MARKER", "copied");
     const s = stand("darwin");
@@ -529,8 +536,10 @@ describe("service install", () => {
       expect(s.commands).toEqual([]);
     }
   });
+});
 
-  it("is not available on Windows", async () => {
+describe("service on Windows", () => {
+  it("is not available", async () => {
     const s = stand("linux");
     await expect(runService(s.options(["install"], { platform: "win32" }))).rejects.toThrow(
       "clawtrate-engine service is not available on Windows yet.",
@@ -539,7 +548,7 @@ describe("service install", () => {
   });
 });
 
-describe("service uninstall", () => {
+describe.runIf(SERVICE_RUNS_HERE)("service uninstall", () => {
   it("stops the service and removes only its unit, leaving the home as it is", async () => {
     for (const platform of ["darwin", "linux"] as const) {
       const s = stand(platform);
@@ -619,7 +628,7 @@ describe("service uninstall", () => {
   });
 });
 
-describe("service status", () => {
+describe.runIf(SERVICE_RUNS_HERE)("service status", () => {
   const status = { ok: true as const, port: 4790, engineId: "e-1", sharing: true, devices: 2 };
 
   const states = ["running", "stopped", "unloaded", "unknown"] as const;
@@ -741,30 +750,33 @@ describe("a service program's run", () => {
 });
 
 describe("the service's log", () => {
-  it("is moved aside past its size when serve starts under the service, once, one copy kept", () => {
-    const home = tempDir("service-log-");
-    const log = join(home, SERVICE_LOG);
-    writeFileSync(log, "x".repeat(101));
-    const fd = openSync(log, "a");
-    try {
-      rotateServiceLog(home, true, fd, 100);
-      expect(readFileSync(`${log}.1`, "utf8")).toBe("x".repeat(101));
-      expect(statSync(log).size).toBe(0);
-      // Written on, the log stays where the service writes; under the size it is left.
-      appendFileSync(fd, "y".repeat(50));
-      rotateServiceLog(home, true, fd, 100);
-      expect(readFileSync(log, "utf8")).toBe("y".repeat(50));
-      expect(readFileSync(`${log}.1`, "utf8")).toBe("x".repeat(101));
-      appendFileSync(fd, "z".repeat(51));
-      rotateServiceLog(home, true, fd, 100);
-      expect(readFileSync(`${log}.1`, "utf8")).toBe(`${"y".repeat(50)}${"z".repeat(51)}`);
-      appendFileSync(fd, "after");
-      expect(readFileSync(log, "utf8")).toBe("after");
-      expect(readdirSync(home).sort()).toEqual([SERVICE_LOG, `${SERVICE_LOG}.1`]);
-    } finally {
-      closeSync(fd);
-    }
-  });
+  it.runIf(SERVICE_RUNS_HERE)(
+    "is moved aside past its size when serve starts under the service, once, one copy kept",
+    () => {
+      const home = tempDir("service-log-");
+      const log = join(home, SERVICE_LOG);
+      writeFileSync(log, "x".repeat(101));
+      const fd = openSync(log, "a");
+      try {
+        rotateServiceLog(home, true, fd, 100);
+        expect(readFileSync(`${log}.1`, "utf8")).toBe("x".repeat(101));
+        expect(statSync(log).size).toBe(0);
+        // Written on, the log stays where the service writes; under the size it is left.
+        appendFileSync(fd, "y".repeat(50));
+        rotateServiceLog(home, true, fd, 100);
+        expect(readFileSync(log, "utf8")).toBe("y".repeat(50));
+        expect(readFileSync(`${log}.1`, "utf8")).toBe("x".repeat(101));
+        appendFileSync(fd, "z".repeat(51));
+        rotateServiceLog(home, true, fd, 100);
+        expect(readFileSync(`${log}.1`, "utf8")).toBe(`${"y".repeat(50)}${"z".repeat(51)}`);
+        appendFileSync(fd, "after");
+        expect(readFileSync(log, "utf8")).toBe("after");
+        expect(readdirSync(home).sort()).toEqual([SERVICE_LOG, `${SERVICE_LOG}.1`]);
+      } finally {
+        closeSync(fd);
+      }
+    },
+  );
 
   it("is never touched when serve was not started by the service, whatever its output", () => {
     const home = tempDir("service-log-");

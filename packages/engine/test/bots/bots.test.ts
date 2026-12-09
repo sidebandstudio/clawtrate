@@ -209,37 +209,41 @@ describe("bot folders", () => {
     expect(listBots(root).notBots).toEqual([{ folder: id, reason: "too-large" }]);
   });
 
-  it("lists every other bot when one folder cannot be read, and no error names a path", () => {
-    const root = tempDir("bots-");
-    const ada = createBot(root, { name: "Ada", job: "", agent: "codex" });
-    createBot(root, { name: "Bea", job: "", agent: "codex" });
-    createBot(root, { name: "Cid", job: "", agent: "codex" });
-    chmodSync(join(root, "bea"), 0o000);
-    chmodSync(join(root, "cid", "bot.json"), 0o000);
-    onTestFinished(() => {
-      chmodSync(join(root, "bea"), 0o755);
-      chmodSync(join(root, "cid", "bot.json"), 0o644);
-    });
+  // Closed by mode bits, which Windows has not.
+  it.skipIf(process.platform === "win32")(
+    "lists every other bot when one folder cannot be read, and no error names a path",
+    () => {
+      const root = tempDir("bots-");
+      const ada = createBot(root, { name: "Ada", job: "", agent: "codex" });
+      createBot(root, { name: "Bea", job: "", agent: "codex" });
+      createBot(root, { name: "Cid", job: "", agent: "codex" });
+      chmodSync(join(root, "bea"), 0o000);
+      chmodSync(join(root, "cid", "bot.json"), 0o000);
+      onTestFinished(() => {
+        chmodSync(join(root, "bea"), 0o755);
+        chmodSync(join(root, "cid", "bot.json"), 0o644);
+      });
 
-    expect(listBots(root)).toEqual({
-      bots: [ada],
-      notBots: [
-        { folder: "bea", reason: "unavailable" },
-        { folder: "cid", reason: "unavailable" },
-      ],
-    });
-    for (const id of ["bea", "cid"]) {
-      let error: unknown;
-      try {
-        readBot(root, id);
-      } catch (caught) {
-        error = caught;
+      expect(listBots(root)).toEqual({
+        bots: [ada],
+        notBots: [
+          { folder: "bea", reason: "unavailable" },
+          { folder: "cid", reason: "unavailable" },
+        ],
+      });
+      for (const id of ["bea", "cid"]) {
+        let error: unknown;
+        try {
+          readBot(root, id);
+        } catch (caught) {
+          error = caught;
+        }
+        expect(error).toBeInstanceOf(BotError);
+        expect((error as BotError).code).toBe("unavailable");
+        expect((error as BotError).message).not.toContain(root);
       }
-      expect(error).toBeInstanceOf(BotError);
-      expect((error as BotError).code).toBe("unavailable");
-      expect((error as BotError).message).not.toContain(root);
-    }
-  });
+    },
+  );
 
   it("clears a half-made bot that a crash left more than an hour ago, never through a link", () => {
     const parent = tempDir("bots-");

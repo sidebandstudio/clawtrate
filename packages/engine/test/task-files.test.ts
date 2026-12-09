@@ -651,80 +651,89 @@ describe("a task's files", () => {
 });
 
 describe("a bot's folder", () => {
-  it("lists one folder at a time in name order, links as links, and reads as a task's files are", async () => {
-    const e = await engine();
-    const { botId, folder } = await newBot(e);
-    const away = tempDir("engine-task-files-away-");
-    writeFileSync(join(away, "secret.txt"), "not the bot's");
-    mkdirSync(join(folder, "out"));
-    writeFileSync(join(folder, "out/report.txt"), "report");
-    symlinkSync(away, join(folder, "linked"));
-    writeFileSync(join(folder, "bell\u0007.txt"), "");
-    writeFileSync(join(folder, "\u202eevil.txt"), "");
-    for (const hidden of ["a\u200bb", "\ufeffc", "d\u2060", "e\u00ad", "f\u{e0041}"]) {
-      writeFileSync(join(folder, hidden), "");
-    }
-    const top = await read(e.peer, "bot.workspace", { botId });
-    const entries = top.entries as Frame[];
-    const names = entries.map((entry) => entry.name as string);
-    const paths = entries.map((entry) => entry.path as string);
-    expect(paths).toEqual([...paths].sort());
-    expect(names).toContain("bell\ufffd.txt");
-    expect(names).toContain("\ufffdevil.txt");
-    expect(names.some((name) => /[\p{Cc}\p{Cf}]/u.test(name))).toBe(false);
-    // What is shown is cleaned; what is used is exact, and reads the file back.
-    const bell = entries.find((entry) => entry.name === "bell\ufffd.txt");
-    expect(bell?.path).toBe("bell\u0007.txt");
-    expect(await read(e.peer, "bot.workspace.file", { botId, path: bell?.path })).toMatchObject({
-      size: 0,
-      done: true,
-    });
-    for (const hidden of ["a\u200bb", "\ufeffc", "d\u2060", "e\u00ad", "f\u{e0041}"]) {
-      expect(names).toContain(hidden.replace(/[\p{Cf}]/gu, "\ufffd"));
-    }
-    const byName = Object.fromEntries(entries.map((entry) => [entry.name, entry]));
-    expect(byName["bot.json"]).toMatchObject({ kind: "file", engine: true });
-    expect(byName["CLAUDE.md"]).toMatchObject({ kind: "file", engine: true });
-    expect(byName["AGENTS.md"]).toMatchObject({ kind: "file", engine: false });
-    expect(byName.out).toMatchObject({ kind: "folder", engine: false });
-    expect(byName.linked).toMatchObject({ kind: "link" });
-    expect(top.next).toBeNull();
+  // Windows refuses a control character in a file's name.
+  it.skipIf(process.platform === "win32")(
+    "lists one folder at a time in name order, links as links, and reads as a task's files are",
+    async () => {
+      const e = await engine();
+      const { botId, folder } = await newBot(e);
+      const away = tempDir("engine-task-files-away-");
+      writeFileSync(join(away, "secret.txt"), "not the bot's");
+      mkdirSync(join(folder, "out"));
+      writeFileSync(join(folder, "out/report.txt"), "report");
+      symlinkSync(away, join(folder, "linked"));
+      writeFileSync(join(folder, "bell\u0007.txt"), "");
+      writeFileSync(join(folder, "\u202eevil.txt"), "");
+      for (const hidden of ["a\u200bb", "\ufeffc", "d\u2060", "e\u00ad", "f\u{e0041}"]) {
+        writeFileSync(join(folder, hidden), "");
+      }
+      const top = await read(e.peer, "bot.workspace", { botId });
+      const entries = top.entries as Frame[];
+      const names = entries.map((entry) => entry.name as string);
+      const paths = entries.map((entry) => entry.path as string);
+      expect(paths).toEqual([...paths].sort());
+      expect(names).toContain("bell\ufffd.txt");
+      expect(names).toContain("\ufffdevil.txt");
+      expect(names.some((name) => /[\p{Cc}\p{Cf}]/u.test(name))).toBe(false);
+      // What is shown is cleaned; what is used is exact, and reads the file back.
+      const bell = entries.find((entry) => entry.name === "bell\ufffd.txt");
+      expect(bell?.path).toBe("bell\u0007.txt");
+      expect(await read(e.peer, "bot.workspace.file", { botId, path: bell?.path })).toMatchObject({
+        size: 0,
+        done: true,
+      });
+      for (const hidden of ["a\u200bb", "\ufeffc", "d\u2060", "e\u00ad", "f\u{e0041}"]) {
+        expect(names).toContain(hidden.replace(/[\p{Cf}]/gu, "\ufffd"));
+      }
+      const byName = Object.fromEntries(entries.map((entry) => [entry.name, entry]));
+      expect(byName["bot.json"]).toMatchObject({ kind: "file", engine: true });
+      expect(byName["CLAUDE.md"]).toMatchObject({ kind: "file", engine: true });
+      expect(byName["AGENTS.md"]).toMatchObject({ kind: "file", engine: false });
+      expect(byName.out).toMatchObject({ kind: "folder", engine: false });
+      expect(byName.linked).toMatchObject({ kind: "link" });
+      expect(top.next).toBeNull();
 
-    expect(await read(e.peer, "bot.workspace", { botId, path: "out" })).toEqual({
-      entries: [
-        {
-          name: "report.txt",
-          path: "out/report.txt",
-          kind: "file",
-          size: 6,
-          changedAt: expect.any(Number),
-          engine: false,
-        },
-      ],
-      next: null,
-    });
-    const notFolder = { refused: "A folder in the way is not a folder." };
-    expect(await read(e.peer, "bot.workspace", { botId, path: "linked" })).toEqual(notFolder);
-    expect(await read(e.peer, "bot.workspace.file", { botId, path: "linked/secret.txt" })).toEqual(
-      notFolder,
-    );
-    expect(await read(e.peer, "bot.workspace.file", { botId, path: "out/report.txt" })).toEqual({
-      name: "report.txt",
-      type: "text/plain",
-      size: 6,
-      changedAt: expect.any(Number),
-      offset: 0,
-      bytes: Buffer.from("report").toString("base64"),
-      done: true,
-    });
-    const outside = { refused: "Not a path inside the bot's folder." };
-    for (const path of ["../secret.txt", "out/../../x", "/etc/hosts", join(folder, "AGENTS.md")]) {
-      expect(await read(e.peer, "bot.workspace.file", { botId, path })).toEqual(outside);
-    }
-    expect(await read(e.peer, "bot.workspace.file", { botId, path: "out" })).toEqual({
-      refused: "Not a plain file.",
-    });
-  });
+      expect(await read(e.peer, "bot.workspace", { botId, path: "out" })).toEqual({
+        entries: [
+          {
+            name: "report.txt",
+            path: "out/report.txt",
+            kind: "file",
+            size: 6,
+            changedAt: expect.any(Number),
+            engine: false,
+          },
+        ],
+        next: null,
+      });
+      const notFolder = { refused: "A folder in the way is not a folder." };
+      expect(await read(e.peer, "bot.workspace", { botId, path: "linked" })).toEqual(notFolder);
+      expect(
+        await read(e.peer, "bot.workspace.file", { botId, path: "linked/secret.txt" }),
+      ).toEqual(notFolder);
+      expect(await read(e.peer, "bot.workspace.file", { botId, path: "out/report.txt" })).toEqual({
+        name: "report.txt",
+        type: "text/plain",
+        size: 6,
+        changedAt: expect.any(Number),
+        offset: 0,
+        bytes: Buffer.from("report").toString("base64"),
+        done: true,
+      });
+      const outside = { refused: "Not a path inside the bot's folder." };
+      for (const path of [
+        "../secret.txt",
+        "out/../../x",
+        "/etc/hosts",
+        join(folder, "AGENTS.md"),
+      ]) {
+        expect(await read(e.peer, "bot.workspace.file", { botId, path })).toEqual(outside);
+      }
+      expect(await read(e.peer, "bot.workspace.file", { botId, path: "out" })).toEqual({
+        refused: "Not a plain file.",
+      });
+    },
+  );
 
   it("gives a page at a time, never past its limit", async () => {
     const e = await engine();
@@ -753,20 +762,25 @@ describe("a bot's folder", () => {
     ]);
   });
 
-  it("orders and pages by exact names, even ones shown alike", async () => {
-    const e = await engine();
-    const { botId, folder } = await newBot(e);
-    mkdirSync(join(folder, "alike"));
-    for (const name of ["x\u0001", "x\u0002", "y"]) writeFileSync(join(folder, "alike", name), "");
-    const seen: string[] = [];
-    let after: unknown = null;
-    do {
-      const page = await read(e.peer, "bot.workspace", { botId, path: "alike", limit: 1, after });
-      seen.push(...(page.entries as Frame[]).map((entry) => String(entry.path)));
-      after = page.next;
-    } while (after !== null);
-    expect(seen).toEqual(["alike/x\u0001", "alike/x\u0002", "alike/y"]);
-  });
+  // Windows refuses a control character in a file's name.
+  it.skipIf(process.platform === "win32")(
+    "orders and pages by exact names, even ones shown alike",
+    async () => {
+      const e = await engine();
+      const { botId, folder } = await newBot(e);
+      mkdirSync(join(folder, "alike"));
+      for (const name of ["x\u0001", "x\u0002", "y"])
+        writeFileSync(join(folder, "alike", name), "");
+      const seen: string[] = [];
+      let after: unknown = null;
+      do {
+        const page = await read(e.peer, "bot.workspace", { botId, path: "alike", limit: 1, after });
+        seen.push(...(page.entries as Frame[]).map((entry) => String(entry.path)));
+        after = page.next;
+      } while (after !== null);
+      expect(seen).toEqual(["alike/x\u0001", "alike/x\u0002", "alike/y"]);
+    },
+  );
 
   it("reads one folder at a time a connection, without holding the engine", async () => {
     const e = await engine();

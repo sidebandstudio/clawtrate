@@ -509,11 +509,14 @@ describe("starting the engine", () => {
     mkdirSync(home);
     chmodSync(home, 0o755);
     const { engine } = await start(home, scripted([]).agents);
-    const mode = (path: string) => statSync(path).mode & 0o777;
-    expect(mode(home)).toBe(0o700);
-    expect(mode(join(home, "bots"))).toBe(0o700);
-    expect(mode(join(home, "record.sqlite"))).toBe(0o600);
-    expect(mode(join(home, "record.sqlite-wal"))).toBe(0o600);
+    // Windows has no mode bits: Node's chmod there only sets a file read-only.
+    if (process.platform !== "win32") {
+      const mode = (path: string) => statSync(path).mode & 0o777;
+      expect(mode(home)).toBe(0o700);
+      expect(mode(join(home, "bots"))).toBe(0o700);
+      expect(mode(join(home, "record.sqlite"))).toBe(0o600);
+      expect(mode(join(home, "record.sqlite-wal"))).toBe(0o600);
+    }
     await engine.close();
 
     const linked = join(tempDir("engine-link-"), "home");

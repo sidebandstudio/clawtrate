@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { CodexAdapter, type AgentEvent, type RequestEvent } from "../../src/index.ts";
 import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
@@ -412,9 +412,7 @@ describe("the Codex adapter", () => {
     };
     const named = (...files: { path: string }[]) =>
       "<attached-files>The person attached: " +
-      files
-        .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
-        .join("; ") +
+      files.map((file) => `"${basename(file.path)}" at ${JSON.stringify(file.path)}`).join("; ") +
       "</attached-files>";
     const line = named(notes, drawing);
     /** Compared with the recording as the person's words alone; what was sent is checked after. */

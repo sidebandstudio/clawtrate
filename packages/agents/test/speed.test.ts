@@ -29,9 +29,12 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   },
 }));
 
+/** A program's file name as it is found here: on Windows, with PATHEXT's `.EXE`. */
+const programName = (name: string): string => (process.platform === "win32" ? `${name}.EXE` : name);
+
 /** A folder with files named `claude` and `codex` that nothing runs: they are only found. */
 const folder = mkdtempSync(join(tmpdir(), "speed-test-"));
-for (const name of ["claude", "codex"]) {
+for (const name of ["claude", "codex"].map(programName)) {
   writeFileSync(join(folder, name), "#!/bin/sh\nexit 1\n");
   chmodSync(join(folder, name), 0o755);
 }
