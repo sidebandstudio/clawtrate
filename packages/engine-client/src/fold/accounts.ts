@@ -116,14 +116,17 @@ export function agentModels(agent: BotAgent, shell: Shell): CatalogModel[] {
   const listed = found?.modelsListed === true ? found.models : [];
   const own = listed.find((each) => each.isDefault);
   return [
-    catalogOf(agent, {
-      id: DEFAULT_MODEL,
-      name: defaultModelName(agent),
-      isDefault: true,
-      efforts: own?.efforts ?? [],
-      defaultEffort: own?.defaultEffort ?? null,
-      fast: own?.fast === true,
-    }),
+    {
+      ...catalogOf(agent, {
+        id: DEFAULT_MODEL,
+        name: defaultModelName(agent),
+        isDefault: true,
+        efforts: own?.efforts ?? [],
+        defaultEffort: own?.defaultEffort ?? null,
+        fast: own?.fast === true,
+      }),
+      ...(own ? { today: own.name } : {}),
+    },
     ...listed.map((each) => catalogOf(agent, each)),
   ];
 }

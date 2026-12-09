@@ -26,7 +26,7 @@ import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { isNotAvailable, notAvailable } from "./NotAvailable.tsx";
 import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
-import { levelWord, modelsOf } from "./bots/words.ts";
+import { levelWord, modelsOf, todayNote } from "./bots/words.ts";
 import {
   liveRead,
   modelChangeWords,
@@ -344,6 +344,8 @@ export function TaskModel({
       value: m.id,
       label: (engine && m.name) || m.id,
       ...(m.available ? {} : { disabled: true, note: "Not available" }),
+      // On the engine, the agent's default names the model it runs today.
+      ...(m.available && m.today ? { note: todayNote(m.today) } : {}),
     })),
   ];
   const levels = row?.levels ?? [];

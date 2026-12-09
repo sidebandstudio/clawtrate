@@ -52,6 +52,8 @@ describe("models on the engine", () => {
         levels: ["low", "high"],
         defaultLevel: "high",
         supportsFast: true,
+        // The model the agent marks as its default, named under its default's row.
+        today: "GPT A",
       },
       {
         provider: "codex",
@@ -72,6 +74,22 @@ describe("models on the engine", () => {
         supportsFast: false,
       },
     ]);
+  });
+
+  it("names no model under the default of an agent that marks none", async () => {
+    const unmarked = LISTED.map((each) => ({ ...each, isDefault: false }));
+    const { address } = await engine([], listing(unmarked));
+    const me = await peer(address);
+    await until(me.client, (state) => codexModels(state).length === 3);
+    expect(codexModels(me.client.state)[0]).toEqual({
+      provider: "codex",
+      id: "default",
+      name: "Codex's default",
+      available: true,
+      levels: [],
+      defaultLevel: null,
+      supportsFast: false,
+    });
   });
 
   it("keeps the one default entry for an agent that lists none", async () => {

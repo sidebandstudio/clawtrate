@@ -31,7 +31,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Select, type SelectRow, type SelectSection } from "./parts.tsx";
 import { UpdateOpenClawNote, useUpdateRun } from "./UpdateOpenClaw.tsx";
 import { updateLinkLine } from "./update-words.ts";
-import { levelWord, modelsOf, providerName } from "./words.ts";
+import { levelWord, modelsOf, providerName, todayNote } from "./words.ts";
 
 /** One "View more" answer, as this screen holds it for the provider and connection it shows. */
 type Held = { status: "loading" } | ModelList;
@@ -709,6 +709,8 @@ export function ModelPair({
               label: shownName(each),
               disabled: !each.available,
               ...(each.available ? {} : { note: "Not available" }),
+              // On the engine, the agent's default names the model it runs today.
+              ...(each.available && each.today ? { note: todayNote(each.today) } : {}),
             })),
           ]}
           rows={rows}

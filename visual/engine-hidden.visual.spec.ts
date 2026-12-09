@@ -64,6 +64,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           levels: levels as string[],
           defaultLevel: (levels as string[]).length > 0 ? "medium" : null,
           supportsFast: (levels as string[]).length > 0,
+          ...(id === "default" ? { today: "GPT-5.5" } : {}),
         }));
         const invoke = fixture.invoke.bind(fixture);
         fixture.invoke = (command) =>
@@ -95,6 +96,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-task-model-dark-${size.name}.png`);
+      // Open, the agent's default names the model it runs today; its own row has no mark.
+      await expect(pane.getByTestId("task-model-select")).not.toContainText("today");
+      await pane.getByTestId("task-model-select").click();
+      const menu = page.getByRole("menu", { name: "Model" });
+      await expect(menu.getByRole("menuitemradio")).toHaveText([
+        "Codex's defaultGPT-5.5 today",
+        "GPT-5.5",
+        "GPT-5.5 mini",
+      ]);
     });
 
     test("the rail's connection menu names the computer, with nothing of the gateway", async ({

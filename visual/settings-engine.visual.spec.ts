@@ -76,6 +76,8 @@ async function onEngine(page: Page, bound = false, listed = false) {
           levels: efforts ? ["low", "medium", "high"] : [],
           defaultLevel: efforts ? "medium" : null,
           supportsFast: Boolean(efforts),
+          // The agent marks GPT-5.5 as its default.
+          ...(listed && provider === "codex" && id === "default" ? { today: "GPT-5.5" } : {}),
         })),
         bindings: bound
           ? state.accounts.bindings
@@ -230,7 +232,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // Its model menu: the one default and Refresh; nothing more to read.
       await tab.getByTestId("model-select").click();
       const menu = page.getByRole("menu", { name: "Model" });
-      await expect(menu.getByRole("menuitemradio", { name: "Codex's default" })).toBeVisible();
+      // An agent that marks no default: no detail under it.
+      await expect(menu.getByRole("menuitemradio", { name: "Codex's default" })).toHaveText(
+        "Codex's default",
+      );
       await expect(menu.getByRole("menuitem", { name: /^Refresh/ })).toBeVisible();
       await expect(menu.getByRole("menuitem", { name: "View more" })).toHaveCount(0);
     });
@@ -245,10 +250,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(tab.getByRole("switch", { name: "Fast mode" })).not.toBeChecked();
       await expect(tab.getByText(/gateway/)).toHaveCount(0);
       await picture(page, `bot-settings-models-engine-dark-${size.name}.png`);
+      // Closed, the agent's default alone; open, the model it runs today under it.
+      await expect(tab.getByTestId("model-select")).toHaveAccessibleName("Model: Codex's default");
+      await expect(tab.getByTestId("model-select")).not.toContainText("today");
       await tab.getByTestId("model-select").click();
       const menu = page.getByRole("menu", { name: "Model" });
       await expect(menu.getByRole("menuitemradio")).toHaveText([
-        "Codex's default",
+        "Codex's defaultGPT-5.5 today",
         "GPT-5.5",
         "GPT-5.5 mini",
       ]);
