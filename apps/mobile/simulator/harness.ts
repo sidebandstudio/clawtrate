@@ -935,11 +935,9 @@ const xcrunSimctl = (args: string[], limitMs: number, input?: string): SimctlRes
  */
 function simctlLimit(args: string[]): number {
   switch (args[0]) {
-    // Copies the app in, or deletes it with its data, and the system registers the change; or adds
-    // to Photos, whose library a fresh device can still be making on a loaded machine.
+    // Copies the app in, or deletes it with its data, and the system registers the change.
     case "install":
     case "uninstall":
-    case "addmedia":
       return 5 * 60_000;
     // Waits for the app's process to start, which is slow from cold on a loaded machine.
     case "launch":

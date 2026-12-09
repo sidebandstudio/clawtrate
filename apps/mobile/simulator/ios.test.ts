@@ -11602,7 +11602,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: sends a file: a picture from Photos and a Markdown file from Files go with a thread-link chip on one message, its card shows both, and the engine's message names the linked task",
+    "on the engine: sends a file: a picture and a Markdown file from Files go with a thread-link chip on one message, its card shows both, and the engine's message names the linked task",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -11610,19 +11610,8 @@ describe("the iOS app", () => {
       const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
       const linked = await engineTask(engine.url, engine.credential, ada!, "Plan the roses");
       const key = await engineTask(engine.url, engine.credential, ada!, "Water the beds");
-      // A picture in the Simulator's Photos, and a file in Files' On My iPhone.
-      const work = mkdtempSync(join(tmpdir(), "clawtrate-ios-send-"));
-      onTestFinished(() => rmSync(work, { recursive: true, force: true }));
-      const picture = join(work, "garden.png");
-      writeFileSync(
-        picture,
-        encodePng({
-          width: 8,
-          height: 8,
-          data: Uint8Array.from(Array.from({ length: 64 }, () => [...rgb("#2f9e44"), 255]).flat()),
-        }),
-      );
-      simctlOnce(["addmedia", env.device, picture]);
+      // A picture and a file in Files' On My iPhone. Photos isn't used: adding to its library on a
+      // fresh device didn't answer in five minutes on a hosted runner.
       const groups = simctlOnce([
         "get_app_container",
         env.device,
@@ -11638,6 +11627,27 @@ describe("the iOS app", () => {
       const notes = "# Roses\n\nPrune the climbers in March.\n";
       mkdirSync(join(local, "File Provider Storage"), { recursive: true });
       writeFileSync(join(local, "File Provider Storage", "roses.md"), notes);
+      writeFileSync(
+        join(local, "File Provider Storage", "garden.png"),
+        encodePng({
+          width: 8,
+          height: 8,
+          data: Uint8Array.from(Array.from({ length: 64 }, () => [...rgb("#2f9e44"), 255]).flat()),
+        }),
+      );
+      // One file from Files' On My iPhone, as a person picks it.
+      const fromFiles = (name: string): Step[] => [
+        tap({ id: "attach" }),
+        tap("Files"),
+        // The Files picker is a system sheet that can take most of a minute on a hosted runner.
+        waitFor("Browse", SHARE_SHEET_MS),
+        tap("Browse"),
+        waitFor("On My iPhone", 30_000),
+        tap("On My iPhone"),
+        waitFor(`${name}.*`, 30_000),
+        tap(`${name}.*`),
+        tap("Open"),
+      ];
       const words = "Here are the plans";
       const task = { id: `task-${lit(key)}` };
       const card = (): Step[] => [
@@ -11653,29 +11663,11 @@ describe("the iOS app", () => {
         launch({ fresh: true, engine: true });
         await steps("engine-send-open", card());
         await steps("engine-send-picture", [
-          tap({ id: "attach" }),
-          tap("Photos"),
-          // A photo's cell, not the picker's "Photos" title: "Photo, ‹when it was taken›".
-          waitFor("Photo, .*", 30_000),
-          tap("Photo, .*"),
-          // The picker's checkmark, which VoiceOver reads as Done.
-          tap({ id: "Add" }),
+          ...fromFiles("garden"),
           // The row's name and size are its child's words.
           waitFor("garden\\.png, .*", 30_000),
         ]);
-        await steps("engine-send-file", [
-          tap({ id: "attach" }),
-          tap("Files"),
-          // The Files picker is a system sheet that can take most of a minute on a hosted runner.
-          waitFor("Browse", SHARE_SHEET_MS),
-          tap("Browse"),
-          waitFor("On My iPhone", 30_000),
-          tap("On My iPhone"),
-          waitFor("roses.*", 30_000),
-          tap("roses.*"),
-          tap("Open"),
-          waitFor("roses\\.md, .*", 30_000),
-        ]);
+        await steps("engine-send-file", [...fromFiles("roses"), waitFor("roses\\.md, .*", 30_000)]);
         await steps("engine-send-link", [
           typeInto("composer-field", "@Plan"),
           waitFor({ id: "composer-menu-row", text: "Plan the roses, Task, Ada" }, 30_000),
