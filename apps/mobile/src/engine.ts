@@ -56,6 +56,26 @@ function closedSocket(): EngineSocket {
   return socket;
 }
 
+/** How long a save waits for the engine's list to show it; then the read after it says what it has. */
+export const SETTLE_MS = 10_000;
+
+/** Resolves once `done` holds in the engine's state, or after `SETTLE_MS` with no change. */
+export function settled(engine: Pick<EngineClient, "store">, done: () => boolean): Promise<void> {
+  if (done()) return Promise.resolve();
+  return new Promise((resolve) => {
+    let unsubscribe = () => {};
+    const stop = () => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    };
+    const timer = setTimeout(stop, SETTLE_MS);
+    unsubscribe = engine.store.subscribe(() => {
+      if (done()) stop();
+    });
+  });
+}
+
 /**
  * The engine at `url` alone hears the credential, the owner's or a device session's: a connect to
  * any other address, typed or saved, is refused before the engine's client sees it. `dials` limits
@@ -83,8 +103,15 @@ export function engineClient(
   const elsewhere = (command: BridgeCommand) => command.type === "connect" && command.url !== url;
   const session: BridgeSession = {
     ...engineSession,
-    apply: (command) =>
-      elsewhere(command) ? Promise.reject(new NotAvailable()) : engineSession.apply(command),
+    apply: async (command) => {
+      if (elsewhere(command)) throw new NotAvailable();
+      const answer = await engineSession.apply(command);
+      // The engine answers a change before its list of bots shows it: the read after a fast
+      // switch's save is taken once the list does, so it reads what was saved.
+      if (command.type === "setBotFastMode")
+        await settled(engine, () => engine.bot(command.botId)?.fast === command.on);
+      return answer;
+    },
   };
   const client: PhoneClient = {
     store: engine.store,
