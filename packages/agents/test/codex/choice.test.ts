@@ -67,6 +67,8 @@ function standIn(
     slowModels?: boolean;
     /** What `account/read` answers; "exit" ends the program with an error instead. */
     account?: unknown;
+    /** What `thread/start` answers beside the conversation. */
+    started?: Record<string, unknown>;
     clock?: Clock;
   } = {},
 ) {
@@ -82,7 +84,9 @@ function standIn(
         sent.push(frame as Frame);
         if (id === undefined) return;
         if (method === "initialize") return emit({ id, result: {} });
-        if (method === "thread/start") return emit({ id, result: { thread: { id: "thread-1" } } });
+        if (method === "thread/start") {
+          return emit({ id, result: { thread: { id: "thread-1" }, ...options.started } });
+        }
         if (method === "account/read" && options.account === "exit") {
           return queueMicrotask(() => exits.emit("exit", { status: "error" }));
         }
@@ -193,7 +197,28 @@ describe("a turn's model, effort and speed, as Codex is sent them", () => {
     await session.close();
   });
 
-  it("says the model was refused, and nothing of Codex's words, when Codex refuses it", async () => {
+  it("says with the session the model, effort and tier Codex started it on, and none it did not say", async () => {
+    const said = { model: "gpt-6-luna", reasoningEffort: "low", serviceTier: "default" };
+    const session = await standIn({ started: said }).open();
+    const ready = new Promise<AgentEvent>((resolve) => session.subscribe(resolve));
+    expect(await ready).toEqual({
+      type: "session",
+      status: "ready",
+      agentSessionId: "thread-1",
+      model: "gpt-6-luna",
+      effort: "low",
+      tier: "default",
+    });
+    await session.close();
+
+    const unsaid = { model: "", reasoningEffort: null, serviceTier: null };
+    const other = await standIn({ started: unsaid }).open();
+    const plain = new Promise<AgentEvent>((resolve) => other.subscribe(resolve));
+    expect(await plain).toEqual({ type: "session", status: "ready", agentSessionId: "thread-1" });
+    await other.close();
+  });
+
+  it("says the model was refused, with Codex's own words, when Codex refuses it", async () => {
     const said = "model 'gpt-z' is not supported; see /srv/person/codex/config.toml";
     const refusing = standIn({ refuse: { code: -32600, message: said } });
     const session = await refusing.open();
@@ -201,7 +226,7 @@ describe("a turn's model, effort and speed, as Codex is sent them", () => {
       type: "turn_ended",
       turnId: "t1",
       outcome: "failed",
-      failure: { kind: "model_refused" },
+      failure: { kind: "model_refused", message: said },
     });
     await session.close();
 
@@ -211,7 +236,7 @@ describe("a turn's model, effort and speed, as Codex is sent them", () => {
       type: "turn_ended",
       turnId: "t1",
       outcome: "failed",
-      failure: { kind: "model_refused" },
+      failure: { kind: "model_refused", message: said },
     });
     await other.close();
   });

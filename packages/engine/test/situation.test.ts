@@ -10,6 +10,7 @@ import {
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  ASKS_FIRST_TEXT,
   buildSituation,
   buildTurnNote,
   ENGINE_RULES,
@@ -64,6 +65,21 @@ describe("the text a bot's session starts with", () => {
     expect(at).toEqual([...at].sort((a, b) => a - b));
     expect(text).not.toContain("And more besides.");
     expect(text.endsWith(`${ENGINE_RULES}\nThe tools text.`)).toBe(true);
+  });
+
+  it("tells a bot in ask that it may read without asking, and only a bot in ask", () => {
+    expect(ASKS_FIRST_TEXT).toBe(
+      "In asks-first mode you don't need to ask before reading anything, outside your folder " +
+        "too. Before you change or run anything, the person is asked first.",
+    );
+    const asking = buildSituation({ ...FACTS, permissions: "ask" });
+    expect(count(asking, ASKS_FIRST_TEXT)).toBe(1);
+    // Ahead of the engine's rules, which follow it.
+    expect(asking.indexOf(ASKS_FIRST_TEXT)).toBeLessThan(asking.indexOf(ENGINE_RULES));
+    for (const permissions of ["full-access", "read-only", undefined] as const) {
+      const text = buildSituation({ ...FACTS, ...(permissions ? { permissions } : {}) });
+      expect(text).not.toContain("asks-first");
+    }
   });
 
   it("leaves out what it does not know, and says so in one line when the bot is alone", () => {
@@ -242,8 +258,10 @@ describe("the text a bot's session starts with", () => {
       // Told of a conversation brought over, and that read_task reads it.
       tools: TOOLS_RULES,
       imported: { taskId: "0f8e2a52-9c1d-4b7e-8a3f-5d6c7b8a9e01" },
+      permissions: "ask",
     });
     expect(full).toContain("with read_task, task id");
+    expect(full).toContain(ASKS_FIRST_TEXT);
     // The tools text has its own size.
     const text = full.slice(0, -`\n${TOOLS_RULES}`.length);
     expect(Buffer.byteLength(text)).toBeLessThan(SITUATION_MAX_BYTES);
@@ -427,8 +445,8 @@ async function engineWith(
   };
   const shellHas = (test: (frame: Frame) => boolean) =>
     until((frame) => frame.t === "shell" && test(frame));
-  const bot = async (name: string, job: string): Promise<string> => {
-    const { made } = await command("bot.create", { name, job, agent: "codex" });
+  const bot = async (name: string, job: string, more: Frame = {}): Promise<string> => {
+    const { made } = await command("bot.create", { name, job, agent: "codex", ...more });
     const botId = (made as string[])[0] as string;
     await shellHas((frame) =>
       (frame.bots as Frame[]).some((each) => each.id === botId && each.status === "ready"),
@@ -505,6 +523,22 @@ describe("a bot through the engine", () => {
     const shown = e.peer.texts.join("\n");
     expect(shown).not.toContain(NOTE_OPEN);
     expect(shown).not.toContain("Today is");
+  });
+
+  it("tells a bot in asks-first mode what it may read without asking, and a bot in full nothing", async () => {
+    const e = await engineWith(3);
+    const asking = await e.bot("Ada", "Keeps the books.", { permissions: "ask" });
+    const full = await e.bot("Bo", "Keeps the calendar.", { permissions: "full" });
+    for (const botId of [asking, full]) {
+      const { made } = await e.command("task.create", { botId, title: "Books" });
+      const taskId = (made as string[])[0] as string;
+      await followTask(e, taskId);
+      await e.send(taskId, "Hi");
+    }
+    const [first, second] = e.agent.opened.map((each) => each.instructions ?? "");
+    expect(e.agent.opened.map((each) => each.permissionMode)).toEqual(["ask", "full-access"]);
+    expect(count(first ?? "", ASKS_FIRST_TEXT)).toBe(1);
+    expect(second).not.toContain("asks-first");
   });
 
   it("tells a rename once, at the next turn, in the session it already has", async () => {

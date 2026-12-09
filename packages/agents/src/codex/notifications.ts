@@ -1,6 +1,6 @@
 // What Codex's notifications mean for the running turn.
 
-import type { AgentEvent } from "../adapter.ts";
+import type { AgentEvent, NoticeEvent } from "../adapter.ts";
 import { workItem } from "./items.ts";
 import type { AccountRateLimitsUpdatedNotification } from "./protocol/v2/AccountRateLimitsUpdatedNotification.ts";
 import type { AgentMessageDeltaNotification } from "./protocol/v2/AgentMessageDeltaNotification.ts";
@@ -17,6 +17,8 @@ import type { Turn } from "./turn.ts";
 
 export interface NotificationEffect {
   readonly events?: readonly AgentEvent[];
+  /** What Codex said of itself, with a turn or without. */
+  readonly notices?: readonly AgentEvent[];
   /** Codex said the turn started. */
   readonly started?: boolean;
   readonly ended?: { readonly status: TurnStatus; readonly error: TurnError | null };
@@ -41,6 +43,10 @@ export function notificationEffect(
   }
   if (method === "serverRequest/resolved") {
     return { resolvedRequest: (params as ServerRequestResolvedNotification).requestId };
+  }
+  if (method === "warning" || method === "mcpServer/startupStatus/updated") {
+    const notice = noticeOf(method, params, at);
+    return notice === undefined ? null : { notices: [{ type: "notice", notice }] };
   }
   const { turn } = at;
   if (!turn || (params as { threadId?: unknown }).threadId !== at.threadId) return null;
@@ -96,4 +102,39 @@ function itemEvents(
   }
   const view = workItem(item, completed, hide);
   return view ? [{ type: "work_item", turnId: turn.id, id: item.id, ...view }] : [];
+}
+
+/**
+ * How Codex's warning begins when a feature still under development is on. The adapter turns one
+ * on in every conversation (`features.concurrent_reasoning_summaries` in `conversation.ts`), so
+ * Codex says it at every session's start: about a setting the person did not choose, asking them
+ * to change their own config file. It is dropped.
+ */
+export const OWN_SETTING_WARNING = "Under-development features enabled";
+
+/**
+ * A warning's words, or the name of a tool server Codex says failed to start; undefined for any
+ * other status and for another conversation's. The vendored protocol has neither type: a warning is
+ * read as `{ message }`, a status as `{ threadId?, name, status, error? }`.
+ */
+function noticeOf(
+  method: string,
+  params: unknown,
+  at: { readonly threadId: string | null; readonly hide: (text: string) => string },
+): NoticeEvent["notice"] | undefined {
+  if (typeof params !== "object" || params === null) return undefined;
+  const { threadId, message, name, status } = params as Record<string, unknown>;
+  if (typeof threadId === "string" && at.threadId !== null && threadId !== at.threadId) {
+    return undefined;
+  }
+  if (method === "warning") {
+    return typeof message === "string" &&
+      message.trim() !== "" &&
+      !message.startsWith(OWN_SETTING_WARNING)
+      ? { kind: "warning", text: at.hide(message) }
+      : undefined;
+  }
+  return status === "failed" && typeof name === "string" && name !== ""
+    ? { kind: "tool_server_failed", name: at.hide(name) }
+    : undefined;
 }

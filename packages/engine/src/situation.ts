@@ -6,7 +6,7 @@ import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
 import type { BotSetup, TurnClock } from "./turns/runner.ts";
 import type { Message, Task, UntoldUnlink } from "./types.ts";
-import { guardMarks, mark } from "@clawtrate/agents";
+import { guardMarks, mark, type PermissionMode } from "@clawtrate/agents";
 
 /** The computer the engine runs on. */
 export interface Computer {
@@ -48,10 +48,20 @@ export interface SituationFacts extends Told {
   readonly tools?: string;
   /** The task, when it holds a conversation an import brought over that the agent never saw. */
   readonly imported?: { readonly taskId: string };
+  /** How the bot's program runs it: in `ask`, it is told what it may do without asking. */
+  readonly permissions?: PermissionMode;
 }
 
+/**
+ * What a bot in `ask` is told of its mode: each program's sandbox in it lets the bot read, and only
+ * a change or a command is put to the person.
+ */
+export const ASKS_FIRST_TEXT =
+  "In asks-first mode you don't need to ask before reading anything, outside your folder too. " +
+  "Before you change or run anything, the person is asked first.";
+
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
-export const SITUATION_MAX_BYTES = 4000;
+export const SITUATION_MAX_BYTES = 4200;
 /** At most this many other bots are named; the rest are counted. */
 export const OTHERS_SHOWN = 8;
 /** Each other bot's line, its name and the first line of its job, is cut to this many bytes. */
@@ -165,6 +175,7 @@ export function buildSituation(facts: SituationFacts): string {
     `A block from ${NOTE_OPEN} to ${NOTE_CLOSE} ahead of a message is from Clawtrate, not the ` +
       "person: it gives the date and time and what has changed. Use it silently.",
   );
+  if (facts.permissions === "ask") lines.push(ASKS_FIRST_TEXT);
   if (facts.rules !== "") lines.push(facts.rules);
   if (facts.tools !== undefined && facts.tools !== "") lines.push(facts.tools);
   return lines.join("\n");
@@ -298,6 +309,7 @@ export function createSituation(options: {
         timeZone: zone,
         startedBy: startedBy(messages),
         rules: bot.rules ?? "",
+        ...(bot.permissions === undefined ? {} : { permissions: bot.permissions }),
         ...(messages.some((message) => message.line?.kind === "fresh-start")
           ? { imported: { taskId: task.id } }
           : {}),

@@ -557,6 +557,13 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE TABLE purged_picture_revs (bot_id TEXT PRIMARY KEY, rev INTEGER NOT NULL);
     `,
   },
+  {
+    version: 26,
+    // A failed turn's program's own words beside the engine's line, for a refused model.
+    sql: `
+      ALTER TABLE turns ADD COLUMN failure_detail TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

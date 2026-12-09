@@ -227,6 +227,63 @@ describe("what a turn runs on", () => {
       failureKind: "model-refused",
       failureMessage: MODEL_REFUSED_LINE,
     });
+    expect(e.record.snapshot(e.taskId).turns[0]).not.toHaveProperty("failureDetail");
+  });
+
+  it("keeps a refused model's own words beside its line, one line, bounded, with no path", async () => {
+    const said = `model 'nope' is not supported; see /srv/person/codex/config.toml\n${"x".repeat(900)}`;
+    const refused: ScriptStep[] = [
+      { type: "end", outcome: "failed", failure: { kind: "model_refused", message: said } },
+    ];
+    const other: ScriptStep[] = [
+      { type: "end", outcome: "failed", failure: { kind: "other", message: said } },
+    ];
+    const e = engine(new ScriptedAgent({ turns: [refused, other] }));
+    const ended = await e.turn();
+    const detail = String(ended.payload.failureDetail);
+    expect(ended.payload.failureMessage).toBe(MODEL_REFUSED_LINE);
+    expect(detail.startsWith("model 'nope' is not supported; see [a path] xxx")).toBe(true);
+    expect(detail).not.toMatch(/[\n\r]|srv|person/);
+    expect([...detail].length).toBeLessThanOrEqual(FAILURE_TEXT_MAX_CHARS);
+    expect(e.record.snapshot(e.taskId).turns[0]?.failureDetail).toBe(detail);
+    // Only a refused model keeps them there: another failure's words are its message.
+    const next = await e.turn();
+    expect(next.payload).not.toHaveProperty("failureDetail");
+    expect(e.record.snapshot(e.taskId).turns[1]).not.toHaveProperty("failureDetail");
+  });
+});
+
+describe("what the record says a session ran on", () => {
+  const session = async (agent: ScriptedAgent) => {
+    const e = engine(agent);
+    const said = until(e.record, (event) => event.kind === "agent.session");
+    await e.turn();
+    return (await said).payload;
+  };
+
+  it("is the model, effort and tier the program said, each as an id is kept", async () => {
+    const ran = { model: "gpt-6-luna", effort: "low", tier: "default" };
+    await expect(
+      session(new ScriptedAgent({ turns: [say("1")], sessionId: "s-1", ran })),
+    ).resolves.toEqual({
+      agentSessionId: "s-1",
+      subscription: "codex",
+      ...ran,
+    });
+    // One that cleaning would change is not kept at all.
+    const odd = { model: "gpt-6\nluna", effort: "", tier: "default" };
+    await expect(
+      session(new ScriptedAgent({ turns: [say("1")], sessionId: "s-2", ran: odd })),
+    ).resolves.toEqual({ agentSessionId: "s-2", subscription: "codex", tier: "default" });
+  });
+
+  it("is nothing more than the session's id when the program said none of them", async () => {
+    await expect(
+      session(new ScriptedAgent({ turns: [say("1")], sessionId: "s-1" })),
+    ).resolves.toEqual({
+      agentSessionId: "s-1",
+      subscription: "codex",
+    });
   });
 });
 

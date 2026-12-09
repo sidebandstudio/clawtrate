@@ -21,6 +21,7 @@ export function claudeModels(reported: readonly ModelInfo[]): AgentModel[] {
   return models.map((info, index) => ({
     id: info.value,
     name: info.displayName || info.value,
+    ...(info.description ? { description: info.description } : {}),
     isDefault: index === first,
     efforts: info.supportsEffort === true ? [...(info.supportedEffortLevels ?? [])] : [],
     fast: info.supportsFastMode === true,
