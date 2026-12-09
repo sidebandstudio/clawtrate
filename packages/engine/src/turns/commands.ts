@@ -146,6 +146,8 @@ const respond = (request: AgentRequest, answer: Answer): NewEffect => ({
 export const ARCHIVED = "That task is archived. Restore it first.";
 /** Why a task archived since it was linked, or linked as it is, is not read. */
 export const LINK_ARCHIVED = "That thread is archived.";
+/** Why a task the person linked, deleted since or whose bot is removed, is not read or linked. */
+export const LINK_GONE = "That thread is no longer there.";
 /** Why a caller that may not read a task cannot link it. */
 export const LINK_NOT_YOURS = "You can't link a thread you can't read.";
 
@@ -172,8 +174,11 @@ function messageLinks(
     if (id === taskId) return { refused: "A message can't link its own thread." };
     const linked = state.task(id);
     if (linked === undefined) return { refused: "That thread does not exist." };
-    if (linked.archivedAt !== null) return { refused: LINK_ARCHIVED };
-    links.push({ taskId: linked.id, name: cleanText(linked.title, TITLE_MAX_CHARS) || UNTITLED });
+    const now = state.linkState(id);
+    if (now === "gone") return { refused: LINK_GONE };
+    if (now === "archived") return { refused: LINK_ARCHIVED };
+    const name = cleanText(linked.title, TITLE_MAX_CHARS) || UNTITLED;
+    links.push({ taskId: linked.id, name, state: now });
   }
   return { links };
 }

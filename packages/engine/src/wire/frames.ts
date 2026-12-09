@@ -80,7 +80,7 @@ export interface Message {
   file: TaskFile | null;
   /** The files a person sent with it, read with `task.file` as a bot's is; empty for none. */
   files: TaskFile[];
-  /** The tasks a person linked in it, each named as it was when sent; empty for none. */
+  /** The tasks a person linked in it, each named as it was when sent and as it is now; empty for none. */
   links: TaskLink[];
   /** The check-in that sent it, or whose missed run it tells of. */
   checkInId: string | null;
@@ -102,7 +102,17 @@ export interface TaskFile {
 export interface TaskLink {
   taskId: string;
   name: string;
+  /** What has become of it, as the record has it when the message is served; never stored. */
+  state: LinkState;
 }
+
+/**
+ * What has become of a linked task: `gone` once it is deleted or its bot is removed or deleted
+ * for good, `archived` while it is archived (of a bot that is not removed), else `open`. The same
+ * as `read_task` answers the bot for it at that moment. A `message.sent` event's are as they were
+ * when it was sent.
+ */
+export type LinkState = "open" | "archived" | "gone";
 
 /** A message links at most this many tasks. */
 export const MAX_MESSAGE_LINKS = 8;

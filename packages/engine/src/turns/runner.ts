@@ -15,12 +15,13 @@ import {
   type ToolServer,
   type TurnChoice,
   type TurnFailure,
+  type TurnLink,
 } from "@clawtrate/agents";
 import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
-import type { CommitResult, FailureKind, Message, Payload, Task } from "../types.ts";
+import type { CommitResult, FailureKind, Message, Payload, Task, TaskLink } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { shownName } from "../bots/index.ts";
@@ -211,6 +212,9 @@ function withoutPaths(
   }
   return shownName(text.replace(/[\t\n]/g, " "), 2000);
 }
+
+/** A linked task as the agent is given it: its id and name, not what the app shows of it. */
+const turnLink = ({ taskId, name }: TaskLink): TurnLink => ({ taskId, name });
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -686,7 +690,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? fromBotText(from?.name, body)
             : body,
         files: given(turn, message),
-        ...(message.links.length > 0 && { links: message.links }),
+        ...(message.links.length > 0 && { links: message.links.map(turnLink) }),
         ...(note === undefined ? {} : { context: note.context }),
         ...(command && { command }),
         choice,
@@ -744,7 +748,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // mid-turn.
             const message = record.view((state) => state.message(messageId));
             const steered = message === undefined ? [] : given(turn, message);
-            const links = message?.links ?? [];
+            const links = (message?.links ?? []).map(turnLink);
             const input = {
               text: guardMark(text),
               ...(steered.length > 0 && { files: steered }),

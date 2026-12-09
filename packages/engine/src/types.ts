@@ -6,6 +6,7 @@ import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type {
   AgentRequest,
+  LinkState,
   Message,
   Payload,
   StoredEvent,
@@ -26,6 +27,7 @@ export type {
   TaskFile,
   TaskLine,
   TaskLink,
+  LinkState,
   Turn,
   TurnStatus,
   WorkItem,
@@ -97,6 +99,8 @@ export interface StateView extends BotView, CheckInView, ImportView, Subscriptio
    * not archived and the bot not removed.
    */
   linksTask(botId: string, taskId: string, linkedId: string): boolean;
+  /** What has become of a task a message links, by the rule `linkStates` holds. */
+  linkState(taskId: string): LinkState;
   turn(id: string): Turn | undefined;
   /** The task's running turn, if it has one. */
   runningTurn(taskId: string): Turn | undefined;

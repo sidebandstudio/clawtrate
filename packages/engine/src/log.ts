@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { readMeta, writeMeta } from "./schema.ts";
-import { stateView, toMessage } from "./state.ts";
+import { stateView, toMessages } from "./state.ts";
 import { itemsOf, requestsOf, toItem, toRequest, toTurn, turnsOf } from "./turns/state.ts";
 import type { FollowCursor, FollowResult, Snapshot, StoredEvent } from "./types.ts";
 
@@ -70,7 +70,7 @@ export function page(
       "SELECT * FROM messages WHERE task_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT ?",
     )
     .all(taskId, before, limit + 1);
-  const messages = rows.slice(0, limit).reverse().map(toMessage);
+  const messages = toMessages(db, rows.slice(0, limit).reverse());
   const ids = JSON.stringify(messages.map((message) => message.id));
   const turnIds = JSON.stringify(messages.map((message) => message.turnId));
   const turns = db

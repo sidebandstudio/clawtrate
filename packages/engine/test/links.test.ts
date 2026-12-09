@@ -165,7 +165,7 @@ describe("a message that links tasks", () => {
     ).toMatchObject({
       role: "person",
       text: "Read this",
-      links: [{ taskId: budget, name: "Budget" }],
+      links: [{ taskId: budget, name: "Budget", state: "open" }],
     });
     await vi.waitFor(() => expect(given).toHaveLength(1));
     expect(
@@ -178,12 +178,12 @@ describe("a message that links tasks", () => {
     expect(tripName).toMatch(/^Trip to Rome x+$/);
     expect([...tripName]).toHaveLength(60);
     expect(shown.map((each) => [each.text, each.links])).toEqual([
-      ["Read this", [{ taskId: budget, name: "Budget" }]],
+      ["Read this", [{ taskId: budget, name: "Budget", state: "open" }]],
       [
         "And these",
         [
-          { taskId: trip, name: tripName },
-          { taskId: budget, name: "Budget" },
+          { taskId: trip, name: tripName, state: "open" },
+          { taskId: budget, name: "Budget", state: "open" },
         ],
       ],
     ]);
@@ -255,7 +255,7 @@ describe("a message that links tasks", () => {
     expect(await command(peer, "queued.cancel", { messageId })).toMatchObject({ ok: true });
     expect(people(await snapshot(peer, taskId)).map((each) => [each.text, each.links])).toEqual([
       ["First", []],
-      ["Second", [{ taskId: budget, name: "Budget" }]],
+      ["Second", [{ taskId: budget, name: "Budget", state: "open" }]],
     ]);
     release();
     await vi.waitFor(() => expect(given).toHaveLength(2));

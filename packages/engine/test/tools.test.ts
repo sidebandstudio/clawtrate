@@ -1003,6 +1003,7 @@ describe("tools for agents", () => {
       status: "idle",
       messages: [{ role: "system", text: "The budget is 40k", at: expect.any(Number) }],
       left_out: 0,
+      earlier: null,
     });
     expect(await call("read_task", { task_id: unlinked })).toEqual(NOT_YOURS);
 
@@ -1034,7 +1035,9 @@ describe("tools for agents", () => {
 
     // Nothing of the linked task is in the linking task's events but its id and name.
     const events = JSON.stringify(e.record.follow({ taskId: mine.taskId, after: 0 }));
-    expect(events).toContain('"links":[{"taskId":"' + linked + '","name":"Budget"}]');
+    expect(events).toContain(
+      '"links":[{"taskId":"' + linked + '","name":"Budget","state":"open"}]',
+    );
     expect(events).not.toContain("40k");
     expect(events).not.toContain("task-files");
   });
@@ -1077,6 +1080,134 @@ describe("tools for agents", () => {
     expect(e.commit("bot.remove", { botId: "ada" }).receipt.status).toBe("accepted");
     await e.worker.drain();
     expect(await call("read_task", { task_id: unlinked })).toEqual(NOT_YOURS);
+  });
+
+  it("links and reads a removed bot's task again only once the bot is restored", async () => {
+    const { e, linked, mine, call } = await linking();
+    const send = () =>
+      e.commit("message.send", { taskId: mine.taskId, text: "See", links: [linked] }).receipt;
+    expect(send().status).toBe("accepted");
+    e.release();
+    await e.worker.drain();
+    e.commit("bot.remove", { botId: "cy" });
+    await e.worker.drain();
+    expect(send().error).toBe("That thread is no longer there.");
+    expect(await call("read_task", { task_id: linked })).toEqual({
+      text: "That thread is no longer there.",
+      error: true,
+    });
+    e.commit("bot.restore", { botId: "cy" });
+    await e.worker.drain();
+    expect(send().status).toBe("accepted");
+    expect((await call("read_task", { task_id: linked })).error).toBe(false);
+  });
+
+  it("shows each link's state as read_task answers it, at each moment", async () => {
+    const { e, linked, mine, call } = await linking();
+    e.commit("message.send", { taskId: mine.taskId, text: "See", links: [linked] });
+    const ANSWERS = {
+      open: false,
+      archived: "That thread is archived.",
+      gone: "That thread is no longer there.",
+    };
+    const shownAndRead = async () => {
+      const message = e.record.snapshot(mine.taskId).messages.find((each) => each.text === "See");
+      const shown = message?.links[0]?.state;
+      const history = e.record.readers()["task.history"]!({
+        taskId: mine.taskId,
+        before: e.record.snapshot(mine.taskId).messages.at(-1)!.id,
+        limit: 5,
+      }) as { value: { messages: { text: string; links: { state: string }[] }[] } };
+      const paged = history.value.messages.find((each) => each.text === "See")?.links[0]?.state;
+      const read = await call("read_task", { task_id: linked });
+      return { shown, paged, read: read.error ? read.text : false };
+    };
+    const expectState = async (state: keyof typeof ANSWERS) =>
+      expect(await shownAndRead()).toEqual({ shown: state, paged: state, read: ANSWERS[state] });
+    e.commit("turn.line", { taskId: mine.taskId, text: "A line after it" });
+    e.release();
+    await e.worker.drain();
+
+    await expectState("open");
+    e.commit("task.archive", { taskId: linked });
+    await expectState("archived");
+    e.commit("task.restore", { taskId: linked });
+    await expectState("open");
+    e.commit("bot.remove", { botId: "cy" });
+    await e.worker.drain();
+    await expectState("gone");
+    e.commit("bot.restore", { botId: "cy" });
+    await e.worker.drain();
+    await expectState("open");
+    e.commit("task.delete", { taskId: linked });
+    await expectState("gone");
+  });
+
+  // Both are meant: a link is the linking task's, whoever's turn reads it, and lasts as long as
+  // its message is there.
+  it("lets a check-in's turn in the linking task read a linked task, and a restore bring it back", async () => {
+    const { e, linked, mine, call } = await linking();
+    e.commit("message.send", { taskId: mine.taskId, text: "See", links: [linked] });
+    const scheduled = await call("schedule_check_in", { text: "Check it", every_minutes: 30 });
+    const checkInId = /^Scheduled the check-in (\S+)\./.exec(scheduled.text)?.[1] ?? "";
+    e.release();
+    await e.worker.drain();
+    const ran = until(e.record, (event) => event.kind === "turn.began");
+    e.commit("checkin.run", { checkInId });
+    await ran;
+    // The turn is the check-in's, in the linking task.
+    expect(e.record.snapshot(mine.taskId).messages.at(-1)).toMatchObject({ checkInId });
+    expect((await call("read_task", { task_id: linked })).error).toBe(false);
+    await e.worker.drain();
+
+    e.commit("task.archive", { taskId: mine.taskId });
+    expect(await call("read_task", { task_id: linked })).toEqual(NOT_YOURS);
+    e.commit("task.restore", { taskId: mine.taskId });
+    expect((await call("read_task", { task_id: linked })).error).toBe(false);
+  });
+
+  it("reads the messages before those it gave, by its mark, under the same check each call", async () => {
+    const { e, linked, mine, call } = await linking();
+    e.commit("message.send", { taskId: mine.taskId, text: "See", links: [linked] });
+    // 41 lines in all: the first two pages are full, the third holds one.
+    for (let i = 1; i <= 2 * READ_TASK_MESSAGES; i++) {
+      e.commit("turn.line", { taskId: linked, text: `Line ${i}` });
+    }
+    type Read = { messages: { text: string }[]; earlier: string | null };
+    const page = async (before?: string) => {
+      const read = await call("read_task", { task_id: linked, ...(before && { before }) });
+      return JSON.parse(read.text) as Read;
+    };
+    const last = await page();
+    expect(last.messages.map((each) => each.text)).toEqual(
+      Array.from({ length: READ_TASK_MESSAGES }, (_, n) => `Line ${n + 21}`),
+    );
+    const middle = await page(last.earlier!);
+    expect(middle.messages.map((each) => each.text)).toEqual(
+      Array.from({ length: READ_TASK_MESSAGES }, (_, n) => `Line ${n + 1}`),
+    );
+    const first = await page(middle.earlier!);
+    expect(first).toMatchObject({ messages: [{ text: "The budget is 40k" }], earlier: null });
+
+    // Its own task's too; a mark of another task, or one made up, is refused.
+    const own = JSON.parse((await call("read_task", { task_id: mine.taskId })).text) as Read;
+    expect(own.earlier).toBeNull();
+    for (const before of ["made-up", middle.earlier!]) {
+      expect(await call("read_task", { task_id: mine.taskId, before })).toEqual({
+        text: "That earlier mark is not one this task gave.",
+        error: true,
+      });
+    }
+    // The same check each call: the link archived, then gone with the linking task's message.
+    e.commit("task.archive", { taskId: linked });
+    expect(await call("read_task", { task_id: linked, before: last.earlier! })).toEqual({
+      text: "That thread is archived.",
+      error: true,
+    });
+    e.commit("task.restore", { taskId: linked });
+    expect((await call("read_task", { task_id: linked, before: last.earlier! })).error).toBe(false);
+    const asBo = (await e.client((await e.working("bo")).token)).call;
+    expect(await asBo("read_task", { task_id: linked, before: last.earlier! })).toEqual(NOT_YOURS);
   });
 
   it("runs a turn whose session was given the endpoint while nothing listens there", async () => {
