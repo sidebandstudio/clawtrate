@@ -20,7 +20,13 @@ import {
 } from "@clawtrate/import";
 import { checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
 import { BotError, codeOf, hashText } from "../bots/files.ts";
-import { addSkillFile, BOT_FILE_MAX_BYTES, readBotFileBytes, writeBotFile } from "../bots/index.ts";
+import {
+  addSkillFile,
+  BOT_FILE_MAX_BYTES,
+  readBotFileBytes,
+  SKILL_MAX_BYTES,
+  writeBotFile,
+} from "../bots/index.ts";
 import type { BotRow } from "../bots/record.ts";
 import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
@@ -57,7 +63,7 @@ export const CHAT_BATCH_MESSAGES = 200;
 /** ...or this many bytes of text. */
 export const CHAT_BATCH_BYTES = 1024 * 1024;
 /** A skill folder larger than this, all its files together, is left behind. */
-export const SKILL_MAX_BYTES = 8 * 1024 * 1024;
+export { SKILL_MAX_BYTES };
 /** A tool call's result is cut to this many characters. */
 export const RESULT_MAX_CHARS = 2000;
 /** A work item's title and a task's title are cut to this many characters. */

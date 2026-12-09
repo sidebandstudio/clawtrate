@@ -99,8 +99,10 @@ export function botEffectHandlers(
             instructionsFrom: payload.instructionsFrom,
           }),
           ...(typeof payload.soul === "string" && { soul: payload.soul }),
+          ...(typeof payload.copyOf === "string" && { copyOf: payload.copyOf }),
           agent: payload.agent as Bot["agent"],
-          picture: pictureInput(payload.picture),
+          // A copy's picture is its source's, read with its files.
+          picture: payload.copyOf === undefined ? pictureInput(payload.picture) : null,
           model: payload.model as string | null,
           effort: payload.effort as string | null,
           fast: payload.fast === true,

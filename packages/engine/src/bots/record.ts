@@ -375,6 +375,40 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       };
     }),
 
+  /**
+   * A new bot from a ready one, named `name`: its settings and subscription as they are now, and
+   * its own files (see `createBot`'s `copyOf`) as they are when the folder is made. The work keeps
+   * only the source's id.
+   */
+  "bot.duplicate": (state, command, newId) =>
+    decide(() => {
+      const source = state.bot(botIdOf(command));
+      if (source === undefined) return { refused: "That bot does not exist." };
+      if (source.status === "creating") return { refused: "That bot is still being made." };
+      if (source.status !== "ready") return { refused: `That bot is ${source.status}.` };
+      const name = checkName(command.payload.name);
+      const { picture, agent, model, effort, fast, permissions } = source;
+      const bot: Bot = {
+        id: freeId((id) => state.bot(id) !== undefined, folderFor(name)),
+        name,
+        picture,
+        agent,
+        model,
+        effort,
+        fast,
+        permissions,
+        createdAt: command.at,
+      };
+      return {
+        events: [
+          { kind: "bot.reserved", payload: { bot, subscription: source.subscription } },
+          mainTaskCreated(bot.id, newId()),
+        ],
+        effects: [{ kind: "bot.create", payload: { ...bot, botId: bot.id, copyOf: source.id } }],
+        made: [bot.id],
+      };
+    }),
+
   "bot.rename": (state, command) =>
     decide(() => {
       const name = checkName(command.payload.name);

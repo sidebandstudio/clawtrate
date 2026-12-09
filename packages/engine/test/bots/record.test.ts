@@ -2,9 +2,12 @@ import { randomUUID } from "node:crypto";
 import {
   cpSync,
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -15,6 +18,8 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
+  BOT_COPY_FILES_MAX,
+  BOT_COPY_MAX_BYTES,
   BOT_FILE_MAX_BYTES,
   botCallers,
   botEffectHandlers,
@@ -25,9 +30,11 @@ import {
   ENGINE_PROTOCOL,
   INSTRUCTIONS_MAX_BYTES,
   JOB_MAX_BYTES,
+  listBotFiles,
   BOT_CREATE_CONTENT_MAX_BYTES,
   MAX_CLIENT_FRAME_BYTES,
   PICTURE_MAX_BYTES,
+  SKILL_MAX_BYTES,
   SOUL_MAX_BYTES,
   type EffectHandler,
   type EngineRecord,
@@ -1078,5 +1085,338 @@ describe("a bot made with its instructions", () => {
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
+  });
+});
+
+describe("a copy of a bot", () => {
+  /** Every entry under `folder` without following a link: a file's bytes, a link's target. */
+  function treeOf(folder: string): Record<string, string> {
+    const tree: Record<string, string> = {};
+    const visit = (path: string) => {
+      for (const name of readdirSync(path)) {
+        const full = join(path, name);
+        const entry = lstatSync(full);
+        const at = relative(folder, full);
+        if (entry.isSymbolicLink()) tree[at] = `link ${readlinkSync(full)}`;
+        else if (entry.isDirectory()) {
+          tree[at] = "folder";
+          visit(full);
+        } else tree[at] = readFileSync(full).toString("base64");
+      }
+    };
+    visit(folder);
+    return tree;
+  }
+
+  /** A record whose worker makes folders under its own root; `before` runs ahead of a create. */
+  function worked() {
+    const root = tempDir("bots-");
+    const path = recordPath();
+    const record = testRecord(path);
+    const real = botEffectHandlers(root);
+    const create = real["bot.create"] as EffectHandler;
+    const hook: { before?: (() => void) | undefined } = {};
+    const worker = record.startWorker({
+      handlers: { ...real, "bot.create": (effect) => (hook.before?.(), create(effect)) },
+    });
+    const status = (id: string) => {
+      const bot = record.shell().bots.find((each) => each.id === id);
+      return bot && [bot.status, bot.failure];
+    };
+    /** A ready bot `notes`, its folder's path. */
+    const source = async (payload: Frame = NOTES) => {
+      commit(record, "bot.create", payload, "c-source");
+      await worker.drain();
+      return join(root, "notes");
+    };
+    let n = 0;
+    const duplicate = (payload: Frame) => commit(record, "bot.duplicate", payload, `dup-${++n}`);
+    return { root, path, record, worker, hook, status, source, duplicate };
+  }
+
+  const write = (folder: string, path: string, text: string | Uint8Array) => {
+    mkdirSync(dirname(join(folder, path)), { recursive: true });
+    writeFileSync(join(folder, path), text);
+  };
+
+  it("copies the instruction files, the skills, the picture and the settings, and nothing else", async () => {
+    const w = worked();
+    const added = commit(w.record, "subscription.add", {
+      agent: "codex",
+      name: "Work",
+      home: tempDir("work-"),
+    });
+    const subscription = (added.events[0]?.payload.subscription as { id: string }).id;
+    const settings = { model: "gpt-x", effort: "high", fast: true, permissions: "ask" };
+    const picture = { bytes: Buffer.from(PNG).toString("base64") };
+    const from = await w.source({
+      ...NOTES,
+      ...settings,
+      subscription,
+      picture,
+      instructions: "Rules.\n",
+    });
+    const soul = `Who I am ${randomUUID()}.\n`;
+    write(from, "SOUL.md", soul);
+    write(from, "skills/plan/SKILL.md", "Plans.");
+    write(from, "skills/plan/scripts/run.sh", "echo plan");
+    write(from, "skills/write/SKILL.md", "Writes.");
+    write(from, "skills/write/notes.txt", new Uint8Array([0, 1, 2, 255]));
+    // Not copied: what is not a skill of its own, its memory, and every other file.
+    write(from, "skills/empty/readme.md", "No SKILL.md.");
+    write(from, "skills/.hidden/SKILL.md", "Not a plain name.");
+    write(from, "MEMORY.md", "Remembered.");
+    write(from, "memory/notes.md", "Kept.");
+    write(from, "USER.md", "The person.");
+    write(from, "IDENTITY.md", "An owl.");
+    write(from, "stray.txt", "Stray.");
+    write(from, ".claude/skills/own/SKILL.md", "The agent's own.");
+    write(from, ".agents/skills/other/SKILL.md", "Another program's.");
+    commit(w.record, "task.create", { botId: "notes", title: "Plan" }, "task-1");
+    const before = treeOf(from);
+    // While it is queued, the work keeps the source's id and none of its text.
+    const tables = () => {
+      const db = new DatabaseSync(w.path);
+      try {
+        return ["effects", "events", "receipts", "bots", "tasks", "messages"].map((table) =>
+          JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all()),
+        );
+      } finally {
+        db.close();
+      }
+    };
+    let queued: unknown;
+    w.hook.before = () => {
+      const db = new DatabaseSync(w.path);
+      try {
+        const row = db.prepare("SELECT payload_json FROM effects WHERE status = 'running'").get();
+        queued = JSON.parse(String(row?.payload_json));
+      } finally {
+        db.close();
+      }
+      if (tables().join().includes(soul.trim())) queued = "the source's text";
+    };
+    const made = w.duplicate({ botId: "notes", name: "Notes copy" });
+    expect(made.receipt.made).toEqual(["notes-copy", expect.any(String)]);
+    await w.worker.drain();
+    expect(queued).toMatchObject({ botId: "notes-copy", copyOf: "notes" });
+
+    expect(w.status("notes-copy")).toEqual(["ready", null]);
+    const copy = join(w.root, "notes-copy");
+    const copied = treeOf(copy);
+    expect(Object.keys(copied).sort()).toEqual([
+      "AGENTS.md",
+      "CLAUDE.md",
+      "MEMORY.md",
+      "SOUL.md",
+      "bot.json",
+      "picture.png",
+      "skills",
+      "skills/plan",
+      "skills/plan/SKILL.md",
+      "skills/plan/scripts",
+      "skills/plan/scripts/run.sh",
+      "skills/write",
+      "skills/write/SKILL.md",
+      "skills/write/notes.txt",
+    ]);
+    for (const name of Object.keys(copied).filter(
+      (each) => !["MEMORY.md", "bot.json"].includes(each),
+    )) {
+      expect(copied[name], name).toBe(before[name]);
+    }
+    expect(copied["MEMORY.md"]).toBe("");
+    expect(JSON.parse(readFileSync(join(copy, "bot.json"), "utf8"))).toEqual({
+      id: "notes-copy",
+      name: "Notes copy",
+      picture: "picture.png",
+      agent: "codex",
+      ...settings,
+      createdAt: 1000,
+    });
+    const skills = (id: string) =>
+      listBotFiles(w.root, id).filter((file) => file.name.startsWith("skills/"));
+    expect(skills("notes-copy")).toEqual(skills("notes"));
+    expect(w.record.shell().bots.find((bot) => bot.id === "notes-copy")).toMatchObject({
+      subscription,
+      picture: "picture.png",
+      ...settings,
+    });
+    const tasks = w.record.shell().tasks.filter((task) => task.botId === "notes-copy");
+    expect(tasks.map((task) => task.isMain)).toEqual([true]);
+    expect(treeOf(from)).toEqual(before);
+    expect(tables().join()).not.toContain(soul.trim());
+  });
+
+  it("refuses a source that is not ready and a name a create refuses, with one line each", async () => {
+    const w = worked();
+    await w.source();
+    commit(w.record, "bot.create", { ...NOTES, name: "Gone" }, "create-gone");
+    await w.worker.drain();
+    commit(w.record, "bot.remove", { botId: "gone" });
+    writeFileSync(join(w.root, "clash"), "not a bot");
+    commit(w.record, "bot.create", { ...NOTES, name: "Clash" }, "create-clash");
+    await w.worker.drain();
+    expect(w.status("clash")).toEqual(["failed", "exists"]);
+    commit(w.record, "bot.create", { ...NOTES, name: "Later" }, "create-later");
+    const refusals = [
+      [{ botId: "nobody", name: "Copy" }, "That bot does not exist."],
+      [{ botId: 7, name: "Copy" }, "A bot is named by its id."],
+      [{ botId: "later", name: "Copy" }, "That bot is still being made."],
+      [{ botId: "gone", name: "Copy" }, "That bot is removed."],
+      [{ botId: "clash", name: "Copy" }, "That bot is failed."],
+      [{ botId: "notes" }, "A bot's name is one line of text."],
+      [{ botId: "notes", name: " " }, "A bot's name is one line of text."],
+      [{ botId: "notes", name: "a\nb" }, "A bot's name is one line of text."],
+    ] as const;
+    const folders = readdirSync(w.root).sort();
+    for (const [payload, error] of refusals) {
+      expect(w.duplicate(payload).receipt).toMatchObject({ status: "refused", error });
+    }
+    await w.worker.drain();
+    expect(
+      w.record
+        .shell()
+        .bots.map((bot) => bot.id)
+        .sort(),
+    ).toEqual(["bot-1", "clash", "gone", "later", "notes"]);
+    expect(readdirSync(w.root).sort()).toEqual([...folders, "later"].sort());
+  });
+
+  it("refuses a caller without manage", async () => {
+    const record = testRecord();
+    const { port } = await serve(record);
+    scopes.withoutManage = true;
+    try {
+      const peer = await connect(port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+      expect(await peer.next()).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
+      const payload = { botId: "bot-1", name: "Copy" };
+      peer.send({ t: "command", id: "c-1", kind: "bot.duplicate", payload });
+      expect(await peer.next()).toEqual({
+        t: "result",
+        id: "c-1",
+        ok: false,
+        reason: "not allowed",
+      });
+    } finally {
+      scopes.withoutManage = false;
+    }
+    expect(record.shell().bots.map((bot) => bot.id)).toEqual(["bot-1"]);
+  });
+
+  it("skips a link and a hard link in the source's skills, and leaves what they reach as it was", async () => {
+    const w = worked();
+    const from = await w.source();
+    const outside = tempDir("outside-");
+    write(outside, "secret.md", "Not the bot's.");
+    write(outside, "skill/SKILL.md", "Not the bot's skill.");
+    write(from, "skills/plan/SKILL.md", "Plans.");
+    symlinkSync(join(outside, "secret.md"), join(from, "skills/plan/linked.md"));
+    linkSync(join(outside, "secret.md"), join(from, "skills/plan/hard.md"));
+    symlinkSync(outside, join(from, "skills/plan/out"));
+    symlinkSync(join(outside, "skill"), join(from, "skills/away"));
+    mkdirSync(join(from, "skills/hard"));
+    linkSync(join(outside, "skill/SKILL.md"), join(from, "skills/hard/SKILL.md"));
+    const outsideBefore = treeOf(outside);
+    const before = treeOf(from);
+    w.duplicate({ botId: "notes", name: "Copy" });
+    await w.worker.drain();
+    expect(w.status("copy")).toEqual(["ready", null]);
+    const skills = Object.keys(treeOf(join(w.root, "copy"))).filter((name) =>
+      name.startsWith("skills"),
+    );
+    expect(skills.sort()).toEqual(["skills", "skills/plan", "skills/plan/SKILL.md"]);
+    expect(treeOf(outside)).toEqual(outsideBefore);
+    expect(treeOf(from)).toEqual(before);
+  });
+
+  it("fails whole past each bound, leaving no folder, and copies at the bounds", async () => {
+    const w = worked();
+    const from = await w.source();
+    const folders = readdirSync(w.root).sort();
+    let n = 0;
+    const tried = async () => {
+      const name = `Copy ${++n}`;
+      w.duplicate({ botId: "notes", name });
+      await w.worker.drain();
+      return w.status(`copy-${n}`);
+    };
+    const left = async () => {
+      expect(await tried()).toEqual(["failed", "too-large"]);
+      expect(readdirSync(w.root).sort()).toEqual(folders.sort());
+    };
+    // Files and folders: `skills`, `skills/many` and what it holds.
+    write(from, "skills/many/SKILL.md", "Many.");
+    for (let i = 1; i < BOT_COPY_FILES_MAX - 2; i++) write(from, `skills/many/f${i}.md`, "x");
+    expect(await tried()).toEqual(["ready", null]);
+    folders.push("copy-1");
+    write(from, "skills/many/last.md", "x");
+    await left();
+    rmSync(join(from, "skills/many"), { recursive: true });
+
+    // A skill's files together.
+    write(from, "skills/big/SKILL.md", "");
+    write(from, "skills/big/data.bin", new Uint8Array(SKILL_MAX_BYTES));
+    expect(await tried()).toEqual(["ready", null]);
+    folders.push("copy-3");
+    write(from, "skills/big/SKILL.md", "x");
+    await left();
+
+    // Everything copied together.
+    write(from, "skills/big/SKILL.md", "");
+    const skills = Math.floor(BOT_COPY_MAX_BYTES / SKILL_MAX_BYTES);
+    for (let i = 2; i <= skills; i++)
+      cpSync(join(from, "skills/big"), join(from, `skills/big${i}`), { recursive: true });
+    write(from, "AGENTS.md", "");
+    write(from, "SOUL.md", "");
+    expect(await tried()).toEqual(["ready", null]);
+    folders.push("copy-5");
+    write(from, "SOUL.md", "x");
+    await left();
+    // A source file past its own limit.
+    write(from, "SOUL.md", "x".repeat(BOT_FILE_MAX_BYTES + 1));
+    rmSync(join(from, "skills"), { recursive: true });
+    await left();
+    expect(readdirSync(w.root).filter((name) => name.startsWith("."))).toEqual([]);
+  });
+
+  it("makes one bot for one command id given twice", async () => {
+    const w = worked();
+    await w.source();
+    const payload = { botId: "notes", name: "Copy" };
+    const first = commit(w.record, "bot.duplicate", payload, "same");
+    const again = commit(w.record, "bot.duplicate", payload, "same");
+    await w.worker.drain();
+    expect(again.receipt.made).toEqual(first.receipt.made);
+    expect(
+      w.record
+        .shell()
+        .bots.map((bot) => bot.id)
+        .sort(),
+    ).toEqual(["bot-1", "copy", "notes"]);
+    expect(readdirSync(w.root).sort()).toEqual(["copy", "notes"]);
+  });
+
+  it("finishes after a crash between the row and the folder, as a plain create does", async () => {
+    const root = tempDir("bots-");
+    const path = recordPath();
+    const first = testRecord(path);
+    const worker = first.startWorker({ handlers: botEffectHandlers(root) });
+    commit(first, "bot.create", NOTES);
+    await worker.drain();
+    await worker.stop();
+    write(join(root, "notes"), "skills/plan/SKILL.md", "Plans.");
+    commit(first, "bot.duplicate", { botId: "notes", name: "Copy" }, "c-copy");
+    checkBots({ record: first, botsRoot: root });
+    const status = (record: EngineRecord) =>
+      record.shell().bots.find((bot) => bot.id === "copy")?.status;
+    expect(status(first)).toBe("creating");
+    first.close();
+
+    const second = testRecord(path, { newId: randomUUID });
+    await second.startWorker({ handlers: botEffectHandlers(root) }).drain();
+    expect(status(second)).toBe("ready");
+    expect(readFileSync(join(root, "copy", "skills/plan/SKILL.md"), "utf8")).toBe("Plans.");
   });
 });
