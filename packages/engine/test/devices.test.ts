@@ -438,6 +438,8 @@ describe("migration 13", () => {
       Object.fromEntries(
         tables.map((table) => [table, from.prepare(`SELECT * FROM ${table}`).all()]),
       );
+    // A record from before the client's mark has none: the column comes back at its default.
+    db.exec("UPDATE messages SET by_client = 0");
     const before = read(db);
     db.exec(BEFORE_MESSAGE_FILES);
     db.close();

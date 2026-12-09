@@ -29,9 +29,8 @@ import type {
 } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { agentCommands } from "../commands.ts";
-import { withContext } from "../context.ts";
-import { isPicture, withFiles } from "../files.ts";
-import { withLinks } from "../links.ts";
+import { turnText } from "../context.ts";
+import { isPicture } from "../files.ts";
 import { OpenWork } from "../settle.ts";
 import { Asks } from "./asks.ts";
 import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
@@ -498,10 +497,10 @@ export class ClaudeSession implements AgentSession {
 
   /**
    * The note first, then any file that is not sent as a picture named in a marked line, then the
-   * tasks the person linked in another marked line, then the person's words; each picture ahead
-   * of them all, as a picture.
+   * tasks the person linked in another marked line, then the person's words (a command's words
+   * first, those lines after); each picture ahead of them all, as a picture.
    */
-  #message(input: SteerInput & Pick<TurnInput, "context">): SDKUserMessage {
+  #message(input: SteerInput & Pick<TurnInput, "context" | "command">): SDKUserMessage {
     const pictures: PictureBlock[] = [];
     const others: TurnFile[] = [];
     for (const file of input.files ?? []) {
@@ -509,10 +508,7 @@ export class ClaudeSession implements AgentSession {
       if (picture === undefined) others.push(file);
       else pictures.push(picture);
     }
-    const text = withContext({
-      ...input,
-      text: withFiles(withLinks(input.text, input.links), others),
-    });
+    const text = turnText(input, others);
     const content: SDKUserMessage["message"]["content"] =
       pictures.length === 0
         ? text

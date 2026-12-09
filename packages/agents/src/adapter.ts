@@ -187,6 +187,11 @@ export interface TurnInput {
   /** The application's note for this turn, not the person's words: it reaches the agent ahead of them. */
   readonly context?: string;
   /**
+   * The person's words run one of the commands the program offers by name: they reach it first, as
+   * written, and the files and tasks named with them after.
+   */
+  readonly command?: boolean;
+  /**
    * What this turn runs on; what the session was opened with when not given. A choice that drops
    * a model or effort the session has in force may not take effect: open a new session for that.
    */

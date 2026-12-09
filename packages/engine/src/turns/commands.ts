@@ -9,7 +9,9 @@ import type {
   Decider,
   NewEffect,
   NewEvent,
+  Payload,
   StateView,
+  Task,
   TaskFile,
   TaskLink,
   Turn,
@@ -53,13 +55,21 @@ function queueTurn(taskId: string, messageId: string, newId: () => string): Deci
  * A person's message to the task and the turn it starts, in one event; the task's name if it has
  * none. `from` marks a message a check-in sent: its task is named from the check-in, not the text.
  * `files` are the files it carries; a message of files alone names its task from their names.
+ * `task` is the task as it is, or as the same write makes it.
  */
 export function sendToTask(
   state: StateView,
   taskId: string,
   body: string,
   newId: () => string,
-  from: { checkInId?: string; fromBot?: string; files?: TaskFile[]; links?: TaskLink[] } = {},
+  from: {
+    checkInId?: string;
+    fromBot?: string;
+    files?: TaskFile[];
+    links?: TaskLink[];
+    byClient?: true;
+  } = {},
+  task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
   const messageId = newId();
   const ordinal = nextOrdinal(state, taskId);
@@ -67,7 +77,7 @@ export function sendToTask(
   const startsTurn = events[0]?.payload.turnId;
   const sent = { messageId, role: "person", text: body, ordinal, startsTurn, ...from };
   const said = body !== "" ? body : (from.files ?? []).map((file) => file.name).join(", ");
-  const named = from.checkInId === undefined ? titleEvents(state.task(taskId), said) : [];
+  const named = from.checkInId === undefined ? titleEvents(task, said) : [];
   // Its bot's agent is asked for a better name, in a lane of its own so the turn never waits. A
   // call cut short by a restart is not asked again.
   const naming =
@@ -140,19 +150,21 @@ const respond = (request: AgentRequest, answer: Answer): NewEffect => ({
 export const ARCHIVED = "That task is archived. Restore it first.";
 /** Why a task archived since it was linked, or linked as it is, is not read. */
 export const LINK_ARCHIVED = "That thread is archived.";
+/** Why a task the person linked, deleted since or whose bot is removed, is not read or linked. */
+export const LINK_GONE = "That thread is no longer there.";
 /** Why a caller that may not read a task cannot link it. */
 export const LINK_NOT_YOURS = "You can't link a thread you can't read.";
 
 /**
  * The tasks a person's message to the task links, from their ids, each with its name as it is
- * now; or why they are refused. Only a person's own command links one: nothing reads a message's
- * words for them.
+ * now; or why they are refused, with the id of the one refused when it is one. Only a person's own
+ * command links one: nothing reads a message's words for them.
  */
 function messageLinks(
   state: StateView,
   taskId: string,
   ids: unknown,
-): { links: TaskLink[] } | { refused: string } {
+): { links: TaskLink[] } | { refused: string; refusedFor?: string } {
   if (ids === undefined) return { links: [] };
   if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
     return { refused: "A message links threads by their ids." };
@@ -160,16 +172,73 @@ function messageLinks(
   if (ids.length > MAX_MESSAGE_LINKS) {
     return { refused: `A message links at most ${MAX_MESSAGE_LINKS} threads.` };
   }
-  if (new Set(ids).size !== ids.length) return { refused: "A thread is linked twice." };
   const links: TaskLink[] = [];
+  const seen = new Set<string>();
   for (const id of ids as string[]) {
-    if (id === taskId) return { refused: "A message can't link its own thread." };
+    const refused = (reason: string) => ({ refused: reason, refusedFor: id });
+    if (seen.has(id)) return refused("A thread is linked twice.");
+    seen.add(id);
+    if (id === taskId) return refused("A message can't link its own thread.");
+    // A person picks a thread that is there: one that is not has gone since.
     const linked = state.task(id);
-    if (linked === undefined) return { refused: "That thread does not exist." };
-    if (linked.archivedAt !== null) return { refused: LINK_ARCHIVED };
-    links.push({ taskId: linked.id, name: cleanText(linked.title, TITLE_MAX_CHARS) || UNTITLED });
+    const now = state.linkState(id);
+    if (linked === undefined || now === "gone") return refused(LINK_GONE);
+    if (now === "archived") return refused(LINK_ARCHIVED);
+    const name = cleanText(linked.title, TITLE_MAX_CHARS) || UNTITLED;
+    links.push({ taskId: linked.id, name, state: now });
   }
   return { links };
+}
+
+/**
+ * A message a command gives for `taskId`, checked as every message is, whoever sends it: its words
+ * (none only beside a file), the files put for that task and the tasks it links. What it carries,
+ * or why it is refused, with the link refused when it is one.
+ */
+export function checkedMessage(
+  state: StateView,
+  taskId: string,
+  payload: Payload,
+):
+  | { body: string; carries: { files?: TaskFile[]; links?: TaskLink[] } }
+  | { refused: string; refusedFor?: string } {
+  const carried = messageFiles(state, taskId, payload.files);
+  if ("refused" in carried) return carried;
+  const { files } = carried;
+  const given = payload.text;
+  const words = typeof given === "string" && given.trim() !== "" ? given : undefined;
+  const body = words ?? (files.length > 0 ? "" : undefined);
+  if (body === undefined) return { refused: "A message needs text or a file." };
+  const linked = messageLinks(state, taskId, payload.links);
+  if ("refused" in linked) return linked;
+  const { links } = linked;
+  const carries = {
+    ...(files.length === 0 ? {} : { files }),
+    ...(links.length === 0 ? {} : { links }),
+  };
+  return { body, carries };
+}
+
+/** Why a new task's first message takes no file: a file is put for a task that is there. */
+export const FIRST_MESSAGE_FILES =
+  "A new thread's first message can't carry files: send them once it is made.";
+
+/**
+ * A new task's first message, made in the same write as the task (titled `title`, or named from
+ * the message when that is empty), checked as `message.send` checks one and sent as a client's.
+ */
+export function firstMessage(
+  state: StateView,
+  taskId: string,
+  title: string,
+  payload: Payload,
+  newId: () => string,
+): Decided | { refused: string; refusedFor?: string } {
+  const checked = checkedMessage(state, taskId, payload);
+  if ("refused" in checked) return checked;
+  const made = { id: taskId, titleSource: title === "" ? null : "person" };
+  const from = { byClient: true as const, ...checked.carries };
+  return sendToTask(state, taskId, checked.body, newId, from, made);
 }
 
 /**
@@ -196,18 +265,11 @@ const PERSON: Record<string, Decider> = {
     const task = taskId === undefined ? undefined : state.task(taskId);
     if (taskId === undefined || task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return { refused: ARCHIVED };
-    const carried = messageFiles(state, taskId, command.payload.files);
-    if ("refused" in carried) return carried;
-    const { files } = carried;
-    const body = text(command, "text") ?? (files.length > 0 ? "" : undefined);
-    if (body === undefined) return { refused: "A message needs text or a file." };
-    const linked = messageLinks(state, taskId, command.payload.links);
-    if ("refused" in linked) return linked;
-    const { links } = linked;
-    const carries = {
-      ...(files.length === 0 ? {} : { files }),
-      ...(links.length === 0 ? {} : { links }),
-    };
+    const checked = checkedMessage(state, taskId, command.payload);
+    if ("refused" in checked) return checked;
+    const { body } = checked;
+    // Sent by a client: the one kind of message that can run one of the agent's commands.
+    const carries = { byClient: true as const, ...checked.carries };
     const running = state.runningTurn(taskId);
     if (running === undefined || !running.canSteer || running.stopRequested) {
       return sendToTask(state, taskId, body, newId, carries);

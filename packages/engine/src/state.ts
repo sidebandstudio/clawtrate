@@ -8,11 +8,53 @@ import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { linkFiles, PUT_PROJECTORS, putView } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import { queueTurn, refreshTask, TURN_PROJECTORS, turnView } from "./turns/state.ts";
-import type { Message, Projector, StateView, StoredEvent, TaskFile, TaskLink } from "./types.ts";
+import type {
+  LinkState,
+  Message,
+  Projector,
+  StateView,
+  StoredEvent,
+  TaskFile,
+  TaskLink,
+} from "./types.ts";
 
 type Row = Record<string, unknown>;
 
-export const toMessage = (row: Row): Message => ({
+/** A link as a message's row keeps it: without its state, which is read each time. */
+type KeptLink = Omit<TaskLink, "state">;
+
+const keptLinks = (row: Row): KeptLink[] =>
+  row.links_json == null ? [] : (JSON.parse(String(row.links_json)) as KeptLink[]);
+
+/**
+ * What has become of each task in `ids`, in one read: gone once it is deleted or its bot is
+ * removed or deleted for good, archived while it is archived, else open. The one rule that both
+ * a message's links as served and `read_task`'s answer for a linked task go by.
+ */
+export function linkStates(db: DatabaseSync, ids: readonly string[]): Map<string, LinkState> {
+  const states = new Map<string, LinkState>(ids.map((id) => [id, "gone"]));
+  if (states.size === 0) return states;
+  const rows = db
+    .prepare(
+      `SELECT tasks.id, tasks.archived_at FROM tasks
+         JOIN bots ON bots.id = tasks.bot_id AND bots.status <> 'removed'
+       WHERE tasks.id IN (SELECT value FROM json_each(?))`,
+    )
+    .all(JSON.stringify([...states.keys()]));
+  for (const row of rows) states.set(String(row.id), row.archived_at == null ? "open" : "archived");
+  return states;
+}
+
+/** The rows as messages, each link with what has become of its task, read once for them all. */
+export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
+  const states = linkStates(
+    db,
+    rows.flatMap((row) => keptLinks(row).map((link) => link.taskId)),
+  );
+  return rows.map((row) => toMessage(row, states));
+}
+
+const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message => ({
   id: String(row.id),
   taskId: String(row.task_id),
   role: String(row.role),
@@ -22,7 +64,7 @@ export const toMessage = (row: Row): Message => ({
   fromBot: row.from_bot == null ? null : String(row.from_bot),
   file: row.file_json == null ? null : (JSON.parse(String(row.file_json)) as Message["file"]),
   files: row.files_json == null ? [] : (JSON.parse(String(row.files_json)) as TaskFile[]),
-  links: row.links_json == null ? [] : (JSON.parse(String(row.links_json)) as TaskLink[]),
+  links: keptLinks(row).map((link) => ({ ...link, state: states.get(link.taskId) ?? "gone" })),
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
   line: lineOf(row),
   createdAt: Number(row.created_at),
@@ -41,14 +83,17 @@ export function stateView(db: DatabaseSync): StateView {
       return row === undefined ? undefined : toTask(row);
     },
     messages(taskId) {
-      return db
+      const rows = db
         .prepare("SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal")
-        .all(taskId)
-        .map(toMessage);
+        .all(taskId);
+      return toMessages(db, rows);
     },
     message(id) {
       const row = db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
-      return row === undefined ? undefined : toMessage(row);
+      return row === undefined ? undefined : toMessages(db, [row])[0];
+    },
+    sentByClient(id) {
+      return db.prepare("SELECT by_client FROM messages WHERE id = ?").get(id)?.by_client === 1;
     },
     linksTask(botId, taskId, linkedId) {
       const row = db
@@ -66,6 +111,7 @@ export function stateView(db: DatabaseSync): StateView {
         .get(taskId, botId, linkedId);
       return row !== undefined;
     },
+    linkState: (taskId) => linkStates(db, [taskId]).get(taskId) ?? "gone",
     ...turnView(db),
     ...botView(db),
     ...importView(db),
@@ -119,11 +165,14 @@ export const PROJECTORS: Record<string, Projector> = {
   },
   "message.sent"(db, event) {
     const files = Array.isArray(event.payload.files) ? (event.payload.files as TaskFile[]) : [];
-    const links = Array.isArray(event.payload.links) ? (event.payload.links as TaskLink[]) : [];
+    // A link's state is the record's each time it is read: it is not kept.
+    const links = Array.isArray(event.payload.links)
+      ? (event.payload.links as TaskLink[]).map(({ taskId, name }): KeptLink => ({ taskId, name }))
+      : [];
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
-         ordinal, check_in_id, source, files_json, links_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ordinal, check_in_id, source, files_json, links_json, by_client)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -138,6 +187,7 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof event.payload.source === "string" ? event.payload.source : null,
       files.length === 0 ? null : JSON.stringify(files),
       links.length === 0 ? null : JSON.stringify(links),
+      event.payload.byClient === true ? 1 : 0,
     );
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);

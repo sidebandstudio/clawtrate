@@ -41,7 +41,10 @@ export function titleFrom(text: string): string {
 }
 
 /** Named from the message being sent, when it has no name yet. */
-export function titleEvents(task: Task | undefined, text: string): NewEvent[] {
+export function titleEvents(
+  task: Pick<Task, "id" | "titleSource"> | undefined,
+  text: string,
+): NewEvent[] {
   if (task === undefined || task.titleSource !== null) return [];
   const payload = { title: titleFrom(text), source: "first-message" };
   return [{ kind: "task.titled", taskId: task.id, payload }];

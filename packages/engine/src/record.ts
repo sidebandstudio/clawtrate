@@ -57,6 +57,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   status: row.status === "refused" ? "refused" : "accepted",
   error: row.error === null ? null : String(row.error),
   made: JSON.parse(String(row.made_json)) as string[],
+  refusedFor: row.refused_for == null ? null : String(row.refused_for),
 });
 
 export class EngineRecord {
@@ -220,11 +221,12 @@ export class EngineRecord {
       return id;
     });
     const settle = db.prepare(
-      `UPDATE receipts SET status = ?, error = ?, result_sequence = ?, made_json = ?
-       WHERE command_id = ?`,
+      `UPDATE receipts SET status = ?, error = ?, result_sequence = ?, made_json = ?,
+         refused_for = ? WHERE command_id = ?`,
     );
     if ("refused" in decision) {
-      settle.run("refused", decision.refused, log.headSequence(db), "[]", command.id);
+      const { refused, refusedFor = null } = decision;
+      settle.run("refused", refused, log.headSequence(db), "[]", refusedFor, command.id);
       return {
         result: { committed: true, receipt: this.#receipt(command.id), events: [] },
         queued: false,
@@ -235,7 +237,7 @@ export class EngineRecord {
     for (const effect of decision.effects) {
       enqueueEffect(db, this.#newId(), command.id, effect, command.at);
     }
-    settle.run("accepted", null, log.headSequence(db), JSON.stringify(made), command.id);
+    settle.run("accepted", null, log.headSequence(db), JSON.stringify(made), null, command.id);
     return {
       result: { committed: true, receipt: this.#receipt(command.id), events },
       queued: decision.effects.length > 0,

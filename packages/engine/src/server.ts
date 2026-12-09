@@ -317,15 +317,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
     if (!scopes.includes(needs)) return { t: "result", id, ok: false, reason: "not allowed" };
     // A task a message links is one its bot may read from then on: only a caller that may read
-    // it links it.
-    const links = kind === "message.send" ? payload.links : undefined;
+    // it links it. The refusal is about every link at once, so it names none.
+    const links = kind === "message.send" || kind === "task.create" ? payload.links : undefined;
     if (Array.isArray(links) && links.length > 0 && !scopes.includes(FOLLOW_SCOPE)) {
       return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
     }
     try {
       const { committed, receipt } = record.commit({ id, kind, payload, at: clock.now() });
       if (receipt.status === "refused") {
-        return { t: "result", id, ok: false, reason: receipt.error ?? "refused" };
+        const { refusedFor } = receipt;
+        const reason = receipt.error ?? "refused";
+        return {
+          t: "result",
+          id,
+          ok: false,
+          reason,
+          ...(refusedFor !== null && { taskId: refusedFor }),
+        };
       }
       const { resultSequence: sequence, made } = receipt;
       return { t: "result", id, ok: true, committed, sequence, made };

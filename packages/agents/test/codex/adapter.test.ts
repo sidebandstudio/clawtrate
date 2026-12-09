@@ -495,6 +495,17 @@ describe("the Codex adapter", () => {
       return copy;
     };
 
+    /** Compared with the recording as the words alone, with the lines a command has after them. */
+    const afterWords = (method: string) => (frame: unknown) => {
+      const copy = normalize(frame) as { method?: string; params?: { input?: Frame[] } };
+      if (copy.method !== method || copy.params?.input === undefined) return copy;
+      copy.params.input = copy.params.input.map((item) => ({
+        ...item,
+        text: String(item.text).replace(/\n\n<attached-files>[^]*$/, ""),
+      }));
+      return copy;
+    };
+
     it("names the tasks the person linked after the files and ahead of the words", async () => {
       const play = playCodex("simple", { normalize: wordsOnly("turn/start") });
       const session = await play.open();
@@ -505,6 +516,19 @@ describe("the Codex adapter", () => {
       play.player.finish();
       expect(play.sent.find((frame) => frame.method === "turn/start")?.params?.input).toEqual([
         { type: "text", text: `${named(notes)}\n\n${linked}\n\n${text}`, text_elements: [] },
+      ]);
+    });
+
+    it("names a command's files and links after its words, which go first as written", async () => {
+      const play = playCodex("simple", { normalize: afterWords("turn/start") });
+      const session = await play.open();
+      const text = recordedText(play.recording, "turn/start");
+      await session.startTurn({ ...turn(text), files: [notes], links, command: true });
+      await play.events.until(ended);
+      await play.events.until(closed);
+      play.player.finish();
+      expect(play.sent.find((frame) => frame.method === "turn/start")?.params?.input).toEqual([
+        { type: "text", text: `${text}\n\n${named(notes)}\n\n${linked}`, text_elements: [] },
       ]);
     });
 

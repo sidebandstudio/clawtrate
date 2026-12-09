@@ -31,7 +31,7 @@ import {
 import {
   seenOf,
   shellModels,
-  shownModels,
+  shownList,
   whyReadModels,
   type KeptModel,
   type KeptRead,
@@ -201,8 +201,8 @@ export type SignInAnswer =
       reason: "not-found" | "signing-in" | "could-not-start" | "not-supported";
     };
 
-/** A subscription's look: its program's state, and its sign-in's. */
-export interface SubscriptionLook {
+/** A subscription's look: its program's state, its own models as kept, and its sign-in's. */
+export interface SubscriptionLook extends Pick<ShellAgent, "models" | "modelsListed" | "modelsAt"> {
   subscription: string;
   agent: BotAgent;
   state: Exclude<AgentState, "looking">;
@@ -372,15 +372,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return found.at <= now && now - found.at < INSTALL_HOLD_MS ? "busy" : "unfinished";
   };
 
-  /** The models a look last kept for a subscription, and when it first saw them. */
-  const storedModels = (subscription: string) => {
+  /**
+   * The models a look last kept for a subscription, and when it first saw them; with `own`, as a
+   * subscription's row has them, with no time while it has none.
+   */
+  const storedModels = (subscription: string, own = false) => {
     const state = record.view((view) => view.subscriptionState(subscription));
-    const listed = state?.models == null ? null : (JSON.parse(state.models) as KeptModel[]);
-    return {
-      models: shownModels(listed ?? []),
-      modelsListed: listed !== null,
-      modelsAt: state?.modelsAt ?? null,
-    };
+    return shownList(state?.models, state?.modelsAt, own);
   };
 
   const list = (): ShellAgent[] =>
@@ -799,6 +797,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     subscription: target.id,
     agent: target.agent,
     ...looked,
+    ...storedModels(target.id, true),
     signingIn: signIns.get(target.id)?.child !== undefined,
     lastSignIn: lastSignIns.get(target.id) ?? null,
   });

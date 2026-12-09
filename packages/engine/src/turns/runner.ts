@@ -15,16 +15,17 @@ import {
   type ToolServer,
   type TurnChoice,
   type TurnFailure,
+  type TurnLink,
 } from "@clawtrate/agents";
 import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
-import type { CommitResult, FailureKind, Message, Payload, Task } from "../types.ts";
+import type { CommitResult, FailureKind, Message, Payload, Task, TaskLink } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { shownName } from "../bots/index.ts";
-import { runsCommand } from "../bots/agent-commands.ts";
+import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { TaskFiles } from "./files.ts";
 import type { Live } from "./live.ts";
@@ -211,6 +212,9 @@ function withoutPaths(
   }
   return shownName(text.replace(/[\t\n]/g, " "), 2000);
 }
+
+/** A linked task as the agent is given it: its id and name, not what the app shows of it. */
+const turnLink = ({ taskId, name }: TaskLink): TurnLink => ({ taskId, name });
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -470,13 +474,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     if (event.type === "commands") {
-      // The record keeps the bot's last list, when it is still the bot's agent and subscription.
-      commitAs(taskId, `commands:${randomUUID()}`, "bot.commands.report", {
+      // The record keeps the bot's last list, when it is still the bot's agent and subscription;
+      // a list it keeps already is not reported at all.
+      const report = {
         botId: held.botId,
         agent: held.agent,
         subscription: held.subscription,
         commands: [...event.commands],
-      });
+      };
+      if (record.view((state) => commandsReported(state, report)) === undefined) return;
+      commitAs(taskId, `commands:${randomUUID()}`, "bot.commands.report", report);
       return;
     }
     const turn = active.get(taskId);
@@ -653,15 +660,18 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     try {
       const held = (turn.session = await sessionFor(task, messages, bot, adapter, choice));
       if (turn.stopRequested) return finish(turn, "stopped");
-      // A message that runs one of the agent's own commands reaches it as written, with no note
-      // ahead: the program takes it as the command only at the start.
+      // A message a client sent that runs one of the agent's own commands reaches it as written,
+      // with no note ahead: the program takes it as the command only at the start. How the message
+      // came into the record decides, never how it reads: a task a bot started, a bot's message and
+      // a check-in's run are never the person's command.
       const listed = record.readers()["bot.commands"]?.({ botId: task.botId });
       const offered =
         listed !== undefined && "value" in listed
           ? (listed.value as { commands: AgentCommand[] }).commands
           : [];
       const command =
-        !message.fromBot && message.checkInId === null && runsCommand(message.text, offered);
+        record.view((state) => state.sentByClient(message.id)) &&
+        runsCommand(message.text, offered);
       const note = command ? undefined : situation?.note(task, held.told);
       if (note !== undefined) turn.told = note.told;
       // A message another bot's agent sent says whose it is, even once that bot is gone; a run of
@@ -680,8 +690,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? fromBotText(from?.name, body)
             : body,
         files: given(turn, message),
-        ...(message.links.length > 0 && { links: message.links }),
+        ...(message.links.length > 0 && { links: message.links.map(turnLink) }),
         ...(note === undefined ? {} : { context: note.context }),
+        ...(command && { command }),
         choice,
       });
       held.choice = choice;
@@ -737,7 +748,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // mid-turn.
             const message = record.view((state) => state.message(messageId));
             const steered = message === undefined ? [] : given(turn, message);
-            const links = message?.links ?? [];
+            const links = (message?.links ?? []).map(turnLink);
             const input = {
               text: guardMark(text),
               ...(steered.length > 0 && { files: steered }),

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -9,9 +10,16 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import {
+  createTurnRunner,
+  ENGINE_PROTOCOL,
+  Live,
+  startEngine,
+  type EngineRecord,
+  type StoredEvent,
+} from "../src/index.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
-import { BEFORE_AGENT_COMMANDS } from "./helpers.ts";
+import { BEFORE_AGENT_COMMANDS, createTask, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // A caller given only some scopes, for the test that needs one.
@@ -55,16 +63,17 @@ async function engine(home = join(tempDir("engine-agent-commands-"), "home")) {
     },
   };
   const started = (): TurnInput[] => agents.flatMap((agent) => agent.started);
+  const clock = manualClock();
   const running = await startEngine({
     home,
     ownerSecret: SECRET,
     agents: new Map([["codex", adapter]]),
     env: {},
-    clock: manualClock(),
+    clock,
   });
   onTestFinished(() => running.close());
   const peer = await owner(running.port);
-  return { home, running, peer, scripts, started };
+  return { home, running, peer, scripts, started, clock };
 }
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -173,6 +182,34 @@ describe("what a bot's agent offers by name", () => {
     });
   });
 
+  it("writes nothing for a report of the list it keeps, from whichever session", async () => {
+    const e = await engine();
+    const { botId, taskId } = await newBot(e.peer);
+    const second = await command(e.peer, "task.create", { botId, title: "Two" });
+    const third = await command(e.peer, "task.create", { botId, title: "Three" });
+    const tasks = [taskId, ...[second, third].map((made) => (made.made as string[])[0] as string)];
+    e.scripts.push(...tasks.map(() => [[offers([REVIEW]), SAY]]));
+    for (const each of tasks) {
+      await turn(e.peer, each, 1);
+      e.clock.jump(60_000);
+    }
+    const kept = await read(e.peer, "bot.commands", { botId });
+    expect(kept).toEqual({ commands: [REVIEW], at: expect.any(Number) });
+    expect(await revOf(e.peer, botId)).toBe(1);
+
+    await e.running.close();
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    onTestFinished(() => db.close());
+    const count = (sql: string) => Number(db.prepare(sql).get()?.count);
+    expect(count("SELECT COUNT(*) AS count FROM events WHERE kind = 'bot.commands.seen'")).toBe(1);
+    expect(count("SELECT COUNT(*) AS count FROM receipts WHERE kind = 'bot.commands.report'")).toBe(
+      1,
+    );
+    // When the list last changed: the first report, a minute before the next.
+    const first = db.prepare("SELECT occurred_at FROM events WHERE kind = 'bot.commands.seen'");
+    expect(kept.at).toBe(Number(first.get()?.occurred_at));
+  });
+
   it("is forgotten when the bot's agent changes, and refused to a caller without read", async () => {
     const e = await engine();
     const { botId, taskId } = await newBot(e.peer);
@@ -211,6 +248,148 @@ describe("what a bot's agent offers by name", () => {
   });
 });
 
+/**
+ * A record whose bot `bot-1` offers `/review`, with a turn runner whose agent can steer but takes
+ * no steer, so a steered message gets a turn of its own; its first turn waits for `release`.
+ */
+function runnerWithReview() {
+  const record = testRecord(join(tempDir("engine-command-turns-"), "record.sqlite"), {
+    newId: randomUUID,
+  });
+  const clock = manualClock();
+  clock.advance(10_000);
+  let released = false;
+  const held: (() => void)[] = [];
+  const agent = new ScriptedAgent({
+    turns: [[{ type: "pause", ms: 1 }, SAY], ...Array.from({ length: 9 }, () => [SAY])],
+    clock: {
+      sleep: () =>
+        released ? Promise.resolve() : new Promise<void>((resolve) => held.push(resolve)),
+    },
+  });
+  const adapter: AgentAdapter = {
+    kind: agent.kind,
+    capabilities: () => ({ ...agent.capabilities(), canSteer: true }),
+    async openSession(input) {
+      const session = await agent.openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn: (turn) => session.startTurn(turn),
+        steerTurn: () => Promise.reject(new Error("not now")),
+        interruptTurn: () => session.interruptTurn(),
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  };
+  const runner = createTurnRunner({
+    record,
+    agents: new Map([["scripted", adapter]]),
+    resolveBot: async () => ({ folder: "/bots/ada", agent: "scripted", instructions: "Hi." }),
+    live: new Live(),
+    clock,
+  });
+  onTestFinished(() => runner.close());
+  const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
+  let n = 0;
+  const commit = (kind: string, payload: Frame) =>
+    record.commit({ id: `test-${++n}`, kind, payload, at: 5000 });
+  commit("bot.commands.report", {
+    botId: "bot-1",
+    agent: "codex",
+    subscription: "codex",
+    commands: [REVIEW],
+  });
+  const release = () => {
+    released = true;
+    for (const resolve of held.splice(0)) resolve();
+  };
+  return { record, agent, worker, commit, release };
+}
+
+const once = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
+  new Promise<void>((resolve) => {
+    const stop = record.subscribe((event) => {
+      if (match(event)) {
+        stop();
+        resolve();
+      }
+    });
+  });
+
+describe("a turn that runs one of the agent's commands", () => {
+  it("is only a message a client sent: queued, steered or first, never a bot's, a check-in's or an import's", async () => {
+    const { record, agent, worker, commit, release } = runnerWithReview();
+    const taskId = taskIdOf(createTask(record));
+    const began = once(record, (event) => event.kind === "turn.began");
+    commit("message.send", { taskId, text: "/review first" });
+    // Queued behind the first.
+    commit("message.send", { taskId, text: "/review queued" });
+    await began;
+    // Steered into the running turn, which does not take it: it gets a turn of its own.
+    const requeued = once(record, (event) => event.kind === "turn.queued");
+    expect(commit("message.send", { taskId, text: "/review steered" }).events).toMatchObject([
+      { kind: "message.sent", payload: { status: "steered", byClient: true } },
+    ]);
+    await requeued;
+
+    // A task a client made with its first message is the person's too.
+    commit("task.create", { botId: "bot-1", text: "/review a new task" });
+    // A task the bot started for itself, and one another bot's message started.
+    commit("task.start", {
+      botId: "bot-1",
+      text: "/review started",
+      startedBy: { botId: "bot-1", taskId },
+    });
+    commit("task.start", {
+      botId: "bot-1",
+      text: "/review from a bot",
+      startedBy: { botId: "bot-2", taskId },
+    });
+    // A check-in's run, and an imported message, which starts no turn.
+    const made = commit("checkin.create", {
+      botId: "bot-1",
+      name: "Review",
+      text: "/review checked in",
+      schedule: { kind: "once", at: 99_000_000 },
+    });
+    const checkIn = made.events[0]?.payload.checkIn as { id: string };
+    commit("checkin.run", { checkInId: checkIn.id });
+    const imported = taskIdOf(createTask(record, "create-imported"));
+    const entries = [
+      { type: "message", source: "s:1", role: "person", text: "/review imported", at: 1 },
+    ];
+    commit("import.messages", { taskId: imported, entries });
+    release();
+    await worker.drain();
+
+    // Each task's turns run in its own lane: in order within a task, in any order across them.
+    const ran = agent.started
+      .map((turn) => [turn.text.replace(/\n[^]*$/, "…"), turn.command])
+      .sort(([a], [b]) => String(a).localeCompare(String(b)));
+    expect(ran).toEqual([
+      ["/review a new task", true],
+      ["/review checked in", undefined],
+      ["/review first", true],
+      ["/review queued", true],
+      ["/review started", undefined],
+      ["/review steered", true],
+      ["A message from a bot that has since been removed, not from the person:…", undefined],
+    ]);
+    const marks = record.view((state) =>
+      [taskId, imported].flatMap((id) =>
+        state.messages(id).map((message) => [message.text, state.sentByClient(message.id)]),
+      ),
+    );
+    expect(marks.filter(([text]) => String(text).startsWith("/review"))).toEqual([
+      ["/review first", true],
+      ["/review queued", true],
+      ["/review steered", true],
+      ["/review imported", false],
+    ]);
+  });
+});
+
 describe("a record from before the agents' lists", () => {
   it("opens with every bot's list empty", async () => {
     const e = await engine();
@@ -222,5 +401,29 @@ describe("a record from before the agents' lists", () => {
     const again = await engine(e.home);
     expect(await read(again.peer, "bot.commands", { botId })).toEqual({ commands: [], at: null });
     expect(await revOf(again.peer, botId)).toBe(0);
+  });
+});
+
+describe("the shell", () => {
+  it("reads each bot's row by its columns, never its agent's list", () => {
+    const record = testRecord();
+    const prepared: string[] = [];
+    const prepare = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      prepared.push(sql);
+      return prepare.call(this, sql);
+    });
+    onTestFinished(() => spy.mockRestore());
+    expect(record.shell().bots).toMatchObject([{ id: "bot-1", commandsRev: 0 }]);
+    record.view((state) => state.bot("bot-1"));
+    const bots = prepared.filter((sql) => /\bFROM bots\b/.test(sql));
+    expect(bots.length).toBeGreaterThan(0);
+    for (const sql of bots) {
+      expect(sql).not.toMatch(/SELECT \*/);
+      expect(sql).not.toContain("commands_json");
+    }
   });
 });

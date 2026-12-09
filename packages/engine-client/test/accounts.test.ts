@@ -25,6 +25,9 @@ const subscription = (
   isDefault: true,
   limits: null,
   out: null,
+  models: [],
+  modelsListed: false,
+  modelsAt: null,
   ...more,
 });
 

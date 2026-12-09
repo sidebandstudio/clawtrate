@@ -77,6 +77,8 @@ export interface BotView {
   botWorkWaiting(id: string): boolean;
   /** Whether a turn of one of the bot's tasks is queued or running. */
   botTurnRunning(id: string): boolean;
+  /** The bot's agent's list as kept, as JSON, and what it was reported under; nulls before one. */
+  keptCommands(id: string): { commands: string | null; under: string | null } | undefined;
 }
 
 type Row = Record<string, unknown>;
@@ -102,9 +104,14 @@ const toBot = (row: Row): BotRow => ({
   commandsRev: Number(row.commands_rev ?? 0),
 });
 
+/** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
+const BOT_COLUMNS = `id, name, picture_json, agent, model, effort, fast, permissions, subscription,
+  created_at, status, failure, removed_entry, pending, name_by, previous_name, rename_id,
+  commands_rev`;
+
 /** Every bot, oldest first. */
 export function listBotRows(db: DatabaseSync): BotRow[] {
-  return db.prepare("SELECT * FROM bots ORDER BY created_at, id").all().map(toBot);
+  return db.prepare(`SELECT ${BOT_COLUMNS} FROM bots ORDER BY created_at, id`).all().map(toBot);
 }
 
 export const toShellBot = (row: BotRow): ShellBot => {
@@ -133,7 +140,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
 export function botView(db: DatabaseSync): BotView {
   return {
     bot(id) {
-      const row = db.prepare("SELECT * FROM bots WHERE id = ?").get(id);
+      const row = db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE id = ?`).get(id);
       return row === undefined ? undefined : toBot(row);
     },
     bots: () => listBotRows(db),
@@ -154,6 +161,12 @@ export function botView(db: DatabaseSync): BotView {
         )
         .get(id);
       return row !== undefined;
+    },
+    keptCommands(id) {
+      const row = db.prepare("SELECT commands_json, commands_under FROM bots WHERE id = ?").get(id);
+      if (row === undefined) return undefined;
+      const text = (value: unknown) => (value == null ? null : String(value));
+      return { commands: text(row.commands_json), under: text(row.commands_under) };
     },
   };
 }

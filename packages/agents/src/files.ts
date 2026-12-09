@@ -104,11 +104,11 @@ export const isPicture = (file: TurnFile): boolean => {
 const ATTACHED = mark("attached-files");
 
 /**
- * The person's words with the files the agent reads with its own tools named ahead of them, in one
- * marked line: each file's name and path as JSON strings, so no name can end the line or the
- * sentence. The words alone when there are none.
+ * The person's words with the files the agent reads with its own tools named ahead of them (or
+ * `after` them), in one marked line: each file's name and path as JSON strings, so no name can end
+ * the line or the sentence. The words alone when there are none.
  */
-export function withFiles(text: string, files: readonly TurnFile[]): string {
+export function withFiles(text: string, files: readonly TurnFile[], after = false): string {
   if (files.length === 0) return text;
   const named = files
     .map((file) => {
@@ -117,5 +117,5 @@ export function withFiles(text: string, files: readonly TurnFile[]): string {
     })
     .join("; ");
   const line = `${ATTACHED.open}The person attached: ${named}${ATTACHED.close}`;
-  return text === "" ? line : `${line}\n\n${text}`;
+  return text === "" ? line : after ? `${text}\n\n${line}` : `${line}\n\n${text}`;
 }

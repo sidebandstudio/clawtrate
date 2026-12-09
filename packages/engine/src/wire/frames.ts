@@ -11,7 +11,10 @@
 // The decoder takes only what a client may send: a missing field, an extra field or a wrong type
 // is malformed.
 //
-// This file imports nothing, so an app can take the frames and what they carry without Node.
+// This file imports only `NOT_ONE_LINE`, from the agents' text, which imports nothing: an app can
+// take the frames and what they carry without Node.
+
+import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 
 export type Payload = Record<string, unknown>;
 
@@ -77,7 +80,7 @@ export interface Message {
   file: TaskFile | null;
   /** The files a person sent with it, read with `task.file` as a bot's is; empty for none. */
   files: TaskFile[];
-  /** The tasks a person linked in it, each named as it was when sent; empty for none. */
+  /** The tasks a person linked in it, each named as it was when sent and as it is now; empty for none. */
   links: TaskLink[];
   /** The check-in that sent it, or whose missed run it tells of. */
   checkInId: string | null;
@@ -99,7 +102,17 @@ export interface TaskFile {
 export interface TaskLink {
   taskId: string;
   name: string;
+  /** What has become of it, as the record has it when the message is served; never stored. */
+  state: LinkState;
 }
+
+/**
+ * What has become of a linked task: `gone` once it is deleted or its bot is removed or deleted
+ * for good, `archived` while it is archived (of a bot that is not removed), else `open`. The same
+ * as `read_task` answers the bot for it at that moment. A `message.sent` event's are as they were
+ * when it was sent.
+ */
+export type LinkState = "open" | "archived" | "gone";
 
 /** A message links at most this many tasks. */
 export const MAX_MESSAGE_LINKS = 8;
@@ -300,6 +313,7 @@ export interface BotCommand {
 /** What `bot.commands` answers: the last list its agent reported, and when; null before any. */
 export interface BotCommands {
   commands: BotCommand[];
+  /** When the list last changed: a report of the same list again leaves it as it was. */
   at: number | null;
 }
 
@@ -352,6 +366,16 @@ export interface ShellSubscription {
   limits: SubscriptionLimits | null;
   /** Set while a turn on it last stopped on a usage limit; `until` when that limit resets. */
   out: { until: number | null } | null;
+  /**
+   * A named one's own models, as an agent's row has them: those its program gave at the last look
+   * that listed them, which a bot on it runs on ahead of its agent's; empty when it gave none,
+   * which `modelsListed` false says. A default one's are its agent's, on that agent's row: here
+   * they are empty, so the shell carries each list once.
+   */
+  models: ShellModel[];
+  modelsListed: boolean;
+  /** When that list was read; null while it has none. */
+  modelsAt: number | null;
 }
 
 /**
@@ -515,12 +539,7 @@ export interface DeviceSummary {
 /** The most characters of a device's name. */
 export const DEVICE_NAME_MAX_CHARS = 60;
 
-/**
- * What breaks a line or hides itself: control and format characters (the joiner inside an emoji
- * aside) and line and paragraph separators. A name a bot or a source gives that goes into a line
- * holds none.
- */
-export const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;
+export { NOT_ONE_LINE };
 
 /** A character that shows: not a space, a mark on another, or a control or format character. */
 const VISIBLE = /[^\s\p{M}\p{C}\p{Z}]/u;
@@ -591,7 +610,11 @@ export type ServerFrame =
     }
   | { t: "refused"; reason: RefusedReason }
   | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
-  | { t: "result"; id: string; ok: false; reason: string }
+  /**
+   * A refused command. `taskId`, when it was refused for one task it named (a link of
+   * `message.send` that cannot be made), is that task's id as the command sent it.
+   */
+  | { t: "result"; id: string; ok: false; reason: string; taskId?: string }
   | { t: "answer"; id: string; ok: true; value: unknown }
   | { t: "answer"; id: string; ok: false; reason: string }
   | ({ t: "shell" } & Shell)
