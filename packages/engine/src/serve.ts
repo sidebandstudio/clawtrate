@@ -305,7 +305,8 @@ async function ask(
  * object: `{ code, host, expiresAt }`, `host` null for a code for this computer itself.
  * `--here` makes a code for this computer itself: for a client that reaches the engine on its own
  * loopback (through a forward from another computer, say). It prints only the code and when it
- * ends, with `--json` `{ code, expiresAt }`, and writes nothing to the engine's settings.
+ * ends, with `--json` `{ code, expiresAt, port, engineId }` (the port and id of the engine that
+ * made the code, from the same answer), and writes nothing to the engine's settings.
  */
 export async function runPair(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, true, true);
@@ -380,7 +381,10 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
   );
 }
 
-/** `pair --here`: a code for this computer itself, and when it ends; nothing kept. */
+/**
+ * `pair --here`: a code for this computer itself, and when it ends; nothing kept. With `--json`,
+ * also the port and id of the engine that made it, from the same answer of its control socket.
+ */
 async function pairHere(
   home: string,
   values: { home?: string; json?: boolean },
@@ -391,7 +395,10 @@ async function pairHere(
   const code = answer.code as string;
   const expiresAt = new Date(answer.expiresAt as number);
   if (values.json === true) {
-    options.stdout.write(`${JSON.stringify({ code, expiresAt: expiresAt.toISOString() })}\n`);
+    const { port, engineId } = answer;
+    options.stdout.write(
+      `${JSON.stringify({ code, expiresAt: expiresAt.toISOString(), port, engineId })}\n`,
+    );
     return;
   }
   const expires = expiresAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

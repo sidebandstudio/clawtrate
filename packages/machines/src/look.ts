@@ -19,6 +19,7 @@ export const ENGINE_PROGRAM = ".clawtrate-engine/program/current/bin/clawtrate-e
  * - `glibc`, on Linux only: `getconf GNU_LIBC_VERSION`, a standard tool, which prints `glibc`
  *   and its version where the C library is GNU's and fails or prints nothing elsewhere (musl).
  *   Nothing the box holds beyond its standard tools is run to tell.
+ * - `macos`, on a Mac only: `sw_vers -productVersion`, the system's own version (`15.4`).
  * - `engine`: `yes` when the engine's program is there and can be run, else `no`; then its
  *   `--version --json` and `status --json` answers, the first line of each.
  */
@@ -31,6 +32,7 @@ export const LOOK_SCRIPT = [
   `put user "$(id -un)"`,
   `put home "$HOME"`,
   `if [ "$(uname -s)" = Linux ]; then put glibc "$(getconf GNU_LIBC_VERSION 2>/dev/null)"; fi`,
+  `if [ "$(uname -s)" = Darwin ]; then put macos "$(sw_vers -productVersion 2>/dev/null)"; fi`,
   `e="$HOME/${ENGINE_PROGRAM}"`,
   `if [ -x "$e" ]; then put engine yes; put engine-version "$("$e" --version --json 2>/dev/null | head -n 1)"; put engine-status "$("$e" status --json 2>/dev/null | head -n 1)"; else put engine no; fi`,
 ].join("; ");
@@ -52,6 +54,12 @@ export const LOOK_TIMEOUT_MS = 30_000;
 
 /** The oldest GNU C library the engine's packaged Node.js runs on: 2.28. */
 export const GLIBC_OLDEST = { major: 2, minor: 28 } as const;
+
+/**
+ * The oldest macOS the engine's packaged Node.js runs on: 13.5, the `minos` of its build. The
+ * release's packager holds the package to it.
+ */
+export const MACOS_OLDEST = { major: 13, minor: 5 } as const;
 
 /** The most characters of an engine's JSON answer the package parses. */
 const ENGINE_ANSWER_LIMIT = 4096;
@@ -100,6 +108,11 @@ export async function look(
     if (glibc === undefined) return { state: "look-failed" };
     if (!glibcRuns(glibc)) return { state: "unsupported-system" };
   }
+  if (os === "darwin") {
+    const macos = lines.get("macos");
+    if (macos === undefined) return { state: "look-failed" };
+    if (!macosRuns(macos)) return { state: "unsupported-system" };
+  }
 
   const user = lines.get("user") ?? "";
   const home = lines.get("home") ?? "";
@@ -146,6 +159,20 @@ export function glibcRuns(answer: string): boolean {
   const minor = Number(version[2]);
   return (
     major > GLIBC_OLDEST.major || (major === GLIBC_OLDEST.major && minor >= GLIBC_OLDEST.minor)
+  );
+}
+
+/**
+ * `sw_vers -productVersion`'s answer, `major.minor` or `major.minor.patch` of digits only, names
+ * `MACOS_OLDEST` or newer, compared as numbers.
+ */
+export function macosRuns(answer: string): boolean {
+  const version = /^(\d{1,4})\.(\d{1,4})(?:\.\d{1,4})?$/.exec(answer);
+  if (version === null) return false;
+  const major = Number(version[1]);
+  const minor = Number(version[2]);
+  return (
+    major > MACOS_OLDEST.major || (major === MACOS_OLDEST.major && minor >= MACOS_OLDEST.minor)
   );
 }
 

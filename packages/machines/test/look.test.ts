@@ -4,13 +4,15 @@ import {
   look,
   LOOK_COMMAND,
   LOOK_SCRIPT,
+  macosRuns,
   readLines,
   WINDOWS_PROBE,
 } from "../src/look.ts";
+import { shownCommands } from "../src/shown.ts";
 import { ANSWER_LIMIT_BYTES, type Answer } from "../src/transport.ts";
 import { fakeTransport, lines } from "./fake.ts";
 
-const MAC = {
+const BOX = {
   system: "Darwin",
   machine: "arm64",
   bits: "64",
@@ -19,8 +21,9 @@ const MAC = {
   home: "/var/people/sam",
   engine: "no",
 };
+const MAC = { ...BOX, macos: "15.4" };
 const LINUX = {
-  ...MAC,
+  ...BOX,
   system: "Linux",
   machine: "x86_64",
   uid: "1000",
@@ -153,11 +156,31 @@ describe("look", () => {
       { ...LINUX, machine: "aarch64", bits: "32" },
       { ...LINUX, bits: "" },
       { ...MAC, bits: "64 " },
+      { ...MAC, macos: "" },
     ]) {
       expect(await lookAt(lines(values)).result, JSON.stringify(values)).toEqual({
         state: "unsupported-system",
       });
     }
+  });
+
+  it("takes a Mac from macOS 13.5 on, by its version as numbers, and nothing else", async () => {
+    for (const macos of ["13.5", "13.5.1", "14.0", "15.4", "26.1"]) {
+      expect(await lookAt(lines({ ...MAC, macos })).result, macos).toMatchObject({
+        state: "ready-to-install",
+        system: "darwin",
+      });
+    }
+    for (const macos of ["13.4", "12.7.6", "10.15", "", "13", "13.x", "1".repeat(200)]) {
+      expect(await lookAt(lines({ ...MAC, macos })).result, macos).toEqual({
+        state: "unsupported-system",
+      });
+    }
+    // A Linux box is looked at as before: no macOS version is asked of it.
+    expect(await lookAt(lines(LINUX)).result).toMatchObject({ state: "ready-to-install" });
+    expect(await lookAt(lines({ ...LINUX, macos: "10.15" })).result).toMatchObject({
+      state: "ready-to-install",
+    });
   });
 
   it("ignores extra keys and lines", async () => {
@@ -176,6 +199,7 @@ describe("look", () => {
       ["no machine", lines(MAC).replace(/^machine=.*\n/m, "")],
       ["no bits", lines(MAC).replace(/^bits=.*\n/m, "")],
       ["no glibc on Linux", lines(LINUX).replace(/^glibc=.*\n/m, "")],
+      ["no macOS version on a Mac", lines(MAC).replace(/^macos=.*\n/m, "")],
       ["a home with a quote", lines({ ...MAC, home: "/var/people/a'b" })],
       ["a home with a dollar", lines({ ...MAC, home: "/var/people/$(reboot)" })],
       ["a home with a newline", lines({ ...MAC, home: "/var/people/a\nb" })],
@@ -210,6 +234,15 @@ describe("the script", () => {
     expect(LOOK_COMMAND).toBe(`sh -c '${LOOK_SCRIPT}'`);
     expect(LOOK_SCRIPT).toContain("$HOME/.clawtrate-engine/program/current/bin/clawtrate-engine");
   });
+
+  it("asks a Mac its version, and Show what runs shows it", () => {
+    expect(LOOK_SCRIPT).toContain(
+      `if [ "$(uname -s)" = Darwin ]; then put macos "$(sw_vers -productVersion 2>/dev/null)"; fi`,
+    );
+    expect(
+      shownCommands("connected", "box").some((line) => line.includes("sw_vers -productVersion")),
+    ).toBe(true);
+  });
 });
 
 describe("readLines and glibcRuns", () => {
@@ -220,6 +253,13 @@ describe("readLines and glibcRuns", () => {
         ["c", ""],
       ]),
     );
+  });
+
+  it("take macOS from 13.5 on, compared as numbers", () => {
+    expect(macosRuns("13.5")).toBe(true);
+    expect(macosRuns("13.10")).toBe(true);
+    expect(macosRuns("9.9")).toBe(false);
+    expect(macosRuns("13.5 ")).toBe(false);
   });
 
   it("take GNU's C library from 2.28 on", () => {

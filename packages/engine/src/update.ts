@@ -698,7 +698,11 @@ export function unpackedMatches(into: string, entries: readonly TarEntry[]): boo
   return walk([]) && [...listed.keys()].every((key) => seen.has(key));
 }
 
-/** Unpacks `archive` into `temp` and gives the package's folder there, or refuses `bad-package`. */
+/**
+ * Unpacks `archive` into `temp` and gives the package's folder there, or refuses `bad-package`. The
+ * folder it unpacks into and the package's folder, which becomes the version's, are closed (0700),
+ * as an install over SSH makes them.
+ */
 async function unpack(
   run: UpdateRun,
   archive: string,
@@ -728,7 +732,7 @@ async function unpack(
   }
   if (!entriesStayIn(entries, top)) throw refuse("bad-package");
   const into = join(temp, "unpacked");
-  mkdirSync(into);
+  mkdirSync(into, { mode: 0o700 });
   const ran = await run(["tar", "-x", "-f", tar, "-C", into], { deadline, env: SYSTEM_ENV });
   let matches = false;
   try {
@@ -737,7 +741,9 @@ async function unpack(
     // A folder in it that can't be read.
   }
   if (!matches) throw refuse("bad-package");
-  return join(into, top);
+  const folder = join(into, top);
+  chmodSync(folder, 0o700);
+  return folder;
 }
 
 /** Where the system maker's certificate markers are, as an object identifier. */
