@@ -41,7 +41,7 @@ export const PHONE_SHEET_WORDS = {
       leads.kind === "wifi"
         ? `It leads to ${leads.computer} on your Wi-Fi.`
         : leads.kind === "address"
-          ? `It leads to ${leads.host}, an encrypted address.`
+          ? `It leads to ${leads.host}, the address you gave.`
           : `It leads to ${leads.host}, a Tailscale name.`
     } Expires at ${clock(expiresAtMs)}.`,
   copy: "Copy code",

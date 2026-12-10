@@ -149,3 +149,8 @@
 .other-sheet .phone-address p.other-fine {
   margin: 6px 0 0;
 }
+
+/* The Sharing card's two pills under its long title: left-aligned, together. */
+.settings-card-row.other-actions.phone-sharing-acts {
+  justify-content: flex-start;
+}

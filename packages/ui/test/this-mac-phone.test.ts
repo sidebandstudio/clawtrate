@@ -175,7 +175,7 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
       `It leads to studio.tailnet.example, a Tailscale name. Expires at ${at}.`,
     );
     const typed = sheet({ ...wifiCode, leads: { kind: "address", host: "mac.example.com" } });
-    expect(typed).toContain(`It leads to mac.example.com, an encrypted address. Expires at ${at}.`);
+    expect(typed).toContain(`It leads to mac.example.com, the address you gave. Expires at ${at}.`);
     // None of the gateway's approving parts.
     expect(html).not.toContain("The phone will ask to");
   });
@@ -367,8 +367,9 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     expect(fields("https://mac.example.com")).toContain(">Make a code</button>");
     expect(fields("https://mac.example.com")).not.toContain('aria-disabled="true">Make a code');
     expect(fields("https://mac.example.com", "busy")).toContain(">Making a code…</button>");
+    expect(fields("https://mac.example.com", "failed")).toContain(">Try again</button>");
     expect(fields("https://mac.example.com", "failed")).toContain(
-      "Clawtrate couldn't make a code.",
+      "Couldn't make a code for your phone. Press Try again.",
     );
     expect(addressReady("https://mac.example.com")).toBe(true);
     expect(addressReady("http://mac.example.com")).toBe(false);

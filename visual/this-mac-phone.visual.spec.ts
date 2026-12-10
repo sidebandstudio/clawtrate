@@ -1,8 +1,10 @@
-// Connect a phone on this Mac's own engine, over the same Wi-Fi, each panel dark and light at 1440
-// and at phone width: the Wi-Fi as panel 4, Turning on…, the code for the Wi-Fi, the code expired,
-// the phone that joined (panel 2) and Remove's question, Sharing with the Wi-Fi's line, and Turn off
-// sharing's question; and each failure dark at 1440. The host is the desktop app as this Mac's
-// engine's owner (`?wifi=`, the fixture's `phone-wifi.ts`); every address, code and pin is made up.
+// Connect a phone on this Mac's own engine, over the same Wi-Fi, from This Mac's page in Settings ›
+// Machines, each panel dark and light at 1440 and at phone width: the Wi-Fi as panel 4, Turning
+// on…, the code for the Wi-Fi, the code expired, the phone that joined (panel 2) and Remove's
+// question, Sharing with the Wi-Fi's line, and Turn off sharing's question; and each failure dark at
+// 1440. Each picture has its own test, so one run writes every missing one. The host is the desktop
+// app as this Mac's engine's owner (`?wifi=`, the fixture's `phone-wifi.ts`); every address, code
+// and pin is made up.
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -17,19 +19,22 @@ import {
   type Theme,
 } from "./fixture.ts";
 
+/** Settings › Machines › This Mac, its machine page. */
 async function computer(page: Page, wifi: string, theme: Theme) {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&wifi=${wifi}`, theme);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings).toBeVisible();
   await settings
-    .getByRole("button", { name: /^Computer/ })
+    .getByRole("button", { name: /^Machines/ })
     .first()
     .click();
+  await settings.locator('[data-machine="here"] .mh-open').click();
+  await expect(settings.getByTestId("machine-page")).toBeVisible();
   return settings;
 }
 
-/** Make a code in Settings › Computer: the sheet it opens. */
+/** Make a code on This Mac's page: the sheet it opens. */
 async function sheet(page: Page, wifi: string, theme: Theme) {
   const settings = await computer(page, wifi, theme);
   await settings.getByTestId("this-mac-phone").getByRole("button", { name: "Make a code" }).click();
@@ -89,7 +94,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, name("expired"));
       });
 
-      test("panel 2: the phone joined, by itself, and Remove asks first", async ({ page }) => {
+      test("panel 2: the phone joined, by itself", async ({ page }) => {
         const shown = await sheet(page, "joined", theme);
         await shown.getByRole("button", { name: "Turn on" }).click();
         await expect(shown.getByText("iPhone is connected")).toBeVisible();
@@ -99,6 +104,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(shown.getByText("If that wasn't your phone, remove it.")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Done" })).toBeVisible();
         await picture(page, name("joined"));
+      });
+
+      test("panel 2's Remove asks first, then removes", async ({ page }) => {
+        const shown = await sheet(page, "joined", theme);
+        await shown.getByRole("button", { name: "Turn on" }).click();
+        await expect(shown.getByText("iPhone is connected")).toBeVisible();
         await shown.getByRole("button", { name: "Remove" }).click();
         const ask = page.getByTestId("phone-remove");
         await expect(ask.getByRole("heading", { name: "Remove iPhone?" })).toBeVisible();
@@ -225,11 +236,16 @@ test.describe("A phone on the same Wi-Fi, with the Wi-Fi already on", () => {
     await picture(page, "this-mac-phone-wifi-not-listening-dark-1440.png");
   });
 
-  test("the typed secure address, folded under the Wi-Fi and unfolded", async ({ page }) => {
+  test("the typed secure address, folded under the Wi-Fi", async ({ page }) => {
     const shown = await sheet(page, "off", "dark");
     const fold = shown.getByRole("button", { name: "Have a secure address?" });
     await expect(fold).toHaveAttribute("aria-expanded", "false");
     await picture(page, "this-mac-phone-address-folded-dark-1440.png");
+  });
+
+  test("the typed secure address unfolded, and its code", async ({ page }) => {
+    const shown = await sheet(page, "off", "dark");
+    const fold = shown.getByRole("button", { name: "Have a secure address?" });
     await fold.click();
     const field = shown.getByRole("textbox", {
       name: "A secure address for this Mac, if you have one",
@@ -241,7 +257,7 @@ test.describe("A phone on the same Wi-Fi, with the Wi-Fi already on", () => {
     await picture(page, "this-mac-phone-address-dark-1440.png");
     await shown.getByTestId("phone-address").getByRole("button", { name: "Make a code" }).click();
     await expect(shown.getByTestId("phone-leads")).toHaveText(
-      /^It leads to mac\.example\.com, an encrypted address\. Expires at .+\.$/,
+      /^It leads to mac\.example\.com, the address you gave\. Expires at .+\.$/,
     );
   });
 });

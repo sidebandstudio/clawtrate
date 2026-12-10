@@ -8,6 +8,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ConnectPhoneButton, phoneOffered } from "../ConnectPhone.tsx";
+import { ThisMacPhoneCards, ThisMacSharing, wifiOffered } from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
 import {
@@ -290,6 +291,12 @@ export function MachinePage({
           <h4 className="b-group">{OTHER_WORDS.phones}</h4>
           {machine.kind === "code" && other ? (
             <OtherPhone other={other} />
+          ) : machine.kind === "here" && wifiOffered(bridge.info, connection) ? (
+            // This Mac's own engine: a code for the same Wi-Fi, then Sharing under it.
+            <>
+              <ThisMacPhoneCards connection={connection} />
+              <ThisMacSharing connection={connection} />
+            </>
           ) : (
             <div className="facts settings-card">
               {machine.kind === "here" && phoneOffered(bridge.info ?? {}, connection) ? (

@@ -53,7 +53,7 @@ export const WIFI_WORDS = {
   addressFold: "Have a secure address?",
   addressField: (here: string) => `A secure address for ${here}, if you have one`,
   addressRule: (here: string) => `It must start with https:// and lead to ${here}.`,
-  addressFailed: "Clawtrate couldn't make a code.",
+  addressFailed: "Couldn't make a code for your phone. Press Try again.",
   cancel: "Cancel",
 } as const;
 
@@ -211,6 +211,11 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
   if (!connection.lan?.on) return null;
   const listening = connection.lan.listening;
   const problem = knownProblem(connection.lan);
+  const offButton = (
+    <button type="button" className="button" data-tone="danger" onClick={() => setAskingOff(true)}>
+      {WIFI_WORDS.turnOff}
+    </button>
+  );
   const turnOn = () => {
     if (turning) return;
     setTurning(true);
@@ -235,7 +240,11 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
               problem && <small>{problemLine(problem, here)}</small>
             )}
           </span>
-          {!listening && (
+          {listening && offButton}
+        </div>
+        {/* Two pills with a long title: under the text, left-aligned, at every width. */}
+        {!listening && (
+          <div className="settings-card-row other-actions phone-sharing-acts">
             <button
               type="button"
               className="button"
@@ -244,16 +253,9 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
             >
               {WIFI_WORDS.tryAgain}
             </button>
-          )}
-          <button
-            type="button"
-            className="button"
-            data-tone="danger"
-            onClick={() => setAskingOff(true)}
-          >
-            {WIFI_WORDS.turnOff}
-          </button>
-        </div>
+            {offButton}
+          </div>
+        )}
       </div>
       {askingOff && <TurnOffSharing here={here} onClose={() => setAskingOff(false)} />}
     </>
@@ -485,7 +487,11 @@ export function AddressFields({
             if (ready) onMake();
           }}
         >
-          {state === "busy" ? WIFI_WORDS.making : WIFI_WORDS.makeCode}
+          {state === "busy"
+            ? WIFI_WORDS.making
+            : state === "failed"
+              ? WIFI_WORDS.tryAgain
+              : WIFI_WORDS.makeCode}
         </button>
       </div>
       <p className="other-fine">{WIFI_WORDS.addressRule(here)}</p>
