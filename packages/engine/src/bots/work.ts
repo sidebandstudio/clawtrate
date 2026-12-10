@@ -46,6 +46,7 @@ import {
   WORKSPACE_SEARCH_QUERY_MAX_CHARS,
   writeBotFile,
 } from "./index.ts";
+import { withClosedTo, type BotClosedTo } from "./bot.ts";
 import { BotError } from "./files.ts";
 import { pictureInput, sentence, type BotWork } from "./record.ts";
 
@@ -124,12 +125,20 @@ export function botEffectHandlers(
       bot: moveBot(botsRoot, text(payload, "from"), text(payload, "botId")),
     })),
     "bot.change": report("change", (payload) => ({
-      bot: updateBot(botsRoot, text(payload, "botId"), payload.change as BotChange),
+      bot: updateBot(botsRoot, text(payload, "botId"), {
+        ...(payload.change as BotChange),
+        ...withClosedTo(payload.closedTo as BotClosedTo | null | undefined),
+      }),
       ...(typeof payload.subscription === "string" ? { subscription: payload.subscription } : {}),
       ...(payload.rename === undefined ? {} : { rename: payload.rename }),
     })),
     "bot.picture": report("change", (payload) => ({
-      bot: setPicture(botsRoot, text(payload, "botId"), pictureInput(payload.picture)),
+      bot: setPicture(
+        botsRoot,
+        text(payload, "botId"),
+        pictureInput(payload.picture),
+        (payload.closedTo ?? null) as BotClosedTo | null,
+      ),
       pictureSet: true,
     })),
     "bot.remove": report("remove", async (payload) => {

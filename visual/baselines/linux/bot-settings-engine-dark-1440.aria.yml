@@ -123,6 +123,8 @@
     - button "Instructions How it works, 4 lines · Personality, 1 line"
     - button "Memory"
     - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
     - button "Delete bot…"
   - status
 - status

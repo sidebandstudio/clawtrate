@@ -100,7 +100,7 @@ export function untilBot(
 }
 
 /** Resolves once the engine has made the bot, or rejects when it failed to. */
-async function made(client: EngineClient, botId: string): Promise<void> {
+export async function made(client: EngineClient, botId: string): Promise<void> {
   const bot = await untilBot(client, botId, (now) => now?.status !== "creating");
   if (bot?.status !== "ready") {
     throw new Error(

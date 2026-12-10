@@ -232,6 +232,19 @@ describe("the main window and a task on the engine", () => {
     expect(text(draw(false, undefined, listed))).toContain('aria-label="Model: default"');
   });
 
+  it("offers Duplicate… and Export… in a bot's Settings on the engine, as on a gateway", () => {
+    kept["clawtrate.workTab"] = "settings";
+    try {
+      for (const engine of [true, false]) {
+        const html = draw(engine);
+        expect(html).toContain('data-bs="duplicate-bot"');
+        expect(html).toContain('data-bs="export-bot"');
+      }
+    } finally {
+      kept["clawtrate.workTab"] = "computer";
+    }
+  });
+
   it("offers Change picture on the engine, as on a gateway", () => {
     expect(text(draw(true))).toContain('aria-label="Change Ada\'s picture"');
     expect(text(draw(false))).toContain('aria-label="Change Ada\'s picture"');

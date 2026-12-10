@@ -2571,7 +2571,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "undoBotName",
         botId: botId(command.botId),
-        run: shortText(command.run, 16, "change"),
+        // A gateway's change is a short run id; the engine's is its rename's command id.
+        run: id(command.run, "change"),
         from: shortText(command.from, MAX_BOT_NAME_CHARS * 2, "name"),
         stamp: gatewayStampOf(command.stamp),
       };
