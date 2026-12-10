@@ -36,7 +36,9 @@ export const LAN_BONJOUR_FAILED_LINE = "The engine could not be published on Bon
 /** The local network's port is taken: it does not move, since a device points at it. */
 export const lanPortTaken = (port: number): string =>
   `Port ${port} is in use by another program; the engine keeps its local network port for its devices.`;
-export const LAN_BAD_PORT = "The port is a number from 1 to 65535.";
+export const LAN_BAD_PORT = "The port is a number from 1024 to 65535.";
+/** How long a peer may take over its TLS handshake and its request: the server's hello deadline. */
+export const LAN_HANDSHAKE_MS = 10_000;
 export const LAN_TURNED_OFF = "The local network was turned off meanwhile.";
 /** `lan.on` with another port while it listens. */
 export const lanListensOn = (port: number): string =>
@@ -132,8 +134,9 @@ interface Listening {
   cancelLook: () => void;
 }
 
+/** A port a person may give the local network: 1024 and up, so it never needs the system's own rights. */
 const validPort = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65_535;
+  typeof value === "number" && Number.isInteger(value) && value >= 1024 && value <= 65_535;
 
 export function createLan(options: LanOptions): Lan {
   const { setUp, home, record, engineId, clock, log } = options;
@@ -218,12 +221,20 @@ export function createLan(options: LanOptions): Lan {
   const listen = (material: LanMaterial, port: number) =>
     new Promise<Server | "taken" | "failed">((resolve) => {
       const server = createHttpsServer(
-        { key: material.key, cert: material.cert, minVersion: "TLSv1.3" },
+        {
+          key: material.key,
+          cert: material.cert,
+          minVersion: "TLSv1.3",
+          // A peer that does not finish its handshake or its request in that time gives its place up.
+          handshakeTimeout: LAN_HANDSHAKE_MS,
+        },
         // Nothing but the socket is served here.
         (_request, response) => void response.writeHead(404, { Connection: "close" }).end(),
       );
       // Past it, a connection is closed as it comes: a peer can't hold every socket of the process.
       server.maxConnections = MAX_LAN_CONNECTIONS;
+      server.headersTimeout = LAN_HANDSHAKE_MS;
+      server.requestTimeout = LAN_HANDSHAKE_MS;
       // Only a connection to one of the computer's private addresses now; any other is cut.
       server.on("connection", (socket: Duplex & { localAddress?: string }) => {
         const local = (socket.localAddress ?? "").replace(/^::ffff:/i, "");
@@ -342,6 +353,8 @@ export function createLan(options: LanOptions): Lan {
           return changed();
         }
         const opened = await open(material, port);
+        // Turned off while it opened: what it opened goes.
+        if (mine !== epoch) return void (typeof opened === "string" ? undefined : stop());
         if (opened === "taken") retryLater();
         else if (opened === "failed") reason = "failed";
         changed();
@@ -408,7 +421,9 @@ export function createLan(options: LanOptions): Lan {
       const { on, port } = record.lanKept();
       if (!on || platform === "win32") return;
       // In turn, so a `lan.on` that comes meanwhile waits for it.
+      const mine = epoch;
       await inTurn(async () => {
+        if (mine !== epoch) return;
         const material = readLanMaterial(home);
         if (material === "missing") {
           reason = "no-certificate";
@@ -418,6 +433,8 @@ export function createLan(options: LanOptions): Lan {
           log?.(LAN_NOT_PRIVATE_LINE);
         } else {
           const opened = await open(material, port ?? firstPort);
+          // Turned off while it opened: what it opened goes.
+          if (mine !== epoch) return void (typeof opened === "string" ? undefined : stop());
           if (typeof opened === "string") {
             reason = opened === "taken" ? "port-taken" : "failed";
             log?.(opened === "taken" && port !== undefined ? lanPortTaken(port) : LAN_FAILED);

@@ -701,6 +701,9 @@ describe("the follow-ups", () => {
     expect(DEFAULT_LAN_PORT).toBe(4791);
     expect(await ask(first.me, "lan.on")).toEqual({ refused: lanPortTaken(DEFAULT_LAN_PORT) });
     expect(await ask(first.me, "lan.on", { port: 0 })).toHaveProperty("refused");
+    // A port below 1024 needs the system's own rights: never one a person gives the local network.
+    expect(await ask(first.me, "lan.on", { port: 80 })).toHaveProperty("refused");
+    expect(await ask(first.me, "lan.on", { port: 1023 })).toHaveProperty("refused");
     const chosen = await freePort();
     expect(await turnOn(first.me, { port: chosen })).toMatchObject({ port: chosen });
     // Another port while it listens is refused; the same, or none, answers as it is.
