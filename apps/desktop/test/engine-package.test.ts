@@ -3,7 +3,14 @@
 // the script does with their answers and what reaches the output folder. The Node.js binaries,
 // libatomic and the Ubuntu packages are small hand-built stand-ins with the real layouts.
 import { spawnSync } from "node:child_process";
-import { createHash, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto";
+import {
+  createHash,
+  generateKeyPairSync,
+  randomBytes,
+  randomUUID,
+  verify,
+  type KeyObject,
+} from "node:crypto";
 import {
   existsSync,
   lstatSync,
@@ -18,6 +25,7 @@ import { basename, dirname, join } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import { zstdCompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   EM_AARCH64,
@@ -61,7 +69,7 @@ import {
 } from "../packaging/engine-pins.ts";
 import {
   FEED_KEY_NAME,
-  FEED_PUBLIC_KEY,
+  FEED_PUBLIC_KEYS,
   NODE_IDENTIFIER,
   signFeed,
 } from "../packaging/engine-sign.ts";
@@ -75,7 +83,6 @@ import {
   type RunResult,
 } from "../packaging/release-beta.ts";
 
-const ROOT = join(import.meta.dirname, "../../..");
 const VERSION = "0.1.1-beta.20261209.1";
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const TEAM = "ABCDE12345";
@@ -430,7 +437,7 @@ function world(options: WorldOptions = {}) {
     env: { SOURCE_DATE_EPOCH: "1765280000" },
     root,
     state,
-    feedPublicKey: String(feedKeys.publicKey.export({ format: "pem", type: "spki" })),
+    feedPublicKeys: [String(feedKeys.publicKey.export({ format: "pem", type: "spki" }))],
     pins: PINS,
     libatomic: LIBATOMIC_PINS,
     cache,
@@ -699,21 +706,24 @@ describe("an unsigned package", () => {
     ]);
   });
 
-  it("leaves the team unset even when the environment names one, and takes an engine that says none", async () => {
-    const w = world({ platform: "linux", reportTeam: () => ({}) });
+  it("leaves the team unset even when the environment names one", async () => {
+    const w = world({ platform: "linux" });
     w.deps.env = { ...w.deps.env, CLAWTRATE_ENGINE_TEAM_ID: TEAM };
     await packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps);
     const build = w.calls.find((call) => call.command === "pnpm")!;
     expect(build.env).not.toHaveProperty("CLAWTRATE_ENGINE_TEAM_ID");
   });
 
-  it("refuses an unsigned engine that says it has a team", async () => {
-    const w = world({ platform: "linux", reportTeam: () => ({ team: TEAM }) });
-    await expect(
-      packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps),
-    ).rejects.toThrow("The built engine does not say its team is null.");
-    expect(existsSync(outOf(w.root))).toBe(false);
-  });
+  it.each([{ team: TEAM }, {}, { team: "" }])(
+    "refuses an unsigned engine whose team is not null exactly (%j)",
+    async (said) => {
+      const w = world({ platform: "linux", reportTeam: () => said });
+      await expect(
+        packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps),
+      ).rejects.toThrow("The built engine does not say its team is null.");
+      expect(existsSync(outOf(w.root))).toBe(false);
+    },
+  );
 
   it("writes the feed and the sums under the engine's own names", async () => {
     const { root, deps } = world({ platform: "linux" });
@@ -761,7 +771,7 @@ describe("the feed's signature", () => {
     const keys = generateKeyPairSync("ed25519");
     const feed = Buffer.from('{"format":1}\n');
     const publicPem = String(keys.publicKey.export({ format: "pem", type: "spki" }));
-    const sig = signFeed(feed, keys.privateKey, publicPem);
+    const sig = signFeed(feed, keys.privateKey, [publicPem]);
     expect(sig.endsWith("\n")).toBe(true);
     expect(verify(null, feed, keys.publicKey, Buffer.from(sig.trim(), "base64"))).toBe(true);
     expect(
@@ -778,12 +788,21 @@ describe("the feed's signature", () => {
     );
   });
 
-  it("is checked against a key the engine's update-keys.ts lists, once that file exists", () => {
-    const file = join(ROOT, "packages/engine/src/update-keys.ts");
-    if (!existsSync(file)) return;
-    const body = FEED_PUBLIC_KEY.split("\n").filter((line) => line && !line.startsWith("-----"));
-    expect(body).toHaveLength(1);
-    expect(readFileSync(file, "utf8"), "update-keys.ts lists FEED_PUBLIC_KEY").toContain(body[0]);
+  it("is checked against every key the engine's update-keys.ts lists", () => {
+    expect(FEED_PUBLIC_KEYS).toEqual(UPDATE_KEYS);
+  });
+
+  it("still signs with a listed key once a newer one is listed beside it", () => {
+    const pem = (key: KeyObject) => String(key.export({ format: "pem", type: "spki" }));
+    const old = generateKeyPairSync("ed25519");
+    const next = generateKeyPairSync("ed25519");
+    const feed = Buffer.from('{"format":1}\n');
+    expect(() =>
+      signFeed(feed, old.privateKey, [pem(old.publicKey), pem(next.publicKey)]),
+    ).not.toThrow();
+    expect(() => signFeed(feed, old.privateKey, [pem(next.publicKey)])).toThrow(
+      "does not verify against the engine's public key",
+    );
   });
 });
 

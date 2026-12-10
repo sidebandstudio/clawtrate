@@ -407,5 +407,6 @@ SOFTWARE.
 ## Embedded fonts and shipped runtime libraries
 
 - **Desktop and web builds:** [`apps/desktop/src/renderer/public/third-party-notices.txt`](apps/desktop/src/renderer/public/third-party-notices.txt) carries the notices for Figtree and JetBrains Mono (SIL OFL 1.1), pdf.js (Apache-2.0), noVNC (MPL-2.0, including its bundled DES cipher and pako notices), highlight.js (BSD-3-Clause), ported code, third-party marks, and every bundled runtime npm package. Packaged Electron builds also include `LICENSE.electron.txt` and `LICENSES.chromium.html` beside the app binary.
+- **Engine packages:** [`packages/engine/third-party-notices.txt`](packages/engine/third-party-notices.txt) carries the notices for every runtime npm package bundled into the engine. Each engine package ships it as `LICENSES/THIRD-PARTY-NOTICES.txt`.
 - **iPhone builds:** [`apps/mobile/src/font-licenses.ts`](apps/mobile/src/font-licenses.ts) carries the full SIL OFL 1.1 texts for Figtree and JetBrains Mono, noVNC, React Native WebView, ported code, and bundled mobile runtime libraries, displayed under **Settings** → **Licenses**.
 - **Website:** [`site/fonts/OFL.txt`](site/fonts/OFL.txt) carries the SIL OFL 1.1 license for Figtree served on clawtrate.dev.

@@ -56,7 +56,7 @@ import {
 } from "./engine-pins.ts";
 import {
   FEED_KEY_NAME,
-  FEED_PUBLIC_KEY,
+  FEED_PUBLIC_KEYS,
   readFeedKey,
   signFeed,
   signMacNodes,
@@ -86,8 +86,8 @@ const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 
 /** The engine's built file, where `pnpm engine:build` writes it. */
 export const ENGINE_BUILT = "packages/engine/dist/engine.mjs";
-/** The notices the repository generates (`pnpm credits:build`), shipped in LICENSES/. */
-export const NOTICES = "apps/desktop/src/renderer/public/third-party-notices.txt";
+/** The engine's notices, which `pnpm credits:build` generates, shipped in LICENSES/. */
+export const NOTICES = "packages/engine/third-party-notices.txt";
 /** The GNU GPL version 3, whose terms libatomic's copyright file names; shipped beside it. */
 export const GPL3 = "apps/desktop/packaging/licenses/GPL-3.0.txt";
 
@@ -540,7 +540,7 @@ export interface Deps {
   root: string;
   /** This user's release state folder, for the lock and the signing folder. */
   state: string;
-  feedPublicKey: string;
+  feedPublicKeys: readonly string[];
   /** Each Node.js tarball's SHA-256. */
   pins: Readonly<Record<EngineTarget, string>>;
   /** The Ubuntu packages each Linux target's libatomic comes from. */
@@ -559,7 +559,7 @@ const DEPS = (): Deps => ({
   env: process.env,
   root: ROOT,
   state: releaseStateFolder(),
-  feedPublicKey: FEED_PUBLIC_KEY,
+  feedPublicKeys: FEED_PUBLIC_KEYS,
   pins: ENGINE_NODE_SHA256,
   libatomic: ENGINE_LIBATOMIC,
   cache: cacheFolder(process.platform, process.env, homedir()),
@@ -583,7 +583,7 @@ function sourceEpoch(deps: Deps): number {
 /**
  * Builds the engine once, given the version and, signed, the team whose signature `update`
  * requires of the Node.js it unpacks; unsigned, no team. Then checks that the built file says
- * both. An engine from before `update` says no team at all, which only an unsigned build takes.
+ * both: the team, or null exactly for an unsigned build.
  */
 function buildEngine(deps: Deps, version: string, team: string | null): Buffer {
   const env: NodeJS.ProcessEnv = { ...deps.env, CLAWTRATE_ENGINE_VERSION: version };
@@ -602,8 +602,7 @@ function buildEngine(deps: Deps, version: string, team: string | null): Buffer {
   }
   if (said.status !== 0 || reported.version !== version)
     stop(`The built engine does not say it is ${version}.`);
-  const teamOk = team ? reported.team === team : reported.team === null || !("team" in reported);
-  if (!teamOk) stop(`The built engine does not say its team is ${team ?? "null"}.`);
+  if (reported.team !== team) stop(`The built engine does not say its team is ${team ?? "null"}.`);
   return readFileSync(file);
 }
 
@@ -765,7 +764,7 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
     writeFileSync(join(staged, FEED_FILE), feed);
     written.push(SUMS_FILE, FEED_FILE);
     if (feedKey) {
-      writeFileSync(join(staged, SIGNATURE_FILE), signFeed(feed, feedKey, deps.feedPublicKey));
+      writeFileSync(join(staged, SIGNATURE_FILE), signFeed(feed, feedKey, deps.feedPublicKeys));
       written.push(SIGNATURE_FILE);
     }
     // The last chance for a queued signal before the output appears.

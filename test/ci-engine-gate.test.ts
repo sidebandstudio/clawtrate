@@ -75,9 +75,9 @@ describe("the engine-package job's gate", () => {
     for (const file of [
       "packages/engine/package.json",
       ...workspace,
+      "packages/engine/third-party-notices.txt",
       // The packaging holds the macOS Node.js to its MACOS_OLDEST.
       "packages/machines/src/look.ts",
-      "apps/desktop/src/renderer/public/third-party-notices.txt",
       "site/install.sh",
       ".npmrc",
       "package.json",
