@@ -122,6 +122,8 @@ for (const size of [WIDE, PHONE]) {
         "The label was changed elsewhere to Writing. Press Enter to use yours.",
       );
       await expect(field).toHaveValue("Backups");
+      // Not a refusal: the field keeps its focus colour.
+      await expect(field).not.toHaveAttribute("data-refused");
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-edit-label-elsewhere-dark-${size.name}.png`);
     });

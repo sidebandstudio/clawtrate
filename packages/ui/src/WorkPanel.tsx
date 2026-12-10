@@ -1,4 +1,5 @@
 import {
+  LabelChangedError,
   browserUse,
   computerWorking,
   gatewayStamp,
@@ -234,6 +235,10 @@ export function WorkPanel({
             : current,
         );
       if (open.field === "name") announce("Couldn't rename");
+      // A label the list, read again, shows changed since the field opened was changed elsewhere:
+      // the field says so in its own colour, not as a refusal. Known by the record, not the words.
+      if (open.field === "label" && now && (now.theme ?? null) !== (open.seen ?? null))
+        throw new LabelChangedError(now.theme ?? null);
       throw failure;
     }
   };
