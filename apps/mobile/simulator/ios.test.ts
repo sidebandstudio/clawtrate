@@ -95,6 +95,7 @@ import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-fil
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { T3_STATE_WORDS } from "../../../packages/ui/src/bots/t3-code-words.ts";
+import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { DESKTOP_WORDS, desktopAccountLabel } from "../../../packages/ui/src/work/desktop-words.ts";
 import { devT3CodeAddress } from "../../desktop/src/host/runtime.ts";
 import { T3_APPROVE_LABEL, type T3HttpLog } from "../../../tools/dev-gateway/src/t3-code-http.ts";
@@ -11829,32 +11830,50 @@ describe("the iOS app", () => {
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       // One bot already, so New bot is the regular one, with its job and account.
       await engineBots(engine.url, engine.credential, ["Ada"]);
-      const name = "Bea";
       const job = "Keeps my reading list.";
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
-        launch({ fresh: true, engine: true });
-        await steps("engine-new-bot", [
-          waitFor({ id: "home" }, 120_000),
-          waitFor({ id: "new-bot-open" }, 60_000),
-          tap({ id: "new-bot-open" }),
-          typeInto("new-bot-name", name),
-          typeInto("new-bot-job", job),
-          "hideKeyboard",
-          // Its look is on this page too: the starter creature is kept.
-          tap({ id: "new-bot-next" }),
-          waitFor({ id: "new-bot-create", text: "Create and set up" }, 60_000),
-          tap(".*Codex.*"),
-          tap({ id: "new-bot-create", text: "Create and set up" }),
-          waitGone({ id: "new-bot" }, 120_000),
-          waitFor({ id: "transcript" }, 60_000),
-          see({ id: "title-pill", text: lit(name) }),
-          waitFor({ text: `(?s).*${lit(`What you're for: ${job}`)}.*` }, 90_000),
-          notSee({ id: "ask-to-set-up" }),
-          waitFor(lit(ENGINE_REPLY), 120_000),
-        ]);
-        await shoot("engine-new-bot-setup-ask", "dark");
+        for (const [size, name] of [
+          ["large", "Bea"],
+          ["accessibility-extra-extra-extra-large", "Cass"],
+        ] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          launch({ fresh: true, engine: true });
+          await steps(`engine-new-bot-${tag}`, [
+            waitFor({ id: "home" }, 120_000),
+            scrollTo({ id: "new-bot-open" }, "DOWN", 60_000),
+            tap({ id: "new-bot-open" }),
+            typeInto("new-bot-name", name),
+            typeInto("new-bot-job", job),
+            "hideKeyboard",
+            // Its look is on this page too: the starter creature is kept.
+            scrollTo({ id: "new-bot-next" }, "DOWN"),
+            tap({ id: "new-bot-next" }),
+            waitFor({ id: "new-bot-create" }, 60_000),
+            scrollTo({ text: ".*Codex.*" }, "DOWN"),
+            tap(".*Codex.*"),
+            scrollTo({ id: "new-bot-create", text: "Create and set up" }, "DOWN"),
+            tap({ id: "new-bot-create", text: "Create and set up" }),
+            waitGone({ id: "new-bot" }, 120_000),
+            waitFor({ id: "transcript" }, 60_000),
+            see({ id: "title-pill", text: lit(name) }),
+            {
+              runFlow: {
+                when: { visible: { id: "jump-to-latest" } },
+                commands: [tap({ id: "jump-to-latest" })],
+              },
+            },
+            // On the engine the job is already the bot's own instructions: the ask is only this.
+            waitFor({ text: `(?s).*${lit(MADE_SETUP_ASK)}.*` }, 90_000),
+            notSee({ text: `(?s).*${lit("What you're for")}.*` }),
+            notSee({ id: "ask-to-set-up" }),
+            ...(size === "large" ? [waitFor(lit(ENGINE_REPLY), 120_000)] : []),
+          ]);
+          await shoot(`engine-new-bot-setup-ask-${tag}`, "dark");
+        }
       } finally {
+        textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
