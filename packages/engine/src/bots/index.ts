@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { opendir } from "node:fs/promises";
 import { join } from "node:path";
+import { pathFacts, type PathFacts } from "@clawtrate/agents";
 import {
   AGENTS,
   BOT_FOLDER,
@@ -1059,13 +1060,7 @@ export function readBotPiece(
   });
 }
 
-/** What is at a path in a bot's folder, looked at without following a link. */
-export interface PathFacts {
-  /** The plain file's size; null when no plain file is reached. */
-  size: number | null;
-  /** A link at some part of the way, the last included: the file is not inside the folder. */
-  linked: boolean;
-}
+export type { PathFacts };
 
 /**
  * What is at each path in the bot's folder, each part looked at in turn and no link followed;
@@ -1081,18 +1076,7 @@ export function botPathFacts(root: string, id: string, paths: readonly string[])
   }
   return paths.map((path): PathFacts => {
     try {
-      const parts = partsInside(path);
-      let at = folder;
-      for (const [index, part] of parts.entries()) {
-        at = join(at, part);
-        const entry = entryAt(at);
-        if (entry === undefined) return none;
-        if (entry.isSymbolicLink()) return { size: null, linked: true };
-        if (index === parts.length - 1)
-          return { size: entry.isFile() ? entry.size : null, linked: false };
-        if (!entry.isDirectory()) return none;
-      }
-      return none;
+      return pathFacts(folder, partsInside(path));
     } catch {
       return none;
     }

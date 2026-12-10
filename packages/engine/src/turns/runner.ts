@@ -782,6 +782,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(resume ? { resumeSessionId: resume } : {}),
       ...choice,
       ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
+      ...(files === undefined ? {} : { filesFolder: files.folder(task.id) }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
       ...(secrets.length === 0 ? {} : { secrets }),
     });

@@ -14,6 +14,7 @@ import {
   ScriptedAgent,
   type AgentAdapter,
   type AgentCommand,
+  type OfferedCommand,
   type ScriptStep,
   type TurnInput,
 } from "@clawtrate/agents";
@@ -255,6 +256,28 @@ describe("what a bot's agent offers by name", () => {
     expect(skill?.context).toBeUndefined();
     // A name the agent did not list is the person's words, with the note ahead as always.
     expect(unlisted).toMatchObject({ text: "/deploy now", context: expect.any(String) });
+  });
+
+  it("keeps none of the program's own commands it is not told to, and sends such a name as words", async () => {
+    const e = await engine();
+    const { botId, taskId } = await newBot(e.peer);
+    // The program's own, as an adapter marks them: kept only on that program's named list.
+    const MODEL: OfferedCommand = { name: "model", kind: "command", builtin: true };
+    e.scripts.push([[offers([REVIEW, MODEL, PDF]), SAY], [SAY], [SAY]]);
+    await turn(e.peer, taskId, 1);
+    expect(await read(e.peer, "bot.commands", { botId })).toEqual({
+      commands: [
+        { ...REVIEW, source: "agent" },
+        { ...PDF, source: "agent" },
+      ],
+      at: expect.any(Number),
+    });
+    await turn(e.peer, taskId, 2, "/model x");
+    await turn(e.peer, taskId, 3, "/review main");
+    const [, words, kept] = e.started();
+    expect(words).toMatchObject({ text: "/model x", context: expect.any(String) });
+    expect(words?.command).toBeUndefined();
+    expect(kept).toMatchObject({ text: "/review main", command: true });
   });
 });
 
@@ -624,6 +647,38 @@ describe("a turn that runs one of the agent's commands", () => {
       ["/review steered", true],
       ["/review imported", false],
     ]);
+  });
+});
+
+describe("a record from before only the kept kinds were kept", () => {
+  it("opens with every bot's list forgotten, so a name it held goes as words", async () => {
+    const e = await engine();
+    const { botId, taskId } = await newBot(e.peer);
+    // A list stored as reported, with no marks: the program's own "model" in it.
+    const MODEL: AgentCommand = { name: "model", kind: "command", description: "Set the model" };
+    e.scripts.push([[offers([REVIEW, MODEL]), SAY]]);
+    await turn(e.peer, taskId, 1);
+    expect(await read(e.peer, "bot.commands", { botId })).toMatchObject({
+      commands: [REVIEW, MODEL],
+    });
+    expect(await revOf(e.peer, botId)).toBe(1);
+    await e.running.close();
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    // Back to 26: what the versions after 27 added is taken off too, so each can run again.
+    db.exec(
+      "ALTER TABLE bots DROP COLUMN closed_to_json; UPDATE meta SET value = '26' WHERE key = 'schema_version';",
+    );
+    db.close();
+
+    const again = await engine(e.home);
+    expect(await read(again.peer, "bot.commands", { botId })).toEqual({ commands: [], at: null });
+    expect(await revOf(again.peer, botId)).toBe(2);
+    // The first message after it is the person's words: no list is there to run it from.
+    again.scripts.push([[SAY]]);
+    await turn(again.peer, taskId, 2, "/model x");
+    const [words] = again.started();
+    expect(words).toMatchObject({ text: "/model x", context: expect.any(String) });
+    expect(words?.command).toBeUndefined();
   });
 });
 

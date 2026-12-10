@@ -1,9 +1,12 @@
 // Claude Code's permission callback: a question to the person (the AskUserQuestion tool) becomes a
 // question request, answered as that tool's result; in the asking mode any other tool call becomes
-// an approval request. Every request can be declined. Outside the asking mode tools just run.
+// an approval request, but for a read of a file handed to the task. Every request can be declined.
+// Outside the asking mode tools just run.
 
 import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
+import { isFileInside } from "../paths.ts";
+import { graphemes, NOT_ONE_LINE } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
@@ -12,6 +15,12 @@ export const DECLINE = "decline";
 const DECLINE_OPTION: RequestOption = { id: DECLINE, label: "Decline" };
 const ALLOW_ONCE: RequestOption = { id: "allow_once", label: "Allow" };
 const ALWAYS_ALLOW: RequestOption = { id: "always_allow", label: "Always allow" };
+
+/** The longest file path an approval names; a longer one is cut in the middle. */
+export const APPROVAL_PATH_MAX_CHARS = 1024;
+
+/** Claude Code's tool that reads one file, by its absolute `file_path`. */
+const READ_TOOL = "Read";
 
 interface Waiting {
   readonly event: RequestEvent;
@@ -27,11 +36,14 @@ interface Question {
 export class Asks {
   readonly #emit: (event: AgentEvent) => void;
   readonly #asking: boolean;
+  readonly #filesFolder: string | undefined;
   readonly #waiting = new Map<string, Waiting>();
 
-  constructor(emit: (event: AgentEvent) => void, asking: boolean) {
+  /** `filesFolder`: the task's handed files, which a read takes without asking. */
+  constructor(emit: (event: AgentEvent) => void, asking: boolean, filesFolder?: string) {
     this.#emit = emit;
     this.#asking = asking;
+    this.#filesFolder = filesFolder;
   }
 
   /** Answers Claude Code's permission callback for a tool call of the turn `turnId`. */
@@ -68,7 +80,9 @@ export class Asks {
       const updatedInput = { questions: input.questions, answers: Object.fromEntries(given) };
       return { behavior: "allow", updatedInput, toolUseID };
     }
-    if (!this.#asking) return { behavior: "allow", updatedInput: input, toolUseID };
+    if (!this.#asking || this.#readsHanded(toolName, input)) {
+      return { behavior: "allow", updatedInput: input, toolUseID };
+    }
     const always = (options.suggestions?.length ?? 0) > 0 && !options.suppressAlwaysAllowRule;
     const choices = always
       ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
@@ -105,6 +119,21 @@ export class Asks {
       toolUseID,
       decisionClassification: "user_reject",
     };
+  }
+
+  /**
+   * A read of one file handed to the task: Claude Code's read tool, its path a plain file below
+   * the task's files folder with no link on the way. A write, an edit or a command there is asked.
+   */
+  #readsHanded(toolName: string, input: Record<string, unknown>): boolean {
+    const folder = this.#filesFolder;
+    const path = input.file_path;
+    return (
+      toolName === READ_TOOL &&
+      folder !== undefined &&
+      typeof path === "string" &&
+      isFileInside(folder, path)
+    );
   }
 
   /** Emits the answered request; Claude Code gets its result once every part is answered. */
@@ -176,13 +205,33 @@ function readQuestions(input: Record<string, unknown>): Question[] {
   });
 }
 
-/** The command itself when there is one: the person approves what runs, not a summary of it. */
+/**
+ * A file's path as an approval names it: as given, or with its middle cut to "…" when it is
+ * longer than `APPROVAL_PATH_MAX_CHARS`, so its start and its file's name both show. None for a
+ * path that is blank or holds a control character or a line break: it cannot be shown as it is.
+ */
+function shownPath(path: unknown): string | undefined {
+  if (typeof path !== "string" || path.trim() === "" || NOT_ONE_LINE.test(path)) return undefined;
+  const chars = graphemes(path);
+  if (chars.length <= APPROVAL_PATH_MAX_CHARS) return path;
+  const head = Math.ceil((APPROVAL_PATH_MAX_CHARS - 1) / 2);
+  const tail = APPROVAL_PATH_MAX_CHARS - 1 - head;
+  return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
+}
+
+/**
+ * The command itself when there is one, and the tool and the file's full path for one that reads,
+ * writes or edits a file (see `shownPath`): the person approves what runs or what is opened, not a
+ * summary of it. Claude Code's own title when the input names neither, or a path it cannot show.
+ */
 function approvalPrompt(
   toolName: string,
   input: Record<string, unknown>,
   options: ToolOptions,
 ): string {
   if (typeof input.command === "string" && input.command.trim() !== "") return input.command;
+  const path = shownPath(input.file_path);
+  if (path !== undefined) return `${toolName}: ${path}`;
   if (options.title) return options.title;
   const named = [options.displayName, options.description].filter(Boolean).join(": ");
   return named || toolName;

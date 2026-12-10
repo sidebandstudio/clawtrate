@@ -565,6 +565,15 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     `,
   },
   {
+    version: 27,
+    // Every bot's list of what its agent offers is forgotten: one kept before only the kinds that
+    // work in a turn were kept could still run a program's own command. A session reports it again.
+    sql: `
+      UPDATE bots SET commands_rev = commands_rev + (COALESCE(commands_json, '[]') IS NOT '[]'),
+        commands_json = NULL, commands_at = NULL, commands_under = NULL;
+    `,
+  },
+  {
     version: 28,
     // The other bots a bot takes no new task from, as its `bot.json` keeps them: "all" or a list
     // of ids, as JSON; null when everyone may message it.
