@@ -19,7 +19,6 @@ import {
 } from "react";
 import {
   AccessibilityInfo,
-  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   TextInput,
@@ -27,6 +26,7 @@ import {
   View,
 } from "react-native";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import {
   openingOutcome,
   reason,
@@ -452,7 +452,7 @@ export function Search({
           })}
         </ScrollView>
       </ClockRow>
-      <KeyboardAvoidingView behavior="padding" enabled={!query} style={{ flex: 1 }}>
+      <KeyboardPadding style={{ flex: 1 }}>
         <ScrollView
           testID="search-results"
           accessibilityLabel={scopeLabel}
@@ -532,7 +532,7 @@ export function Search({
           ))}
           {view.found > 0 && statusLines}
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardPadding>
     </ScreenFrame>
   );
 }

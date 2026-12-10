@@ -2,7 +2,9 @@
 // process.
 import type { LimitWindow } from "@clawtrate/agents";
 import { GATEWAY_CHANGED_MESSAGE } from "@clawtrate/core";
+import type { ShellSubscription } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
+import { limitsOf } from "../src/fold/usage.ts";
 import { NOT_CONNECTED, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -104,6 +106,29 @@ describe("usage limits on the engine", () => {
     await me.apply({ type: "pinTask", key, pinned: true, stamp: stamp(me.client) });
     expect(me.client.state.tasksByBot[botId]?.find((task) => task.key === key)?.pinned).toBe(true);
     expect(me.client.state.usage).toBe(usage);
+  });
+
+  it("gives no time when none is reported and a subscription was never read (#2211)", async () => {
+    const { limits } = await reported([]);
+    // Codex was read and reported nothing; Claude Code was never read, so no time covers both.
+    expect(limits.providers).toMatchObject([{ seenAt: expect.any(Number) }, { seenAt: null }]);
+    expect(limits.updatedAt).toBeNull();
+  });
+
+  it("keeps the oldest time when every subscription was read and none reported figures", () => {
+    const read = (agent: "codex" | "claude", seenAt: number): ShellSubscription => ({
+      id: agent,
+      agent,
+      name: agent,
+      isDefault: true,
+      homeChanged: false,
+      limits: { windows: [], seenAt },
+      out: null,
+      models: [],
+      modelsListed: false,
+      modelsAt: null,
+    });
+    expect(limitsOf([read("codex", 2_000), read("claude", 1_000)]).updatedAt).toBe(1_000);
   });
 
   it("names windows given by id alone, as Claude Code gives them", async () => {

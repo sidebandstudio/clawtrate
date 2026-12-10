@@ -16,6 +16,17 @@ The owner has authorized publishing Mac betas. The track reads "Beta" in the app
   - `APPLE_CLAWTRATE_NOTARY_ISSUER_ID`: the issuer ID shown above the keys in App Store Connect.
 - **GitHub**: `gh` signed in as someone who may create releases in `sidebandstudio/clawtrate` and start its workflows: Contents and Actions write access. `gh auth login` gives both; a fine-grained token needs both, or `--publish` and `--withdraw` change the release and then cannot start the Site workflow. Pages is on, with GitHub Actions as its source and `clawtrate.dev` as its custom domain, so the Site workflow can deploy. The `github-pages` environment allows deployments from the `main` branch only, with no tag rule: a tag rule would let anyone who can push a `v*` tag deploy that tag's own copy of the workflow, which is weaker than requiring a merge to `main`. So a release event does not deploy the site; the release commands start the Site workflow on `main` themselves. That workflow is the site's only deploy. It deploys nothing until `site/index.html` is on `main` and a beta is published, while a `__CLAWTRATE_…__` template token is left, or while `site/install.sh` pins the placeholder `APPLE_CLAWTRATE_TEAM_ID` or another team than the beta's. Before the first beta, put the Developer ID team in `CLAWTRATE_TEAM_ID` in `site/install.sh`.
 - **The Mac**: Xcode's command line tools (`codesign`, `spctl`, `xcrun stapler`, `notarytool`), Node 26 and pnpm, and Apple's Developer ID intermediate certificate (Xcode installs it; otherwise it is at [Apple's certificate authority](https://www.apple.com/certificateauthority/)).
+- **patchelf, exactly the version `ENGINE_PATCHELF_VERSION` pins** in `apps/desktop/packaging/engine-pins.ts` (0.19.3). It sets each Linux Node.js's RUNPATH, and another version can write different bytes, so the engine's packaging refuses any other and records the version in each Linux package's `manifest.json`. CI installs that release's static build. On the Mac, `brew install patchelf` gives it while Homebrew's formula is at 0.19.3; `patchelf --version` says which you have. Homebrew keeps no older versions, so once it moves on, build the pinned release from its source tarball, checked by SHA-256 (written in two halves, as `engine-pins.ts` writes its pins), and put it ahead of Homebrew's on `PATH`:
+
+  ```sh
+  curl -fLO https://github.com/NixOS/patchelf/releases/download/0.19.3/patchelf-0.19.3.tar.gz
+  echo "fac76a3c0b730e8d53ea1d10cd601532""2d78c9900af91736f2cca51d5837b612  patchelf-0.19.3.tar.gz" | shasum -a 256 -c -
+  tar -xzf patchelf-0.19.3.tar.gz && cd patchelf-0.19.3
+  ./configure --prefix="$HOME/.local" && make && make install
+  ```
+
+  Homebrew's 0.19.3 and one built this way write the same Node.js.
+
 - **The app**: an update installs in place only from a Developer ID build that has the install step (#202) and the Restart screen (#204), both on `main`, so every beta has them.
 
 ### Cut a beta

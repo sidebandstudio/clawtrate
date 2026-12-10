@@ -1,0 +1,33 @@
+- banner: Clawtrate
+- status
+- dialog "Settings":
+  - navigation "Settings":
+    - heading "Settings" [level=2]
+    - button "Accounts"
+    - button "General"
+    - button "Usage"
+    - button "Machines"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - region "homelab Your bots":
+    - button "Close settings"
+    - button "Back to Machines"
+    - heading "homelab Your bots" [level=3]
+    - text: This Mac is no longer connected to homelab It was removed there, or went unused for 30 days.
+    - button "Connect again"
+    - button "Details"
+    - button "Remove Clawtrate from homelab…"
+  - status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list
+  - status
+  - button "homelab, not connected."
+  - button "Settings"
+- separator "Sidebar width"
+- text: This Mac is no longer connected to homelab It was removed there, or went unused for 30 days.
+- button "Connect again"
+- status

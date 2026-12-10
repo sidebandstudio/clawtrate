@@ -327,6 +327,7 @@ async function installService(s: Stand, platform: "linux" | "darwin" = "linux") 
     entry: options.entry,
     version: options.version,
     path: "/usr/bin:/bin",
+    env: {},
     unitFolder: s.unitFolder,
     uid: 501,
     euid: 501,

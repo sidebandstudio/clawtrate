@@ -305,6 +305,7 @@ export function withOutgoing(
   writes = true,
   answersHere = false,
   bots?: readonly Pick<Bot, "id" | "name">[],
+  engine = false,
 ): ShownRow[] {
   const active = activeRun(transcript);
   const { foot, resent } = endPlaces(transcript);
@@ -379,7 +380,17 @@ export function withOutgoing(
     ...last,
   ];
   return [
-    ...withFootEndings(shown, transcript, foot, joined, steersWithoutReply, bot, writes, bots),
+    ...withFootEndings(
+      shown,
+      transcript,
+      foot,
+      joined,
+      steersWithoutReply,
+      bot,
+      writes,
+      bots,
+      engine,
+    ),
     ...rows.slice(end),
     ...shelfMessages(transcript).map((message) =>
       outgoingRow(message, connected, writes, answersHere, sendNow),
@@ -401,6 +412,7 @@ function withFootEndings(
   bot: string,
   writes: boolean,
   bots: readonly Pick<Bot, "id" | "name">[] | undefined,
+  engine: boolean,
 ): ShownRow[] {
   const runOf = new Map(transcript.outbox.map((message) => [message.id, message.runId]));
   const first = new Map<string, number>();
@@ -419,7 +431,7 @@ function withFootEndings(
   });
   const after = new Map<number, ShownRow[]>();
   foot.forEach((run, i) => {
-    const ended = endingRows(run, transcript, bot, writes, bots);
+    const ended = endingRows(run, transcript, bot, writes, bots, engine);
     const steers = steersWithoutReply.get(run.id) ?? [];
     if (steers.length === 0 && ended.length === 0) return;
     // Without live text, the joined steers follow the prompt, or end before the next run.

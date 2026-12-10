@@ -4,6 +4,7 @@ import {
   ClawtrateClient,
   createBridgeSession,
   gatewayStamp,
+  NO_FAST_MODE,
   halfWords,
   type BridgeCommand,
   type ClawtrateState,
@@ -718,21 +719,24 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
       JSON.stringify(view!.toJSON(), (key, value: unknown) =>
         key === "refreshControl" ? undefined : value,
       );
+    // VoiceOver's Headings rotor stops at Model and Effort, as before they shared a row (#1947),
+    // while Effort loads as well as once it is read: two rows, each a heading (#2210).
+    const headings = () =>
+      view!.root
+        .findAll(
+          (node) =>
+            node.type === ("Text" as ReactTestInstance["type"]) &&
+            node.props.accessibilityRole === "header",
+        )
+        .map((node) => node.children.join(""));
     expect(tree()).toContain("Loading ");
     expect(tree()).toContain("demo/one");
+    expect(headings()).toEqual(expect.arrayContaining(["Model", "Effort"]));
     await act(async () =>
       first.resolve({ config: { agents: { defaults: { thinkingDefault: "medium" } } } }),
     );
     expect(tree()).toContain("Medium");
-    // VoiceOver's Headings rotor stops at Model and Effort, as before they shared a row (#1947).
-    const headings = view!.root
-      .findAll(
-        (node) =>
-          node.type === ("Text" as ReactTestInstance["type"]) &&
-          node.props.accessibilityRole === "header",
-      )
-      .map((node) => node.children.join(""));
-    expect(headings).toEqual(expect.arrayContaining(["Model", "Effort"]));
+    expect(headings()).toEqual(expect.arrayContaining(["Model", "Effort"]));
     expect(tree()).toContain("Couldn't load SOUL.md.");
     expect(tree()).not.toContain(token);
     gateway.handlers["agents.files.get"] = (params) => {
@@ -1174,6 +1178,77 @@ it("on the engine the profile has no Usage row, since one bot's usage is counts 
     expect(await rows(false)).toContain("profile-usage");
   } finally {
     if (view) await act(async () => view!.unmount());
+    client.stop();
+  }
+});
+
+it("F-043 #2074: a fast-mode press that raced a change to a model without it names that model through the profile's reload", async () => {
+  const { client, open } = fixture(true);
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    vi.spyOn(client, "readProfileSettings").mockResolvedValue({
+      model: { text: "demo/one", cut: false },
+      hasOwnModel: true,
+      fast: false,
+      gatewayFast: null,
+      effort: { text: "", cut: false },
+    });
+    vi.spyOn(client, "readProfileModel").mockImplementation(async (_bot, _stamp, ref) => ({
+      provider: "demo",
+      id: ref.model,
+      name: ref.model === "one" ? "Garden Large" : "Garden Small",
+      available: true,
+      levels: [],
+      defaultLevel: null,
+      supportsFast: ref.model === "one",
+    }));
+    vi.spyOn(client, "readProfileInstruction").mockResolvedValue(null);
+    vi.spyOn(client, "readProfileSkills").mockResolvedValue({ rows: [], truncated: false });
+    const session = createBridgeSession(client);
+    // As the engine refuses it: another device's change of model has already reached the store.
+    const send = vi.fn(async (command: BridgeCommand) => {
+      if (command.type !== "setBotFastMode") return session.apply(command);
+      client.store.update((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, model: "demo/two" } : bot)),
+      }));
+      throw new Error(NO_FAST_MODE);
+    });
+    runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String });
+    function Live() {
+      const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+      return createElement(BotProfile, {
+        bot: state.bots[0]!,
+        state,
+        stamp,
+        left: 0,
+        reader: createProfileReader(),
+        visible: true,
+        preview: null,
+        onBack: vi.fn(),
+        onRoutines: vi.fn(),
+        onUsage: vi.fn(),
+        onFiles: vi.fn(),
+      });
+    }
+    await act(async () => {
+      view = create(
+        createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Live)),
+      );
+    });
+    const byId = (id: string) =>
+      view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+    await act(() => until(() => byId("bot-fast-mode").length > 0));
+    await act(async () => byId("bot-fast-mode")[0]!.props.onValueChange(true));
+    await act(() => until(() => byId("bot-fast-mode-refused").length > 0));
+    expect(byId("bot-fast-mode")).toHaveLength(0);
+    expect(byId("bot-fast-mode-refused")[0]!.props.children).toBe(
+      "Garden Small doesn't offer fast mode.",
+    );
+  } finally {
+    await act(async () => view?.unmount());
     client.stop();
   }
 });

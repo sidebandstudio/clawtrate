@@ -95,6 +95,7 @@ import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-fil
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { T3_STATE_WORDS } from "../../../packages/ui/src/bots/t3-code-words.ts";
+import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { DESKTOP_WORDS, desktopAccountLabel } from "../../../packages/ui/src/work/desktop-words.ts";
 import { devT3CodeAddress } from "../../desktop/src/host/runtime.ts";
 import { T3_APPROVE_LABEL, type T3HttpLog } from "../../../tools/dev-gateway/src/t3-code-http.ts";
@@ -275,6 +276,7 @@ import {
   engineHandedFiles,
   engineInstruction,
   engineLink,
+  enginePicture,
   engineSent,
   engineSkill,
   engineSkills,
@@ -1391,6 +1393,27 @@ describe("the iOS app", () => {
       } finally {
         if (canUnfold) await duoPosture("folded");
       }
+      // A long result list with the keyboard up (#2060), at its start and at its end. Dragging the
+      // list puts the keyboard away, so the end is reached first and the field tapped after.
+      await steps("search-long-list", [
+        typeInto("search-field", "e"),
+        waitFor({ id: "search-option-task:.*" }),
+        waitFor({ id: "search-option-message.*" }, 30_000),
+        still,
+      ]);
+      await shootPostures("search-keyboard-start");
+      await steps("search-long-list-end", [
+        {
+          repeat: {
+            times: 6,
+            commands: [{ swipe: { start: "50%,50%", end: "50%,15%", duration: 400 } }],
+          },
+        },
+        still,
+        tap({ id: "search-field" }),
+        still,
+      ]);
+      await shootPostures("search-keyboard-end");
       await steps("close-task-title-search", [
         tap({ id: "search-cancel" }),
         waitFor({ id: "home" }),
@@ -11855,6 +11878,84 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: a bot's picture: Change picture saves a creature to the engine, the profile shows it, and the editor opens on it again after a relaunch",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
+      const change = { id: "profile-change-picture", text: lit("Change Ada's picture") };
+      const save = { id: "profile-edit-save" };
+      const openProfile: Step[] = [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${ada}` }, 60_000),
+        ...openBotTasks(ada!),
+        waitFor({ id: `bot-tasks-${ada}` }, 20_000),
+        tap({ id: "bot-name", text: "Ada" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        waitFor(change, 30_000),
+      ];
+      // A picker choice is a radio: iOS gives its state only in its words, never as `checked`.
+      const chosen = (id: string) => ({ id, text: "radio button, checked" });
+      // A row under the editor's header counts as in view before it can be pressed.
+      const choose = (id: string): Step[] => [
+        scrollTo({ id }, "DOWN"),
+        ...tapUntilShown({ id }, chosen(id), id),
+      ];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        for (const [size, color] of [
+          ["large", "pink"],
+          ["accessibility-extra-extra-extra-large", "sky"],
+        ] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          launch({ fresh: true, engine: true });
+          await steps(`engine-picture-edit-${tag}`, [
+            ...openProfile,
+            tap(change),
+            waitFor(save, 20_000),
+            ...choose("creature-lantern"),
+            ...choose(`creature-${color}`),
+            waitFor({ ...save, enabled: true }),
+          ]);
+          await shoot(`engine-picture-editor-${tag}`, "dark");
+          await steps(`engine-picture-save-${tag}`, [
+            scrollTo(save, "UP"),
+            tap(save),
+            waitGone(save, 60_000),
+            see(change),
+          ]);
+          await until(
+            "the engine holds the phone's creature",
+            async () => {
+              const saved = await enginePicture(engine.url, engine.credential, ada!);
+              const choice = saved === null ? null : choiceFromPicture(saved);
+              return choice?.family === "lantern" && choice.color === color;
+            },
+            60_000,
+          );
+          await shoot(`engine-picture-profile-${tag}`, "dark");
+          // Read again from the engine: the editor opens on the saved creature.
+          launch({ engine: true });
+          await steps(`engine-picture-reopen-${tag}`, [
+            ...openProfile,
+            tap(change),
+            waitFor(save, 20_000),
+            scrollTo(chosen("creature-lantern"), "DOWN"),
+            scrollTo(chosen(`creature-${color}`), "DOWN"),
+            see({ ...save, enabled: false }),
+          ]);
+          await shoot(`engine-picture-reopened-${tag}`, "dark");
+        }
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: New bot's set-up ask: Create and set up makes the bot and its main task opens with the ask to set itself up for its job",
     { tags: ["engine"] },
     async () => {
@@ -11882,12 +11983,28 @@ describe("the iOS app", () => {
           waitGone({ id: "new-bot" }, 120_000),
           waitFor({ id: "transcript" }, 60_000),
           see({ id: "title-pill", text: lit(name) }),
-          waitFor({ text: `(?s).*${lit(`What you're for: ${job}`)}.*` }, 90_000),
+          // On the engine the job is already the bot's own instructions: the ask is only this.
+          waitFor({ text: `(?s).*${lit(MADE_SETUP_ASK)}.*` }, 90_000),
+          notSee({ text: `(?s).*${lit("What you're for")}.*` }),
           notSee({ id: "ask-to-set-up" }),
           waitFor(lit(ENGINE_REPLY), 120_000),
         ]);
-        await shoot("engine-new-bot-setup-ask", "dark");
+        await shoot("engine-new-bot-setup-ask-default", "dark");
+        // The same chat at the largest size.
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("engine-new-bot-ax5", [
+          {
+            runFlow: {
+              when: { visible: { id: "jump-to-latest" } },
+              commands: [tap({ id: "jump-to-latest" })],
+            },
+          },
+          scrollTo({ text: `(?s).*${lit(MADE_SETUP_ASK)}.*` }, "UP", 60_000),
+          notSee({ text: `(?s).*${lit("What you're for")}.*` }),
+        ]);
+        await shoot("engine-new-bot-setup-ask-ax5", "dark");
       } finally {
+        textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
@@ -12361,7 +12478,8 @@ describe("the iOS app", () => {
             waitFor({ id: "usage-open" }),
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
-            scrollTo({ text: "No limits reported for (.* and )?Spare(, as of .*)?\\." }, "DOWN"),
+            // Spare was never read, so no time is said of it (#2211).
+            scrollTo({ text: "No limits reported for (.* and )?Spare\\." }, "DOWN"),
             notSee({ text: ".*: no limits reported\\." }),
             notSee({ id: "usage-limits-retry" }),
           ]);

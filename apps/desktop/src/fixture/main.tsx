@@ -123,6 +123,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   code: params.get("code"),
   phone: params.get("phone"),
   other: params.get("other"),
+  wifi: params.get("wifi"),
   gatewayName: params.get("gatewayName"),
   removal: removalParam(params),
   showGatewayBot: params.get("gatewaybot") === "on",
