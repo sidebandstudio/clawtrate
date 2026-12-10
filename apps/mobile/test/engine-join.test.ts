@@ -46,6 +46,7 @@ const dotted = (...parts: (string | number)[]) => parts.join(".");
 const host = vi.hoisted(() => ({
   opened: [] as string[],
   session: null as EngineSession | null,
+  forgetFails: false,
 }));
 
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
@@ -78,6 +79,7 @@ vi.mock("../src/host/index.ts", () => {
         host.session = session;
       },
       forget: async () => {
+        if (host.forgetFails) throw new Error("The Keychain refused the delete.");
         host.session = null;
       },
     },
@@ -422,6 +424,36 @@ describe("joining an engine by its link", () => {
     }
   });
 
+  it("keeps a session whose Forget the Keychain refused, still clearing it when the engine ends it (#2074)", async () => {
+    const { setup, joined } = codes();
+    expect(await redeem(setup, await newLink())).toBe("paired");
+    host.session = joined[0]!;
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const runtime = startRuntime();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      host.forgetFails = true;
+      await expect(runtime.engineSession!.forget()).rejects.toThrow("The Keychain refused");
+      host.forgetFails = false;
+      // Nothing was let go: the same session, still kept, still let in, and not revoked.
+      expect(shownRuntime.get()).toBe(runtime);
+      expect(host.session).toEqual(joined[0]);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(runtime.client.state.connection.status).toBe("connected");
+      expect((await devices()).map((device) => device.id)).toEqual([joined[0]!.id]);
+      // The owner removes it later: the phone still lets go of what it keeps.
+      await asOwner((owner) => owner.call("device.revoke", { deviceId: joined[0]!.id }));
+      await whenState(runtime.client.store, (state) => state.connection.error);
+      await vi.waitFor(() => expect(host.session).toBeNull());
+    } finally {
+      host.forgetFails = false;
+      runtime.client.stop();
+      host.session = null;
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
   it("dials a session saved for this device's own address on no device but the Simulator", async () => {
     vi.resetModules();
     const ios = (await import("../src/host/index.ts")).createIosHost() as { simulator: boolean };
@@ -612,6 +644,24 @@ describe("letting go of a session", () => {
     expect(lost.dials).toHaveBeenCalledWith(0);
     await vi.waitFor(() => expect(lost.engine.stop).toHaveBeenCalledTimes(1));
     expect(lost.call).not.toHaveBeenCalled();
+  });
+
+  it("dials as before when what it keeps can't be dropped, and stops nothing (#2074)", async () => {
+    const { engine, dials, call } = client("connected");
+    const refused = new Error("The Keychain refused the delete.");
+    await expect(
+      forgetEngine(
+        engine,
+        "device-1",
+        async () => {
+          throw refused;
+        },
+        dials,
+      ),
+    ).rejects.toBe(refused);
+    expect(dials.mock.calls).toEqual([[0], [null]]);
+    expect(engine.stop).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
   });
 
   it("sends nothing for a session that already ended", async () => {
