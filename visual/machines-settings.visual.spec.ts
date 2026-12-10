@@ -4,7 +4,7 @@
 // computer added with a setup code: its page and its Remove sheet. The host is the desktop app; the machine commands are the test's, answered as the
 // host would. Every name and command is made up.
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
+import type { ClawtrateState, EngineAgent } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -28,6 +28,19 @@ const ENDED = {
 } as const;
 
 type Change = Partial<ClawtrateState["connection"]>;
+
+/** What the SSH machine's engine lists its bots running on: Claude Code and Codex, both ready. */
+const AGENTS: EngineAgent[] = (["claude", "codex"] as const).map((agent) => ({
+  agent,
+  state: "ready",
+  canInstall: true,
+  canSignIn: true,
+  installCommand: null,
+  installing: false,
+  installUnfinished: false,
+  signingIn: false,
+  lastSignIn: null,
+}));
 
 /** The app on the machine added over SSH, as the host shows it. */
 const onBox = (change: Change = {}): Change => ({
@@ -64,7 +77,7 @@ async function open(
     theme,
   );
   await page.evaluate(
-    ({ change, shown, removal, phone }) => {
+    ({ change, shown, removal, phone, agents }) => {
       const host = window as unknown as {
         clawtrateFixture: {
           invoke(command: { type: string }): Promise<unknown>;
@@ -109,9 +122,11 @@ async function open(
       fixture.setState((state) => ({
         ...state,
         connection: { ...state.connection, engine: true, computer: "this Mac", ...change },
+        // The SSH machine's engine lists what its bots run on.
+        ...(change.machine ? { engineAgents: agents } : {}),
       }));
     },
-    { change, shown: SHOWN, removal, phone },
+    { change, shown: SHOWN, removal, phone, agents: AGENTS },
   );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
@@ -170,6 +185,7 @@ for (const theme of ["dark", "light"] as const) {
         const settings = await open(page, theme, onBox());
         await machinePage(page, settings, "ssh");
         await expect(settings.getByText("Connected · over SSH")).toBeVisible();
+        await expect(settings.getByRole("button", { name: "What your bots run on" })).toBeVisible();
         await expect(
           settings.getByRole("button", { name: "Remove Clawtrate from homelab…" }),
         ).toBeVisible();
