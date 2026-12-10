@@ -1,7 +1,9 @@
 // The list of bots in the record. A command changes a row in its transaction and queues the file
-// work; the work's report (`bot.settle`) settles the row. A row never shows a file change that has
-// not happened: a new bot is `creating` until its folder is made, and a change to `bot.json` is
-// counted in `pending` until it is written.
+// work; the work's report (`bot.settle`) settles the row. The row holds the bot's settings: only a
+// command that names one changes it, with what the command gave, and every write of `bot.json`
+// writes the bot as the row has it, never reading a setting back. A row never shows a file change
+// that has not happened: a new bot is `creating` until its folder is made, and a change to
+// `bot.json` is counted in `pending` until it is written.
 import type { DatabaseSync } from "node:sqlite";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
@@ -211,6 +213,21 @@ export function botView(db: DatabaseSync): BotView {
     },
   };
 }
+
+/** The bot as its row holds it: what every write of its `bot.json` writes. */
+export const heldBot = (row: BotRow): Bot => ({
+  id: row.id,
+  name: row.name,
+  ...withLabel(row.label),
+  picture: row.picture,
+  agent: row.agent,
+  model: row.model,
+  effort: row.effort,
+  fast: row.fast,
+  permissions: row.permissions,
+  ...withClosedTo(row.closedTo),
+  createdAt: row.createdAt,
+});
 
 /** The work a bot's effect does; its report names it. */
 export type BotWork = "create" | "change" | "remove" | "restore" | "purge";
@@ -491,13 +508,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
       return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.change",
-        payload: {
-          botId: row.id,
-          change: { name },
-          closedTo: row.closedTo,
-          rename,
-          requestId: command.id,
-        },
+        payload: { botId: row.id, bot: { ...heldBot(row), name }, rename, requestId: command.id },
       }));
     }),
 
@@ -511,12 +522,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         return { refused: NOTHING_TO_UNDO };
       }
       const name = row.previousName;
-      return request(row, ["ready"], ({ id, closedTo }) => ({
+      return request(row, ["ready"], (held) => ({
         kind: "bot.change",
         payload: {
-          botId: id,
-          change: { name },
-          closedTo,
+          botId: held.id,
+          bot: { ...heldBot(held), name },
           rename: { id: command.id, by: "undo", undoes: renameId },
         },
       }));
@@ -553,16 +563,21 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         const subscribed = { kind: "bot.subscribed", payload: { botId: row.id, subscription } };
         return { events: [subscribed], effects: [] };
       }
-      // With a new agent, the subscription changes when its bot.json does. Who it is closed to
-      // is the record's from now, whatever the file says; the file is written to match.
+      // The file is written as the record holds the bot, with the change; once it is written the row
+      // takes the settings named here, never the file's. With a new agent, the subscription changes
+      // with them.
+      const { label: _label, closedTo: _closedTo, ...rest } = heldBot(row);
+      const { label = row.label, ...settings } = change;
+      const bot = {
+        ...rest,
+        ...settings,
+        ...withLabel(label as string | null),
+        ...withClosedTo(closing ? closedTo : row.closedTo),
+      };
+      const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
       const decided = request(row, ["ready"], ({ id }) => ({
         kind: "bot.change",
-        payload: {
-          botId: id,
-          change,
-          closedTo: closing ? closedTo : row.closedTo,
-          ...(subscription === undefined ? {} : { subscription }),
-        },
+        payload: { botId: id, bot, set },
       }));
       if (!closing || "refused" in decided) return decided;
       const closed = { kind: "bot.closed", payload: { botId: row.id, closedTo } };
@@ -574,7 +589,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const { stored } = storedPicture(command.payload.picture);
       return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.picture",
-        payload: { botId: row.id, picture: stored, closedTo: row.closedTo, requestId: command.id },
+        payload: { botId: row.id, picture: stored, bot: heldBot(row), requestId: command.id },
       }));
     }),
 
@@ -609,32 +624,22 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
   "bot.settle"(state, command, newId) {
-    const {
-      botId,
-      work,
-      ok,
-      bot,
-      entry,
-      failure,
-      rename,
-      requestId,
-      subscription,
-      makeId,
-      pictureSet,
-    } = command.payload as {
-      botId: string;
-      work: BotWork;
-      ok: boolean;
-      bot?: Bot;
-      entry?: string | null;
-      failure?: BotFailure;
-      rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string; undoes?: string };
-      requestId?: string;
-      subscription?: string;
-      makeId?: string;
-      /** The work set, replaced or cleared the bot's picture. */
-      pictureSet?: true;
-    };
+    const { botId, work, ok, bot, set, entry, failure, rename, requestId, makeId, pictureSet } =
+      command.payload as {
+        botId: string;
+        work: BotWork;
+        ok: boolean;
+        bot?: Bot;
+        /** The settings the command named, which the row takes once they are written. */
+        set?: Payload;
+        entry?: string | null;
+        failure?: BotFailure;
+        rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string; undoes?: string };
+        requestId?: string;
+        makeId?: string;
+        /** The work set, replaced or cleared the bot's picture. */
+        pictureSet?: true;
+      };
     const row = state.bot(botId);
     if (row === undefined) return NOTHING;
     const failed = ok ? null : (failure ?? "unavailable");
@@ -653,8 +658,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     // The command the work was for, so what waits on it knows its own report.
     if (typeof requestId === "string") patch.requestId = requestId;
     if (ok && bot !== undefined) patch.bot = bot;
-    if (ok && subscription !== undefined) patch.subscription = subscription;
-    if (ok && pictureSet === true) patch.pictureRev = row.pictureRev + 1;
+    // What the row takes once it is written: the settings and the name the command gave, a
+    // picture. Never what the file held.
+    if (ok && set !== undefined) patch.set = set;
+    if (ok && rename !== undefined && bot !== undefined) patch.name = bot.name;
+    if (ok && pictureSet === true && bot !== undefined) {
+      Object.assign(patch, { picture: bot.picture, pictureRev: row.pictureRev + 1 });
+    }
     if (ok && work === "remove") Object.assign(patch, { status: "removed", entry: entry ?? null });
     if (ok && work === "restore") Object.assign(patch, { status: "ready", entry: null });
     // An undo's removal marks the line of the make undone in the write that removes the bot.
@@ -796,6 +806,25 @@ function keepSubscription(db: DatabaseSync, id: string): void {
 
 const botOf = (event: StoredEvent): Bot => event.payload.bot as Bot;
 
+/** Each setting's column, and its value as the column keeps it. */
+const SETTING_COLUMNS: Record<string, (value: unknown) => string | number | null> = {
+  label: (value) => (value == null ? null : String(value)),
+  agent: String,
+  model: (value) => (value == null ? null : String(value)),
+  effort: (value) => (value == null ? null : String(value)),
+  fast: (value) => (value === true ? 1 : 0),
+  permissions: String,
+  subscription: String,
+};
+
+/** Writes the settings `set` names into the bot's row. */
+function setColumns(db: DatabaseSync, id: string, set: Payload): void {
+  for (const [key, column] of Object.entries(SETTING_COLUMNS)) {
+    if (!(key in set)) continue;
+    db.prepare(`UPDATE bots SET ${key} = ? WHERE id = ?`).run(column(set[key]), id);
+  }
+}
+
 /** The bot's tasks, for the statements that clear them. */
 const TASKS = "SELECT id FROM tasks WHERE bot_id = ?";
 
@@ -844,25 +873,16 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const { payload } = event;
     const id = String(payload.botId);
     const was = db.prepare("SELECT status FROM bots WHERE id = ?").get(id)?.status;
-    if (payload.bot !== undefined) {
-      const bot = botOf(event);
-      db.prepare(
-        `UPDATE bots SET name = ?, label = ?, picture_json = ?, agent = ?, model = ?, effort = ?,
-           fast = ?, permissions = ? WHERE id = ?`,
-      ).run(
-        bot.name,
-        bot.label ?? null,
-        JSON.stringify(bot.picture),
-        bot.agent,
-        bot.model,
-        bot.effort,
-        bot.fast === true ? 1 : 0,
-        bot.permissions,
+    // Only what the command gave: never a setting read back from a file.
+    if (payload.set !== undefined) setColumns(db, id, payload.set as Payload);
+    if (typeof payload.name === "string") {
+      db.prepare("UPDATE bots SET name = ? WHERE id = ?").run(payload.name, id);
+    }
+    if ("picture" in payload) {
+      db.prepare("UPDATE bots SET picture_json = ? WHERE id = ?").run(
+        JSON.stringify(payload.picture),
         id,
       );
-    }
-    if (typeof payload.subscription === "string") {
-      db.prepare("UPDATE bots SET subscription = ? WHERE id = ?").run(payload.subscription, id);
     }
     if (typeof payload.pictureRev === "number") {
       db.prepare("UPDATE bots SET picture_rev = MAX(picture_rev, ?) WHERE id = ?").run(

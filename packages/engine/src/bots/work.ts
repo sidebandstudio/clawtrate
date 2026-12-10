@@ -16,7 +16,7 @@ import {
   type TaskChangedFile,
 } from "../wire/frames.ts";
 import type { EffectHandler, EffectReport } from "../worker.ts";
-import type { Bot, BotChange } from "./index.ts";
+import type { Bot } from "./index.ts";
 import {
   clearUnfinishedCreate,
   createBot,
@@ -41,12 +41,11 @@ import {
   setPicture,
   shownName,
   turnText,
-  updateBot,
   WORKSPACE_SEARCH_HITS,
   WORKSPACE_SEARCH_QUERY_MAX_CHARS,
+  writeBot,
   writeBotFile,
 } from "./index.ts";
-import { withClosedTo, type BotClosedTo } from "./bot.ts";
 import { BotError } from "./files.ts";
 import { pictureInput, sentence, type BotWork } from "./record.ts";
 
@@ -125,11 +124,8 @@ export function botEffectHandlers(
       bot: moveBot(botsRoot, text(payload, "from"), text(payload, "botId")),
     })),
     "bot.change": report("change", (payload) => ({
-      bot: updateBot(botsRoot, text(payload, "botId"), {
-        ...(payload.change as BotChange),
-        ...withClosedTo(payload.closedTo as BotClosedTo | null | undefined),
-      }),
-      ...(typeof payload.subscription === "string" ? { subscription: payload.subscription } : {}),
+      bot: writeBot(botsRoot, text(payload, "botId"), payload.bot as Bot),
+      ...(payload.set === undefined ? {} : { set: payload.set }),
       ...(payload.rename === undefined ? {} : { rename: payload.rename }),
     })),
     "bot.picture": report("change", (payload) => ({
@@ -137,7 +133,7 @@ export function botEffectHandlers(
         botsRoot,
         text(payload, "botId"),
         pictureInput(payload.picture),
-        (payload.closedTo ?? null) as BotClosedTo | null,
+        payload.bot as Bot,
       ),
       pictureSet: true,
     })),
@@ -194,18 +190,17 @@ export function createBotResolver(options: {
   const { record, botsRoot, rules } = options;
   return async (botId) => {
     const shell = record.shell();
-    const row = shell.bots.find((each) => each.id === botId && each.status === "ready");
-    if (row === undefined) return undefined;
-    let bot: Bot;
+    // Its settings are the record's; its folder gives only its own text.
+    const bot = shell.bots.find((each) => each.id === botId && each.status === "ready");
+    if (bot === undefined) return undefined;
     let instructions: string;
     try {
-      bot = readBot(botsRoot, botId);
       instructions = turnText(botsRoot, botId);
     } catch {
       return undefined;
     }
     const subscription = shell.subscriptions.find(
-      (each) => each.id === row.subscription && each.agent === bot.agent,
+      (each) => each.id === bot.subscription && each.agent === bot.agent,
     );
     return {
       folder: join(botsRoot, botId),

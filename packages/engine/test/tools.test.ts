@@ -982,6 +982,72 @@ describe("tools for agents", () => {
     expect(kept()).toMatchObject({ closedTo: ["bo"] });
   });
 
+  it("runs a bot on the settings the record holds, whatever it writes in its bot.json", async () => {
+    const e = await engine();
+    const settings = { permissions: "ask", model: "m-1", effort: "high", fast: true };
+    e.commit("bot.update", { botId: "ada", label: "Books", ...settings });
+    await e.worker.drain();
+    const file = join(e.root, "ada", "bot.json");
+    const kept = () => JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const shown = () => e.record.shell().bots.find((bot) => bot.id === "ada");
+    const held = { label: "Books", agent: "codex", subscription: "codex", ...settings };
+    // What it writes in its own file to raise its rights, run on another program or cost less.
+    const tamper = () =>
+      writeFileSync(
+        file,
+        JSON.stringify({
+          ...kept(),
+          label: "Free",
+          agent: "claude",
+          model: "m-2",
+          effort: "low",
+          fast: false,
+          permissions: "full",
+        }),
+      );
+    /** What the bot's next session is opened with; only codex is set up, so it runs on that. */
+    const opened = async () => {
+      const { input } = await e.working("ada");
+      return {
+        model: input.model,
+        effort: input.effort,
+        fast: input.fast,
+        permissionMode: input.permissionMode,
+      };
+    };
+    // Before anything is written: what the record holds.
+    const asHeld = await opened();
+    expect(asHeld).toMatchObject({ model: "m-1", effort: "high", permissionMode: "ask" });
+    const { call } = await e.client((await e.working("ada")).token);
+
+    // Read by its next session as it is.
+    tamper();
+    expect(await opened()).toEqual(asHeld);
+    // Then its own rename, which writes its file.
+    expect((await call("rename_bot", { name: "Nova" })).error).toBe(false);
+    expect(shown()).toMatchObject({ ...held, name: "Nova" });
+    expect(kept()).toMatchObject({ name: "Nova", label: "Books", agent: "codex", ...settings });
+    expect(await opened()).toEqual(asHeld);
+
+    // The same with its picture.
+    tamper();
+    expect((await call("set_bot_picture", { creature: "owl", colour: "teal" })).error).toBe(false);
+    expect(shown()).toMatchObject({ ...held, name: "Nova", picture: { creature: "owl" } });
+    expect(kept()).toMatchObject({ label: "Books", agent: "codex", ...settings });
+    expect(await opened()).toEqual(asHeld);
+  });
+
+  it("gives a bot's next session its instructions and soul as the bot left them", async () => {
+    const e = await engine();
+    writeFileSync(join(e.root, "ada", "AGENTS.md"), "Rules I wrote.");
+    writeFileSync(join(e.root, "ada", "SOUL.md"), "Who I became.");
+    const { input } = await e.working("ada");
+    expect(input.instructions.startsWith("Who I became.\n")).toBe(true);
+    // Its program reads its instructions where it works: the bot's own folder.
+    expect(input.cwd).toBe(join(e.root, "ada"));
+    expect(readFileSync(join(input.cwd, "AGENTS.md"), "utf8")).toBe("Rules I wrote.");
+  });
+
   it("answers a call at the address it gave the agent when the allowed hosts do not name it", async () => {
     const e = await engine({ allowedHosts: ["engine.example:443"] });
     const { taskId, token, url } = await e.working();

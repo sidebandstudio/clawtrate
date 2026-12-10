@@ -428,6 +428,61 @@ describe("bots in the record", () => {
     expect(Object.keys(shown("ink") ?? {})).not.toContain("closedTo");
   });
 
+  it("holds a bot's settings in the record: the person's command sets them, a file never does", async () => {
+    const e = await engine();
+    await e.ready();
+    const file = join(e.root, "notes", "bot.json");
+    const kept = () => JSON.parse(readFileSync(file, "utf8")) as Frame;
+    const shown = (id: string) => e.record.shell().bots.find((each) => each.id === id);
+    const settings = {
+      label: "Weekly",
+      model: "m-1",
+      effort: "high",
+      fast: true,
+      permissions: "ask" as const,
+    };
+    const tampered = {
+      label: "Free",
+      agent: "claude",
+      model: "m-2",
+      effort: "low",
+      fast: false,
+      permissions: "full",
+    };
+    const tamper = () => writeFileSync(file, JSON.stringify({ ...kept(), ...tampered }));
+    e.calls.length = 0;
+
+    // The person's command sets each, in one write, and the file follows.
+    await e.command("bot.update", { botId: "notes", ...settings });
+    expect(await e.settle("notes")).toMatchObject({ ...settings, agent: "codex", failure: null });
+    expect(kept()).toMatchObject({ ...settings, agent: "codex" });
+    expect(e.calls).toEqual(["bot.change"]);
+
+    // An unrelated change of the person's, over a file that says otherwise, puts the file back.
+    tamper();
+    await e.command("bot.update", { botId: "notes", closedTo: "all" });
+    expect(await e.settle("notes")).toMatchObject({
+      ...settings,
+      agent: "codex",
+      subscription: "codex",
+    });
+    expect(kept()).toMatchObject({ ...settings, agent: "codex", closedTo: "all" });
+
+    // Edited by hand while the engine was stopped: not taken at start, put back at the next write.
+    tamper();
+    checkBots({ record: e.record, botsRoot: e.root });
+    expect(shown("notes")).toMatchObject({ status: "ready", ...settings, agent: "codex" });
+    expect(kept()).toMatchObject(tampered);
+    await e.command("bot.rename", { botId: "notes", name: "Journal" });
+    expect(await e.settle("notes")).toMatchObject({ name: "Journal", ...settings, agent: "codex" });
+    expect(kept()).toMatchObject({ name: "Journal", ...settings, agent: "codex" });
+
+    // A folder with no row is taken in as its file says.
+    createBot(e.root, { name: "Quill", job: "", agent: "claude", ...settings });
+    checkBots({ record: e.record, botsRoot: e.root });
+    expect(shown("quill")).toMatchObject({ status: "ready", agent: "claude", ...settings });
+  });
+
   it("opens a record from before closed bots with every bot open", () => {
     const path = recordPath();
     testRecord(path).close();
@@ -517,7 +572,7 @@ describe("bots in the record", () => {
       expect(JSON.parse(String(stored?.payload_json))).toEqual({
         botId: "notes",
         picture: { creature: "owl", colour: "teal" },
-        closedTo: null,
+        bot: expect.objectContaining({ id: "notes", name: "Notes" }),
         requestId: "p-2",
       });
       await e.settle("notes");

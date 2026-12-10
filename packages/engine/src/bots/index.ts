@@ -743,24 +743,34 @@ export function updateBot(root: string, id: string, change: BotChange): Bot {
 }
 
 /**
- * Gives the bot a picture file or a description, or none, and removes a picture file it replaced.
- * `bot.json` keeps `closedTo` as the record says it is, never as the file has it.
+ * Writes `bot.json` as `bot` says, whole: the record's bot, so nothing of the file's is kept. The
+ * folder must hold a bot, and `bot` must be one `bot.json` can hold.
  */
-export function setPicture(
-  root: string,
-  id: string,
-  input: PictureInput | null,
-  closedTo: BotClosedTo | null = null,
-): Bot {
+export function writeBot(root: string, id: string, bot: Bot): Bot {
+  return guard(label(id), () => {
+    const { folders } = openBot(root, id, true);
+    const next = held(bot, id);
+    writeFile(folders, "bot.json", botJson(next));
+    return next;
+  });
+}
+
+/** `bot` under `id`, as `parseBot` reads it back, or refused when it is no bot. */
+function held(bot: Bot, id: string): Bot {
+  const next = parseBot(botJson({ ...bot, id }), id);
+  if (next === undefined) throw new BotError("invalid", "not a bot");
+  return next;
+}
+
+/**
+ * Gives the bot a picture file or a description, or none, and removes a picture file it replaced.
+ * The rest of `bot.json` is written from `kept`, the record's bot, when given.
+ */
+export function setPicture(root: string, id: string, input: PictureInput | null, kept?: Bot): Bot {
   return guard(label(id), () => {
     const { folder, folders, bot } = openBot(root, id, true);
     const picture = input === null ? undefined : checkPicture(input);
-    const { closedTo: _closedTo, ...rest } = bot;
-    const next: Bot = {
-      ...rest,
-      picture: picture?.picture ?? null,
-      ...withClosedTo(checkClosedTo(closedTo, id)),
-    };
+    const next = held({ ...(kept ?? bot), picture: picture?.picture ?? null }, id);
     if (picture?.bytes !== undefined) writeFile(folders, next.picture as string, picture.bytes);
     writeFile(folders, "bot.json", botJson(next));
     for (const file of PICTURE_FILES) {
