@@ -26,6 +26,8 @@ import { Refusal, refusalOf } from "../src/refusal.ts";
 import { runBounded, runService, type ServiceRun } from "../src/service.ts";
 import {
   MAX_PACKAGE_BYTES,
+  unpackedMatches,
+  type TarEntry,
   runUpdate,
   swapLink,
   teamRequirement,
@@ -60,11 +62,16 @@ const standInNode = (version: string | null): string =>
 
 interface Item {
   name: string;
-  type?: "0" | "5" | "2" | "x";
+  type?: "0" | "5" | "2" | "x" | "L";
   body?: string;
   link?: string;
   mode?: number;
+  /** The 8 bytes of magic and version: POSIX ustar's unless given. */
+  magic?: string;
+  prefix?: string;
 }
+
+const GNU = "ustar  \0";
 
 /** A gzipped ustar archive of `items`, written here byte by byte. */
 function tarOf(items: readonly Item[]): Buffer {
@@ -83,7 +90,8 @@ function tarOf(items: readonly Item[]): Buffer {
     header.write("        ", 148, "latin1");
     header.write(item.type ?? "0", 156, "latin1");
     header.write(item.link ?? "", 157, 100, "utf8");
-    header.write("ustar\0" + "00", 257, "latin1");
+    header.write(item.magic ?? "ustar\0" + "00", 257, "latin1");
+    header.write(item.prefix ?? "", 345, 155, "utf8");
     let sum = 0;
     for (const byte of header) sum += byte;
     header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
@@ -401,6 +409,13 @@ describe("update", () => {
     expect(t.fetched).toEqual([FEED]);
   });
 
+  it("takes a package in GNU's format", async () => {
+    const s = stand();
+    serve(s, tarOf(packageItems("2.0.0").map((item) => ({ ...item, magic: GNU }))));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+  });
+
   it("answers that it is current when the feed's version is its own, and changes nothing", async () => {
     const s = stand();
     serve(s, tarOf(packageItems("1.0.0")), { version: "1.0.0" });
@@ -415,6 +430,7 @@ describe("update", () => {
     const good = tarOf(packageItems("2.0.0"));
     const top = topOf("2.0.0");
     const withItem = (item: Item) => tarOf([...packageItems("2.0.0"), item]);
+    const withItems = (items: Item[]) => tarOf([...packageItems("2.0.0"), ...items]);
     const outside = tempDir("update-outside-");
     /** Each cause, what it serves, and its refusal. */
     const cases: [string, (s: Stand) => void, string, Partial<UpdateOptions>?][] = [
@@ -555,6 +571,74 @@ describe("update", () => {
         "bad-package",
       ],
       [
+        "an archive with a GNU long name, then a pax path, for one entry",
+        (s) =>
+          void serve(
+            s,
+            withItems([
+              { name: "././@LongLink", type: "L", body: `${top}/lib/long\0`, magic: GNU },
+              { name: "PaxHeader", type: "x", body: paxRecord("path", `${top}/lib/other`) },
+              { name: `${top}/lib/x`, body: "x" },
+            ]),
+          ),
+        "bad-package",
+      ],
+      [
+        "an archive with a pax path, then a GNU long name, for one entry",
+        (s) =>
+          void serve(
+            s,
+            withItems([
+              { name: "PaxHeader", type: "x", body: paxRecord("path", `${top}/lib/other`) },
+              { name: "././@LongLink", type: "L", body: `${top}/lib/long\0`, magic: GNU },
+              { name: `${top}/lib/x`, body: "x" },
+            ]),
+          ),
+        "bad-package",
+      ],
+      [
+        "an archive with the magic `ustar 00` and a prefix",
+        (s) =>
+          void serve(
+            s,
+            withItem({ name: "escaped", prefix: `${top}/lib`, magic: "ustar 00", body: "x" }),
+          ),
+        "bad-package",
+      ],
+      [
+        "an archive with a GNU header that carries a prefix",
+        (s) =>
+          void serve(s, withItem({ name: `${top}/lib/x`, prefix: "y", magic: GNU, body: "x" })),
+        "bad-package",
+      ],
+      [
+        "an archive with a set-user-id file",
+        (s) => void serve(s, withItem({ name: `${top}/lib/x`, body: "x", mode: 0o4755 })),
+        "bad-package",
+      ],
+      [
+        "an archive with a set-group-id file",
+        (s) => void serve(s, withItem({ name: `${top}/lib/x`, body: "x", mode: 0o2755 })),
+        "bad-package",
+      ],
+      [
+        "an archive with a file writable by others",
+        (s) => void serve(s, withItem({ name: `${top}/lib/x`, body: "x", mode: 0o646 })),
+        "bad-package",
+      ],
+      [
+        "an archive with two names that differ only in Unicode form",
+        (s) =>
+          void serve(
+            s,
+            withItems([
+              { name: `${top}/LICENSES/caf\u00e9`, body: "x" },
+              { name: `${top}/LICENSES/cafe\u0301`, body: "y" },
+            ]),
+          ),
+        "bad-package",
+      ],
+      [
         "an archive with an entry beside its folder",
         (s) => void serve(s, withItem({ name: "beside", body: "x" })),
         "bad-package",
@@ -599,11 +683,8 @@ describe("update", () => {
         // Nothing after the signature is read from a feed that did not pass it.
         if (reason === "bad-signature") expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
         // An archive's listing is read, and refused, before `tar` sees it.
-        if (
-          ["climbs", "absolute", "pointing", "pax", "beside", "missing"].some((w) =>
-            cause.includes(w),
-          )
-        ) {
+        const listed = ["climbs", "absolute", "pointing", "pax", "beside", "missing", "magic"];
+        if ([...listed, "GNU", "set-", "writable", "Unicode"].some((w) => cause.includes(w))) {
           expect(s.ran).toEqual([]);
         }
       });
@@ -849,5 +930,65 @@ describe("the keys", () => {
     expect(Object.keys(await import("../src/update-keys.ts"))).toEqual(["UPDATE_KEYS"]);
     expect(UPDATE_KEYS).not.toContain(KEY.pem);
     expect(UPDATE_FEED).toBe("https://clawtrate.dev/updates/engine/feed.json");
+  });
+});
+
+describe("the unpacked tree", () => {
+  const entry = (name: string, type = "0", link = "", mode = 0o644): TarEntry => ({
+    name,
+    type,
+    link,
+    mode,
+  });
+  /** A tree as `tar` might leave it: the package's folder, its two files and a link. */
+  function unpacked() {
+    const into = tempDir("update-tree-");
+    mkdirSync(join(into, "top", "lib"), { recursive: true });
+    writeFileSync(join(into, "top", "lib", "node"), "");
+    writeFileSync(join(into, "top", "lib", "engine.mjs"), "");
+    symlinkSync("lib/node", join(into, "top", "node"));
+    // No folder is listed: `tar` makes the ones its entries need.
+    const entries = [
+      entry("top/lib/node"),
+      entry("top/lib/engine.mjs"),
+      entry("top/node", "2", "lib/node"),
+    ];
+    return { into, entries };
+  }
+
+  it("matches the listing it was unpacked from", () => {
+    const { into, entries } = unpacked();
+    expect(unpackedMatches(into, entries)).toBe(true);
+  });
+
+  it("does not match with an entry the listing did not name", () => {
+    const { into, entries } = unpacked();
+    writeFileSync(join(into, "top", "lib", "unlisted"), "");
+    expect(unpackedMatches(into, entries)).toBe(false);
+    const beside = unpacked();
+    mkdirSync(join(beside.into, "beside"));
+    expect(unpackedMatches(beside.into, beside.entries)).toBe(false);
+  });
+
+  it("does not match with another kind, another link target or a listed entry missing", () => {
+    const kind = unpacked();
+    expect(unpackedMatches(kind.into, [...kind.entries.slice(0, 2), entry("top/node")])).toBe(
+      false,
+    );
+    const target = unpacked();
+    const elsewhere = [...target.entries.slice(0, 2), entry("top/node", "2", "lib/engine.mjs")];
+    expect(unpackedMatches(target.into, elsewhere)).toBe(false);
+    const missing = unpacked();
+    expect(unpackedMatches(missing.into, [...missing.entries, entry("top/lib/gone")])).toBe(false);
+  });
+
+  it("does not match with a set-user-id file or one writable by others", () => {
+    // Set-group-id is not made here: macOS drops it for a group its user is not in. The listing's
+    // own check refuses it.
+    for (const mode of [0o4755, 0o666]) {
+      const { into, entries } = unpacked();
+      chmodSync(join(into, "top", "lib", "node"), mode);
+      expect(unpackedMatches(into, entries), mode.toString(8)).toBe(false);
+    }
   });
 });

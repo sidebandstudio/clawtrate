@@ -378,7 +378,13 @@ export interface TarEntry {
   type: string;
   /** A link's target. */
   link: string;
+  /** Its permission bits. */
+  mode: number;
 }
+
+/** The two headers `tar` and this listing read alike: POSIX ustar's magic and version, and GNU's. */
+const POSIX_MAGIC = "ustar\u000000";
+const GNU_MAGIC = "ustar  \u0000";
 
 const text = (bytes: Buffer): string => {
   const end = bytes.indexOf(0);
@@ -414,8 +420,10 @@ function paxRecords(data: Buffer): Map<string, string> {
 
 /**
  * The entries of the tar archive in `file`, read here before `tar` sees it: ustar names with their
- * prefix, pax `path` and `linkpath`, GNU long names. Anything that would change where an entry's
- * data lies or what it is named in another way (a pax `size`, a GNU sparse name) is refused.
+ * prefix, pax `path` and `linkpath`, GNU long names. Whatever `tar` could read otherwise is
+ * refused: a header of another magic; GNU's fields where POSIX keeps its prefix; a GNU long name
+ * and a pax header for one entry, in either order, or two of a kind; and anything that would change
+ * where an entry's data lies or what it is named in another way (a pax `size`, a GNU sparse name).
  */
 export function listTar(file: string): TarEntry[] {
   const fd = openSync(file, "r");
@@ -438,6 +446,14 @@ export function listTar(file: string): TarEntry[] {
       let sum = 0;
       for (let i = 0; i < 512; i += 1) sum += i >= 148 && i < 156 ? 0x20 : header[i]!;
       if (sum !== octal(header.subarray(148, 156))) throw new Error("A broken header.");
+      const magic = header.subarray(257, 265).toString("latin1");
+      if (magic !== POSIX_MAGIC && magic !== GNU_MAGIC)
+        throw new Error("A header of another kind.");
+      // GNU keeps times and sparse maps there, which `tar` would read: none is taken.
+      if (magic === GNU_MAGIC && header.subarray(345, 500).some((byte) => byte !== 0)) {
+        throw new Error("A GNU header with fields that are not taken.");
+      }
+      const pending = pax.size > 0 || longName !== undefined || longLink !== undefined;
       const size = octal(header.subarray(124, 136));
       const type = header[156] === 0 ? "0" : String.fromCharCode(header[156]!);
       const dataAt = at + 512;
@@ -447,6 +463,13 @@ export function listTar(file: string): TarEntry[] {
         if (size > MAX_HEADER_DATA) throw new Error("A header too long.");
         return read(dataAt, size);
       };
+      if (type === "x" && pending) throw new Error("Two headers name one entry.");
+      if (
+        (type === "L" && (pax.size > 0 || longName !== undefined)) ||
+        (type === "K" && (pax.size > 0 || longLink !== undefined))
+      ) {
+        throw new Error("Two headers name one entry.");
+      }
       if (type === "x" || type === "g") {
         const records = paxRecords(data());
         for (const key of records.keys()) {
@@ -461,15 +484,13 @@ export function listTar(file: string): TarEntry[] {
       if (type === "L") longName = text(data());
       else if (type === "K") longLink = text(data());
       if (type === "L" || type === "K") continue;
-      const prefix =
-        header.subarray(257, 263).toString("latin1") === "ustar\0"
-          ? text(header.subarray(345, 500))
-          : "";
+      const prefix = magic === POSIX_MAGIC ? text(header.subarray(345, 500)) : "";
       const own = text(header.subarray(0, 100));
       entries.push({
         name: pax.get("path") ?? longName ?? (prefix === "" ? own : `${prefix}/${own}`),
         type,
         link: pax.get("linkpath") ?? longLink ?? text(header.subarray(157, 257)),
+        mode: octal(header.subarray(100, 108)),
       });
       pax = new Map();
       longName = longLink = undefined;
@@ -483,25 +504,39 @@ export function listTar(file: string): TarEntry[] {
 const hasControlCharacter = (value: string): boolean =>
   [...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
 
+/** An entry's name as `tar` writes it: its parts, without empty ones and `.`. */
+const partsOf = (name: string): string[] =>
+  name.split("/").filter((part) => part !== "" && part !== ".");
+
+/**
+ * One name for each spelling a file system may take for the same: one Unicode form and one case, as
+ * macOS's file system tells neither apart.
+ */
+const keyOf = (parts: readonly string[]): string => parts.join("/").normalize("NFC").toLowerCase();
+
+/** A set-user-id, set-group-id or writable-by-others bit. */
+const LOOSE_MODE = 0o6002;
+
 /**
  * Whether every entry stays inside the one folder `top`: files, folders and links only, no
- * absolute path, no `..`, no name twice, and links that point only down, never out or up; and the
- * engine's two files are there as files.
+ * absolute path, no `..`, no name twice, no set-user-id or set-group-id bit and nothing writable by
+ * others, and links that point only down, never out or up; and the engine's two files are there as
+ * files.
  */
 export function entriesStayIn(entries: readonly TarEntry[], top: string): boolean {
   const seen = new Set<string>();
   const files = new Set<string>();
-  for (const { name, type, link } of entries) {
+  for (const { name, type, link, mode } of entries) {
     if (!["0", "5", "2"].includes(type) || name.startsWith("/") || hasControlCharacter(name)) {
       return false;
     }
-    const parts = name.split("/").filter((part) => part !== "" && part !== ".");
+    if (type !== "2" && (mode & LOOSE_MODE) !== 0) return false;
+    const parts = partsOf(name);
     if (parts.includes("..")) return false;
     // `./`, the archive's own folder.
     if (parts.length === 0 && type === "5") continue;
     if (parts[0] !== top || (parts.length === 1 && type !== "5")) return false;
-    // A file system that does not tell case apart takes two names that differ in case for one.
-    const key = parts.join("/").toLowerCase();
+    const key = keyOf(parts);
     if (seen.has(key)) return false;
     seen.add(key);
     if (type === "2") {
@@ -513,6 +548,47 @@ export function entriesStayIn(entries: readonly TarEntry[], top: string): boolea
     if (type === "0") files.add(parts.slice(1).join("/"));
   }
   return files.has("lib/node") && files.has("lib/engine.mjs");
+}
+
+/**
+ * Whether the tree `tar` wrote in `into` is the listing's and nothing else, looked at without
+ * following a link: every entry there is listed, as the same kind (a folder `tar` made for a listed
+ * entry inside it counts as listed), every link names the listed target, every listed entry is
+ * there, and nothing has a set-user-id or set-group-id bit or is writable by others.
+ */
+export function unpackedMatches(into: string, entries: readonly TarEntry[]): boolean {
+  const listed = new Map<string, TarEntry>();
+  const folders = new Set<string>();
+  for (const entry of entries) {
+    const parts = partsOf(entry.name);
+    if (parts.length === 0) continue;
+    listed.set(keyOf(parts), entry);
+    for (let at = 1; at < parts.length; at += 1) folders.add(keyOf(parts.slice(0, at)));
+  }
+  const seen = new Set<string>();
+  const walk = (parts: readonly string[]): boolean => {
+    for (const name of readdirSync(join(into, ...parts))) {
+      const own = [...parts, name];
+      const key = keyOf(own);
+      const path = join(into, ...own);
+      const found = lstatSync(path);
+      const kind = found.isSymbolicLink()
+        ? "2"
+        : found.isDirectory()
+          ? "5"
+          : found.isFile()
+            ? "0"
+            : undefined;
+      const want = listed.get(key)?.type ?? (folders.has(key) ? "5" : undefined);
+      if (kind === undefined || kind !== want) return false;
+      if (kind === "2" && readlinkSync(path) !== listed.get(key)!.link) return false;
+      if (kind !== "2" && (found.mode & LOOSE_MODE) !== 0) return false;
+      seen.add(key);
+      if (kind === "5" && !walk(own)) return false;
+    }
+    return true;
+  };
+  return walk([]) && [...listed.keys()].every((key) => seen.has(key));
 }
 
 /** Unpacks `archive` into `temp` and gives the package's folder there, or refuses `bad-package`. */
@@ -547,15 +623,14 @@ async function unpack(
   const into = join(temp, "unpacked");
   mkdirSync(into);
   const ran = await run(["tar", "-x", "-f", tar, "-C", into], { deadline, env: SYSTEM_ENV });
-  const folder = join(into, top);
-  const whole =
-    ran.code === 0 &&
-    readdirSync(into).join("/") === top &&
-    lstatSync(folder).isDirectory() &&
-    isFile(join(folder, "lib", "node")) &&
-    isFile(join(folder, "lib", "engine.mjs"));
-  if (!whole) throw refuse("bad-package");
-  return folder;
+  let matches = false;
+  try {
+    matches = ran.code === 0 && unpackedMatches(into, entries);
+  } catch {
+    // A folder in it that can't be read.
+  }
+  if (!matches) throw refuse("bad-package");
+  return join(into, top);
 }
 
 /** The requirement that a program be signed with a Developer ID of `team`. */
