@@ -25,7 +25,12 @@ import { startEngine, type Engine } from "../../../packages/engine/src/index.ts"
 import { pairLink } from "../../../packages/engine/src/serve.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_CODE_MS, engineCodes, forgetEngine, type EngineJoin } from "../src/engine-join.ts";
-import { deviceNameFor, isEngineLink, parseEngineLink } from "../src/engine-link.ts";
+import {
+  deviceNameFor,
+  isEngineLink,
+  parseEngineLink,
+  savedEngineUrl,
+} from "../src/engine-link.ts";
 import { createGatewayStore } from "../src/host/gateways.ts";
 import { createEngineSessions, type EngineSession } from "../src/host/engine-session.ts";
 import { createSecrets, ENGINE_CODE } from "../src/host/secrets.ts";
@@ -33,6 +38,9 @@ import type { IosHost } from "../src/host/index.ts";
 import { codeProblemWords, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { setupCodeSelection, type SetupCodes } from "../src/setup-code.ts";
+
+/** A dotted address from its parts: test spellings, never a real computer's. */
+const dotted = (...parts: (string | number)[]) => parts.join(".");
 
 /** What the app did through its host: each socket it opened, and the session it keeps. */
 const host = vi.hoisted(() => ({
@@ -210,10 +218,11 @@ describe("an engine's link", () => {
       url: "ws://127.0.0.1:4410/ws",
       loopback: true,
     });
+    // The host as written, in its own case; the code in the engine's.
     expect(parseEngineLink(pairLink("Studio.example.com:443", CODE.toLowerCase()))).toEqual({
-      host: "studio.example.com:443",
+      host: "Studio.example.com:443",
       code: CODE,
-      url: "wss://studio.example.com:443/ws",
+      url: "wss://Studio.example.com:443/ws",
       loopback: false,
     });
     expect(parseEngineLink(pairLink("[::1]:4410", CODE))?.url).toBe("ws://[::1]:4410/ws");
@@ -243,6 +252,84 @@ describe("an engine's link", () => {
       expect(parseEngineLink(bad), bad).toBeNull();
     expect(isEngineLink("  CLAWTRATE://pair?host=x")).toBe(true);
     expect(isEngineLink("eyJ1cmwiOiJ3c3M6Ly9nYXRld2F5In0")).toBe(false);
+  });
+
+  it("takes only 127.0.0.1, localhost and [::1] as this device, and dials any other spelling encrypted, as written", () => {
+    for (const host of ["127.0.0.1:4410", "localhost:4410", "[::1]:4410"]) {
+      const link = parseEngineLink(pairLink(host, CODE))!;
+      expect(link, host).toMatchObject({ host, loopback: true, url: `ws://${host}/ws` });
+    }
+    for (const host of [
+      `${dotted(127, 0, 0, 2)}:4410`,
+      `${dotted(10, 0, 0, 5)}:4410`,
+      "0.0.0.0:4410",
+      "garden-mac.home.example.net",
+      "garden-mac.home.example.net:8443",
+      // Only the exact spellings are this device: another case is another computer's, dialled
+      // encrypted and shown as written.
+      "LOCALHOST:4410",
+      "LocalHost:4410",
+      "Garden-Mac.home.example.net",
+      "[2001:db8:1::1]:4410",
+      "[2001:db8::1:0:0:1]:4410",
+    ]) {
+      const link = parseEngineLink(pairLink(host, CODE))!;
+      // What the review draws and what is dialled are the one parsed host.
+      expect(link, host).toMatchObject({ host, loopback: false, url: `wss://${host}/ws` });
+    }
+  });
+
+  it("refuses a host a URL parser would read as another address", () => {
+    for (const host of [
+      "0x7f.1:8080",
+      "0x7f000001:8080",
+      "2130706433:8080",
+      "127.1:8080",
+      `${dotted("010", 0, 0, 1)}:8080`,
+      `${dotted(127, 0, 0, "01")}:8080`,
+      `${dotted(256, 0, 0, 1)}:8080`,
+      `${dotted(1, 2, 3, 4, 5)}:8080`,
+      "garden.0x10:8080",
+      "garden.42:8080",
+      "[0:0:0:0:0:0:0:1]:8080",
+      "[::0001]:8080",
+      "[2001:db8:0:0:1:0:0:1]:8080",
+      "[::ffff:127.0.0.1]:8080",
+      "[1::2::3]:8080",
+      "0X7f.1:8080",
+      "garden.0X10:8080",
+      "[::FFFF:7f00:1]:8080",
+      // The Kelvin sign, which lower-cases to a plain k.
+      "\u212Aevil.example:443",
+    ])
+      expect(parseEngineLink(pairLink(host, CODE)), host).toBeNull();
+  });
+
+  it("dials a saved engine only at a host a link could give now, and this device only in the Simulator", () => {
+    for (const host of ["127.0.0.1:4410", "localhost:4410", "[::1]:4410"]) {
+      expect(savedEngineUrl(host, true), host).toBe(`ws://${host}/ws`);
+      expect(savedEngineUrl(host, false), host).toBeNull();
+    }
+    for (const host of ["garden-mac.home.example.net", "LOCALHOST:4410"])
+      for (const simulator of [true, false])
+        expect(savedEngineUrl(host, simulator), host).toBe(`wss://${host}/ws`);
+    for (const host of ["0x7f.1:4410", "2130706433:4410", "127.0.0.1", "evil.example/ws?x=:443"])
+      expect(savedEngineUrl(host, true), host).toBeNull();
+  });
+
+  it("takes a link to this device only in the Simulator, and refuses it on a device", () => {
+    for (const host of ["127.0.0.1:4410", "localhost:4410", "[::1]:4410"]) {
+      expect(codes({ loopback: true }).setup.inspect(pairLink(host, CODE)), host).toMatchObject({
+        review: { url: `ws://${host}/ws`, engine: { host, loopback: true } },
+      });
+      expect(codes({ loopback: false }).setup.inspect(pairLink(host, CODE)), host).toEqual({
+        problem: "unsafe-address",
+      });
+    }
+    // Another computer's address is taken on a device.
+    expect(
+      codes({ loopback: false }).setup.inspect(pairLink(`${dotted(127, 0, 0, 2)}:4410`, CODE)),
+    ).toMatchObject({ review: { url: `wss://${dotted(127, 0, 0, 2)}:4410/ws` } });
   });
 
   it("hands a gateway's setup code to the gateway's own, and refuses one where there is none", () => {
@@ -330,6 +417,26 @@ describe("joining an engine by its link", () => {
       after.client.stop();
     } finally {
       runtime.client.stop();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("dials a session saved for this device's own address on no device but the Simulator", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost() as { simulator: boolean };
+    host.session = { host: at, id: randomUUID(), token: "saved", name: "iPhone 17" };
+    ios.simulator = false;
+    const { startRuntime } = await import("../src/runtime.ts");
+    const runtime = startRuntime();
+    try {
+      expect(runtime.engine).toBeUndefined();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(host.opened).toEqual([]);
+    } finally {
+      runtime.client.stop();
+      ios.simulator = true;
+      host.session = null;
       host.opened = [];
       vi.resetModules();
     }

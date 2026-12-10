@@ -119,7 +119,7 @@ export function engineCodes(join: EngineJoin, gateway?: SetupCodes): SetupCodes 
       return {
         review: {
           url: link.url,
-          engine: true,
+          engine: link,
           expiresAtMs: now() + ENGINE_CODE_MS,
           redeem: async () => {
             if (cancel) return "code-refused";
