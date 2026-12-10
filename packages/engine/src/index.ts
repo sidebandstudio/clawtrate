@@ -143,7 +143,7 @@ export {
   SKILL_MAX_BYTES,
   type ImportFrom,
 } from "./import/work.ts";
-export { FRESH_START_TEXT } from "./import/record.ts";
+export { CHOSEN_PATH_MAX_CHARS, CHOSEN_REFUSED, FRESH_START_TEXT } from "./import/record.ts";
 export type {
   Counts,
   ImportedBot,
@@ -209,6 +209,9 @@ export {
   type TunnelStarter,
 } from "./tunnel/tunnel.ts";
 export { TAILSCALE_FORMS } from "./tunnel/tailscale.ts";
+export { ciaoBonjour } from "./lan/ciao.ts";
+export { findOpenssl } from "./lan/key.ts";
+export type { LanSetUp } from "./lan/lan.ts";
 export type { ShellTunnel, TunnelReason } from "./wire/frames.ts";
 export { HomeInUseError } from "./home.ts";
 export { ENGINE_RULES } from "./rules.ts";

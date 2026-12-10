@@ -41,6 +41,27 @@ describe("phoneCode", () => {
     ]);
   });
 
+  it("passes on the code's id when the engine gives one, and makes the code without it from an older engine", async () => {
+    const codeId = "3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b";
+    expect(await phoneCode(box(made(PHONE_HOST, { codeId })), "studio")).toEqual({
+      state: "made",
+      code: CODE,
+      expiresAt: EXPIRES,
+      phone: { host: PHONE_HOST, port: 443 },
+      codeId,
+    });
+    const older = await phoneCode(box(made(PHONE_HOST)), "studio");
+    expect(older).toMatchObject({ state: "made", code: CODE });
+    expect(older).not.toHaveProperty("codeId");
+    // One that is not an id the engine makes is not passed on as one.
+    for (const bad of [CODE, "", "3F2B8C1E-5D4A-4E6F-9A7B-0C1D2E3F4A5B", 42, null]) {
+      expect(await phoneCode(box(made(PHONE_HOST, { codeId: bad })), "studio")).toEqual({
+        state: "phone-code-failed",
+        at: "pair",
+      });
+    }
+  });
+
   it("asks for the Tailscale entry's host, never one kept from an earlier pair --host", async () => {
     // The made-up engine keeps a host from an earlier `pair --host`: plain `pair --json` would
     // answer it; `pair --tailscale --json` answers the tunnel's.

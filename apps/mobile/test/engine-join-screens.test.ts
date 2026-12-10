@@ -3,9 +3,10 @@
 // words on the same page, the ended session's two buttons, and Forget's one confirm.
 
 import { createElement, type ReactElement } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initialState } from "@clawtrate/core";
+import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { SessionEnded, SetupCodeEntry, Welcome } from "../src/screens/Connect.tsx";
 import { ENGINE_CODE_WORDS, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
@@ -20,6 +21,8 @@ const dotted = (...parts: (string | number)[]) => parts.join(".");
 const sheets = vi.hoisted(() => ({
   shown: [] as { options: Record<string, unknown>; chosen: (index: number) => void }[],
 }));
+/** Who listens for the keyboard to move. */
+const keyboard = vi.hoisted(() => new Map<string, (event: object) => void>());
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -35,7 +38,12 @@ vi.mock("react-native", async () => {
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
-    KeyboardAvoidingView: "KeyboardAvoidingView",
+    Keyboard: {
+      addListener: (event: string, listener: (event: object) => void) => {
+        keyboard.set(event, listener);
+        return { remove: () => keyboard.delete(event) };
+      },
+    },
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: {
@@ -228,6 +236,45 @@ describe("joining an engine, on screen", () => {
       ]),
     );
     expect(texts(adding)).not.toContain("Connect to your computer");
+  });
+
+  it("lifts the paste page's form with the keyboard, on the keyboard's own curve (#2060)", async () => {
+    const renderer = await draw(
+      createElement(SetupCodeEntry, {
+        source: "paste",
+        onBack: () => {},
+        onAdvanced: () => {},
+        onConnect: () => {},
+        onFailure: () => {},
+      }),
+      { setupCodes: engineCodes("paired"), engine: true },
+    );
+    const padding = renderer.root.findByType(KeyboardPadding);
+    expect(
+      padding.findAll((node) => node.props.testID === "setup-code-field").length,
+    ).toBeGreaterThan(0);
+    const box = padding.children[0] as ReactTestInstance;
+    const bottom = () => box.props.style[1].paddingBottom;
+    await act(async () =>
+      box.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 844 } } }),
+    );
+    const up = { screenX: 0, screenY: 508, width: 390, height: 336 };
+    await act(async () =>
+      keyboard.get("keyboardWillShow")!({
+        endCoordinates: up,
+        duration: 250,
+        easing: "keyboard",
+      }),
+    );
+    expect(bottom().value).toBe(336);
+    await act(async () =>
+      keyboard.get("keyboardWillHide")!({
+        endCoordinates: { ...up, screenY: 844 },
+        duration: 250,
+        easing: "keyboard",
+      }),
+    );
+    expect(bottom().value).toBe(0);
   });
 
   it("offers Advanced on the paste page on a gateway only", async () => {

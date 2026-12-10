@@ -82,7 +82,7 @@ export function makeHome(): MadeHome {
             name: "Research helper",
             workspace: researchWorkspace,
             identity: { avatar: "https://example.com/scout.png" },
-            model: `${DECOY}-model`,
+            model: "openai/gpt-5.5",
           },
         },
       },

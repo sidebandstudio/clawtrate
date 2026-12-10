@@ -21,6 +21,7 @@ import {
   type RestoreList,
   type Run,
   type Secrets,
+  type Signing,
 } from "./release-beta.ts";
 
 /** A refusal: the message is printed and the command exits 1. */
@@ -106,19 +107,114 @@ export function verifyNode(runner: Run, file: string, teamId: string): void {
     if (!entitlements.includes(`<key>${key}</key>`)) stop(`${file} lacks the ${key} entitlement.`);
 }
 
+/** The macOS `lib/node` files a run signs, by target. */
+export type MacNodes = ReadonlyArray<{ target: EngineTarget; file: string }>;
+
 /**
- * Signs every macOS `lib/node` in `nodes` with the Developer ID from `secrets`, notarizes them
- * together in one zip and verifies each is signed by `team`, the team the engine was built to
- * expect. Under this user's release lock; the release keychain is on the search list only while
- * codesign runs, and every way out, a signal included, puts the list back first. After each
- * outside step a queued signal gets to run (`stopping.checkpoint`). A bare binary has nowhere to
- * staple a ticket: Gatekeeper finds it online.
+ * Signs each of `nodes` with the Developer ID of `signing`, a release keychain that must be on
+ * the search list while this runs, after checking that keychain's team is `team`. After each
+ * outside step a queued signal gets to run (`stopping.checkpoint`).
+ */
+export async function codesignNodes(
+  runner: Run,
+  signing: Signing,
+  nodes: MacNodes,
+  team: string,
+  stopping: Stopping,
+): Promise<void> {
+  if (signing.teamId !== team)
+    stop(`The Developer ID is team ${signing.teamId}, not the pinned team ${team}.`);
+  for (const { target, file } of nodes) {
+    const signed = runner(CODESIGN, [
+      "--force",
+      "--sign",
+      signing.identity,
+      "--keychain",
+      signing.keychain,
+      "--identifier",
+      NODE_IDENTIFIER,
+      "--options",
+      "runtime",
+      "--timestamp",
+      "--entitlements",
+      NODE_ENTITLEMENTS,
+      file,
+    ]);
+    await stopping.checkpoint();
+    if (signed.status !== 0) stop(`codesign could not sign the ${target} Node.js.`);
+  }
+}
+
+/**
+ * Notarizes the signed `nodes` together in one zip, made in `folder` (a private folder of the
+ * run's), through the notary profile in `signing`'s keychain, then verifies each is signed by
+ * `team`. A bare binary has nowhere to staple a ticket: Gatekeeper finds it online.
+ */
+export async function notarizeNodes(
+  runner: Run,
+  signing: Signing,
+  folder: string,
+  nodes: MacNodes,
+  team: string,
+  stopping: Stopping,
+): Promise<void> {
+  // One zip, one folder a target, so Apple sees both binaries in one submission.
+  const notarize = join(folder, "notarize");
+  for (const { target, file } of nodes) {
+    mkdirSync(join(notarize, target), { recursive: true });
+    copyFileSync(file, join(notarize, target, "node"));
+    chmodSync(join(notarize, target, "node"), 0o755);
+  }
+  const zip = join(folder, "engine-node.zip");
+  const zipped = runner(DITTO, ["-c", "-k", "--keepParent", notarize, zip]);
+  await stopping.checkpoint();
+  if (zipped.status !== 0) stop("Could not zip the signed Node.js for notarization.");
+  const submitted = runner(
+    XCRUN,
+    [
+      "notarytool",
+      "submit",
+      zip,
+      "--keychain-profile",
+      NOTARY_PROFILE,
+      "--keychain",
+      signing.keychain,
+      "--wait",
+      "--output-format",
+      "json",
+    ],
+    { timeout: NOTARY_TIMEOUT },
+  );
+  await stopping.checkpoint();
+  let status: unknown;
+  try {
+    status = (JSON.parse(submitted.stdout) as { status?: unknown }).status;
+  } catch {
+    status = undefined;
+  }
+  if (submitted.status !== 0 || status !== "Accepted")
+    stop(
+      `Apple's notary service did not accept the engine's Node.js (${typeof status === "string" ? status : "no answer"}).`,
+    );
+  for (const { file } of nodes) {
+    verifyNode(runner, file, team);
+    await stopping.checkpoint();
+  }
+  for (const { target } of nodes)
+    console.log(`${target}: Node.js signed by team ${team} and notarized.`);
+}
+
+/**
+ * `codesignNodes` and `notarizeNodes` for a run that holds neither the lock nor a keychain:
+ * under this user's release lock, with a release keychain made from `secrets`, which is on the
+ * search list only while codesign runs. Every way out, a signal included, puts the list back
+ * first.
  */
 export async function signMacNodes(
   runner: Run,
   secrets: Secrets,
   state: string,
-  nodes: ReadonlyArray<{ target: EngineTarget; file: string }>,
+  nodes: MacNodes,
   team: string,
   stopping: Stopping,
 ): Promise<void> {
@@ -160,71 +256,10 @@ export async function signMacNodes(
         stop(`The Developer ID is team ${signing.teamId}, not the pinned team ${team}.`);
       searchListForBuild(runner, signing.keychain, temp, (put) => (restore = put));
       await stopping.checkpoint();
-      for (const { target, file } of nodes) {
-        const signed = runner(CODESIGN, [
-          "--force",
-          "--sign",
-          signing.identity,
-          "--keychain",
-          signing.keychain,
-          "--identifier",
-          NODE_IDENTIFIER,
-          "--options",
-          "runtime",
-          "--timestamp",
-          "--entitlements",
-          NODE_ENTITLEMENTS,
-          file,
-        ]);
-        await stopping.checkpoint();
-        if (signed.status !== 0) stop(`codesign could not sign the ${target} Node.js.`);
-      }
+      await codesignNodes(runner, signing, nodes, team, stopping);
       restore!();
       await stopping.checkpoint();
-      // One zip, one folder a target, so Apple sees both binaries in one submission.
-      const folder = join(temp, "notarize");
-      for (const { target, file } of nodes) {
-        mkdirSync(join(folder, target), { recursive: true });
-        copyFileSync(file, join(folder, target, "node"));
-        chmodSync(join(folder, target, "node"), 0o755);
-      }
-      const zip = join(temp, "engine-node.zip");
-      const zipped = runner(DITTO, ["-c", "-k", "--keepParent", folder, zip]);
-      await stopping.checkpoint();
-      if (zipped.status !== 0) stop("Could not zip the signed Node.js for notarization.");
-      const submitted = runner(
-        XCRUN,
-        [
-          "notarytool",
-          "submit",
-          zip,
-          "--keychain-profile",
-          NOTARY_PROFILE,
-          "--keychain",
-          signing.keychain,
-          "--wait",
-          "--output-format",
-          "json",
-        ],
-        { timeout: NOTARY_TIMEOUT },
-      );
-      await stopping.checkpoint();
-      let status: unknown;
-      try {
-        status = (JSON.parse(submitted.stdout) as { status?: unknown }).status;
-      } catch {
-        status = undefined;
-      }
-      if (submitted.status !== 0 || status !== "Accepted")
-        stop(
-          `Apple's notary service did not accept the engine's Node.js (${typeof status === "string" ? status : "no answer"}).`,
-        );
-      for (const { file } of nodes) {
-        verifyNode(runner, file, team);
-        await stopping.checkpoint();
-      }
-      for (const { target } of nodes)
-        console.log(`${target}: Node.js signed by team ${team} and notarized.`);
+      await notarizeNodes(runner, signing, temp, nodes, team, stopping);
     } finally {
       finish();
     }

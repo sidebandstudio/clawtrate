@@ -50,6 +50,7 @@ import {
   packageEngine,
   parseOptions,
   PATCHELF_MISSING,
+  patchelfMismatch,
   SIGNATURE_FILE,
   SUMS_FILE,
   TEAM_SCRIPT,
@@ -59,6 +60,7 @@ import {
 import {
   ENGINE_LIBATOMIC,
   ENGINE_NODE_VERSION,
+  ENGINE_PATCHELF_VERSION,
   isLinuxTarget,
   LIBATOMIC_COPYRIGHT_PATH,
   LIBATOMIC_PATH,
@@ -78,6 +80,7 @@ import {
   SECRET_NAMES,
   SECURITY,
   Stop,
+  takeReleaseLock,
   XCRUN,
   type Run,
   type RunResult,
@@ -307,6 +310,8 @@ interface WorldOptions {
   duringNotary?: () => void;
   /** Missing, or there but changing nothing. */
   patchelf?: "missing" | "inert";
+  /** What `patchelf --version` prints: the pinned version, by default. */
+  patchelfSays?: string;
 }
 
 /** The tools and the vault a run reaches, as stand-ins that record each call. */
@@ -388,7 +393,8 @@ function world(options: WorldOptions = {}) {
     if (command === "patchelf") {
       if (options.patchelf === "missing")
         return { status: null, stdout: "", stderr: "", error: "ENOENT" };
-      if (args[0] === "--version") return ok("patchelf 0.18.0\n");
+      if (args[0] === "--version")
+        return ok(options.patchelfSays ?? `patchelf ${ENGINE_PATCHELF_VERSION}\n`);
       if (args[0] === "--set-rpath") {
         // As the real one: the file's dynamic section gains the RUNPATH.
         const file = args[2]!;
@@ -648,6 +654,8 @@ describe("an unsigned package", () => {
         commit: COMMIT,
         node: ENGINE_NODE_VERSION,
         target,
+        // Linux records the patchelf that set Node.js's RUNPATH; macOS used none.
+        ...(linux ? { patchelf: ENGINE_PATCHELF_VERSION } : {}),
       });
     }
     // Built once, with the version and no team; no secret read, nothing signed.
@@ -807,6 +815,63 @@ describe("the feed's signature", () => {
 });
 
 describe("a signed package", () => {
+  it("signs with a release's own lock and keychain when given them, taking neither again", async () => {
+    const w = world();
+    // The release holds the lock: a second take by this run would refuse.
+    const release = takeReleaseLock(w.state);
+    const folder = tempDir("engine-session-");
+    const signing = {
+      keychain: "/held/release.keychain-db",
+      identity: "B".repeat(40),
+      teamId: TEAM,
+    };
+    try {
+      const written = await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps, {
+        signing,
+        folder,
+      });
+      expect(written).toContain(SIGNATURE_FILE);
+    } finally {
+      release();
+    }
+    // No keychain made, no search list touched, and of the vault only the feed's key read.
+    expect(w.calls.filter((call) => call.command === SECURITY)).toEqual([]);
+    expect(w.searchList()).toEqual(w.original);
+    expect(w.calls.filter((call) => call.command === "fleet").map((call) => call.args[2])).toEqual([
+      FEED_KEY_NAME,
+    ]);
+    const signs = w.calls.filter(
+      (call) => call.command === "/usr/bin/codesign" && call.args.includes("--sign"),
+    );
+    expect(signs).toHaveLength(2);
+    for (const call of signs)
+      expect(call.args).toEqual(
+        expect.arrayContaining(["--sign", signing.identity, "--keychain", signing.keychain]),
+      );
+    const submit = w.calls.find((call) => call.command === XCRUN && call.args[1] === "submit")!;
+    expect(submit.args[2]).toBe(join(folder, "engine-node.zip"));
+    expect(submit.args).toEqual(expect.arrayContaining(["--keychain", signing.keychain]));
+    expect(readdirSync(w.state).filter((name) => name.startsWith("clawtrate-signing-"))).toEqual(
+      [],
+    );
+  });
+
+  it("refuses a given keychain of another team than the pinned one", async () => {
+    const w = world();
+    const signing = {
+      keychain: "/held/release.keychain-db",
+      identity: "B".repeat(40),
+      teamId: "ZZZZZ99999",
+    };
+    await expect(
+      packageEngine(parseOptions(["--version", VERSION], w.root), w.deps, {
+        signing,
+        folder: tempDir("engine-session-"),
+      }),
+    ).rejects.toThrow(`The Developer ID is team ZZZZZ99999, not the pinned team ${TEAM}.`);
+    expect(existsSync(outOf(w.root))).toBe(false);
+  });
+
   it("signs and notarizes the macOS Node.js, builds for the pinned team, and signs the feed", async () => {
     const w = world();
     const written = await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps);
@@ -1102,7 +1167,9 @@ describe("libatomic for Linux", () => {
     await expect(
       packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps),
     ).rejects.toThrow(PATCHELF_MISSING);
-    expect(PATCHELF_MISSING).toMatch(/^Install patchelf [^.]*\.$/);
+    expect(PATCHELF_MISSING).toBe(
+      `Install patchelf ${ENGINE_PATCHELF_VERSION} to package the Linux engine (brew install patchelf, or see docs/development/releases.md).`,
+    );
     expect(w.calls.map((call) => call.command)).not.toContain("pnpm");
     expect(existsSync(outOf(w.root))).toBe(false);
     // macOS alone needs no patchelf.
@@ -1116,6 +1183,29 @@ describe("libatomic for Linux", () => {
     );
     expect(mac.calls.map((call) => call.command)).not.toContain("patchelf");
     expect(mac.fetched.filter((url) => url.endsWith(".deb"))).toEqual([]);
+  });
+
+  it("stops in one sentence, before building, when patchelf is not the pinned version", async () => {
+    expect(ENGINE_PATCHELF_VERSION).toBe("0.19.3");
+    const cases: Array<[says: string, found: string]> = [
+      ["patchelf 0.18.0\n", "0.18.0"],
+      ["patchelf 0.19.4\n", "0.19.4"],
+      ["patchelf\n", "of an unknown version"],
+    ];
+    for (const [says, found] of cases) {
+      const w = world({ platform: "linux", patchelfSays: says });
+      const sentence = `patchelf ${found} is installed, but the Linux engine is packaged with patchelf 0.19.3 exactly (see docs/development/releases.md).`;
+      expect(patchelfMismatch(found)).toBe(sentence);
+      await expect(
+        packageEngine(
+          parseOptions(["--version", VERSION, "--unsigned", "--targets", "linux-arm64"], w.root),
+          w.deps,
+        ),
+      ).rejects.toThrow(sentence);
+      expect(w.calls.map((call) => call.command)).not.toContain("pnpm");
+      expect(w.calls.filter((call) => call.args[0] === "--set-rpath")).toEqual([]);
+      expect(existsSync(outOf(w.root))).toBe(false);
+    }
   });
 
   it("stops when Node.js's RUNPATH is unset after patchelf", async () => {

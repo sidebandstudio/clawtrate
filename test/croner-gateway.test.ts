@@ -17,7 +17,7 @@ const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Record<
 
 /**
  * The croner each listed OpenClaw loads. A version added to OPENCLAW_VERSIONS needs its entry here.
- * The second test reads the OpenClaw a run installed: ci.yml's `check` installs the pin, and the
+ * The second test reads the OpenClaw a run installed: ci.yml's `test` installs the pin, and the
  * OpenClaw latest workflow installs npm's newest, which need not be listed yet. A listed version
  * is checked against its entry; any other against the croner packages/ui pins.
  */

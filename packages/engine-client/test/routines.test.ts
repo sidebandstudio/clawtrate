@@ -389,4 +389,46 @@ describe("routines on the engine", () => {
     expect(routines.find((each) => each.name === "Bed check")).toMatchObject({ madeBy: "bot" });
     expect(routines.find((each) => each.name === "Morning check")?.madeBy).toBeUndefined();
   });
+
+  it("says which product a routine brought over came from, and a person's says nothing", async () => {
+    const first = await engine([]);
+    const maker = await peer(first.address);
+    const botId = await bot(maker);
+    await maker.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-8",
+      stamp: stamp(maker.client),
+    });
+    maker.client.disconnect();
+    await first.close();
+    // As the import commits one, under the engine's own ids, with the source it gives.
+    const record = openRecord(join(first.home, "record.sqlite"), { newId: randomUUID });
+    record.commit({
+      id: `effect:import:${randomUUID()}:schedule`,
+      kind: "checkin.create",
+      payload: {
+        botId,
+        name: "Brief",
+        text: "Morning brief.",
+        schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+        target: "new-task",
+        source: "hermes:0123456789abcdef:schedule:default:j-cron",
+      },
+      at: Date.now(),
+    });
+    record.close();
+    const { address } = await engine([], { home: first.home });
+    const me = await peer(address);
+    const routines = await until(
+      me.client,
+      (state) => state.routines.routines.length === 2 && state.routines.routines,
+    );
+    expect(routines.find((each) => each.name === "Brief")).toMatchObject({
+      importedFrom: "hermes",
+      enabled: false,
+    });
+    const own = routines.find((each) => each.name === "Morning check");
+    expect(own && "importedFrom" in own).toBe(false);
+  });
 });

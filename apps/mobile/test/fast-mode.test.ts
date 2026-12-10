@@ -9,7 +9,7 @@ import {
   type FastMode,
   type Task,
 } from "@clawtrate/core";
-import { createElement, useSyncExternalStore, type ReactElement } from "react";
+import { createElement, useState, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../packages/core/test/fake-gateway.ts";
@@ -196,15 +196,20 @@ async function botView(admin: boolean, supportsFast = true) {
     send,
     redactExcerpt: notRedacted,
   });
-  await render(
-    createElement(ProfileFastMode, {
+  // The profile keeps a refusal, as `BotProfile` does.
+  function Profile() {
+    const [refused, setRefused] = useState(false);
+    return createElement(ProfileFastMode, {
       botId: bot.id,
       modelName: "Garden Large",
       shown: admin ? shown : null,
       model: { supportsFast },
       setting: { fast: null, gatewayFast: true },
-    }),
-  );
+      refused,
+      onRefused: () => setRefused(true),
+    });
+  }
+  await render(createElement(Profile));
   return { send, readProfileSettings };
 }
 

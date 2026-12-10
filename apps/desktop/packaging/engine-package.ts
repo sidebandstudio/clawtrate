@@ -9,10 +9,10 @@
 // `clawtrate-engine-<v>-<target>/`: a launcher in `bin/`, Node.js and the engine in `lib/`, a
 // manifest and the licences. A macOS Node.js must run on the oldest macOS the desktop supports.
 // A Linux one needs libatomic, which a plain server may lack: the package carries Ubuntu's in
-// `lib/`, with its licence, and `patchelf` points Node.js's RUNPATH at its own folder. Signed, it
-// signs and notarizes the macOS Node.js (engine-sign.ts) and signs engine-feed.json with the
-// vault's Ed25519 key. Each folder becomes a tarball with the same bytes on every run from the
-// same commit and the same patchelf, beside engine-feed.json and engine-SHA256SUMS.
+// `lib/`, with its licence, and `patchelf`, at the version engine-pins.ts pins, points Node.js's
+// RUNPATH at its own folder. Signed, it signs and notarizes the macOS Node.js (engine-sign.ts) and
+// signs engine-feed.json with the vault's Ed25519 key. Each folder becomes a tarball with the same
+// bytes on every run from the same commit, beside engine-feed.json and engine-SHA256SUMS.
 // The files go on the same GitHub release as that version's Mac beta, tag `v<version>`, whose
 // `feed.json` is the desktop's: hence the `engine-` names. Nothing here makes a tag or publishes.
 //
@@ -43,6 +43,7 @@ import {
   ENGINE_LIBATOMIC,
   ENGINE_NODE_SHA256,
   ENGINE_NODE_VERSION,
+  ENGINE_PATCHELF_VERSION,
   ENGINE_TARGETS,
   isLinuxTarget,
   LIBATOMIC_COPYRIGHT_PATH,
@@ -55,8 +56,10 @@ import {
   type LinuxTarget,
 } from "./engine-pins.ts";
 import {
+  codesignNodes,
   FEED_KEY_NAME,
   FEED_PUBLIC_KEYS,
+  notarizeNodes,
   readFeedKey,
   signFeed,
   signMacNodes,
@@ -71,6 +74,7 @@ import {
   Stop,
   type Run,
   type Secrets,
+  type Signing,
 } from "./release-beta.ts";
 import { INSTALL_SCRIPT, TEAM_PLACEHOLDER } from "./site-feed.ts";
 
@@ -170,6 +174,8 @@ export interface Manifest {
   commit: string;
   node: string;
   target: EngineTarget;
+  /** On Linux: the patchelf version that set Node.js's RUNPATH. */
+  patchelf?: string;
 }
 
 export const manifestText = (manifest: Manifest) => `${JSON.stringify(manifest, null, 2)}\n`;
@@ -455,12 +461,18 @@ export function libatomicFiles(
   return { library, copyright };
 }
 
-export const PATCHELF_MISSING =
-  "Install patchelf to package the Linux engine (brew install patchelf, or sudo apt-get install -y patchelf).";
+export const PATCHELF_MISSING = `Install patchelf ${ENGINE_PATCHELF_VERSION} to package the Linux engine (brew install patchelf, or see docs/development/releases.md).`;
 
-/** Stops with one sentence unless `patchelf` runs. */
+/** The sentence for a patchelf of another version than the pinned one. */
+export const patchelfMismatch = (found: string) =>
+  `patchelf ${found} is installed, but the Linux engine is packaged with patchelf ${ENGINE_PATCHELF_VERSION} exactly (see docs/development/releases.md).`;
+
+/** Stops with one sentence unless `patchelf` runs and is the pinned version. */
 function requirePatchelf(runner: Run): void {
-  if (runner("patchelf", ["--version"]).status !== 0) stop(PATCHELF_MISSING);
+  const said = runner("patchelf", ["--version"]);
+  if (said.status !== 0) stop(PATCHELF_MISSING);
+  const found = /^patchelf (\S+)$/.exec(said.stdout.trim())?.[1];
+  if (found !== ENGINE_PATCHELF_VERSION) stop(patchelfMismatch(found ?? "of an unknown version"));
 }
 
 /**
@@ -551,7 +563,8 @@ export interface Deps {
   exit: (code: number) => void;
 }
 
-const DEPS = (): Deps => ({
+/** The real tools and places: what `pnpm engine:package` runs with. */
+export const DEPS = (): Deps => ({
   runner: run,
   fetch: realFetch,
   platform: process.platform,
@@ -647,8 +660,22 @@ function moveIntoPlace(staged: string, out: string): void {
   renameSync(staged, out);
 }
 
+/**
+ * What a signed run is given by a release that already holds this user's release lock and a
+ * release keychain on the search list (release-beta.ts): that keychain, and a private folder of
+ * the release's to notarize from. Given one, the run takes no lock and makes no keychain.
+ */
+export interface EngineSession {
+  signing: Signing;
+  folder: string;
+}
+
 /** The whole run. Returns the files it wrote to `options.out`, by name. */
-export async function packageEngine(options: Options, deps: Deps = DEPS()): Promise<string[]> {
+export async function packageEngine(
+  options: Options,
+  deps: Deps = DEPS(),
+  session?: EngineSession,
+): Promise<string[]> {
   const { version, targets, out, unsigned } = options;
   const macTargets = targets.filter((target) => target.startsWith("darwin-"));
   const stopping = new Stopping(deps.exit);
@@ -665,10 +692,12 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
       stop("A signed feed lists all four targets: leave out --targets, or pass --unsigned.");
     if (deps.runner("git", ["status", "--porcelain"], { cwd: deps.root }).stdout.trim())
       stop("Commit or remove local changes first: a signed release is made from a clean checkout.");
-    const read = readSecrets(deps.runner);
-    if (!read.ok)
-      stop(`The vault has no value for ${read.missing.join(", ")}. Nothing was written.`);
-    secrets = read.secrets;
+    if (!session) {
+      const read = readSecrets(deps.runner);
+      if (!read.ok)
+        stop(`The vault has no value for ${read.missing.join(", ")}. Nothing was written.`);
+      secrets = read.secrets;
+    }
     feedKey = readFeedKey(deps.runner);
     if (!feedKey) stop(`The vault has no value for ${FEED_KEY_NAME}. Nothing was written.`);
   }
@@ -683,7 +712,7 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
   if (!existsSync(notices)) stop(`${NOTICES} is missing; run pnpm credits:build.`);
   const gpl = join(deps.root, GPL3);
   if (targets.some(isLinuxTarget) && !existsSync(gpl)) stop(`${GPL3} is missing.`);
-  const team = secrets ? pinnedTeam(deps.root) : null;
+  const team = unsigned ? null : pinnedTeam(deps.root);
 
   const parent = dirname(out);
   mkdirSync(parent, { recursive: true });
@@ -722,16 +751,14 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
       console.log(`${target}: libatomic checked against its pins; Node.js's RUNPATH is $ORIGIN.`);
     }
 
-    // Signed in place.
-    if (secrets)
-      await signMacNodes(
-        deps.runner,
-        secrets,
-        deps.state,
-        macTargets.map((target) => ({ target, file: nodeFile(target, "node") })),
-        team!,
-        stopping,
-      );
+    // Signed in place: with the session's keychain when given one, else under a lock of its own.
+    const macNodes = macTargets.map((target) => ({ target, file: nodeFile(target, "node") }));
+    if (team && session) {
+      await codesignNodes(deps.runner, session.signing, macNodes, team, stopping);
+      await notarizeNodes(deps.runner, session.signing, session.folder, macNodes, team, stopping);
+    } else if (team) {
+      await signMacNodes(deps.runner, secrets!, deps.state, macNodes, team, stopping);
+    }
 
     const staged = join(work, "out");
     mkdirSync(staged);
@@ -741,7 +768,13 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
         launcher: LAUNCHER,
         node: readFileSync(nodeFile(target, "node")),
         engine,
-        manifest: { version, commit, node: ENGINE_NODE_VERSION, target },
+        manifest: {
+          version,
+          commit,
+          node: ENGINE_NODE_VERSION,
+          target,
+          ...(isLinuxTarget(target) ? { patchelf: ENGINE_PATCHELF_VERSION } : {}),
+        },
         nodeLicense: readFileSync(nodeFile(target, "LICENSE")),
         notices: readFileSync(notices),
         ...(isLinuxTarget(target)

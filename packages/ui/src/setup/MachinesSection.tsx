@@ -16,6 +16,7 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ConnectPhoneButton, phoneOffered } from "../ConnectPhone.tsx";
 import { CommandLine } from "../ConnectScreen.tsx";
+import { ThisMacPhoneCards, ThisMacSharing, wifiOffered } from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
@@ -420,6 +421,12 @@ export function MachinePage({
           <h4 className="b-group">{OTHER_WORDS.phones}</h4>
           {machine.kind === "code" && other ? (
             <OtherPhone other={other} />
+          ) : machine.kind === "here" && wifiOffered(bridge.info, connection) ? (
+            // This Mac's own engine: a code for the same Wi-Fi, then Sharing under it.
+            <>
+              <ThisMacPhoneCards connection={connection} />
+              <ThisMacSharing connection={connection} />
+            </>
           ) : machine.kind === "ssh" ? (
             <MachinePhone name={machine.name} />
           ) : (

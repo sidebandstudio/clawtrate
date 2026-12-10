@@ -5,17 +5,10 @@ name: T3 Code
 # check, and this file only installs what it runs. T3 Code runs nowhere else for this check.
 # It reports and never gates: it is not a required check, and no release step reads its runs.
 # Only the check's sanitised result is uploaded; T3 Code's own output stays on the runner.
+# By hand only: the connection is the gateway's path, and the app runs on its engine
+# (apps/desktop/src/engine/mode.ts).
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/t3-code.yml
-      - packages/core/src/t3-code.ts
-      - packages/ui/src/bots/T3CodeConnect.tsx
-      - tools/dev-gateway/src/t3-code-*.ts
-      - tools/dev-gateway/src/scenarios.ts
-  schedule:
-    - cron: "23 4 * * *"
   workflow_dispatch:
     inputs:
       t3code:

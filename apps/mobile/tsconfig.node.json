@@ -48,6 +48,7 @@
     "test/engine-join-screens.test.ts",
     "test/task-info.test.ts",
     "test/engine-models.test.ts",
-    "test/engine-lines.test.ts"
+    "test/engine-lines.test.ts",
+    "test/engine-not-run-card.test.ts"
   ]
 }

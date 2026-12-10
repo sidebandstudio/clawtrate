@@ -793,6 +793,35 @@ export interface Shell {
   sharing?: Sharing;
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
   tunnel?: ShellTunnel;
+  /** The engine on the local network; absent from an engine that cannot listen there. */
+  lan?: ShellLan;
+}
+
+/**
+ * Why the engine is on the local network but does not listen there: its port is taken by another
+ * program, its certificate is missing (`lan.on` makes it again), or listening failed.
+ */
+export type LanReason = "port-taken" | "no-certificate" | "failed";
+
+/**
+ * Why `lan.on` is refused when another program holds the local network's port: it does not move,
+ * since a device points at it. Here, so a client tells this refusal from the others by its words.
+ */
+export const lanPortTaken = (port: number): string =>
+  `Port ${port} is in use by another program; the engine keeps its local network port for its devices.`;
+
+/**
+ * The engine on the local network. `on` as a person last set it, kept across restarts; `listening`
+ * while its TLS listener is open. Only to the owner and to a device on the local network: `port`,
+ * the one it keeps there once it had one; `addresses`, the computer's private IPv4 addresses while it
+ * listens; `reason`, while it is on and does not listen. Any other device gets `on` and `listening`.
+ */
+export interface ShellLan {
+  on: boolean;
+  listening: boolean;
+  port?: number;
+  addresses?: string[];
+  reason?: LanReason;
 }
 
 /**
@@ -843,6 +872,30 @@ export interface DeviceSummary {
   lastSeenAt: number;
   /** Whether a socket of it is open now. */
   connected: boolean;
+}
+
+/**
+ * A code `device.code.create` made, as it answers it. `codeId` is a fresh random id, not made from
+ * the code, which `device.paired` names when the code is redeemed. `host` is null for a code for
+ * the engine's computer itself; `pin` is there for a code for the local network.
+ */
+export interface DeviceCode {
+  code: string;
+  codeId: string;
+  expiresAt: number;
+  host: string | null;
+  pin?: string;
+}
+
+/**
+ * A code was redeemed: its `codeId`, and the new device's id and name as `devices.list` gives them,
+ * with when it paired (its `createdAt` there). Never the code.
+ */
+export interface DevicePaired {
+  codeId: string;
+  deviceId: string;
+  name: string;
+  pairedAt: number;
 }
 
 /** The most characters of a device's name. */
@@ -916,6 +969,12 @@ export type ServerFrame =
        * the engine was not told.
        */
       computer?: { host: string; os: string; arch: string };
+      /**
+       * Only to a device that came in over the local network: the port the engine listens on there,
+       * the pin of its key, and every private address of the computer now, the first the one a link
+       * names. A device dials another of them, or the address Bonjour gives, when one stops answering.
+       */
+      lan?: { port: number; pin: string; addresses: string[] };
     }
   | { t: "refused"; reason: RefusedReason }
   | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
@@ -940,6 +999,12 @@ export type ServerFrame =
       earlier: boolean;
     }
   | ({ t: "task.live" } & LivePiece)
+  /**
+   * A code was redeemed, sent as it happens to every connection that follows the shell and holds
+   * `manage` (the owner's among them), never to the device that paired. Not kept: a client not
+   * connected then reads `devices.list`.
+   */
+  | ({ t: "device.paired" } & DevicePaired)
   | { t: "pong" };
 
 export class MalformedFrameError extends Error {
