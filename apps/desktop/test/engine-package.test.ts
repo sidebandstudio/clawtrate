@@ -3,7 +3,14 @@
 // the script does with their answers and what reaches the output folder. The Node.js binaries,
 // libatomic and the Ubuntu packages are small hand-built stand-ins with the real layouts.
 import { spawnSync } from "node:child_process";
-import { createHash, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto";
+import {
+  createHash,
+  generateKeyPairSync,
+  randomBytes,
+  randomUUID,
+  verify,
+  type KeyObject,
+} from "node:crypto";
 import {
   existsSync,
   lstatSync,
@@ -786,8 +793,7 @@ describe("the feed's signature", () => {
   });
 
   it("still signs with a listed key once a newer one is listed beside it", () => {
-    const pem = (key: ReturnType<typeof generateKeyPairSync>["publicKey"]) =>
-      String(key.export({ format: "pem", type: "spki" }));
+    const pem = (key: KeyObject) => String(key.export({ format: "pem", type: "spki" }));
     const old = generateKeyPairSync("ed25519");
     const next = generateKeyPairSync("ed25519");
     const feed = Buffer.from('{"format":1}\n');
