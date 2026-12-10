@@ -2208,6 +2208,13 @@ button.thread-link:hover {
   overflow-wrap: anywhere;
 }
 
+/* A command's word (CommandText): kept whole, unless it alone is longer than the line. */
+.command-word {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 /* The shell's .copy-status, a live region: "Copied." after a real copy, or how
    to copy the selected command when the clipboard refused. */
 .copy-status {

@@ -40,8 +40,11 @@ const W = MACHINE_WORDS;
 /** What a stopped run says. */
 export type StopWords = {
   title: string;
-  /** Said under Add a machine's field instead, where another name can be typed. */
-  field?: boolean;
+  /**
+   * Said under Add a machine's field instead, where another name can be typed: `refused`, a name
+   * ssh can't use; `said`, a machine Clawtrate can't run bots on, which isn't a wrong name.
+   */
+  field?: "refused" | "said";
 };
 
 /** Each call's results that let a run go on. */
@@ -70,9 +73,9 @@ export function stopWords(
 ): StopWords | null {
   switch (stop.result.state) {
     case "bad-name":
-      return { title: W.badName, field: true };
+      return { title: W.badName, field: "refused" };
     case "windows":
-      return { title: W.runsWindows(run.name), field: true };
+      return { title: W.runsWindows(run.name), field: "said" };
     default:
       return null;
   }

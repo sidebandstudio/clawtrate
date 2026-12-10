@@ -2197,11 +2197,6 @@ button.b-open > .icon {
   margin: 0 0 8px;
 }
 
-/* A command breaks between words, never inside a flag. */
-.b-tok {
-  white-space: nowrap;
-}
-
 .b-tab .command-line code,
 .access-bar .command-line code,
 .b-dialog .command-line code {

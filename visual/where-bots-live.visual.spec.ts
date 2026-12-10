@@ -182,7 +182,9 @@ for (const theme of ["dark", "light"] as const) {
 test.describe("Where your bots live, dark, at 1440", () => {
   test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
 
-  test("4: a Windows machine, said under the field", async ({ page }) => {
+  test("4: a Windows machine, said in plain words under the field; Add waits for a new name", async ({
+    page,
+  }) => {
     await open(page);
     const sheet = await addSheet(page, "gamebox");
     await sheet.getByRole("button", { name: "Add" }).click();
@@ -194,10 +196,24 @@ test.describe("Where your bots live, dark, at 1440", () => {
         look: { state: "windows" },
       }),
     );
-    await expect(page.getByTestId("add-machine").getByRole("alert")).toHaveText(
+    const said = page.getByTestId("add-machine");
+    await expect(said.getByRole("status")).toHaveText(
       "gamebox runs Windows. Clawtrate can't run bots on Windows yet.",
     );
+    await expect(said.getByRole("alert")).toHaveCount(0);
+    await expect(said.getByRole("textbox")).not.toHaveAttribute("aria-invalid");
+    await expect(said.getByRole("button", { name: "Add" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     await picture(page, "where-bots-live-windows-dark-1440.png");
+    await said.getByRole("textbox").press("Enter");
+    expect(
+      (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
+    ).toHaveLength(1);
+    await said.getByRole("textbox").fill("homelab");
+    await expect(said.getByRole("status")).toHaveCount(0);
+    await expect(said.getByRole("button", { name: "Add" })).not.toHaveAttribute("aria-disabled");
   });
 
   test("Use this Mac goes on to the first run here", async ({ page }) => {

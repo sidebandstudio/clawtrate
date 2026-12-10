@@ -146,17 +146,20 @@ export function MachinesList({
   );
 }
 
-/** Panel 4: the machine's SSH name, or a setup code. `refusal`: said under the field. */
+/**
+ * Panel 4: the machine's SSH name, or a setup code. `said`: under the field, a refusal of the name,
+ * or (a machine Clawtrate can't run bots on) plain words, with Add greyed until the name changes.
+ */
 export function AddMachine({
   name,
-  refusal,
+  said,
   onName,
   onAdd,
   onSetupCode,
   onClose,
 }: {
   name: string;
-  refusal: string | null;
+  said: { words: string; refused: boolean } | null;
   onName: (name: string) => void;
   onAdd: () => void;
   onSetupCode: () => void;
@@ -185,8 +188,8 @@ export function AddMachine({
         <input
           type="text"
           aria-labelledby={ledeId}
-          aria-invalid={refusal ? true : undefined}
-          aria-describedby={refusal ? errorId : undefined}
+          aria-invalid={said?.refused || undefined}
+          aria-describedby={said ? errorId : undefined}
           spellCheck={false}
           autoComplete="off"
           autoCapitalize="off"
@@ -198,9 +201,13 @@ export function AddMachine({
           }}
         />
       </div>
-      {refusal && (
-        <p className="form-error" id={errorId} role="alert">
-          {refusal}
+      {said && (
+        <p
+          className={said.refused ? "form-error" : "wbl-said"}
+          id={errorId}
+          role={said.refused ? "alert" : "status"}
+        >
+          {said.words}
         </p>
       )}
       <div className="b-actions other-sheet-foot wbl-add-foot">
@@ -212,7 +219,7 @@ export function AddMachine({
           type="button"
           className="button"
           data-variant="primary"
-          aria-disabled={name.trim() === "" || undefined}
+          aria-disabled={name.trim() === "" || (said !== null && !said.refused) || undefined}
           onClick={onAdd}
         >
           {W.add}
@@ -265,9 +272,11 @@ export function WhereBotsLive({
   const stop = mine?.status === "stopped" ? stoppedAt(mine) : null;
   const words = mine && stop ? stopWords(mine, stop) : null;
   // A name ssh can't use, or a Windows machine: said under the field, where another can be typed.
-  const field = view.at === "add" ? { name: view.name, refusal: null } : null;
+  const field = view.at === "add" ? { name: view.name, said: null } : null;
   const refused =
-    view.at === "run" && words?.field ? { name: view.name, refusal: words.title } : field;
+    view.at === "run" && words?.field
+      ? { name: view.name, said: { words: words.title, refused: words.field === "refused" } }
+      : field;
   // Add a machine is a sheet over the machines.
   return (
     <>
@@ -296,9 +305,12 @@ export function WhereBotsLive({
         >
           <AddMachine
             name={refused.name}
-            refusal={refused.refusal}
+            said={refused.said}
             onName={(name) => setView({ at: "add", name })}
-            onAdd={() => add(refused.name)}
+            onAdd={() => {
+              // Greyed until the name changes: that machine is the same.
+              if (refused.said?.refused !== false) add(refused.name);
+            }}
             onSetupCode={() => openSetupCode()}
             onClose={() => setView({ at: "list" })}
           />

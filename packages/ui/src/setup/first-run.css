@@ -441,3 +441,11 @@
   width: 12px;
   height: 12px;
 }
+
+/* What the Add sheet says of a machine Clawtrate can't run bots on: words, not a refusal. */
+.other-sheet p.wbl-said {
+  margin: 0 0 14px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
