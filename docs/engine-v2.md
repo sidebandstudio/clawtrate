@@ -185,6 +185,21 @@ node packages/engine/src/bin.ts tunnel off [--home <folder>]
 - `tunnel off` removes the entry the engine added. It leaves an entry it did not add, and one it added for an earlier port, and prints the command that removes each by hand.
 - `status` prints the port, the engine's id and whether sharing is on; `sharing off` turns every device out.
 
+#### One built file
+
+`pnpm engine:build` builds the `clawtrate-engine` program into one file, `packages/engine/dist/engine.mjs` (`packages/engine/scripts/build.ts`, with the Vite the desktop app already builds with). A plain `node`, the Node 26 the repository pins, runs it from any folder with no `node_modules` beside it, and it takes every command here as the source does:
+
+```sh
+CLAWTRATE_ENGINE_VERSION=1.4.0 pnpm engine:build
+node engine.mjs serve [--home <folder>] [--port <n>]
+```
+
+- Every package is in it, the agents' SDK included. Node's own modules stay Node's, `node:sqlite` among them. Nothing travels beside it: the engine has no native part, worker file or data file. `ws`'s two optional native helpers are left out, as in the desktop app, and `ws` uses its own code in their place.
+- The agents' programs are never in it: they are the person's own, found on the computer. The Claude adapter always gives the SDK the person's own `claude` (`pathToClaudeCodeExecutable`, `packages/agents/src/claude/launch.ts`); only without it would the SDK look for the program its platform package ships, and that package is never installed (`pnpm-workspace.yaml`).
+- `CLAWTRATE_ENGINE_VERSION` names the release, as `1.4.0` or `1.4.0-beta.2`; any other value fails the build. Built without it, the file's version is `unversioned`; run from source, it is `source`. The welcome frame's `version` is the same.
+- `clawtrate-engine --version` (or `version`) prints one line: `clawtrate-engine 1.4.0, protocol 1, record schema 27`, with ` run from source` or `, an unversioned build` in place of the version. With `--json` it prints `{"version":"1.4.0","protocol":1,"schema":27}`.
+- `packages/engine/test/built.test.ts` builds it once into a temporary folder and runs it there with a `PATH` that holds no program and a home of its own: `--version`, then `serve` on a free port, `status`, `pair --host` and `sharing off` over its socket, then `serve` ended by its pid. It adds about two seconds to the unit run.
+
 #### Kept running: `service`
 
 ```sh

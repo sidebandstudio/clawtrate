@@ -4,7 +4,8 @@
 // when its standard input ends or it is asked to stop.
 // `clawtrate-engine serve`, `pair`, `status`, `sharing off` and `tunnel off`: the engine with no app
 // (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept running
-// (`service.ts`).
+// (`service.ts`). `clawtrate-engine --version` (or `version`): the engine's version, the wire's
+// protocol and the record's schema, with `--json` as one JSON object.
 import { createReadStream } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
 import { askControl } from "./control.ts";
+import { SCHEMA_VERSION } from "./schema.ts";
 import { realEngineOptions } from "./real.ts";
 import {
   personCommandUnavailable,
@@ -28,6 +30,8 @@ import { runBounded, runService } from "./service.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { PortTakenError, startEngine, type Engine } from "./start.ts";
+import { ENGINE_VERSION } from "./version.ts";
+import { ENGINE_PROTOCOL } from "./wire/frames.ts";
 
 /** The owner's secret is refused past this many bytes. */
 export const MAX_SECRET_BYTES = 1024;
@@ -215,10 +219,30 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
   process.exit(0);
 }
 
+/** What `--version` prints: one line a person reads, or with `json` one JSON object. */
+export function versionText(json: boolean): string {
+  if (json) {
+    return `${JSON.stringify({ version: ENGINE_VERSION, protocol: ENGINE_PROTOCOL, schema: SCHEMA_VERSION })}\n`;
+  }
+  const which =
+    ENGINE_VERSION === "source"
+      ? " run from source"
+      : ENGINE_VERSION === "unversioned"
+        ? ", an unversioned build"
+        : ` ${ENGINE_VERSION}`;
+  return `clawtrate-engine${which}, protocol ${ENGINE_PROTOCOL}, record schema ${SCHEMA_VERSION}\n`;
+}
+
 const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel"]);
 
 async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
+  if (command === "--version" || command === "version") {
+    if (rest.some((arg) => arg !== "--json"))
+      fail(new Error("Use: clawtrate-engine --version [--json]"));
+    process.stdout.write(versionText(rest.includes("--json")));
+    process.exit(0);
+  }
   if (command !== undefined && PERSON_COMMANDS.has(command)) return personCommand(command, rest);
   if (command === "service") return serviceCommand(rest);
   const started: { running?: Promise<RunningEngine> } = {};

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
-import engine from "../package.json" with { type: "json" };
 import type { AgentWork } from "./agents/setup.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
@@ -13,6 +12,7 @@ import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
 import { LINK_NOT_YOURS } from "./wire/frames.ts";
+import { ENGINE_VERSION } from "./version.ts";
 import {
   decodeClientFrame,
   ENGINE_PROTOCOL,
@@ -452,7 +452,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.scopes = scopes;
     connection.deviceId = deviceId;
     const { engineId } = record;
-    const welcomed = { protocol: ENGINE_PROTOCOL, engineId, startId, version: engine.version };
+    const welcomed = { protocol: ENGINE_PROTOCOL, engineId, startId, version: ENGINE_VERSION };
     const { computer } = options;
     send(connection, {
       t: "welcome",

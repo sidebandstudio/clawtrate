@@ -11,7 +11,8 @@
     "./wire": "./src/wire/frames.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "build": "node scripts/build.ts"
   },
   "dependencies": {
     "@clawtrate/agents": "workspace:*",
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.11",
-    "@types/ws": "8.18.2"
+    "@types/ws": "8.18.2",
+    "vite": "8.4.0"
   }
 }
